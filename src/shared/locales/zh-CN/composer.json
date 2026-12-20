@@ -87,7 +87,17 @@
     "undo": "撤销",
     "stopTitle": "停止后台工作并换成 {{agent}}？",
     "stopBody": "这些在 {{current}} 里运行，换智能体时会停止：",
-    "stopConfirm": "停止并切换"
+    "stopConfirm": "停止并切换",
+    "stripKeepRole": "从下一条消息起由 {{agent}} 接手（保留角色「{{role}}」）。",
+    "stripRoleSameAgent": "从下一条消息起切换为角色「{{role}}」。",
+    "stripRoleWithAgent": "从下一条消息起由 {{agent}} 以角色「{{role}}」接手。",
+    "stripRoleExit": "从下一条消息起退出角色「{{role}}」，恢复纯模型对话。",
+    "stripRoleExitWithAgent": "从下一条消息起退出角色「{{role}}」，由 {{agent}} 接手。",
+    "carryoverNote": "对话内容会带过去",
+    "cacheRebuildNote": "prompt cache 将重新建立",
+    "stopUnknownTitle": "无法确认后台工作，仍要换成 {{agent}}？",
+    "stopUnknownBody": "Tutti 没能确认 {{current}} 是否还有后台工作正在运行。换智能体会停止仍在运行的工作。",
+    "stopUnknownConfirm": "仍要切换"
   },
   "agentPicker": {
     "label": "智能体和模型：{{agent}}，{{model}}",

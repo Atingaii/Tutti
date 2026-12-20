@@ -14,6 +14,7 @@ import { ringStroke } from '@renderer/features/usage/plan-cards'
 import { useLimitView } from '@renderer/hooks/use-limit-view'
 import {
   balanceLabel,
+  calendarDate,
   monthDayTime,
   planAmount,
   planBalance,
@@ -22,6 +23,7 @@ import {
 } from '@renderer/lib/format'
 import { LIMIT_TEXT, shownPercent } from '@renderer/lib/plan-limit'
 import type { CardResets } from '@renderer/lib/plan-readings'
+import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
 import { prefersReducedMotion } from '@renderer/stores/settings'
 import { useHostName, useWindowHost } from '@renderer/stores/window-host'
@@ -271,11 +273,20 @@ function HoverFooter({
   resets: CardResets | null
 }) {
   const { t } = useTranslation('usage')
+  const now = useNow()
   return (
     <div className="tutti-plan-hover__foot">
       {balances.map((balance) => (
         <div key={`${balance.label}/${balance.currency}`} className="tutti-plan-hover__foot-row">
-          <span className="min-w-0 truncate">{balanceLabel(balance.label)}</span>
+          <span className="min-w-0 truncate">
+            {balanceLabel(balance.label)}
+            {balance.expiresAt != null && balance.expiresAt > 0
+              ? ' · ' +
+                t(balance.expiresAt <= now ? 'limits.expiredOn' : 'limits.expiresOn', {
+                  date: calendarDate(balance.expiresAt),
+                })
+              : null}
+          </span>
           <span className="tutti-plan-hover__foot-val tabular">
             {planBalance(
               balance.amount,

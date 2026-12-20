@@ -27,7 +27,8 @@ import { Markdown } from '@renderer/features/session/markdown'
 import { AutoModelPoolPicker } from '@renderer/features/session/new-session/workflow-auto-pool-picker'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { runningFor } from '@renderer/lib/format'
-import { errorMessage, host } from '@renderer/lib/host'
+import { useStepFiles } from './use-step-files'
+import { errorMessage, host, hostAt } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
@@ -209,18 +210,22 @@ function PersonCard({ view, roundId }: { view: TaskView; roundId: string }) {
   const round = view.rounds.find((r) => r.id === roundId)
   const step = view.workflow.steps.find((s) => s.id === round?.stepId)
   const [note, setNote] = useState('')
+  const files = useStepFiles(view.id)
   const [chosen, setChosen] = useState<string | null>(null)
   const { busy, error, run } = useTaskRequest(view.id)
   if (!round || !step) return null
   const answer = (outcome: string) => {
     setChosen(outcome)
     void run(() =>
-      host('tasks.answer', {
-        taskId: view.id,
-        roundId,
-        outcome,
-        ...(note.trim() ? { note: note.trim() } : {}),
-      }),
+      files.submit((target, files) =>
+        hostAt(target, 'tasks.answer', {
+          ...files,
+          taskId: view.id,
+          roundId,
+          outcome,
+          ...(note.trim() ? { note: note.trim() } : {}),
+        }),
+      ),
     )
   }
   return (
@@ -231,6 +236,7 @@ function PersonCard({ view, roundId }: { view: TaskView; roundId: string }) {
       error={error}
     >
       <NoteField value={note} onChange={setNote} placeholder={t('person.notePlaceholder')} />
+      {step.outcomes.some((o) => o.to.length > 0) && files.control(busy)}
       <div className="flex flex-wrap justify-end gap-2">
         {step.outcomes.map((outcome) => (
           <Button
@@ -743,12 +749,14 @@ function RetryRow({
   extra?: ReactNode | ((note: string, busy: boolean) => ReactNode)
 }) {
   const { t } = useTranslation('tasks')
+  const files = useStepFiles(view.id)
   const [note, setNote] = useState('')
   const { busy, error, run } = useTaskRequest(view.id)
   const disabled = busy || externalBusy
   return (
     <>
       <NoteField value={note} onChange={setNote} placeholder={t('retry.notePlaceholder')} />
+      {files.control(disabled)}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {typeof extra === 'function' ? extra(note, disabled) : extra}
         <Button
@@ -756,11 +764,14 @@ function RetryRow({
           disabled={disabled}
           onClick={() =>
             void run(() =>
-              host('tasks.retry', {
-                taskId: view.id,
-                stepId,
-                ...(note.trim() ? { note: note.trim() } : {}),
-              }),
+              files.submit((target, files) =>
+                hostAt(target, 'tasks.retry', {
+                  ...files,
+                  taskId: view.id,
+                  stepId,
+                  ...(note.trim() ? { note: note.trim() } : {}),
+                }),
+              ),
             )
           }
         >

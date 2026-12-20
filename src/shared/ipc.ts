@@ -25,6 +25,7 @@ import type {
   ExternalBrowserNotice,
   ExternalBrowserSessionState,
   ExternalBrowserStatus,
+  BrowserExtensionSaveResult,
   ExternalChromeTabChoice,
   ExternalExtensionPingResult,
   PanePageSizeMode,
@@ -962,6 +963,7 @@ export interface IpcInvokeContract {
   'browser:site-opened': { args: [url: string]; result: void }
   /** Probes installed desktop browsers and Chrome 144+ DevToolsActivePort readiness. */
   'browser:external-status': { args: []; result: ExternalBrowserStatus }
+  'browser:extension-save': { args: []; result: BrowserExtensionSaveResult }
   /** Actively tests connecting to Chrome 144+ DevToolsActivePort (may prompt Chrome Allow). */
   'browser:external-test': { args: []; result: ExternalBrowserStatus }
   /** Disconnects the active external Chrome CDP WebSocket. */
@@ -1897,6 +1899,7 @@ export interface TuttiApi {
     onConsoleErrors(listener: (event: BrowserConsoleErrorsEvent) => void): () => void
     /** Probes installed Chromium browsers and Chrome 144+ DevToolsActivePort status. */
     externalStatus(): Promise<ExternalBrowserStatus>
+    saveExtension(): Promise<BrowserExtensionSaveResult>
     /** Actively connects to Chrome 144+ DevToolsActivePort and returns live status. */
     externalTest(): Promise<ExternalBrowserStatus>
     /** Disconnects the active external Chrome CDP WebSocket. */

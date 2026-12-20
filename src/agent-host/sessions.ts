@@ -446,6 +446,8 @@ import {
   CHECKS_FAILED_TEXT,
   deliveryFromReport,
   deliveryNextText,
+  isLegacyBotWorkRoleContext,
+  sanitizeLegacyBotWorkContext,
   type BotDeliveryReport,
 } from './bots/delivery'
 import type { BotAnswer, BotAsk, BotTargetAccessAnswer, BotTargetAccessAsk } from './bots/tools'
@@ -623,7 +625,14 @@ import type { OutputSpeed } from '@shared/output-speed'
 import { missedCache, type IdleRelease } from './idle-release'
 import { isSleepToolEntry } from './interruptible-wait'
 import {
+  sanitizeRetryAt,
+  sanitizeSessionEndedFailure,
+  type SessionEndedFailure,
+  type SessionFailureReason,
+} from '@shared/session-failure'
+import {
   combineReportTexts,
+  crossHostReportText,
   reportText,
   toolAgentStatus,
   type StoppedSessionRef,
@@ -633,6 +642,7 @@ import {
   type ToolSession,
   type ToolStopResult,
 } from './session-tools'
+import { classifySessionFailure } from './session-failure'
 import {
   defaultMode,
   FULL_ACCESS_RANK,
@@ -743,13 +753,16 @@ import {
 } from './side-chat'
 import {
   agySuggestMode,
+  codexSuggestMode,
   echoesInternalPrompt,
   planModeOn,
+  SUGGEST_MARKER_PROMPT,
   SUGGEST_QUESTION,
   SUGGEST_TIMEOUT_MS,
   suggestionRoute,
   suggestionText,
   type AgySuggestMode,
+  type CodexSuggestMode,
   type SuggestionRoute,
 } from './next-message'
 import { stripSuggestionMarker, type MarkerSuggestStatus } from './next-message-marker'
@@ -768,6 +781,7 @@ import {
   expectsNonLatinScript,
   listedTitle,
   localizeSessionTitle,
+  postTurnTitleContext,
   regenerateSessionTitle,
   sanitizeSessionTitleConstraints,
   shouldLocalizeUpstreamTitle,
@@ -775,6 +789,7 @@ import {
   titleMessageText,
   writeBranchSlug,
   writeSessionTitle,
+  writeSessionTitleFromContext,
 } from './session-titles'
 import {
   addTokenTotals,
@@ -2435,6 +2450,65 @@ function cloneWorktreeRecord(worktree: WorktreeRecord): WorktreeRecord {
   }
 }
 
+function hasActiveWorktree(worktree: WorktreeRecord | undefined): boolean {
+  return Boolean(worktree && worktree.path !== '' && worktree.removed === undefined)
+}
+
+/**
+ * Extracts a trailing `<kettu-bot-work>` or `<kettu-bot-context>` block appended by `kettuAhead()`
+ * at the end of a frozen `systemPromptAppend` string. Inspecting only a trailing top-level block
+ * avoids false positives when `<kettu-memory>` or `<kettu-role>` mentions those tag names in text.
+ */
+function trailingBotBlockOf(append: string | null | undefined): string | null {
+  if (!append) return null
+  const trimmed = append.trimEnd()
+  for (const tag of ['kettu-bot-work', 'kettu-bot-context'] as const) {
+    const closeTag = `</${tag}>`
+    if (!trimmed.endsWith(closeTag)) continue
+    const openTag = `<${tag}>`
+    const openIdx = trimmed.lastIndexOf(openTag)
+    if (openIdx < 0) continue
+    if (openIdx === 0 || trimmed.slice(Math.max(0, openIdx - 2), openIdx) === '\n\n') {
+      return trimmed.slice(openIdx)
+    }
+  }
+  return null
+}
+
+/**
+ * Whether a single frozen Bot context string is compatible with `record`'s current origin, Bot
+ * ownership, and active worktree state.
+ */
+function isFrozenBotContextCompatible(record: SessionRecord, botContext: string | null): boolean {
+  if (botContext === null || botContext === '') return true
+  if (!record.bot?.botId) return false
+  if (record.origin === 'bot_main') {
+    return !botContext.trimStart().startsWith('<kettu-bot-work>')
+  }
+  if (record.origin === 'bot_work') {
+    if (!hasActiveWorktree(record.worktree)) return false
+    if (botContext.trimStart().startsWith('<kettu-bot-context>')) return false
+    if (isLegacyBotWorkRoleContext(botContext)) return false
+    return true
+  }
+  return false
+}
+
+/**
+ * Whether a frozen prompt prefix payload is still compatible with `record`'s current execution
+ * mode and Bot/worktree state (checking both `botContext` and any trailing Bot block embedded in
+ * `systemPromptAppend`).
+ */
+function isFrozenPromptPrefixCompatible(
+  record: SessionRecord,
+  payload: Pick<PromptPrefixPayload, 'botContext' | 'systemPromptAppend'>,
+): boolean {
+  if (!isFrozenBotContextCompatible(record, payload.botContext)) return false
+  const trailing = trailingBotBlockOf(payload.systemPromptAppend)
+  if (trailing !== null && !isFrozenBotContextCompatible(record, trailing)) return false
+  return true
+}
+
 async function isFolder(value: string): Promise<boolean> {
   if (value === '') return false
   try {
@@ -3229,7 +3303,7 @@ export class SessionManager {
   private readonly sideQueues = new SideChatQueue()
   /** The forks asked for a session's next-message suggestion, one at a time. */
   private readonly suggestRuns = new Map<string, AbortController>()
-  /** Content-free counters for Antigravity hidden-marker next-message suggestions. */
+  /** Content-free counters for hidden-marker next-message suggestions. */
   private readonly markerSuggestCounts: Record<MarkerSuggestStatus, number> = {
     hit: 0,
     miss: 0,
@@ -10140,6 +10214,14 @@ export class SessionManager {
     this.touch(live.id)
   }
 
+  worktreeState(sessionId: string): 'active' | 'removed' | 'none' | null {
+    const record = this.live.get(sessionId)?.record ?? this.records.get(sessionId)
+    if (!record) return null
+    const worktree = record.worktree
+    if (!worktree || worktree.path === '') return 'none'
+    return worktree.removed === undefined ? 'active' : 'removed'
+  }
+
   /**
    * The change a Bot work session made in its worktree: the branch it merges into, without the
    * remote's name, and the lines and files it changes against it; null without a worktree.
@@ -14211,7 +14293,7 @@ export class SessionManager {
     const freshPrefix = options?.freshPrefix === true
     if (
       (freshPrefix || record.acpSessionId === '') &&
-      harnessOf(record.agentId) === 'antigravity' &&
+      (harnessOf(record.agentId) === 'antigravity' || harnessOf(record.agentId) === 'codex') &&
       this.isPersonalBotMain(record) &&
       record.suggestRoute === 'off' &&
       this.wantsPromptSuggestions(record)
@@ -14265,6 +14347,7 @@ export class SessionManager {
     const suggestMode = this.suggestModeFor(record, runtime, freshPrefix)
     const planTool = this.usesPlanTool(record, runtime)
     const agySuggestRoute = this.pinnedAgySuggestRoute(record, runtime, freshPrefix)
+    const codexSuggestRoute = this.pinnedCodexSuggestRoute(record, freshPrefix)
     const append = runtime?.connection.systemPromptAppend
       ? frozen && frozen.systemPromptAppend !== undefined
         ? frozen.systemPromptAppend
@@ -14377,6 +14460,10 @@ export class SessionManager {
       ...(append ? { systemPromptAppend: append } : {}),
       ...(this.wantsPromptSuggestions(record) ? { suggestions: true } : {}),
       ...(agySuggestRoute !== undefined ? { agySuggestRoute } : {}),
+      ...(codexSuggestRoute !== undefined ? { codexSuggestRoute } : {}),
+      ...(harness === 'codex' && !reached && suggestMode === 'marker'
+        ? { suggestMarkerPrompt: SUGGEST_MARKER_PROMPT }
+        : {}),
       ...(record.customTitle !== undefined ||
       record.titleSource === 'given' ||
       record.titleSource === 'written' ||
@@ -15462,7 +15549,13 @@ export class SessionManager {
    * reads `KETTU_AGY_SUGGEST` for fresh sessions.
    */
   private resolvedAgySuggestMode(record: SessionRecord, freshPrefix = false): AgySuggestMode {
-    if (record.suggestRoute !== undefined) return record.suggestRoute
+    if (
+      record.suggestRoute === 'marker' ||
+      record.suggestRoute === 'tool' ||
+      record.suggestRoute === 'off'
+    ) {
+      return record.suggestRoute
+    }
     if (
       !freshPrefix &&
       record.acpSessionId !== '' &&
@@ -15472,6 +15565,26 @@ export class SessionManager {
       return 'tool'
     }
     return agySuggestMode()
+  }
+
+  /**
+   * The Codex suggestion mode for `record`: uses the route pinned at creation, falls back to
+   * `'fork'` for legacy sessions that already started before route persistence so resuming them
+   * keeps `developerInstructions` stable for prompt caching, and reads `KETTU_CODEX_SUGGEST` for
+   * fresh sessions.
+   */
+  private resolvedCodexSuggestMode(record: SessionRecord, freshPrefix = false): CodexSuggestMode {
+    if (
+      record.suggestRoute === 'marker' ||
+      record.suggestRoute === 'fork' ||
+      record.suggestRoute === 'off'
+    ) {
+      return record.suggestRoute
+    }
+    if (!freshPrefix && record.acpSessionId !== '') {
+      return 'fork'
+    }
+    return codexSuggestMode()
   }
 
   /**
@@ -15513,9 +15626,36 @@ export class SessionManager {
     if (harnessOf(record.agentId) !== 'antigravity' || record.origin === 'subagent') {
       return undefined
     }
-    if (record.suggestRoute !== undefined) return record.suggestRoute
+    if (
+      record.suggestRoute === 'marker' ||
+      record.suggestRoute === 'tool' ||
+      record.suggestRoute === 'off'
+    ) {
+      return record.suggestRoute
+    }
     if (this.wantsPromptSuggestions(record)) return this.resolvedAgySuggestMode(record, freshPrefix)
     return runtime?.connection.systemPromptAppend ? 'off' : undefined
+  }
+
+  /** The Codex suggestion route to persist when `session/new` creates this session. */
+  private pinnedCodexSuggestRoute(
+    record: SessionRecord,
+    freshPrefix = false,
+  ): CodexSuggestMode | undefined {
+    if (harnessOf(record.agentId) !== 'codex' || record.origin === 'subagent') {
+      return undefined
+    }
+    if (
+      record.suggestRoute === 'marker' ||
+      record.suggestRoute === 'fork' ||
+      record.suggestRoute === 'off'
+    ) {
+      return record.suggestRoute
+    }
+    if (this.wantsPromptSuggestions(record)) {
+      return this.resolvedCodexSuggestMode(record, freshPrefix)
+    }
+    return 'off'
   }
 
   /** How the session's agent suggests the next message; null when it gives none. */
@@ -15525,12 +15665,22 @@ export class SessionManager {
     freshPrefix = false,
   ): SuggestionRoute | null {
     if (!runtime || record.origin === 'subagent') return null
-    if (harnessOf(record.agentId) === 'antigravity') {
+    const harness = harnessOf(record.agentId)
+    if (harness === 'antigravity') {
       return suggestionRoute(
         record.agentId,
         runtime.init.capabilities,
         runtime.connection.allowsKettuTools === true,
         this.resolvedAgySuggestMode(record, freshPrefix),
+      )
+    }
+    if (harness === 'codex') {
+      return suggestionRoute(
+        record.agentId,
+        runtime.init.capabilities,
+        runtime.connection.allowsKettuTools === true,
+        undefined,
+        this.resolvedCodexSuggestMode(record, freshPrefix),
       )
     }
     return suggestionRoute(
@@ -15546,6 +15696,14 @@ export class SessionManager {
     runtime: AgentRuntime | null | undefined,
     freshPrefix = false,
   ): 'none' | 'tool' | 'marker' {
+    if (
+      !freshPrefix &&
+      harnessOf(record.agentId) === 'codex' &&
+      record.acpSessionId !== '' &&
+      record.suggestRoute === 'marker'
+    ) {
+      return 'marker'
+    }
     if (!this.wantsPromptSuggestions(record)) return 'none'
     const route = this.suggestionRouteOf(record, runtime, freshPrefix)
     return route === 'tool' || route === 'marker' ? route : 'none'
@@ -15585,20 +15743,32 @@ export class SessionManager {
     record: SessionRecord,
   ): Promise<string | null> {
     const botId = record.bot?.botId
+    if (!botId) return null
+    if (record.origin === 'bot_work' && !hasActiveWorktree(record.worktree)) {
+      return null
+    }
+    const remoteFallback = (): string | null =>
+      record.origin === 'bot_work' && record.bot?.homeHostId && record.botContext
+        ? sanitizeLegacyBotWorkContext(record.botContext, {
+            botName: record.bot.botName,
+            botHandle: record.bot.botHandle,
+            branch: record.branch,
+          })
+        : null
     const read =
       record.origin === 'bot_main'
         ? this.deps.botMainContext
         : record.origin === 'bot_work'
           ? this.deps.botWorkContext
           : undefined
-    if (!botId || !read) return null
+    if (!read) {
+      return remoteFallback()
+    }
     try {
       const text = await read(botId, sessionId)
       if (text && text.trim()) return text
       // Work a Bot on another computer sent: its home told it how to deliver when it started.
-      return record.origin === 'bot_work' && record.bot?.homeHostId && record.botContext
-        ? record.botContext
-        : null
+      return remoteFallback()
     } catch (error) {
       this.deps.diagnostics.log(
         'warn',
@@ -16081,6 +16251,11 @@ export class SessionManager {
         this.persist(live)
         break
       }
+      case 'titleFallback':
+        if (!live.replaying && live.turn === null && live.record.origin !== 'bot_main') {
+          this.maybeWriteTitle(live, { afterTurn: true })
+        }
+        break
       case 'ignored':
         this.deps.diagnostics.ignored(agentId, live.id, `${effect.variant}: ${effect.detail}`)
         break
@@ -16818,7 +16993,11 @@ export class SessionManager {
       ) {
         const pendingTurnId = live.unreadSuggestTurnId
         live.unreadSuggestTurnId = null
-        if (!this.nearPlanLimit(live)) {
+        if (
+          this.suggestionRouteOf(live.record, this.deps.agents.runtime(live.record.agentId)) ===
+            'codex' &&
+          !this.nearPlanLimit(live)
+        ) {
           void this.suggestBySample(live, pendingTurnId || null)
         }
       }
@@ -17218,7 +17397,15 @@ export class SessionManager {
       parentId: params.parentId ?? null,
       origin: params.bot ? 'bot_work' : 'user',
       ...(params.bot ? { bot: params.bot } : {}),
-      ...(params.bot && params.botContext ? { botContext: params.botContext } : {}),
+      ...(params.bot && params.botContext && hasActiveWorktree(worktree)
+        ? {
+            botContext: sanitizeLegacyBotWorkContext(params.botContext, {
+              botName: params.bot.botName,
+              botHandle: params.bot.botHandle,
+              branch: worktree?.branch ?? null,
+            }),
+          }
+        : {}),
       description: null,
       branch: worktree?.branch ?? null,
       ...(resolvedProvider.provider ? { provider: resolvedProvider.provider } : {}),
@@ -20813,7 +21000,7 @@ export class SessionManager {
       } else if (turn) {
         const givenBack = agentAddedNothing(live.thread, turn.entryId)
         if (givenBack) turn.attachments = []
-        this.finishTurn(live, turn, null)
+        this.finishTurn(live, turn, null, null, { reason: 'agent_stopped' })
         live.cutNoticeId = null
         this.emit(live, [
           {
@@ -20869,11 +21056,23 @@ export class SessionManager {
           ...(notice.description ? { detail: notice.description } : {}),
         }
         if (turn) {
-          live.record.lastTurn = this.failedTurn(
+          const cutLastTurn = this.failedTurn(
             live,
             notice.description ? `${notice.title}: ${notice.description}` : notice.title,
             now,
           )
+          const cutFailure = classifySessionFailure({
+            lastTurn: cutLastTurn,
+            agentStopped: true,
+            now,
+          })
+          live.record.lastTurn = cutFailure
+            ? {
+                ...cutLastTurn,
+                failureReason: cutFailure.reason,
+                ...(cutFailure.retryAt !== undefined ? { retryAt: cutFailure.retryAt } : {}),
+              }
+            : cutLastTurn
           this.planContinue(live.record)
         }
         this.persist(live)
@@ -23647,6 +23846,7 @@ export class SessionManager {
   private async migrateAndSweepPromptPrefixes(): Promise<void> {
     if (this.deps.file.readOnly) return
     const toMigrate: Array<{ record: SessionRecord; snapshot: PromptPrefixSnapshot }> = []
+    const refsToValidate: Array<{ record: SessionRecord; hash: string }> = []
     const dirtyIds: string[] = []
     for (const record of this.records.values()) {
       if (this.isArchived(record)) {
@@ -23655,7 +23855,11 @@ export class SessionManager {
       }
       const snapshot = record.promptPrefixSnapshot
       if (snapshot) {
-        if (record.acpSessionId !== '' && snapshot.acpSessionId === record.acpSessionId) {
+        if (
+          record.acpSessionId !== '' &&
+          snapshot.acpSessionId === record.acpSessionId &&
+          isFrozenPromptPrefixCompatible(record, snapshot)
+        ) {
           toMigrate.push({ record, snapshot })
         } else {
           delete record.promptPrefixSnapshot
@@ -23668,7 +23872,27 @@ export class SessionManager {
       ) {
         delete record.promptPrefixRef
         dirtyIds.push(record.id)
+      } else if (record.promptPrefixRef && record.origin === 'bot_work') {
+        refsToValidate.push({ record, hash: record.promptPrefixRef.hash })
       }
+    }
+    if (refsToValidate.length > 0) {
+      const byHash = new Map<string, SessionRecord[]>()
+      for (const { record, hash } of refsToValidate) {
+        const list = byHash.get(hash)
+        if (list) list.push(record)
+        else byHash.set(hash, [record])
+      }
+      await mapLimit([...byHash.entries()], 8, async ([hash, records]) => {
+        const payload = await this.promptPrefixes.get(hash)
+        if (!payload) return
+        for (const record of records) {
+          if (!isFrozenPromptPrefixCompatible(record, payload)) {
+            delete record.promptPrefixRef
+            dirtyIds.push(record.id)
+          }
+        }
+      })
     }
     if (toMigrate.length > 0) {
       const byHash = new Map<
@@ -23718,20 +23942,31 @@ export class SessionManager {
     const ref = record.promptPrefixRef
     if (ref && ref.acpSessionId === record.acpSessionId) {
       const payload = await this.promptPrefixes.get(ref.hash)
-      if (payload) return payload
+      if (payload) {
+        if (isFrozenPromptPrefixCompatible(record, payload)) return payload
+        // Stale or role/worktree-mismatched prefix (e.g. legacy Bot worktree/role cache on an
+        // in-place session): drop it so this attach rebuilds and re-freezes a valid prefix.
+        this.clearPromptPrefix(record)
+        if (this.records.get(record.id) === record) this.saveIndex(record.id)
+        return null
+      }
       // Missing or corrupt blob on disk: drop the dangling ref so this attach re-freezes cleanly.
       delete record.promptPrefixRef
       if (this.records.get(record.id) === record) this.saveIndex(record.id)
     }
     const legacy = record.promptPrefixSnapshot
     if (legacy && legacy.acpSessionId === record.acpSessionId) {
-      return {
+      const payload: PromptPrefixPayload = {
         memory: legacy.memory ? { text: legacy.memory.text } : null,
         botContext: legacy.botContext,
         ...(legacy.systemPromptAppend !== undefined
           ? { systemPromptAppend: legacy.systemPromptAppend }
           : {}),
       }
+      if (isFrozenPromptPrefixCompatible(record, payload)) return payload
+      this.clearPromptPrefix(record)
+      if (this.records.get(record.id) === record) this.saveIndex(record.id)
+      return null
     }
     return null
   }
@@ -23791,12 +24026,19 @@ export class SessionManager {
       sessionId,
       Boolean(runtime?.connection.systemPromptAppend || attach.systemPromptAppend !== undefined),
     )
+    const harness = harnessOf(record.agentId)
     if (
-      harnessOf(record.agentId) === 'antigravity' &&
+      harness === 'antigravity' &&
       record.origin !== 'subagent' &&
       attach.agySuggestRoute !== undefined
     ) {
       record.suggestRoute = attach.agySuggestRoute
+    } else if (
+      harness === 'codex' &&
+      record.origin !== 'subagent' &&
+      attach.codexSuggestRoute !== undefined
+    ) {
+      record.suggestRoute = attach.codexSuggestRoute
     }
   }
 
@@ -25716,11 +25958,17 @@ export class SessionManager {
       const title = fallbackTitle(content)
       if (title) {
         this.update(live, { title })
-        // The message a written title comes from, which the turn that starts now sends.
-        if (live.record.titleSource === undefined) {
-          live.titlePrompt = content
-          live.titleLanguage = language ?? live.titleLanguage ?? null
-        }
+      }
+      // Record the opening prompt for auto-titling: text prompts start on turn start, while
+      // media/attachment-only prompts defer until turn end to use the assistant reply context.
+      if (
+        live.record.titleSource === undefined &&
+        live.record.customTitle === undefined &&
+        approval !== true &&
+        (title !== null || content.some((part) => part.type === 'ref'))
+      ) {
+        live.titlePrompt = content
+        live.titleLanguage = language ?? live.titleLanguage ?? null
       }
     } else if (
       live.record.origin === 'bot_main' &&
@@ -25730,7 +25978,7 @@ export class SessionManager {
       this.canAutoTitleBotMain(live.record, { ignoreSetting: true })
     ) {
       // Bot 个人对话在创建时已写入首条消息原文作为占位标题；仍记录首条真实用户消息供首轮结束后自动生成短标题。
-      if (titleMessageText(content).trim() !== '') {
+      if (titleMessageText(content).trim() !== '' || content.some((part) => part.type === 'ref')) {
         live.titlePrompt = content
         live.titleLanguage = language ?? live.titleLanguage ?? null
       }
@@ -26821,7 +27069,9 @@ export class SessionManager {
       live.routineTurnStarted = true
       this.deps.routine?.current?.turnStarted(live.id)
     }
-    if (live.record.origin !== 'bot_main') this.maybeWriteTitle(live)
+    if (live.record.origin !== 'bot_main' && !this.defersFallbackTitleToTurnEnd(live)) {
+      this.maybeWriteTitle(live)
+    }
     void this.runTurn(live, turn)
   }
 
@@ -27023,11 +27273,39 @@ export class SessionManager {
   }
 
   /**
-   * Starts a written title for the message that gave the session its first title, when a turn of
-   * it starts (or ends for an eligible personal `bot_main` chat): once, and again on a later turn
-   * only after the last try failed 5 minutes ago.
+   * Whether an own-titling adapter with per-session fallback (`ownTitlesFor`) should defer Tutti's
+   * lightweight title writer until the turn settles, letting upstream hooks
+   * (`system/session_title_changed`) claim the title first without spawning a redundant hidden
+   * session or racing them.
    */
-  private maybeWriteTitle(live: Live): void {
+  private defersFallbackTitleToTurnEnd(live: Live): boolean {
+    const runtime = this.deps.agents.runtime(live.record.agentId)
+    if (!runtime) return false
+    return (
+      runtime.init.capabilities.ownTitles !== null &&
+      typeof runtime.connection.ownTitlesFor === 'function'
+    )
+  }
+
+  /**
+   * Whether this untitled session opened with a textless (image/media/attachment-only) prompt
+   * that must wait until turn completion to summarize from the assistant reply context.
+   */
+  private needsPostTurnTitle(live: Live): boolean {
+    return (
+      live.titlePrompt !== null &&
+      titleMessageText(live.titlePrompt).trim() === '' &&
+      live.record.titleSource === undefined &&
+      live.record.customTitle === undefined
+    )
+  }
+
+  /**
+   * Starts a written title for the opening message when a turn starts, or after turn completion
+   * for personal `bot_main` chats, own-titling fallback sessions, and textless (image/media-only)
+   * first messages: once, and again on a later turn only after the last try failed 5 minutes ago.
+   */
+  private maybeWriteTitle(live: Live, options?: { afterTurn?: boolean }): void {
     if (this.deps.workflowQuiet?.(live.id)) return
     const message = live.titlePrompt
     if (this.stopped || !message || live.titleWriting) return
@@ -27037,13 +27315,21 @@ export class SessionManager {
         ? live.record.titleSource === undefined && live.record.customTitle === undefined
         : live.record.origin === 'bot_main' && this.canAutoTitleBotMain(live.record)
     if (!eligible) return
-    if (titleMessageText(message).trim() === '') return
+    let source: { kind: 'message'; message: UserContent[] } | { kind: 'context'; context: string }
+    if (titleMessageText(message).trim() !== '') {
+      source = { kind: 'message', message }
+    } else {
+      if (!options?.afterTurn) return
+      const context = postTurnTitleContext(threadEntries(live.thread))
+      if (context === '') return
+      source = { kind: 'context', context }
+    }
     if (live.titleFailedAt !== null && this.now() - live.titleFailedAt < SUMMARY_RETRY_MS) {
       return
     }
     live.titleWriting = true
     const startSeq = this.titleMutationSeq.get(live.id) ?? 0
-    void this.writeTitle(live, message, live.titleLanguage, startSeq)
+    void this.writeTitle(live, source, live.titleLanguage, startSeq)
   }
 
   /** Ordered fallback candidates when the preferred or pinned lightweight agent is unavailable. */
@@ -27103,7 +27389,7 @@ export class SessionManager {
   /** Asks the lightweight model's hidden session for a title and applies it, unless another came meanwhile. */
   private async writeTitle(
     live: Live,
-    message: UserContent[],
+    source: { kind: 'message'; message: UserContent[] } | { kind: 'context'; context: string },
     language: string | null,
     startSeq: number,
   ): Promise<void> {
@@ -27111,10 +27397,20 @@ export class SessionManager {
     try {
       const runtime = await this.deps.agents.ensureReady(agentId)
       if (this.stopped) return
-      // Only an agent that titles none has Tutti pay for one; keep titleLanguage so an incoming
-      // upstream English title can still be localized into the sending client's UI language.
-      if (runtime.init.capabilities.ownTitles !== null) {
-        live.titlePrompt = null
+      // Only an agent (or session) that titles none has Tutti pay for one; keep titleLanguage so
+      // an incoming upstream English title can still be localized into the sending client's UI
+      // language, and keep titlePrompt when the adapter supports per-session own-title fallback.
+      const ownTitlesFor =
+        typeof runtime.connection.ownTitlesFor === 'function'
+          ? runtime.connection.ownTitlesFor.bind(runtime.connection)
+          : null
+      const ownTitles = ownTitlesFor
+        ? live.record.acpSessionId
+          ? ownTitlesFor(live.record.acpSessionId)
+          : undefined
+        : runtime.init.capabilities.ownTitles
+      if (ownTitles !== null) {
+        if (!ownTitlesFor) live.titlePrompt = null
         return
       }
       const { value: title } = await this.runLightTask({
@@ -27132,7 +27428,15 @@ export class SessionManager {
           id === agentId ? Promise.resolve(runtime) : this.deps.agents.ensureReady(id),
         run: async (writer, chosen, providerLaunch) => {
           if (this.stopped) return null
-          return this.askTitle(writer, chosen.model, message, language, providerLaunch)
+          return source.kind === 'message'
+            ? this.askTitle(writer, chosen.model, source.message, language, providerLaunch)
+            : this.askTitleFromContext(
+                writer,
+                chosen.model,
+                source.context,
+                language,
+                providerLaunch,
+              )
         },
       })
       if (this.stopped || title === null) return
@@ -27210,14 +27514,36 @@ export class SessionManager {
     })
   }
 
+  private async askTitleFromContext(
+    writer: Parameters<typeof writeSessionTitleFromContext>[0],
+    model: LightTarget['model'],
+    context: string,
+    language?: string | null,
+    providerLaunch?: SessionProviderLaunchSpec,
+  ): Promise<string> {
+    await mkdir(this.deps.reportsDir, { recursive: true })
+    const constraints = this.sessionTitleConstraints()
+    return writeSessionTitleFromContext(writer, {
+      dir: this.deps.reportsDir,
+      model,
+      context,
+      language: language ?? this.hostTitleLanguage(),
+      ...(constraints ? { constraints } : {}),
+      log: (line) => this.deps.diagnostics.log('warn', line),
+      ...(providerLaunch ? { providerLaunch } : {}),
+    })
+  }
+
   /** A title a hidden session wrote, under the user's and over the cut first line. */
   private applyWrittenTitle(live: Live, title: string, startSeq: number): void {
+    const cleaned = titleWithoutAhead(title).trim()
+    if (!cleaned) return
     if ((this.titleMutationSeq.get(live.id) ?? 0) !== startSeq) return
     const current = this.live.get(live.id)
     const record = current?.record ?? this.records.get(live.id)
     if (!record || record.customTitle !== undefined || record.titleSource !== undefined) return
     if (record.origin === 'bot_main' && !this.canAutoTitleBotMain(record)) return
-    this.commitWrittenTitle(live, current, record, title)
+    this.commitWrittenTitle(live, current, record, cleaned)
   }
 
   /**
@@ -29509,6 +29835,7 @@ export class SessionManager {
     turn: Turn,
     stopReason: StopReason | null,
     usage: TurnUsage | null = null,
+    failure: SessionEndedFailure | null = null,
   ): string | null {
     const first = !turn.ended
     turn.ended = true
@@ -29538,7 +29865,7 @@ export class SessionManager {
     turn.attachments = []
     this.deps.mcp?.turnEnded(live.id)
     this.deps.diagnostics.turnEnded(live.record.agentId, [live.id, live.record.acpSessionId])
-    this.reportTurn(live, turn, stopReason)
+    this.reportTurn(live, turn, stopReason, failure)
     // A turn ended by an error has no stop reason; its failure sets the ending.
     if (stopReason) {
       const endedAt = this.now()
@@ -29679,7 +30006,14 @@ export class SessionManager {
     ) {
       return
     }
-    record.lastTurn = { ...record.lastTurn, reason: 'limit', limit: lastTurnLimit(status, limit) }
+    const retryAt = sanitizeRetryAt(limit.resetsAt, this.now())
+    record.lastTurn = {
+      ...record.lastTurn,
+      reason: 'limit',
+      limit: lastTurnLimit(status, limit),
+      failureReason: 'usage_limit',
+      ...(retryAt !== undefined ? { retryAt } : {}),
+    }
     const backup = this.selectAutoSwitchBackup(
       record,
       live?.thread.session.config ?? this.deps.options?.get(record.agentId)?.config,
@@ -30702,9 +31036,16 @@ export class SessionManager {
     this.followAgentTurn(live)
     // An agent that lists its titles sends none in the thread: the turn's end reads the session's.
     this.maybeReadListedTitle(live, this.userMessages(live) === 1)
-    if (live.record.origin === 'bot_main' && stopReason !== 'cancelled') {
-      // Bot 个人对话延后到首轮结束再触发自动起名，避免与首轮内派发任务改名竞态或白耗额度。
-      this.maybeWriteTitle(live)
+    if (
+      stopReason !== 'cancelled' &&
+      (live.record.origin === 'bot_main' ||
+        this.defersFallbackTitleToTurnEnd(live) ||
+        this.needsPostTurnTitle(live))
+    ) {
+      // Defer personal Bot chats, own-titling fallback sessions, and textless (image/media-only)
+      // opening prompts until the turn settles so upstream hooks or in-turn renames win and
+      // assistant reply context is available without racing or spawning redundant hidden sessions.
+      this.maybeWriteTitle(live, { afterTurn: true })
     }
     this.checkpoint(live)
     this.refreshContext(live, 0, true)
@@ -31144,7 +31485,7 @@ export class SessionManager {
             }
           : undefined
       if (replay) turn.attachments = []
-      this.finishTurn(live, turn, null)
+      this.finishTurn(live, turn, null, null, { reason: 'context_overflow' })
       const existingNoticeId = error instanceof AgentRequestError ? error.noticeId : null
       const reuseNotice =
         existingNoticeId !== null && live.thread.byId[existingNoticeId]?.kind === 'notice'
@@ -31194,7 +31535,26 @@ export class SessionManager {
       !(error instanceof BotReportStallError) &&
       !isNonLimitTurnError(failureText) &&
       !(rawError !== undefined && isNonLimitTurnError(rawError))
-    const nextLastTurn = this.failedTurn(live, failureText, now, { allowLimit })
+    const rawLastTurn = this.failedTurn(live, failureText, now, { allowLimit })
+    const classifiedFailure = classifySessionFailure({
+      error,
+      mapped,
+      lastTurn: rawLastTurn,
+      conversionFailure: Boolean(conversionFailure),
+      contextOverflow,
+      stalled: error instanceof BotReportStallError,
+      agentStopped: closed,
+      now,
+    })
+    const nextLastTurn: LastTurn = classifiedFailure
+      ? {
+          ...rawLastTurn,
+          failureReason: classifiedFailure.reason,
+          ...(classifiedFailure.retryAt !== undefined
+            ? { retryAt: classifiedFailure.retryAt }
+            : {}),
+        }
+      : rawLastTurn
     const autoBackup =
       nextLastTurn.reason === 'limit' &&
       !turn.cancelRequested &&
@@ -31211,7 +31571,7 @@ export class SessionManager {
     if (autoBackup) {
       const canReplayDirect = !turn.byAgent && turn.entryId !== null && hadNoAgentOutput
       if (canReplayDirect) turn.attachments = []
-      this.finishTurn(live, turn, null)
+      this.finishTurn(live, turn, null, null, classifiedFailure)
       live.record.lastTurn = nextLastTurn
       if (closed) {
         live.connection = null
@@ -31244,7 +31604,7 @@ export class SessionManager {
       !turn.cancelRequested &&
       hadNoAgentOutput
     if (givenBack) turn.attachments = []
-    this.finishTurn(live, turn, null)
+    this.finishTurn(live, turn, null, null, classifiedFailure)
     live.record.lastTurn = nextLastTurn
     this.planContinue(live.record)
     const existingNoticeId =
@@ -31574,7 +31934,31 @@ export class SessionManager {
       })
       return
     }
-    this.finishTurn(live, turn, null)
+    const mappedConnect = agentError(error)
+    const rawConnectError = error instanceof Error ? error.message : undefined
+    const allowLimit =
+      mappedConnect.code !== 'auth_required' &&
+      !isNonLimitTurnError(mappedConnect.message) &&
+      !(rawConnectError !== undefined && isNonLimitTurnError(rawConnectError))
+    const failedAt = this.now()
+    const rawConnectLastTurn = this.failedTurn(live, mappedConnect.message, failedAt, {
+      allowLimit,
+    })
+    const connectFailure = classifySessionFailure({
+      error,
+      mapped: mappedConnect,
+      lastTurn: rawConnectLastTurn,
+      agentStopped: mappedConnect.code === 'agent_unavailable',
+      now: failedAt,
+    })
+    const nextConnectLastTurn: LastTurn = connectFailure
+      ? {
+          ...rawConnectLastTurn,
+          failureReason: connectFailure.reason,
+          ...(connectFailure.retryAt !== undefined ? { retryAt: connectFailure.retryAt } : {}),
+        }
+      : rawConnectLastTurn
+    this.finishTurn(live, turn, null, null, connectFailure)
     this.update(live, { turnStartedAt: null, turnStartUsed: null })
     this.pauseQueue(live)
     const failure = this.failStart(live, error, {
@@ -31583,12 +31967,7 @@ export class SessionManager {
       entryId: turn.entryId,
       ...(turn.interSession ? { interSession: true } : {}),
     })
-    const rawConnectError = error instanceof Error ? error.message : undefined
-    const allowLimit =
-      failure.code !== 'auth_required' &&
-      !isNonLimitTurnError(failure.message) &&
-      !(rawConnectError !== undefined && isNonLimitTurnError(rawConnectError))
-    live.record.lastTurn = this.failedTurn(live, failure.message, this.now(), { allowLimit })
+    live.record.lastTurn = nextConnectLastTurn
     const connectBackup =
       live.record.lastTurn.reason === 'limit' && !turn.cancelRequested
         ? this.selectAutoSwitchBackup(
@@ -32664,7 +33043,7 @@ export class SessionManager {
     return true
   }
 
-  /** Content-free counters for Antigravity hidden-marker suggestion outcomes. */
+  /** Content-free counters for hidden-marker suggestion outcomes. */
   get markerSuggestionCounts(): Readonly<Record<MarkerSuggestStatus, number>> {
     return { ...this.markerSuggestCounts }
   }
@@ -39252,7 +39631,12 @@ export class SessionManager {
    * message (or a steered follow-up prompt) came from it without `report: false`. Not while the
    * session closes, which the user or the host chose.
    */
-  private reportTurn(live: Live, turn: Turn, stopReason: StopReason | null): void {
+  private reportTurn(
+    live: Live,
+    turn: Turn,
+    stopReason: StopReason | null,
+    failure: SessionEndedFailure | null = null,
+  ): void {
     if (turn.suppressReport) return
     const entryId = turn.reportEntryId ?? turn.entryId
     if (entryId === null || this.stopped || live.closing) return
@@ -39272,7 +39656,9 @@ export class SessionManager {
     const completedAt = this.now()
     const round = turnRoundOf(live.thread, entryId)
     const pos = live.positions.get(entryId)
-    const text = reportText(agent, live.id, stopReason, round)
+    const endedFailure =
+      stopReason === null ? sanitizeSessionEndedFailure(failure, completedAt) : null
+    const text = reportText(agent, live.id, stopReason, round, endedFailure)
     this.reportsOwed.set(starterId, (this.reportsOwed.get(starterId) ?? 0) + 1)
     const from: FromSession = {
       sessionId: live.id,
@@ -39284,6 +39670,12 @@ export class SessionManager {
         completedAt,
         entryId,
         ...(pos !== undefined ? { pos } : {}),
+        ...(endedFailure
+          ? {
+              failureReason: endedFailure.reason,
+              ...(endedFailure.retryAt !== undefined ? { retryAt: endedFailure.retryAt } : {}),
+            }
+          : {}),
       },
     }
     const stopEpoch = this.reportStopEpoch.get(live.id) ?? 0
@@ -39322,24 +39714,26 @@ export class SessionManager {
     targetAgentName: string
     stopReason: StopReason | null
     round: number
+    failureReason?: SessionFailureReason
+    retryAt?: number
   }): Promise<void> {
-    const turnLabel = params.round >= 1 ? `the turn (round ${params.round})` : 'the turn'
-    const text =
-      params.stopReason === 'cancelled'
-        ? `Tutti: ${turnLabel} you asked the ${params.targetAgentName} session ${params.targetSessionId} ` +
-          `on host "${params.targetHostName}" (${params.targetHostId}) for was stopped (cancelled; partial/incomplete). ` +
-          `Do not treat it as completed or start duplicate follow-up work unless needed; inspect with ` +
-          `get_session(host: "${params.targetHostId}", id: "${params.targetSessionId}") if relevant.`
-        : `Tutti: ${turnLabel} you asked the ${params.targetAgentName} session ${params.targetSessionId} ` +
-          `on host "${params.targetHostName}" (${params.targetHostId}) for ${
-            params.stopReason === 'end_turn'
-              ? 'has ended'
-              : params.stopReason === 'refusal'
-                ? 'ended in a refusal'
-                : params.stopReason === null
-                  ? 'failed'
-                  : 'ended at a limit'
-          }. Read its reply with get_session(host: "${params.targetHostId}", id: "${params.targetSessionId}").`
+    const completedAt = this.now()
+    const endedFailure =
+      params.stopReason === null
+        ? sanitizeSessionEndedFailure(
+            { reason: params.failureReason, retryAt: params.retryAt },
+            completedAt,
+          )
+        : null
+    const text = crossHostReportText({
+      targetAgentName: params.targetAgentName,
+      targetSessionId: params.targetSessionId,
+      targetHostId: params.targetHostId,
+      targetHostName: params.targetHostName,
+      stopReason: params.stopReason,
+      round: params.round,
+      failure: endedFailure,
+    })
     const from: FromSession = {
       sessionId: params.targetSessionId,
       title: params.targetTitle,
@@ -39349,7 +39743,13 @@ export class SessionManager {
         agent: params.targetAgentName,
         stopReason: params.stopReason,
         round: params.round,
-        completedAt: this.now(),
+        completedAt,
+        ...(endedFailure
+          ? {
+              failureReason: endedFailure.reason,
+              ...(endedFailure.retryAt !== undefined ? { retryAt: endedFailure.retryAt } : {}),
+            }
+          : {}),
       },
     }
     await this.deliverReport(params.originSessionId, text, from)
@@ -39495,7 +39895,9 @@ export class SessionManager {
     options?: { allowRecoverGoneWorktree?: boolean },
   ): void {
     const record = this.recordOf(sessionId)
-    if (this.isArchived(record)) throw new HostError('restricted', t('session.archived'))
+    if (this.isArchived(record)) {
+      throw new HostError('restricted', t('session.archived'), { archived: true })
+    }
     if (this.isProjectArchived(record)) {
       throw new HostError('restricted', t('session.projectArchived'))
     }

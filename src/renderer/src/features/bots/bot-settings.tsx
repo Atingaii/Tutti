@@ -624,6 +624,7 @@ function BotIdentity({ bot, homeName }: { bot: BotView; homeName: string }) {
   const botsById = useBotsStore((s) => s.byId)
   const setPaused = useBotsStore((s) => s.setPaused)
   const uploadAvatar = useBotsStore((s) => s.uploadAvatar)
+  const applyPackAvatar = useBotsStore((s) => s.applyPackAvatar)
   const [name, setName] = useState(bot.name)
   const [seenName, setSeenName] = useState(bot.name)
   const [handle, setHandle] = useState(bot.handle)
@@ -701,7 +702,13 @@ function BotIdentity({ bot, homeName }: { bot: BotView; homeName: string }) {
                 botId={bot.id}
                 pendingUpload={upload}
                 onChange={(avatar: BotAvatarSpec) => {
-                  if (avatar.kind !== 'image') void save({ avatar })
+                  if (avatar.kind !== 'image' && avatar.kind !== 'pack') void save({ avatar })
+                }}
+                onPackSelect={(sel) => {
+                  setUpload(null)
+                  applyPackAvatar(bot.id, sel.packId, sel.avatarId, sel.palette).catch(
+                    (error: unknown) => toast(errorMessage(error), undefined, { tone: 'warning' }),
+                  )
                 }}
                 onUploadReady={(ready) => {
                   setUpload(ready)

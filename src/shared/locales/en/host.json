@@ -813,7 +813,8 @@
       "windowsShim": "{{path}} is a Windows script shim; Windows requires native {{exe}}",
       "versionUnread": "{{command}} --version failed: {{reason}}",
       "noRouter": "this build of Tutti lacks its session router"
-    }
+    },
+    "notInstalledByTutti": "{{agent}} is not installed by Tutti."
   },
   "environment": {
     "inherited": "Reload environment to pick up changes to PATH made after Tutti started.",
@@ -899,7 +900,13 @@
       "mergeRequestList": "Unexpected glab output: not a merge request list",
       "revList": "Unexpected rev-list count output: {{output}}",
       "show": "Unexpected git show output for {{oid}}"
-    }
+    },
+    "commitRenameOldPathOccupied": "Cannot commit {{path}} alone: its previous path {{oldPath}} is occupied by an unselected file or folder. Select it too or move it away first.",
+    "commitRenameAncestorOccupied": "Cannot commit {{path}} alone: unselected {{blockingPath}} blocks its previous path {{oldPath}}. Select {{blockingPath}} too or move it away first.",
+    "discardRenameOldPathOccupied": "Cannot discard {{path}} alone: restoring its previous path {{oldPath}} would overwrite an unselected file or folder. Select it too or move it away first.",
+    "discardRenameAncestorOccupied": "Cannot discard {{path}} alone: restoring {{oldPath}} would overwrite unselected {{blockingPath}}. Select {{blockingPath}} too or move it away first.",
+    "discardPathOccupied": "Cannot discard {{path}} alone: restoring it would overwrite or delete an unselected file or folder at {{path}}. Select it too or move it away first.",
+    "discardAncestorOccupied": "Cannot discard {{path}} alone: restoring {{path}} would overwrite unselected {{blockingPath}}. Select {{blockingPath}} too or move it away first."
   },
   "files": {
     "projectMissing": "The project folder does not exist",
@@ -1479,7 +1486,10 @@
     "didNotStart": "DeepSeek Harness did not start",
     "credentialsInvalid": "{{file}} is not valid YAML; fix it or remove the key there",
     "credentialsNotMap": "{{file}} does not hold a credential map",
-    "queryUnsupported": "This DeepSeek Harness runtime does not support {{command}} (session/query is unavailable). Update DeepSeek Harness to 0.2.2 or newer."
+    "queryUnsupported": "This DeepSeek Harness runtime does not support {{command}} (session/query is unavailable). Update DeepSeek Harness to 0.2.2 or newer.",
+    "emptyReply": "DeepSeek Harness ended the turn without a response.",
+    "emptyReplyAfterReasoning": "DeepSeek Harness finished reasoning without returning a response.",
+    "emptyReplyWithDetail": "DeepSeek Harness ended the turn without a response: {{detail}}"
   },
   "glm": {
     "account": {

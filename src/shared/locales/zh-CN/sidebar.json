@@ -33,7 +33,11 @@
     "customize": "自定义侧边栏…",
     "more": "更多",
     "moreAria": "更多隐藏页面",
-    "hiddenMeta": "已隐藏"
+    "hiddenMeta": "已隐藏",
+    "collapseAllGroups": "收起全部分组",
+    "expandAllGroups": "展开全部分组",
+    "marketplaceAttention_other": "市场中有 {{count}} 项需要处理",
+    "marketplaceUpdates_other": "有 {{count}} 个扩展可更新"
   },
   "search": {
     "placeholder": "搜索会话、Bot、需求、产物等",
@@ -312,7 +316,10 @@
       "confirm": "归档项目",
       "confirmStop": "停止并归档",
       "archived": "已归档项目 {{name}}",
-      "restored": "已恢复项目 {{name}}"
+      "restored": "已恢复项目 {{name}}",
+      "runningWorkUnknown": "Tutti 没能确认这里是否还有正在运行的工作。归档会停止仍在运行的工作。",
+      "runningWorkPartialUnknown": "Tutti 没能检查全部会话，其他正在运行的工作也可能会停止。",
+      "confirmAnyway": "仍要归档"
     },
     "remove": {
       "title": "移除 {{name}}？",
@@ -472,7 +479,18 @@
     "swarmLabel": "Swarm",
     "swarmActive": "Swarm · {{count}}",
     "swarmUntitled": "未命名 Swarm",
-    "swarmTooltip": "{{title}} · {{active}}/{{total}} 活跃 · {{posts}} 条留言"
+    "swarmTooltip": "{{title}} · {{active}}/{{total}} 活跃 · {{posts}} 条留言",
+    "archiveUnknownTitle": "无法确认运行中的工作，仍要归档？",
+    "archiveUnknownBody": "Tutti 没能确认这里是否还有正在运行的工作。归档会停止仍在运行的工作，撤销也不会恢复。",
+    "archiveUnknownConfirm": "仍要归档",
+    "archivePartialUnknown": "Tutti 没能检查所有电脑，其他正在运行的工作也可能会停止。",
+    "archiveStopsAllAndUnknown": "全部归档会停掉子会话正在跑的工作，且 Tutti 没能检查全部会话的状态。撤销也不会恢复。",
+    "archiveStopsBothAndUnknown": "归档会停掉正在跑的工作，且 Tutti 没能检查所有电脑的状态。撤销也不会恢复。",
+    "archiveUnknownAll": "Tutti 没能确认子会话是否还有正在运行的工作。全部归档会停止仍在运行的工作，撤销也不会恢复。",
+    "archiveUnknownBoth": "Tutti 没能确认这里是否还有正在运行的工作。归档会停止仍在运行的工作，撤销也不会恢复。",
+    "archiveAllAnyway": "仍要全部归档",
+    "deleteWorkUnknown": "Tutti 没能确认这里是否还有正在运行的工作。删除会停止仍在运行的工作。",
+    "deleteWorkPartialUnknown": "Tutti 没能检查所有电脑，其他正在运行的工作也可能会停止。"
   },
   "export": {
     "menu": "导出对话…",
@@ -504,7 +522,8 @@
     "subagent": "子智能体",
     "scheduled_other": "{{count}} 个定时唤醒",
     "background": "后台任务",
-    "terminal": "终端"
+    "terminal": "终端",
+    "unknown": "状态未知"
   },
   "import": {
     "title": "将会话导入 {{project}}",

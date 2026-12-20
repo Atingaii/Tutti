@@ -334,7 +334,7 @@ Tutti has a browser beside the conversation, which the user watches. Use it to o
 
 ## When
 
-Use it without being asked when it fits: after you change a page or a component, open it and check that it looks and works right before you end your turn; to reproduce a bug the user reports in a web app; whenever the user asks you to look at a page. It costs the user nothing, and they see what you see.
+Use it on demand when it fits: when a change affects visible UI rendering or user interaction, checking the page in Tutti's browser is recommended (not required for trivial or non-visual edits); to reproduce a bug the user reports in a web app; or whenever the user asks you to look at a page. Project instructions (such as \`AGENTS.md\`) and user preferences always take precedence when they specify a different verification workflow.
 
 ## Availability
 
@@ -685,9 +685,7 @@ export const SKILL_SPECS: readonly SkillSpec[] = [
     name: 'kettu-browser',
     topic: 'browser',
     description: () =>
-      'Load before you change how a web page or web app looks or works, to open and check the ' +
-      "change in Tutti's browser, which the user watches, before you finish; also to reproduce " +
-      'a bug in a web app, or to open a page the user asks for.',
+      'Open requested pages, reproduce bugs or check visible UI changes. Follow AGENTS.md and user preferences.',
     body: ({ passwords }, ref) => browser(ref, passwords),
   },
   {

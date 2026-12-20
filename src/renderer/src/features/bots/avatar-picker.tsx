@@ -2,8 +2,13 @@
 // older hosts can store and return it without a new preset schema.
 
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from 'react'
-import { ImageUploadIcon } from '@hugeicons/core-free-icons'
+import { ArrowRight01Icon, ImageUploadIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import {
+  resolveAvatarLocalizedName,
+  type AvatarPackAvatar,
+  type InstalledAvatarPack,
+} from '@shared/avatar-packs'
 import {
   BOT_AVATAR_MAX_BYTES,
   BOT_AVATAR_PALETTES,
@@ -13,6 +18,14 @@ import {
   type BotAvatarMimeType,
   type BotAvatarPalette,
 } from '@shared/bots'
+import { Icon } from '@renderer/components/affect/app-shell'
+import {
+  avatarPackHostKey,
+  EMPTY_AVATAR_PACKS,
+  useAvatarPacksStore,
+} from '@renderer/stores/avatar-packs'
+import { openMarketplace } from '@renderer/stores/view'
+import { botHost } from '@renderer/lib/host'
 import { Button } from '@renderer/components/ui/button'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { usesWorkspaceAccount } from '@renderer/lib/platform'
@@ -33,11 +46,30 @@ const SWATCH_COLOR: Record<BotAvatarPalette, CSSProperties> = {
   plum: { backgroundColor: 'var(--bot-avatar-plum-fg)' },
 }
 
+const TINTED_TILE_STYLE: Record<BotAvatarPalette, CSSProperties> = {
+  fox: { backgroundColor: 'var(--bot-avatar-fox-bg)', color: 'var(--bot-avatar-fox-fg)' },
+  slate: { backgroundColor: 'var(--bot-avatar-slate-bg)', color: 'var(--bot-avatar-slate-fg)' },
+  sage: { backgroundColor: 'var(--bot-avatar-sage-bg)', color: 'var(--bot-avatar-sage-fg)' },
+  indigo: { backgroundColor: 'var(--bot-avatar-indigo-bg)', color: 'var(--bot-avatar-indigo-fg)' },
+  amber: { backgroundColor: 'var(--bot-avatar-amber-bg)', color: 'var(--bot-avatar-amber-fg)' },
+  rose: { backgroundColor: 'var(--bot-avatar-rose-bg)', color: 'var(--bot-avatar-rose-fg)' },
+  cyan: { backgroundColor: 'var(--bot-avatar-cyan-bg)', color: 'var(--bot-avatar-cyan-fg)' },
+  plum: { backgroundColor: 'var(--bot-avatar-plum-bg)', color: 'var(--bot-avatar-plum-fg)' },
+}
+
 export interface PendingAvatarUpload {
   mimeType: BotAvatarMimeType
   dataBase64: string
   previewUrl: string
   winkfold?: string
+}
+
+export interface PendingPackAvatarSelection {
+  packId: string
+  avatarId: string
+  mode: AvatarPackAvatar['mode']
+  palette?: BotAvatarPalette
+  previewUrl: string | null
 }
 
 /** Center-crops an uploaded image to 160x160 and compresses it to <= 64 KB on canvas. */
@@ -79,18 +111,22 @@ export function AvatarPicker({
   value,
   name,
   botId,
+  hostId = botId ? botHost(botId) : null,
   pendingUpload,
   onChange,
   onUploadReady,
+  onPackSelect,
 }: {
   value: BotAvatarSpec
   name: string
   botId?: string
+  hostId?: string | null
   pendingUpload: PendingAvatarUpload | null
   onChange: (next: BotAvatarSpec) => void
   onUploadReady: (upload: PendingAvatarUpload | null) => void
+  onPackSelect?: (selection: PendingPackAvatarSelection) => void
 }) {
-  const { t } = useTranslation('bots')
+  const { t, i18n } = useTranslation('bots')
   const picked = pendingUpload?.winkfold
   const selection = useRef(0)
   const [tab, setTab] = useState<Tab>(
@@ -104,7 +140,17 @@ export function AvatarPicker({
   const inputRef = useRef<HTMLInputElement>(null)
   const prevKindRef = useRef(value.kind)
 
-  // Keep the active tab in sync when an external preset template replaces the avatar kind.
+  const hKey = avatarPackHostKey(hostId)
+  const packs: InstalledAvatarPack[] = useAvatarPacksStore(
+    (s) => s.packsByHost[hKey] ?? EMPTY_AVATAR_PACKS,
+  )
+  const packsEnabled = Boolean(onPackSelect)
+  const refreshPacks = useAvatarPacksStore((s) => s.refresh)
+
+  useEffect(() => {
+    if (packsEnabled) void refreshPacks(hostId)
+  }, [hostId, refreshPacks, packsEnabled])
+
   useEffect(() => {
     if (prevKindRef.current === value.kind) return
     prevKindRef.current = value.kind
@@ -117,7 +163,12 @@ export function AvatarPicker({
     )
   }, [value.kind, picked])
 
-  const currentPalette: BotAvatarPalette = value.kind === 'image' ? 'fox' : value.palette
+  const currentPalette: BotAvatarPalette =
+    value.kind === 'image'
+      ? 'fox'
+      : value.kind === 'pack'
+        ? (value.palette ?? 'fox')
+        : value.palette
   const currentPreset = (value.kind === 'preset' && botAvatarPreset(value.preset)) || 'fox'
   const chosen =
     picked ?? (value.kind === 'preset' ? winkfoldPreset(currentPreset, currentPalette) : null)
@@ -174,8 +225,10 @@ export function AvatarPicker({
     event.target.value = ''
     if (!file) return
     setUploadError(null)
+    const ticket = ++selection.current
     try {
       const compressed = await compressSquareAvatar(file)
+      if (ticket !== selection.current) return
       if (!compressed) {
         setUploadError(t('avatar.uploadTooLarge'))
         return
@@ -183,8 +236,51 @@ export function AvatarPicker({
       onUploadReady(compressed)
       onChange({ kind: 'image', file: 'avatar.webp' })
     } catch {
-      setUploadError(t('avatar.uploadTooLarge'))
+      if (ticket === selection.current) setUploadError(t('avatar.uploadTooLarge'))
     }
+  }
+
+  const pickPackCharacter = (pack: InstalledAvatarPack, av: AvatarPackAvatar) => {
+    selection.current++
+    onUploadReady(null)
+    const palette = av.mode === 'tinted' ? (av.defaultPalette ?? currentPalette) : undefined
+    const previewUrl = pack.previews?.[av.id] ?? null
+    if (onPackSelect) {
+      onPackSelect({
+        packId: pack.id,
+        avatarId: av.id,
+        mode: av.mode,
+        ...(palette ? { palette } : {}),
+        previewUrl,
+      })
+    }
+    onChange({
+      kind: 'pack',
+      packId: pack.id,
+      avatarId: av.id,
+      mode: av.mode,
+      ...(palette ? { palette } : {}),
+      file: `avatar-idle.${av.states.idle.split('.').pop() ?? 'svg'}`,
+    })
+  }
+
+  const handlePaletteChange = (palette: BotAvatarPalette) => {
+    if (value.kind === 'pack') {
+      const pack = packs.find((p) => p.id === value.packId)
+      const av = pack?.avatars.find((a) => a.id === value.avatarId)
+      if (onPackSelect && pack && av && av.mode === 'tinted') {
+        onPackSelect({
+          packId: pack.id,
+          avatarId: av.id,
+          mode: av.mode,
+          palette,
+          previewUrl: pack.previews?.[av.id] ?? null,
+        })
+      }
+      onChange({ ...value, palette })
+      return
+    }
+    onChange({ kind: 'preset', preset: currentPreset, palette })
   }
 
   return (
@@ -284,36 +380,103 @@ export function AvatarPicker({
             )}
           </>
         )}
-        {tab === 'preset' && !usesWorkspaceAccount && (
-          <div className="kbe-origami-grid">
-            {BOT_AVATAR_PRESETS.map((preset) => {
-              const active = value.kind === 'preset' && currentPreset === preset
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  title={t(`avatar.presets.${preset}`)}
-                  aria-pressed={active}
-                  data-active={active ? 'true' : undefined}
-                  onClick={() => onChange({ kind: 'preset', preset, palette: currentPalette })}
-                  className="kbe-origami-btn"
-                >
-                  <BotPresetGlyph
-                    preset={preset}
-                    palette={currentPalette}
-                    className="kbe-origami-btn__img"
-                  />
-                  <span className="kbe-origami-btn__name">
-                    {t(`avatar.shortPresets.${preset}`)}
+        {tab === 'preset' && (
+          <div className="flex flex-col gap-3">
+            {!usesWorkspaceAccount && (
+              <div className="kbe-origami-grid">
+                {BOT_AVATAR_PRESETS.map((preset) => {
+                  const active = value.kind === 'preset' && currentPreset === preset
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      title={t(`avatar.presets.${preset}`)}
+                      aria-pressed={active}
+                      data-active={active ? 'true' : undefined}
+                      onClick={() => onChange({ kind: 'preset', preset, palette: currentPalette })}
+                      className="kbe-origami-btn"
+                    >
+                      <BotPresetGlyph
+                        preset={preset}
+                        palette={currentPalette}
+                        className="kbe-origami-btn__img"
+                      />
+                      <span className="kbe-origami-btn__name">
+                        {t(`avatar.shortPresets.${preset}`)}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            {packs.map((pack) => (
+              <div
+                key={pack.id}
+                className="border-t border-(--border-subtle) pt-3 flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between gap-2 text-caption">
+                  <span className="font-medium text-(--text-primary)">{pack.name}</span>
+                  <span className="text-(--text-tertiary)">
+                    {t('avatar.packStatesCount', { count: pack.states.length })}
                   </span>
-                </button>
-              )
-            })}
+                </div>
+                <div className="kbe-origami-grid">
+                  {pack.avatars.map((av) => {
+                    const active =
+                      value.kind === 'pack' && value.packId === pack.id && value.avatarId === av.id
+                    const avName = resolveAvatarLocalizedName(av.name, av.locales, i18n.language)
+                    const previewUrl = pack.previews?.[av.id]
+                    const tileStyle =
+                      av.mode === 'tinted'
+                        ? TINTED_TILE_STYLE[currentPalette]
+                        : TINTED_TILE_STYLE.slate
+                    return (
+                      <button
+                        key={av.id}
+                        type="button"
+                        title={avName}
+                        aria-pressed={active}
+                        data-active={active ? 'true' : undefined}
+                        onClick={() => pickPackCharacter(pack, av)}
+                        className="kbe-origami-btn"
+                      >
+                        <span
+                          className="kbe-origami-btn__img overflow-hidden block"
+                          style={tileStyle}
+                        >
+                          {previewUrl ? (
+                            <img
+                              src={previewUrl}
+                              alt={avName}
+                              draggable={false}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : null}
+                        </span>
+                        <span className="kbe-origami-btn__name">{avName}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+
+            {(value.kind === 'pack' ? value.mode === 'tinted' : !usesWorkspaceAccount) &&
+              paletteRow(handlePaletteChange)}
+
+            <div className="flex items-center justify-between gap-2 border-t border-(--border-subtle) pt-2.5 text-caption text-(--text-tertiary)">
+              <span>{t('avatar.packsHint')}</span>
+              <button
+                type="button"
+                className="inline-flex shrink-0 items-center gap-1 font-medium text-(--control-on) hover:underline"
+                onClick={() => openMarketplace({ tab: 'themes', hostId })}
+              >
+                {t('avatar.browsePacks')}
+                <Icon icon={ArrowRight01Icon} size={13} />
+              </button>
+            </div>
           </div>
         )}
-        {tab === 'preset' &&
-          !usesWorkspaceAccount &&
-          paletteRow((palette) => onChange({ kind: 'preset', preset: currentPreset, palette }))}
 
         {tab === 'monogram' && (
           <div className="kbe-monogram-bar">

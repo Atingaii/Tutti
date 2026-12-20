@@ -25,6 +25,10 @@ import { codeSpans } from '@renderer/features/session/entries/helpers'
 import { planReset } from '@renderer/features/sidebar/plan-usage'
 import { confirmCliUpdate } from '@renderer/features/updates/command-confirm-model'
 import {
+  balanceLabel,
+  calendarDate,
+  planAmount,
+  planBalance,
   exhaustedSecondaryText,
   limitLabel,
   limitWindowName,
@@ -587,7 +591,7 @@ export function UsageGroup({
   running: boolean
 }) {
   const { request } = useHostScope()
-  const { t } = useTranslation(['settings', 'composer'])
+  const { t } = useTranslation(['settings', 'composer', 'usage'])
   const view = useLimitView()
   const now = useNow()
   const [checkingFor, setCheckingFor] = useState<string | null>(null)
@@ -606,6 +610,8 @@ export function UsageGroup({
   const readings = usePlanReadings()
   // The account's newest reading, which may be another host's.
   const limits = newestLimits(readings, status)
+  const balances = status.balances ?? []
+  const hasUsage = limits.length > 0 || balances.length > 0
   const observed = Math.max(0, ...limits.map((l) => l.observedAt)) || null
   const readable = limitsReadable(status)
   // 识别重置时刻已过但仍停留在旧快照的窗口，停留页面或刚进入页面时立刻自动补刷。
@@ -665,7 +671,7 @@ export function UsageGroup({
   const readError = localError ?? status.limitsError ?? null
   const verifyAction = resolveLimitsErrorAction(status, readError, localError)
   const actions =
-    limits.length > 0 && readable ? (
+    hasUsage && readable ? (
       <>
         {observed && (
           <span className="k-muted">
@@ -702,10 +708,25 @@ export function UsageGroup({
     const level = stale ? 'ok' : limitLevel(limit)
     const resetText =
       !stale && limit.resetsAt !== null ? (planReset(limit.resetsAt, now) ?? undefined) : undefined
+    const unit =
+      limit.amount?.unit === 'credits'
+        ? t('usage:limits.units.credits')
+        : limit.amount?.unit === 'requests'
+          ? t('usage:limits.units.premiumRequests')
+          : limit.amount?.unit
+    const amountText = limit.amount
+      ? planAmount(
+          limit.amount.used,
+          limit.amount.total,
+          limit.amount.unit,
+          unit ?? limit.amount.unit,
+        )
+      : undefined
+    const description = [amountText, resetText].filter(Boolean).join(' · ') || undefined
     return (
       <RowFrame
         key={limit.window}
-        text={<RowText name={limitLabel(limit)} description={resetText} />}
+        text={<RowText name={limitLabel(limit)} description={description} />}
       >
         <Meter
           long
@@ -717,6 +738,33 @@ export function UsageGroup({
           })}
         />
       </RowFrame>
+    )
+  })
+
+  const balanceRows = balances.map((item) => {
+    const expiresText =
+      item.expiresAt != null && item.expiresAt > 0
+        ? t(item.expiresAt <= now ? 'usage:limits.expiredOn' : 'usage:limits.expiresOn', {
+            date: calendarDate(item.expiresAt),
+          })
+        : undefined
+    return (
+      <Fact
+        key={`balance:${item.label}/${item.currency}`}
+        name={balanceLabel(item.label)}
+        description={expiresText}
+        mono
+      >
+        {planBalance(
+          item.amount,
+          item.currency,
+          item.currency === 'credits'
+            ? t('usage:limits.units.credits')
+            : item.currency === 'requests'
+              ? t('usage:limits.units.premiumRequests')
+              : item.currency,
+        )}
+      </Fact>
     )
   })
 
@@ -747,19 +795,22 @@ export function UsageGroup({
   )
 
   const showCheckRow =
-    limits.length === 0 &&
+    !hasUsage &&
     !limitsReason &&
     !(reading && status.capabilities.reports) &&
     !(status.signIn === 'required' && status.capabilities.reports) &&
     limitsReadable(status) &&
     (!running || Boolean(readError))
-  const showReadError = Boolean(readError) && (limits.length > 0 || showCheckRow)
+  const showReadError = Boolean(readError) && (hasUsage || showCheckRow)
 
   return (
     <section className="k-group" aria-label={t('agents.usage')}>
       <GroupLabel group={{ id: 'usage', label: t('agents.usage'), actions }} />
-      {limits.length > 0 ? (
-        <RowGroup>{limitRows}</RowGroup>
+      {hasUsage ? (
+        <RowGroup>
+          {limitRows}
+          {balanceRows}
+        </RowGroup>
       ) : limitsReason ? (
         <p className="k-reading">{limitsReason}</p>
       ) : reading && status.capabilities.reports ? (
@@ -792,16 +843,18 @@ export function UsageGroup({
 /** A name and its value; "Not reported" while the agent has not said. */
 export function Fact({
   name,
+  description,
   mono,
   children,
 }: {
   name: string
+  description?: ReactNode
   mono?: boolean
   children: ReactNode
 }) {
   const { t } = useTranslation('settings')
   return (
-    <RowFrame text={<RowText name={name} />}>
+    <RowFrame text={<RowText name={name} description={description} />}>
       {children ? (
         // A mask's box reaches past the column, so its blur ends where the text above does.
         <span

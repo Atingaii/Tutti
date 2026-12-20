@@ -12,10 +12,10 @@ import {
   type SessionFormat,
   type SessionState,
 } from './session-records'
-import { scanZcodeDb } from './zcode'
+import { createZCodeReader } from './zcode-cli'
 
 function locationsFor(format: SessionFormat): LogReader['locations'] {
-  return (env, home, platform = process.platform) => {
+  return (env, home, platform = process.platform, extraPaths) => {
     const p = platform === 'win32' ? path.win32 : path.posix
     const variable = (key: string) => getEnv(env, key, platform)?.trim()
     const [folder] = configLocations(
@@ -36,7 +36,10 @@ function locationsFor(format: SessionFormat): LogReader['locations'] {
       case 'qoder':
         return [p.join(root, 'projects'), p.join(root, 'logs', 'sessions')]
       case 'zcode':
-        return [p.join(root, 'cli', 'db', 'db.sqlite'), p.join(root, 'projects')]
+        return [
+          ...createZCodeReader().locations(env, home, platform, extraPaths),
+          p.join(root, 'projects'),
+        ]
     }
   }
 }
@@ -161,7 +164,8 @@ export function sessionReader(format: SessionFormat, agentId: AgentId = format):
       let failure: Error | undefined
       if (format === 'zcode') {
         try {
-          found = await scanZcodeDb(ctx, agentId, roots.shift()!)
+          roots.splice(0, roots.length - 1)
+          found = await createZCodeReader(agentId).scan(ctx)
         } catch {
           ctx.signal.throwIfAborted()
           failure = new Error('Could not read the ZCode usage database')

@@ -65,7 +65,8 @@
     "allAgents": "全部智能体",
     "scopeNotes": {
       "computer": "Tutti 和各智能体自己的日志",
-      "kettu": "只算 Tutti 运行的轮次"
+      "kettu": "只算 Tutti 运行的轮次",
+      "enableComputer": "开启后同时读取本机各智能体的外部日志"
     },
     "computer": "电脑"
   },
@@ -232,7 +233,13 @@
       "next": "未来 7 天",
       "none": "未来 7 天没有窗口重置。",
       "row": "{{window}}：{{time}}重置，{{percent}}"
-    }
+    },
+    "readingShort": "正在读取",
+    "failedNote": "读不到套餐用量",
+    "recoverIn": "{{time}}后恢复",
+    "workspaceAiCredits": "Workspace AI 积分",
+    "expiresOn": "{{date}} 到期",
+    "expiredOn": "已于 {{date}} 过期"
   },
   "activity": {
     "title": "活动",
@@ -314,7 +321,8 @@
     "model": "模型",
     "project": "项目",
     "remove": "取消{{kind}}筛选：{{name}}",
-    "clearAll": "清除筛选"
+    "clearAll": "清除筛选",
+    "clearAgent": "清除智能体筛选"
   },
   "export": {
     "button": "导出",
@@ -429,6 +437,14 @@
       "button": "清除…",
       "title": "清除 Tutti 的用量记录？",
       "confirm": "清除记录"
+    },
+    "logToggle": "扫描 {{agent}} 的本地日志",
+    "logDisabled": "已关闭扫描",
+    "customPaths": {
+      "add": "添加路径",
+      "save": "添加",
+      "placeholder": "输入自定义日志目录或数据库路径",
+      "remove": "移除路径 {{path}}"
     }
   },
   "timeOfDay": {
@@ -455,7 +471,8 @@
     "error": {
       "sign-in-expired": "登录已过期，运行一次 Codex 让它续期。",
       "details": "没能读到重置卡的到期时间。",
-      "failed": "没能读到重置卡，这里是上次读到的。"
+      "failed": "没能读到重置卡，这里是上次读到的。",
+      "detailsShort": "没能读到到期时间"
     },
     "confirm": {
       "title": "使用一张重置卡？",
@@ -471,7 +488,10 @@
       "nothing_to_reset": "{{account}} 没有可重置的用量。",
       "no_credit": "这张重置卡已不可用。",
       "already_redeemed": "这张重置卡已经用过了。"
-    }
+    },
+    "label": "重置卡",
+    "cardsCount_other": "{{count}} 张",
+    "earliestUntil": "最早 {{time}} 到期"
   },
   "foot": {
     "prices": "费用按 {{date}} 的 API 价格估算",
@@ -514,5 +534,82 @@
     "hint": "统计工作流步骤和委派子会话，发起对话单独计量。",
     "empty": "当前筛选范围内暂无工作流用量",
     "update": "请更新所选电脑上的 Tutti 以查看工作流用量。"
+  },
+  "banner": {
+    "dismiss": "关闭提示",
+    "externalOff": {
+      "title": "当前仅统计 Tutti 内对话",
+      "description": "在终端、IDE 或其他客户端运行的用量尚未计入。开启本机日志统计后将自动补齐全部历史与外部用量（仅读 token、模型与时间，不读内容）。",
+      "description_web": "在 {{host}} 的终端、IDE 或其他客户端运行的用量尚未计入。开启日志统计后将自动补齐全部历史与外部用量（仅读 token、模型与时间，不读内容）。"
+    },
+    "partialHosts": {
+      "title": "部分电脑未开启本机日志统计",
+      "description": "{{hosts}} 当前仅统计 Tutti 内对话，这些电脑上在 Tutti 之外运行的用量尚未计入。"
+    }
+  },
+  "tabs": {
+    "label": "用量统计和套餐额度",
+    "usage": "用量统计",
+    "todayTokens": "今天的 token",
+    "last30": "近 30 天 <b>{{tokens}}</b>",
+    "last30Cost": "近 30 天 <b>{{tokens}}</b> · 约 <b>{{cost}}</b>",
+    "noRecentUsage": "近 30 天没有用量"
+  },
+  "quota": {
+    "title": "套餐额度",
+    "refresh": "重新读取额度",
+    "readingTime": "正在读取…",
+    "allModels": "所有模型",
+    "thisMonth": "本月",
+    "hoverHint": "悬停一行，看窗口的时间过去了多少",
+    "viewAccountUsage": "看这个账号的用量",
+    "usingCredits": "正在用积分",
+    "usingExtraUsage": "正在用额外用量",
+    "creditsNote": "用完的窗口先用积分",
+    "creditsOutWaiting": "积分也用完了，等窗口恢复",
+    "failedLastReadKept": "上次读取 {{ago}}，上面是那时的数",
+    "notYetLong": "还没有报告套餐用量。这个 Agent 下次发请求后就会读到。",
+    "remainingOnly": "剩余 {{amount}}",
+    "cardsLabel": "各账号的套餐额度",
+    "reorderHint": "拖动卡片调整顺序，也可以按住 Alt 键并按方向键。",
+    "cardMoved": "已将 {{name}} 移到第 {{position}} 位。",
+    "tile": {
+      "none": "没有套餐账号",
+      "noneFoot": "用订阅登录的 Agent 会显示在这里",
+      "reachedUnit_other": "个窗口已用完",
+      "paceOutUnit_other": "个窗口会提前用完",
+      "outShort_other": "<b>{{count}}</b> 个会提前用完",
+      "nextReset": "<b>{{time}}</b>后有重置",
+      "ok": "都够用",
+      "tightest": "最紧的窗口 <b>{{percent}}%</b>"
+    },
+    "sort": {
+      "label": "排序",
+      "risk": "风险最高",
+      "reset": "最快恢复",
+      "name": "账号名称",
+      "custom": "自定义顺序",
+      "customHint": "拖动卡片排，左下角弹层里也按这个顺序"
+    },
+    "tip": {
+      "used": "已用",
+      "left": "剩余",
+      "windowPassed": "窗口已过去",
+      "windowLeft": "窗口还剩",
+      "atPace": "照现在的速度",
+      "runsOutAt": "约 {{time}} 用完",
+      "projectedAtReset": "重置时约 {{percent}}%",
+      "status": "状态",
+      "resets": "重置"
+    },
+    "empty": {
+      "title": "还没有用订阅登录的 Agent",
+      "description": "用 Claude、ChatGPT 或 Google 的订阅登录后，这里会显示每个账号 5 小时和 7 天的窗口还剩多少、什么时候重置。用 API key 的 Agent 按量计费，没有套餐额度，在用量统计里看。",
+      "openSettings": "打开设置 › Agents"
+    },
+    "footer": {
+      "withUnreported_other": "{{name}} 不报告套餐额度；用 API key 或自定义服务商的 Agent 没有套餐，只在用量统计里。",
+      "apiKeyOnly": "用 API key 或自定义服务商的 Agent 没有套餐额度，只在用量统计里。"
+    }
   }
 }

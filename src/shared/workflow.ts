@@ -12,6 +12,71 @@ import {
 } from './permission-modes'
 import type { AgentId, HarnessId } from './thread'
 
+export const MAX_STEP_INPUT_ATTACHMENTS = 10
+export const STEP_INPUT_ATTACHMENT_NAME_CHARS = 255
+export const STEP_INPUT_ATTACHMENT_PATH_CHARS = 1_024
+export const STEP_INPUT_ATTACHMENT_DATA_CHARS = 512 * 1024
+
+export interface StepInputAttachment {
+  kind: 'image' | 'file'
+  name: string
+  /** Optional local file path on the host. */
+  path?: string
+  mimeType?: string
+  /** Optional inline image data URL preview (bounded size). */
+  dataUrl?: string
+  /** Optional host attachment id uploaded via `attachments.add`. */
+  attachmentId?: string
+}
+
+const STEP_INPUT_ATTACHMENT_ID = /^[A-Za-z0-9_-]{1,128}$/
+
+export function isStepInputAttachment(value: unknown): value is StepInputAttachment {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const item = value as Record<string, unknown>
+  if (item.kind !== 'image' && item.kind !== 'file') return false
+  if (
+    typeof item.name !== 'string' ||
+    item.name.includes('\0') ||
+    item.name.trim().length === 0 ||
+    item.name.length > STEP_INPUT_ATTACHMENT_NAME_CHARS
+  ) {
+    return false
+  }
+  if (
+    item.path !== undefined &&
+    (typeof item.path !== 'string' ||
+      item.path.includes('\0') ||
+      item.path.trim().length === 0 ||
+      item.path.length > STEP_INPUT_ATTACHMENT_PATH_CHARS)
+  ) {
+    return false
+  }
+  if (
+    item.mimeType !== undefined &&
+    (typeof item.mimeType !== 'string' ||
+      item.mimeType.includes('\0') ||
+      item.mimeType.length > 120)
+  ) {
+    return false
+  }
+  if (
+    item.dataUrl !== undefined &&
+    (typeof item.dataUrl !== 'string' ||
+      !item.dataUrl.startsWith('data:image/') ||
+      item.dataUrl.length > STEP_INPUT_ATTACHMENT_DATA_CHARS)
+  ) {
+    return false
+  }
+  if (
+    item.attachmentId !== undefined &&
+    (typeof item.attachmentId !== 'string' || !STEP_INPUT_ATTACHMENT_ID.test(item.attachmentId))
+  ) {
+    return false
+  }
+  return true
+}
+
 export const WORKFLOW_FORMAT = 1
 export const WORKFLOW_FILE_BYTES = 256 * 1024
 export const MAX_WORKFLOW_STEPS = 30

@@ -32,6 +32,7 @@ export const VISIBILITY_ICON: Record<ListingVisibility, IconSvgElement> = {
 }
 
 export function kindOf(kind: PublishKind): ItemKind {
+  if (kind === 'avatar-pack') return 'avatarPack'
   return kind === 'mcp-server' ? 'mcp' : kind === 'agent-plugin' ? 'plugin' : kind
 }
 

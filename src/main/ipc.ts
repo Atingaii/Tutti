@@ -1,3 +1,4 @@
+import { isRetiredHarness } from '@shared/agents'
 import { updateRelayProxy } from './artifacts/policy'
 import { workspaceRequest } from './workspace-request'
 import { randomUUID } from 'node:crypto'
@@ -111,6 +112,7 @@ import type { GenUiFrames } from './genui/frames'
 import type { Avatars } from './avatars'
 import { ReportError, type Reports } from './report'
 import type { BrowserViews } from './browser/views'
+import { BrowserExtensionUpdater } from './browser/extension-updates'
 import type { ExternalBrowserManager } from './browser/external'
 import type { SiteIcons } from './browser/site-icons'
 import { originOf } from './browser/origins'
@@ -413,7 +415,8 @@ function on<C extends keyof IpcSendContract>(
 }
 
 function harnessId(value: unknown): HarnessId {
-  if (!isHarnessId(value)) throw new Error(`Unknown harness "${String(value)}"`)
+  if (!isHarnessId(value) || isRetiredHarness(value))
+    throw new Error(`Unknown harness "${String(value)}"`)
   return value
 }
 
@@ -1978,6 +1981,11 @@ export function registerIpcHandlers({
   handle('browser:load-site-icon', 1, (_, url) => siteIcons.link(browserUrl(url)))
   // Records only the site, never an icon: those come from the browser's own pages.
   handle('browser:site-opened', 1, (_, url) => siteIcons.visited(browserUrl(url)))
+  const extensionUpdater = new BrowserExtensionUpdater(
+    () => app.getPath('downloads'),
+    (file) => shell.showItemInFolder(file),
+  )
+  handle('browser:extension-save', 0, () => extensionUpdater.save())
   handle('browser:external-status', 0, () => externalBrowser.status())
   handle('browser:external-test', 0, () => externalBrowser.testConnection())
   handle('browser:external-disconnect', 0, () => externalBrowser.disconnect())

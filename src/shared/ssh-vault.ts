@@ -335,6 +335,7 @@ export interface SshCredentialUpsertInput {
   authType: SshAuthType
   privateKey?: string
   passphrase?: string
+  clearPassphrase?: boolean
   password?: string
   keyFilePath?: string
   agentProvider?: SshAgentProvider

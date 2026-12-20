@@ -1175,7 +1175,10 @@ export interface ExternalExtensionPingResult {
   error?: string
 }
 
+export type BrowserExtensionSaveResult = 'saved' | 'storage-error' | 'failed'
+
 export interface ExternalBrowserStatus {
+  extensionUpdate?: { version: string; outdatedInstanceIds: string[] } | null
   connected: boolean
   browserName: string | null
   browserVersion: string | null

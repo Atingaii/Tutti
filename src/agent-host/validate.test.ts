@@ -3929,6 +3929,89 @@ describe('worktree requests', () => {
     ).toMatchObject({
       stepModel: { mode: 'auto', pool: null },
     })
+    // #7074: optionalStepInputAttachments must preserve valid attachmentId and reject unsafe ids.
+    expect(
+      posix['tasks.retry']({
+        taskId: 't-0123456789ab',
+        stepId: 'brief',
+        attachments: [
+          {
+            kind: 'file',
+            name: ' brief.txt ',
+            mimeType: 'text/plain',
+            attachmentId: '550e8400-e29b-41d4-a716-446655440000',
+          },
+        ],
+      }),
+    ).toEqual({
+      taskId: 't-0123456789ab',
+      stepId: 'brief',
+      attachments: [
+        {
+          kind: 'file',
+          name: 'brief.txt',
+          mimeType: 'text/plain',
+          attachmentId: '550e8400-e29b-41d4-a716-446655440000',
+        },
+      ],
+    })
+    expect(
+      posix['tasks.restartStep']({
+        taskId: 't-0123456789ab',
+        roundId: 'build',
+        attachments: [
+          {
+            kind: 'file',
+            name: 'brief.txt',
+            mimeType: 'text/plain',
+            attachmentId: 'att_7074-ok',
+          },
+        ],
+      }),
+    ).toEqual({
+      taskId: 't-0123456789ab',
+      roundId: 'build',
+      attachments: [
+        {
+          kind: 'file',
+          name: 'brief.txt',
+          mimeType: 'text/plain',
+          attachmentId: 'att_7074-ok',
+        },
+      ],
+    })
+    for (const badId of [
+      '',
+      '   ',
+      '../secret',
+      'nested/id',
+      'win\\id',
+      'id\0null',
+      'has space',
+      'a'.repeat(129),
+    ]) {
+      rejects(() =>
+        posix['tasks.restartStep']({
+          taskId: 't-0123456789ab',
+          roundId: 'build',
+          attachments: [{ kind: 'file', name: 'brief.txt', attachmentId: badId }],
+        }),
+      )
+    }
+    rejects(() =>
+      posix['tasks.retry']({
+        taskId: 't-0123456789ab',
+        stepId: 'brief',
+        attachments: [{ kind: 'file', name: 'brief\0.txt', path: '/repo/brief.txt' }],
+      }),
+    )
+    rejects(() =>
+      posix['tasks.retry']({
+        taskId: 't-0123456789ab',
+        stepId: 'brief',
+        attachments: [{ kind: 'file', name: 'brief.txt', path: '/repo/brief\0.txt' }],
+      }),
+    )
     rejects(() =>
       posix['tasks.start']({
         projectPath: '/repo',
@@ -4439,6 +4522,26 @@ describe('worktree requests', () => {
       posix['autofix.toggle']({
         projectPath: '/p',
         pr: { ...validPr, crossRepository: 'yes' },
+      }),
+    )
+    expect(
+      posix['autofix.toggle']({
+        projectPath: '/p',
+        pr: { ...validPr, checks: { ...validPr.checks, unknown: true } },
+        enabled: true,
+      }).pr.checks.unknown,
+    ).toBe(true)
+    expect(
+      posix['autofix.toggle']({
+        projectPath: '/p',
+        pr: { ...validPr, checks: { ...validPr.checks, unknown: false } },
+        enabled: true,
+      }).pr.checks.unknown,
+    ).toBeUndefined()
+    rejects(() =>
+      posix['autofix.toggle']({
+        projectPath: '/p',
+        pr: { ...validPr, checks: { ...validPr.checks, unknown: 'yes' } },
       }),
     )
     rejects(() =>

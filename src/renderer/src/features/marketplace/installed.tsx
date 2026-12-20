@@ -53,6 +53,12 @@ import {
   useMcpToolChanges,
 } from './hooks'
 import { buildAgentImportSummary, formatSourceList } from './import-model'
+import { InstalledAvatarPacksSection } from './avatar-packs-ui'
+import {
+  avatarPackHostKey,
+  EMPTY_AVATAR_PACKS,
+  useAvatarPacksStore,
+} from '@renderer/stores/avatar-packs'
 import { InstalledThemesSection } from './installed-themes'
 import { DiscoverCard } from './market-card'
 import { McpSignIn } from './mcp-library'
@@ -223,6 +229,15 @@ export function InstalledView({
   }, [useMarketplaceStore])
 
   const filter = subtabToFilter(subtab)
+  const packs = useAvatarPacksStore(
+    (s) => s.packsByHost[avatarPackHostKey(scope.hostId)] ?? EMPTY_AVATAR_PACKS,
+  )
+  const refreshPacks = useAvatarPacksStore((s) => s.refresh)
+  useEffect(() => {
+    void refreshPacks(scope.hostId)
+  }, [scope.hostId, refreshPacks])
+  const packCount = packs.filter((p) => matchesText([p.name, p.description, p.id], query)).length
+
   const servers = useKeptServers(query)
   const keptSkills = useSettingsStore((s) => s.settings.marketplace.skills)
   const filteredSkills = useMemo(
@@ -693,7 +708,7 @@ export function InstalledView({
     )
   }, [installedThemes, query])
   const extensionsCount = pluginsCount + skillsCount + mcpCount + workflowsCount
-  const totalCount = extensionsCount + installedThemes.length
+  const totalCount = extensionsCount + installedThemes.length + packs.length
 
   const starterCards = useMemo(() => {
     if (totalCount > 0) return []
@@ -780,7 +795,7 @@ export function InstalledView({
     {
       id: 'themes',
       label: t('marketplace:page.tabs.themes'),
-      count: themesCount,
+      count: themesCount + packCount,
       targetSubtab: 'themes',
     },
   ]
@@ -1050,6 +1065,9 @@ export function InstalledView({
         />
       )}
 
+      {(filter === 'all' || filter === 'themes') && (
+        <InstalledAvatarPacksSection query={query} compact={filter === 'all'} />
+      )}
       {showBuiltIn && <BuiltIntoKettuSection summary={builtInSummary} />}
 
       {reviewServer && (

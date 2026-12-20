@@ -1,3 +1,4 @@
+import { GIT_CONFIG_PATTERN, readRemoteBranchUpstream } from './status'
 // Light summaries of a project's repositories, for choosing which one to look at: one status and
 // one config read each, a few at a time, kept for a few seconds. None of them is watched.
 
@@ -11,6 +12,7 @@ import {
   parsePorcelainEntries,
   parsePorcelainStatus,
   pickRemote,
+  resolvePushTarget,
   type ParseGitlabRemoteOptions,
 } from './parse'
 
@@ -53,7 +55,7 @@ export async function readRepositorySummary(
 ): Promise<GitPart> {
   const [status, config] = await Promise.all([
     run(exec, root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal']),
-    run(exec, root, ['config', '-z', '--get-regexp', '^(remote\\..+\\.url|branch\\..+\\.remote)$']),
+    run(exec, root, ['config', '-z', '--get-regexp', GIT_CONFIG_PATTERN]),
   ])
   if (!status || status.failure !== null || status.code !== 0) return FAILED
   const parsed = parsePorcelainStatus(status.stdout)
@@ -61,17 +63,37 @@ export async function readRepositorySummary(
   // An unborn branch has a name in git's output but no commit to compare.
   const unborn = parsed.oid === null
   const branch = unborn ? null : parsed.branch
-  const published = parsed.upstream !== null && parsed.ahead !== null
-  // Exit code 1 means no entry matched.
-  const remote =
+  const configEntries =
     config && config.failure === null && config.code === 0
-      ? pickRemote(parseConfigEntries(config.stdout), branch)
+      ? parseConfigEntries(config.stdout)
       : null
+  const remote = configEntries ? pickRemote(configEntries, branch) : null
+  let upstreamName: string | null =
+    parsed.upstream !== null && parsed.ahead !== null ? parsed.upstream : null
+  let ahead = upstreamName !== null ? (parsed.ahead ?? 0) : 0
+  let behind = upstreamName !== null ? parsed.behind : 0
+  if (parsed.oid !== null && parsed.upstream === null && branch !== null && configEntries) {
+    const push = resolvePushTarget(configEntries, branch, gitlabOptions)
+    if (push.kind === 'remote' && push.setUpstream) {
+      const inferred = await readRemoteBranchUpstream(
+        exec,
+        root,
+        push.remote,
+        push.branch,
+        parsed.oid,
+      )
+      if (inferred !== null) {
+        upstreamName = inferred.upstream.name
+        ahead = inferred.upstream.ahead
+        behind = inferred.upstream.behind
+      }
+    }
+  }
   return {
     branch,
-    upstream: published ? parsed.upstream : null,
-    ahead: published ? (parsed.ahead ?? 0) : 0,
-    behind: published ? parsed.behind : 0,
+    upstream: upstreamName,
+    ahead,
+    behind,
     changed: entries.paths.length + entries.untrackedPaths.length + entries.folders.length,
     github: remote ? parseGithubRemote(remote.url) : null,
     gitlab: remote ? parseGitlabRemote(remote.url, gitlabOptions) : null,

@@ -540,6 +540,7 @@ const KIND_NAMES: Record<PublishableKind, string> = {
   'mcp-server': 'MCP server',
   'agent-plugin': 'plugin',
   theme: 'theme',
+  'avatar-pack': 'Bot avatar pack',
 }
 
 /** A skill and a workflow have no version of their own: Tutti numbers them. */

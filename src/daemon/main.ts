@@ -1116,8 +1116,12 @@ async function run(
         )
       }
       await prepareDataFolder(data)
+      const program =
+        process.platform === 'darwin'
+          ? await realpath(process.execPath).catch(() => process.execPath)
+          : process.execPath
       const script = await realpath(process.argv[1]!)
-      const launch = serviceCommand(process.execPath, script, process.env, SERVICE_ENV)
+      const launch = serviceCommand(program, script, process.env, SERVICE_ENV)
       if (workspace) {
         launch.env.NODE_USE_SYSTEM_CA = '1'
         launch.env.NODE_USE_ENV_PROXY = '1'

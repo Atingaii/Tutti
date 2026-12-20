@@ -1,3 +1,5 @@
+import { hasQuotaOrRateLimitJsonError } from '../errors'
+import type { Platform } from '@shared/platform'
 // A connection to Claude Code through the Claude Agent SDK, which runs in the agent host. Each open
 // session is one SDK query with streaming input, and so one Claude Code process, spawned through
 // the host so that it is recorded and stopped as the agent's own.
@@ -30,6 +32,7 @@ import {
   type McpServer,
   type ModelTokens,
   type OpenedSession,
+  type OwnTitles,
   type PermissionAnswer,
   type PromptBlock,
   type PromptResult,
@@ -52,9 +55,12 @@ import { frontmatter } from '../marketplace/frontmatter'
 import {
   addTokenTotals,
   firstUserMessage,
+  isPreambleSummaryTitle,
   mergeConfig,
   repeatsFirstMessage,
+  titleWithoutAhead,
   toolEntryId,
+  withoutAhead,
   type MapperContext,
   type MapperEffect,
   type MapperOutput,
@@ -79,6 +85,7 @@ import {
   DEFAULT_MODEL,
   defaultModeFromSettings,
   effortLevelsForModel,
+  modelInfo,
   OPTION_IDS,
   resolveListedModel,
   settingsModel,
@@ -115,6 +122,7 @@ import { folderHooks, heldEnv, heldHelpers } from './project-hooks'
 import { declaredServers } from './project-mcp'
 import {
   configuredClaudeAccount,
+  effectiveClaudeEnv,
   hasClaudeAuthToken,
   hasCustomClaudeBaseUrl,
   mapAccount,
@@ -265,6 +273,164 @@ class Input implements AsyncIterable<UserInput> {
   }
 }
 
+const CLAUDE_MODEL_ALIASES: ReadonlySet<string> = new Set([
+  'default',
+  'haiku',
+  'sonnet',
+  'opus',
+  'fable',
+  'best',
+  'opusplan',
+])
+
+const RECOGNIZED_CLAUDE_MODEL_ID =
+  /^(?:(?:[a-z0-9-]+\.)?anthropic\.)?claude-(?:\d+(?:[.-]\d+)?-)?(?:haiku|sonnet|opus|fable|instant)(?:[-@.\w:]*)$/i
+
+const UNRECOGNIZED_MODEL_ERROR = /\bunrecognized_model\b|unrecognized model/i
+
+/**
+ * Whether `raw` names a standard Anthropic/Bedrock/Vertex Claude model or alias that Claude Code's
+ * internal `generate_session_title` recognizes without logging `unrecognized_model`.
+ */
+export function isRecognizedClaudeModel(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.includes('/')) return false
+  const base = trimmed
+    .replace(/\[[^\]]*\]$/, '')
+    .trim()
+    .toLowerCase()
+  if (!base) return false
+  return CLAUDE_MODEL_ALIASES.has(base) || RECOGNIZED_CLAUDE_MODEL_ID.test(base)
+}
+
+export interface SessionTitleConfig {
+  customGateway: boolean
+  smallFastModel: string | null
+  defaultHaikuModel: string | null
+  configuredModel: string | null
+}
+
+/**
+ * Whether Claude Code's `generate_session_title` control request can run safely for this session
+ * without hitting `[claude-code:unrecognized_model]` on custom gateways or non-Anthropic model ids.
+ */
+export function canUseClaudeGenerateSessionTitle(params: {
+  customGateway: boolean
+  smallFastModel: string | null
+  defaultHaikuModel: string | null
+  configuredModel: string | null
+  choiceModel: string
+  observedModel: string | null
+  listedModels: readonly ModelInfo[]
+  nativeTitleFailed?: boolean
+}): boolean {
+  if (params.nativeTitleFailed) return false
+  if (params.smallFastModel !== null && !isRecognizedClaudeModel(params.smallFastModel)) {
+    return false
+  }
+  if (params.defaultHaikuModel !== null && !isRecognizedClaudeModel(params.defaultHaikuModel)) {
+    return false
+  }
+  if (!params.customGateway) return true
+  if (params.choiceModel && params.choiceModel !== DEFAULT_MODEL) {
+    if (!isRecognizedClaudeModel(params.choiceModel)) return false
+    const listed = modelInfo(params.listedModels, params.choiceModel)
+    if (listed?.resolvedModel && !isRecognizedClaudeModel(listed.resolvedModel)) return false
+    return true
+  }
+  const defaultResolved =
+    params.listedModels.find((model) => model.value === DEFAULT_MODEL)?.resolvedModel ?? null
+  for (const candidate of [params.observedModel, defaultResolved, params.configuredModel]) {
+    if (candidate && !isRecognizedClaudeModel(candidate)) return false
+  }
+  return true
+}
+
+/**
+ * Classifies whether a Claude Code turn error requires sign-in.
+ * Checks structured JSON `type`/`code` for quota or rate-limit rejections first so HTTP 403
+ * gateway quota errors (which the CLI may tag as `authentication_failed`) stay ordinary errors.
+ */
+export function isClaudeSignInError(
+  failure: string | null,
+  text: string,
+  notice?: string | null,
+): boolean {
+  if (hasQuotaOrRateLimitJsonError(text)) return false
+  if (notice && notice !== text && hasQuotaOrRateLimitJsonError(notice)) return false
+  return failure === 'authentication_failed' || SIGN_IN_TEXT.test(text)
+}
+
+export interface TurnAssistantReply {
+  messageId: string
+  /** Non-empty text blocks observed across `assistant` frames for this message. */
+  blocks: string[]
+  /** Non-empty text blocks from the most recent `assistant` frame for this message. */
+  lastFrameBlocks: string[]
+  /** Text blocks accumulated from `stream_event` `text_delta` chunks for this message. */
+  streamedBlocks: string[]
+  /** Whether this message included a client tool call (`tool_use` / `mcp_tool_use`). */
+  hasToolUse: boolean
+}
+
+const NORMAL_RESULT_STOP_REASONS: ReadonlySet<string> = new Set(['end_turn', 'stop_sequence'])
+
+function normalizeReplyText(text: string): string {
+  return text.replace(/\r\n?/g, '\n').trim()
+}
+
+function replyMatchesResultText(reply: TurnAssistantReply, resultText: string): boolean {
+  const target = normalizeReplyText(resultText)
+  if (!target) return false
+  const candidates = new Set<string>()
+  const add = (value: string): void => {
+    const normalized = normalizeReplyText(value)
+    if (normalized) candidates.add(normalized)
+  }
+  for (const rawList of [reply.blocks, reply.lastFrameBlocks, reply.streamedBlocks]) {
+    const list = rawList.filter((item) => item !== '')
+    if (list.length === 0) continue
+    add(list.join(''))
+    add(list.join('\n'))
+    add(list.join('\n\n'))
+    add(list[list.length - 1]!)
+  }
+  return candidates.has(target)
+}
+
+/**
+ * Detects a false-positive `result.is_error` on a normally completed Claude Code turn where
+ * `result.result` repeats the already-completed non-synthetic assistant reply instead of
+ * carrying a genuine error.
+ */
+export function isFalseErrorClaudeResult(
+  result: ResultMessage,
+  lastReply: TurnAssistantReply | null,
+  failure: string | null,
+): boolean {
+  if (!result.is_error || result.subtype !== 'success') return false
+  if (failure !== null || !lastReply || lastReply.hasToolUse) return false
+  if (
+    Array.isArray(result.errors) &&
+    result.errors.some((item) => typeof item === 'string' && item.trim() !== '')
+  ) {
+    return false
+  }
+  const apiErrorStatus = (result as { api_error_status?: unknown }).api_error_status
+  if (
+    (typeof apiErrorStatus === 'number' && apiErrorStatus >= 400) ||
+    (typeof apiErrorStatus === 'string' && apiErrorStatus.trim() !== '')
+  ) {
+    return false
+  }
+  if (result.terminal_reason != null && result.terminal_reason !== 'completed') return false
+  if (result.stop_reason != null && !NORMAL_RESULT_STOP_REASONS.has(result.stop_reason)) {
+    return false
+  }
+  if (typeof result.result !== 'string' || !result.result.trim()) return false
+  return replyMatchesResultText(lastReply, result.result)
+}
+
 interface Turn {
   resolve(result: PromptResult): void
   reject(error: unknown): void
@@ -279,6 +445,8 @@ interface Turn {
   notice: string | null
   /** The kind of error such a message names, such as `authentication_failed`. */
   failure: string | null
+  /** Latest non-synthetic, non-error top-level assistant reply observed in this turn. */
+  lastReply: TurnAssistantReply | null
   /** The agent messages' text, for `collect`. */
   texts: string[] | null
   /** The agent's text as it streams, for `answer`. */
@@ -336,6 +504,10 @@ interface Session {
   titleForRev: number | null
   /** A title request already running. */
   titling: Promise<void> | null
+  /** Effective gateway and model env used to decide whether `generate_session_title` is safe. */
+  titleConfig: SessionTitleConfig
+  /** Set once `generateSessionTitle` failed on a custom gateway or with `unrecognized_model`. */
+  nativeTitleFailed: boolean
   /** The value ultracode inherits from Claude Code's settings; null until resolved. */
   ultracodeDefault: boolean | null
   /** What a session at its default effort runs at, besides the model's own default. */
@@ -397,6 +569,7 @@ function newTurn(
     error: null,
     notice: null,
     failure: null,
+    lastReply: null,
     texts,
     onText: null,
     byAgent: false,
@@ -713,6 +886,12 @@ export class ClaudeConnection implements AgentConnection {
 
   get unpromptedSessions(): boolean {
     return this.hiddenSessions
+  }
+
+  ownTitlesFor(sessionId: string): OwnTitles | null | undefined {
+    const session = this.sessions.get(sessionId)
+    if (!session) return undefined
+    return this.canGenerateSessionTitle(session) ? 'sent' : null
   }
 
   offersFullAccess(): boolean {
@@ -1280,6 +1459,9 @@ export class ClaudeConnection implements AgentConnection {
     const bare = hidden === 'sample' || hidden === 'titles'
     const sources = hidden === 'titles' || hidden === 'limits' || bare ? [] : USER_SOURCES
     const settings = await this.settings(cwd, sources)
+    const cliPlatform: Platform =
+      this.context.platform ??
+      (process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin')
     const allowBypass = allowsBypassPermissions(this.env)
     const modes = availableModes(allowBypass)
     const mode =
@@ -1327,6 +1509,13 @@ export class ClaudeConnection implements AgentConnection {
       titleRev: 0,
       titleForRev: null,
       titling: null,
+      titleConfig: {
+        customGateway: false,
+        smallFastModel: null,
+        defaultHaikuModel: null,
+        configuredModel: null,
+      },
+      nativeTitleFailed: false,
       ultracodeDefault: settings.known ? settings.values.ultracode === true : null,
       inheritedEffort: {
         env: this.env.CLAUDE_CODE_EFFORT_LEVEL,
@@ -1346,11 +1535,7 @@ export class ClaudeConnection implements AgentConnection {
     const providerFlagEnv =
       options.providerLaunch?.claudeFlagEnv ??
       (options.officialProviderIsolation
-        ? buildOfficialClaudeIsolationEnv(
-            settings.values,
-            this.env,
-            process.platform as import('@shared/platform').Platform,
-          )
+        ? buildOfficialClaudeIsolationEnv(settings.values, this.env, cliPlatform)
         : undefined)
     const env: QueryOptions['env'] = {
       ...this.env,
@@ -1419,6 +1604,43 @@ export class ClaudeConnection implements AgentConnection {
           modelSettings: forwarded.modelSettings,
         }
       }
+    }
+    const baseSettingsEnv =
+      typeof settings.values.env === 'object' &&
+      settings.values.env !== null &&
+      !Array.isArray(settings.values.env)
+        ? (settings.values.env as Record<string, unknown>)
+        : {}
+    const flagEnv =
+      typeof flags.env === 'object' && flags.env !== null && !Array.isArray(flags.env)
+        ? (flags.env as Record<string, unknown>)
+        : {}
+    const effectiveTitleSettings: Record<string, unknown> = {
+      ...settings.values,
+      env: { ...baseSettingsEnv, ...flagEnv },
+    }
+    session.titleConfig = {
+      customGateway:
+        Boolean(options.providerLaunch) ||
+        hasCustomClaudeBaseUrl(env as Env, effectiveTitleSettings, cliPlatform),
+      smallFastModel: effectiveClaudeEnv(
+        env as Env,
+        effectiveTitleSettings,
+        'ANTHROPIC_SMALL_FAST_MODEL',
+        cliPlatform,
+      ),
+      defaultHaikuModel: effectiveClaudeEnv(
+        env as Env,
+        effectiveTitleSettings,
+        'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+        cliPlatform,
+      ),
+      configuredModel:
+        (typeof flags.model === 'string' && flags.model.trim() ? flags.model.trim() : null) ??
+        effectiveClaudeEnv(env as Env, effectiveTitleSettings, 'ANTHROPIC_MODEL', cliPlatform) ??
+        (typeof settings.values.model === 'string' && settings.values.model.trim()
+          ? settings.values.model.trim()
+          : null),
     }
     const servers = bare ? [] : (options.mcpServers ?? [])
     const provided = new Set(servers.map((server) => server.name))
@@ -1854,11 +2076,23 @@ export class ClaudeConnection implements AgentConnection {
         this.setChoice(session, 'mode', system.permissionMode)
       } else if (system.subtype === 'elicitation_complete') {
         this.pageDone(message as ElicitationCompleteMessage)
+      } else if (system.subtype === 'session_title_changed') {
+        if (session.options.hidden) return
       }
     } else if (message.type === 'user') {
+      const user = message as UserMessage
       // 某些 CLI 路径在后台任务完成后可能跳过 init/running 直接回放 <task-notification> 唤醒新一轮。
-      if (!turn && !session.options.hidden && isTaskNotificationUser(message as UserMessage)) {
+      if (!turn && !session.options.hidden && isTaskNotificationUser(user)) {
         turn = this.agentTurn(session)
+      }
+      if (
+        turn &&
+        !user.parent_tool_use_id &&
+        !user.agent_id &&
+        Array.isArray(user.message.content) &&
+        user.message.content.some((block) => block.type === 'tool_result')
+      ) {
+        turn.lastReply = null
       }
     } else if (message.type === 'assistant') {
       const assistant = message as AssistantMessage
@@ -1874,15 +2108,47 @@ export class ClaudeConnection implements AgentConnection {
         if (turn && top) {
           turn.notice = text || assistant.error || null
           turn.failure = assistant.error ?? null
+          turn.lastReply = null
         }
         if (synthetic && assistant.error) return
       }
       if (top && !synthetic) {
         if (assistant.message.model) session.model = assistant.message.model
         session.uuids.set(assistant.message.id, assistant.uuid)
-        const text = assistant.message.content
-          .flatMap((block) => (block.type === 'text' ? [(block as { text: string }).text] : []))
-          .join('')
+        const contentBlocks = Array.isArray(assistant.message.content)
+          ? assistant.message.content
+          : []
+        const textBlocks = contentBlocks.flatMap((block) =>
+          block.type === 'text' &&
+          typeof (block as { text?: unknown }).text === 'string' &&
+          (block as { text: string }).text !== ''
+            ? [(block as { text: string }).text]
+            : [],
+        )
+        const text = textBlocks.join('')
+        if (turn && !assistant.error) {
+          turn.notice = null
+          turn.failure = null
+          const hasToolUse = contentBlocks.some(
+            (block) => block.type === 'tool_use' || block.type === 'mcp_tool_use',
+          )
+          const messageId = assistant.message.id ?? ''
+          if (turn.lastReply && messageId !== '' && turn.lastReply.messageId === messageId) {
+            if (textBlocks.length > 0) {
+              turn.lastReply.blocks.push(...textBlocks)
+              turn.lastReply.lastFrameBlocks = [...textBlocks]
+            }
+            if (hasToolUse) turn.lastReply.hasToolUse = true
+          } else {
+            turn.lastReply = {
+              messageId,
+              blocks: [...textBlocks],
+              lastFrameBlocks: [...textBlocks],
+              streamedBlocks: [],
+              hasToolUse,
+            }
+          }
+        }
         if (text) {
           turn?.texts?.push(text)
           this.noteTitle(session, text)
@@ -1901,6 +2167,46 @@ export class ClaudeConnection implements AgentConnection {
       const top = !stream.parent_tool_use_id && !stream.agent_id
       if (!turn && top && event.type === 'message_start' && !session.options.hidden) {
         turn = this.agentTurn(session)
+      }
+      if (turn && top) {
+        if (event.type === 'message_start') {
+          if (event.message?.model === SYNTHETIC_MODEL) {
+            turn.lastReply = null
+          } else if (event.message?.id) {
+            turn.lastReply = {
+              messageId: event.message.id,
+              blocks: [],
+              lastFrameBlocks: [],
+              streamedBlocks: [],
+              hasToolUse: false,
+            }
+          }
+        } else if (event.type === 'content_block_start' && turn.lastReply) {
+          const blockType = event.content_block?.type
+          if (blockType === 'tool_use' || blockType === 'mcp_tool_use') {
+            turn.lastReply.hasToolUse = true
+          } else if (blockType === 'text') {
+            const initial =
+              typeof (event.content_block as { text?: unknown }).text === 'string'
+                ? (event.content_block as { text: string }).text
+                : ''
+            turn.lastReply.streamedBlocks.push(initial)
+          }
+        } else if (
+          event.type === 'content_block_delta' &&
+          event.delta?.type === 'text_delta' &&
+          event.delta.text &&
+          turn.lastReply
+        ) {
+          turn.notice = null
+          turn.failure = null
+          if (turn.lastReply.streamedBlocks.length === 0) {
+            turn.lastReply.streamedBlocks.push(event.delta.text)
+          } else {
+            turn.lastReply.streamedBlocks[turn.lastReply.streamedBlocks.length - 1] +=
+              event.delta.text
+          }
+        }
       }
       if (
         turn?.onText &&
@@ -1922,7 +2228,27 @@ export class ClaudeConnection implements AgentConnection {
       this.context.hooks.ignored(session.id, what)
       return
     }
-    for (const delivery of deliveries) this.deliverWithWakeupHandoff(session, delivery, holdWakeup)
+    const isTitleChange =
+      message.type === 'system' && (message as SystemMessage).subtype === 'session_title_changed'
+    for (const delivery of deliveries) {
+      const wrapped = isTitleChange
+        ? {
+            ...delivery,
+            map: (ctx: MapperContext): MapperOutput => {
+              const mapped = delivery.map(ctx)
+              if (
+                mapped.effects.some((effect) => effect.kind === 'title' && effect.title !== null)
+              ) {
+                // Claude Code already pushed a title; stop local generation from clobbering it.
+                session.titleText = null
+                session.titleForRev = null
+              }
+              return mapped
+            },
+          }
+        : delivery
+      this.deliverWithWakeupHandoff(session, wrapped, holdWakeup)
+    }
   }
 
   /** 判断当前系统事件是否表示回合间隙有后台任务自然结束，需要短暂保活等待 Claude Code 推送唤醒回合。 */
@@ -2100,12 +2426,14 @@ export class ClaudeConnection implements AgentConnection {
     const aborted =
       result.terminal_reason === 'aborted_streaming' || result.terminal_reason === 'aborted_tools'
     turn.error = null
-    if (turn.cancelled || aborted) turn.stopReason = 'cancelled'
-    else if (result.stop_reason === 'max_tokens') turn.stopReason = 'max_tokens'
+    if (turn.cancelled || aborted) {
+      turn.stopReason = 'cancelled'
+      turn.lastReply = null
+    } else if (result.stop_reason === 'max_tokens') turn.stopReason = 'max_tokens'
     else if (result.stop_reason === 'refusal') turn.stopReason = 'refusal'
     else if (result.subtype === 'error_max_turns' || result.subtype === 'error_max_budget_usd') {
       turn.stopReason = 'max_turn_requests'
-    } else if (result.is_error) {
+    } else if (result.is_error && !isFalseErrorClaudeResult(result, turn.lastReply, turn.failure)) {
       const text =
         (result.subtype === 'success' ? result.result : result.errors?.join('\n')) ||
         turn.notice ||
@@ -2119,6 +2447,12 @@ export class ClaudeConnection implements AgentConnection {
       )
       if (missing) session.stale = true
     } else {
+      if (result.is_error) {
+        this.context.hooks.log(
+          'warn',
+          `Ignoring false is_error on completed Claude Code result for session ${session.id} (stop_reason=${String(result.stop_reason)}, terminal_reason=${String(result.terminal_reason ?? '')})`,
+        )
+      }
       turn.stopReason = 'end_turn'
     }
     // 不发送状态事件的旧版 CLI、收到 result 时已处于 idle 的会话、主动中断的回合，
@@ -2170,6 +2504,23 @@ export class ClaudeConnection implements AgentConnection {
     return run
   }
 
+  private canGenerateSessionTitle(session: Session): boolean {
+    return canUseClaudeGenerateSessionTitle({
+      ...session.titleConfig,
+      choiceModel: session.choices.model,
+      observedModel: session.model,
+      listedModels: session.models,
+      nativeTitleFailed: session.nativeTitleFailed,
+    })
+  }
+
+  private emitTitleFallback(session: Session): void {
+    this.deliver({
+      sessionId: session.id,
+      map: () => ({ patches: [], effects: [{ kind: 'titleFallback' }] }),
+    })
+  }
+
   /** Asks once. A title is kept only once it is accepted, so a failed ask can be repeated. */
   private async askTitle(session: Session): Promise<void> {
     const asked = session.titleText?.trim() ?? ''
@@ -2185,22 +2536,32 @@ export class ClaudeConnection implements AgentConnection {
       )
       const stored = info?.customTitle?.trim() ? info.customTitle : null
       if (stored && !repeatsFirstMessage(stored, asked)) title = stored
-      if (!title && query?.generateSessionTitle) {
+      if (!title && query?.generateSessionTitle && this.canGenerateSessionTitle(session)) {
         generated = true
         // Not persisted yet: a title that only repeats the message must not block the next ask.
         title = await query.generateSessionTitle(asked, { persist: false })
       }
     } catch (error) {
-      this.context.hooks.log(
-        'warn',
-        `Could not read the title of ${session.id}: ${errorText(error)}`,
-      )
+      const detail = errorText(error)
+      this.context.hooks.log('warn', `Could not read the title of ${session.id}: ${detail}`)
+      if (
+        generated &&
+        (session.titleConfig.customGateway || UNRECOGNIZED_MODEL_ERROR.test(detail))
+      ) {
+        session.nativeTitleFailed = true
+        this.emitTitleFallback(session)
+      }
       return
     }
-    const value = title?.replace(/\s+/g, ' ').trim() ?? ''
+    if (session.titleText === null) return
+    const value = title ? titleWithoutAhead(title).replace(/\s+/g, ' ').trim() : ''
     if (!value || !this.keepTitle(session, value, asked)) {
       // The same text gets one answer. Text that arrived while asking, after a repeat, is asked.
       if (!value || session.titleRev === rev) session.titleForRev = session.titleRev
+      if (generated && !value && session.titleConfig.customGateway) {
+        session.nativeTitleFailed = true
+        this.emitTitleFallback(session)
+      }
       return
     }
     session.titleText = null
@@ -2223,9 +2584,11 @@ export class ClaudeConnection implements AgentConnection {
     this.deliver({
       sessionId: session.id,
       map: (ctx) => {
+        const firstMessage = firstUserMessage(ctx.thread)
         if (
-          repeatsFirstMessage(value, firstUserMessage(ctx.thread)) ||
-          repeatsFirstMessage(value, asked)
+          repeatsFirstMessage(value, firstMessage) ||
+          repeatsFirstMessage(value, asked) ||
+          isPreambleSummaryTitle(value, firstMessage)
         ) {
           return { patches: [], effects: [] }
         }
@@ -2402,7 +2765,9 @@ export class ClaudeConnection implements AgentConnection {
       sessionId: session.id,
       blocks: content.map((block) => block.type),
     })
-    const text = blocks.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n')
+    const text = withoutAhead(
+      blocks.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n'),
+    )
     this.noteTitle(session, `\n${text}\n`)
     // Claude Code keeps it as the message's uuid in the transcript, where a rewind finds it.
     const uuid = randomUUID()
@@ -2747,17 +3112,16 @@ export class ClaudeConnection implements AgentConnection {
         const effort = session.choices.effort
         if (effort !== DEFAULT_EFFORT && !levels.includes(effort)) {
           const carried = carriedEffort(levels, effort)
-          session.choices.effort = DEFAULT_EFFORT
-          if (carried !== null) {
-            try {
-              await this.applyFlags(session, { effortLevel: carried })
-              session.choices.effort = carried
-            } catch (error) {
-              this.context.hooks.log(
-                'warn',
-                `Could not carry effort ${effort}: ${errorText(error)}`,
-              )
-            }
+          try {
+            await this.applyFlags(session, { effortLevel: carried })
+            session.choices.effort = carried ?? DEFAULT_EFFORT
+          } catch (error) {
+            this.context.hooks.log(
+              'warn',
+              carried === null
+                ? `Could not clear effort ${effort}: ${errorText(error)}`
+                : `Could not carry effort ${effort}: ${errorText(error)}`,
+            )
           }
         }
         session.config = buildConfig(

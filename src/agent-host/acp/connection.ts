@@ -126,6 +126,7 @@ import {
   type AgySessionCleaner,
 } from './agy-clean'
 import { compactsAgy, sentCompact } from './agy-compact'
+import { AgySystemMessageStripper, stripAgySystemMessage } from './agy-system-message'
 import {
   AGY_TASK_OUTPUT_BYTES,
   agyTaskLogFileFromTaskId,
@@ -200,6 +201,7 @@ import {
   AUTO_MODE,
   FULL_ACCESS,
   HELD_MODE,
+  ROUTER_CAPABILITIES_NOTIFICATION,
   SESSION_FLAG_META,
   mergePreservedConfig,
   needsRestore,
@@ -242,6 +244,7 @@ import {
   describeAgyForm,
   OpenAsks,
 } from './agy-questions'
+import { DROID_ELICITATION, askDroidInCard, describeDroidForm } from './droid-questions'
 import {
   AgySubagents,
   agyStore,
@@ -299,6 +302,8 @@ import { resolveHiddenPermission } from './hidden-permission'
 import {
   DELETE_AGAIN_MS,
   hiddenRemoval,
+  CODEBUDDY_NO_PERSIST_FLAG,
+  offersSessionFlag,
   promptsHidden,
   sessionMeta,
   type Removal,
@@ -436,6 +441,7 @@ export interface AcpOptions {
    * read under it, and its print mode runs with it as the home folder.
    */
   home?: string
+  agyGeminiDir?: string
   /** 读取 agy transcript 单步用量的函数，便于单元测试注入。 */
   agyStepReader?: AgyStepReader
   /** agy 上下文定义估算器，便于单元测试注入。 */
@@ -503,6 +509,7 @@ export function v1ClientCapabilities(agentId?: AgentId): Record<string, unknown>
   const harness = agentId ? harnessOf(agentId) : undefined
   if (harness === 'antigravity') return { ...CLIENT_CAPABILITIES, elicitation: AGY_ELICITATION }
   if (harness === 'omp') return { ...CLIENT_CAPABILITIES, elicitation: OMP_ELICITATION }
+  if (harness === 'droid') return { ...CLIENT_CAPABILITIES, elicitation: DROID_ELICITATION }
   if (harness === 'goose') return GOOSE_CLIENT_CAPABILITIES
   if (harness === 'cursor') return CURSOR_CLIENT_CAPABILITIES
   return CLIENT_CAPABILITIES
@@ -706,8 +713,9 @@ interface AgyPlan {
   options: PermissionOption[]
 }
 
-/** Per-session streaming marker stripper and turn tracking for Antigravity next-message suggestions. */
+/** Per-session streaming strippers and turn tracking for Antigravity replies. */
 interface AgySuggestionState {
+  systemMessageStripper: AgySystemMessageStripper
   stripper: AgySuggestionStripper
   messageId: string | null
   pendingMarker: MarkerOutcome | null
@@ -884,6 +892,15 @@ export class AcpConnection implements AgentConnection {
   private readonly agyBuildModes = new Map<string, string>()
   /** agy offers full access, once `initialize` has answered. */
   private fullAccess = false
+  /** CodeBuddy's session router advertised `--no-session-persistence` for hidden option probes. */
+  private codebuddyNoPersist = false
+  /** Session removal capabilities captured at `initialize`, reused on deferred router updates. */
+  private initCapabilities: Pick<
+    AgentInit['capabilities'],
+    'closeSession' | 'deleteSession'
+  > | null = null
+  /** Latest authoritative `_kettu/router_capabilities` payload from the session router, if any. */
+  private routerCapabilitiesMeta: Record<string, unknown> | null = null
 
   /** Exposed only for Antigravity connections, where full access depends on the router flag. */
   readonly offersFullAccess?: () => boolean
@@ -915,6 +932,8 @@ export class AcpConnection implements AgentConnection {
   private readonly ompAccess = new Map<string, OmpAccess>()
   /** Monotonic counter for synthetic tool call IDs on OMP form elicitations. */
   private ompElicitationSeq = 0
+  /** Monotonic counter for synthetic tool call IDs on Factory Droid form elicitations. */
+  private droidElicitationSeq = 0
   /** Cursor 被规范化为布尔开关的字符串下拉选项编码表，供 `setConfigOption` 还原线上字符串值。 */
   private readonly cursorBooleanSelects = new Map<string, CursorBooleanSelectEncoding>()
   /** Sessions whose model selector came from legacy ACP `models` (`SessionModelState`) or Hermes config fallback. */
@@ -951,8 +970,13 @@ export class AcpConnection implements AgentConnection {
   private readonly agyOpened = new Map<string, { cwd: string; options: SessionOptions }>()
   /** Skill names discovered on disk for each agy working directory, to tag skills as stackable. */
   private readonly agySkillNames = new Map<string, ReadonlySet<string>>()
+  /** In-flight disk skill scans per agy working directory, to avoid duplicate concurrent scans. */
+  private readonly agySkillScans = new Map<string, Promise<void>>()
   /** Latest raw commands received per agy session, re-mapped once disk skill scan finishes. */
-  private readonly agyRawCommands = new Map<string, readonly AvailableCommand[]>()
+  private readonly agyRawCommands = new Map<
+    string,
+    { commands: readonly AvailableCommand[]; skills: ReadonlySet<string> | undefined }
+  >()
   /** The session each of agy's sub-agents was loaded under. */
   private readonly subagentParents = new Map<string, string>()
   /** Sub-agents opened again whose replay Tutti already shows. */
@@ -1398,6 +1422,29 @@ export class AcpConnection implements AgentConnection {
           )
           if (ompResponse) return ompResponse
         }
+        if (this.droid && asked && typeof sessionId === 'string') {
+          const answer = await this.openAsks.run(ctx.params, ctx.signal, (signal) =>
+            askDroidInCard(ctx.params, {
+              fallbackToolCallId: `droid-elicit-${++this.droidElicitationSeq}`,
+              target: asked,
+              signal,
+              agentName: this.hooks.name,
+              log: (message) => hooks.log('info', message, { sessionId }),
+            }),
+          )
+          if (answer) return answer
+          if (ctx.params.mode === 'form') {
+            const info = describeDroidForm(ctx.params)
+            const detail = `unrecognized droid form elicitation (toolCallId=${info.toolCallId ?? 'none'}, keys=${info.keys.join(',') || 'none'})`
+            hooks.ignored(sessionId, detail)
+            hooks.log('warn', detail, {
+              sessionId,
+              toolCallId: info.toolCallId,
+              keys: info.keys,
+            })
+            return { action: 'decline' }
+          }
+        }
         // Otherwise only a sign-in's page is taken, on the client that asked for that sign-in.
         const page = requestUrlElicitation(ctx.params)
         const signIn = page ? this.signInRequests.get(page.requestId) : undefined
@@ -1441,6 +1488,11 @@ export class AcpConnection implements AgentConnection {
         (params: unknown) => params,
         (ctx) => this.countGooseCall(ctx.params),
       )
+      .onNotification(
+        ROUTER_CAPABILITIES_NOTIFICATION,
+        (params: unknown) => params,
+        (ctx) => this.applyRouterCapabilities(ctx.params),
+      )
       .onNotification('*', (ctx) => {
         // `$/cancel_request` is handled by the SDK itself before it reaches here.
         if (!ctx.method.startsWith('$/')) hooks.ignored(null, `notification ${ctx.method}`)
@@ -1479,6 +1531,10 @@ export class AcpConnection implements AgentConnection {
                 ...(hooks.home ? { home: hooks.home } : {}),
               })
             : null
+      const agyHome =
+        this.hooks.home?.trim() ||
+        this.hooks.env?.USERPROFILE?.trim() ||
+        this.hooks.env?.HOME?.trim()
       const estimator =
         hooks.agyContext ??
         new AgyContextEstimator({
@@ -1486,7 +1542,7 @@ export class AcpConnection implements AgentConnection {
           args: printArgs,
           env: hooks.home && hooks.env ? withHome(hooks.env, hooks.home, platform) : hooks.env,
           platform,
-          ...(hooks.home ? { home: hooks.home } : {}),
+          ...(agyHome ? { home: agyHome } : {}),
           ...(hooks.isBusy ? { canSpawnCli: () => !hooks.isBusy!() } : {}),
         })
       this.offersFullAccess = () => this.fullAccess
@@ -1843,6 +1899,11 @@ export class AcpConnection implements AgentConnection {
     return this.hooks.agentId !== undefined && harnessOf(this.hooks.agentId) === 'omp'
   }
 
+  /** Whether this connection belongs to Factory Droid, including its added agents. */
+  private get droid(): boolean {
+    return this.hooks.agentId !== undefined && harnessOf(this.hooks.agentId) === 'droid'
+  }
+
   private get grok(): boolean {
     return this.hooks.agentId !== undefined && harnessOf(this.hooks.agentId) === 'grok'
   }
@@ -1890,9 +1951,10 @@ export class AcpConnection implements AgentConnection {
         }
       }
       if (this.agy && update.sessionUpdate === 'available_commands_update') {
-        this.agyRawCommands.set(sessionId, update.availableCommands)
-        const cwd = this.agyOpened.get(this.agyRootOf(sessionId))?.cwd
-        return mapSessionUpdate(update, ctx, cwd ? this.agySkillNames.get(cwd) : undefined)
+        const cwd = this.agySkillCwdOf(sessionId)
+        const skills = cwd ? this.agySkillNames.get(cwd) : undefined
+        this.agyRawCommands.set(sessionId, { commands: update.availableCommands, skills })
+        return mapSessionUpdate(update, ctx, skills)
       }
       let mappedUpdate = update
       if (this.agy && update.sessionUpdate === 'usage_update' && !ctx.replaying) {
@@ -1955,6 +2017,7 @@ export class AcpConnection implements AgentConnection {
     let state = this.agySuggestions.get(sessionId)
     if (!state) {
       state = {
+        systemMessageStripper: new AgySystemMessageStripper(),
         stripper: new AgySuggestionStripper(),
         messageId: null,
         pendingMarker: null,
@@ -2063,7 +2126,10 @@ export class AcpConnection implements AgentConnection {
     const state = this.agySuggestions.get(sessionId)
     if (!state) return
     const messageId = state.messageId
-    const { text, marker } = state.stripper.flushBoundary()
+    const sysFlushed = state.systemMessageStripper.flushBoundary()
+    const pushed = sysFlushed !== '' ? state.stripper.push(sysFlushed) : ''
+    const { text: suggestionFlushed, marker } = state.stripper.flushBoundary()
+    const text = pushed + suggestionFlushed
     state.messageId = null
     if (text !== '' && target) this.emitStrippedAgentText(sessionId, target, text, messageId)
     else if (target) this.reconcileAgySwarmDeadHint(target, messageId)
@@ -2084,10 +2150,13 @@ export class AcpConnection implements AgentConnection {
     const state = this.agySuggestions.get(sessionId)
     if (!state) return undefined
     const messageId = state.messageId
+    const sysFlushed = state.systemMessageStripper.finish(mode)
+    const pushed = sysFlushed !== '' ? state.stripper.push(sysFlushed) : ''
     const result = state.stripper.finish(mode)
+    const finalText = pushed + result.text
     state.messageId = null
-    if (result.text !== '' && target) {
-      this.emitStrippedAgentText(sessionId, target, result.text, messageId)
+    if (finalText !== '' && target) {
+      this.emitStrippedAgentText(sessionId, target, finalText, messageId)
     } else if (target) {
       this.reconcileAgySwarmDeadHint(target, messageId)
     }
@@ -2209,7 +2278,8 @@ export class AcpConnection implements AgentConnection {
       }
       if (nextMessageId !== null) state.messageId = nextMessageId
       if (!replaying && update.content.text !== '') state.hadReplyText = true
-      const clean = state.stripper.push(update.content.text)
+      const withoutSystem = state.systemMessageStripper.push(update.content.text)
+      const clean = withoutSystem === '' ? '' : state.stripper.push(withoutSystem)
       if (clean === '') return
       if (!replaying && clean.trim() !== '') state.pendingMarker = null
       const filtered: SessionUpdate = {
@@ -2442,6 +2512,9 @@ export class AcpConnection implements AgentConnection {
     for (const commands of this.agyCommands.values()) commands.dispose()
     this.agyCommands.clear()
     this.sessionProcesses.clear()
+    this.agySkillNames.clear()
+    this.agySkillScans.clear()
+    this.agyRawCommands.clear()
     this.agyBoundProbed.clear()
     this.agyMetrics?.stop()
     this.acpMetrics?.stop()
@@ -2618,12 +2691,15 @@ export class AcpConnection implements AgentConnection {
       raw: init.agentCapabilities ?? null,
     }
     this.version = result.version
-    this.fullAccess = this.agy && offersFullAccess(result.version, init._meta)
+    this.initCapabilities = {
+      closeSession: result.capabilities.closeSession,
+      deleteSession: result.capabilities.deleteSession,
+    }
     this.agyAppDataDirRouting = this.agy && offersSessionArg(init._meta, AGY_APP_DATA_DIR_FLAG)
     this.appendsSystemPrompt = this.agy && takesSystemPromptAppend(result.version, caps)
     this.supportsAdditionalDirectories = result.capabilities.additionalDirectories === true
     this.naming = mcpNaming(init.agentInfo)
-    this.removal = hiddenRemoval(this.hooks.agentId, result.capabilities, result.version)
+    this.applyRouterFlags(this.routerCapabilitiesMeta ?? init._meta)
     this.subagents?.stop()
     this.subagents =
       this.agy && followsSubagents(result.version)
@@ -2961,7 +3037,7 @@ export class AcpConnection implements AgentConnection {
     let full = this.fullAccess && options.fullAccess === true && !options.hidden
     let response: Awaited<ReturnType<typeof open>>
     try {
-      response = await open(full)
+      response = await open(full || (this.codebuddyNoPersist && options.hidden !== undefined))
     } catch (error) {
       if (!full) throw error
       // Opened without the flag, the session enters full access by a restart as its mode is set.
@@ -2975,7 +3051,10 @@ export class AcpConnection implements AgentConnection {
     if (options.hidden) {
       this.hiddenCwds.set(response.sessionId, cwd)
       if (!this.hiddenSessions) this.unprompted.add(response.sessionId)
-      if (this.agy) this.agyHidden.add(response.sessionId)
+      if (this.agy) {
+        this.agyHidden.add(response.sessionId)
+        this.scanAgySkills(response.sessionId, cwd)
+      }
     } else {
       this.openedAgy(response.sessionId, cwd, options)
       this.agyMetrics?.onNewSession(response.sessionId)
@@ -3221,33 +3300,70 @@ export class AcpConnection implements AgentConnection {
   private openedAgy(sessionId: string, cwd: string, options: SessionOptions): void {
     if (!this.agy) return
     this.agyOpened.set(sessionId, { cwd, options })
+    this.scanAgySkills(sessionId, cwd)
+  }
+
+  private agySkillCwdOf(sessionId: string): string | undefined {
+    let id: string | undefined = sessionId
+    const seen = new Set<string>()
+    while (id && !seen.has(id)) {
+      seen.add(id)
+      const cwd = this.agyOpened.get(id)?.cwd ?? this.hiddenCwds.get(id)
+      if (cwd !== undefined) return cwd
+      id = this.subagentParents.get(id)
+    }
+    return undefined
+  }
+
+  private retagAgyCommands(cwd: string, names: ReadonlySet<string>, onlyRoot?: string): void {
+    if (names.size === 0 || this.isClosed) return
+    for (const [id, entry] of this.agyRawCommands) {
+      if (entry.commands.length === 0 || entry.skills === names) continue
+      if (onlyRoot !== undefined && this.agyRootOf(id) !== onlyRoot) continue
+      if (this.agySkillCwdOf(id) !== cwd) continue
+      const target = this.targets.get(id)
+      if (!target) continue
+      entry.skills = names
+      target.apply({
+        patches: [
+          { op: 'session.update', changes: { commands: mapCommands(entry.commands, names) } },
+        ],
+        effects: [],
+      })
+    }
+  }
+
+  private scanAgySkills(sessionId: string, cwd: string): void {
+    if (!this.agy) return
     const cached = this.agySkillNames.get(cwd)
     if (cached) {
       this.agySkillNames.delete(cwd)
       this.agySkillNames.set(cwd, cached)
+      this.retagAgyCommands(cwd, cached, sessionId)
       return
     }
-    const home = this.hooks.home ?? os.homedir()
-    void scanAgySkillsOnDisk(cwd, home)
+    if (this.agySkillScans.has(cwd)) return
+    const home =
+      (this.hooks.home?.trim() ||
+        this.hooks.env?.USERPROFILE?.trim() ||
+        this.hooks.env?.HOME?.trim()) ??
+      os.homedir()
+    const scan = scanAgySkillsOnDisk(cwd, home, this.hooks.agyGeminiDir)
       .then((entries) => {
+        if (this.isClosed) return
         const names = new Set(entries.map((entry) => entry.name))
         this.agySkillNames.delete(cwd)
         this.agySkillNames.set(cwd, names)
         while (this.agySkillNames.size > 64) {
           this.agySkillNames.delete(this.agySkillNames.keys().next().value!)
         }
-        if (names.size === 0 || this.isClosed) return
-        for (const [id, raw] of this.agyRawCommands) {
-          if (this.agyOpened.get(this.agyRootOf(id))?.cwd !== cwd) continue
-          const target = this.targets.get(id)
-          if (!target) continue
-          target.apply({
-            patches: [{ op: 'session.update', changes: { commands: mapCommands(raw, names) } }],
-            effects: [],
-          })
-        }
+        this.retagAgyCommands(cwd, names)
       })
       .catch(() => {})
+      .finally(() => {
+        if (this.agySkillScans.get(cwd) === scan) this.agySkillScans.delete(cwd)
+      })
+    this.agySkillScans.set(cwd, scan)
   }
 
   /** 构造 Antigravity 旧版 CLI 不支持原生 `session/fork` 的降级提示错误。 */
@@ -3340,6 +3456,7 @@ export class AcpConnection implements AgentConnection {
       if (options.hidden) {
         this.agyHidden.add(response.sessionId)
         this.agyDirtyHidden.add(response.sessionId)
+        this.scanAgySkills(response.sessionId, cwd)
       } else {
         if (agyStoreDir !== null) this.agyAppDataDirs.set(response.sessionId, agyStoreDir)
         this.openedAgy(response.sessionId, cwd, options)
@@ -3670,6 +3787,7 @@ export class AcpConnection implements AgentConnection {
     if (this.agy) {
       this.agyTurnNotice.delete(sessionId)
       const state = this.agySuggestionOf(sessionId)
+      state.systemMessageStripper.reset()
       state.stripper.reset()
       state.messageId = null
       state.pendingMarker = null
@@ -3710,6 +3828,7 @@ export class AcpConnection implements AgentConnection {
     const resetForAgyRetry = (): void => {
       this.agyTurnNotice.delete(sessionId)
       const state = this.agySuggestionOf(sessionId)
+      state.systemMessageStripper.reset()
       state.stripper.reset()
       state.messageId = null
       state.pendingMarker = null
@@ -4284,7 +4403,9 @@ export class AcpConnection implements AgentConnection {
     }
     const durationMs = Math.max(0, Math.round(performance.now() - startedAt))
     return {
-      texts: messages.map((message) => message.text),
+      texts: messages.map((message) =>
+        this.agy ? stripAgySystemMessage(message.text) : message.text,
+      ),
       tokens: result.tokens,
       model: result.models[0]?.model ?? null,
       models: result.models,
@@ -4893,6 +5014,43 @@ export class AcpConnection implements AgentConnection {
       'agent_error',
       t('antigravity.model.notSpecified', { agent: this.hooks.name ?? 'Google Antigravity' }),
     )
+  }
+
+  private applyRouterCapabilities(params: unknown): void {
+    if (typeof params !== 'object' || params === null || Array.isArray(params)) return
+    const meta = params as Record<string, unknown>
+    this.routerCapabilitiesMeta = meta
+    if (this.initCapabilities === null) return
+    this.applyRouterFlags(meta)
+  }
+
+  private applyRouterFlags(meta: unknown): void {
+    const prevFullAccess = this.fullAccess
+    this.fullAccess = this.agy && offersFullAccess(this.version, meta)
+    this.codebuddyNoPersist = this.codebuddy && offersSessionFlag(meta, CODEBUDDY_NO_PERSIST_FLAG)
+    this.agyAppDataDirRouting = this.agy && offersSessionArg(meta, AGY_APP_DATA_DIR_FLAG)
+    if (this.initCapabilities !== null) {
+      this.removal = hiddenRemoval(this.hooks.agentId, this.initCapabilities, this.version, meta)
+    }
+    if (this.agy && this.fullAccess !== prevFullAccess) {
+      this.refreshAgyModeOffers()
+    }
+  }
+
+  private refreshAgyModeOffers(): void {
+    for (const [sessionId, access] of this.agyAccess) {
+      if (access.switching !== null) continue
+      if (!this.fullAccess && access.pending === FULL_ACCESS) {
+        access.pending = null
+      }
+      const next = this.formatAgyConfig(access.config, access, this.pendingState(sessionId, access))
+      access.config = next
+      this.agySessionConfigs.set(sessionId, next)
+      this.targets.get(sessionId)?.apply({
+        patches: [{ op: 'session.update', changes: { config: next } }],
+        effects: [],
+      })
+    }
   }
 
   // agy 的托管模式与完全访问切换。
@@ -5550,7 +5708,7 @@ export class AcpConnection implements AgentConnection {
           access.full = before.full
           access.managedAuto = before.managedAuto
           access.rawMode = before.rawMode
-          access.config = before.config
+          access.config = this.formatAgyConfig(before.config, before)
         } finally {
           access.switching = null
         }

@@ -5,8 +5,9 @@
 #
 # It downloads the package for this system from Tutti's download service, or from Tutti's GitHub
 # releases when that fails, checks it against the checksums from the same place, unpacks it into
-# ~/.local/share/kettu/versions/<version>, links ~/.local/bin/kettu to it and sets up the daemon's
-# service. `kettu update` runs it again for a newer release. Pass options after `sh -s --`:
+# ~/.local/share/kettu/versions/<version> (or ~/.local/share/kettu/versions/current on macOS so
+# LaunchAgent permissions stay stable across upgrades), links ~/.local/bin/kettu to it and sets up
+# the daemon's service. `kettu update` runs it again for a newer release. Pass options after `sh -s --`:
 #
 #   --version <version>       Install that release instead of the latest
 #   --no-service              Do not set up the service, as in a container; run `kettu run` instead
@@ -137,7 +138,18 @@ previous=''
 if [ -L "$link" ]; then
   previous=$(readlink "$link")
   case $previous in
-    "$versions"/*/bin/kettu) previous=${previous%/bin/kettu} ;;
+    */../* | */.. | */./* | */.)
+      fail "$link links to $previous, not to a Tutti daemon; move it and run this again"
+      ;;
+    "$versions"/*/bin/kettu)
+      previous=${previous%/bin/kettu}
+      ;;
+    /*/kettu/versions/[0-9]*.[0-9]*.[0-9]*/bin/kettu | /*/kettu/versions/current/bin/kettu)
+      # Upgrade in place when an existing Tutti install lives under a different XDG_DATA_HOME.
+      previous=${previous%/bin/kettu}
+      versions=${previous%/*}
+      case $versions in */kettu/versions) ;; *) fail "Unexpected install path $previous" ;; esac
+      ;;
     *) fail "$link links to $previous, not to a Tutti daemon; move it and run this again" ;;
   esac
 elif [ -e "$link" ]; then
@@ -153,7 +165,7 @@ rollback() {
   staged=0
   if [ -n "$target" ]; then
     rm -rf "$target"
-    if [ -e "$work/replaced" ]; then mv "$work/replaced" "$target"; fi
+    if [ -e "$work/replaced" ] || [ -L "$work/replaced" ]; then mv "$work/replaced" "$target"; fi
   fi
 }
 cleanup() {
@@ -279,6 +291,7 @@ if ! version=$("$package/bin/kettu" --version 2>&1); then
   fail 'This computer cannot run the Tutti daemon; nothing was installed'
 fi
 case $version in
+  *[!a-zA-Z0-9.+-]* | *..*) fail 'The package reports an invalid version; nothing was installed' ;;
   [0-9]*.[0-9]*.[0-9]*) ;;
   *) fail "The package reports '$version' as its version; nothing was installed" ;;
 esac
@@ -291,11 +304,25 @@ activate() {
   ln -s "$target/bin/kettu" "$work/link"
   mv -f "$work/link" "$link"
   staged=0
-  # The version before stays, to go back to; older ones go.
+  keep_previous=''
   if [ -n "$previous" ] && [ "$previous" != "$target" ]; then
+    keep_previous=$previous
+  elif [ "$previous" = "$target" ] && [ -d "$work/replaced" ] && [ ! -L "$work/replaced" ]; then
+    if [ -n "$previous_version" ] && [ "$previous_version" != "$version" ]; then
+      keep_previous=$versions/$previous_version
+      if [ "$keep_previous" != "$target" ]; then
+        rm -rf "$keep_previous"
+        mv "$work/replaced" "$keep_previous"
+      else
+        keep_previous=''
+      fi
+    fi
+  fi
+  # The version before stays, to go back to; older ones go.
+  if [ -n "$keep_previous" ]; then
     for dir in "$versions"/*; do
       case $dir in
-        "$target" | "$previous") ;;
+        "$target" | "$keep_previous") ;;
         *) if [ -d "$dir" ]; then rm -rf "$dir"; fi ;;
       esac
     done
@@ -313,14 +340,35 @@ say_installed() {
   esac
 }
 
-target=$versions/$version
+if [ "$os" = darwin ]; then
+  # macOS TCC identifies standalone executables by their canonical realpath (resolving symlinks),
+  # so keep the active macOS daemon in a real, versionless directory across upgrades.
+  target=$versions/current
+else
+  target=$versions/$version
+fi
+previous_version=''
+if [ -n "$previous" ]; then
+  if [ "$previous" = "$versions/current" ]; then
+    if [ -x "$previous/bin/kettu" ]; then
+      previous_version=$("$previous/bin/kettu" --version 2>/dev/null | sed -n '1p' || true)
+    fi
+    case $previous_version in
+      */* | *..* | *' '* | *'	'*) previous_version='' ;;
+      [0-9]*.[0-9]*.[0-9]*) ;;
+      *) previous_version='' ;;
+    esac
+  else
+    previous_version=$(basename "$previous")
+  fi
+fi
 before_status=''
 if [ "$service" = 1 ] && [ -n "$previous" ] && [ -x "$link" ]; then
   before_status=$("$link" status 2>/dev/null | sed -n '1p' || true)
 fi
-if [ -e "$target" ]; then mv "$target" "$work/replaced"; fi
-mv "$package" "$target"
+if [ -e "$target" ] || [ -L "$target" ]; then mv "$target" "$work/replaced"; fi
 staged=1
+mv "$package" "$target"
 
 if [ "$service" = 1 ]; then
   if [ "$os" = linux ]; then
@@ -374,7 +422,7 @@ if [ "$service" = 1 ]; then
           esac
           ;;
       esac
-      fail "Could not set up the service for $version; kept $(basename "$previous")"
+      fail "Could not set up the service for $version; kept ${previous_version:-$(basename "$previous")}"
     fi
     activate
     say_installed

@@ -33,7 +33,13 @@
     "customize": "Customize sidebar…",
     "more": "More",
     "moreAria": "More hidden pages",
-    "hiddenMeta": "Hidden"
+    "hiddenMeta": "Hidden",
+    "collapseAllGroups": "Collapse all groups",
+    "expandAllGroups": "Expand all groups",
+    "marketplaceAttention_one": "1 Marketplace item needs review",
+    "marketplaceAttention_other": "{{count}} Marketplace items need review",
+    "marketplaceUpdates_one": "1 extension update available",
+    "marketplaceUpdates_other": "{{count}} extension updates available"
   },
   "search": {
     "placeholder": "Search sessions, Bots, tasks and more",
@@ -322,7 +328,10 @@
       "confirm": "Archive",
       "confirmStop": "Stop and archive",
       "archived": "Archived {{name}}",
-      "restored": "Restored {{name}}"
+      "restored": "Restored {{name}}",
+      "runningWorkUnknown": "Tutti couldn’t check whether work is running here. Archiving stops any running work.",
+      "runningWorkPartialUnknown": "Tutti couldn’t check all sessions, so other running work may also stop.",
+      "confirmAnyway": "Archive anyway"
     },
     "remove": {
       "title": "Remove {{name}}?",
@@ -497,7 +506,18 @@
     "swarmLabel": "Swarm",
     "swarmActive": "Swarm · {{count}}",
     "swarmUntitled": "Untitled Swarm",
-    "swarmTooltip": "{{title}} · {{active}}/{{total}} active · {{posts}} posts"
+    "swarmTooltip": "{{title}} · {{active}}/{{total}} active · {{posts}} posts",
+    "archiveUnknownTitle": "Archive without checking running work?",
+    "archiveUnknownBody": "Tutti couldn’t check whether work is running here. Archiving stops any running work, and Undo does not bring it back.",
+    "archiveUnknownConfirm": "Archive anyway",
+    "archivePartialUnknown": "Tutti couldn’t check all hosts, so other running work may also stop.",
+    "archiveStopsAllAndUnknown": "Archiving all stops what the sub-sessions are running, and Tutti couldn’t check every session’s running work. Undo does not bring stopped work back.",
+    "archiveStopsBothAndUnknown": "Archiving stops what is running here, and Tutti couldn’t check all hosts. Undo does not bring stopped work back.",
+    "archiveUnknownAll": "Tutti couldn’t check whether the sub-sessions are running work. Archiving all stops any running work, and Undo does not bring it back.",
+    "archiveUnknownBoth": "Tutti couldn’t check whether work is running here. Archiving stops any running work, and Undo does not bring it back.",
+    "archiveAllAnyway": "Archive all anyway",
+    "deleteWorkUnknown": "Tutti couldn’t check whether work is running here. Deleting stops any running work.",
+    "deleteWorkPartialUnknown": "Tutti couldn’t check all hosts, so other running work may also stop."
   },
   "export": {
     "menu": "Export conversation…",
@@ -531,7 +551,8 @@
     "scheduled_one": "{{count}} scheduled job",
     "scheduled_other": "{{count}} scheduled jobs",
     "background": "Background work",
-    "terminal": "Terminal"
+    "terminal": "Terminal",
+    "unknown": "Status unknown"
   },
   "import": {
     "title": "Import sessions into {{project}}",

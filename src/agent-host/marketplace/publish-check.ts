@@ -9,6 +9,12 @@ import path from 'node:path'
 import JSZip from 'jszip'
 import { displayTitle, specRuns } from '@shared/marketplace'
 import {
+  AVATAR_PACK_MANIFEST,
+  AVATAR_PACK_MAX_BYTES,
+  AVATAR_PACK_MAX_FILES,
+  validateAvatarPackFiles,
+} from '@shared/avatar-packs'
+import {
   HANDLE,
   LISTING_ABOUT_CHARS,
   LISTING_DESCRIPTION_CHARS,
@@ -221,7 +227,11 @@ function nameProblem(name: string): HostKey | null {
 class Over extends Error {}
 
 /** The files under `root` that would upload, stopping at the first problem with the limits. */
-async function walk(root: string, problems: MarketProblem[]): Promise<CheckedFile[]> {
+async function walk(
+  root: string,
+  problems: MarketProblem[],
+  limits: { files: number; bytes: number } = PUBLISH_LIMITS,
+): Promise<CheckedFile[]> {
   const files: CheckedFile[] = []
   let bytes = 0
   const visit = async (dir: string, prefix: string): Promise<void> => {
@@ -246,16 +256,16 @@ async function walk(root: string, problems: MarketProblem[]): Promise<CheckedFil
       }
       if (!entry.isFile()) continue
       const size = (await lstat(full)).size
-      if (files.length + 1 > PUBLISH_LIMITS.files) {
+      if (files.length + 1 > limits.files) {
         problems.push(
-          problem(undefined, 'marketPublish.check.tooManyFiles', { count: PUBLISH_LIMITS.files }),
+          problem(undefined, 'marketPublish.check.tooManyFiles', { count: limits.files }),
         )
         throw new Over()
       }
-      if (bytes + size > PUBLISH_LIMITS.bytes) {
+      if (bytes + size > limits.bytes) {
         problems.push(
           problem(undefined, 'marketPublish.check.folderTooLarge', {
-            mb: PUBLISH_LIMITS.bytes / (1024 * 1024),
+            mb: limits.bytes / (1024 * 1024),
           }),
         )
         throw new Over()
@@ -702,11 +712,42 @@ export async function checkFolder(target: string, appVersion: string): Promise<F
     return check
   }
   const at = (file: string) => path.join(target, ...file.split('/'))
-  const [kettuPlugin, skill, server, workflow, theme] = await Promise.all(
-    [MANIFEST_FILE, SKILL_FILE, SERVER_FILE, WORKFLOW_FILE, THEME_FILE].map((file) =>
-      exists(at(file)),
+  const [kettuPlugin, skill, server, workflow, theme, avatarPack] = await Promise.all(
+    [MANIFEST_FILE, SKILL_FILE, SERVER_FILE, WORKFLOW_FILE, THEME_FILE, AVATAR_PACK_MANIFEST].map(
+      (file) => exists(at(file)),
     ),
   )
+  if (avatarPack) {
+    check.files = await walk(target, check.problems, {
+      files: AVATAR_PACK_MAX_FILES,
+      bytes: AVATAR_PACK_MAX_BYTES,
+    })
+    check.bytes = check.files.reduce((sum, file) => sum + file.size, 0)
+    check.kind = 'avatar-pack'
+    check.manifest = AVATAR_PACK_MANIFEST
+    if (check.files.some((item) => item.path === AVATAR_PACK_MANIFEST)) {
+      const validated = validateAvatarPackFiles(
+        check.files.map((item) => ({ path: item.path, bytes: new Uint8Array(item.data) })),
+      )
+      if (!validated.ok) {
+        for (const p of validated.problems) {
+          check.problems.push({ path: p.path, message: p.message })
+        }
+      } else {
+        check.name = validated.manifest.name
+        check.slug = validated.manifest.id
+        check.description = validated.manifest.description
+        check.version = validated.manifest.version
+        check.adds = [
+          {
+            label: 'avatars',
+            items: validated.manifest.avatars.map((a) => a.name),
+          },
+        ]
+      }
+    }
+    return finish(check)
+  }
   if (kettuPlugin) {
     check.files = await walk(target, check.problems)
     check.bytes = check.files.reduce((sum, file) => sum + file.size, 0)

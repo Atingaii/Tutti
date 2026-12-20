@@ -8,7 +8,15 @@ import { hostScope, LOCAL_SCOPE } from '@renderer/stores/host-scope'
 import { changeWorkflowSettings } from '@renderer/features/settings/workflow-data'
 import { ExecutionOptions } from './execution-options'
 import { WorkflowStepInspector } from '@renderer/features/session/new-session/workflow-step-inspector'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   Alert02Icon,
   ArrowLeft02Icon,
@@ -167,9 +175,21 @@ function Editor({
   const [readFailed, setReadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const loading = loadKey !== null && loadedKey !== loadKey
+  // Record edits synchronously. A save can resolve before the draft persistence effect runs.
   const editVersion = useRef(0)
-  useEffect(() => {
+  const saveLocked = useRef(false)
+  const activeEditor = useRef(false)
+  useLayoutEffect(() => {
+    activeEditor.current = true
+    return () => {
+      activeEditor.current = false
+    }
+  }, [])
+  const markEdited = useCallback(() => {
     editVersion.current++
+    setDirty(true)
+  }, [])
+  useEffect(() => {
     if (
       loading ||
       !dirty ||
@@ -327,10 +347,10 @@ function Editor({
       yamlRef.current = nextText
       setYamlText(nextText)
       setServerProblems([])
-      setDirty(true)
+      markEdited()
       syncParsedSelection(nextText, nextSelectedStepId)
     },
-    [syncParsedSelection],
+    [markEdited, syncParsedSelection],
   )
 
   // 纯函数状态迁移撤销/重做，彻底消除 updater 内嵌套 setState 导致的 StrictMode 双重弹出问题。
@@ -348,9 +368,9 @@ function Editor({
     yamlRef.current = previous
     setYamlText(previous)
     setServerProblems([])
-    setDirty(true)
+    markEdited()
     syncParsedSelection(previous)
-  }, [syncParsedSelection])
+  }, [markEdited, syncParsedSelection])
 
   const handleRedo = useCallback(() => {
     const currentHistory = historyRef.current
@@ -366,9 +386,9 @@ function Editor({
     yamlRef.current = next
     setYamlText(next)
     setServerProblems([])
-    setDirty(true)
+    markEdited()
     syncParsedSelection(next)
-  }, [syncParsedSelection])
+  }, [markEdited, syncParsedSelection])
 
   // 全局撤销/重做快捷键与窄屏属性面板 Escape 关闭（不抢占输入框与 CodeMirror 原生编辑栈）。
   useEffect(() => {
@@ -548,26 +568,28 @@ function Editor({
   }
 
   const saveAndApprove = async (asCopy = false): Promise<WireWorkflowEntry | null> => {
-    if (loading || saving || readFailed) return null
+    if (loading || saveLocked.current || readFailed || !activeEditor.current) return null
     if (inspection.syntaxError) {
       toast(inspection.syntaxError, undefined, { tone: 'warning' })
       return null
     }
-    setSaving(true)
-    const version = editVersion.current
     if (conflict && !asCopy) {
-      setSaving(false)
       toast(t('execution.conflict'), undefined, { tone: 'warning' })
       return null
     }
+    const version = editVersion.current
+    const text = yamlRef.current
+    saveLocked.current = true
+    setSaving(true)
     try {
       const targetId = isPlugin || asCopy ? undefined : (entry?.id ?? workflowId ?? undefined)
       const res = await hostAt(hostId, 'workflows.save', {
         ...(targetId ? { workflowId: targetId } : {}),
-        text: yamlRef.current,
+        text,
         approve: true,
       })
       let saved = res.entry
+      if (!asCopy && activeEditor.current) setEntry(saved)
       if (res.problems.length === 0 && saved.workflow) {
         for (const step of saved.workflow.steps) {
           if (step.by === 'you') continue
@@ -586,7 +608,8 @@ function Editor({
           })
       }
       await useWorkflowsStore.getState().load(hostId)
-      if (version !== editVersion.current) {
+      if (!activeEditor.current) return null
+      if (version !== editVersion.current || text !== yamlRef.current) {
         if (!asCopy) setEntry(saved)
         return null
       }
@@ -609,12 +632,13 @@ function Editor({
       toast(errorMessage(error), undefined, { tone: 'warning' })
       return null
     } finally {
-      setSaving(false)
+      saveLocked.current = false
+      if (activeEditor.current) setSaving(false)
     }
   }
 
   const runNow = async () => {
-    if (loading || saving || readFailed) return
+    if (loading || saveLocked.current || readFailed) return
     let target = entry
     if (dirty || !target || target.approval !== 'approved') {
       target = await saveAndApprove()
@@ -1088,7 +1112,7 @@ function Editor({
             disabled={saving}
             onChange={(next) => {
               setExecution(next)
-              setDirty(true)
+              markEdited()
             }}
           />
         ) : null
@@ -1117,7 +1141,7 @@ function Editor({
                   else delete next[selectedStep.id]
                   return next
                 })
-                setDirty(true)
+                markEdited()
               }}
             />
           </div>

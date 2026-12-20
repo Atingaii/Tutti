@@ -1,3 +1,4 @@
+import { matchesAgentFilter } from './model'
 // Usage export: builds complete, un-folded CSV and JSON reports for the active range and filters,
 // then saves them through the desktop save dialog or a browser download.
 
@@ -266,7 +267,7 @@ export function formatUsageJson(input: UsageExportInput): string {
     estimatedCostUsd: null as number | null,
   }))
   for (const row of page.summary.clock) {
-    if (filters.agent !== 'all' && row.agentId !== filters.agent) continue
+    if (!matchesAgentFilter(row.agentId, filters.agent)) continue
     const bucket = clockBuckets[row.hour]
     if (!bucket) continue
     bucket.tokens += partsTotal(row)

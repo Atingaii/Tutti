@@ -83,6 +83,10 @@ function ServiceAccountRow() {
 
   useEffect(() => {
     void checkAccount()
+    // Account changes in an external browser should appear immediately here.
+    const onFocus = () => void checkAccount()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
   }, [])
 
   useLayoutEffect(() => {

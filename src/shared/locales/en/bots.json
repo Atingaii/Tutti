@@ -399,8 +399,8 @@
   },
   "avatar": {
     "title": "Avatar",
-    "subtitle": "Origami character, monogram badge, or custom square image",
-    "tabPresets": "Origami",
+    "subtitle": "Origami, installed packs, monogram, or upload",
+    "tabPresets": "Presets",
     "tabMonogram": "Monogram",
     "tabUpload": "Upload",
     "monogramLabel": "1–2 letters or symbol",
@@ -448,7 +448,11 @@
       "plum": "Plum"
     },
     "winkfoldSubtitle": "118 avatars, initials or a photo",
-    "loadFailed": "Could not load this avatar. Please try again."
+    "loadFailed": "Could not load this avatar. Please try again.",
+    "builtinOrigami": "Built-in origami",
+    "packStatesCount": "{{count}} states",
+    "browsePacks": "Browse packs in Marketplace",
+    "packsHint": "Installed avatar packs stack here."
   },
   "examples": {
     "dev-manager": {

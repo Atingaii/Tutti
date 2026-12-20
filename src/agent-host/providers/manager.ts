@@ -652,10 +652,37 @@ export class AgentProviderManager {
     })
   }
 
+  private readonly configMutations = new Map<AgentId, Promise<void>>()
+  private runConfigMutation<T>(agentId: AgentId, task: () => Promise<T>): Promise<T> {
+    const previous = this.configMutations.get(agentId) ?? Promise.resolve()
+    const run = previous.then(task, task)
+    const tracked = run
+      .then(
+        () => {},
+        () => {},
+      )
+      .finally(() => {
+        if (this.configMutations.get(agentId) === tracked) {
+          this.configMutations.delete(agentId)
+        }
+      })
+    this.configMutations.set(agentId, tracked)
+    return run
+  }
+
   /**
    * 替换智能体绑定的服务商集合；既有绑定保留模型与终端配置，被移出的服务商自动清理终端配置。
    */
-  async setSelectedProviders(
+  setSelectedProviders(
+    agentId: AgentId,
+    selections: readonly AgentProviderSelectionInput[],
+  ): Promise<AgentProvidersConfig> {
+    return this.runConfigMutation(agentId, () =>
+      this.applySetSelectedProviders(agentId, selections),
+    )
+  }
+
+  private async applySetSelectedProviders(
     agentId: AgentId,
     selections: readonly AgentProviderSelectionInput[],
   ): Promise<AgentProvidersConfig> {
@@ -756,7 +783,14 @@ export class AgentProviderManager {
   }
 
   /** Updates a single provider binding's model roles, context window, terminal write, and conversion toggle. */
-  async updateBinding(
+  updateBinding(
+    agentId: AgentId,
+    input: AgentProviderBindingUpdateInput,
+  ): Promise<AgentProvidersConfig> {
+    return this.runConfigMutation(agentId, () => this.applyUpdateBinding(agentId, input))
+  }
+
+  private async applyUpdateBinding(
     agentId: AgentId,
     input: AgentProviderBindingUpdateInput,
   ): Promise<AgentProvidersConfig> {
@@ -880,7 +914,13 @@ export class AgentProviderManager {
   }
 
   /** 断开智能体与某个服务商的绑定并清理 Tutti 曾写入的终端配置项。 */
-  async disconnectProvider(agentId: AgentId, providerId: string): Promise<AgentProvidersConfig> {
+  disconnectProvider(agentId: AgentId, providerId: string): Promise<AgentProvidersConfig> {
+    return this.runConfigMutation(agentId, () => this.applyDisconnectProvider(agentId, providerId))
+  }
+  private async applyDisconnectProvider(
+    agentId: AgentId,
+    providerId: string,
+  ): Promise<AgentProvidersConfig> {
     const current = this.getConfig(agentId)
     if (
       this.deps.agents.harnessOf(agentId) === 'opencode' &&
@@ -889,14 +929,24 @@ export class AgentProviderManager {
       await this.runOpenCodeCacheTask(agentId, async () => {
         this.clearOpenCodeSessionProvider(agentId, providerId)
       })
-    return this.setSelectedProviders(
+    return this.applySetSelectedProviders(
       agentId,
       current.bindings.filter((b) => b.providerId !== providerId),
     )
   }
 
   /** 设置智能体新建会话的默认来源（官方账号或某个已绑定的服务商与模型）。 */
-  async setDefaultSelection(
+  setDefaultSelection(
+    agentId: AgentId,
+    choice: AgentDefaultProviderChoice | null,
+    officialDisabled?: boolean,
+  ): Promise<AgentProvidersConfig> {
+    return this.runConfigMutation(agentId, () =>
+      this.applySetDefaultSelection(agentId, choice, officialDisabled),
+    )
+  }
+
+  private async applySetDefaultSelection(
     agentId: AgentId,
     choice: AgentDefaultProviderChoice | null,
     officialDisabled?: boolean,
@@ -1032,20 +1082,25 @@ export class AgentProviderManager {
       })
     }
 
-    const current = this.getConfig(params.agentId)
-    let config = current
-    if (params.bindAgent !== false && !current.bindings.some((b) => b.providerId === provider.id)) {
-      const mainModel = discovered.model ?? provider.models[0]?.id ?? ''
-      config = await this.setSelectedProviders(params.agentId, [
-        ...current.bindings,
-        {
-          providerId: provider.id,
-          mainModel,
-          ...(discovered.fastModel ? { fastModel: discovered.fastModel } : {}),
-          ...(discovered.subagentModel ? { subagentModel: discovered.subagentModel } : {}),
-          ...(discovered.contextWindow ? { contextWindow: discovered.contextWindow } : {}),
-        },
-      ])
+    let config = this.getConfig(params.agentId)
+    if (params.bindAgent !== false) {
+      config = await this.runConfigMutation(params.agentId, async () => {
+        const current = this.getConfig(params.agentId)
+        if (current.bindings.some((b) => b.providerId === provider.id)) {
+          return current
+        }
+        const mainModel = discovered.model ?? provider.models[0]?.id ?? ''
+        return this.applySetSelectedProviders(params.agentId, [
+          ...current.bindings,
+          {
+            providerId: provider.id,
+            mainModel,
+            ...(discovered.fastModel ? { fastModel: discovered.fastModel } : {}),
+            ...(discovered.subagentModel ? { subagentModel: discovered.subagentModel } : {}),
+            ...(discovered.contextWindow ? { contextWindow: discovered.contextWindow } : {}),
+          },
+        ])
+      })
     }
 
     return { provider, config }

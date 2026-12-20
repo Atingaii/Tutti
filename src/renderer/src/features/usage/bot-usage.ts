@@ -1,3 +1,4 @@
+import { matchesAgentFilter } from './model'
 import { useEffect, useRef, useState } from 'react'
 import { partsTotal, type TokenParts } from '@shared/usage'
 import { readUsageHosts } from '@renderer/lib/usage-reads'
@@ -57,14 +58,14 @@ async function readBots(
   if (bot && !!bot.workflow !== workflow) return report
   if (bot && (!workflow || bot.workflow?.stepId)) {
     for (const row of page.summary.models) {
-      if (agent === 'all' || agent === row.agentId)
+      if (matchesAgentFilter(row.agentId, agent))
         addBot(report, bot.workflow?.stepId ?? bot.id, bot.name, row)
     }
     return report
   }
   // Ownership stays on the host. Load rankings only when the corresponding tab is open.
   const hosts = Object.entries(page.used).filter(
-    ([, agents]) => agent === 'all' || agents.includes(agent),
+    ([, agents]) => agent === 'all' || agents.some((id) => matchesAgentFilter(id, agent)),
   )
   let unsupported = 0
   await readUsageHosts(hosts, signal, async ([id]) => {
@@ -90,7 +91,7 @@ async function readBots(
         return
       }
       for (const row of bots) {
-        if (agent === 'all' || agent === row.agentId) addBot(report, row.botId, row.name, row)
+        if (matchesAgentFilter(row.agentId, agent)) addBot(report, row.botId, row.name, row)
       }
     } catch {
       report.missing++

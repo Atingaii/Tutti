@@ -38,11 +38,17 @@ import { CommunityListingPage, CommunityPreviewPage } from './community'
 import { AgentsDialog, KeysDialog, UninstallDialog } from './dialogs'
 import { useConnectFlow, useConnectionText, useInstalling, useMatchedServer } from './hooks'
 import { McpInstallDialog } from './install-dialogs'
-import { backLabelForTab, mcpNeedsFromSpec, mcpRunsSummary } from './item-page-model'
+import {
+  backLabelForTab,
+  mcpExamplePrompts,
+  mcpNeedsFromSpec,
+  mcpRunsSummary,
+} from './item-page-model'
 import {
   BeforeYouInstallBox,
   ItemFactsStrip,
   ItemHero,
+  TryAskingSection,
   PublisherBox,
   WorksWithValue,
 } from './item-page-parts'
@@ -301,6 +307,7 @@ function McpListing({ id, tab, back }: { id: string; tab: MarketplaceTab; back: 
 
       <div className="mx-cols">
         <div className="mx-main">
+          <TryAskingSection prompts={mcpExamplePrompts(id, listing.title, t)} />
           {listing.description && (
             <>
               <h2>{t('redesign.item.about')}</h2>

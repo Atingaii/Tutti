@@ -550,8 +550,10 @@ export function clearDraft(sessionId: string): void {
 }
 
 /**
- * Reactive immutable snapshot of session IDs currently holding an unsent draft (excluding `new`,
- * `new:*`, and `bot:*`), updated synchronously on `write()`, `clearDraft()`, and `flushDraft()`.
+ * Reactive immutable snapshot of draft IDs currently holding unsent content — both real sessions
+ * and New session targets (`new`, `new:project:<path>`, `new:scratch:<host|local>`,
+ * `new:sub:<parentId>`), excluding `bot:*` — updated synchronously on `write()`, `clearDraft()`,
+ * and `flushDraft()`, and synchronized across windows via storage events.
  */
 export function draftedIds(): ReadonlySet<string> {
   return store.draftedIds()
@@ -560,7 +562,7 @@ export function draftedIds(): ReadonlySet<string> {
 let listeningStorage = false
 
 function onStorageEvent(event: StorageEvent): void {
-  store.handleStorageChange(event.key, event.newValue)
+  store.handleStorageChange(event.key)
 }
 
 /** Subscribes to synchronous membership changes in `draftedIds()`, including cross-window storage updates. */

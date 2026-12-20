@@ -61,3 +61,7 @@ https://github.com/KettuAI/Kettu/tree/c6320f872294c650e4734bfe8f5152ac5af48b61
 Remote Desktop host, viewer and transport changes were adapted from Kettu
 by Amigoer and contributors on 2026-12-20 for Tutti's human-operated sessions.
 https://github.com/KettuAI/Kettu/tree/c6320f872294c650e4734bfe8f5152ac5af48b61/src/main/remote-desktop
+
+Selected marketplace, avatar, workflow, usage, agent and platform changes
+adapted for Tutti from Kettu by Amigoer and contributors on 2026-12-20.
+https://github.com/KettuAI/Kettu/compare/v0.1.85...0be6e83af91f6d8440b74dcf708586ce00fcbe58

@@ -1,3 +1,4 @@
+import { activePresetEndpointHint } from './helpers'
 // Two-screen centered Add Provider dialog (no "Step N" copy, no agent checkboxes).
 // Screen 1: catalog (Common, Coding Plans, More, Run Locally) with provider & model search.
 // Screen 2: fixed provider header + Change link, API key + Test (or single-address custom probe),
@@ -89,7 +90,7 @@ import {
 } from './helpers'
 import { BalanceSpecFields } from './balance-fields'
 import { ModelFamilyPicker } from './model-family-picker'
-import { ProtocolTestTable, ProviderErrorAlert } from './provider-alert'
+import { EndpointHintTooltip, ProtocolTestTable, ProviderErrorAlert } from './provider-alert'
 
 export type AddProviderStart =
   | { kind: 'pick' }
@@ -1066,12 +1067,27 @@ export function AddProviderDialog({
                       ? presetDisplayName(screen.preset)
                       : t('providers.catalog.customAddress')}
                   </b>
-                  <small className={screen.kind === 'preset' ? 'k-mono' : undefined}>
-                    {screen.kind === 'preset'
-                      ? hostOfEndpoints(effectiveEndpoints) ||
+                  {screen.kind === 'preset' ? (
+                    (() => {
+                      const hostText =
+                        hostOfEndpoints(effectiveEndpoints) ||
                         hostOfEndpoints(screen.preset.endpoints)
-                      : t('providers.catalog.customAddressHint')}
-                  </small>
+                      const endpointHint = activePresetEndpointHint(
+                        screen.preset,
+                        Object.keys(effectiveEndpoints).length > 0
+                          ? effectiveEndpoints
+                          : screen.preset.endpoints,
+                      )
+                      return (
+                        <small className="kmp-host-line">
+                          <span className="k-mono kmp-host-line__text">{hostText}</span>
+                          {endpointHint && <EndpointHintTooltip hint={endpointHint} />}
+                        </small>
+                      )
+                    })()
+                  ) : (
+                    <small>{t('providers.catalog.customAddressHint')}</small>
+                  )}
                 </div>
                 <button
                   type="button"

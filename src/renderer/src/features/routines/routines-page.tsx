@@ -1,3 +1,4 @@
+import { newRoutineDraftKey } from '@shared/routine-new-draft'
 // The Routines page: the routines that are on and those that are off, each group a card of rows
 // with their schedule, agent, live running actions, duplicate and status; with none yet, examples
 // to start from.
@@ -324,9 +325,7 @@ export default function RoutinesPage() {
                 size="md"
                 icon={<Icon icon={PlusSignIcon} size={15} />}
                 onClick={() => {
-                  clearNewRoutineDraft(
-                    `new:${hostId === undefined ? 'all' : (hostId ?? 'local')}:::`,
-                  )
+                  clearNewRoutineDraft(newRoutineDraftKey({ fixedHost: hostId }))
                   openRoutine(null)
                 }}
               >

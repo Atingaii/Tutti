@@ -33,42 +33,4 @@ export function fenceLanguage(language: string): string {
   return colon > 0 ? language.slice(0, colon) : language
 }
 
-/** Blocks longer than this many lines start folded. */
-export const FOLD_OVER = 20
-/** How many lines a folded block shows. */
-export const FOLDED_LINES = 7
-
-/**
- * Counts lines and extracts the folded slice in a single `indexOf` pass without allocating an
- * array of every line in large code blocks.
- */
-export function measureCodeLines(
-  code: string,
-  folded: boolean,
-): { shown: string; hidden: number; lineCount: number; foldable: boolean } {
-  const end = code.endsWith('\n') ? code.length - 1 : code.length
-  let lineCount = 1
-  let foldCut = -1
-  let pos = code.indexOf('\n')
-  while (pos !== -1 && pos < end) {
-    if (lineCount === FOLDED_LINES) foldCut = pos
-    lineCount++
-    pos = code.indexOf('\n', pos + 1)
-  }
-  const foldable = lineCount > FOLD_OVER
-  if (!folded || !foldable || foldCut < 0) {
-    return { shown: code, hidden: 0, lineCount, foldable }
-  }
-  return {
-    shown: code.slice(0, foldCut),
-    hidden: lineCount - FOLDED_LINES,
-    lineCount,
-    foldable,
-  }
-}
-
-/** The lines a block shows, and how many it hides, folded or not. */
-export function foldLines(code: string, folded: boolean): { shown: string; hidden: number } {
-  const { shown, hidden } = measureCodeLines(code, folded)
-  return { shown, hidden }
-}
+export { FOLD_OVER, FOLDED_LINES, foldLines, inspectCodeLines } from '@shared/code-block-fold'

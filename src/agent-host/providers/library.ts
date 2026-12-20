@@ -1243,6 +1243,12 @@ export class ProviderLibrary implements ProviderLibraryService {
       input.authKind ?? existing?.authKind ?? (isLocal && !apiKey ? 'none' : 'bearer')
     const headers = input.headers ?? existing?.headers ?? {}
 
+    const sameEndpointTarget = Boolean(
+      existing &&
+      input.baseUrl === undefined &&
+      (input.endpoints === undefined || sameEndpoints(input.endpoints, existing.endpoints)),
+    )
+
     if (apiKey) addLogSecret(apiKey)
     const result = await testProviderConnection({
       ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
@@ -1251,6 +1257,7 @@ export class ProviderLibrary implements ProviderLibraryService {
       headers,
       apiKey,
       modelId: input.modelId,
+      ...(sameEndpointTarget && existing ? { preferredModels: existing.models } : {}),
       probeMode: input.probeMode,
       fetch: this.fetchFn,
     })
@@ -1513,26 +1520,49 @@ export class ProviderLibrary implements ProviderLibraryService {
     }
   }
 
+  private syncQueue: Promise<void> = Promise.resolve()
+  private runSerializedWrite<T>(write: () => Promise<T>): Promise<T> {
+    const change = this.syncQueue.then(write)
+    this.syncQueue = change.then(
+      () => {},
+      () => {},
+    )
+    return change
+  }
   async applyModelSync(input: ProviderSyncApplyInput): Promise<ModelProvider> {
-    const current = this.entries.get(input.providerId)
-    if (!current) throw new HostError('not_found', `Provider "${input.providerId}" was not found.`)
+    const updated = await this.runSerializedWrite(async () => {
+      const current = this.entries.get(input.providerId)
+      if (!current)
+        throw new HostError('not_found', `Provider "${input.providerId}" was not found.`)
 
-    const removeSet = new Set(input.remove ?? [])
-    const nextModels = current.models.filter((model) => !removeSet.has(model.id))
-    const existingIds = new Set(nextModels.map((model) => model.id))
+      const removeSet = new Set(input.remove ?? [])
+      const nextModels = current.models.filter((model) => !removeSet.has(model.id))
+      const existingIds = new Set(nextModels.map((model) => model.id))
 
-    for (const model of input.add ?? []) {
-      if (!existingIds.has(model.id)) {
-        nextModels.push(structuredClone(model))
-        existingIds.add(model.id)
+      for (const model of input.add ?? []) {
+        if (!existingIds.has(model.id)) {
+          nextModels.push(structuredClone(model))
+          existingIds.add(model.id)
+        }
       }
-    }
 
-    current.models = nextModels
-    current.updatedAt = this.now()
-    await this.persist()
+      const nextEntry: StoredProvider = {
+        ...cloneProvider(current),
+        models: nextModels,
+        updatedAt: this.now(),
+      }
+      this.entries.set(input.providerId, nextEntry)
+      try {
+        await this.persist()
+      } catch (error) {
+        if (this.entries.get(input.providerId) === nextEntry)
+          this.entries.set(input.providerId, current)
+        throw error
+      }
+      return nextEntry
+    })
     this.notify()
-    return this.toPublicView(current)
+    return this.toPublicView(updated)
   }
 
   /**
@@ -1705,4 +1735,11 @@ export class ProviderLibrary implements ProviderLibraryService {
   async flush(): Promise<void> {
     await this.writeQueue
   }
+}
+
+function sameEndpoints(a: ProviderEndpoints, b: ProviderEndpoints): boolean {
+  for (const proto of PROVIDER_PROTOCOLS) {
+    if ((a[proto]?.trim() ?? '') !== (b[proto]?.trim() ?? '')) return false
+  }
+  return true
 }

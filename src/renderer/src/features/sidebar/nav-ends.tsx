@@ -274,3 +274,17 @@ export function TightestLimit() {
     </span>
   )
 }
+
+/** Unsent draft pill replacing the trailing shortcut on the global New session nav row. */
+export function NavDraftPill({ active = false }: { active?: boolean }) {
+  const { t } = useTranslation('sidebar')
+  return (
+    <span
+      data-nav-draft-cue=""
+      data-surface={active ? '' : undefined}
+      className="tutti-draft-tag ml-auto"
+    >
+      {t('row.draft')}
+    </span>
+  )
+}

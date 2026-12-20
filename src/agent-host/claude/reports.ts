@@ -49,7 +49,7 @@ function settingsEnvValue(
  * onto the process environment. An explicit empty string in `settings.json` clears the inherited
  * variable, matching Claude Code's own precedence.
  */
-function effectiveClaudeEnv(
+export function effectiveClaudeEnv(
   env: Readonly<Env>,
   settings: Record<string, unknown>,
   name: string,

@@ -33,9 +33,11 @@ import {
   type RemoteToolUnarchiveResult,
 } from '@shared/host-dispatch'
 import type { Platform } from '@shared/platform'
+import type { SessionEndedFailure, SessionFailureReason } from '@shared/session-failure'
 import type { FromBot, FromSession, SessionStatus, StopReason, UserContent } from '@shared/thread'
 import { HostError, invalidParams } from './errors'
 import { isAbsolutePath, samePath } from './paths'
+import { classifyRemoteSessionFailure } from './session-failure'
 import { isRanked, normalizeModeAlias } from './started-mode'
 import { writeFileAtomic, type LogFn } from './storage'
 
@@ -110,6 +112,8 @@ export interface SessionDispatcherDeps {
     targetAgentName: string
     stopReason: StopReason | null
     round: number
+    failureReason?: SessionFailureReason
+    retryAt?: number
   }): Promise<void>
   /** Creates a local session, for a manual delegation to another local project. */
   createLocalSession(params: {
@@ -1383,6 +1387,7 @@ export class SessionDispatcher {
       outcome: 'completed' | 'failed' | 'stopped'
       stopReason: StopReason | null
       errorText: string | null
+      failure: SessionEndedFailure | null
     }[] = []
 
     for (const item of activeGroup) {
@@ -1450,8 +1455,9 @@ export class SessionDispatcher {
               : turnReason === 'limit'
                 ? turnError || sessionError || 'The remote turn reached a plan limit.'
                 : turnError || sessionError || 'The remote turn failed.'
+        const failure = classifyRemoteSessionFailure(summary, hasNewTurn, this.now())
         if (this.commitSettleDispatch(item, 'failed')) {
-          toNotify.push({ item, outcome: 'failed', stopReason: null, errorText })
+          toNotify.push({ item, outcome: 'failed', stopReason: null, errorText, failure })
         }
         continue
       }
@@ -1462,6 +1468,7 @@ export class SessionDispatcher {
             outcome: 'stopped',
             stopReason: 'cancelled',
             errorText: 'The remote turn was stopped.',
+            failure: null,
           })
         }
         continue
@@ -1474,7 +1481,7 @@ export class SessionDispatcher {
             ? turnReason
             : 'end_turn'
         if (this.commitSettleDispatch(item, 'completed')) {
-          toNotify.push({ item, outcome: 'completed', stopReason, errorText: null })
+          toNotify.push({ item, outcome: 'completed', stopReason, errorText: null, failure: null })
         }
       }
     }
@@ -1504,6 +1511,7 @@ export class SessionDispatcher {
           settled.outcome,
           settled.stopReason,
           settled.errorText,
+          { failure: settled.failure },
         )
       }
       return
@@ -1545,7 +1553,7 @@ export class SessionDispatcher {
     outcome: 'completed' | 'failed' | 'stopped',
     stopReason: StopReason | null,
     errorText: string | null,
-    options?: { deliverReport?: boolean },
+    options?: { deliverReport?: boolean; failure?: SessionEndedFailure | null },
   ): Promise<void> {
     let excerpt: string | undefined
     if (outcome === 'completed') {
@@ -1586,6 +1594,7 @@ export class SessionDispatcher {
 
     // 2. Wake the originating agent session with a structured report unless suppressed by stop_session.
     if (options?.deliverReport !== false && item.kind === 'agent' && item.report) {
+      const failure = stopReason === null ? (options?.failure ?? null) : null
       await this.deps
         .deliverRemoteReport({
           originSessionId: item.originSessionId,
@@ -1596,6 +1605,12 @@ export class SessionDispatcher {
           targetAgentName: item.targetAgentName,
           stopReason,
           round: item.round,
+          ...(failure
+            ? {
+                failureReason: failure.reason,
+                ...(failure.retryAt !== undefined ? { retryAt: failure.retryAt } : {}),
+              }
+            : {}),
         })
         .catch((error: unknown) => {
           this.deps.log(

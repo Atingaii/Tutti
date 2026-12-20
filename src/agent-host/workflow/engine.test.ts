@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@shared/agent-host'
 import type { HostBridgeCall } from '@shared/host-dispatch'
 import type { TaskPermissionPolicy } from '@shared/permission-modes'
@@ -14,6 +14,11 @@ import {
   type TaskView,
 } from '@shared/workflow'
 import type { AgentId } from '@shared/thread'
+import {
+  Attachments,
+  materializeStepAttachment,
+  readMaterializedAttachmentText,
+} from '../attachments'
 import { createExec } from '../git/exec'
 import { createWorktreeGit } from '../worktrees/git'
 import { formatWorkflowCompletionReport } from './completion-report'
@@ -262,6 +267,8 @@ async function harness(
     sourcePermission?: TaskEngineDeps['sourcePermission']
     /** Default permission policy resolved from Settings > Harness > New session mode. */
     defaultPermission?: TaskEngineDeps['defaultPermission']
+    /** Optional host attachment store bridge for step input / retrigger attachment resolution. */
+    attachments?: TaskEngineDeps['attachments']
     /** Optional remote host bridge for testing cross-host workflow step dispatch. */
     remote?: TaskEngineDeps['remote']
     /** Host-level default agent strategy for unpinned steps. */
@@ -434,6 +441,7 @@ async function harness(
     ...(options.sourceOptions ? { sourceOptions: options.sourceOptions } : {}),
     ...(options.sourcePermission ? { sourcePermission: options.sourcePermission } : {}),
     ...(options.defaultPermission ? { defaultPermission: options.defaultPermission } : {}),
+    ...(options.attachments ? { attachments: options.attachments } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     events: {
       changed: (view) => events.changed.push(view),
@@ -7804,6 +7812,193 @@ describe('workflow execution snapshots', () => {
       agentId: 'claude-code',
       options: { model: 'opus', effort: 'high' },
     })
+  })
+  it('resolves uploaded retry and rerun files, forwarding only bounded text to remote workers', async () => {
+    const userDataPath = mkdtempSync(path.join(os.tmpdir(), 'kettu-7074-attachments-'))
+    dirs.push(userDataPath)
+    const attachmentStore = new Attachments({ userDataPath, log: () => {} })
+    await attachmentStore.load()
+    const taskAttachments: NonNullable<TaskEngineDeps['attachments']> = {
+      materialize: (id) => materializeStepAttachment(attachmentStore, id),
+      release: (ids) => attachmentStore.release(ids),
+      readRemoteText: (att, maxBytes) =>
+        readMaterializedAttachmentText(attachmentStore, att, maxBytes),
+    }
+
+    const uploadText = async (name: string, text: string) => {
+      const encoded = new TextEncoder().encode(text)
+      return attachmentStore.add(
+        {
+          name,
+          mimeType: 'text/plain',
+          bytes: encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength),
+        },
+        null,
+      )
+    }
+
+    const h = await harness({
+      workflows: {
+        one: 'format: 1\nname: Check\nsteps:\n  - id: check\n    name: Check\n    prompt: Verify.\n    outcomes:\n      - name: OK\n        end: done\n',
+      },
+      attachments: taskAttachments,
+    })
+    const task = await h.engine.start(params(h.workflowIds.one!))
+    await h.settle()
+    await h.engine.report(h.sessionOf(task.id, 'check'), done)
+    await h.settle()
+    const id = h.engine.get(task.id).rounds[0]!.id
+    await expect(
+      h.engine.restartStep(task.id, id, null, undefined, [
+        { kind: 'file', name: 'invalid.txt', attachmentId: 'missing' },
+      ]),
+    ).rejects.toThrow()
+    const local = await uploadText('report.txt', 'TUTTI_TEST_BODY')
+    await h.engine.restartStep(task.id, id, 'Verify again', undefined, [
+      { kind: 'file', name: 'report.txt', attachmentId: local.id },
+    ])
+    await h.settle()
+    expect(() => attachmentStore.get(local.id)).toThrow()
+    expect([...h.created.map((c) => c.prompt), ...h.sent.map((x) => x.text)].join(' ')).toContain(
+      attachmentStore.sentFolder,
+    )
+    h.engine.close()
+    const REMOTE_FLOW = `format: 1
+name: Remote Attachment Flow
+steps:
+  - id: brief
+    name: Brief
+    by: you
+    prompt: Attach brief.txt
+    outcomes:
+      - name: Go
+        to: worker
+      - name: Stop
+        end: done
+  - id: worker
+    name: Worker
+    host: worker-mac
+    project: /remote/repo
+    prompt: Inspect attached file.
+    outcomes:
+      - name: Done
+        end: done
+`
+    const remoteCalls: HostBridgeCall[] = []
+    let remoteSessionCounter = 0
+    const hRemote = await harness({
+      workflows: { remote: REMOTE_FLOW },
+      attachments: taskAttachments,
+      remote: {
+        selfHostId: () => 'coord-mac',
+        selfHostName: () => 'Coordinator Mac',
+        call: async (call) => {
+          remoteCalls.push(call)
+          if (call.kind === 'list_targets') {
+            return {
+              ok: true,
+              data: [
+                {
+                  hostId: 'host-worker',
+                  name: 'worker-mac',
+                  platform: 'darwin',
+                  online: true,
+                  self: false,
+                  projects: [{ path: '/remote/repo', name: 'repo' }],
+                  agents: [
+                    {
+                      id: 'claude-code',
+                      name: 'Claude Code',
+                      harnessId: 'claude-code',
+                      harnessName: 'Claude Code',
+                      ready: true,
+                      status: 'ready',
+                      mcp: true,
+                    },
+                  ],
+                  load: null,
+                },
+              ],
+            }
+          }
+          if (call.kind === 'list_agents') {
+            return { ok: true, data: { agents: [], roles: [] } }
+          }
+          if (call.kind === 'create_session') {
+            const id = `rem-s-${++remoteSessionCounter}`
+            return {
+              ok: true,
+              data: {
+                id,
+                agentId: call.params.agentId,
+                projectPath: call.params.projectPath ?? '/remote/repo',
+                title: call.params.title ?? 'Worker',
+                status: 'running',
+                createdAt: 1_000,
+                updatedAt: 1_000,
+              } satisfies Partial<SessionSummary>,
+            }
+          }
+          if (call.kind === 'inspect_session') {
+            return {
+              ok: true,
+              data: {
+                summary: {
+                  id: call.sessionId,
+                  agentId: 'claude-code',
+                  projectPath: '/remote/repo',
+                  title: 'Worker',
+                  status: 'ready',
+                  createdAt: 1_000,
+                  updatedAt: 2_000,
+                  lastTurn: { reason: 'completed', endedAt: 1_500 },
+                },
+                lastReply:
+                  'Done!\n```kettu-step-report\n{"outcome":"Done","note":"Verified brief"}\n```',
+                mode: null,
+                choices: { model: null, effort: null },
+                held: false,
+              },
+            }
+          }
+          if (call.kind === 'send_session') {
+            return { ok: true, data: { delivered: 'sent' } }
+          }
+          return { ok: true, data: {} }
+        },
+      },
+    })
+    const remoteTask = await hRemote.engine.start({
+      projectPath: '/repo',
+      workflowId: hRemote.workflowIds.remote!,
+      text: 'Verify cross-host remote step attachment forwarding',
+      agentId: 'claude-code',
+      options: { model: 'opus' },
+    })
+    const remoteInputMarker = 'KETTU_7074_REMOTE_INPUT_MARKER'
+    const remoteInputAtt = await uploadText('brief.txt', remoteInputMarker)
+
+    await hRemote.settle()
+    const person = hRemote.engine.get(remoteTask.id).rounds.find((r) => r.stepId === 'brief')!
+    await hRemote.engine.answer(remoteTask.id, person.id, 'Go', null, [
+      { kind: 'file', name: 'brief.txt', attachmentId: remoteInputAtt.id },
+    ])
+    await vi.waitFor(() => {
+      expect(remoteCalls.some((call) => call.kind === 'create_session')).toBe(true)
+    })
+    const createdRemote = remoteCalls.find(
+      (call): call is Extract<HostBridgeCall, { kind: 'create_session' }> =>
+        call.kind === 'create_session',
+    )
+    expect(createdRemote).toBeDefined()
+    const createdText = createdRemote!.params
+      .prompt!.map((part) => (part.type === 'text' ? part.text : ''))
+      .join('\n')
+    expect(createdText).toContain(remoteInputMarker)
+    expect(createdText).not.toContain(attachmentStore.sentFolder)
+
+    hRemote.engine.close()
+    await attachmentStore.flush()
   })
   it('restarts a finished step once, retaining the earlier round and its origin', async () => {
     const h = await harness({

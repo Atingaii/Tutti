@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   checksumForFile,
@@ -5,6 +6,7 @@ import {
   daemonPackageFile,
   DOWNLOADS,
   RELEASES,
+  installedVersions,
   resolveReleaseSources,
   update,
   type UpdateDeps,
@@ -51,6 +53,11 @@ function run(
 }
 
 describe('kettu update', () => {
+  it('recognizes the stable macOS install path', () => {
+    const versions = path.join('/Users/alice', '.local', 'share', 'kettu', 'versions')
+    expect(installedVersions(path.join(versions, 'current', 'daemon'))).toBe(versions)
+  })
+
   it('runs the install script with the checksums it verified, pinned to the version', async () => {
     const t = run({ [DOWNLOADS]: place(signed()) }, [DOWNLOADS, RELEASES])
     await expect(t.done).resolves.toBe(0)

@@ -1,3 +1,9 @@
+import {
+  resolveBotHomeHostId,
+  resolveBotMemoryAccess,
+  type BotMemoryAccess,
+} from '@shared/bot-memory-access'
+import { otherHosts, useHostsStore } from './hosts'
 // Renderer Zustand store for Tutti Bots: the Bots of this computer and of every host it connects
 // to, each kept with its home host, their work ledger, target host snapshots, the plugin Bot
 // channels of this computer and of the hosts Bots live on, custom avatar cache, and bots.* RPC
@@ -16,6 +22,7 @@ import {
   channelModeOf,
   effectiveAuthorizedHosts,
   isBotAvatarPalette,
+  type BotAvatarPalette,
   isBotLimits,
   isBotWorkReadOnly,
   normalizeBotAvatar,
@@ -407,6 +414,12 @@ interface BotsStore {
     dataBase64: string,
     crop?: { x: number; y: number; scale: number },
   ): Promise<BotView>
+  applyPackAvatar(
+    botId: string,
+    packId: string,
+    avatarId: string,
+    palette?: BotAvatarPalette,
+  ): Promise<BotView>
   ensureAvatarLoaded(botId: string, fileKey: string): Promise<void>
   handoff(params: {
     botId: string
@@ -702,6 +715,40 @@ export function normalizeBotView(raw: BotView): BotView {
 }
 
 let targetsSeq = 0
+
+export interface BotMemoryAccessOptions {
+  offlineHint?: boolean
+}
+
+/**
+ * Reads the current live `BotMemoryAccess` snapshot from Zustand stores without subscribing.
+ * Used inside async callbacks (`submit`, `confirmDelete`, `decide`,
+ * etc.) for fail-closed checks right before issuing any host RPC.
+ */
+export function readBotMemoryAccess(
+  botId: string,
+  options?: BotMemoryAccessOptions,
+): BotMemoryAccess {
+  const botsState = useBotsStore.getState()
+  const learnedHostId = botHost(botId)
+  const homeHostId = resolveBotHomeHostId({
+    botId,
+    homes: botsState.homes,
+    learnedHostId,
+  })
+  const remoteHost =
+    homeHostId === null
+      ? null
+      : (otherHosts(useHostsStore.getState()).find((h) => h.id === homeHostId) ?? null)
+  return resolveBotMemoryAccess({
+    botId,
+    homes: botsState.homes,
+    learnedHostId,
+    isLiveBot: Boolean(botsState.byId[botId]),
+    remoteHostConnection: remoteHost?.connection ?? null,
+    offlineHint: options?.offlineHint,
+  })
+}
 
 export const useBotsStore = create<BotsStore>()((set, get) => ({
   byId: {},
@@ -1342,12 +1389,34 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     return bot
   },
 
+  async applyPackAvatar(botId, packId, avatarId, palette) {
+    const home = get().homes[botId] ?? botHost(botId)
+    const bot = await hostAt(home, 'bots.applyPackAvatar', {
+      botId,
+      packId,
+      avatarId,
+      ...(palette ? { palette } : {}),
+    })
+    get().receiveBot(bot, home)
+    // Clear stale cached avatar data URLs for this Bot so freshly copied state images load cleanly.
+    const prefix = `${bot.id}:`
+    set((state) => {
+      const nextAvatars: Record<string, string> = {}
+      for (const [k, v] of Object.entries(state.avatars)) {
+        if (!k.startsWith(prefix)) nextAvatars[k] = v
+      }
+      return { avatars: nextAvatars }
+    })
+    return bot
+  },
+
   async ensureAvatarLoaded(botId, fileKey) {
     const cacheKey = `${botId}:${fileKey}`
     if (get().avatars[cacheKey] || loadingAvatars.has(cacheKey)) return
     loadingAvatars.add(cacheKey)
     try {
-      const res = await host('bots.readAvatar', { botId })
+      const home = get().homes[botId] ?? botHost(botId)
+      const res = await hostAt(home, 'bots.readAvatar', { botId, file: fileKey })
       if (res?.dataUrl) {
         set((state) => ({ avatars: { ...state.avatars, [cacheKey]: res.dataUrl } }))
       }
@@ -1387,13 +1456,19 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   },
 
   async loadMemoryProposals(botId) {
-    const proposals = await host('bots.memoryProposals', { botId })
+    const access = readBotMemoryAccess(botId)
+    if (!access.canAccessHost) return
+    const proposals = await hostAt(access.homeHostId, 'bots.memoryProposals', { botId })
+    const live = readBotMemoryAccess(botId)
+    if (!live.canAccessHost || live.homeHostId !== access.homeHostId) return
     set((state) => ({ memoryProposals: { ...state.memoryProposals, [botId]: proposals } }))
   },
 
   async answerMemoryProposal(botId, proposal, decision) {
     try {
-      await host('bots.answerMemoryProposal', {
+      const live = readBotMemoryAccess(botId)
+      if (!live.canMutateHost) return
+      await hostAt(live.homeHostId, 'bots.answerMemoryProposal', {
         botId,
         sessionId: proposal.sessionId,
         entryId: proposal.entryId,

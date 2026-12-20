@@ -805,7 +805,8 @@
       "windowsShim": "{{path}} 是 Windows 脚本垫片，Windows 下需要原生版 {{exe}}",
       "versionUnread": "{{command}} --version 出错：{{reason}}",
       "noRouter": "这个版本的 Tutti 缺少会话路由"
-    }
+    },
+    "notInstalledByTutti": "{{agent}} 不由 Tutti 安装。"
   },
   "environment": {
     "inherited": "Tutti 启动后对 PATH 的修改，点「重新加载环境」后生效。",
@@ -891,7 +892,13 @@
       "mergeRequestList": "glab 的输出不符合预期：不是 MR 列表",
       "revList": "rev-list 的计数输出不符合预期：{{output}}",
       "show": "git show 对 {{oid}} 的输出不符合预期"
-    }
+    },
+    "commitRenameOldPathOccupied": "无法单独提交 {{path}}：原路径 {{oldPath}} 已被未选中的文件或文件夹占用。请一并选中，或先移走后再重试。",
+    "commitRenameAncestorOccupied": "无法单独提交 {{path}}：未选中的 {{blockingPath}} 占用了原路径 {{oldPath}} 的上级路径。请一并选中 {{blockingPath}}，或先移走后再重试。",
+    "discardRenameOldPathOccupied": "无法单独丢弃 {{path}}：恢复原路径 {{oldPath}} 会覆盖未选中的文件或文件夹。请一并选中，或先移走后再重试。",
+    "discardRenameAncestorOccupied": "无法单独丢弃 {{path}}：恢复 {{oldPath}} 会覆盖未选中的 {{blockingPath}}。请一并选中 {{blockingPath}}，或先移走后再重试。",
+    "discardPathOccupied": "无法单独丢弃 {{path}}：恢复 {{path}} 会覆盖或删除未选中的文件或文件夹。请一并选中，或先移走后再重试。",
+    "discardAncestorOccupied": "无法单独丢弃 {{path}}：恢复 {{path}} 会覆盖未选中的 {{blockingPath}}。请一并选中 {{blockingPath}}，或先移走后再重试。"
   },
   "files": {
     "projectMissing": "项目文件夹不存在",
@@ -1469,7 +1476,10 @@
     "didNotStart": "DeepSeek Harness 没有启动",
     "credentialsInvalid": "{{file}} 不是有效的 YAML，请先修好它，或自己删除那里的 key",
     "credentialsNotMap": "{{file}} 里没有凭据映射",
-    "queryUnsupported": "当前 DeepSeek Harness 运行时不支持 {{command}}（缺少 session/query 接口），请将 DeepSeek Harness 更新到 0.2.2 或更高版本。"
+    "queryUnsupported": "当前 DeepSeek Harness 运行时不支持 {{command}}（缺少 session/query 接口），请将 DeepSeek Harness 更新到 0.2.2 或更高版本。",
+    "emptyReply": "DeepSeek Harness 结束了这一轮，但没有返回内容。",
+    "emptyReplyAfterReasoning": "DeepSeek Harness 完成思考后没有返回回复内容。",
+    "emptyReplyWithDetail": "DeepSeek Harness 结束了这一轮，但没有返回内容：{{detail}}"
   },
   "glm": {
     "account": {

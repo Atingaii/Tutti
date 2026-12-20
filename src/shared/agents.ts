@@ -36,6 +36,7 @@ export type HarnessId =
   | 'muse'
   | 'codewhale'
   | 'deepseek'
+  // Retired from the runtime catalog until upstream provides a chat entry point; kept in HarnessId so persisted history and settings parse cleanly.
   | 'harn'
   | 'kimchi'
   | 'antigravity'
@@ -159,6 +160,16 @@ export const KEY_ONLY_ADDED_HARNESSES: readonly HarnessId[] = ['codebuddy']
  * exists in development builds, so the tools that drive the app have an agent to use.
  */
 export const AUTO_AGENT_HARNESSES: readonly HarnessId[] = ['fake-agent']
+
+/**
+ * Harnesses retired from the active catalog whose ids remain recognized so historical sessions,
+ * threads and saved settings load without quarantine or crashes.
+ */
+export const RETIRED_HARNESS_IDS: readonly HarnessId[] = ['harn']
+
+export function isRetiredHarness(id: AgentId): boolean {
+  return RETIRED_HARNESS_IDS.includes(harnessOf(id))
+}
 
 /**
  * An agent: the default one is its harness's own id, so sessions and settings from before agents

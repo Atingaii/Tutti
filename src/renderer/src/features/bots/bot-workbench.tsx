@@ -460,9 +460,9 @@ export default function BotWorkbench({ botId }: { botId: string }) {
 
   // Fetch pending memory proposals even when the column is collapsed so the top bar waiting count stays accurate.
   useEffect(() => {
-    if (!hasBot) return
+    if (!hasBot || offline) return
     void loadMemoryProposals(botId).catch(() => {})
-  }, [botId, hasBot, loadMemoryProposals])
+  }, [botId, hasBot, loadMemoryProposals, offline])
 
   // Refresh session list if the active chat session is not yet cached locally.
   const missingChatKey =

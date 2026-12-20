@@ -1,3 +1,12 @@
+import { applyProviderPatchOptimistic } from '@shared/provider-mutation-queue'
+import type { ProviderModel } from '@shared/providers'
+import {
+  attachProvidersStoreBridge,
+  providerMutationHostKey,
+  providerMutationQueue,
+  syncHostModelProviderBalance,
+  syncHostModelProviderRemoved,
+} from './agent-providers'
 // 本机/远端主机的静态模型服务商库前端状态（仅管理服务商与预设，不含本地网关）。
 
 import { useCallback, useMemo } from 'react'
@@ -95,6 +104,19 @@ function upsertProvider(list: readonly ModelProvider[], next: ModelProvider): Mo
   return copy
 }
 
+attachProvidersStoreBridge({
+  getProvider: (hostId, providerId) =>
+    useProvidersStore
+      .getState()
+      .byHost[hostKey(hostId)]?.providers.find((item) => item.id === providerId),
+  onProviderChange: (hostId, provider) => {
+    patchHost(hostId, (prev) => ({
+      ...prev,
+      providers: upsertProvider(prev.providers, provider),
+    }))
+  },
+})
+
 export function providerName(providerId: string, hostId: string | null = null): string | null {
   const entry = useProvidersStore.getState().byHost[hostKey(hostId)]
   return entry?.providers.find((p) => p.id === providerId)?.name ?? null
@@ -150,6 +172,8 @@ export async function loadHostProviders(
 export function receiveProvidersChanged(hostId: string | null): void {
   const current = useProvidersStore.getState().byHost[hostKey(hostId)]
   if (!current?.loaded) return
+  const mHostKey = providerMutationHostKey(hostId)
+  const listToken = providerMutationQueue.beginHostRead(mHostKey, 'providers')
   const listCall =
     hostId === null
       ? host('providers.list', undefined)
@@ -161,7 +185,16 @@ export function receiveProvidersChanged(hostId: string | null): void {
   void Promise.allSettled([listCall, presetsCall]).then(([listRes, presetsRes]) => {
     patchHost(hostId, (prev) => ({
       ...prev,
-      providers: listRes.status === 'fulfilled' ? listRes.value : prev.providers,
+      providers:
+        listRes.status === 'fulfilled'
+          ? (providerMutationQueue.mergeHostReadList(
+              mHostKey,
+              listToken,
+              prev.providers,
+              listRes.value,
+              (p) => p.id,
+            ) ?? prev.providers)
+          : prev.providers,
       presets: presetsRes.status === 'fulfilled' ? presetsRes.value : prev.presets,
     }))
   })
@@ -177,6 +210,11 @@ export interface ProvidersScopeActions {
   test(input: ProviderTestInput): Promise<ProviderTestResult>
   createProvider(input: ProviderCreateInput): Promise<ModelProvider>
   updateProvider(providerId: string, patch: ProviderUpdatePatch): Promise<ModelProvider>
+  updateProviderModels(
+    providerId: string,
+    transform: (models: readonly ProviderModel[]) => ProviderModel[],
+    fallbackProvider?: ModelProvider,
+  ): Promise<ModelProvider>
   setKey(providerId: string, apiKey: string): Promise<ModelProvider>
   clearKey(providerId: string): Promise<ModelProvider>
   removeProvider(providerId: string): Promise<void>
@@ -197,42 +235,58 @@ export function useProvidersActions(): ProvidersScopeActions {
       test: (input) => request('providers.test', input),
       createProvider: async (input) => {
         const created = await request('providers.create', input)
-        patchHost(hostId, (prev) => ({
-          ...prev,
-          providers: upsertProvider(prev.providers, created),
-        }))
+        const mHostKey = providerMutationHostKey(hostId)
+        providerMutationQueue.recordHostListMutation(mHostKey)
+        providerMutationQueue.recordConfirmed(mHostKey, created.id, created)
         return created
       },
-      updateProvider: async (providerId, patch) => {
-        const updated = await request('providers.update', { providerId, patch })
-        patchHost(hostId, (prev) => ({
-          ...prev,
-          providers: upsertProvider(prev.providers, updated),
-        }))
-        return updated
+      updateProvider: (providerId, patch) => {
+        const mHostKey = providerMutationHostKey(hostId)
+        const shouldProject = patch.models !== undefined || patch.followPresetUpdates !== undefined
+        return providerMutationQueue.enqueue(mHostKey, providerId, {
+          ...(shouldProject
+            ? { applyOptimistic: (base) => applyProviderPatchOptimistic(base, patch) }
+            : {}),
+          execute: () => request('providers.update', { providerId, patch }),
+        })
       },
-      setKey: async (providerId, apiKey) => {
-        const updated = await request('providers.setKey', { providerId, apiKey })
-        patchHost(hostId, (prev) => ({
-          ...prev,
-          providers: upsertProvider(prev.providers, updated),
-        }))
-        return updated
+      updateProviderModels: (providerId, transform, fallbackProvider) => {
+        const mHostKey = providerMutationHostKey(hostId)
+        return providerMutationQueue.enqueue(mHostKey, providerId, {
+          initialBaseline: fallbackProvider,
+          applyOptimistic: (base) => ({ ...base, models: transform(base.models) }),
+          execute: (base) => {
+            if (!base) {
+              return Promise.reject(new Error(`Provider "${providerId}" was not found.`))
+            }
+            return request('providers.update', {
+              providerId,
+              patch: { models: transform(base.models) },
+            })
+          },
+        })
       },
-      clearKey: async (providerId) => {
-        const updated = await request('providers.clearKey', { providerId })
-        patchHost(hostId, (prev) => ({
-          ...prev,
-          providers: upsertProvider(prev.providers, updated),
-        }))
-        return updated
+      setKey: (providerId, apiKey) => {
+        const mHostKey = providerMutationHostKey(hostId)
+        return providerMutationQueue.enqueue(mHostKey, providerId, {
+          execute: () => request('providers.setKey', { providerId, apiKey }),
+        })
+      },
+      clearKey: (providerId) => {
+        const mHostKey = providerMutationHostKey(hostId)
+        return providerMutationQueue.enqueue(mHostKey, providerId, {
+          execute: () => request('providers.clearKey', { providerId }),
+        })
       },
       removeProvider: async (providerId) => {
         await request('providers.remove', { providerId })
+        const mHostKey = providerMutationHostKey(hostId)
+        providerMutationQueue.recordHostItemRemoved(mHostKey, providerId)
         patchHost(hostId, (prev) => ({
           ...prev,
           providers: prev.providers.filter((item) => item.id !== providerId),
         }))
+        syncHostModelProviderRemoved(hostId, providerId)
       },
       refreshBalance: async (providerId) => {
         const balance = await request('providers.refreshBalance', { providerId })
@@ -242,23 +296,33 @@ export function useProvidersActions(): ProvidersScopeActions {
             item.id === providerId ? { ...item, balance } : item,
           ),
         }))
+        syncHostModelProviderBalance(hostId, providerId, balance)
         return balance
       },
       syncModels: (providerId) => request('providers.syncModels', { providerId }),
-      applyModelSync: async (input) => {
-        const updated = await request('providers.applyModelSync', input)
-        patchHost(hostId, (prev) => ({
-          ...prev,
-          providers: upsertProvider(prev.providers, updated),
-        }))
-        return updated
+      applyModelSync: (input) => {
+        const mHostKey = providerMutationHostKey(hostId)
+        return providerMutationQueue.enqueue(mHostKey, input.providerId, {
+          execute: () => request('providers.applyModelSync', input),
+        })
       },
       refreshModels: async (input) => {
         const result = await request('providers.refreshModels', input)
         if (result.updatedIds.length > 0) {
+          const mHostKey = providerMutationHostKey(hostId)
+          const listToken = providerMutationQueue.beginHostRead(mHostKey, 'providers')
           const providers = await request('providers.list', undefined).catch(() => null)
           if (providers) {
-            patchHost(hostId, (prev) => ({ ...prev, providers, loaded: true }))
+            patchHost(hostId, (prev) => {
+              const merged = providerMutationQueue.mergeHostReadList(
+                mHostKey,
+                listToken,
+                prev.providers,
+                providers,
+                (p) => p.id,
+              )
+              return merged ? { ...prev, providers: merged, loaded: true } : prev
+            })
           }
         }
         return result

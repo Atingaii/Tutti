@@ -47,7 +47,11 @@ export function newSessionPaneDraft(
   selected: string | null,
   projects: readonly Project[],
 ): string {
-  if (view.parentId) return newSessionDraftId({ parentId: view.parentId })
+  if (view.parentId)
+    return newSessionDraftId({
+      parentId: view.parentId,
+      hostId: view.projectPath ? hostOfPath(view.projectPath) : view.hostId,
+    })
   if (view.noProject) return newSessionDraftId({ noProject: true, hostId: view.hostId ?? null })
   const project = newSessionProject(view, selected, projects)
   const folder = newSessionFolder(view, selected, project)
@@ -58,6 +62,6 @@ export function newSessionPaneDraft(
   return newSessionDraftId({
     projectPath: folder ?? project?.path ?? fallback,
     noProject: false,
-    hostId: view.hostId ?? null,
+    hostId: project ? hostOfPath(folder ?? project.path) : (view.hostId ?? null),
   })
 }

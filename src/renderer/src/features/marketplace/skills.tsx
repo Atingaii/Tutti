@@ -51,11 +51,12 @@ import {
 import { ConfirmDialog, SkillAgentsDialog } from './dialogs'
 import { useAgentName, useBusy, useChoosableAgents, useKeptSkill } from './hooks'
 import { AgentPicker } from './install'
-import { backLabelForTab, type NeedItem } from './item-page-model'
+import { backLabelForTab, skillExamplePrompts, type NeedItem } from './item-page-model'
 import {
   BeforeYouInstallBox,
   ItemFactsStrip,
   ItemHero,
+  TryAskingSection,
   PublisherBox,
   WorksWithValue,
 } from './item-page-parts'
@@ -624,6 +625,7 @@ function ManagedSkillListing({
           <h2>{t('redesign.skill.whenAgentsUse')}</h2>
           <p className="mx-prose">{t('skill.howItWorks')}</p>
 
+          <TryAskingSection prompts={skillExamplePrompts(title, t)} installed={!!kept} />
           {kept && <SkillInstructionsSection id={kept.id} />}
         </div>
 

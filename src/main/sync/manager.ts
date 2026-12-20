@@ -93,10 +93,290 @@ export interface SyncApplyResult {
   deletes?: SyncApplyItemOutcome[]
 }
 
+/** Operation type performed for an item during backup rollback. */
+export type SyncRollbackOperation = 'upsert' | 'delete'
+
+/** Selector identifying a specific item operation to retry during backup rollback. */
+export interface SyncRollbackItemRef {
+  operation: SyncRollbackOperation
+  domain: Exclude<ConfigSyncDomain, 'settings'>
+  itemId: string
+}
+
+/** Per-item failed or deferred outcome reported by a backup rollback. */
+export interface SyncRollbackItemOutcome extends SyncRollbackItemRef {
+  status: Exclude<SyncApplyItemStatus, 'applied'>
+  reason?: string
+}
+
+/** Non-success completion status reported by `SyncRollbackError`. */
+export type SyncRollbackFailureStatus = 'failed' | 'partial' | 'deferred'
+
+/** Options for `ConfigSyncManager.rollback`. */
+export interface SyncRollbackOptions {
+  /** Retry only the specified failed or deferred items without reapplying successful items. */
+  retryItems?: readonly SyncRollbackItemRef[]
+}
+
+/**
+ * Error thrown when a backup rollback reports failed or deferred item outcomes.
+ * Distinguishes total failure or deferral from partial completion and lists items to retry.
+ */
+export class SyncRollbackError extends Error {
+  readonly code: 'sync_rollback_failed' | 'sync_rollback_partial' | 'sync_rollback_deferred'
+  readonly status: SyncRollbackFailureStatus
+  readonly snapshot?: SyncBackupSnapshot
+  readonly appliedCount: number
+  readonly applied: SyncRollbackItemRef[]
+  readonly failed: SyncRollbackItemOutcome[]
+  readonly deferred: SyncRollbackItemOutcome[]
+  readonly retryItems: SyncRollbackItemOutcome[]
+
+  constructor(params: {
+    status: SyncRollbackFailureStatus
+    snapshot?: SyncBackupSnapshot
+    appliedCount: number
+    applied: readonly SyncRollbackItemRef[]
+    failed: readonly SyncRollbackItemOutcome[]
+    deferred: readonly SyncRollbackItemOutcome[]
+    message?: string
+  }) {
+    const failed = params.failed.map((item) => ({ ...item }))
+    const deferred = params.deferred.map((item) => ({ ...item }))
+    super(
+      params.message ??
+        formatSyncRollbackErrorMessage({
+          status: params.status,
+          appliedCount: params.appliedCount,
+          failed,
+          deferred,
+        }),
+    )
+    this.name = 'SyncRollbackError'
+    this.status = params.status
+    this.code =
+      params.status === 'partial'
+        ? 'sync_rollback_partial'
+        : params.status === 'deferred'
+          ? 'sync_rollback_deferred'
+          : 'sync_rollback_failed'
+    if (params.snapshot) {
+      this.snapshot = structuredClone(params.snapshot)
+    }
+    this.appliedCount = params.appliedCount
+    this.applied = params.applied.map((item) => ({ ...item }))
+    this.failed = failed
+    this.deferred = deferred
+    this.retryItems = [...failed, ...deferred]
+  }
+
+  withSnapshot(snapshot: SyncBackupSnapshot): SyncRollbackError {
+    return new SyncRollbackError({
+      status: this.status,
+      snapshot,
+      appliedCount: this.appliedCount,
+      applied: this.applied,
+      failed: this.failed,
+      deferred: this.deferred,
+      message: this.message,
+    })
+  }
+}
+
+const ROLLBACK_OUTCOME_PRIORITY: Record<SyncApplyItemStatus, number> = {
+  applied: 0,
+  deferred: 1,
+  failed: 2,
+}
+
+function formatSyncRollbackErrorMessage(params: {
+  status: SyncRollbackFailureStatus
+  appliedCount: number
+  failed: readonly SyncRollbackItemOutcome[]
+  deferred: readonly SyncRollbackItemOutcome[]
+}): string {
+  const counts: string[] = []
+  if (params.appliedCount > 0) counts.push(`${params.appliedCount} applied`)
+  if (params.failed.length > 0) counts.push(`${params.failed.length} failed`)
+  if (params.deferred.length > 0) counts.push(`${params.deferred.length} deferred`)
+  const retryItems = [...params.failed, ...params.deferred]
+  const preview = retryItems
+    .slice(0, 5)
+    .map((item) => {
+      if (item.domain === 'secrets') return `credential (${item.operation}, ${item.status})`
+      const detail = item.reason ? `${item.status}: ${item.reason}` : item.status
+      return `${item.domain}/${item.itemId} (${item.operation}, ${detail})`
+    })
+    .join(', ')
+  const suffix = retryItems.length > 5 ? `, and ${retryItems.length - 5} more` : ''
+  const heading =
+    params.status === 'partial'
+      ? 'Sync rollback partially completed'
+      : params.status === 'deferred'
+        ? 'Sync rollback deferred'
+        : 'Sync rollback failed'
+  return `${heading} (${counts.join(', ')}): ${preview}${suffix}`
+}
+
+function rollbackOutcomeLookupKeys(
+  domain: Exclude<ConfigSyncDomain, 'settings'>,
+  rawItemId: string,
+): string[] {
+  const keys = [itemKey(domain, rawItemId)]
+  const decoded = decodeSyncItemId(rawItemId)
+  if (decoded && decoded !== rawItemId) {
+    keys.push(itemKey(domain, decoded))
+  }
+  if (rawItemId.length > 0) {
+    const encoded = encodeSyncItemId(rawItemId)
+    if (encoded !== rawItemId) {
+      keys.push(itemKey(domain, encoded))
+    }
+  }
+  return keys
+}
+
+function resolveRollbackOperationOutcomes(
+  operation: SyncRollbackOperation,
+  batchItems:
+    readonly { domain: Exclude<ConfigSyncDomain, 'settings'>; itemId: string }[] | undefined,
+  rawOutcomes: readonly SyncApplyItemOutcome[] | undefined,
+  applied: SyncRollbackItemRef[],
+  failed: SyncRollbackItemOutcome[],
+  deferred: SyncRollbackItemOutcome[],
+): void {
+  const outcomes = rawOutcomes ?? []
+  const matchedIndices = new Set<number>()
+  const outcomeByKey = new Map<string, { index: number; outcome: SyncApplyItemOutcome }>()
+
+  for (let i = 0; i < outcomes.length; i++) {
+    const outcome = outcomes[i]!
+    for (const key of rollbackOutcomeLookupKeys(outcome.domain, outcome.itemId)) {
+      const existing = outcomeByKey.get(key)
+      if (
+        !existing ||
+        ROLLBACK_OUTCOME_PRIORITY[outcome.status] >=
+          ROLLBACK_OUTCOME_PRIORITY[existing.outcome.status]
+      ) {
+        outcomeByKey.set(key, { index: i, outcome })
+      }
+    }
+  }
+
+  const pushOutcome = (
+    domain: Exclude<ConfigSyncDomain, 'settings'>,
+    itemId: string,
+    outcome: SyncApplyItemOutcome | undefined,
+  ): void => {
+    if (!outcome || outcome.status === 'applied') {
+      applied.push({ operation, domain, itemId })
+      return
+    }
+    const entry: SyncRollbackItemOutcome = {
+      operation,
+      domain,
+      itemId,
+      status: outcome.status,
+      ...(domain !== 'secrets' && outcome.reason ? { reason: outcome.reason } : {}),
+    }
+    if (outcome.status === 'failed') failed.push(entry)
+    else deferred.push(entry)
+  }
+
+  if (batchItems) {
+    const matchedBatchKeys = new Set<string>()
+    for (const item of batchItems) {
+      let matched: { index: number; outcome: SyncApplyItemOutcome } | undefined
+      const keys = rollbackOutcomeLookupKeys(item.domain, item.itemId)
+      for (const key of keys) {
+        matchedBatchKeys.add(key)
+        if (!matched) {
+          matched = outcomeByKey.get(key)
+        }
+      }
+      if (matched) matchedIndices.add(matched.index)
+      pushOutcome(item.domain, item.itemId, matched?.outcome)
+    }
+
+    // Preserve any failed/deferred outcomes returned outside batchItems so none are dropped.
+    const seenExtraKeys = new Set<string>()
+    for (let i = 0; i < outcomes.length; i++) {
+      if (matchedIndices.has(i)) continue
+      const raw = outcomes[i]!
+      const keys = rollbackOutcomeLookupKeys(raw.domain, raw.itemId)
+      if (keys.some((key) => matchedBatchKeys.has(key) || seenExtraKeys.has(key))) continue
+      for (const key of keys) seenExtraKeys.add(key)
+      const resolved = keys.map((key) => outcomeByKey.get(key)?.outcome).find(Boolean) ?? raw
+      if (resolved.status === 'applied') continue
+      pushOutcome(resolved.domain, resolved.itemId, resolved)
+    }
+  } else {
+    const seenKeys = new Set<string>()
+    for (const raw of outcomes) {
+      const keys = rollbackOutcomeLookupKeys(raw.domain, raw.itemId)
+      if (keys.some((key) => seenKeys.has(key))) continue
+      for (const key of keys) seenKeys.add(key)
+      const resolved = keys.map((key) => outcomeByKey.get(key)?.outcome).find(Boolean) ?? raw
+      pushOutcome(resolved.domain, resolved.itemId, resolved)
+    }
+  }
+}
+
+/**
+ * Validates per-item rollback outcomes and throws `SyncRollbackError` whenever any upsert or
+ * delete failed or was deferred.
+ */
+export function assertSyncRollbackSucceeded(
+  result: SyncApplyResult | void,
+  context?: { batch?: SyncApplyBatch; snapshot?: SyncBackupSnapshot },
+): void {
+  if (!result) return
+  const applied: SyncRollbackItemRef[] = []
+  const failed: SyncRollbackItemOutcome[] = []
+  const deferred: SyncRollbackItemOutcome[] = []
+
+  resolveRollbackOperationOutcomes(
+    'upsert',
+    context?.batch?.upserts,
+    result.upserts,
+    applied,
+    failed,
+    deferred,
+  )
+  resolveRollbackOperationOutcomes(
+    'delete',
+    context?.batch?.deletes,
+    result.deletes,
+    applied,
+    failed,
+    deferred,
+  )
+
+  if (failed.length === 0 && deferred.length === 0) return
+
+  const appliedSettingsCount = context?.batch
+    ? Object.keys(context.batch.settings).filter((key) => key !== 'memory.providers').length
+    : 0
+  const appliedCount = applied.length + appliedSettingsCount
+  const status: SyncRollbackFailureStatus =
+    appliedCount > 0 ? 'partial' : failed.length > 0 ? 'failed' : 'deferred'
+
+  throw new SyncRollbackError({
+    status,
+    ...(context?.snapshot ? { snapshot: context.snapshot } : {}),
+    appliedCount,
+    applied,
+    failed,
+    deferred,
+  })
+}
+
 /** 快照回滚上下文：显式限定参与回滚的同步域与可选扩展开关，防止误触未启用域。 */
 export interface SyncRestoreContext {
   domains?: readonly ConfigSyncDomain[]
   optionalDomains?: Partial<SyncOptionalDomains>
+  /** Optional item allowlist for retrying failed/deferred items without reapplying applied ones. */
+  retryItems?: readonly SyncRollbackItemRef[]
 }
 
 /**
@@ -108,7 +388,10 @@ export interface LocalSyncAdapter {
   /** 将经过合并与审批门禁的远端增量变更落盘到本机。 */
   applyRemoteChanges(batch: SyncApplyBatch): Promise<SyncApplyResult | void>
   /** 回滚时将快照中的完整导出状态写回本机。 */
-  restoreBackupState(snapshotState: ExportedSyncItems, context?: SyncRestoreContext): Promise<void>
+  restoreBackupState(
+    snapshotState: ExportedSyncItems,
+    context?: SyncRestoreContext,
+  ): Promise<SyncApplyResult | void>
 }
 
 interface SyncedSettingsGroupPayload {
@@ -142,6 +425,8 @@ interface PersistedSettingsGroupState {
   remoteItemId?: string
   /** True while local field changes have not yet been confirmed by a successful remote PUT. */
   pendingUpload?: boolean
+  /** Confirmed on the remote side, not yet part of the applied local baseline. */
+  pendingApplyFields?: ScalarFieldMap
   fields: ScalarFieldMap
 }
 
@@ -286,10 +571,11 @@ function optionalDomainKeyOf(itemId: string, value?: unknown): keyof SyncOptiona
 }
 
 /** 判断某集合条目所属托管子域当前是否不可用（如 agent-host 暂未就绪或钥匙串不可读）。 */
-function isScopeUnavailable(
+export function isScopeUnavailable(
   domain: Exclude<ConfigSyncDomain, 'settings'>,
   itemId: string,
   unavailableScopes: ReadonlySet<SyncUnavailableScope>,
+  value?: unknown,
 ): boolean {
   if (unavailableScopes.size === 0) return false
   if (domain === 'plugins') return unavailableScopes.has('plugins')
@@ -301,7 +587,10 @@ function isScopeUnavailable(
   if (domain === 'secrets') {
     if (hasSyncPrefixToken(itemId, 'ssh-secret:')) return unavailableScopes.has('secrets.ssh')
     const decodedSecretId = decodeSyncItemId(itemId) ?? itemId
-    if (decodedSecretId === 'service:own-relay-key')
+    if (
+      decodedSecretId === 'service:own-relay-key' ||
+      decodedSecretId.startsWith('service:own-relay-key:')
+    )
       return unavailableScopes.has('secrets.ownRelay')
     if (decodedSecretId === 'service:cloudflare-token') {
       return unavailableScopes.has('secrets.cloudflare')
@@ -322,7 +611,7 @@ function isScopeUnavailable(
     return unavailableScopes.has('hostsNetwork.hostAliases')
   }
   if (domain === 'optional') {
-    const optKey = optionalDomainKeyOf(itemId)
+    const optKey = optionalDomainKeyOf(itemId, value)
     if (optKey === 'botPersonas') return unavailableScopes.has('optional.botPersonas')
     if (optKey === 'routines') return unavailableScopes.has('optional.routines')
     if (optKey === 'modelProviders') return unavailableScopes.has('optional.modelProviders')
@@ -772,13 +1061,22 @@ export class ConfigSyncManager {
   }
 
   /** 一键回滚到指定的本地快照状态。 */
-  async rollback(snapshotId: string): Promise<SyncBackupSnapshot> {
+  async rollback(snapshotId: string, options?: SyncRollbackOptions): Promise<SyncBackupSnapshot> {
     await this.ensureLoaded()
     return this.backupStore.rollback(snapshotId, async (snapshotState, snapshot) => {
-      await this.options.adapter.restoreBackupState(snapshotState, {
-        domains: snapshot.domains,
-        optionalDomains: snapshot.optionalDomains ?? { ...this.optionalDomains },
-      })
+      try {
+        const result = await this.options.adapter.restoreBackupState(snapshotState, {
+          domains: snapshot.domains,
+          optionalDomains: snapshot.optionalDomains ?? { ...this.optionalDomains },
+          ...(options?.retryItems !== undefined ? { retryItems: options.retryItems } : {}),
+        })
+        assertSyncRollbackSucceeded(result, { snapshot })
+      } catch (error) {
+        if (error instanceof SyncRollbackError && !error.snapshot) {
+          throw error.withSnapshot(snapshot)
+        }
+        throw error
+      }
     })
   }
 
@@ -817,6 +1115,7 @@ export class ConfigSyncManager {
       group.etag = null
       group.revision = 0
       group.remoteItemId = undefined
+      delete group.pendingApplyFields
       if (Object.keys(group.fields).length > 0) group.pendingUpload = true
       else delete group.pendingUpload
     }
@@ -920,7 +1219,13 @@ export class ConfigSyncManager {
       // 2. 导出本机白名单快照；对于已初始化过同步基线的设备先检测本地增量改动，
       //    而首次接入新设备（lastSyncAt === null）需先拉取云端基线，避免出厂默认值反向覆盖云端配置。
       const rawLocal = await this.options.adapter.readLocalInput()
-      const exportedLocal = exportPortableWorkspace(rawLocal, this.providerOptions)
+      let exportedLocal = exportPortableWorkspace(rawLocal, this.providerOptions)
+      if (await this.recoverPendingSettingsApplies(exportedLocal.settings)) {
+        exportedLocal = exportPortableWorkspace(
+          await this.options.adapter.readLocalInput(),
+          this.providerOptions,
+        )
+      }
       const unavailableScopes = new Set<SyncUnavailableScope>(exportedLocal.unavailableScopes ?? [])
       const now = this.now()
       const isBootstrapSync = this.state.lastSyncAt === null && this.state.cursor === 0
@@ -1408,6 +1713,7 @@ export class ConfigSyncManager {
       let pushedCount = 0
       let deletedCount = 0
       const peerChanges: SyncPeerChangeEntry[] = []
+      let pushError: string | null = null
 
       for (const groupId of dirtyGroups) {
         if (!this.enabledDomains.has('settings')) continue
@@ -1446,6 +1752,19 @@ export class ConfigSyncManager {
         if (pushRes.status === 'pushed') {
           pushedCount += 1
           peerChanges.push(pushRes.peerEntry)
+          if (this.state.settingsGroups[groupId]?.pendingApplyFields) {
+            // Checkpoint the successful PUT before applying any winning remote fields.
+            await this.saveState()
+            try {
+              const current = exportPortableWorkspace(
+                await this.options.adapter.readLocalInput(),
+                this.providerOptions,
+              )
+              await this.recoverPendingSettingsApplies(current.settings, groupId)
+            } catch {
+              pushError ??= 'Some settings could not be applied locally. They will be retried.'
+            }
+          }
         }
       }
 
@@ -1634,15 +1953,17 @@ export class ConfigSyncManager {
             entry.record.domain === 'secrets' &&
             (entry.pendingApply || entry.pendingDeleteChecksum),
         )
-      this.state.lastSyncAt = this.now()
-      this.runState = pendingCredentials ? 'error' : 'idle'
-      this.lastError = pendingCredentials
-        ? 'Some credentials could not be applied locally. They will be retried.'
-        : null
+      if (!pushError) this.state.lastSyncAt = this.now()
+      this.runState = pushError || pendingCredentials ? 'error' : 'idle'
+      this.lastError =
+        pushError ??
+        (pendingCredentials
+          ? 'Some credentials could not be applied locally. They will be retried.'
+          : null)
       await this.saveState()
 
       return {
-        status: pendingCredentials ? 'error' : 'ok',
+        status: pushError || pendingCredentials ? 'error' : 'ok',
         ...(this.lastError ? { error: this.lastError } : {}),
         vaultGeneration: this.state.vaultGeneration,
         pulled: pulledCount,
@@ -1689,6 +2010,7 @@ export class ConfigSyncManager {
 
   private reconcileLocalSettings(localSettings: Record<string, unknown>, now: number): Set<string> {
     const dirtyGroups = new Set<string>()
+    if (!this.enabledDomains.has('settings')) return dirtyGroups
     const grouped: Record<string, Record<string, unknown>> = {}
     for (const [key, value] of Object.entries(localSettings)) {
       const groupId = settingsGroupOf(key)
@@ -1704,6 +2026,7 @@ export class ConfigSyncManager {
       }
       let changed = false
       for (const [fieldKey, val] of Object.entries(fields)) {
+        if (stateGroup.pendingApplyFields?.[fieldKey]) continue
         const existing = stateGroup.fields[fieldKey]
         const nextChecksum = computeSyncChecksum(val)
         const prevChecksum =
@@ -1930,6 +2253,44 @@ export class ConfigSyncManager {
     }
   }
 
+  private async recoverPendingSettingsApplies(
+    local: Record<string, unknown>,
+    onlyGroup?: string,
+  ): Promise<boolean> {
+    if (!this.enabledDomains.has('settings')) return false
+    const pendingGroups = Object.entries(this.state.settingsGroups).filter(
+      ([id, group]) => (!onlyGroup || onlyGroup === id) && group.pendingApplyFields,
+    )
+    if (!pendingGroups.length) return false
+
+    const settings: Record<string, unknown> = {}
+    for (const [, group] of pendingGroups) {
+      for (const [key, winner] of Object.entries(group.pendingApplyFields!)) {
+        if (winner.deleted) continue
+        const prior = group.fields[key]
+        const previous = prior && !prior.deleted ? computeSyncChecksum(prior.value) : null
+        const current = Object.hasOwn(local, key) ? computeSyncChecksum(local[key]) : null
+        // Preserve edits made while offline. The next reconciliation sees those as newer local
+        // changes. A crash after a successful apply also needs no second write.
+        if (current === previous && current !== computeSyncChecksum(winner.value)) {
+          settings[key] = structuredClone(winner.value)
+        }
+      }
+    }
+    const changed = Object.keys(settings).length > 0
+    if (changed)
+      await this.options.adapter.applyRemoteChanges({ settings, upserts: [], deletes: [] })
+    for (const [, group] of pendingGroups) {
+      for (const [key, winner] of Object.entries(group.pendingApplyFields!)) {
+        group.fields[key] = winner
+        this.state.lamport = Math.max(this.state.lamport, winner.lamport)
+      }
+      delete group.pendingApplyFields
+    }
+    await this.saveState()
+    return changed
+  }
+
   private async pushSettingsGroup(
     groupId: string,
     masterKey: Uint8Array,
@@ -1978,24 +2339,23 @@ export class ConfigSyncManager {
 
       if (putRes.ok) {
         if (attempt > 0) {
-          const winners: Record<string, unknown> = {}
+          const pending: ScalarFieldMap = {}
+          const baseline = { ...applied.fields }
           for (const [key, field] of Object.entries(group.fields)) {
             const prior = applied.fields[key]
             if (
-              !field.deleted &&
-              (!prior ||
-                prior.deleted ||
-                computeSyncChecksum(prior.value) !== computeSyncChecksum(field.value))
+              field.deleted ||
+              (prior &&
+                !prior.deleted &&
+                computeSyncChecksum(prior.value) === computeSyncChecksum(field.value))
             ) {
-              winners[key] = structuredClone(field.value)
+              baseline[key] = field
+            } else {
+              pending[key] = field
             }
           }
-          if (Object.keys(winners).length > 0)
-            await this.options.adapter.applyRemoteChanges({
-              settings: winners,
-              upserts: [],
-              deletes: [],
-            })
+          group.fields = baseline
+          if (Object.keys(pending).length) group.pendingApplyFields = pending
         }
         group.etag = putRes.etag
         group.revision = putRes.revision

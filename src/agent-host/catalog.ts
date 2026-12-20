@@ -44,7 +44,6 @@ import { GEMINI } from './agents/gemini'
 import { GLM } from './agents/glm'
 import { GOOSE } from './agents/goose'
 import { GROK } from './agents/grok'
-import { HARN } from './agents/harn'
 import { HERMES } from './agents/hermes'
 import { KILO } from './agents/kilo'
 import { KIMCHI } from './agents/kimchi'
@@ -333,7 +332,6 @@ export {
   GLM,
   GOOSE,
   GROK,
-  HARN,
   HERMES,
   KILO,
   KIMCHI,
@@ -396,7 +394,6 @@ export function buildCatalog(fakeAgentPath: string | null): AgentDefinition[] {
     HERMES,
     MUSE,
     CODEWHALE,
-    HARN,
     KIMCHI,
     DEVIN,
     CORTEX_CODE,

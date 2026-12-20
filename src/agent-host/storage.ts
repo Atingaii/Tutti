@@ -44,6 +44,7 @@ import {
 } from '@shared/project-groups'
 import { parseProjectIcon, type ProjectIcon } from '@shared/project-icon'
 import { parseProjectScripts, type ProjectScript } from '@shared/project-scripts'
+import { isSessionFailureReason, sanitizeRetryAt } from '@shared/session-failure'
 import type { SessionTaskRef } from '@shared/workflow'
 import {
   isAgentId,
@@ -608,10 +609,10 @@ export interface SessionRecord {
    */
   promptPrefixSnapshot?: PromptPrefixSnapshot
   /**
-   * The next-message suggestion route pinned when this Antigravity session received its prompt
-   * instructions, so resumed sessions stay aligned with what the agent was told at start.
+   * The next-message suggestion route pinned when this session received its prompt instructions
+   * (Antigravity / Codex), so resumed sessions stay aligned with what the agent was told at start.
    */
-  suggestRoute?: 'marker' | 'tool' | 'off'
+  suggestRoute?: 'marker' | 'tool' | 'fork' | 'off'
   /**
    * How its agent's own session last ran outside Tutti, as in a terminal: its first attach here
    * takes the same values, so the prompt cache that run left still matches; cleared once taken.
@@ -988,8 +989,8 @@ export interface RunningSessionsFile {
 /** Agent processes, and what they left behind, not yet seen gone; the next host stops them. */
 export interface AgentProcessesFile {
   version: 1
-  /** `seenAt`: when each was last known to run. */
-  processes: { pid: number; startedAt: number; seenAt?: number }[]
+  /** `seenAt`: when each was last known to run; `pgid`: POSIX process group when noted. */
+  processes: { pid: number; startedAt: number; seenAt?: number; pgid?: number }[]
 }
 
 /**
@@ -1322,6 +1323,11 @@ const LAST_TURN_REASONS: ReadonlySet<unknown> = new Set<LastTurn['reason']>([
 function lastTurnOf(value: unknown): { lastTurn?: LastTurn } {
   if (!isRecord(value) || !LAST_TURN_REASONS.has(value.reason) || !isTime(value.endedAt)) return {}
   const limit = value.limit
+  const isFailure = value.reason === 'failed' || value.reason === 'limit'
+  const failureReason =
+    isFailure && isSessionFailureReason(value.failureReason) ? value.failureReason : undefined
+  const retryAt =
+    failureReason !== undefined ? sanitizeRetryAt(value.retryAt, value.endedAt) : undefined
   return {
     lastTurn: {
       reason: value.reason as LastTurn['reason'],
@@ -1341,6 +1347,8 @@ function lastTurnOf(value: unknown): { lastTurn?: LastTurn } {
         ? { exitCode: value.exitCode }
         : {}),
       ...(isString(value.error) ? { error: value.error } : {}),
+      ...(failureReason !== undefined ? { failureReason } : {}),
+      ...(retryAt !== undefined ? { retryAt } : {}),
       ...(isNullable(isTime)(value.continuesAt) ? { continuesAt: value.continuesAt } : {}),
       ...(isRecord(limit) &&
       isString(limit.window) &&
@@ -1857,6 +1865,7 @@ export function parseSessionsFile(data: Record<string, unknown>): SessionsFile |
       ...promptPrefixSnapshotOf(item.promptPrefixSnapshot),
       ...(item.suggestRoute === 'marker' ||
       item.suggestRoute === 'tool' ||
+      item.suggestRoute === 'fork' ||
       item.suggestRoute === 'off'
         ? { suggestRoute: item.suggestRoute }
         : {}),
@@ -2192,12 +2201,18 @@ export function parseAgentProcessesFile(
   for (const entry of data.processes.slice(0, MAX_AGENT_PROCESSES)) {
     if (!isRecord(entry) || !Number.isSafeInteger(entry.pid) || (entry.pid as number) <= 1) continue
     if (typeof entry.startedAt !== 'number' || !Number.isFinite(entry.startedAt)) continue
-    const { pid, startedAt, seenAt } = entry as { pid: number; startedAt: number; seenAt?: unknown }
-    processes.push(
-      typeof seenAt === 'number' && Number.isFinite(seenAt)
-        ? { pid, startedAt, seenAt }
-        : { pid, startedAt },
-    )
+    const { pid, startedAt, seenAt, pgid } = entry as {
+      pid: number
+      startedAt: number
+      seenAt?: unknown
+      pgid?: unknown
+    }
+    processes.push({
+      pid,
+      startedAt,
+      ...(typeof seenAt === 'number' && Number.isFinite(seenAt) ? { seenAt } : {}),
+      ...(Number.isSafeInteger(pgid) && (pgid as number) > 0 ? { pgid: pgid as number } : {}),
+    })
   }
   return { version: 1, processes }
 }

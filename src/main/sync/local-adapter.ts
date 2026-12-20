@@ -41,13 +41,16 @@ import type { SettingsStore } from '../settings'
 import type { SshSecretsStore } from '../ssh-secrets'
 import type { SshVault } from '../ssh-vault'
 import type { ThemeStore } from '../themes'
-import type {
-  LocalSyncAdapter,
-  SyncApplyBatch,
-  SyncApplyItemOutcome,
-  SyncApplyResult,
-  SyncRestoreContext,
+import {
+  assertSyncRollbackSucceeded,
+  isScopeUnavailable,
+  type LocalSyncAdapter,
+  type SyncApplyBatch,
+  type SyncApplyItemOutcome,
+  type SyncApplyResult,
+  type SyncRestoreContext,
 } from './manager'
+import { computeSyncChecksum } from './merge'
 import {
   applyPortableSettings,
   exportPortableWorkspace,
@@ -103,7 +106,7 @@ export interface DesktopLocalSyncAdapterDeps {
   /** 可选：本机市场/模型服务商/MCP/Bot/插件凭据存储（用于 `secrets` E2EE 凭据库域）。 */
   marketKeys?: Pick<MarketKeys, 'contentsForHost' | 'isReadOnly' | 'applySyncSecrets'>
   /** 可选：本机 SSH 凭据密钥库（用于 `secrets` E2EE 凭据库域）。 */
-  sshSecrets?: Pick<SshSecretsStore, 'pushPayload' | 'set' | 'delete'>
+  sshSecrets?: Pick<SshSecretsStore, 'pushPayload' | 'set' | 'delete' | 'isReadOnly'>
   /** 可选：读写自建 Relay 访问密钥（用于 `secrets` 域）。 */
   ownRelayKey?: {
     read(): Promise<string | null>
@@ -475,7 +478,8 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
       }
       if (this.deps.sshSecrets) {
         try {
-          vault.sshSecrets = this.deps.sshSecrets.pushPayload().byId
+          if (this.deps.sshSecrets.isReadOnly()) unavailableScopes.push('secrets.ssh')
+          else vault.sshSecrets = this.deps.sshSecrets.pushPayload().byId
         } catch {
           unavailableScopes.push('secrets.ssh')
         }
@@ -1449,13 +1453,15 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     for (const item of sshSecretsUpserts) {
       await applySecret(
         (key) => key === 'ssh-secret:' + item.id,
-        sshSecrets ? () => sshSecrets.set(item.id, item.secret) : undefined,
+        sshSecrets && !sshSecrets.isReadOnly()
+          ? () => sshSecrets.set(item.id, item.secret)
+          : undefined,
       )
     }
     for (const id of sshSecretsDeletes) {
       await applySecret(
         (key) => key === 'ssh-secret:' + id,
-        sshSecrets ? () => sshSecrets.delete(id) : undefined,
+        sshSecrets && !sshSecrets.isReadOnly() ? () => sshSecrets.delete(id) : undefined,
       )
     }
     if (nextOwnRelayKey !== undefined) {
@@ -1525,7 +1531,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     }
 
     if (Object.keys(stage2Request).length > 0) {
-      const recordDeletes = (result?: HostSyncApplyResult) => {
+      const recordDeletes = (result?: HostSyncApplyResult, reason?: string) => {
         const track = (
           domain: SyncApplyItemOutcome['domain'],
           ids: readonly string[],
@@ -1540,7 +1546,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
                 domain,
                 itemId,
                 status,
-                ...(outcome?.reason ? { reason: outcome.reason } : {}),
+                ...(outcome?.reason || reason ? { reason: outcome?.reason ?? reason } : {}),
               })
           }
         }
@@ -1566,7 +1572,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
       }
 
       const recordStage2Failure = (reason: string): void => {
-        recordDeletes()
+        recordDeletes(undefined, reason)
         for (const itemId of pluginUpsertIds) {
           upsertOutcomes.push({ domain: 'plugins', itemId, status: 'failed', reason })
         }
@@ -1618,7 +1624,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
               upsertOutcomes.push({
                 domain,
                 itemId: ids[i]!,
-                status: outcome?.status ?? 'applied',
+                status: outcome?.status ?? (list ? 'failed' : 'applied'),
                 ...(outcome?.reason ? { reason: outcome.reason } : {}),
               })
             }
@@ -1666,21 +1672,76 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
           modelProviders: restoreDomains.has('optional'),
         }
 
+    const blockedDeletes: SyncApplyItemOutcome[] = []
+    const hasRetryFilter = context?.retryItems !== undefined
+    const retryUpsertKeys = new Set<string>()
+    const retryDeleteKeys = new Set<string>()
+    const retryDeleteItemsByDomain = new Map<Exclude<ConfigSyncDomain, 'settings'>, string[]>()
+    if (context?.retryItems) {
+      for (const ref of context.retryItems) {
+        const targetSet = ref.operation === 'delete' ? retryDeleteKeys : retryUpsertKeys
+        targetSet.add(`${ref.domain}\0${ref.itemId}`)
+        const decoded = decodeSyncItemId(ref.itemId)
+        if (decoded && decoded !== ref.itemId) {
+          targetSet.add(`${ref.domain}\0${decoded}`)
+        }
+        if (ref.operation === 'delete') {
+          const list = retryDeleteItemsByDomain.get(ref.domain)
+          if (list) {
+            if (!list.includes(ref.itemId)) list.push(ref.itemId)
+          } else {
+            retryDeleteItemsByDomain.set(ref.domain, [ref.itemId])
+          }
+        }
+      }
+    }
+
     const currentRaw = await this.readLocalInput()
     const currentExported = exportPortableWorkspace(currentRaw, {
       optionalDomains: effectiveOptional,
     })
+    const restoreUnavailableScopes = new Set<SyncUnavailableScope>(
+      currentExported.unavailableScopes ?? [],
+    )
+    const captureUnavailableScopes = new Set<SyncUnavailableScope>(
+      Array.isArray(snapshotState.unavailableScopes) ? snapshotState.unavailableScopes : [],
+    )
     // Exclude scopes unavailable at capture or restore time from destructive deletes so
     // existing local items survive rollback when the snapshot could not read that scope.
     const unavailableScopes = new Set<SyncUnavailableScope>([
-      ...(currentExported.unavailableScopes ?? []),
-      ...(Array.isArray(snapshotState.unavailableScopes) ? snapshotState.unavailableScopes : []),
+      ...restoreUnavailableScopes,
+      ...captureUnavailableScopes,
     ])
 
+    const settingsToRestore: Record<string, unknown> = {}
+    if (!hasRetryFilter && restoreDomains.has('settings') && isRecord(snapshotState.settings)) {
+      const currentSettings = isRecord(currentExported.settings) ? currentExported.settings : {}
+      for (const [key, value] of Object.entries(snapshotState.settings)) {
+        if (!PORTABLE_SETTINGS_KEY_SET.has(key) || value === undefined) continue
+        if (
+          Object.hasOwn(currentSettings, key) &&
+          computeSyncChecksum(currentSettings[key]) === computeSyncChecksum(value)
+        ) {
+          continue
+        }
+        settingsToRestore[key] = value
+      }
+    }
+
     const batch: SyncApplyBatch = {
-      settings: restoreDomains.has('settings') ? (snapshotState.settings ?? {}) : {},
+      settings: settingsToRestore,
       upserts: [],
       deletes: [],
+    }
+
+    const matchesRetryKey = (
+      set: ReadonlySet<string>,
+      domain: Exclude<ConfigSyncDomain, 'settings'>,
+      itemId: string,
+    ): boolean => {
+      if (set.has(`${domain}\0${itemId}`)) return true
+      const decoded = decodeSyncItemId(itemId)
+      return decoded !== null && decoded !== itemId && set.has(`${domain}\0${decoded}`)
     }
 
     for (const domain of CONFIG_SYNC_COLLECTION_DOMAINS) {
@@ -1688,82 +1749,92 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
       const targetMap = (snapshotState[domain] ?? {}) as Record<string, unknown>
       const currentMap = (currentExported[domain] ?? {}) as Record<string, unknown>
 
-      // 1. 删除当前本机存在但快照中不存在的同步新增条目
-      for (const [itemId, currentVal] of Object.entries(currentMap)) {
-        if (domain === 'mcp' && itemId === '_kettu-builtin') continue
-        if (domain === 'skills' && itemId === '_builtin-disabled') continue
-        if (domain === 'plugins' && unavailableScopes.has('plugins')) continue
-        if (domain === 'memory' && unavailableScopes.has('memory')) continue
-        if (domain === 'tasks-board' && unavailableScopes.has('tasksBoard')) continue
-        if (domain === 'secrets') {
-          if (itemId === 'service:own-relay-key' && unavailableScopes.has('secrets.ownRelay'))
-            continue
-          if (itemId.startsWith('ssh-secret:') && unavailableScopes.has('secrets.ssh')) continue
-          if (
-            itemId === 'service:cloudflare-token' &&
-            unavailableScopes.has('secrets.cloudflare')
-          ) {
-            continue
+      // 1. Delete local items absent from the snapshot (excluding protected builtins and unavailable scopes).
+      if (hasRetryFilter) {
+        const seenDeleteIds = new Set<string>()
+        const pushRetryDelete = (itemId: string, currentVal?: unknown): void => {
+          const canonicalId = decodeSyncItemId(itemId) ?? itemId
+          if (seenDeleteIds.has(itemId) || seenDeleteIds.has(canonicalId)) return
+          if (domain === 'mcp' && canonicalId === '_kettu-builtin') return
+          if (domain === 'skills' && canonicalId === '_builtin-disabled') return
+          if (domain === 'optional') {
+            const optKey = optionalDomainKeyOf(itemId, currentVal)
+            if (!optKey || !effectiveOptional[optKey]) return
           }
-          if (
-            (itemId.startsWith('provider-key:') ||
-              itemId.startsWith('mcp-values:') ||
-              itemId.startsWith('mcp-oauth:') ||
-              itemId.startsWith('agent-env:') ||
-              itemId.startsWith('plugin-secret:') ||
-              itemId.startsWith('bot-webhook-secret:') ||
-              itemId.startsWith('bot-channel-secret:')) &&
-            unavailableScopes.has('secrets.marketKeys')
-          ) {
-            continue
+          if (isScopeUnavailable(domain, itemId, captureUnavailableScopes, currentVal)) {
+            return
           }
-        }
-        if (
-          domain === 'hosts-network' &&
-          itemId.startsWith('host-alias:') &&
-          unavailableScopes.has('hostsNetwork.hostAliases')
-        ) {
-          continue
-        }
-        if (
-          domain === 'skills' &&
-          itemId.startsWith('custom:') &&
-          unavailableScopes.has('skills.custom')
-        ) {
-          continue
-        }
-        if (domain === 'optional') {
-          const optKey = optionalDomainKeyOf(itemId, currentVal)
-          if (!optKey || !effectiveOptional[optKey]) continue
-          if (optKey === 'botPersonas' && unavailableScopes.has('optional.botPersonas')) continue
-          if (optKey === 'routines' && unavailableScopes.has('optional.routines')) continue
-          if (optKey === 'modelProviders' && unavailableScopes.has('optional.modelProviders')) {
-            continue
+          if (Object.hasOwn(targetMap, itemId) || Object.hasOwn(targetMap, canonicalId)) return
+          seenDeleteIds.add(itemId)
+          seenDeleteIds.add(canonicalId)
+          // A retry must not erase data we could not read, even if a write may still work.
+          if (isScopeUnavailable(domain, itemId, restoreUnavailableScopes, currentVal)) {
+            blockedDeletes.push({
+              domain,
+              itemId,
+              status: 'failed',
+              reason: 'agent_host_unavailable',
+            })
+            return
           }
-        }
-        if (!Object.hasOwn(targetMap, itemId)) {
           batch.deletes.push({ domain, itemId })
+        }
+        for (const [itemId, currentVal] of Object.entries(currentMap)) {
+          if (!matchesRetryKey(retryDeleteKeys, domain, itemId)) continue
+          pushRetryDelete(itemId, currentVal)
+        }
+        for (const itemId of retryDeleteItemsByDomain.get(domain) ?? []) {
+          const canonicalId = decodeSyncItemId(itemId) ?? itemId
+          pushRetryDelete(itemId, currentMap[itemId] ?? currentMap[canonicalId])
+        }
+      } else {
+        for (const [itemId, currentVal] of Object.entries(currentMap)) {
+          if (domain === 'mcp' && itemId === '_kettu-builtin') continue
+          if (domain === 'skills' && itemId === '_builtin-disabled') continue
+          if (domain === 'optional') {
+            const optKey = optionalDomainKeyOf(itemId, currentVal)
+            if (!optKey || !effectiveOptional[optKey]) continue
+          }
+          if (isScopeUnavailable(domain, itemId, unavailableScopes, currentVal)) continue
+          if (!Object.hasOwn(targetMap, itemId)) {
+            batch.deletes.push({ domain, itemId })
+          }
         }
       }
 
-      // 2. 还原快照中的全部条目
+      // 2. Restore snapshot items that differ from current local state (or match explicit retries).
       for (const [itemId, value] of Object.entries(targetMap)) {
         if (domain === 'optional') {
           const optKey = optionalDomainKeyOf(itemId, value)
-          if (optKey && !effectiveOptional[optKey]) continue
+          if (!optKey || !effectiveOptional[optKey]) continue
+        }
+        if (hasRetryFilter) {
+          if (!matchesRetryKey(retryUpsertKeys, domain, itemId)) continue
+        } else if (
+          !isScopeUnavailable(domain, itemId, restoreUnavailableScopes, value) &&
+          Object.hasOwn(currentMap, itemId) &&
+          computeSyncChecksum(currentMap[itemId]) === computeSyncChecksum(value)
+        ) {
+          continue
         }
         batch.upserts.push({ domain, itemId, value })
       }
     }
 
-    const result = await this.applyRemoteChanges(batch)
     if (
-      [...(result.upserts ?? []), ...(result.deletes ?? [])].some(
-        (item) => item.domain === 'secrets' && item.status !== 'applied',
-      )
+      batch.upserts.length === 0 &&
+      batch.deletes.length === 0 &&
+      !Object.keys(batch.settings).length
     ) {
-      throw new Error('Some credentials could not be restored. Check local access and retry.')
+      assertSyncRollbackSucceeded({ deletes: blockedDeletes }, { batch })
+      return
     }
+
+    const applyResult = await this.applyRemoteChanges(batch)
+    assertSyncRollbackSucceeded(
+      { ...applyResult, deletes: [...(applyResult.deletes ?? []), ...blockedDeletes] },
+      { batch },
+    )
   }
 
   /**

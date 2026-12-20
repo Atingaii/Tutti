@@ -87,7 +87,17 @@
     "undo": "Undo",
     "stopTitle": "Stop background work and switch to {{agent}}?",
     "stopBody": "These run in {{current}} and stop when the session switches:",
-    "stopConfirm": "Stop and switch"
+    "stopConfirm": "Stop and switch",
+    "stripKeepRole": "From your next message, {{agent}} takes over (keeping role “{{role}}”).",
+    "stripRoleSameAgent": "From your next message, switch to role “{{role}}”.",
+    "stripRoleWithAgent": "From your next message, {{agent}} takes over as role “{{role}}”.",
+    "stripRoleExit": "From your next message, exit role “{{role}}” and return to plain model.",
+    "stripRoleExitWithAgent": "From your next message, exit role “{{role}}” and hand over to {{agent}}.",
+    "carryoverNote": "Conversation will be carried over",
+    "cacheRebuildNote": "prompt cache will rebuild",
+    "stopUnknownTitle": "Switch to {{agent}} without checking background work?",
+    "stopUnknownBody": "Tutti couldn’t check whether {{current}} still has background work running. Switching stops any running work.",
+    "stopUnknownConfirm": "Switch anyway"
   },
   "agentPicker": {
     "label": "Agent and model: {{agent}}, {{model}}",

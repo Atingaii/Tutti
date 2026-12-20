@@ -60,6 +60,8 @@ import { CommunityRow } from './community-row'
 import { McpInstallDialog } from './install-dialogs'
 import {
   backLabelForTab,
+  mcpExamplePrompts,
+  skillExamplePrompts,
   mcpNeedsFromSpec,
   mcpRunsSummary,
   pluginSandboxNeeds,
@@ -70,6 +72,7 @@ import {
   CheckCapabilityList,
   ItemFactsStrip,
   ItemHero,
+  TryAskingSection,
   PublisherBox,
   WorkflowStepsStrip,
   WorksWithValue,
@@ -106,6 +109,7 @@ const KIND = {
   'mcp-server': 'mcp',
   'agent-plugin': 'plugin',
   theme: 'theme',
+  'avatar-pack': 'avatarPack',
 } as const satisfies Record<PublishKind, ItemKind>
 
 /** A listing's page as the host gave it; `fresh` reads it again even when one was read before. */
@@ -839,6 +843,12 @@ function ListedOther({
             </>
           )}
 
+          {listing.kind === 'skill' && (
+            <TryAskingSection prompts={skillExamplePrompts(localizedName, t)} />
+          )}
+          {server && !bundle && (
+            <TryAskingSection prompts={mcpExamplePrompts(server.id, localizedName, t)} />
+          )}
           {resolvedAbout && (
             <>
               <div className="mx-about-head">

@@ -670,6 +670,7 @@ describe('HostClient Data Lane main-relay exclusion (#5736)', () => {
     regionalOnline?: boolean
     hasOwn?: boolean
     rankedIncludesRegional?: boolean
+    controlLane?: boolean
   }) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-client-main-relay-'))
     const log = () => {}
@@ -743,7 +744,12 @@ describe('HostClient Data Lane main-relay exclusion (#5736)', () => {
       }),
       host: { name: 'Host', platform: process.platform, version: '1.0.0-test' },
       uploads: path.join(hostDir, 'uploads'),
-      openAgentPort: async () => null,
+      openAgentPort: options.controlLane
+        ? async () => {
+            const [agentSide] = memoryPorts()
+            return agentSide
+          }
+        : async () => null,
       dataLaneRouter: router,
       changed: () => {},
       log,
@@ -1038,5 +1044,38 @@ describe('HostClient Data Lane main-relay exclusion (#5736)', () => {
     await videoStream.write(Uint8Array.of(10, 20, 30))
     await videoStream.end()
     expect(Array.from(await read)).toEqual([10, 20, 30])
+  })
+
+  it('reports live Control Lane routeKind and supportsDataLane via hostRouteInfo', async () => {
+    const env = await setupRelayClient({
+      hasRegional: true,
+      regionalOnline: true,
+      rankedIncludesRegional: true,
+      hasOwn: true,
+      controlLane: true,
+    })
+
+    // Offline before start(): routeKind is null and supportsDataLane is false.
+    expect(env.client.hostRouteInfo(env.knownHost.id)).toMatchObject({
+      online: false,
+      supportsDataLane: false,
+      routeKind: null,
+    })
+
+    env.client.start()
+    await vi.waitFor(() => {
+      const info = env.client.hostRouteInfo(env.knownHost.id)
+      expect(info.online).toBe(true)
+      expect(info.supportsDataLane).toBe(true)
+      expect(info.onOfficialRelay).toBe(info.routeKind !== 'own-relay')
+      expect(['own-relay', 'official-relay']).toContain(info.routeKind)
+    })
+
+    await env.client.stop()
+    expect(env.client.hostRouteInfo(env.knownHost.id)).toMatchObject({
+      online: false,
+      supportsDataLane: false,
+      routeKind: null,
+    })
   })
 })

@@ -1,3 +1,5 @@
+import { type NewRoutineHostScope } from '@shared/routine-new-draft'
+import { hostOfPath } from '@renderer/lib/host-paths'
 // Routines and their runs, as each host reports them: this computer's, and those of the other
 // hosts it connects to, kept after a host's connection ends so its page shows what was last read.
 // The pages read this store.
@@ -57,6 +59,8 @@ interface OtherRoutines extends RoutinesRead {
 
 /** 新建例程页未提交的表单草稿（切去其他会话再返回例程时恢复，非持久化）。 */
 export interface NewRoutineFormDraft {
+  hostScope: NewRoutineHostScope
+  hostId: string | null
   key: string
   name: string
   prompt: string
@@ -478,7 +482,15 @@ export function routinesHostClosed(hostId: string): void {
   if (otherHosts(useHostsStore.getState()).some((h) => h.id === hostId)) return
   useRoutinesStore.setState((state) => {
     const own = state.others[hostId]
-    if (!own) return state
+    const newDrafts = Object.fromEntries(
+      Object.entries(state.newDrafts).filter(
+        ([, draft]) =>
+          draft.hostScope !== 'host:' + hostId &&
+          draft.hostId !== hostId &&
+          (!draft.projectPath || hostOfPath(draft.projectPath) !== hostId),
+      ),
+    )
+    if (!own) return { newDrafts }
     const gone = new Set(own.ids)
     const byId = { ...state.byId }
     const runs = { ...state.runs }
@@ -492,9 +504,7 @@ export function routinesHostClosed(hostId: string): void {
       byId,
       runs,
       others,
-      newDrafts: Object.fromEntries(
-        Object.entries(state.newDrafts).filter(([key]) => !key.startsWith('new:' + hostId + ':')),
-      ),
+      newDrafts,
       order: state.order.filter((id) => !gone.has(id)),
     }
   })

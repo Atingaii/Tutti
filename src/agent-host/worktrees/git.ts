@@ -21,7 +21,7 @@ import {
 } from '../git/exec'
 import { t } from '../i18n'
 import { mapLimit } from '../map-limit'
-import { canonicalizePath, folderName, isInside, pathKey, samePath } from '../paths'
+import { canonicalizePath, folderName, isAbsolutePath, isInside, pathKey, samePath } from '../paths'
 import { processControl, type ProcessControl } from '../process-tree'
 import type { WorktreeRecord } from '../storage'
 import type {
@@ -168,7 +168,17 @@ export async function verifyWorktreeDotGit(
   return { ok: true, gitDir }
 }
 
-/** 判断 `.git` 文件内的 `gitdir:` 指针是否指向 Git linked worktree（排除 submodule）。 */
+/** Normalizes a project-relative repository path with `/` separators; null if absolute or escaping. */
+function normalizeRelativeRepoPath(value: string): string | null {
+  if (value.includes('\0')) return null
+  const slashed = value.replace(/\\/g, '/')
+  if (slashed.startsWith('/') || /^[A-Za-z]:/.test(slashed)) return null
+  const segments = slashed.split('/').filter((segment) => segment !== '' && segment !== '.')
+  if (segments.length === 0 || segments.includes('..')) return null
+  return segments.join('/')
+}
+
+/** True when a `.git` file's `gitdir:` pointer targets a linked worktree rather than a submodule. */
 function isWorktreeGitdirPointer(pointer: string): boolean {
   const normalized = pointer.replace(/\\/g, '/')
   if (/(?:^|\/)modules\//i.test(normalized)) return false
@@ -203,9 +213,32 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
     return RETRYABLE_WORKTREE_REMOVE_RE.test(text)
   }
 
+  async function resolveRepoRoot(targetPath: string): Promise<{
+    canonicalPath: string
+    canonicalRepoRoot: string
+    isSubdir: boolean
+  }> {
+    const topRes = await git(targetPath, ['rev-parse', '--show-toplevel']).catch(() => null)
+    const resolvedTop =
+      topRes && ok(topRes) && topRes.stdout.trim() !== ''
+        ? resolveGitPath(targetPath, topRes.stdout.trim(), platform)
+        : null
+    const canonicalPath = await canonical(targetPath).catch(() => p.resolve(targetPath))
+    const canonicalTop = resolvedTop
+      ? await canonical(resolvedTop).catch(() => resolvedTop)
+      : canonicalPath
+    const isSubdir = isInside(canonicalPath, canonicalTop, platform)
+    return {
+      canonicalPath,
+      canonicalRepoRoot: isSubdir ? canonicalTop : canonicalPath,
+      isSubdir,
+    }
+  }
+
   /**
-   * 校验已脱离 git worktree list 登记的磁盘残余目录是否安全可删：
-   * 绝不删除符号链接、项目主仓或其祖先目录；仅允许删除位于 Tutti 托管根目录下或带有 gitdir 指针的目录。
+   * Checks whether an unregistered leftover directory on disk is safe to delete.
+   * Never deletes symlinks, the project/repo root, or any ancestor; only allows directories
+   * inside a task-folder container, Tutti's managed worktree roots, or carrying a gitdir pointer.
    */
   async function isSafeLeftoverDir(
     repoPath: string,
@@ -219,30 +252,33 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
       return false
     }
     if (!info.isDirectory() || info.isSymbolicLink()) return false
-    const canonicalRepo = await canonical(repoPath).catch(() => repoPath)
-    const canonicalTarget = await canonical(targetPath).catch(() => targetPath)
+    const { canonicalPath: canonicalRepo, canonicalRepoRoot } = await resolveRepoRoot(repoPath)
+    const canonicalTarget = await canonical(targetPath).catch(() => p.resolve(targetPath))
     if (
       samePath(canonicalTarget, canonicalRepo, platform) ||
-      isInside(canonicalRepo, canonicalTarget, platform)
+      isInside(canonicalRepo, canonicalTarget, platform) ||
+      samePath(canonicalTarget, canonicalRepoRoot, platform) ||
+      isInside(canonicalRepoRoot, canonicalTarget, platform)
     ) {
       return false
     }
-    // 1. 位于 task-folder 容器内
+    // 1. Inside the task-folder container.
     if (containerRoot) {
       const canonicalContainer = await canonical(containerRoot).catch(() => containerRoot)
       if (isInside(canonicalTarget, canonicalContainer, platform)) return true
     }
-    // 2. 位于 Tutti 默认托管的工作树根目录下（旁置 `<project>-worktrees` 或 `~/.kettu/worktrees`）
-    const repoName = folderName(canonicalRepo, platform)
-    const besideRoot = p.join(p.dirname(canonicalRepo), `${repoName}-worktrees`)
-    const homeRoot = p.join(homeDir, '.kettu', 'worktrees')
+    // 2. Inside Tutti's default managed worktree roots (beside the repo root or ~/.kettu/worktrees).
+    const repoName = folderName(canonicalRepoRoot, platform)
+    const besideRoot = p.join(p.dirname(canonicalRepoRoot), `${repoName}-worktrees`)
+    const canonicalHome = await canonical(homeDir).catch(() => homeDir)
+    const homeRoot = p.join(canonicalHome, '.kettu', 'worktrees')
     if (
       isInside(canonicalTarget, besideRoot, platform) ||
       isInside(canonicalTarget, homeRoot, platform)
     ) {
       return true
     }
-    // 3. 自定义工作树根目录：核验目录内是否包含 worktree 专属 `.git` 指针文件
+    // 3. Custom worktree root: verify the directory holds a linked worktree `.git` pointer file.
     try {
       const dotGit = p.join(canonicalTarget, '.git')
       const dotGitInfo = await lstat(dotGit)
@@ -399,6 +435,89 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
     }
   }
 
+  async function dotGitKind(folder: string): Promise<'directory' | 'file' | null> {
+    try {
+      const info = await stat(p.join(folder, '.git'))
+      if (info.isDirectory()) return 'directory'
+      if (info.isFile()) return 'file'
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  async function enclosingModuleRootsFor(folder: string): Promise<string[]> {
+    const rev = await git(folder, ['rev-parse', '--absolute-git-dir', '--git-common-dir']).catch(
+      () => null,
+    )
+    if (!rev || !ok(rev)) return []
+    const lines = rev.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+    const roots: string[] = []
+    const seen = new Set<string>()
+    for (const raw of lines.slice(0, 2)) {
+      const candidate = p.join(resolveGitPath(folder, raw, platform), 'modules')
+      if (!(await isDirectory(candidate))) continue
+      const resolved = await canonical(candidate).catch(() => null)
+      if (resolved === null) continue
+      const key = pathKey(resolved, platform)
+      if (seen.has(key)) continue
+      seen.add(key)
+      roots.push(resolved)
+    }
+    return roots
+  }
+
+  /**
+   * Verifies that an explicitly requested repository path inside `canonicalOwnerRoot` is a real
+   * Git repository or submodule root (not a plain subfolder, linked worktree, or external gitdir).
+   */
+  async function isValidExplicitProjectRepo(
+    resolved: string,
+    canonicalOwnerRoot: string,
+    getEnclosingModuleRoots: () => Promise<string[]>,
+  ): Promise<boolean> {
+    if (!(await isDirectory(resolved))) return false
+    const entryKind = await dotGitKind(resolved)
+    if (entryKind === null) return false
+
+    const rev = await git(resolved, [
+      'rev-parse',
+      '--show-toplevel',
+      '--absolute-git-dir',
+      '--git-common-dir',
+    ]).catch(() => null)
+    if (!rev || !ok(rev)) return false
+
+    const lines = rev.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+    if (lines.length < 3) return false
+
+    const [rawTopLevel, rawGitDir, rawCommonDir] = lines
+    const resolveFromRepo = (value: string): string => resolveGitPath(resolved, value, platform)
+    const [canonicalTop, canonicalGitDir, canonicalCommonDir] = await Promise.all([
+      canonical(resolveFromRepo(rawTopLevel!)).catch(() => null),
+      canonical(resolveFromRepo(rawGitDir!)).catch(() => null),
+      canonical(resolveFromRepo(rawCommonDir!)).catch(() => null),
+    ])
+    if (canonicalTop === null || canonicalGitDir === null || canonicalCommonDir === null) {
+      return false
+    }
+
+    if (!samePath(canonicalTop, resolved, platform)) return false
+    if (!samePath(canonicalGitDir, canonicalCommonDir, platform)) return false
+    if (isInside(canonicalGitDir, canonicalOwnerRoot, platform)) return true
+    if (entryKind === 'file') {
+      const moduleRoots = await getEnclosingModuleRoots()
+      if (moduleRoots.some((root) => isInside(canonicalGitDir, root, platform))) return true
+    }
+    return false
+  }
+
   interface ListedWorktree {
     path: string
     head: string | null
@@ -409,11 +528,29 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
   }
 
   async function listWorktrees(projectPath: string): Promise<ListedWorktree[]> {
-    const result = await git(projectPath, ['worktree', 'list', '--porcelain', '-z'])
+    let result = await git(projectPath, ['worktree', 'list', '--porcelain', '-z'])
+    // Git before 2.35 lacks -z. Reject ambiguous records instead of using a truncated path.
+    const legacy = result.failure === null && result.code === 129
+    if (legacy)
+      result = await git(projectPath, [
+        '-c',
+        'core.quotepath=false',
+        'worktree',
+        'list',
+        '--porcelain',
+      ])
+
     if (!ok(result)) throw gitError('git worktree list', result)
     const listed: ListedWorktree[] = []
     let current: ListedWorktree | null = null
-    for (const field of result.stdout.split('\0')) {
+    for (const field of result.stdout.split(legacy ? '\n' : '\0')) {
+      if (
+        legacy &&
+        field &&
+        !/^(?:worktree |HEAD |branch |bare$|detached$|locked(?: |$)|prunable(?: |$))/.test(field)
+      )
+        throw gitError('git worktree list', result)
+
       if (field.startsWith('worktree ')) {
         current = {
           path: field.slice('worktree '.length),
@@ -732,16 +869,11 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
 
   async function createSingle(request: WorktreeRequest): Promise<WorktreeRecord> {
     const project = request.projectPath
-    const topRes = await git(project, ['rev-parse', '--show-toplevel']).catch(() => null)
-    const resolvedTop =
-      topRes && ok(topRes) && topRes.stdout.trim() !== ''
-        ? resolveGitPath(project, topRes.stdout.trim(), platform)
-        : null
-    const canonicalProject = await canonical(project).catch(() => p.resolve(project))
-    const canonicalRepoRoot = resolvedTop
-      ? await canonical(resolvedTop).catch(() => resolvedTop)
-      : canonicalProject
-    const isSubdir = isInside(canonicalProject, canonicalRepoRoot, platform)
+    const {
+      canonicalPath: canonicalProject,
+      canonicalRepoRoot,
+      isSubdir,
+    } = await resolveRepoRoot(project)
     const repoRoot = isSubdir ? canonicalRepoRoot : project
 
     let base: string
@@ -1003,14 +1135,14 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
       return createSingle(request)
     }
 
-    const ownerRoot = await canonical(request.projectRoot ?? request.projectPath).catch(
-      () => request.projectRoot ?? request.projectPath,
-    )
-    const rawProjectRepos = request.projectRepositories ?? request.repositories ?? []
+    const rawOwnerRoot = request.projectRoot ?? request.projectPath
+    const canonicalOwnerRoot = await canonical(rawOwnerRoot).catch(() => null)
+    const ownerRoot = canonicalOwnerRoot ?? p.resolve(rawOwnerRoot)
+    const rawProjectRepos = request.projectRepositories ?? []
     const canonicalProjectRepos: string[] = []
     const seenProject = new Set<string>()
     for (const repo of rawProjectRepos) {
-      const candidate = p.isAbsolute(repo) ? repo : p.resolve(ownerRoot, repo)
+      const candidate = isAbsolutePath(repo, platform) ? repo : p.resolve(ownerRoot, repo)
       const resolved = await canonical(candidate).catch(() => candidate)
       const key = pathKey(resolved, platform)
       if (seenProject.has(key)) continue
@@ -1018,37 +1150,118 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
       canonicalProjectRepos.push(resolved)
     }
 
+    const ignoredRepoKeys = new Set<string>()
+    for (const raw of request.ignoreRepositories ?? []) {
+      const normalized = normalizeRelativeRepoPath(raw)
+      if (normalized === null) continue
+      ignoredRepoKeys.add(platform === 'win32' ? normalized.toLowerCase() : normalized)
+    }
+
     let requestedCanonical: string[] | undefined
     if (request.repositories !== undefined) {
-      const normalizedInputs = await Promise.all(
-        request.repositories.map(async (raw) => {
-          const trimmed = raw.trim()
-          if (trimmed === '') return raw
-          if (p.isAbsolute(trimmed)) return canonical(trimmed).catch(() => trimmed)
+      if (request.repositories.length === 0) {
+        throw invalidParams(t('worktree.noValidRepos'))
+      }
+      const discoveredProjectRepos = [...canonicalProjectRepos]
+      let enclosingModuleRootsPromise: Promise<string[]> | null = null
+      const getEnclosingModuleRoots = (): Promise<string[]> => {
+        enclosingModuleRootsPromise ??=
+          canonicalOwnerRoot === null
+            ? Promise.resolve([])
+            : enclosingModuleRootsFor(canonicalOwnerRoot)
+        return enclosingModuleRootsPromise
+      }
+
+      const resolvedRequested: string[] = []
+      const seenRequested = new Set<string>()
+      const admittedExplicitRepos: string[] = []
+
+      for (const raw of request.repositories) {
+        const trimmed = raw.trim()
+        if (trimmed === '' || trimmed.includes('\0')) {
+          throw invalidParams(t('worktree.repoNotInProject', { path: raw }))
+        }
+        let canonicalInput: string | null = null
+        let normalizedInput: string
+        if (isAbsolutePath(trimmed, platform)) {
+          canonicalInput = await canonical(trimmed).catch(() => null)
+          normalizedInput = canonicalInput ?? trimmed
+        } else if (p.isAbsolute(trimmed)) {
+          normalizedInput = trimmed
+        } else {
           const joined = p.resolve(ownerRoot, trimmed)
-          const resolvedJoined = await canonical(joined).catch(() => null)
-          return resolvedJoined ?? trimmed
-        }),
-      )
-      const matched = resolveRequestedRepositories({
-        available: canonicalProjectRepos,
-        requested: normalizedInputs,
-        projectRoot: ownerRoot,
-        platform,
-      })
-      if (!matched.ok) {
-        if (matched.reason === 'ambiguous') {
+          canonicalInput = await canonical(joined).catch(() => null)
+          normalizedInput = canonicalInput ?? trimmed
+        }
+
+        const matched = resolveRequestedRepositories({
+          available: discoveredProjectRepos,
+          requested: [normalizedInput],
+          projectRoot: ownerRoot,
+          platform,
+        })
+        let resolvedRepo: string | null = null
+        if (matched.ok) {
+          resolvedRepo = matched.resolved[0] ?? null
+        } else if (matched.reason === 'ambiguous') {
           throw invalidParams(
             `Repository "${matched.input}" matches multiple repositories in this project: ` +
               `${matched.candidates.join(', ')}. Specify a relative path or full path instead.`,
           )
+        } else if (
+          matched.reason === 'invalid' &&
+          canonicalOwnerRoot !== null &&
+          canonicalInput !== null
+        ) {
+          // Allow explicit sub-repositories beyond the 2-level shallow discovery limit once
+          // canonical containment inside ownerRoot, project ignore rules, and Git metadata pass.
+          const insideOwner = isInside(canonicalInput, canonicalOwnerRoot, platform)
+          const isOwnerSelf =
+            request.projectRepositories === undefined &&
+            samePath(canonicalInput, canonicalOwnerRoot, platform)
+          if (insideOwner || isOwnerSelf) {
+            let allowed = true
+            if (insideOwner) {
+              const rel = normalizeRelativeRepoPath(p.relative(canonicalOwnerRoot, canonicalInput))
+              const relKey = rel === null ? null : platform === 'win32' ? rel.toLowerCase() : rel
+              if (
+                rel === null ||
+                rel.split('/').some((segment) => segment.toLowerCase() === '.git') ||
+                (relKey !== null && ignoredRepoKeys.has(relKey))
+              ) {
+                allowed = false
+              }
+            }
+            if (
+              allowed &&
+              (await isValidExplicitProjectRepo(
+                canonicalInput,
+                canonicalOwnerRoot,
+                getEnclosingModuleRoots,
+              ))
+            ) {
+              resolvedRepo = canonicalInput
+              admittedExplicitRepos.push(canonicalInput)
+            }
+          }
         }
-        if (matched.reason === 'invalid') {
-          throw invalidParams(t('worktree.repoNotInProject', { path: matched.input }))
+
+        if (resolvedRepo === null) {
+          throw invalidParams(t('worktree.repoNotInProject', { path: raw }))
         }
-        throw invalidParams(t('worktree.noValidRepos'))
+        const key = pathKey(resolvedRepo, platform)
+        if (seenRequested.has(key)) continue
+        seenRequested.add(key)
+        resolvedRequested.push(resolvedRepo)
       }
-      requestedCanonical = matched.resolved
+
+      for (const repo of admittedExplicitRepos) {
+        const key = pathKey(repo, platform)
+        if (seenProject.has(key)) continue
+        seenProject.add(key)
+        canonicalProjectRepos.push(repo)
+      }
+      requestedCanonical = resolvedRequested
     }
 
     // 显式指定了 repositories 时仅探测目标子仓库，避免多仓库目录下白跑几十个无关 git 进程。
@@ -1215,7 +1428,9 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
   async function mergeTargets(repoPath: string, baseRefName: string): Promise<string[]> {
     const targets = await Promise.all([
       resolveCommit(repoPath, baseRefName),
-      resolveCommit(repoPath, `${baseRefName}@{upstream}`),
+      hasUpstream(repoPath, baseRefName).then((configured) =>
+        configured ? resolveCommit(repoPath, `${baseRefName}@{upstream}`) : null,
+      ),
       resolveCommit(repoPath, 'refs/remotes/origin/HEAD'),
     ])
     return [...new Set(targets.filter((oid): oid is string => oid !== null))]
@@ -1231,7 +1446,7 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
   ): Promise<WorktreeInspection> {
     const folderThere = await isDirectory(worktreePath)
     const listed = folderThere ? await listWorktrees(repoPath) : []
-    const there = listed.some((entry) => samePath(entry.path, worktreePath, platform))
+    const there = listed.slice(1).some((entry) => samePath(entry.path, worktreePath, platform))
     // 若 Git 登记已移除但 Tutti 托管目录仍残留在磁盘（例如先前 Windows EBUSY 半完成态），
     // 保持 exists: true 以便用户看见并重试清理残留目录。
     const leftoverThere =

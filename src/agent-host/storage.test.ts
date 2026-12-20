@@ -17,6 +17,7 @@ import {
   JsonFile,
   migrate,
   observeStorageWrites,
+  parseAgentProcessesFile,
   parseAgentsFile,
   parseAgentUpdatesFile,
   parseProjectsFile,
@@ -508,6 +509,28 @@ describe('JsonFile', () => {
 })
 
 describe('the host files', () => {
+  it('parses agent-processes.json with optional POSIX pgid while preserving legacy entries', () => {
+    const parsed = parseAgentProcessesFile({
+      version: 1,
+      processes: [
+        { pid: 100, startedAt: 1_000, seenAt: 2_000 },
+        { pid: 101, startedAt: 1_100, seenAt: 2_000, pgid: 100 },
+        { pid: 102, startedAt: 1_200, pgid: 0 },
+        { pid: 103, startedAt: 1_300, pgid: -5 },
+        { pid: 1, startedAt: 1_400, pgid: 1 },
+      ],
+    })
+    expect(parsed).toEqual({
+      version: 1,
+      processes: [
+        { pid: 100, startedAt: 1_000, seenAt: 2_000 },
+        { pid: 101, startedAt: 1_100, seenAt: 2_000, pgid: 100 },
+        { pid: 102, startedAt: 1_200 },
+        { pid: 103, startedAt: 1_300 },
+      ],
+    })
+  })
+
   const session: SessionRecord = {
     id: 's1',
     agentId: 'claude-code',
@@ -570,6 +593,49 @@ describe('the host files', () => {
     expect(parseSessionsFile({ sessions: [dropped] })).toEqual({
       version: 1,
       sessions: [{ ...session, lastTurn }],
+    })
+  })
+
+  it('keeps allowlisted lastTurn failureReason and retryAt and drops invalid or non-failed values (#7641)', () => {
+    const failed = {
+      ...session,
+      lastTurn: {
+        reason: 'limit' as const,
+        endedAt: 10_000,
+        failureReason: 'usage_limit' as const,
+        retryAt: 60_000,
+      },
+    }
+    expect(parseSessionsFile({ sessions: [failed] })).toEqual({ version: 1, sessions: [failed] })
+
+    // Invalid failureReason drops both failureReason and retryAt.
+    const invalidReason = {
+      ...session,
+      lastTurn: {
+        reason: 'failed' as const,
+        endedAt: 10_000,
+        failureReason: 'raw prompt injection',
+        retryAt: 60_000,
+      },
+    }
+    expect(parseSessionsFile({ sessions: [invalidReason] })).toEqual({
+      version: 1,
+      sessions: [{ ...session, lastTurn: { reason: 'failed', endedAt: 10_000 } }],
+    })
+
+    // Non-failed turns strip failureReason and retryAt.
+    const completed = {
+      ...session,
+      lastTurn: {
+        reason: 'end_turn' as const,
+        endedAt: 10_000,
+        failureReason: 'usage_limit',
+        retryAt: 60_000,
+      },
+    }
+    expect(parseSessionsFile({ sessions: [completed] })).toEqual({
+      version: 1,
+      sessions: [{ ...session, lastTurn: { reason: 'end_turn', endedAt: 10_000 } }],
     })
   })
 
@@ -1054,12 +1120,12 @@ describe('the host files', () => {
     }
   })
 
-  it('keeps valid persisted Antigravity suggestion routes and drops invalid values', () => {
-    for (const suggestRoute of ['marker', 'tool', 'off'] as const) {
+  it('keeps valid persisted suggestion routes and drops invalid values', () => {
+    for (const suggestRoute of ['marker', 'tool', 'fork', 'off'] as const) {
       const saved = { ...session, suggestRoute }
       expect(parseSessionsFile({ sessions: [saved] })).toEqual({ version: 1, sessions: [saved] })
     }
-    for (const suggestRoute of ['', 'fork', 42, null]) {
+    for (const suggestRoute of ['', 'unknown', 42, null]) {
       expect(parseSessionsFile({ sessions: [{ ...session, suggestRoute }] })).toEqual({
         version: 1,
         sessions: [session],

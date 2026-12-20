@@ -65,7 +65,8 @@
     "allAgents": "All agents",
     "scopeNotes": {
       "computer": "Tutti, and the agents’ own logs",
-      "kettu": "Only the turns Tutti ran"
+      "kettu": "Only the turns Tutti ran",
+      "enableComputer": "Turn on local logs to count external runs too"
     },
     "computer": "Computer"
   },
@@ -249,7 +250,13 @@
       "next": "Next 7 days",
       "none": "No window resets in the next 7 days.",
       "row": "{{window}}: resets {{time}}, {{percent}}"
-    }
+    },
+    "readingShort": "Reading",
+    "failedNote": "Couldn’t read plan usage",
+    "recoverIn": "Back in {{time}}",
+    "workspaceAiCredits": "Workspace AI Credits",
+    "expiresOn": "Expires {{date}}",
+    "expiredOn": "Expired {{date}}"
   },
   "activity": {
     "title": "Activity",
@@ -344,7 +351,8 @@
     "model": "Model",
     "project": "Project",
     "remove": "Remove {{kind}} filter: {{name}}",
-    "clearAll": "Clear filters"
+    "clearAll": "Clear filters",
+    "clearAgent": "Clear agent filter"
   },
   "export": {
     "button": "Export",
@@ -461,6 +469,14 @@
       "button": "Clear…",
       "title": "Clear Tutti’s usage record?",
       "confirm": "Clear record"
+    },
+    "logToggle": "Scan local logs for {{agent}}",
+    "logDisabled": "Scanning off",
+    "customPaths": {
+      "add": "Add path",
+      "save": "Add",
+      "placeholder": "Enter a custom log folder or database path",
+      "remove": "Remove path {{path}}"
     }
   },
   "timeOfDay": {
@@ -489,7 +505,8 @@
     "error": {
       "sign-in-expired": "The sign-in has expired. Run Codex once so it renews it.",
       "details": "Couldn’t read when the resets run out.",
-      "failed": "Couldn’t read the resets; these are from the last read."
+      "failed": "Couldn’t read the resets; these are from the last read.",
+      "detailsShort": "Couldn’t read expiry"
     },
     "confirm": {
       "title": "Use a rate-limit reset?",
@@ -505,7 +522,11 @@
       "nothing_to_reset": "{{account}} had nothing to reset.",
       "no_credit": "That reset is no longer available.",
       "already_redeemed": "That reset was already used."
-    }
+    },
+    "label": "Resets",
+    "cardsCount_one": "{{count}} card",
+    "cardsCount_other": "{{count}} cards",
+    "earliestUntil": "earliest expires {{time}}"
   },
   "foot": {
     "prices": "Costs are estimates at API prices as of {{date}}",
@@ -548,5 +569,86 @@
     "hint": "Step sessions and their delegates only. The original chat is measured separately.",
     "empty": "No workflow usage for these filters",
     "update": "Update Tutti on the selected computers to see workflow usage."
+  },
+  "banner": {
+    "dismiss": "Dismiss",
+    "externalOff": {
+      "title": "Only counting turns run inside Tutti",
+      "description": "Usage from terminals, IDEs, and other clients is not included yet. Turn on local log scanning to count all historical and external usage (token counts, models, and times only — never content).",
+      "description_web": "Usage from terminals, IDEs, and other clients on {{host}} is not included yet. Turn on log scanning to count all historical and external usage (token counts, models, and times only — never content)."
+    },
+    "partialHosts": {
+      "title": "Some computers have local log scanning turned off",
+      "description": "{{hosts}} currently count only turns run inside Tutti; external runs on those computers are not included."
+    }
+  },
+  "tabs": {
+    "label": "Usage statistics and plan quota",
+    "usage": "Usage statistics",
+    "todayTokens": "today’s tokens",
+    "last30": "Last 30d <b>{{tokens}}</b>",
+    "last30Cost": "Last 30d <b>{{tokens}}</b> · est. <b>{{cost}}</b>",
+    "noRecentUsage": "No usage in last 30 days"
+  },
+  "quota": {
+    "title": "Plan quota",
+    "refresh": "Refresh quota",
+    "readingTime": "Reading…",
+    "allModels": "All models",
+    "thisMonth": "Month",
+    "hoverHint": "Hover a row to see how much of the window has passed",
+    "viewAccountUsage": "View account usage",
+    "usingCredits": "Using credits",
+    "usingExtraUsage": "Using extra usage",
+    "creditsNote": "Used-up windows draw from credits first",
+    "creditsOutWaiting": "Credits ran out too; waiting for reset",
+    "failedLastReadKept": "Last read {{ago}}; figures above are from then",
+    "notYetLong": "No plan usage reported yet. It will appear after this agent sends its next request.",
+    "remainingOnly": "{{amount}} left",
+    "cardsLabel": "Plan quota by account",
+    "reorderHint": "Drag cards to reorder, or hold Alt and press an arrow key.",
+    "cardMoved": "Moved {{name}} to position {{position}}.",
+    "tile": {
+      "none": "No plan accounts",
+      "noneFoot": "Agents signed in with a subscription show here",
+      "reachedUnit_one": "window used up",
+      "reachedUnit_other": "windows used up",
+      "paceOutUnit_one": "window will run out early",
+      "paceOutUnit_other": "windows will run out early",
+      "outShort_one": "<b>{{count}}</b> running out early",
+      "outShort_other": "<b>{{count}}</b> running out early",
+      "nextReset": "Resets in <b>{{time}}</b>",
+      "ok": "All good",
+      "tightest": "Tightest window <b>{{percent}}%</b>"
+    },
+    "sort": {
+      "label": "Sort",
+      "risk": "Most at risk",
+      "reset": "Soonest reset",
+      "name": "Account name",
+      "custom": "Custom order",
+      "customHint": "Drag cards to reorder; the sidebar popover follows this order"
+    },
+    "tip": {
+      "used": "Used",
+      "left": "Left",
+      "windowPassed": "Window elapsed",
+      "windowLeft": "Window left",
+      "atPace": "At this pace",
+      "runsOutAt": "Runs out ~{{time}}",
+      "projectedAtReset": "~{{percent}}% at reset",
+      "status": "Status",
+      "resets": "Resets"
+    },
+    "empty": {
+      "title": "No subscription agents signed in yet",
+      "description": "Once signed in with a Claude, ChatGPT, or Google subscription, each account’s 5-hour and 7-day windows and reset times appear here. API-key agents are pay-as-you-go with no plan quota and show under Usage statistics.",
+      "openSettings": "Open Settings › Agents"
+    },
+    "footer": {
+      "withUnreported_one": "{{name}} doesn’t report plan quota; API-key and custom-provider agents have no plan and show only under Usage statistics.",
+      "withUnreported_other": "{{name}} don’t report plan quota; API-key and custom-provider agents have no plan and show only under Usage statistics.",
+      "apiKeyOnly": "API-key and custom-provider agents have no plan quota and show only under Usage statistics."
+    }
   }
 }

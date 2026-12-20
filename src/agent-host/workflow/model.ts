@@ -16,6 +16,8 @@ import {
   isPace,
   isPickedBy,
   isStepPick,
+  isStepInputAttachment,
+  type StepInputAttachment,
   isTaskCircuitBreaker,
   isTaskStepModelPolicy,
   type AutoModelCandidate,
@@ -90,6 +92,7 @@ export interface RoundRecord {
   sentBack: SentBack | null
   /** The person's note when they retried it. */
   retryNote: string | null
+  inputFiles?: StepInputAttachment[]
   stuck: { reason: StuckReason; detail: string | null } | null
   asking: boolean
   /** 仅 interactive 步骤：Agent 已正常结束本轮回复，正在等待用户在会话内继续多轮对话。 */
@@ -126,6 +129,7 @@ export interface WaitingRecord {
   arrivals: string[]
   sentBack: SentBack | null
   retryNote: string | null
+  inputFiles?: StepInputAttachment[]
   blocked: BlockedReason | null
   /** The round whose agent picks who does it, while it has not. */
   picker: string | null
@@ -387,6 +391,8 @@ function isRound(value: unknown): value is RoundRecord {
         value.deliverables.every(isStepDeliverable))) &&
     (value.sentBack === null || isSentBack(value.sentBack)) &&
     isNullableString(value.retryNote) &&
+    (value.inputFiles === undefined ||
+      (Array.isArray(value.inputFiles) && value.inputFiles.every(isStepInputAttachment))) &&
     (stuck === null ||
       (isRecord(stuck) && isString(stuck.reason) && isNullableString(stuck.detail))) &&
     typeof value.asking === 'boolean' &&
@@ -421,6 +427,8 @@ function isWaiting(value: unknown): value is WaitingRecord {
     isStringList(value.arrivals) &&
     (value.sentBack === null || isSentBack(value.sentBack)) &&
     isNullableString(value.retryNote) &&
+    (value.inputFiles === undefined ||
+      (Array.isArray(value.inputFiles) && value.inputFiles.every(isStepInputAttachment))) &&
     (value.blocked === null || isBlocked(value.blocked)) &&
     isNullableString(value.picker)
   )

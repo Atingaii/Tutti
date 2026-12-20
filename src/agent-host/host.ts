@@ -208,7 +208,12 @@ import { CANVAS_FILE, parseCanvasDoc } from '@shared/canvas-doc'
 import { DECISION_WAIT_MS, DecisionTools, type DecisionRenderedPng } from './decision/tools'
 import { agentInboxFile, AgentInboxStore } from './inbox/store'
 import { InboxTools, type PostInboxRequest, type PostInboxResult } from './inbox/tools'
-import type { FileAccessCopiedFile, FileAccessMode, FileAccessStatus } from '@shared/file-access'
+import {
+  classifyProtectedPath,
+  type FileAccessCopiedFile,
+  type FileAccessMode,
+  type FileAccessStatus,
+} from '@shared/file-access'
 import { removeSessionAttachmentCopies } from './file-access/copy'
 import { probeFullDiskAccess } from './file-access/probe'
 import { consumeFileAccessReopen, saveFileAccessReopen } from './file-access/reopen'
@@ -415,7 +420,12 @@ import { IdleRelease, readMemory } from './idle-release'
 import { LoadMonitor } from './load/monitor'
 import { SystemReader } from './load/system'
 import { PortHub, type Handlers, type RequestContext } from './rpc'
-import { Attachments, toArrayBuffer } from './attachments'
+import {
+  Attachments,
+  materializeStepAttachment,
+  readMaterializedAttachmentText,
+  toArrayBuffer,
+} from './attachments'
 import { RoutinesManager, type RoutineTimings } from './routines/manager'
 import { AutoFixService } from './autofix/service'
 import { TaskEngine, type TaskSessionHooksRef, type WrittenDocument } from './workflow/engine'
@@ -2715,6 +2725,8 @@ export class AgentHost {
       readers: options.usageReaders ?? LOG_READERS,
       addedAgents: options.settings.addedAgents.map((agent) => agent.id),
       fromComputer: options.settings.usage.fromComputer,
+      disabledLogAgents: options.settings.usage.disabledLogAgents ?? [],
+      customLogPaths: options.settings.usage.customLogPaths ?? {},
       platform,
       home: options.homeDir ?? os.homedir(),
       env: async (agentId) => {
@@ -2808,6 +2820,9 @@ export class AgentHost {
           repositories: repositories
             .filter((repository) => repository.git && repository.missing !== true)
             .map((repository) => repository.path),
+          ...(record.ignoreRepositories && record.ignoreRepositories.length > 0
+            ? { ignoreRepositories: [...record.ignoreRepositories] }
+            : {}),
         }
       },
       env: async () => {
@@ -3870,6 +3885,8 @@ export class AgentHost {
           this.options.send({ type: 'host:media-revoke', sessionId })
         },
         isWorkSessionActive: (sessionId) => this.sessions.isWorkSessionActive(sessionId),
+        hasRunningWork: (sessionId) => this.sessions.runningWork([sessionId]).length > 0,
+        worktreeState: (id) => this.sessions.worktreeState(id),
         syncBotIdentity: (botId, identity) => {
           this.sessions.syncBotIdentity(botId, identity)
         },
@@ -3952,6 +3969,7 @@ export class AgentHost {
             lastTurnReason: summary.lastTurn?.reason ?? null,
             workPending: summary.workPending === true,
             ...(summary.archivedAt !== null ? { archivedAt: summary.archivedAt } : {}),
+            ...(summary.pinnedAt !== null ? { pinnedAt: summary.pinnedAt } : {}),
             ...(summary.interrupted ? { interrupted: summary.interrupted } : {}),
           }
         },
@@ -4273,6 +4291,27 @@ export class AgentHost {
         sessionIds.flatMap((id) =>
           this.sessions.has(id) ? (this.sessions.summary(id).prs ?? []).map((pr) => pr.url) : [],
         ),
+      attachments: {
+        materialize: (attachmentId) =>
+          materializeStepAttachment(this.attachments, attachmentId, {
+            ...(options.platform === 'darwin' &&
+            (options.isDesktopApp === true || options.hasMainBrowser === true)
+              ? {
+                  copyProtectedPath: async (realPath: string, sentDir: string) => {
+                    if (!classifyProtectedPath(realPath, options.homeDir ?? os.homedir())) {
+                      return null
+                    }
+                    const status = await this.probeFileAccess().catch(() => 'unknown' as const)
+                    if (status === 'granted') return null
+                    return this.copyProtectedAttachmentViaMain(realPath, sentDir)
+                  },
+                }
+              : {}),
+          }),
+        release: (ids) => this.attachments.release(ids),
+        readRemoteText: (attachment, maxBytes) =>
+          readMaterializedAttachmentText(this.attachments, attachment, maxBytes, options.platform),
+      },
       remote: {
         selfHostId: () => os.hostname(),
         selfHostName: () => this.localHostName(),
@@ -5211,6 +5250,10 @@ export class AgentHost {
       this.git?.setBackgroundFetch(next.git.backgroundFetch)
     }
     this.usage.setFromComputer(next.usage.fromComputer)
+    void this.usage.setLogOptions(
+      next.usage.disabledLogAgents ?? [],
+      next.usage.customLogPaths ?? {},
+    )
     if (JSON.stringify(previous.computerUse) !== JSON.stringify(next.computerUse)) {
       this.computer?.settingsChanged()
     }
@@ -6689,6 +6732,8 @@ export class AgentHost {
         next.username !== oldServer.username ||
         next.signIn !== oldServer.signIn ||
         next.credentialId !== oldServer.credentialId ||
+        next.jumpServerId !== oldServer.jumpServerId ||
+        next.proxyJump !== oldServer.proxyJump ||
         hostKeyChanged
       ) {
         invalidated.push(oldServer.id)
@@ -10080,7 +10125,39 @@ export class AgentHost {
       'bots.dismissIdle': ({ botIds }) => this.bots.dismissIdle(botIds),
       'bots.uploadAvatar': ({ botId, mimeType, dataBase64, crop }) =>
         this.bots.uploadAvatar(botId, mimeType, dataBase64, crop),
-      'bots.readAvatar': ({ botId }) => this.bots.readAvatar(botId),
+      'bots.applyPackAvatar': ({ botId, packId, avatarId, palette }) =>
+        this.bots.applyPackAvatar(botId, packId, avatarId, palette),
+      'bots.readAvatar': ({ botId, file }) => this.bots.readAvatar(botId, file),
+      'avatarPacks.list': async () => ({ packs: await this.bots.avatarPacks.list() }),
+      'avatarPacks.installFolder': ({ path: folderPath }) =>
+        this.bots.avatarPacks.installFromFolder(folderPath),
+      'avatarPacks.installMarketplace': async ({ id }) => {
+        const { listing, files } = await this.marketCommunity.download(id, 'avatar-pack')
+        const outcome = await this.bots.avatarPacks.installFromFiles(
+          files.map((f) => ({ path: f.path, bytes: new Uint8Array(f.data) })),
+          {
+            kind: 'marketplace',
+            listingId: listing.id,
+            handle: listing.handle,
+            slug: listing.slug,
+            version: listing.version,
+          },
+          { expectedVersion: listing.version },
+        )
+        if (!outcome.ok) {
+          throw new HostError(
+            'invalid_params',
+            outcome.problems[0]?.message ?? 'Invalid avatar pack package.',
+          )
+        }
+        await this.marketCommunity.count(listing.id, listing.version, 'install')
+        return { pack: outcome.pack }
+      },
+      'avatarPacks.remove': ({ id }) => this.bots.avatarPacks.remove(id),
+      'avatarPacks.asset': async ({ packId, path: assetPath }) => {
+        const dataUrl = await this.bots.avatarPacks.readAssetDataUrl(packId, assetPath)
+        return dataUrl ? { dataUrl } : null
+      },
       'bots.listTargets': async (params) => ({
         targets: await this.bots.listTargets(params?.botId),
       }),
@@ -10328,12 +10405,13 @@ export class AgentHost {
       'tasks.start': ({ from, ...params }) => this.tasks.start(params, from),
       'tasks.review': ({ taskId, roundId, approve, note }) =>
         this.tasks.review(taskId, roundId, approve, note ?? null),
-      'tasks.answer': ({ taskId, roundId, outcome, note }) =>
-        this.tasks.answer(taskId, roundId, outcome, note ?? null),
-      'tasks.restartStep': ({ taskId, roundId, note, pick }) =>
-        this.tasks.restartStep(taskId, roundId, note ?? null, pick),
+      'tasks.answer': ({ taskId, roundId, outcome, note, attachments }) =>
+        this.tasks.answer(taskId, roundId, outcome, note ?? null, attachments),
+      'tasks.restartStep': ({ taskId, roundId, note, pick, attachments }) =>
+        this.tasks.restartStep(taskId, roundId, note ?? null, pick, attachments),
       'tasks.releaseOrigin': ({ taskId }) => this.tasks.releaseOrigin(taskId),
-      'tasks.retry': ({ taskId, stepId, note }) => this.tasks.retry(taskId, stepId, note ?? null),
+      'tasks.retry': ({ taskId, stepId, note, attachments }) =>
+        this.tasks.retry(taskId, stepId, note ?? null, attachments),
       'tasks.clearAsking': ({ taskId, roundId }) => this.tasks.clearAsking(taskId, roundId),
       'tasks.reopenRound': ({ taskId, roundId, note }) =>
         this.tasks.reopenRound(taskId, roundId, note ?? null),

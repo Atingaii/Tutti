@@ -704,6 +704,7 @@ const api: TuttiApi = {
     onFindResult: onBrowserFindResult,
     onConsoleErrors: onBrowserConsoleErrors,
     externalStatus: () => invoke('browser:external-status'),
+    saveExtension: () => invoke('browser:extension-save'),
     externalTest: () => invoke('browser:external-test'),
     externalDisconnect: () => invoke('browser:external-disconnect'),
     externalSessionState: (id) => invoke('browser:external-session-state', id),

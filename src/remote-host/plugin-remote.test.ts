@@ -8,7 +8,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   PluginRemoteForwardTunnel,
   PluginRemoteHostSummary,
@@ -17,6 +17,7 @@ import type {
   PluginRemotePortSummary,
 } from '@shared/plugin-remote'
 import { generateKeyPair } from '@shared/remote/noise'
+import type { MuxStream } from '@shared/remote/stream-mux'
 import { DEFAULT_REMOTE_INBOX_SETTINGS, type RemoteInboxSettings } from '@shared/settings'
 import { ActivityLog } from './activity'
 import { HostClient } from './client'
@@ -500,5 +501,55 @@ describe('PluginRemoteBridge 端到端桥接与隔离', () => {
         payload: { text: 'hello from alpha', seq: 42 },
       },
     ])
+  })
+
+  it('rejects in-flight forward.open when updatePermissions revokes remote.forward or closeAllTunnels runs', async () => {
+    let resolveProbe!: (stream: MuxStream) => void
+    const cancelSpy = vi.fn(async () => {})
+    const stubStream = { cancel: cancelSpy } as unknown as MuxStream
+
+    const bridge = new PluginRemoteBridge({
+      openDataStream: () =>
+        new Promise<MuxStream>((resolve) => {
+          resolveProbe = resolve
+        }),
+    })
+    try {
+      // 1. Permission revoked while forward.open preflight is still in flight.
+      bridge.updatePermissions({ 'plugin-revoke': ['remote.forward'] })
+      const revokedCall = bridge.handleCall('plugin-revoke', {
+        kind: 'forward.open',
+        hostId: '0123456789abcdef0123456789abcdef',
+        remotePort: 8080,
+      })
+      bridge.updatePermissions({})
+      resolveProbe(stubStream)
+
+      const revokedAnswer = await revokedCall
+      expect(revokedAnswer).toMatchObject({ ok: false, code: 'forbidden' })
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      expect(bridge.listActiveTunnels()).toEqual([])
+
+      // 2. Host owner clicks "Disconnect all" while forward.open preflight is still in flight.
+      bridge.updatePermissions({ 'plugin-revoke': ['remote.forward'] })
+      const dropCall = bridge.handleCall('plugin-revoke', {
+        kind: 'forward.open',
+        hostId: '0123456789abcdef0123456789abcdef',
+        remotePort: 8081,
+      })
+      expect(bridge.closeAllTunnels('Closed by host owner')).toBe(0)
+      resolveProbe(stubStream)
+
+      const dropAnswer = await dropCall
+      expect(dropAnswer).toEqual({
+        ok: false,
+        code: 'unavailable',
+        message: 'Closed by host owner',
+      })
+      expect(cancelSpy).toHaveBeenCalledTimes(2)
+      expect(bridge.listActiveTunnels()).toEqual([])
+    } finally {
+      bridge.dispose()
+    }
   })
 })

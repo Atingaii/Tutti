@@ -770,6 +770,11 @@
       "keywords": "侧边栏 置顶 全局置顶 全局 按电脑 电脑 顶部 多电脑 sidebar pinned global host",
       "byHost": "按电脑",
       "global": "全局顶部"
+    },
+    "sidebarActivityTime": {
+      "name": "在会话行显示最近活动时间",
+      "description": "空闲会话在行尾显示 5m、2h 这样的简写；有状态标记时不显示。",
+      "keywords": "侧边栏 会话 最近活动时间 活动时间 活跃时间 相对时间 时间 简写 sidebar activity time last active relative timestamp"
     }
   },
   "terminal": {
@@ -1119,6 +1124,11 @@
       "notInstalled": "未检测到",
       "chromiumNote": "仅支持 Chrome、Edge、Brave、Arc 等 Chromium 系浏览器；Firefox 与 Safari 可继续使用内置浏览器或下方“带来登录”。",
       "connectorDownload": "下载扩展",
+      "connectorSave": "保存 ZIP",
+      "connectorSaved": "已保存到下载文件夹。解压后，在浏览器扩展管理页加载或重新加载扩展。",
+      "connectorUpdateHint": "可更新至 {{version}}。解压并替换旧文件后，在浏览器中重新加载扩展。",
+      "connectorStorageError": "无法写入下载目录，请检查权限和剩余空间，或从 GitHub 下载。",
+      "connectorExportError": "导出扩展失败，请重试或从 GitHub 下载。",
       "connectorGuide": "安装指南"
     },
     "externalSafety": {
@@ -2002,7 +2012,30 @@
       "loginKeyHintDeepSeek": "DeepSeek 的 API key。",
       "loginKeyHintCodebuddy": "上面所选站点的 API key。",
       "loginKeyHintGlm": "Z.AI Coding Plan 的 API key。",
-      "submit": "添加智能体"
+      "submit": "添加智能体",
+      "modelSources": {
+        "label": "模型来源",
+        "officialEnabledHint": "使用该智能体的官方订阅与原生模型",
+        "nativeEnabledHint": "使用 CLI 内置的原生服务商与模型",
+        "emptyProvidersHint": "尚未配置模型 API，添加后可在智能体详情页添加。",
+        "effectProviderOnly_other": "建好即通过已选的 {{count}} 个模型 API 运行，不提示官方登录，也不展示官方模型。",
+        "effectNone": "已关闭官方来源且尚未选择模型 API，建好后可在智能体详情页添加并开启模型 API。",
+        "effectBoth_other": "将同时启用官方来源与已选的 {{count}} 个模型 API。"
+      },
+      "retrySetup": "重试配置",
+      "openCreated": "前往配置",
+      "removeCreated": "移除已创建智能体",
+      "partialCreatedTitle": "智能体“{{name}}”已创建，但后续配置失败",
+      "partialAddedTitle": "智能体“{{name}}”已添加，但后续配置失败",
+      "partialCreatedHint": "点击「重试配置」将复用该智能体并仅补齐未完成步骤，不会重复创建。",
+      "partialFailedProxy": "设置代理失败：{{error}}",
+      "partialFailedListed": "等待主机刷新智能体列表失败：{{error}}",
+      "partialFailedProviders": "绑定所选模型 API 失败：{{error}}",
+      "partialFailedOfficialDisabled": "关闭官方来源失败：{{error}}",
+      "partialFailedNativeDisabled": "关闭 CLI 原生模型失败：{{error}}",
+      "partialFailedCodebuddySite": "设置 Codebuddy 站点失败：{{error}}",
+      "partialFailedApiKey": "写入 API key 失败：{{error}}",
+      "removeCreatedFailed": "移除“{{name}}”失败：{{error}}"
     },
     "key": {
       "row": "API key",
@@ -2446,7 +2479,18 @@
         "reinstallSdk": "重新安装 SDK",
         "retry": "重试"
       }
-    }
+    },
+    "modelApiReasons": {
+      "vendor-models-only": "{{name}} 只能用 {{vendor}} 账号自带的模型，接不了模型 API。",
+      "approved-partners": "{{name}} 只接受其厂商审核过的合作方自定义模型，接不了模型 API。",
+      "vendor-cloud": "{{name}} 的每个请求都经厂商的云端和你连接的账号发出，接不了模型 API。",
+      "vendor-gateway": "{{name}} 的每个请求都发往厂商自己的网关，接不了模型 API。",
+      "vendor-account": "{{name}} 的自备密钥配在厂商账号上，由厂商的服务器运行，接不了模型 API。",
+      "stored-key-first": "{{name}} 会优先使用本机已存的 {{vendor}} 密钥，而不是自定义端点，无法保证走模型 API。",
+      "test-switch-only": "{{name}} 只有通过供测试用的开关才能连到自定义端点，接不了模型 API。"
+    },
+    "createdByTutti": "由 Tutti 创建",
+    "chosenInTutti": "在 Tutti 中选定"
   },
   "about": {
     "version": {
@@ -4584,6 +4628,9 @@
       "agentPublicKeyHint": "留空将按顺序尝试 Agent 提供的全部密钥。若 Agent 内密钥超过 6 把，建议粘贴对应公钥或 SHA256 指纹以避开服务器认证次数上限。",
       "pemLabel": "私钥内容（OpenSSH / PEM）",
       "importFile": "从文件读取",
+      "clearPassphraseAction": "清除已保存口令",
+      "keepPassphraseAction": "保留已保存口令",
+      "passphraseWillClearPlaceholder": "保存时将清除已保存口令",
       "passphraseLabel": "私钥口令（Passphrase）",
       "passwordLabel": "登录密码",
       "keyFilePathLabel": "本地私钥文件路径",

@@ -910,6 +910,18 @@
     "stopped": "{{agent}} 被停止了",
     "failed": "{{agent}} 出错了",
     "failedWith": "{{agent}} 出错了 · {{reason}}",
+    "failedRetry": "{{agent}} 出错了 · {{reason}} · 可于 {{time}} 重试",
+    "failureReason": {
+      "usage_limit": "用量限额已用尽",
+      "out_of_credit": "额度已用尽",
+      "rate_limit": "触发速率限制",
+      "auth_required": "需要重新登录",
+      "context_overflow": "上下文已满",
+      "service_unavailable": "服务暂时不可用",
+      "agent_stopped": "智能体意外退出",
+      "timeout": "请求超时",
+      "network_error": "网络异常"
+    },
     "round": "第 {{round}} 轮",
     "openSession": "打开 {{title}}",
     "openRound": "打开 {{title}} 的第 {{round}} 轮"
@@ -2179,7 +2191,16 @@
     "agentWorktree": "在自己的工作树 <branch/> 里工作过",
     "agentWorktreeUnnamed": "在自己的工作树里工作过",
     "copyPath": "复制路径",
-    "localTrigger": "本地 · <name>{{branch}}</name>"
+    "localTrigger": "本地 · <name>{{branch}}</name>",
+    "branchPrefix": "分支前缀",
+    "prefixPlaceholder": "前缀",
+    "prefixHint": "点击修改分支前缀",
+    "prefixSaveFailed": "没能保存分支前缀：{{message}}",
+    "prefixForbidden": "只有这台电脑的主人能修改分支前缀，除非主人允许已配对的设备使用终端。",
+    "probeFailed": "启动工作树前没能确认 Git 状态，请重试发送。",
+    "probeFailedWithReason": "启动工作树前没能确认 Git 状态：{{message}}",
+    "fallbackNotRepo": "这个文件夹不是 Git 仓库，已在本地工作区启动会话。",
+    "fallbackUnborn": "这个仓库还没有提交，已在本地工作区启动会话。"
   },
   "workflow": {
     "pace": "Pace",
@@ -2475,7 +2496,8 @@
       "mcp-server": "MCP 服务器",
       "agent-plugin": "插件",
       "workflow": "工作流",
-      "theme": "主题"
+      "theme": "主题",
+      "avatar-pack": "Bot 头像包"
     },
     "visibility": {
       "public": "所有人",

@@ -142,6 +142,16 @@ function isValidStoredCredential(raw: unknown): raw is SshCredentialMeta {
   )
 }
 
+function credentialMayStoreSecret(
+  cred: Pick<SshCredentialMeta, 'authType' | 'hasPassphrase'>,
+): boolean {
+  return (
+    cred.authType === 'managed_key' ||
+    cred.authType === 'managed_password' ||
+    (cred.authType === 'key_file' && cred.hasPassphrase === true)
+  )
+}
+
 export class SshVault {
   private enabled: boolean
   private configSignInMigrated: boolean
@@ -719,6 +729,12 @@ export class SshVault {
   async upsertCredential(input: SshCredentialUpsertInput): Promise<SshCredentialMeta> {
     const name = input.name.trim().slice(0, MAX_CRED_NAME_CHARS)
     if (!name) throw new Error('Credential name is required.')
+    if (input.passphrase !== undefined && typeof input.passphrase !== 'string') {
+      throw new TypeError('Passphrase must be a string.')
+    }
+    if (input.clearPassphrase !== undefined && typeof input.clearPassphrase !== 'boolean') {
+      throw new TypeError('clearPassphrase must be a boolean.')
+    }
 
     const existingIndex = input.id
       ? this.credentials.findIndex((c) => c.id === input.id && !c.deletedAt)
@@ -751,6 +767,7 @@ export class SshVault {
           ...(input.passphrase ? { passphrase: input.passphrase } : {}),
         })
       } else if (existing?.authType !== input.authType || !this.secrets.has(id)) {
+        if (existing?.authType === input.authType) this.secrets.assertWritable()
         throw new Error('Private key PEM is required.')
       }
       keyFilePath = undefined
@@ -758,6 +775,7 @@ export class SshVault {
       if (input.password) {
         await this.secrets.set(id, { password: input.password })
       } else if (existing?.authType !== input.authType || !this.secrets.has(id)) {
+        if (existing?.authType === input.authType) this.secrets.assertWritable()
         throw new Error('Password is required.')
       }
       keyAlgorithm = undefined
@@ -767,14 +785,29 @@ export class SshVault {
     } else if (input.authType === 'key_file') {
       const path = input.keyFilePath?.trim()
       if (!path) throw new Error('Key file path is required.')
+      const nextPassphrase = input.passphrase ?? ''
+      const clearPassphrase = input.clearPassphrase === true
+      if (clearPassphrase && nextPassphrase) {
+        throw new Error('Cannot set and clear passphrase at the same time.')
+      }
+      const editingExistingKeyFile = existing?.authType === 'key_file'
       keyFilePath = path
       keyAlgorithm = undefined
       keyFingerprint = undefined
-      hasPassphrase = Boolean(input.passphrase)
-      if (input.passphrase) {
-        await this.secrets.set(id, { passphrase: input.passphrase })
+      if (nextPassphrase) {
+        await this.secrets.set(id, { passphrase: nextPassphrase })
+        hasPassphrase = true
+      } else if (clearPassphrase || !editingExistingKeyFile) {
+        if (!this.secrets.isReadOnly() || (existing && credentialMayStoreSecret(existing))) {
+          await this.secrets.delete(id)
+        }
+        hasPassphrase = false
       } else {
-        await this.secrets.delete(id)
+        // Editing an existing key_file credential without providing or clearing a passphrase:
+        // preserve any saved passphrase rather than deleting it.
+        hasPassphrase = this.secrets.isReadOnly()
+          ? Boolean(existing.hasPassphrase)
+          : Boolean(this.secrets.get(id)?.passphrase)
       }
     } else if (input.authType === 'ssh_agent') {
       const provider: SshAgentProvider = input.agentProvider ?? 'system'
@@ -814,7 +847,9 @@ export class SshVault {
       agentProvider = provider
       hasPassphrase = undefined
       keyFilePath = undefined
-      await this.secrets.delete(id)
+      if (!this.secrets.isReadOnly() || (existing && credentialMayStoreSecret(existing))) {
+        await this.secrets.delete(id)
+      }
     } else {
       throw new Error('Unsupported SSH credential type.')
     }
@@ -846,6 +881,7 @@ export class SshVault {
   async deleteCredential(id: string): Promise<SshVaultSnapshot> {
     const cred = this.credentials.find((c) => c.id === id && !c.deletedAt)
     if (!cred) return this.snapshot()
+    if (!this.secrets.isReadOnly() || credentialMayStoreSecret(cred)) await this.secrets.delete(id)
     const now = Date.now()
     cred.deletedAt = now
     cred.updatedAt = now
@@ -855,7 +891,6 @@ export class SshVault {
         server.updatedAt = now
       }
     }
-    await this.secrets.delete(id)
     await this.persistAndEmit()
     return this.snapshot()
   }

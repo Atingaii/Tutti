@@ -88,6 +88,7 @@ export const LOAD_FEATURE = 'load'
  */
 export const SESSION_LIST_DELTA_FEATURE = 'session-list-delta'
 
+export const WORKFLOW_STEP_ATTACHMENTS_FEATURE = 'workflow-step-attachments'
 export const WORKFLOW_ATTACHMENTS_FEATURE = 'workflow-attachments'
 
 /**

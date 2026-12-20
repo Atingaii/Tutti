@@ -27,7 +27,8 @@ import { useResolveHostLabel } from '@renderer/stores/hosts'
 import { confirmedOwner, ownerParams } from '@renderer/stores/usage'
 import { sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
 import type { UsagePage } from '@renderer/stores/usage'
-import type { AgentFilter } from './model'
+import type { AgentId } from '@shared/thread'
+import { matchesAgentFilter, type AgentFilter } from './model'
 import { usageAgentName } from './series'
 import { useRangeText } from './text'
 
@@ -251,7 +252,7 @@ function ComputerRows({
   onOpen,
 }: {
   page: Page
-  agent: AgentFilter
+  agent: AgentId | 'all'
   hostId: string | null
   onOpen: (s: Selected) => void
 }) {
@@ -382,7 +383,7 @@ export function RequestDetails({
   const [selected, setSelected] = useState<Selected | null>(null)
   const rangeText = useRangeText()
   const hosts = Object.keys(page.used).filter(
-    (id) => agent === 'all' || page.used[id]?.includes(agent),
+    (id) => agent === 'all' || page.used[id]?.some((a) => matchesAgentFilter(a, agent)),
   )
   return (
     <Dialog
@@ -420,15 +421,19 @@ export function RequestDetails({
         </div>
         <div hidden={!!selected} className="min-h-0 flex-1 overflow-y-auto">
           {bot && <BotTotals parts={parts} scope={page.filters.scope} />}
-          {hosts.map((id) => (
-            <ComputerRows
-              key={id}
-              page={page}
-              agent={agent}
-              hostId={id || null}
-              onOpen={setSelected}
-            />
-          ))}
+          {hosts.flatMap((id) => {
+            const filters =
+              typeof agent === 'string' ? [agent] : agent.filter((a) => page.used[id]?.includes(a))
+            return filters.map((filter) => (
+              <ComputerRows
+                key={JSON.stringify([id, filter])}
+                page={page}
+                agent={filter}
+                hostId={id || null}
+                onOpen={setSelected}
+              />
+            ))
+          })}
           {!hosts.length && <p className="p-4 text-(--text-tertiary)">{t('detail.empty')}</p>}
         </div>
         {selected && (

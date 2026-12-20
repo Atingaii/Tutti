@@ -46,7 +46,7 @@ import { ChannelMark } from '@renderer/features/bots/channel-mark'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { HostIcon } from '@renderer/features/settings/remote-parts'
 import { Glyph } from '@renderer/features/shell/glyph'
-import { shortAgo } from '@renderer/lib/format'
+import { compactAgo, shortAgo } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
 import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
@@ -389,7 +389,7 @@ const BotRowTime = memo(function BotRowTime({
   const text = running
     ? t('sidebar.activeNow')
     : lastActivityAt
-      ? shortAgo(lastActivityAt, now)
+      ? compactAgo(lastActivityAt, now)
       : null
   if (!text) return null
   return <span className="tutti-bot-row__time">{text}</span>

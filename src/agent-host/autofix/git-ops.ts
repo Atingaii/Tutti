@@ -6,7 +6,10 @@ import type { WorktreeRecord } from '../storage'
 export const PROTECTED_BRANCHES = new Set(['main', 'master'])
 
 export interface AutoFixWorktrees {
-  create(projectPath: string, request: { base: string; text: string }): Promise<WorktreeRecord>
+  create(
+    projectPath: string,
+    request: { base: string; text: string; singleRepository?: boolean },
+  ): Promise<WorktreeRecord>
   inspect(projectPath: string, record: WorktreeRecord): Promise<WorktreeInspection>
   remove(
     projectPath: string,
@@ -151,6 +154,7 @@ export async function prepareAutoFixWorkspace(params: {
     const record = await worktrees.create(projectPath, {
       base: startRef,
       text: `autofix pr-${prNumber} ${head}`,
+      singleRepository: true,
     })
     const baseSha = await revParse(exec, record.path, 'HEAD')
     return {

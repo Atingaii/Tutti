@@ -16,6 +16,7 @@ import {
   classifyExternalChromeError,
   filterRemainingInstalledBrowsers,
   type BrowserEngineMode,
+  type BrowserExtensionSaveResult,
   type BrowserIdleDetachMode,
   type ExternalBrowserStatus,
   type ExternalExtensionInstance,
@@ -188,8 +189,31 @@ function ExtensionProfileRow({
 
 type ExtensionStatusVariant = 'empty' | 'connected' | 'autoconnect'
 
-function ExtensionStatusRow({ variant }: { variant: ExtensionStatusVariant }) {
+function ExtensionStatusRow({
+  variant,
+  bundled,
+}: {
+  variant: ExtensionStatusVariant
+  bundled?: ExternalBrowserStatus['extensionUpdate']
+}) {
   const { t } = useTranslation('settings')
+  const [result, setResult] = useState<BrowserExtensionSaveResult | 'saving' | null>(null)
+  const exportZip = async () => {
+    setResult('saving')
+    try {
+      setResult(await window.tutti.browser.saveExtension())
+    } catch {
+      setResult('failed')
+    }
+  }
+  const error =
+    result === 'storage-error'
+      ? t('browser.engine.connectorStorageError')
+      : result === 'failed'
+        ? t('browser.engine.connectorExportError')
+        : null
+  const update = variant === 'connected' && bundled && bundled.outdatedInstanceIds.length > 0
+  const canExport = bundled && (variant === 'empty' || update)
   const hint =
     variant === 'connected'
       ? t('browser.engine.extensionDownloadConnectedHint')
@@ -202,18 +226,42 @@ function ExtensionStatusRow({ variant }: { variant: ExtensionStatusVariant }) {
         mark={<Icon icon={PuzzleIcon} size={18} />}
         name={t('browser.engine.extensionDownloadTitle')}
       >
-        <ItemLine>{hint}</ItemLine>
+        <ItemLine>
+          {result === 'saved'
+            ? t('browser.engine.connectorSaved')
+            : update
+              ? t('browser.engine.connectorUpdateHint', { version: bundled.version })
+              : hint}
+        </ItemLine>
+        <ControlError error={error} wrap />
       </Thing>
       <div className="ui-sg-control">
-        <LinkButton href="https://github.com/Atingaii/Tutti/tree/main/browser-extension">
-          {t('browser.engine.connectorGuide')}
-        </LinkButton>
-        <LinkButton
-          variant="primary"
-          href="https://github.com/Atingaii/Tutti/releases/latest/download/Tutti-Browser-Connector.zip"
-        >
-          {t('browser.engine.connectorDownload')}
-        </LinkButton>
+        {error ? (
+          <LinkButton href="https://github.com/Atingaii/Tutti/releases/latest/download/Tutti-Browser-Connector.zip">
+            {t('browser.engine.connectorDownload')}
+          </LinkButton>
+        ) : (
+          <LinkButton href="https://github.com/Atingaii/Tutti/tree/main/browser-extension">
+            {t('browser.engine.connectorGuide')}
+          </LinkButton>
+        )}
+        {canExport ? (
+          <SetButton
+            variant="primary"
+            disabled={result === 'saving'}
+            loading={result === 'saving'}
+            onClick={() => void exportZip()}
+          >
+            {t('browser.engine.connectorSave')}
+          </SetButton>
+        ) : (
+          <LinkButton
+            variant="primary"
+            href="https://github.com/Atingaii/Tutti/releases/latest/download/Tutti-Browser-Connector.zip"
+          >
+            {t('browser.engine.connectorDownload')}
+          </LinkButton>
+        )}
       </div>
     </div>
   )
@@ -353,7 +401,7 @@ export function BrowserExternalConnectionRow() {
 
       {showExtension && extInstances.length === 0 && (
         <>
-          <ExtensionStatusRow variant="empty" />
+          <ExtensionStatusRow variant="empty" bundled={status?.extensionUpdate} />
           <div className="ui-sg-row">
             <Thing
               mark={
@@ -506,7 +554,9 @@ export function BrowserExternalConnectionRow() {
         )
       })}
 
-      {showExtension && extInstances.length > 0 && <ExtensionStatusRow variant="connected" />}
+      {showExtension && extInstances.length > 0 && (
+        <ExtensionStatusRow variant="connected" bundled={status?.extensionUpdate} />
+      )}
       {mode === 'autoconnect' && <ExtensionStatusRow variant="autoconnect" />}
 
       <div className="k-ext-card-note">

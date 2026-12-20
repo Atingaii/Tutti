@@ -10,11 +10,12 @@
 // session goes to the parent's process, where the program runs its sub-agents. It imports Node's
 // built-ins only, so its bundle is one file.
 
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { statSync } from 'node:fs'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { realpathSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { StringDecoder } from 'node:string_decoder'
+import { fileURLToPath } from 'node:url'
 
 type JsonRpcId = string | number
 interface RpcError {
@@ -109,6 +110,12 @@ const CONTROL_IDLE_MS = 10_000
 /** How long the program's `--help` may take, and how much of it is read. */
 const HELP_MS = 10_000
 const HELP_CHARS = 256 * 1024
+/** Delay before the first background `--help` retry after a transient `initialize` probe failure. */
+const HELP_RETRY_MS = 2_000
+/** Maximum background `--help` retry attempts (on-demand flag/arg requests still retry anytime). */
+const HELP_MAX_RETRIES = 4
+/** Grace period after SIGTERM before force-killing a hung `--help` process. */
+const HELP_KILL_GRACE_MS = 1_000
 
 // cmd.exe quoting for a `.cmd` or `.bat` child, which Node.js refuses to spawn without a shell.
 const CMD_UNSAFE = /[\s&|<>()^"%!,;=]/
@@ -125,13 +132,24 @@ const SESSION_FLAG = '--session-flag='
 const SESSION_ARG = '--session-arg='
 /** Optional router flag setting the idle timeout (in ms) before retiring the control child. */
 const CONTROL_IDLE_FLAG = '--control-idle-ms='
+/** Optional router flag setting the timeout (in ms) for probing `--help`. */
+const HELP_TIMEOUT_FLAG = '--help-timeout-ms='
+/** Optional router flag setting the base retry delay (in ms) after a transient `--help` timeout. */
+const HELP_RETRY_FLAG = '--help-retry-ms='
 // Where `initialize`'s answer names the session flag the program lists, and where `session/new`,
 // `session/load` and `session/resume` ask for it, as `SESSION_FLAG_META` in the host's connection.
 const SESSION_FLAG_META = 'sh.kettu/session-flag'
+// Set in `initialize`'s answer when `--help` failed transiently so the host does not permanently
+// lock flag-gated capabilities off while background and on-demand retries remain possible.
+const SESSION_FLAG_PENDING_META = 'sh.kettu/session-flag-pending'
 // Where `initialize`'s answer lists supported value flags, and where `session/new`, `session/load`,
 // `session/resume`, `session/fork`, or control requests like `session/list` pass per-request flag
 // values (e.g. `{ '--app-data-dir': 'antigravity' }`).
 const SESSION_ARGS_META = 'sh.kettu/session-args'
+// Set in `initialize`'s answer when `--help` failed transiently for configured value flags.
+const SESSION_ARGS_PENDING_META = 'sh.kettu/session-args-pending'
+// Router-to-host JSON-RPC notification emitted once a deferred `--help` probe finishes cleanly.
+const ROUTER_CAPABILITIES_NOTIFICATION = '_kettu/router_capabilities'
 // Where `session/load` and `session/resume` name the session whose process runs the one they open,
 // as `PARENT_SESSION_META` in the host's agy sub-agents.
 const PARENT_SESSION_META = 'sh.kettu/parent-session'
@@ -139,6 +157,8 @@ const PARENT_SESSION_META = 'sh.kettu/parent-session'
 const WAIT_EXIT_META = 'sh.kettu/wait-exit'
 // 在 `session/new`、`session/load`、`session/resume`、`session/fork` 响应的 `_meta` 中回传当前会话所属子进程的 `{ pid, startedAt }`。
 const SESSION_PROCESS_META = 'sh.kettu/session-process'
+// 供 `session/new` 要求复用已存在的活跃会话子进程来创建临时 guest 会话（绝不拉起新进程）。
+const REUSE_CHILD_META = 'sh.kettu/reuse-child'
 // Safe single-segment value for per-session value flags (no path traversal or shell metacharacters).
 const SAFE_SESSION_ARG_VALUE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
@@ -329,6 +349,20 @@ function takeWaitExit(params: unknown): { params: unknown; waitExit: boolean } {
   return { params: forward, waitExit: asked === true }
 }
 
+/** 从请求中剥离 `sh.kettu/reuse-child` 内部元信息，避免透传给底层适配器。 */
+function takeReuseChild(params: unknown): { params: unknown; reuseChild: boolean } {
+  if (typeof params !== 'object' || params === null) return { params, reuseChild: false }
+  const meta = (params as { _meta?: unknown })._meta
+  if (typeof meta !== 'object' || meta === null || !(REUSE_CHILD_META in meta)) {
+    return { params, reuseChild: false }
+  }
+  const { [REUSE_CHILD_META]: asked, ...rest } = meta as Record<string, unknown>
+  const forward: Record<string, unknown> = { ...(params as Record<string, unknown>) }
+  if (Object.keys(rest).length > 0) forward._meta = rest
+  else delete forward._meta
+  return { params: forward, reuseChild: asked === true }
+}
+
 /** Whether a program's help lists `flag` as a word of its own. */
 function listsFlag(help: string, flag: string): boolean {
   return help.split(/[\s,=]+/).includes(flag)
@@ -377,10 +411,16 @@ function withClose(result: unknown): unknown {
   return response
 }
 
-/** Names supported session flags and value flags in `initialize`'s answer, for the host. */
-function withFlag(result: unknown, flag: string | null, sessionArgs: readonly string[]): unknown {
+/** Names supported (or transiently unverified) session flags and value flags in `initialize`'s answer. */
+function withFlag(
+  result: unknown,
+  flag: string | null,
+  sessionArgs: readonly string[],
+  pending: { flag: string | null; sessionArgs: readonly string[] } | null = null,
+): unknown {
+  const hasPending = pending !== null && (pending.flag !== null || pending.sessionArgs.length > 0)
   if (
-    (flag === null && sessionArgs.length === 0) ||
+    (flag === null && sessionArgs.length === 0 && !hasPending) ||
     typeof result !== 'object' ||
     result === null
   ) {
@@ -395,6 +435,10 @@ function withFlag(result: unknown, flag: string | null, sessionArgs: readonly st
     ...meta,
     ...(flag !== null ? { [SESSION_FLAG_META]: flag } : {}),
     ...(sessionArgs.length > 0 ? { [SESSION_ARGS_META]: [...sessionArgs] } : {}),
+    ...(pending?.flag ? { [SESSION_FLAG_PENDING_META]: pending.flag } : {}),
+    ...(pending && pending.sessionArgs.length > 0
+      ? { [SESSION_ARGS_PENDING_META]: [...pending.sessionArgs] }
+      : {}),
   }
   return response
 }
@@ -450,12 +494,21 @@ export class SessionRouter {
   private readonly sessionArgSet: ReadonlySet<string>
   /** Idle duration before retiring the control child when no control request is active. */
   private readonly controlIdleMs: number
+  private readonly helpTimeoutMs: number
+  private readonly helpRetryDelayMs: number
   private helpOutput: Promise<string | null> | null = null
+  private resolvedHelp: string | null = null
+  private helpPendingNotified = false
+  private helpRetryTimer: ReturnType<typeof setTimeout> | null = null
+  private helpRetryAttempts = 0
+  private helpProc: ChildProcess | null = null
   private readonly children = new Set<Child>()
   /** Each live session's child, by the session id it opened. */
   private readonly sessions = new Map<string, Child>()
   /** Sessions that run in another session's child, such as its sub-agents, by their id. */
   private readonly guests = new Map<string, Child>()
+  /** Guest sessions created via `sh.kettu/reuse-child` that forward `session/close` to their host. */
+  private readonly closeableGuests = new Set<string>()
   /** The requests the router made to the host for its children, by the id it gave them. */
   private readonly hostRequests = new Map<JsonRpcId, { child: Child; deferred: Deferred }>()
   private control: Child | null = null
@@ -480,6 +533,8 @@ export class SessionRouter {
       sessionFlag?: string | null
       sessionArgs?: readonly string[]
       controlIdleMs?: number
+      helpTimeoutMs?: number
+      helpRetryDelayMs?: number
     } = {},
   ) {
     this.childCommand = command
@@ -489,6 +544,8 @@ export class SessionRouter {
     this.sessionArgs = options.sessionArgs ?? []
     this.sessionArgSet = new Set(this.sessionArgs)
     this.controlIdleMs = options.controlIdleMs ?? CONTROL_IDLE_MS
+    this.helpTimeoutMs = options.helpTimeoutMs ?? HELP_MS
+    this.helpRetryDelayMs = options.helpRetryDelayMs ?? HELP_RETRY_MS
   }
 
   start(): void {
@@ -610,21 +667,57 @@ export class SessionRouter {
         this.control = this.spawnChild()
       }
       const control = this.control
-      const [answer, help] = await Promise.all([
-        this.request(control, 'initialize', params),
-        this.readHelp(),
-      ])
+      let initSettled = false
+      const initPromise = this.request(control, 'initialize', params).finally(() => {
+        initSettled = true
+      })
+      const helpPromise = (async (): Promise<string | null> => {
+        const first = await this.readHelp()
+        // If `--help` timed out while `control`'s initialize is still running, start a second
+        // attempt immediately without extending initialize beyond `control`'s own reply.
+        if (first === null && this.needsHelp && !initSettled && !this.stopping && !this.stopped) {
+          const retry = this.readHelp()
+          return await Promise.race([
+            retry,
+            initPromise.then(
+              () => null,
+              () => null,
+            ),
+          ])
+        }
+        return first
+      })()
+      const [answer, help] = await Promise.all([initPromise, helpPromise])
       if (answer.error) return this.sendError(id, answer.error)
       this.initializeParams = params
       const negotiated = (answer.result as { protocolVersion?: unknown } | null)?.protocolVersion
       if (typeof negotiated === 'number') this.protocolVersion = negotiated
-      const listedFlag =
-        help !== null && this.sessionFlag !== null && listsFlag(help, this.sessionFlag)
-          ? this.sessionFlag
-          : null
-      const listedArgs =
-        help !== null ? this.sessionArgs.filter((flag) => listsFlag(help, flag)) : []
-      return this.sendResult(id, withFlag(withClose(answer.result), listedFlag, listedArgs))
+      const effectiveHelp = help ?? this.resolvedHelp
+      const helpPending = effectiveHelp === null && this.needsHelp
+      const { flag: listedFlag, args: listedArgs } = this.listedCapabilities(effectiveHelp)
+      this.sendResult(
+        id,
+        withFlag(
+          withClose(answer.result),
+          listedFlag,
+          listedArgs,
+          helpPending ? { flag: this.sessionFlag, sessionArgs: this.sessionArgs } : null,
+        ),
+      )
+      if (helpPending) {
+        this.helpPendingNotified = true
+        this.helpRetryAttempts = 0
+        if (this.helpOutput !== null) {
+          void this.helpOutput.then((result) => {
+            if (result === null && !this.stopping && !this.stopped && this.resolvedHelp === null) {
+              this.scheduleHelpRetry()
+            }
+          })
+        } else {
+          this.scheduleHelpRetry()
+        }
+      }
+      return
     } finally {
       this.controlActive -= 1
       this.scheduleControlIdle()
@@ -876,10 +969,20 @@ export class SessionRouter {
 
   /** Forgets the sessions that ran in `child`, which went or is going. */
   private dropGuests(child: Child): void {
-    for (const [id, host] of this.guests) if (host === child) this.guests.delete(id)
+    for (const [id, host] of this.guests) {
+      if (host === child) {
+        this.guests.delete(id)
+        this.closeableGuests.delete(id)
+      }
+    }
   }
 
   private async newSession(id: JsonRpcId, params: unknown): Promise<void> {
+    const reuse = takeReuseChild(params)
+    if (reuse.reuseChild) {
+      const clean = takeSessionArgs(takeFlag(reuse.params).params).params
+      return this.newGuest(id, clean)
+    }
     let child: Child | null = null
     try {
       const flag = takeFlag(params)
@@ -996,6 +1099,48 @@ export class SessionRouter {
   }
 
   /**
+   * Creates a temporary guest session inside an already-running session child without spawning a
+   * new adapter process (used for in-process `/usage` quota reads during busy sessions).
+   */
+  private async newGuest(id: JsonRpcId, params: unknown): Promise<void> {
+    let host: Child | null = null
+    for (const candidate of this.sessions.values()) {
+      if (!candidate.ending && !candidate.gone && !candidate.poisonedModelTable) {
+        host = candidate
+        break
+      }
+    }
+    if (!host) {
+      return this.sendError(id, {
+        code: SESSION_NOT_FOUND,
+        message: 'No active session process to reuse',
+      })
+    }
+    try {
+      const answer = await this.request(host, 'session/new', params)
+      if (answer.error) return this.sendError(id, answer.error)
+      const sessionId = (answer.result as { sessionId?: unknown } | null)?.sessionId
+      if (typeof sessionId !== 'string' || sessionId === '') {
+        return this.sendError(id, {
+          code: INTERNAL_ERROR,
+          message: 'session/new answered with no session id',
+        })
+      }
+      if (host.ending || host.gone) {
+        return this.sendError(id, {
+          code: INTERNAL_ERROR,
+          message: 'The agent process exited',
+        })
+      }
+      this.guests.set(sessionId, host)
+      this.closeableGuests.add(sessionId)
+      this.sendResult(id, withSessionProcess(answer.result, host))
+    } catch (error) {
+      this.sendError(id, failureOf(error))
+    }
+  }
+
+  /**
    * Opens a session in the child of `parent`, which runs it, such as a sub-agent the parent's
    * program started: no process starts or ends for it, and its messages go through that child.
    */
@@ -1016,7 +1161,7 @@ export class SessionRouter {
     try {
       const answer = await this.request(host, method, params)
       if (answer.error) return this.sendError(id, answer.error)
-      if (!host.gone) this.guests.set(sessionId, host)
+      if (!host.ending && !host.gone) this.guests.set(sessionId, host)
       this.sendResult(id, withSessionProcess(answer.result, host))
     } catch (error) {
       this.sendError(id, failureOf(error))
@@ -1027,20 +1172,46 @@ export class SessionRouter {
     const { params: cleanParams, waitExit } = takeWaitExit(params)
     const sessionId = sessionIdOf(cleanParams)
     // A session in another's process is only forgotten: ending the process would end its host.
-    if (sessionId !== null && this.guests.delete(sessionId)) return this.sendResult(id, {})
+    if (sessionId !== null && this.guests.has(sessionId)) {
+      const host = this.guests.get(sessionId)
+      this.guests.delete(sessionId)
+      const shouldForwardClose = this.closeableGuests.delete(sessionId)
+      if (shouldForwardClose && host && !host.ending && !host.gone) {
+        let timer: ReturnType<typeof setTimeout> | null = null
+        try {
+          await Promise.race([
+            this.request(host, 'session/close', cleanParams).catch(() => {}),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, Math.min(CLOSE_KILL_MS, 2_000))
+              timer.unref?.()
+            }),
+          ])
+        } finally {
+          if (timer) clearTimeout(timer)
+        }
+      }
+      return this.sendResult(id, {})
+    }
     const child = sessionId === null ? undefined : this.sessions.get(sessionId)
     if (sessionId !== null && child) {
       this.sessions.delete(sessionId)
       this.dropGuests(child)
+      // Mark before sending v2 session/close so an adapter exiting on close is not treated as a crash.
+      child.ending = true
       if (this.protocolVersion >= 2 && !child.gone) {
         // In v2, let the child emit final updates and idle `cancelled` state before shutting down.
-        await Promise.race([
-          this.request(child, 'session/close', cleanParams).catch(() => {}),
-          new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, CLOSE_KILL_MS)
-            timer.unref?.()
-          }),
-        ])
+        let timer: ReturnType<typeof setTimeout> | null = null
+        try {
+          await Promise.race([
+            this.request(child, 'session/close', cleanParams).catch(() => {}),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, CLOSE_KILL_MS)
+              timer.unref?.()
+            }),
+          ])
+        } finally {
+          if (timer) clearTimeout(timer)
+        }
       }
       if (waitExit) {
         // 等待子进程彻底退出，避免后续外部清理撞上活跃会话锁或未落盘状态。
@@ -1056,7 +1227,10 @@ export class SessionRouter {
   private async deleteSession(id: JsonRpcId, params: unknown): Promise<void> {
     const sessionId = sessionIdOf(params)
     const child = sessionId === null ? undefined : this.sessions.get(sessionId)
-    if (sessionId !== null) this.guests.delete(sessionId)
+    if (sessionId !== null) {
+      this.guests.delete(sessionId)
+      this.closeableGuests.delete(sessionId)
+    }
     try {
       if (sessionId !== null && child) {
         this.sessions.delete(sessionId)
@@ -1122,18 +1296,127 @@ export class SessionRouter {
     return out
   }
 
+  private get needsHelp(): boolean {
+    return this.sessionFlag !== null || this.sessionArgs.length > 0
+  }
+
+  private listedCapabilities(help: string | null): { flag: string | null; args: string[] } {
+    const flag =
+      help !== null && this.sessionFlag !== null && listsFlag(help, this.sessionFlag)
+        ? this.sessionFlag
+        : null
+    const args = help !== null ? this.sessionArgs.filter((entry) => listsFlag(help, entry)) : []
+    return { flag, args }
+  }
+
+  private clearHelpRetry(): void {
+    if (!this.helpRetryTimer) return
+    clearTimeout(this.helpRetryTimer)
+    this.helpRetryTimer = null
+  }
+
+  private killHelpProc(): void {
+    const proc = this.helpProc
+    this.helpProc = null
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) return
+    try {
+      proc.kill()
+    } catch {
+      // Already exited.
+    }
+  }
+
+  private notifyCapabilities(help: string): void {
+    if (this.stopping || this.stopped) return
+    const { flag, args } = this.listedCapabilities(help)
+    this.sendHost({
+      jsonrpc: '2.0',
+      method: ROUTER_CAPABILITIES_NOTIFICATION,
+      params: {
+        [SESSION_FLAG_META]: flag,
+        [SESSION_ARGS_META]: args,
+      },
+    })
+  }
+
+  private scheduleHelpRetry(): void {
+    this.clearHelpRetry()
+    if (this.stopping || this.stopped || this.resolvedHelp !== null || !this.needsHelp) return
+    if (this.helpRetryAttempts >= HELP_MAX_RETRIES) return
+    const delay = this.helpRetryDelayMs * 2 ** this.helpRetryAttempts
+    this.helpRetryAttempts += 1
+    this.helpRetryTimer = setTimeout(() => {
+      this.helpRetryTimer = null
+      void this.retryHelpInBackground()
+    }, delay)
+    this.helpRetryTimer.unref?.()
+  }
+
+  private async retryHelpInBackground(): Promise<void> {
+    if (this.stopping || this.stopped || this.resolvedHelp !== null || !this.needsHelp) return
+    const result = await this.readHelp()
+    if (result === null && !this.stopping && !this.stopped && this.resolvedHelp === null) {
+      this.scheduleHelpRetry()
+    }
+  }
+
   /**
    * Reads the program's `--help` output once when any session flag or value flag is configured.
    * Timeouts and abnormal exits clear the cache so a transient slowdown can retry later.
    */
   private readHelp(): Promise<string | null> {
-    if (this.sessionFlag === null && this.sessionArgs.length === 0) return Promise.resolve(null)
+    if (!this.needsHelp) return Promise.resolve(null)
     if (this.helpOutput) return this.helpOutput
+    let failedSync = false
     const check = new Promise<string | null>((resolve) => {
       const { command, args } = this.spawnWords(this.childCommand, [...this.childArgs, '--help'])
       let help = ''
       let timedOut = false
-      let proc: ChildProcess
+      let settled = false
+      let killTimer: ReturnType<typeof setTimeout> | null = null
+      let proc: ChildProcess | null = null
+      const finish = (value: string | null): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (killTimer) {
+          clearTimeout(killTimer)
+          killTimer = null
+        }
+        if (proc && this.helpProc === proc) this.helpProc = null
+        if (value === null) {
+          failedSync = true
+          if (this.helpOutput === check) this.helpOutput = null
+          resolve(null)
+          return
+        }
+        this.resolvedHelp = value
+        this.clearHelpRetry()
+        resolve(value)
+        if (this.helpPendingNotified) {
+          this.helpPendingNotified = false
+          this.notifyCapabilities(value)
+        }
+      }
+      const timer = setTimeout(() => {
+        timedOut = true
+        if (!proc) return
+        try {
+          proc.kill()
+        } catch {
+          // Already exited.
+        }
+        killTimer = setTimeout(() => {
+          killTimer = null
+          try {
+            proc?.kill('SIGKILL')
+          } catch {
+            // Already exited.
+          }
+        }, HELP_KILL_GRACE_MS)
+        killTimer.unref?.()
+      }, this.helpTimeoutMs)
+      timer.unref?.()
       try {
         proc = spawn(command, args, {
           env: this.childEnv(),
@@ -1142,10 +1425,10 @@ export class SessionRouter {
           windowsHide: true,
         })
       } catch {
-        if (this.helpOutput === check) this.helpOutput = null
-        resolve(null)
+        finish(null)
         return
       }
+      this.helpProc = proc
       const read = (data: Buffer) => {
         if (help.length < HELP_CHARS) help += data.toString()
       }
@@ -1153,29 +1436,20 @@ export class SessionRouter {
       proc.stdout?.on('error', () => {})
       proc.stderr?.on('data', read)
       proc.stderr?.on('error', () => {})
-      const timer = setTimeout(() => {
-        timedOut = true
-        proc.kill()
-      }, HELP_MS)
-      proc.on('error', () => {
-        clearTimeout(timer)
-        if (this.helpOutput === check) this.helpOutput = null
-        resolve(null)
-      })
+      proc.on('error', () => finish(null))
       proc.on('close', (code) => {
-        clearTimeout(timer)
         const declared = [...(this.sessionFlag ? [this.sessionFlag] : []), ...this.sessionArgs]
-        const foundAny = declared.some((flag) => listsFlag(help, flag))
-        // Clear cache on timeout or signal exit when no declared flag appeared so later calls retry.
-        if (!foundAny && (timedOut || code === null)) {
-          if (this.helpOutput === check) this.helpOutput = null
-          resolve(null)
+        const foundAll = declared.length > 0 && declared.every((flag) => listsFlag(help, flag))
+        // Clear cache on timeout, signal exit, or empty non-zero exit unless every declared flag
+        // already appeared, so transient slowdowns or truncated output retry later.
+        if (!foundAll && (timedOut || code === null || (code !== 0 && help.trim() === ''))) {
+          finish(null)
           return
         }
-        resolve(help)
+        finish(help)
       })
     })
-    this.helpOutput = check
+    if (!failedSync) this.helpOutput = check
     return check
   }
 
@@ -1294,8 +1568,9 @@ export class SessionRouter {
     if (message.method !== undefined) {
       if (message.id !== undefined)
         this.forwardChildRequest(child, message.id, message.method, message.params)
-      // Notifications pass as they are.
-      else this.sendHost({ jsonrpc: '2.0', method: message.method, params: message.params })
+      // Reserve router capability notifications for the router itself.
+      else if (message.method !== ROUTER_CAPABILITIES_NOTIFICATION)
+        this.sendHost({ jsonrpc: '2.0', method: message.method, params: message.params })
       return
     }
     if (message.id === undefined) return
@@ -1403,7 +1678,7 @@ export class SessionRouter {
     if (child.exited || child.killTimer) return
     const timer = setTimeout(() => {
       child.killTimer = null
-      this.killChild(child)
+      void this.killChild(child)
     }, CLOSE_KILL_MS)
     timer.unref?.()
     child.killTimer = timer
@@ -1412,12 +1687,12 @@ export class SessionRouter {
   private async endChildAndWait(child: Child, ms: number): Promise<void> {
     this.endChild(child)
     if (await waitFor(() => child.exited, ms)) return
-    this.killChild(child)
+    await this.killChild(child)
     await waitFor(() => child.exited, REPLACE_KILL_MS)
   }
 
-  private killChild(child: Child): void {
-    if (child.exited || !child.proc.pid) return
+  private killChild(child: Child): Promise<void> {
+    if (child.exited || !child.proc.pid) return Promise.resolve()
     if (process.platform === 'win32') {
       const root = process.env.SystemRoot
       const taskkill = root ? path.win32.join(root, 'System32', 'taskkill.exe') : 'taskkill'
@@ -1426,9 +1701,12 @@ export class SessionRouter {
         windowsHide: true,
       })
       killer.on('error', () => {})
-      return
+      return Promise.resolve()
     }
-    killPosixTree(child.proc.pid)
+    return killPosixTree(
+      child.proc.pid,
+      () => child.exited || child.proc.exitCode !== null || child.proc.signalCode !== null,
+    )
   }
 
   /**
@@ -1478,16 +1756,18 @@ export class SessionRouter {
       return
     }
     this.clearControlIdle()
+    const kills: Promise<void>[] = []
     for (const other of this.children) {
       other.ending = true
-      this.killChild(other)
+      kills.push(this.killChild(other))
     }
     const exitCode = code !== null && code > 0 && code <= 255 ? code : 1
     // Briefly wait for the crashed child's stderr pipe to flush so the host sees its last lines.
-    void Promise.race([
+    const waitStderr = Promise.race([
       child.stderrDone,
       new Promise<void>((resolve) => setTimeout(resolve, 50).unref?.()),
-    ]).finally(() => {
+    ])
+    void Promise.allSettled([waitStderr, ...kills]).finally(() => {
       if (signal) writeProcessStderr(`session-router: process stopped by ${signal}\n`)
       this.finish(exitCode)
     })
@@ -1499,6 +1779,8 @@ export class SessionRouter {
     this.stopping = true
     this.hostInput?.close()
     this.clearControlIdle()
+    this.clearHelpRetry()
+    this.killHelpProc()
     for (const slot of this.scopedControls.values()) this.clearScopedControlIdle(slot)
     this.scopedControls.clear()
     if (this.children.size === 0) {
@@ -1507,8 +1789,9 @@ export class SessionRouter {
     }
     for (const child of this.children) this.endChild(child)
     const timer = setTimeout(() => {
-      for (const child of this.children) this.killChild(child)
-      this.finish(0)
+      void Promise.allSettled([...this.children].map((child) => this.killChild(child))).finally(
+        () => this.finish(0),
+      )
     }, STOP_MS)
     timer.unref?.()
   }
@@ -1520,15 +1803,44 @@ export class SessionRouter {
   }
 }
 
+export interface KillPosixTreeDeps {
+  selfPid?: number
+  readPs?: () => Promise<string>
+  kill?: (pid: number, signal: NodeJS.Signals) => void
+}
+
 /** Kills `rootPid` and any live POSIX descendants without changing process groups. */
-function killPosixTree(rootPid: number): void {
+export async function killPosixTree(
+  rootPid: number,
+  isExited: () => boolean = () => false,
+  deps: KillPosixTreeDeps = {},
+): Promise<void> {
+  if (isExited()) return
+  const selfPid = deps.selfPid ?? process.pid
+  const kill = deps.kill ?? ((pid: number, signal: NodeJS.Signals) => process.kill(pid, signal))
+  const readPs =
+    deps.readPs ??
+    (() =>
+      new Promise<string>((resolve, reject) => {
+        execFile(
+          '/bin/ps',
+          ['-A', '-o', 'pid=,ppid='],
+          {
+            encoding: 'utf8',
+            timeout: 1_500,
+            maxBuffer: 4 * 1024 * 1024,
+          },
+          (error, stdout) => {
+            if (error) reject(error)
+            else resolve(stdout)
+          },
+        )
+      }))
   const descendants: number[] = []
+  let rootVerified = true
   try {
-    const out = execFileSync('/bin/ps', ['-A', '-o', 'pid=,ppid='], {
-      encoding: 'utf8',
-      timeout: 1_500,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
+    const out = await readPs()
+    if (isExited()) return
     const byParent = new Map<number, number[]>()
     for (const line of out.split('\n')) {
       const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line)
@@ -1540,23 +1852,28 @@ function killPosixTree(rootPid: number): void {
       if (list) list.push(pid)
       else byParent.set(ppid, [pid])
     }
-    const queue = [rootPid]
-    const seen = new Set<number>([rootPid, process.pid])
-    while (queue.length > 0) {
-      const parent = queue.shift()!
-      for (const childPid of byParent.get(parent) ?? []) {
-        if (seen.has(childPid)) continue
-        seen.add(childPid)
-        descendants.push(childPid)
-        queue.push(childPid)
+    rootVerified = byParent.get(selfPid)?.includes(rootPid) ?? false
+    if (rootVerified) {
+      const queue = [rootPid]
+      const seen = new Set<number>([rootPid, selfPid])
+      while (queue.length > 0) {
+        const parent = queue.shift()!
+        for (const childPid of byParent.get(parent) ?? []) {
+          if (seen.has(childPid)) continue
+          seen.add(childPid)
+          descendants.push(childPid)
+          queue.push(childPid)
+        }
       }
     }
   } catch {
     // Fall back to killing the direct child when `ps` is unavailable or times out.
   }
+  if (isExited() || !rootVerified) return
   for (const pid of [rootPid, ...descendants]) {
+    if (pid === rootPid && isExited()) continue
     try {
-      process.kill(pid, 'SIGKILL')
+      kill(pid, 'SIGKILL')
     } catch {
       // Already exited or not permitted.
     }
@@ -1571,60 +1888,100 @@ function parseJson(line: string): { ok: true; value: unknown } | { ok: false; er
   }
 }
 
-const onEarlyStdoutError = (error: NodeJS.ErrnoException): void => {
-  if (isBrokenPipeError(error)) {
-    process.exit(0)
+function isDirectEntry(): boolean {
+  const entry = process.argv[1]
+  if (!entry) return false
+  const self = fileURLToPath(import.meta.url)
+  try {
+    return realpathSync(entry) === realpathSync(self)
+  } catch {
+    return path.resolve(entry) === path.resolve(self)
   }
-  throw error
 }
-process.stdout.on('error', onEarlyStdoutError)
-process.stderr.on('error', (error: NodeJS.ErrnoException) => {
-  if (isBrokenPipeError(error)) return
-  throw error
-})
 
-// The host starts this file as
-// `<node> <router> [--folder-per-session] [--session-flag=<flag>] [--session-arg=<flag>...] [--control-idle-ms=<ms>] <command> <args>`;
-// it is never imported.
-const words = process.argv.slice(2)
-let folderPerSession = false
-let sessionFlag: string | null = null
-const sessionArgs: string[] = []
-let emptySessionArg = false
-let controlIdleMs: number | undefined
-let invalidControlIdle = false
-for (;;) {
-  if (words[0] === FOLDER_PER_SESSION) folderPerSession = true
-  else if (words[0]?.startsWith(SESSION_FLAG)) sessionFlag = words[0].slice(SESSION_FLAG.length)
-  else if (words[0]?.startsWith(SESSION_ARG)) {
-    const arg = words[0].slice(SESSION_ARG.length)
-    if (arg === '') emptySessionArg = true
-    else sessionArgs.push(arg)
-  } else if (words[0]?.startsWith(CONTROL_IDLE_FLAG)) {
-    const raw = words[0].slice(CONTROL_IDLE_FLAG.length)
-    const parsed = /^\d+$/.test(raw) ? Number(raw) : Number.NaN
-    if (Number.isSafeInteger(parsed) && parsed <= 2_147_483_647) controlIdleMs = parsed
-    else invalidControlIdle = true
-  } else break
-  words.shift()
+if (isDirectEntry()) {
+  const onEarlyStdoutError = (error: NodeJS.ErrnoException): void => {
+    if (isBrokenPipeError(error)) {
+      process.exit(0)
+    }
+    throw error
+  }
+  process.stdout.on('error', onEarlyStdoutError)
+  process.stderr.on('error', (error: NodeJS.ErrnoException) => {
+    if (isBrokenPipeError(error)) return
+    throw error
+  })
+
+  // The host starts this file as
+  // `<node> <router> [--folder-per-session] [--session-flag=<flag>] [--session-arg=<flag>...] [--control-idle-ms=<ms>] [--help-timeout-ms=<ms>] [--help-retry-ms=<ms>] <command> <args>`.
+  const words = process.argv.slice(2)
+  let folderPerSession = false
+  let sessionFlag: string | null = null
+  const sessionArgs: string[] = []
+  let emptySessionArg = false
+  let controlIdleMs: number | undefined
+  let invalidControlIdle = false
+  let helpTimeoutMs: number | undefined
+  let invalidHelpTimeout = false
+  let helpRetryDelayMs: number | undefined
+  let invalidHelpRetry = false
+  for (;;) {
+    if (words[0] === FOLDER_PER_SESSION) folderPerSession = true
+    else if (words[0]?.startsWith(SESSION_FLAG)) sessionFlag = words[0].slice(SESSION_FLAG.length)
+    else if (words[0]?.startsWith(SESSION_ARG)) {
+      const arg = words[0].slice(SESSION_ARG.length)
+      if (arg === '') emptySessionArg = true
+      else sessionArgs.push(arg)
+    } else if (words[0]?.startsWith(CONTROL_IDLE_FLAG)) {
+      const raw = words[0].slice(CONTROL_IDLE_FLAG.length)
+      const parsed = /^\d+$/.test(raw) ? Number(raw) : Number.NaN
+      if (Number.isSafeInteger(parsed) && parsed <= 2_147_483_647) controlIdleMs = parsed
+      else invalidControlIdle = true
+    } else if (words[0]?.startsWith(HELP_TIMEOUT_FLAG)) {
+      const raw = words[0].slice(HELP_TIMEOUT_FLAG.length)
+      const parsed = /^\d+$/.test(raw) ? Number(raw) : Number.NaN
+      if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 2_147_483_647)
+        helpTimeoutMs = parsed
+      else invalidHelpTimeout = true
+    } else if (words[0]?.startsWith(HELP_RETRY_FLAG)) {
+      const raw = words[0].slice(HELP_RETRY_FLAG.length)
+      const parsed = /^\d+$/.test(raw) ? Number(raw) : Number.NaN
+      if (Number.isSafeInteger(parsed) && parsed <= 2_147_483_647) helpRetryDelayMs = parsed
+      else invalidHelpRetry = true
+    } else break
+    words.shift()
+  }
+  const command = words[0]
+  if (
+    !command ||
+    sessionFlag === '' ||
+    emptySessionArg ||
+    invalidControlIdle ||
+    invalidHelpTimeout ||
+    invalidHelpRetry
+  ) {
+    writeProcessStderr(
+      `session-router: ${
+        !command
+          ? 'no agent command line'
+          : invalidControlIdle
+            ? 'an invalid control idle timeout'
+            : invalidHelpTimeout
+              ? 'an invalid help timeout'
+              : invalidHelpRetry
+                ? 'an invalid help retry delay'
+                : 'an empty session flag'
+      }\n`,
+    )
+    process.exit(1)
+  }
+  process.stdout.off('error', onEarlyStdoutError)
+  new SessionRouter(command, words.slice(1), {
+    folderPerSession,
+    sessionFlag,
+    sessionArgs,
+    ...(controlIdleMs !== undefined ? { controlIdleMs } : {}),
+    ...(helpTimeoutMs !== undefined ? { helpTimeoutMs } : {}),
+    ...(helpRetryDelayMs !== undefined ? { helpRetryDelayMs } : {}),
+  }).start()
 }
-const command = words[0]
-if (!command || sessionFlag === '' || emptySessionArg || invalidControlIdle) {
-  writeProcessStderr(
-    `session-router: ${
-      !command
-        ? 'no agent command line'
-        : invalidControlIdle
-          ? 'an invalid control idle timeout'
-          : 'an empty session flag'
-    }\n`,
-  )
-  process.exit(1)
-}
-process.stdout.off('error', onEarlyStdoutError)
-new SessionRouter(command, words.slice(1), {
-  folderPerSession,
-  sessionFlag,
-  sessionArgs,
-  ...(controlIdleMs !== undefined ? { controlIdleMs } : {}),
-}).start()

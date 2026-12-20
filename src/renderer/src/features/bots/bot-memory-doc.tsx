@@ -1,3 +1,4 @@
+import { readBotMemoryAccess, useBotMemoryAccess } from './use-bot-memory-access'
 // Bot v3 720px 宽屏文档化记忆阅读与编辑器：彻底取代旧版窄侧栏灰块拼接表单。
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -38,7 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui
 import { Markdown } from '@renderer/features/session/markdown'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { fullTime, mediumAgo } from '@renderer/lib/format'
-import { host } from '@renderer/lib/host'
+import { hostAt } from '@renderer/lib/host'
 import { memoryErrorText } from '@renderer/lib/memory-errors'
 import { modLabel } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
@@ -61,7 +62,8 @@ function formatMemoryMarkdown(entry: { title: string; description: string; body:
  */
 export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMemoryDocTarget }) {
   const { t } = useTranslation('bots')
-  const home = useBotsStore((s) => s.homes?.[bot.id] ?? null)
+  const access = useBotMemoryAccess(bot.id)
+  const home = access.homeHostId
   const memoryChanges = useMemoryChanges(home)
   const botRequests = useBotsStore(useShallow((s) => requestsOfBot(s.requestsById, bot.id)))
   const now = useNow()
@@ -89,7 +91,8 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
 
   useEffect(() => {
     let stale = false
-    host('memory.list', { scope })
+    if (!access.canAccessHost) return
+    hostAt(home, 'memory.list', { scope })
       .then((list) => {
         if (stale) return
         setEntries(list)
@@ -110,7 +113,7 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
     return () => {
       stale = true
     }
-  }, [scope, home, memoryChanges, targetEntryId])
+  }, [scope, home, memoryChanges, targetEntryId, access.canAccessHost])
 
   const entry = useMemo(() => {
     if (!targetEntryId) return null
@@ -139,7 +142,9 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
     setBusy(true)
     setError(null)
     try {
-      await host('memory.save', {
+      const live = readBotMemoryAccess(bot.id)
+      if (!live.canMutateHost || live.homeHostId !== home) return
+      await hostAt(home, 'memory.save', {
         scope,
         id: target.mode === 'edit' ? target.entryId : null,
         draft: {
@@ -182,7 +187,9 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
     if (!entry || busy) return
     setBusy(true)
     try {
-      await host('memory.remove', { scope, id: entry.id })
+      const live = readBotMemoryAccess(bot.id)
+      if (!live.canMutateHost || live.homeHostId !== home) return
+      await hostAt(home, 'memory.remove', { scope, id: entry.id })
       await useBotsStore
         .getState()
         .load(home)
@@ -203,8 +210,8 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
   )
   useEffect(() => {
     if (!sourceSessionId || sourceSummary) return
-    void hydrateSessionSummary(sourceSessionId, home)
-  }, [sourceSessionId, sourceSummary, home])
+    if (access.canAccessHost) void hydrateSessionSummary(sourceSessionId, home)
+  }, [sourceSessionId, sourceSummary, home, access.canAccessHost])
   const sourceLabel = useMemo(() => {
     if (!sourceSessionId) return null
     const chats = botChats(bot)
@@ -241,6 +248,15 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
       ? agentName(entry.source.agentId, home)
       : t('memory.byYou')
 
+  if (!access.canAccessHost)
+    return (
+      <div className="kbmd-scroll">
+        <button type="button" className="kbs-back kbmd-back" onClick={goBack}>
+          {target.from === 'settings' ? t('memory.backToBrain') : t('manage.backToChat')}
+        </button>
+        <div role="status">{t('profile.offline')}</div>
+      </div>
+    )
   return (
     <div
       className="kbmd-scroll"

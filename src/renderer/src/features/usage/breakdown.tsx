@@ -116,7 +116,7 @@ export function BreakdownCard({
   const tokenUnit = useTokenUnit()
   const color = useAgentColor()
   const groupings: Grouping[] =
-    agent === 'all'
+    agent === 'all' || (Array.isArray(agent) && agent.length > 1)
       ? ['model', 'project', 'agent', 'type', 'bot', 'workflow']
       : ['model', 'project', 'type', 'bot', 'workflow']
   const [innerGrouping, setInnerGrouping] = useState<Grouping>(defaultGrouping)

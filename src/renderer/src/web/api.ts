@@ -1092,6 +1092,7 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
       externalRevokeTab: () => unsupported('revoke a Chrome tab'),
       externalFocusTab: () => unsupported('focus a Chrome tab'),
       externalCloseTab: () => unsupported('close a Chrome tab'),
+      saveExtension: () => unsupported('export the bundled desktop extension'),
       externalRegisterHost: () => unsupported('register the browser extension host'),
       externalSetDefaultInstance: () => unsupported('select the default browser profile'),
       externalPingInstance: async () => ({ ok: false, error: 'Unavailable in web client' }),
@@ -1398,13 +1399,19 @@ function openWebRemoteDesktopBinaryViewer(
   void Promise.resolve()
     .then(async () => {
       if (closed) return
-      const features = link.welcomeFeatures
-      if (!officialRelayOnly && features.length > 0 && !features.includes(DATA_LANE_FEATURE)) {
-        emit({
-          type: 'fallback-rpc',
-          routeKind:
-            dataLane.routeKind === 'workspace' ? 'direct' : (dataLane.routeKind ?? 'direct'),
-        })
+      const rpcFallbackRoute = () => {
+        const state = link.state
+        if (
+          officialRelayOnly ||
+          state.kind !== 'connected' ||
+          state.welcome.features.includes(DATA_LANE_FEATURE)
+        )
+          return null
+        return dataLane.directRouteKind
+      }
+      const fallback = rpcFallbackRoute()
+      if (fallback) {
+        emit({ type: 'fallback-rpc', routeKind: fallback })
         cleanup()
         return
       }
@@ -1445,12 +1452,9 @@ function openWebRemoteDesktopBinaryViewer(
         )
       } catch (error) {
         if (closed || aborting.signal.aborted) return
-        if (
-          !officialRelayOnly &&
-          error instanceof PortRequestError &&
-          error.code === 'unavailable'
-        ) {
-          emit({ type: 'fallback-rpc', routeKind: 'direct' })
+        const latestFallback = rpcFallbackRoute()
+        if (error instanceof PortRequestError && error.code === 'unavailable' && latestFallback) {
+          emit({ type: 'fallback-rpc', routeKind: latestFallback })
           cleanup()
           return
         }

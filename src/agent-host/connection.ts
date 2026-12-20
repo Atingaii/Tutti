@@ -26,7 +26,7 @@ import type {
   UserContent,
 } from '@shared/thread'
 import type { Shell } from './command-safety'
-import type { AgySuggestMode } from './next-message'
+import type { AgySuggestMode, CodexSuggestMode } from './next-message'
 import type { MarkerSuggestStatus } from './next-message-marker'
 import type { SessionProviderLaunchSpec } from './providers/adapters'
 import type { MapperContext, MapperOutput } from './session-updates'
@@ -642,6 +642,13 @@ export interface SessionOptions {
   suggestions?: boolean
   /** Antigravity next-message suggestion route chosen for this attach, persisted on `session/new`. */
   agySuggestRoute?: AgySuggestMode
+  /** Codex next-message suggestion route chosen for this attach, persisted on `session/new`. */
+  codexSuggestRoute?: CodexSuggestMode
+  /**
+   * Standalone hidden-marker prompt instruction for agents that take developer instructions
+   * directly (e.g. Codex) when Tutti's own MCP server guide is not attached.
+   */
+  suggestMarkerPrompt?: string
   /** The session already has a fixed title, so the agent does not need to generate one. */
   titled?: boolean
   /** Native branch leaf id to restore when reopening or reconnecting the session (Pi). */
@@ -735,6 +742,12 @@ export interface AgentConnection {
   defaultMode?(cwd: string): Promise<string>
   /** Whether this live connection currently supports Full access mode. */
   offersFullAccess?(): boolean
+  /**
+   * How an open session titles itself, when a specific session differs from the connection-wide
+   * `capabilities.ownTitles` (for example, a Claude Code session on a custom gateway whose model
+   * cannot run `generate_session_title`). Returns `undefined` when the session is not open.
+   */
+  ownTitlesFor?(sessionId: string): OwnTitles | null | undefined
 
   newSession(cwd: string, options?: SessionOptions): Promise<OpenedSession>
   /** Opens a session again, replaying its history to its target. */

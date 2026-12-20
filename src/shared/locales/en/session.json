@@ -943,6 +943,18 @@
     "stopped": "{{agent}} was stopped",
     "failed": "{{agent}} failed",
     "failedWith": "{{agent}} failed · {{reason}}",
+    "failedRetry": "{{agent}} failed · {{reason}} · Retry after {{time}}",
+    "failureReason": {
+      "usage_limit": "Usage limit reached",
+      "out_of_credit": "Out of credit",
+      "rate_limit": "Rate limited",
+      "auth_required": "Sign-in required",
+      "context_overflow": "Context limit reached",
+      "service_unavailable": "Service temporarily unavailable",
+      "agent_stopped": "Agent stopped unexpectedly",
+      "timeout": "Timed out",
+      "network_error": "Network error"
+    },
     "round": "Round {{round}}",
     "openSession": "Open {{title}}",
     "openRound": "Open Round {{round}} in {{title}}"
@@ -2268,7 +2280,16 @@
     "agentWorktree": "Worked in its own worktree <branch/>",
     "agentWorktreeUnnamed": "Worked in its own worktree",
     "copyPath": "Copy path",
-    "localTrigger": "Local · <name>{{branch}}</name>"
+    "localTrigger": "Local · <name>{{branch}}</name>",
+    "branchPrefix": "Branch prefix",
+    "prefixPlaceholder": "prefix",
+    "prefixHint": "Click to edit the branch prefix",
+    "prefixSaveFailed": "Couldn't save the branch prefix: {{message}}",
+    "prefixForbidden": "Only the owner of this computer can change the branch prefix unless paired devices are allowed to use the terminal.",
+    "probeFailed": "Couldn't check Git status before starting a worktree. Try sending again.",
+    "probeFailedWithReason": "Couldn't check Git status before starting a worktree: {{message}}",
+    "fallbackNotRepo": "Started in the project folder because this folder isn't a Git repository.",
+    "fallbackUnborn": "Started in the project folder because this repository has no commits yet."
   },
   "workflow": {
     "pace": "Pace",
@@ -2573,7 +2594,8 @@
       "mcp-server": "MCP server",
       "agent-plugin": "Plugin",
       "workflow": "Workflow",
-      "theme": "Theme"
+      "theme": "Theme",
+      "avatar-pack": "Bot avatar pack"
     },
     "visibility": {
       "public": "Everyone",

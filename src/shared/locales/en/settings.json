@@ -771,6 +771,11 @@
       "keywords": "sidebar pinned global host computer group top placement multi-host",
       "byHost": "By computer",
       "global": "Global top"
+    },
+    "sidebarActivityTime": {
+      "name": "Show last activity time on session rows",
+      "description": "Show compact times like 5m or 2h at the end of idle session rows; hidden when a status mark is shown.",
+      "keywords": "sidebar session last activity time relative timestamp compact ago row"
     }
   },
   "terminal": {
@@ -1121,6 +1126,11 @@
       "notInstalled": "Not detected",
       "chromiumNote": "Supports Chrome, Edge, Brave and Arc (Chromium). For Firefox and Safari, continue using Tutti built-in or Bring sign-ins below.",
       "connectorDownload": "Download extension",
+      "connectorSave": "Save ZIP",
+      "connectorSaved": "Saved to Downloads. Unzip the file, then load or reload the extension in your browser.",
+      "connectorUpdateHint": "Version {{version}} is available. Replace the old files and reload the extension.",
+      "connectorStorageError": "Cannot save to Downloads. Check permissions and free space or download from GitHub.",
+      "connectorExportError": "Could not export the bundled extension. Retry or download from GitHub.",
       "connectorGuide": "Install guide"
     },
     "externalSafety": {
@@ -2011,7 +2021,32 @@
       "loginKeyHintDeepSeek": "A DeepSeek API key.",
       "loginKeyHintCodebuddy": "An API key from the site above.",
       "loginKeyHintGlm": "A Z.AI Coding Plan API key.",
-      "submit": "Add agent"
+      "submit": "Add agent",
+      "modelSources": {
+        "label": "Model sources",
+        "officialEnabledHint": "Use this agent’s official account and native models",
+        "nativeEnabledHint": "Use the CLI’s built-in providers and models",
+        "emptyProvidersHint": "No Model APIs configured yet. You can add one on the agent detail page after adding.",
+        "effectProviderOnly_one": "Ready via {{count}} selected Model API — no official sign-in prompt and official models stay hidden.",
+        "effectProviderOnly_other": "Ready via {{count}} selected Model APIs — no official sign-in prompt and official models stay hidden.",
+        "effectNone": "Official source is off and no Model API is selected. Add and turn on a Model API on the agent detail page after adding.",
+        "effectBoth_one": "Both the official source and {{count}} selected Model API will be enabled.",
+        "effectBoth_other": "Both the official source and {{count}} selected Model APIs will be enabled."
+      },
+      "retrySetup": "Retry setup",
+      "openCreated": "Open agent",
+      "removeCreated": "Remove agent",
+      "partialCreatedTitle": "“{{name}}” was created, but finishing setup failed",
+      "partialAddedTitle": "“{{name}}” was added, but finishing setup failed",
+      "partialCreatedHint": "Retry setup to finish only the remaining steps without creating a duplicate agent.",
+      "partialFailedProxy": "Couldn’t save proxy settings: {{error}}",
+      "partialFailedListed": "Timed out waiting for the host to list this agent: {{error}}",
+      "partialFailedProviders": "Couldn’t bind selected Model APIs: {{error}}",
+      "partialFailedOfficialDisabled": "Couldn’t turn off the official source: {{error}}",
+      "partialFailedNativeDisabled": "Couldn’t turn off CLI native models: {{error}}",
+      "partialFailedCodebuddySite": "Couldn’t set the Codebuddy site: {{error}}",
+      "partialFailedApiKey": "Couldn’t save the API key: {{error}}",
+      "removeCreatedFailed": "Couldn’t remove “{{name}}”: {{error}}"
     },
     "key": {
       "row": "API key",
@@ -2459,7 +2494,18 @@
         "reinstallSdk": "Reinstall SDK",
         "retry": "Retry"
       }
-    }
+    },
+    "modelApiReasons": {
+      "vendor-models-only": "{{name}} only runs {{vendor}}'s own models, so it cannot use a model API.",
+      "approved-partners": "{{name}} only takes custom models from partners its vendor has approved, so it cannot use a model API.",
+      "vendor-cloud": "{{name}} sends every request through its vendor's cloud and the account connected to it, so it cannot use a model API.",
+      "vendor-gateway": "{{name}} sends every request to its vendor's own gateway, so it cannot use a model API.",
+      "vendor-account": "{{name}} keeps your own keys on its vendor account and runs them on the vendor's servers, so it cannot use a model API here.",
+      "stored-key-first": "{{name}} uses a {{vendor}} key stored on this computer ahead of any custom endpoint, so a model API cannot be guaranteed.",
+      "test-switch-only": "{{name}} reaches a custom endpoint only through a switch meant for testing, so it cannot use a model API."
+    },
+    "createdByTutti": "created by Tutti",
+    "chosenInTutti": "chosen in Tutti"
   },
   "about": {
     "version": {
@@ -4646,6 +4692,9 @@
       "agentPublicKeyHint": "Leave blank to try keys offered by the agent in order. Paste a public key or SHA256 fingerprint if your agent holds more than 6 keys to avoid MaxAuthTries failures.",
       "pemLabel": "Private key (OpenSSH / PEM)",
       "importFile": "Load from file",
+      "clearPassphraseAction": "Clear saved passphrase",
+      "keepPassphraseAction": "Keep saved passphrase",
+      "passphraseWillClearPlaceholder": "Saved passphrase will be removed on save",
       "passphraseLabel": "Passphrase",
       "passwordLabel": "Password",
       "keyFilePathLabel": "Local key file path",

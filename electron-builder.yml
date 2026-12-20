@@ -34,7 +34,7 @@ asarUnpack:
   # serve-sim's runtime dependency, which it cannot import from inside app.asar.
   - node_modules/ws/**
   - node_modules/agent-device/**
-  - out/main/chunks/router-*.js
+  - out/main/chunks/router-*.cjs
 # The postinstall step (tools/install/app-deps.mjs) already readied node-pty for Electron: its
 # prebuilt binaries on Windows, a build from source on macOS and Linux.
 npmRebuild: false

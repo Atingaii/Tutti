@@ -117,9 +117,19 @@ export function toast(title: string, action?: ToastActionSpec, options: ToastOpt
 export function undoToast(
   content: { title: string; description?: string },
   action: ToastActionSpec,
-  options: { id?: ToastId; duration?: number; onDismiss?: () => void } = {},
+  options: { id?: ToastId; icon?: IconSvgElement; duration?: number; onDismiss?: () => void } = {},
 ): ToastId {
   const id = affectToast(content.title, {
+    ...(options.icon && {
+      icon: (
+        <HugeiconsIcon
+          icon={options.icon}
+          strokeWidth={1.9}
+          aria-hidden
+          className="size-3.75 text-icon"
+        />
+      ),
+    }),
     ...(options.id !== undefined && { id: options.id }),
     description: content.description,
     action: actionOf(action),

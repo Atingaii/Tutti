@@ -52,7 +52,8 @@ import {
 } from '@renderer/components/ui/alert-dialog'
 import { OriginWait } from '../workflows/execution-options'
 import { useHostWorkflows } from '@renderer/stores/workflows'
-import { errorMessage, host } from '@renderer/lib/host'
+import { useStepFiles } from './use-step-files'
+import { errorMessage, host, hostAt } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
@@ -690,6 +691,7 @@ function RestartControl({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
+  const files = useStepFiles(view.id)
   const [pick, setPick] = useState<StepPick | null>(null)
   const steps = view.workflow.steps
   const index = steps.findIndex((s) => s.id === round.stepId)
@@ -706,12 +708,15 @@ function RestartControl({
     setBusy(true)
     setError('')
     try {
-      const next = await host('tasks.restartStep', {
-        taskId: view.id,
-        roundId: round.id,
-        ...(note.trim() ? { note: note.trim() } : {}),
-        ...(pick ? { pick } : {}),
-      })
+      const next = await files.submit((target, files) =>
+        hostAt(target, 'tasks.restartStep', {
+          ...files,
+          taskId: view.id,
+          roundId: round.id,
+          ...(note.trim() ? { note: note.trim() } : {}),
+          ...(pick ? { pick } : {}),
+        }),
+      )
       useTasksStore.getState().receive(next, hostId)
       setOpen(false)
     } catch (e) {
@@ -728,7 +733,10 @@ function RestartControl({
       <AlertDialog
         open={open}
         onOpenChange={(next) => {
-          if (!busy) setOpen(next)
+          if (!busy) {
+            setOpen(next)
+            if (!next) files.clear()
+          }
         }}
       >
         <AlertDialogContent className="max-h-[85dvh] overflow-y-auto">
@@ -767,6 +775,7 @@ function RestartControl({
               {error}
             </p>
           )}
+          {files.control(busy)}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>{t('common:actions.cancel')}</AlertDialogCancel>
             <Button disabled={busy} onClick={() => void start()}>

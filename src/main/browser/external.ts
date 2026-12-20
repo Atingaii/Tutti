@@ -33,6 +33,7 @@ import {
   type DiscoveredActivePort,
 } from './autoconnect-port'
 import { ToolFailure, type LoadOutcome } from './cdp'
+import { bundledExtensionUpdate } from './extension-updates'
 import { ExtensionCdpTarget, formatExtensionTabId, parseExtensionTabId } from './extension-cdp'
 import {
   ExtensionServer,
@@ -280,7 +281,12 @@ export class ExternalBrowserManager {
         `Could not start extension IPC server: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
-    await this.registerNativeHostInternal().catch(() => {})
+    await this.registerNativeHostInternal().catch((error) => {
+      this.deps.log(
+        'warn',
+        `Could not register Native Messaging host: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    })
   }
 
   /** Syncs the native host binary and writes Chrome/Edge/Brave/Arc Native Messaging manifests. */
@@ -885,6 +891,7 @@ export class ExternalBrowserManager {
       detectedBrowsers,
       extensionConnected: extensionInstances.length > 0,
       extensionInstances,
+      extensionUpdate: bundledExtensionUpdate(extensionInstances),
       nativeHostRegistered: this.nativeHostRegistered,
       nativeHostBrowsers: [...this.nativeHostBrowsers],
       nativeHostPath: this.nativeHostPath,

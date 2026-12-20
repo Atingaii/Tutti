@@ -1,10 +1,11 @@
+import { Presentation } from './presentation'
 import { useInstallReview } from './install-review-context'
 // The single Marketplace card (D2): tile, name with one trust signal (verified badge OR community
 // installs, never both), publisher · kind, description, and one action (Install or ✓ Installed).
 
 import { CatalogCard } from './catalog-card'
 import { productName } from '@renderer/lib/product'
-import { useState, type ComponentProps } from 'react'
+import { useContext, useState, type ComponentProps } from 'react'
 import { CheckmarkBadge01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import {
@@ -44,7 +45,7 @@ import { NativePluginIcon } from './native-plugin-icon'
 import { nativePluginItemKey } from './native-plugin-hooks'
 import { usePluginInstall, usePluginOfListing, useSourceReading } from './plugin-hooks'
 import { communitySubject, serverSubject, skillSubject, workflowSubject } from './tile-art'
-import { ThemeDiscoverCard, type ThemeCardVariant } from './theme-cards'
+import { ThemeRowAction, ThemeDiscoverCard, type ThemeCardVariant } from './theme-cards'
 import { ItemTile } from './tiles'
 import { addCommunityWorkflow, useListingWorkflow } from './workflow-actions'
 import {
@@ -55,17 +56,34 @@ import {
 } from './workflow-model'
 
 /** Blue verified badge shown beside a verified publisher's item name. */
-export function VerifiedBadge() {
+export function VerifiedBadge({ size = 14 }: { size?: number } = {}) {
   const { t } = useTranslation('marketplace')
   const label = t('listing.verified')
   return (
     <span className="mx-ok" title={label} aria-label={label}>
-      <Icon icon={CheckmarkBadge01Icon} size={14} />
+      <Icon icon={CheckmarkBadge01Icon} size={size} />
     </span>
   )
 }
 
 /** Muted installed indicator rendered in place of Install once an item is installed. */
+export function PublisherField({
+  name,
+  verified,
+  size = 12,
+}: {
+  name: string
+  verified: boolean
+  size?: number
+}) {
+  return (
+    <span className="mk4-pub">
+      <span title={name}>{name}</span>
+      {verified && <VerifiedBadge size={size} />}
+    </span>
+  )
+}
+
 export function CardInstalled() {
   const { t } = useTranslation('marketplace')
   return (
@@ -80,6 +98,8 @@ export function MarketCardFrame({
   verified,
   ...props
 }: Omit<ComponentProps<typeof CatalogCard>, 'verified'> & { verified: boolean }) {
+  const render = useContext(Presentation)
+  if (render) return render({ ...props, verified })
   return <CatalogCard {...props} verified={verified && <VerifiedBadge />} />
 }
 
@@ -332,13 +352,17 @@ function WorkflowDiscoverCard({
   )
 }
 
-const COMMUNITY_KIND_KEY: Record<PublishKind, 'skill' | 'workflow' | 'plugin' | 'mcp' | 'theme'> = {
+const COMMUNITY_KIND_KEY: Record<
+  PublishKind,
+  'skill' | 'workflow' | 'plugin' | 'mcp' | 'theme' | 'avatarPack'
+> = {
   skill: 'skill',
   workflow: 'workflow',
   plugin: 'plugin',
   'agent-plugin': 'plugin',
   'mcp-server': 'mcp',
   theme: 'theme',
+  'avatar-pack': 'avatarPack',
 }
 
 export function CommunityDiscoverCard({
@@ -352,7 +376,8 @@ export function CommunityDiscoverCard({
   hideKind?: boolean
   themeCard?: ThemeCardVariant
 }) {
-  if (item.kind === 'theme') {
+  const frame = useContext(Presentation)
+  if (item.kind === 'theme' && !frame) {
     return <ThemeDiscoverCard item={item} tab={tab} hideKind={hideKind} variant={themeCard} />
   }
   return <CommunityItemCard item={item} tab={tab} hideKind={hideKind} />
@@ -419,6 +444,7 @@ function CommunityCardAction({
   tab: MarketplaceTab
   onOpen: () => void
 }) {
+  if (item.kind === 'theme') return <ThemeRowAction item={item} name={name} />
   if (item.kind === 'skill') return <CommunitySkillAction item={item} name={name} />
   if (item.kind === 'workflow') return <CommunityWorkflowAction item={item} name={name} tab={tab} />
   if (item.kind === 'agent-plugin') return <CommunityPluginAction item={item} name={name} />

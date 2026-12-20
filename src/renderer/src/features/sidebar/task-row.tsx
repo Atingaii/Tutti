@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import {
   memo,
   useEffect,
@@ -19,7 +20,7 @@ import {
   RoboticIcon,
   UserIcon,
 } from '@hugeicons/core-free-icons'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { SessionPullRequest, SessionSummary } from '@shared/agent-host'
@@ -70,7 +71,11 @@ import { useBotsStore } from '@renderer/stores/bots'
 import { sessionTitle, useSessionsStore, type SessionNode } from '@renderer/stores/sessions'
 import { startedSteps, type StepRow } from '@renderer/stores/tasks'
 import { useTaskDragSource } from '@renderer/features/split/session-drag-model'
-import { useSidebarRowSortState } from '@renderer/features/split/sidebar-reorder'
+import {
+  SIDEBAR_SORT_LAYOUT_TRANSITION,
+  SIDEBAR_SORT_LAYOUT_TRANSITION_INSTANT,
+  useSidebarRowSortState,
+} from '@renderer/features/split/sidebar-reorder'
 import { openSession, openTask, useViewStore } from '@renderer/stores/view'
 import { useDraftedSelector, useHasSessionDraft } from '@renderer/features/session/composer/drafts'
 import { RemoteHostPill } from './host-pill'
@@ -114,6 +119,7 @@ export const TaskRow = memo(function TaskRow({
   indent = false,
   flat = false,
   sortGroupKey,
+  pastLimit = false,
 }: {
   task: TaskSummary
   origin?: SessionNode
@@ -130,6 +136,8 @@ export const TaskRow = memo(function TaskRow({
   flat?: boolean
   /** Sortable sidebar group key when this task row can be reordered by dragging. */
   sortGroupKey?: string
+  /** True when rendered past a collapsed group's 5-row limit (excluded from drag shifts). */
+  pastLimit?: boolean
 }) {
   const { t } = useTranslation(['tasks', 'sidebar'])
   const hostId = hostOfPath(task.projectPath)
@@ -191,7 +199,8 @@ export const TaskRow = memo(function TaskRow({
   const rename = useRenaming(() => row.current?.querySelector<HTMLElement>('[data-sidebar-row]'))
   const reorderGroup = flat ? undefined : sortGroupKey
   const drag = useTaskDragSource(task.id, reorderGroup, rename.renaming)
-  const sortState = useSidebarRowSortState(reorderGroup, task.id)
+  const sortState = useSidebarRowSortState(reorderGroup, task.id, drag.draggableId)
+  const reduceMotion = useReducedMotionConfig()
   const ownHints = useRenameHints(rename.renaming)
   const base = indent ? INDENT_PAD : ROW_PAD
   const status = withOrigin(
@@ -325,11 +334,9 @@ export const TaskRow = memo(function TaskRow({
         {hasDraft && (
           <span
             data-session-draft-tag=""
+            data-surface={current ? '' : undefined}
             title={t('sidebar:row.draftTooltip')}
-            className={cn(
-              'tutti-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
-              current ? 'bg-surface' : 'bg-subtle',
-            )}
+            className="tutti-draft-tag"
           >
             {t('sidebar:row.draft')}
           </span>
@@ -419,13 +426,32 @@ export const TaskRow = memo(function TaskRow({
       />
     ) : null
 
+  const layoutActive =
+    Boolean(reorderGroup) &&
+    (sortState.groupSorting || sortState.groupSettling) &&
+    !sortState.settlingSelf
+
   return (
     <motion.li
       className={cn('flex flex-col', reorderGroup && 'tutti-sort-row')}
       data-sort-row-id={reorderGroup ? task.id : undefined}
-      data-indent={reorderGroup && indent ? '' : undefined}
-      data-dragging={sortState.dragging ? '' : undefined}
-      data-drop={sortState.drop ?? undefined}
+      data-sort-past-limit={reorderGroup && pastLimit ? '' : undefined}
+      data-sort-active={sortState.groupSorting ? '' : undefined}
+      data-sort-slot={sortState.slotHidden ? '' : undefined}
+      data-shift={sortState.shift !== 0 ? (sortState.shift < 0 ? 'up' : 'down') : undefined}
+      style={
+        sortState.shift !== 0
+          ? ({ '--tutti-sort-shift': `${sortState.shift}px` } as CSSProperties)
+          : undefined
+      }
+      layout={layoutActive ? 'position' : false}
+      transition={
+        layoutActive
+          ? reduceMotion
+            ? SIDEBAR_SORT_LAYOUT_TRANSITION_INSTANT
+            : SIDEBAR_SORT_LAYOUT_TRANSITION
+          : undefined
+      }
       variants={variants}
       initial={isReturning(task.id) ? 'hidden' : false}
       animate="shown"
@@ -679,11 +705,9 @@ function OriginRowItem({
                 {hasDraft && (
                   <span
                     data-session-draft-tag=""
+                    data-surface={current ? '' : undefined}
                     title={t('sidebar:row.draftTooltip')}
-                    className={cn(
-                      'tutti-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
-                      current ? 'bg-surface' : 'bg-subtle',
-                    )}
+                    className="tutti-draft-tag"
                   >
                     {t('sidebar:row.draft')}
                   </span>
@@ -870,11 +894,9 @@ function StepRowItem({
                 {hasDraft && (
                   <span
                     data-session-draft-tag=""
+                    data-surface={current ? '' : undefined}
                     title={t('sidebar:row.draftTooltip')}
-                    className={cn(
-                      'tutti-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
-                      current ? 'bg-surface' : 'bg-subtle',
-                    )}
+                    className="tutti-draft-tag"
                   >
                     {t('sidebar:row.draft')}
                   </span>

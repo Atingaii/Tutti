@@ -1,3 +1,4 @@
+import { readBotMemoryAccess, useBotMemoryAccess } from './use-bot-memory-access'
 import {
   lazy,
   Suspense,
@@ -207,7 +208,8 @@ export function BotMemorySection({
   proposals: BotMemoryProposal[]
 }) {
   const { t } = useTranslation('bots')
-  const home = useBotsStore((s) => s.homes?.[bot.id] ?? null)
+  const access = useBotMemoryAccess(bot.id)
+  const home = access.homeHostId
   const answer = useBotsStore((s) => s.answerMemoryProposal)
   const memoryChanges = useMemoryChanges(home)
   const chatName = useChatNameOf(bot)
@@ -218,6 +220,7 @@ export function BotMemorySection({
   const [busy, setBusy] = useState<string | null>(null)
 
   useEffect(() => {
+    if (!access.canAccessHost) return
     void refreshBotMemory(bot.id).catch(() => {
       // 仅在尚无任何缓存时落为空数组，保留已有缓存避免瞬时报错闪空。
       if (useBotMemoryStore.getState().entries[bot.id] === undefined) {
@@ -226,7 +229,7 @@ export function BotMemorySection({
         }))
       }
     })
-  }, [bot.id, home, memoryChanges])
+  }, [bot.id, home, memoryChanges, access.canAccessHost])
 
   const sorted = useMemo(
     () => [...(entries ?? [])].sort((a, b) => b.updatedAt - a.updatedAt),
@@ -249,6 +252,8 @@ export function BotMemorySection({
   }
 
   const decide = async (proposal: BotMemoryProposal, decision: 'remember' | 'skip') => {
+    const live = readBotMemoryAccess(bot.id)
+    if (!live.canMutateHost || live.homeHostId !== home) return
     setBusy(proposal.entryId)
     try {
       await answer(bot.id, proposal, decision)
@@ -268,6 +273,7 @@ export function BotMemorySection({
     openBotMemoryDoc({ botId: bot.id, mode: 'edit', entryId, from: 'chat' })
   }
 
+  if (!access.canAccessHost) return <div role="status">{t('profile.offline')}</div>
   const trimmedQuery = query.trim()
   const loaded = entries !== undefined
   const isEmpty = loaded && entries.length === 0 && proposals.length === 0

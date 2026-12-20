@@ -385,11 +385,7 @@ export const BROWSER_TOOLS: Tool[] = [
     name: 'browser_navigate',
     title: 'Navigate',
     description:
-      'Opens a URL in the session browser (Tutti built-in, or the user’s connected desktop ' +
-      'Chrome/Edge when Desktop extension or Chrome direct is active) and returns the page with ' +
-      'a snapshot. Local dev servers (localhost, 127.0.0.1, [::1], *.localhost, *.test) open ' +
-      'immediately; external sites ask the user to allow the origin once. After you change a web ' +
-      'page, open it here to check it before you finish.',
+      'Open a URL in the session browser and return a snapshot. Local dev sites open directly. Other origins need approval. Check visible UI changes per AGENTS.md and user preferences. Leave user tabs open.',
     inputSchema: object(
       {
         url: { type: 'string', maxLength: 8_192, description: 'An absolute http(s) address.' },

@@ -3517,6 +3517,7 @@ export function hostOrderedSidebarEntries(params: {
   byId: Record<string, SessionSummary>
   tasks: Record<string, TaskSummary>
   shownBotIds?: ReadonlySet<string>
+  hasNoProjectDraft?: boolean
 }): HostSidebarEntry<Project>[] {
   const {
     mode,
@@ -3530,10 +3531,11 @@ export function hostOrderedSidebarEntries(params: {
     byId,
     tasks,
     shownBotIds,
+    hasNoProjectDraft,
   } = params
   const unpinned = projects.filter((project) => project.pinnedAt == null)
   const scratchTree = !pinned ? sessionTree(byId, null, hostId) : []
-  const includeNoProject = !pinned && scratchTree.length > 0
+  const includeNoProject = !pinned && (scratchTree.length > 0 || Boolean(hasNoProjectDraft))
   return orderHostSidebarItems({
     mode,
     projects: unpinned,

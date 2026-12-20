@@ -589,10 +589,13 @@ export class BrowserViews {
     const origin = originOf(url)
     if (origin === null) return 'allow'
     this.originWaiters(sessionId, true)
-    const decision = await this.origins.ask(sessionId, origin)
-    this.originWaiters(sessionId, false)
-    if (decision === 'session' || decision === 'project') return 'allow'
-    return decision === 'timeout' ? 'timeout' : 'deny'
+    try {
+      const decision = await this.origins.ask(sessionId, origin)
+      if (decision === 'session' || decision === 'project') return 'allow'
+      return decision === 'timeout' ? 'timeout' : 'deny'
+    } finally {
+      this.originWaiters(sessionId, false)
+    }
   }
 
   /** Settings' always-allowed sites, and what its Remove takes away. */
@@ -760,6 +763,7 @@ export class BrowserViews {
       this.dropTab(tab)
     }
     browser.strip.remove(tabId)
+    this.origins.cancelTab(sessionId, tabId)
     this.syncThrottling(browser)
     this.disableBrowserAnnotate(browser)
     if (wasAgent && browser.strip.agent === null) {
@@ -1111,8 +1115,14 @@ export class BrowserViews {
     const tab =
       (id ? this.tabs.get(id) : undefined) ?? this.addTab(browser, { select: true, agent: true })
     await this.fix(tab)
+    if (!this.isTabAlive(tab)) {
+      return { ok: false, error: 'The page closed.' }
+    }
     const asked = await this.askFor(tab, url)
     if (asked) return asked
+    if (!this.isTabAlive(tab)) {
+      return { ok: false, error: 'The page closed.' }
+    }
     if (!this.hasWindow()) {
       return { ok: false, code: 'unavailable', error: BROWSER_NO_WINDOW }
     }
@@ -1159,20 +1169,42 @@ export class BrowserViews {
       return { ok: false, code: 'unavailable', error: BROWSER_NO_WINDOW }
     }
     const tab = this.agentTabOf(sessionId)
-    const history = tab?.view?.webContents.navigationHistory
-    if (!tab || !history?.canGoBack()) {
+    const initialHistory = this.contentsOf(tab)?.navigationHistory
+    if (!tab || !initialHistory?.canGoBack()) {
       throw new Error('There is no page before this one.')
     }
-    const target = history.getEntryAtIndex(history.getActiveIndex() - 1)?.url
+    const target = initialHistory.getEntryAtIndex(initialHistory.getActiveIndex() - 1)?.url
     if (target !== undefined) {
       const asked = await this.askFor(tab, target)
       if (asked) return asked
     }
+    if (!this.isTabAlive(tab)) {
+      return { ok: false, error: 'The page closed.' }
+    }
     if (!this.hasWindow()) {
       return { ok: false, code: 'unavailable', error: BROWSER_NO_WINDOW }
     }
+    const contents = this.contentsOf(tab)
+    if (!contents) {
+      return {
+        ok: false,
+        error: tab.released ? 'The page was released to save memory.' : 'The page closed.',
+      }
+    }
+    const history = contents.navigationHistory
+    if (!history.canGoBack()) {
+      return { ok: false, error: 'There is no page before this one.' }
+    }
     const wait = this.waitForNavigation(tab)
-    history.goBack()
+    try {
+      history.goBack()
+    } catch (error) {
+      this.endNavigation(tab, {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return wait
+    }
     return wait
   }
 
@@ -1187,16 +1219,41 @@ export class BrowserViews {
       if (!tab.lastUrl) throw new Error('The page has no address to reload.')
       return this.load(sessionId, tab.lastUrl)
     }
-    const target = tab.view.webContents.getURL()
+    const initialContents = this.contentsOf(tab)
+    if (!initialContents) {
+      return {
+        ok: false,
+        error: tab.released ? 'The page was released to save memory.' : 'The page closed.',
+      }
+    }
+    const target = initialContents.getURL()
     if (target) {
       const asked = await this.askFor(tab, target)
       if (asked) return asked
     }
+    if (!this.isTabAlive(tab)) {
+      return { ok: false, error: 'The page closed.' }
+    }
     if (!this.hasWindow()) {
       return { ok: false, code: 'unavailable', error: BROWSER_NO_WINDOW }
     }
+    const contents = this.contentsOf(tab)
+    if (!contents) {
+      return {
+        ok: false,
+        error: tab.released ? 'The page was released to save memory.' : 'The page closed.',
+      }
+    }
     const wait = this.waitForNavigation(tab)
-    tab.view.webContents.reload()
+    try {
+      contents.reload()
+    } catch (error) {
+      this.endNavigation(tab, {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return wait
+    }
     return wait
   }
 
@@ -1209,6 +1266,7 @@ export class BrowserViews {
     const tab = this.agentTabOf(sessionId)
     if (!tab) return
     await this.fix(tab)
+    if (!this.isTabAlive(tab)) return
     if (tab.released && !tab.view && tab.lastUrl) {
       const result = await this.navigateAndWait(tab, tab.lastUrl)
       if (!result.ok && result.code === 'unavailable') {
@@ -1408,6 +1466,7 @@ export class BrowserViews {
     this.emit(browser)
     this.syncOverlay()
     await this.fix(tab)
+    if (!this.isTabAlive(tab)) return
     if (tab.released && !tab.view && tab.lastUrl) {
       const result = await this.navigateAndWait(tab, tab.lastUrl)
       if (!result.ok && result.code === 'unavailable') {
@@ -2105,6 +2164,12 @@ export class BrowserViews {
     return id ? (this.tabs.get(id) ?? null) : null
   }
 
+  private isTabAlive(tab: Tab): boolean {
+    return (
+      this.tabs.get(tab.id) === tab && Boolean(this.browsers.get(tab.sessionId)?.strip.has(tab.id))
+    )
+  }
+
   private contentsOf(tab: Tab | null | undefined): WebContents | null {
     const contents = tab?.view?.webContents
     return contents && !contents.isDestroyed() ? contents : null
@@ -2217,6 +2282,9 @@ export class BrowserViews {
 
   /** Loads `url` in the tab, making its page when it has none, and waits for its end. */
   private navigateAndWait(tab: Tab, url: string): Promise<NavigateResult> {
+    if (!this.isTabAlive(tab)) {
+      return Promise.resolve({ ok: false, error: 'The page closed.' })
+    }
     if (!tab.view && !this.hasWindow()) {
       return Promise.resolve({ ok: false, code: 'unavailable', error: BROWSER_NO_WINDOW })
     }
@@ -2244,8 +2312,15 @@ export class BrowserViews {
     const origin = originOf(url)
     if (origin === null) return null
     this.originWaiters(tab.sessionId, true)
-    const decision = await this.origins.ask(tab.sessionId, origin)
-    this.originWaiters(tab.sessionId, false)
+    let decision: BrowserOriginAnswer
+    try {
+      decision = await this.origins.ask(tab.sessionId, origin, tab.id)
+    } finally {
+      this.originWaiters(tab.sessionId, false)
+    }
+    if (!this.isTabAlive(tab)) {
+      return { ok: false, error: 'The page closed.' }
+    }
     if (decision === 'session' || decision === 'project') return null
     return {
       ok: false,
@@ -2280,19 +2355,33 @@ export class BrowserViews {
   private navigationWanted(tab: Tab, url: string): void {
     if (!this.agentDrives(tab.sessionId) || !this.origins.needsAsking(tab.sessionId, url)) return
     if (tab.asking) return
+    const origin = originOf(url)
+    if (origin === null) return
     tab.asking = true
     // Chromium reports the held-up navigation as finished; it settles when the answer comes.
     tab.loading = false
     this.originWaiters(tab.sessionId, true)
-    const origin = originOf(url)
-    if (origin === null) return
-    void this.origins.ask(tab.sessionId, origin).then((decision) => {
+    void this.origins.ask(tab.sessionId, origin, tab.id).then((decision) => {
       tab.asking = false
-      tab.restartWait?.()
       this.originWaiters(tab.sessionId, false)
-      if (!this.tabs.has(tab.id)) return
+      if (!this.isTabAlive(tab)) return
       if (decision === 'session' || decision === 'project') {
-        this.open(tab, url)
+        if (!tab.view && !this.hasWindow()) {
+          this.endNavigation(tab, { ok: false, code: 'unavailable', error: BROWSER_NO_WINDOW })
+          this.emitTab(tab)
+          return
+        }
+        tab.restartWait?.()
+        try {
+          this.open(tab, url)
+        } catch (error) {
+          this.endNavigation(tab, {
+            ok: false,
+            ...(error instanceof NoBrowserWindowError ? { code: 'unavailable' as const } : {}),
+            error: error instanceof Error ? error.message : String(error),
+          })
+          this.emitTab(tab)
+        }
         return
       }
       this.endNavigation(tab, {
@@ -2644,8 +2733,10 @@ export class BrowserViews {
       this.size(tab, true)
       await tab.sizing
     }
+    if (!this.isTabAlive(tab)) return
     this.place(tab)
     if (!emulateAfter && tab.sizing) await tab.sizing
+    if (!this.isTabAlive(tab)) return
     this.emitTab(tab)
   }
 
@@ -3123,6 +3214,7 @@ export class BrowserViews {
       this.deps.ended?.(tab.sessionId)
       this.emit(browser)
     } else {
+      this.origins.cancelTab(tab.sessionId, tab.id)
       if (wasAgent && browser.strip.agent === null) {
         this.deps.agentTabClosed?.(tab.sessionId)
       }

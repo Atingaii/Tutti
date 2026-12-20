@@ -13,6 +13,8 @@ import {
   draftedIdsKeyForRows,
   hasDraftContent,
   isNewSessionDraft,
+  isTrackableDraftId,
+  isTrackableNewSessionDraftId,
   isTrackableSessionDraftId,
   keepInSight,
   limitSidebarRows,
@@ -248,13 +250,14 @@ afterEach(() => {
 })
 
 describe('draft ID classification and content checks', () => {
-  it('excludes New session, scoped New session, Bot, and empty draft keys', () => {
+  it('classifies real session drafts, scoped New session drafts, and excluded keys accurately', () => {
     expect(isNewSessionDraft(NEW_SESSION_DRAFT)).toBe(true)
     expect(isNewSessionDraft(`${NEW_SESSION_DRAFT_PREFIX}project:/work/a`)).toBe(true)
     expect(isNewSessionDraft(`${NEW_SESSION_DRAFT_PREFIX}scratch:local`)).toBe(true)
     expect(isNewSessionDraft(`${NEW_SESSION_DRAFT_PREFIX}sub:parent-1`)).toBe(true)
     expect(isNewSessionDraft('session-1')).toBe(false)
 
+    // Real session draft keys exclude new/new:* and bot:*.
     expect(isTrackableSessionDraftId('')).toBe(false)
     expect(isTrackableSessionDraftId(NEW_SESSION_DRAFT)).toBe(false)
     expect(isTrackableSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}project:/work/a`)).toBe(false)
@@ -262,6 +265,29 @@ describe('draft ID classification and content checks', () => {
     expect(isTrackableSessionDraftId('session-1')).toBe(true)
     expect(isTrackableSessionDraftId('newbie-session')).toBe(true)
     expect(isTrackableSessionDraftId('bot_work_1')).toBe(true)
+
+    // Valid new-session draft keys: new, new:project:<path>, new:scratch:<host|local>, new:sub:<parentId>.
+    expect(isTrackableNewSessionDraftId(NEW_SESSION_DRAFT)).toBe(true)
+    expect(isTrackableNewSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}project:/work/a`)).toBe(true)
+    expect(isTrackableNewSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}scratch:local`)).toBe(true)
+    expect(isTrackableNewSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}scratch:host-1`)).toBe(true)
+    expect(isTrackableNewSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}sub:parent-1`)).toBe(true)
+    expect(isTrackableNewSessionDraftId(NEW_SESSION_DRAFT_PREFIX)).toBe(false)
+    expect(isTrackableNewSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}project:`)).toBe(false)
+    expect(isTrackableNewSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}scratch:`)).toBe(false)
+    expect(isTrackableNewSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}sub:`)).toBe(false)
+    expect(isTrackableNewSessionDraftId(`${NEW_SESSION_DRAFT_PREFIX}other:foo`)).toBe(false)
+    expect(isTrackableNewSessionDraftId('session-1')).toBe(false)
+
+    // Reactive sidebar draft set tracks both real sessions and valid new-session draft keys.
+    expect(isTrackableDraftId('session-1')).toBe(true)
+    expect(isTrackableDraftId(NEW_SESSION_DRAFT)).toBe(true)
+    expect(isTrackableDraftId(`${NEW_SESSION_DRAFT_PREFIX}project:/work/a`)).toBe(true)
+    expect(isTrackableDraftId(`${NEW_SESSION_DRAFT_PREFIX}scratch:local`)).toBe(true)
+    expect(isTrackableDraftId(`${NEW_SESSION_DRAFT_PREFIX}sub:parent-1`)).toBe(true)
+    expect(isTrackableDraftId('')).toBe(false)
+    expect(isTrackableDraftId(`${BOT_DRAFT_PREFIX}bot-1`)).toBe(false)
+    expect(isTrackableDraftId(`${NEW_SESSION_DRAFT_PREFIX}project:`)).toBe(false)
   })
 
   it('detects non-whitespace text, attachments, comments, artifacts, and browser annotations', () => {
@@ -279,7 +305,14 @@ describe('draft ID classification and content checks', () => {
 
 describe('createDraftedSessionTracker', () => {
   it('hydrates lazily, preserves snapshot references on no-op writes, and notifies only on transitions', () => {
-    let hydratedWith = ['s-initial', NEW_SESSION_DRAFT, `${BOT_DRAFT_PREFIX}b1`, '']
+    let hydratedWith = [
+      's-initial',
+      NEW_SESSION_DRAFT,
+      `${NEW_SESSION_DRAFT_PREFIX}project:/a`,
+      `${BOT_DRAFT_PREFIX}b1`,
+      `${NEW_SESSION_DRAFT_PREFIX}project:`,
+      '',
+    ]
     const hydrate = vi.fn(() => hydratedWith)
     const tracker = createDraftedSessionTracker({ hydrate })
     const listener = vi.fn()
@@ -290,7 +323,11 @@ describe('createDraftedSessionTracker', () => {
 
     const snap1 = tracker.getSnapshot()
     expect(hydrate).toHaveBeenCalledTimes(1)
-    expect([...snap1]).toEqual(['s-initial'])
+    expect([...snap1].sort()).toEqual([
+      NEW_SESSION_DRAFT,
+      `${NEW_SESSION_DRAFT_PREFIX}project:/a`,
+      's-initial',
+    ])
 
     // No-op writes keep the exact same Set reference and skip listener notifications.
     expect(tracker.setDrafted('s-initial', true)).toBe(false)
@@ -298,6 +335,7 @@ describe('createDraftedSessionTracker', () => {
     expect(tracker.setDrafted(NEW_SESSION_DRAFT, true)).toBe(false)
     expect(tracker.setDrafted(`${NEW_SESSION_DRAFT_PREFIX}project:/a`, true)).toBe(false)
     expect(tracker.setDrafted(`${BOT_DRAFT_PREFIX}b1`, true)).toBe(false)
+    expect(tracker.setDrafted(`${NEW_SESSION_DRAFT_PREFIX}scratch:`, true)).toBe(false)
     expect(tracker.getSnapshot()).toBe(snap1)
     expect(listener).not.toHaveBeenCalled()
 
@@ -305,12 +343,21 @@ describe('createDraftedSessionTracker', () => {
     expect(tracker.setDrafted('s-2', true)).toBe(true)
     const snap2 = tracker.getSnapshot()
     expect(snap2).not.toBe(snap1)
-    expect([...snap2].sort()).toEqual(['s-2', 's-initial'])
+    expect([...snap2].sort()).toEqual([
+      NEW_SESSION_DRAFT,
+      `${NEW_SESSION_DRAFT_PREFIX}project:/a`,
+      's-2',
+      's-initial',
+    ])
     expect(listener).toHaveBeenCalledTimes(1)
 
     // Removing notifies synchronously.
     expect(tracker.setDrafted('s-2', false)).toBe(true)
-    expect([...tracker.getSnapshot()]).toEqual(['s-initial'])
+    expect([...tracker.getSnapshot()].sort()).toEqual([
+      NEW_SESSION_DRAFT,
+      `${NEW_SESSION_DRAFT_PREFIX}project:/a`,
+      's-initial',
+    ])
     expect(listener).toHaveBeenCalledTimes(2)
 
     // Rehydrating with identical membership is a no-op.
@@ -320,9 +367,12 @@ describe('createDraftedSessionTracker', () => {
     expect(listener).toHaveBeenCalledTimes(2)
 
     // Rehydrating with changed membership updates and notifies.
-    hydratedWith = ['s-rehydrated']
+    hydratedWith = ['s-rehydrated', `${NEW_SESSION_DRAFT_PREFIX}sub:p1`]
     expect(tracker.rehydrate()).toBe(true)
-    expect([...tracker.getSnapshot()]).toEqual(['s-rehydrated'])
+    expect([...tracker.getSnapshot()].sort()).toEqual([
+      `${NEW_SESSION_DRAFT_PREFIX}sub:p1`,
+      's-rehydrated',
+    ])
     expect(listener).toHaveBeenCalledTimes(3)
 
     unsubscribe()
@@ -333,6 +383,20 @@ describe('createDraftedSessionTracker', () => {
 })
 
 describe('createDebouncedDraftStore (reactive drafts.ts tracking)', () => {
+  it('retains scoped workspace keys across a storage refresh without sharing them between hosts', () => {
+    const storage = createMemoryStorage()
+    const store = createTestStore(storage)
+    const key = (host: string) =>
+      NEW_SESSION_DRAFT_PREFIX + JSON.stringify(['main', host, 'project', '/src'])
+    store.write(key('remote'), { ...EMPTY_DRAFT, text: 'not sent' })
+    store.flush(key('remote'))
+    store.handleStorageChange(null)
+    expect(store.draftedIds().has(key('remote'))).toBe(true)
+    expect(store.draftedIds().has(key('main'))).toBe(false)
+    storage.data.delete('draft:' + key('remote'))
+    store.handleStorageChange('draft:' + key('remote'))
+    expect(store.draftedIds().has(key('remote'))).toBe(false)
+  })
   it('updates draftedIds synchronously on write/clear/flush while keeping the 300ms localStorage debounce', () => {
     vi.useFakeTimers()
     const storage = createMemoryStorage()
@@ -387,33 +451,59 @@ describe('createDebouncedDraftStore (reactive drafts.ts tracking)', () => {
     expect(listener).toHaveBeenCalledTimes(4)
   })
 
-  it('tracks non-text draft payloads, excludes new/bot drafts, and flushes empty drafts cleanly', () => {
+  it('tracks non-text and scoped new-session draft payloads, excludes bot drafts, and keeps draftedSessions real-only', () => {
     vi.useFakeTimers()
     const storage = createMemoryStorage()
     const store = createTestStore(storage)
     const listener = vi.fn()
     store.subscribeDraftedIds(listener)
 
-    // Excluded draft scopes never enter draftedIds or fire notifications.
-    store.write(NEW_SESSION_DRAFT, { ...EMPTY_DRAFT, text: 'new prompt' })
-    store.write(`${NEW_SESSION_DRAFT_PREFIX}project:/work/a`, { ...EMPTY_DRAFT, text: 'scoped' })
+    // Bot drafts never enter draftedIds or fire notifications.
     store.write(`${BOT_DRAFT_PREFIX}bot-1`, { ...EMPTY_DRAFT, text: 'bot prompt' })
     expect(store.draftedIds().size).toBe(0)
     expect(listener).not.toHaveBeenCalled()
+
+    // New-session drafts enter draftedIds synchronously (text and attachment-only),
+    // while draftedSessions() remains restricted to real sessions.
+    store.write(NEW_SESSION_DRAFT, { ...EMPTY_DRAFT, text: 'new prompt' })
+    store.write(`${NEW_SESSION_DRAFT_PREFIX}project:/work/a`, {
+      ...EMPTY_DRAFT,
+      attachments: [{ id: 'a-proj' }],
+    })
+    store.write(`${NEW_SESSION_DRAFT_PREFIX}scratch:local`, {
+      ...EMPTY_DRAFT,
+      comments: [{ id: 'c-scratch' }],
+    })
+    store.write(`${NEW_SESSION_DRAFT_PREFIX}sub:parent-1`, {
+      ...EMPTY_DRAFT,
+      artifacts: [{ id: 'art-sub' }],
+    })
+    expect([...store.draftedIds()].sort()).toEqual([
+      NEW_SESSION_DRAFT,
+      `${NEW_SESSION_DRAFT_PREFIX}project:/work/a`,
+      `${NEW_SESSION_DRAFT_PREFIX}scratch:local`,
+      `${NEW_SESSION_DRAFT_PREFIX}sub:parent-1`,
+    ])
+    expect(listener).toHaveBeenCalledTimes(4)
     expect(store.draftedSessions()).toEqual([])
+
+    // Clearing a new-session draft removes it immediately from draftedIds.
+    store.clear(`${NEW_SESSION_DRAFT_PREFIX}project:/work/a`)
+    expect(store.draftedIds().has(`${NEW_SESSION_DRAFT_PREFIX}project:/work/a`)).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(5)
 
     // Delegate target alone does not count as a drafted session.
     store.write('s-delegate', { ...EMPTY_DRAFT, delegateTarget: 'codex' })
     expect(store.draftedIds().has('s-delegate')).toBe(false)
-    expect(listener).not.toHaveBeenCalled()
+    expect(listener).toHaveBeenCalledTimes(5)
 
     // Attachment, comment, artifact, and browser annotation each mark the session drafted.
     store.write('s-att', { ...EMPTY_DRAFT, attachments: [{ id: 'a1' }] })
     store.write('s-com', { ...EMPTY_DRAFT, comments: [{ id: 'c1' }] })
     store.write('s-art', { ...EMPTY_DRAFT, artifacts: [{ id: 'art1' }] })
     store.write('s-ann', { ...EMPTY_DRAFT, browserAnnotations: [{ id: 'b1' }] })
-    expect([...store.draftedIds()].sort()).toEqual(['s-ann', 's-art', 's-att', 's-com'])
-    expect(listener).toHaveBeenCalledTimes(4)
+    expect(store.draftedSessions()).toEqual(['s-ann', 's-art', 's-att', 's-com'])
+    expect(listener).toHaveBeenCalledTimes(9)
 
     // Flushing an emptied draft removes its storage key and keeps draftedIds false.
     store.flush('s-att')
@@ -431,37 +521,215 @@ describe('createDebouncedDraftStore (reactive drafts.ts tracking)', () => {
       'draft:s-json': JSON.stringify({ ...EMPTY_DRAFT, text: 'persisted json' }),
       'draft:s-plain': 'legacy plain text draft',
       'draft:s-blank': '   ',
-      'draft:new': 'ignored new draft',
-      'draft:new:project:/a': 'ignored scoped draft',
+      'draft:new': 'fallback new draft',
+      'draft:new:project:/a': JSON.stringify({ ...EMPTY_DRAFT, attachments: [{ id: 'att-1' }] }),
+      'draft:new:scratch:local': 'scratch draft',
+      'draft:new:sub:p-1': 'sub draft',
       'draft:bot:b1': 'ignored bot draft',
       'unrelated:key': 'ignored',
     })
     const store = createTestStore(storage)
-    expect([...store.draftedIds()].sort()).toEqual(['s-json', 's-plain'])
+    expect([...store.draftedIds()].sort()).toEqual([
+      NEW_SESSION_DRAFT,
+      `${NEW_SESSION_DRAFT_PREFIX}project:/a`,
+      `${NEW_SESSION_DRAFT_PREFIX}scratch:local`,
+      `${NEW_SESSION_DRAFT_PREFIX}sub:p-1`,
+      's-json',
+      's-plain',
+    ])
+    expect(store.draftedSessions()).toEqual(['s-json', 's-plain'])
 
     const listener = vi.fn()
     store.subscribeDraftedIds(listener)
 
     // Cross-window storage write for another session updates draftedIds.
-    store.handleStorageChange('draft:s-other', JSON.stringify({ ...EMPTY_DRAFT, text: 'remote' }))
+    storage.setItem('draft:s-other', JSON.stringify({ ...EMPTY_DRAFT, text: 'remote' }))
+    store.handleStorageChange('draft:s-other')
+    expect(store.read('s-other').text).toBe('remote')
     expect(store.draftedIds().has('s-other')).toBe(true)
     expect(listener).toHaveBeenCalledTimes(1)
 
-    // Cross-window removal clears it.
-    store.handleStorageChange('draft:s-other', null)
-    expect(store.draftedIds().has('s-other')).toBe(false)
+    // Cross-window storage write & removal for a scoped new-session draft updates draftedIds.
+    storage.setItem(
+      'draft:new:project:/remote',
+      JSON.stringify({ ...EMPTY_DRAFT, text: 'from second window' }),
+    )
+    store.handleStorageChange('draft:new:project:/remote')
+    expect(store.read('new:project:/remote').text).toBe('from second window')
+    expect(store.draftedIds().has('new:project:/remote')).toBe(true)
     expect(listener).toHaveBeenCalledTimes(2)
+    storage.removeItem('draft:new:project:/remote')
+    store.handleStorageChange('draft:new:project:/remote')
+    expect(store.read('new:project:/remote').text).toBe('')
+    expect(store.draftedIds().has('new:project:/remote')).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(3)
+
+    // Cross-window removal clears it.
+    storage.removeItem('draft:s-other')
+    store.handleStorageChange('draft:s-other')
+    expect(store.read('s-other').text).toBe('')
+    expect(store.draftedIds().has('s-other')).toBe(false)
+    expect(listener).toHaveBeenCalledTimes(4)
 
     // Pending in-memory edit is not clobbered by a stale storage event.
     store.write('s-live', { ...EMPTY_DRAFT, text: 'typing now' })
     expect(store.draftedIds().has('s-live')).toBe(true)
-    store.handleStorageChange('draft:s-live', null)
+    store.handleStorageChange('draft:s-live')
+    expect(store.read('s-live').text).toBe('typing now')
     expect(store.draftedIds().has('s-live')).toBe(true)
 
     // Full storage clear event (`key === null`) rehydrates while preserving in-memory draft.
     storage.data.clear()
-    store.handleStorageChange(null, null)
+    store.handleStorageChange(null)
     expect([...store.draftedIds()]).toEqual(['s-live'])
+  })
+
+  it('ignores stale delayed set and removal storage events across two windows while syncing valid updates', () => {
+    const storage = createMemoryStorage()
+    const storeA = createTestStore(storage)
+    const storeB = createTestStore(storage)
+    const listenerB = vi.fn()
+    storeB.subscribeDraftedIds(listenerB)
+    expect([...storeB.draftedIds()]).toEqual([])
+
+    // 1. Delayed SET after a newer local flush must keep the newer flushed draft.
+    storeA.write('s', { ...EMPTY_DRAFT, text: 'old' })
+    storeA.flush('s')
+    const delayedSetKey = storage.setCalls.at(-1)!.key
+    expect(delayedSetKey).toBe('draft:s')
+
+    storeB.write('s', { ...EMPTY_DRAFT, text: 'new' })
+    storeB.flush('s')
+    expect(storeB.draftedIds().has('s')).toBe(true)
+    expect(listenerB).toHaveBeenCalledTimes(1)
+
+    storeB.handleStorageChange(delayedSetKey)
+    expect(storeB.read('s').text).toBe('new')
+    expect(createTestStore(storage).read('s').text).toBe('new')
+    expect(storeB.draftedIds().has('s')).toBe(true)
+    expect(listenerB).toHaveBeenCalledTimes(1)
+
+    // 2. Delayed SET after a local clear must not resurrect the cleared draft.
+    storeA.write('s', { ...EMPTY_DRAFT, text: 'old-again' })
+    storeA.flush('s')
+    const delayedResurrectKey = storage.setCalls.at(-1)!.key
+
+    storeB.clear('s')
+    expect(storage.length).toBe(0)
+    expect(storeB.draftedIds().has('s')).toBe(false)
+    expect(listenerB).toHaveBeenCalledTimes(2)
+
+    storeB.handleStorageChange(delayedResurrectKey)
+    expect(storeB.read('s').text).toBe('')
+    expect(storeB.draftIds()).toEqual([])
+    expect(storeB.draftedIds().has('s')).toBe(false)
+    expect(storage.length).toBe(0)
+    expect(listenerB).toHaveBeenCalledTimes(2)
+
+    // Delayed SET after flushing an emptied draft also does not resurrect it.
+    storeA.write('s-emptied', { ...EMPTY_DRAFT, text: 'stale-empty' })
+    storeA.flush('s-emptied')
+    const delayedEmptiedKey = storage.setCalls.at(-1)!.key
+    storeB.write('s-emptied', { ...EMPTY_DRAFT })
+    storeB.flush('s-emptied')
+    storeB.handleStorageChange(delayedEmptiedKey)
+    expect(storeB.read('s-emptied').text).toBe('')
+    expect(storeB.draftIds()).toEqual([])
+    expect(storeB.draftedIds().has('s-emptied')).toBe(false)
+    expect(listenerB).toHaveBeenCalledTimes(2)
+
+    // Delayed SET also does not resurrect a bot draft cleared locally.
+    storeA.write(`${BOT_DRAFT_PREFIX}b1`, { ...EMPTY_DRAFT, text: 'old bot' })
+    storeA.flush(`${BOT_DRAFT_PREFIX}b1`)
+    const delayedBotKey = storage.setCalls.at(-1)!.key
+    storeB.clear(`${BOT_DRAFT_PREFIX}b1`)
+    storeB.handleStorageChange(delayedBotKey)
+    expect(storeB.read(`${BOT_DRAFT_PREFIX}b1`).text).toBe('')
+    expect(storeB.draftIds()).toEqual([])
+    expect(listenerB).toHaveBeenCalledTimes(2)
+
+    // 3. Delayed REMOVAL after a newer local flush must preserve both content and sidebar membership.
+    storeA.write('s', { ...EMPTY_DRAFT, text: 'initial' })
+    storeA.flush('s')
+    storeB.handleStorageChange('draft:s')
+    expect(storeB.read('s').text).toBe('initial')
+    expect(storeB.draftedIds().has('s')).toBe(true)
+    expect(listenerB).toHaveBeenCalledTimes(3)
+
+    storeA.clear('s')
+    const delayedRemoveKey = storage.removeCalls.at(-1)!
+    expect(delayedRemoveKey).toBe('draft:s')
+
+    // Before the removal event arrives, B writes and flushes a newer draft (resetting dirty).
+    storeB.write('s', { ...EMPTY_DRAFT, text: 'fresh-local' })
+    storeB.flush('s')
+    expect(listenerB).toHaveBeenCalledTimes(3)
+
+    storeB.handleStorageChange(delayedRemoveKey)
+    expect(storeB.read('s').text).toBe('fresh-local')
+    expect(storeB.draftedIds().has('s')).toBe(true)
+    expect(storeB.draftedSessions()).toEqual(['s'])
+    expect(listenerB).toHaveBeenCalledTimes(3)
+
+    // Same delayed removal protection applies to scoped new-session drafts.
+    const scopedId = `${NEW_SESSION_DRAFT_PREFIX}project:/work/a`
+    storeA.write(scopedId, { ...EMPTY_DRAFT, text: 'old scoped' })
+    storeA.flush(scopedId)
+    storeB.handleStorageChange(`draft:${scopedId}`)
+    expect(storeB.draftedIds().has(scopedId)).toBe(true)
+    expect(listenerB).toHaveBeenCalledTimes(4)
+
+    storeA.clear(scopedId)
+    const delayedScopedRemoveKey = storage.removeCalls.at(-1)!
+    storeB.write(scopedId, { ...EMPTY_DRAFT, text: 'new scoped' })
+    storeB.flush(scopedId)
+    storeB.handleStorageChange(delayedScopedRemoveKey)
+    expect(storeB.read(scopedId).text).toBe('new scoped')
+    expect(storeB.draftedIds().has(scopedId)).toBe(true)
+    expect(listenerB).toHaveBeenCalledTimes(4)
+
+    // 4. Delayed full clear (`key === null`) after a newer local flush keeps the flushed draft.
+    storage.data.clear()
+    storeB.write('s', { ...EMPTY_DRAFT, text: 'survived-clear' })
+    storeB.flush('s')
+    storeB.handleStorageChange(null)
+    expect(storeB.read('s').text).toBe('survived-clear')
+    expect(storeB.draftedIds().has('s')).toBe(true)
+    expect(storeB.draftedIds().has(scopedId)).toBe(false)
+    expect(listenerB).toHaveBeenCalledTimes(5)
+
+    // 5. Valid newer cross-window updates replace B's clean cached draft and update sidebar state.
+    storeB.write('s', { ...EMPTY_DRAFT, text: 'cached-in-b' })
+    storeB.flush('s')
+    expect(storeB.read('s').text).toBe('cached-in-b')
+    storeA.write('s', { ...EMPTY_DRAFT, text: 'from-window-a' })
+    storeA.flush('s')
+    storeB.handleStorageChange('draft:s')
+    expect(storeB.read('s').text).toBe('from-window-a')
+    expect(storeB.draftedIds().has('s')).toBe(true)
+    expect(listenerB).toHaveBeenCalledTimes(5)
+
+    // Cross-window overwrite with whitespace-only text keeps stored text but clears sidebar status.
+    storeA.write('s', { ...EMPTY_DRAFT, text: '   ' })
+    storeA.flush('s')
+    storeB.handleStorageChange('draft:s')
+    expect(storeB.read('s').text).toBe('   ')
+    expect(storeB.draftedIds().has('s')).toBe(false)
+    expect(listenerB).toHaveBeenCalledTimes(6)
+
+    // Cross-window restoration and subsequent removal sync cleanly.
+    storeA.write('s', { ...EMPTY_DRAFT, text: 'restored-from-a' })
+    storeA.flush('s')
+    storeB.handleStorageChange('draft:s')
+    expect(storeB.read('s').text).toBe('restored-from-a')
+    expect(storeB.draftedIds().has('s')).toBe(true)
+    expect(listenerB).toHaveBeenCalledTimes(7)
+
+    storeA.clear('s')
+    storeB.handleStorageChange('draft:s')
+    expect(storeB.read('s').text).toBe('')
+    expect(storeB.draftedIds().has('s')).toBe(false)
+    expect(listenerB).toHaveBeenCalledTimes(8)
   })
 
   it('keeps oversized or failed-write drafts in memory and preserves drafted status', () => {

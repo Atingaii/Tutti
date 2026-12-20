@@ -1,12 +1,16 @@
 // Shared building blocks for pre-install item pages: hero, facts strip, "Before you install"
 // box, Publisher box, horizontal workflow steps flow, and capability checklists.
 
+import './marketplace-item.css'
 import { productName } from '@renderer/lib/product'
 import { useState, type ReactNode } from 'react'
 import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Flag02Icon,
+  CheckmarkCircle02Icon,
+  Copy01Icon,
+  Message01Icon,
   GithubIcon,
   Globe02Icon,
   SparklesIcon,
@@ -19,7 +23,8 @@ import { Icon } from '@renderer/components/affect/app-shell'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { currentLocale } from '@renderer/lib/i18n'
 import { useChoosableAgents } from './hooks'
-import type { NeedItem } from './item-page-model'
+import { toast } from '@renderer/components/ui/toast'
+import { cleanItemCopy, firstCompleteSentence, type NeedItem } from './item-page-model'
 import { VerifiedBadge } from './market-card'
 import { flowGroups, waitsForYou } from './workflow-model'
 import { FlowChart } from './workflow-flow'
@@ -77,6 +82,7 @@ export function ItemHero({
   description: string | null
   actions: ReactNode
 }) {
+  const cleanDesc = cleanItemCopy(description)
   return (
     <header className="mx-hero">
       {tile}
@@ -84,7 +90,7 @@ export function ItemHero({
         <h1 className="ui-as-page-title">{name}</h1>
         <div className="mx-hero__by">
           {publisher && (
-            <span>
+            <span className="mx-hero__pub">
               {publisher}
               {verified && <VerifiedBadge />}
             </span>
@@ -92,7 +98,7 @@ export function ItemHero({
           <span>{kindLabel}</span>
           {installs && <span>{installs}</span>}
         </div>
-        {description && <p className="mx-hero__desc">{description}</p>}
+        {cleanDesc && <p className="mx-hero__desc">{cleanDesc}</p>}
       </div>
       <div className="mx-hero__act">{actions}</div>
     </header>
@@ -248,7 +254,7 @@ export function WorkflowStepsStrip({ workflow }: { workflow: Workflow }) {
             const waits = group.some(waitsForYou)
             const title = group.map((step) => stepName(workflow, step.id, locale)).join(' + ')
             const summary = group
-              .map((step) => step.prompt.trim().split('\n')[0] ?? '')
+              .map((step) => firstCompleteSentence(step.prompt) ?? '')
               .filter(Boolean)
               .join(' · ')
             return (
@@ -319,6 +325,61 @@ export function CheckCapabilityList({
           </li>
         ))}
       </ul>
+    </section>
+  )
+}
+
+/** Copyable prompt row used in "Try asking" and in the Ready install sheet. */
+export function PromptRow({ prompt }: { prompt: string }) {
+  const { t } = useTranslation('marketplace')
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch {
+      toast(t('itemPage.copyFailed'), undefined, { tone: 'warning' })
+    }
+  }
+  return (
+    <div className="mx-prompt">
+      <Icon icon={Message01Icon} size={15} />
+      <span className="mx-prompt__text">{prompt}</span>
+      <button
+        type="button"
+        className="mx-prompt__copy"
+        aria-label={copied ? t('connect.copied') : t('itemPage.copyPrompt')}
+        title={copied ? t('connect.copied') : t('itemPage.copyPrompt')}
+        onClick={copy}
+      >
+        <Icon icon={copied ? CheckmarkCircle02Icon : Copy01Icon} size={14} />
+      </button>
+    </div>
+  )
+}
+
+/** "Try asking" section with optional right-aligned whisper ("Works once it's installed"). */
+export function TryAskingSection({
+  prompts,
+  installed = false,
+}: {
+  prompts: readonly string[]
+  installed?: boolean
+}) {
+  const { t } = useTranslation('marketplace')
+  if (prompts.length === 0) return null
+  return (
+    <section>
+      <div className="mx-sec-head">
+        <h2>{t('itemPage.tryAsking')}</h2>
+        {!installed && <span className="mx-sec-head__end">{t('itemPage.worksOnceInstalled')}</span>}
+      </div>
+      <div className="mx-try">
+        {prompts.map((prompt) => (
+          <PromptRow key={prompt} prompt={prompt} />
+        ))}
+      </div>
     </section>
   )
 }

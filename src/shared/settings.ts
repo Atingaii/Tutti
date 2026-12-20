@@ -302,6 +302,7 @@ export interface SettingsFile {
     alwaysOnTop: boolean // 主窗口是否始终置顶于其他应用窗口之上
     sidebarHover: boolean // pointing at the toggle of a collapsed sidebar shows it over the page
     sidebarAutoFollow: boolean // reveal and scroll to the active session in the sidebar on navigation
+    sidebarActivityTime: boolean // show compact last-activity time on idle session rows
     closeSidePanelWithLastTab: boolean // closing the last tab in the side panel collapses it instead of showing the panel list
     thisComputerName: ThisComputerName // this computer's label without a custom name: "This computer" or its system name
     sidebarOrder: SidebarPage[] // every page once, as the sidebar lists them; replaced whole
@@ -408,6 +409,8 @@ export interface SettingsFile {
   diagnostics: { verboseUntil: number | null }
   usage: {
     fromComputer: boolean // read the agents' own logs
+    disabledLogAgents?: AgentId[] // agents whose local log scanning is turned off
+    customLogPaths?: Partial<Record<AgentId, string[]>> // extra local log folders/files per agent
     sidebar: 'today' | 'cost' | 'limit' | 'off' // what the sidebar's Usage row shows at its end
     limits: 'used' | 'left' // plan limits as the share used or the share left
     tokenUnit: TokenUnit // how compact token and usage counts are abbreviated
@@ -987,6 +990,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     alwaysOnTop: false,
     sidebarHover: true,
     sidebarAutoFollow: true,
+    sidebarActivityTime: true,
     closeSidePanelWithLastTab: false,
     thisComputerName: 'thisComputer',
     sidebarOrder: [...SIDEBAR_PAGES],
@@ -1225,7 +1229,12 @@ export interface HostSettings {
   workflow: SettingsFile['workflow']
   startedSessions: SettingsFile['startedSessions']
   bots?: BotGlobalSettings
-  usage: { fromComputer: boolean; limits?: SettingsFile['usage']['limits'] }
+  usage: {
+    fromComputer: boolean
+    limits?: SettingsFile['usage']['limits']
+    disabledLogAgents?: AgentId[]
+    customLogPaths?: Partial<Record<AgentId, string[]>>
+  }
   sessionTitles: boolean // write a title for a session its agent leaves untitled
   promptSuggestions: boolean // ask the agent for a guess at the next message after each turn
   continueAfterLimit: boolean // carry a session on when the window that stopped it resets

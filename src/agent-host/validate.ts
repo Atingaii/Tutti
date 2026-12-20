@@ -82,6 +82,7 @@ import {
   type BotMoveBundle,
   type BotMoveFile,
   type BotTargetAccessDecision,
+  isBotAvatarPalette,
   type BotWebhookInput,
 } from '@shared/bots'
 import { isBotDeliveryAction, parseBotDelivery } from '@shared/bot-delivery'
@@ -175,6 +176,8 @@ import {
   AUTO_MODEL_ID_CHARS,
   isWorkflowExecution,
   MAX_AUTO_MODEL_POOL,
+  isStepInputAttachment,
+  MAX_STEP_INPUT_ATTACHMENTS,
   MAX_WORKFLOW_DURATION_MINUTES,
   MAX_WORKFLOW_ROUNDS,
   MAX_WORKFLOW_STEPS,
@@ -521,6 +524,9 @@ function autoFixPullRequest(value: unknown): PullRequest {
   if (typeof checksObj.state !== 'string' || !PR_CHECK_STATES.has(checksObj.state)) {
     throw invalidParams('pr.checks.state is invalid')
   }
+  if (checksObj.unknown !== undefined && typeof checksObj.unknown !== 'boolean') {
+    throw invalidParams('pr.checks.unknown must be boolean')
+  }
   if (!Array.isArray(checksObj.runs) || checksObj.runs.length > 200) {
     throw invalidParams('pr.checks.runs must be an array of at most 200 check runs')
   }
@@ -545,6 +551,7 @@ function autoFixPullRequest(value: unknown): PullRequest {
     ...(crossRepository !== undefined ? { crossRepository } : {}),
     checks: {
       state: checksObj.state as PullRequest['checks']['state'],
+      ...(checksObj.unknown === true ? { unknown: true } : {}),
       passed: nonNegInt(checksObj, 'passed'),
       failed: nonNegInt(checksObj, 'failed'),
       pending: nonNegInt(checksObj, 'pending'),
@@ -915,6 +922,33 @@ function taskId(o: Fields): string {
 
 function stepId(o: Fields): string {
   return string(o, 'stepId', 64)
+}
+
+function stepInputFiles(o: Fields) {
+  const files = o.attachments
+  if (files === undefined) return {}
+  if (
+    !Array.isArray(files) ||
+    files.length > MAX_STEP_INPUT_ATTACHMENTS ||
+    !files.every(isStepInputAttachment)
+  ) {
+    throw invalidParams('Invalid workflow step attachments.')
+  }
+  const ids = new Set<string>()
+  return {
+    attachments: files.map((file) => {
+      if (!file.attachmentId || file.path !== undefined || ids.has(file.attachmentId)) {
+        throw invalidParams('Expected distinct uploaded workflow attachment IDs.')
+      }
+      ids.add(file.attachmentId)
+      return {
+        kind: file.kind,
+        name: file.name.trim(),
+        attachmentId: file.attachmentId,
+        ...(file.mimeType ? { mimeType: file.mimeType } : {}),
+      }
+    }),
+  }
 }
 
 function optionalNote(o: Fields, key: string, max: number): string | undefined {
@@ -5062,7 +5096,52 @@ export function createValidators(platform: Platform): Validators {
         ...(crop ? { crop } : {}),
       }
     },
-    'bots.readAvatar': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.applyPackAvatar': (params) => {
+      const o = fields(params)
+      const palette = optionalString(o, 'palette', 32)
+      if (palette !== undefined && !isBotAvatarPalette(palette)) {
+        throw invalidParams('Invalid Bot avatar palette')
+      }
+      return {
+        botId: string(o, 'botId', ID_CHARS),
+        packId: string(o, 'packId', 64),
+        avatarId: string(o, 'avatarId', 64),
+        ...(palette !== undefined ? { palette } : {}),
+      }
+    },
+    'bots.readAvatar': (params) => {
+      const o = fields(params)
+      const file = optionalString(o, 'file', 120)
+      return {
+        botId: string(o, 'botId', ID_CHARS),
+        ...(file !== undefined ? { file } : {}),
+      }
+    },
+    'avatarPacks.list': (params) => {
+      if (params !== undefined && params !== null) fields(params)
+      return undefined
+    },
+    'avatarPacks.installFolder': (params) => {
+      const o = fields(params)
+      const folderPath = string(o, 'path', PATH_CHARS)
+      if (!folderPath.trim() || folderPath.includes('\0')) {
+        throw invalidParams('path must be a non-empty folder path')
+      }
+      return { path: folderPath }
+    },
+    'avatarPacks.installMarketplace': (params) => ({
+      id: string(fields(params), 'id', 64),
+    }),
+    'avatarPacks.remove': (params) => ({
+      id: string(fields(params), 'id', 64),
+    }),
+    'avatarPacks.asset': (params) => {
+      const o = fields(params)
+      return {
+        packId: string(o, 'packId', 64),
+        path: string(o, 'path', 256),
+      }
+    },
     'bots.listTargets': (params) => {
       if (params === undefined || params === null) return undefined
       const o = fields(params)
@@ -5444,6 +5523,7 @@ export function createValidators(platform: Platform): Validators {
         taskId: taskId(o),
         roundId: string(o, 'roundId', 64),
         outcome: string(o, 'outcome', 60),
+        ...stepInputFiles(o),
         ...(note === undefined ? {} : { note }),
       }
     },
@@ -5457,12 +5537,18 @@ export function createValidators(platform: Platform): Validators {
         roundId: string(o, 'roundId', 64),
         ...(note ? { note } : {}),
         ...(pick ? { pick } : {}),
+        ...stepInputFiles(o),
       }
     },
     'tasks.retry': (params) => {
       const o = fields(params)
       const note = optionalNote(o, 'note', TASK_NOTE_CHARS)
-      return { taskId: taskId(o), stepId: stepId(o), ...(note === undefined ? {} : { note }) }
+      return {
+        taskId: taskId(o),
+        stepId: stepId(o),
+        ...stepInputFiles(o),
+        ...(note === undefined ? {} : { note }),
+      }
     },
     'tasks.clearAsking': (params) => {
       const o = fields(params)

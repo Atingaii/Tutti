@@ -121,6 +121,7 @@ function kindLabelFor(
   if (kind === 'skill') return t('kind.skill')
   if (kind === 'workflow') return t('kind.workflow')
   if (kind === 'mcp-server') return t('kind.mcp')
+  if (kind === 'avatar-pack') return t('kind.avatarPack')
   if (kind === 'theme') return t('kind.theme')
   return t('kind.plugin')
 }

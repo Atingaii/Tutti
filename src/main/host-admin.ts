@@ -85,6 +85,7 @@ import {
   type ThemeInstallResult,
   type ThemeMarketplaceInstallResult,
 } from '@shared/themes'
+import { isRetiredHarness } from '@shared/agents'
 import { isHarnessId } from '@shared/thread'
 import type {
   SshAuditQuery,
@@ -118,6 +119,7 @@ import { isExecutableFile } from './executable'
 import { t } from './i18n'
 import { createLogger } from './log'
 import { MarketKeysError } from './market-keys'
+import { SshSecretsError } from './ssh-secrets'
 import type { SettingsStore } from './settings'
 import { assertSafeScratchRootOnDisk, SettingsError } from './settings-schema'
 import { parseOwnRelayInput } from './own-relay'
@@ -457,7 +459,7 @@ export class HostAdmin {
       if (error instanceof SettingsError) {
         return { error: { code: 'invalid_params', message: error.message } }
       }
-      if (error instanceof MarketKeysError) {
+      if (error instanceof MarketKeysError || error instanceof SshSecretsError) {
         return { error: { code: error.code, message: error.message } }
       }
       return { error: { code: 'internal', message: (error as Error)?.message ?? String(error) } }
@@ -795,7 +797,8 @@ export class HostAdmin {
       }
       case 'settings.setAgentBinary': {
         const { harnessId, path: file } = fields(params)
-        if (!isHarnessId(harnessId)) throw invalid(`Unknown harness "${String(harnessId)}"`)
+        if (!isHarnessId(harnessId) || isRetiredHarness(harnessId))
+          throw invalid(`Unknown harness "${String(harnessId)}"`)
         const program = await runnableProgram(typedPath(file, 'path', platform), platform)
         settings.setAgentBinary(harnessId, program)
         return this.hostPart()
@@ -1496,6 +1499,7 @@ export class HostAdmin {
         try {
           return await this.deps.sshVault.upsertCredential(input as SshCredentialUpsertInput)
         } catch (error) {
+          if (error instanceof SshSecretsError) throw error
           throw invalid(error instanceof Error ? error.message : String(error))
         }
       }

@@ -216,3 +216,17 @@ export function botDeliveryPr(delivery: BotDelivery | null | undefined): number 
 export function botDeliveryMerged(delivery: BotDelivery | null | undefined): boolean {
   return delivery?.steps.some((step) => step.kind === 'merge' && step.state === 'done') === true
 }
+
+export function botDeliveryHasSteps(delivery: BotDelivery | null | undefined): boolean {
+  return delivery?.steps.some((step) => step.kind !== 'cleanup') === true
+}
+
+export function isBotDeliveryPendingDecision(delivery: BotDelivery | null | undefined): boolean {
+  if (!delivery || delivery.empty === true) return false
+  if (delivery.cleanedAt !== undefined || delivery.choice === 'discard') return false
+  if (botDeliveryMerged(delivery)) return false
+  if (delivery.held === true) return true
+  const awaitingChoice =
+    delivery.choice === undefined && (delivery.rule === null || !botDeliveryHasSteps(delivery))
+  return awaitingChoice || botDeliveryStuck(delivery) !== null
+}

@@ -64,6 +64,7 @@ export function SshCredentialsPage() {
   const [authType, setAuthType] = useState<SshAuthType>('managed_key')
   const [privateKey, setPrivateKey] = useState('')
   const [passphrase, setPassphrase] = useState('')
+  const [clearPassphrase, setClearPassphrase] = useState(false)
   const [password, setPassword] = useState('')
   const [keyFilePath, setKeyFilePath] = useState('')
   const [agentProvider, setAgentProvider] = useState<SshAgentProvider>('system')
@@ -77,6 +78,7 @@ export function SshCredentialsPage() {
     setAuthType('managed_key')
     setPrivateKey('')
     setPassphrase('')
+    setClearPassphrase(false)
     setPassword('')
     setKeyFilePath('')
     setAgentProvider('system')
@@ -91,6 +93,7 @@ export function SshCredentialsPage() {
     setAuthType(cred.authType)
     setPrivateKey('')
     setPassphrase('')
+    setClearPassphrase(false)
     setPassword('')
     setKeyFilePath(cred.keyFilePath ?? '')
     setAgentProvider(cred.agentProvider ?? 'system')
@@ -134,7 +137,11 @@ export function SshCredentialsPage() {
             : authType === 'key_file'
               ? {
                   keyFilePath: keyFilePath.trim(),
-                  ...(passphrase ? { passphrase } : {}),
+                  ...(passphrase
+                    ? { passphrase }
+                    : clearPassphrase && editing?.authType === 'key_file' && editing.hasPassphrase
+                      ? { clearPassphrase: true }
+                      : {}),
                 }
               : {
                   agentProvider,
@@ -376,7 +383,10 @@ export function SshCredentialsPage() {
                   key={kind}
                   type="button"
                   aria-pressed={authType === kind}
-                  onClick={() => setAuthType(kind)}
+                  onClick={() => {
+                    setAuthType(kind)
+                    setClearPassphrase(false)
+                  }}
                   className={cn(
                     'whitespace-nowrap rounded-lg px-2 py-1.5 transition-colors',
                     authType === kind
@@ -471,18 +481,44 @@ export function SshCredentialsPage() {
                     className="h-8.5 rounded-lg border border-border-default bg-surface px-2.5 font-mono text-ui text-foreground outline-none focus:border-(--focus)"
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-hint">
-                  <span className="font-medium text-secondary">
-                    {t('sshServers.credentials.passphraseLabel')}
-                  </span>
+                <div className="flex flex-col gap-1 text-hint">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="ssh-key-file-passphrase" className="font-medium text-secondary">
+                      {t('sshServers.credentials.passphraseLabel')}
+                    </label>
+                    {editing?.authType === 'key_file' && editing.hasPassphrase && !passphrase && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearPassphrase((prev) => !prev)
+                        }}
+                        className="cursor-pointer rounded-md px-2 py-0.5 text-hint font-medium text-secondary transition-colors hover:bg-hover hover:text-foreground"
+                      >
+                        {clearPassphrase
+                          ? t('sshServers.credentials.keepPassphraseAction')
+                          : t('sshServers.credentials.clearPassphraseAction')}
+                      </button>
+                    )}
+                  </div>
                   <input
+                    id="ssh-key-file-passphrase"
                     type="password"
                     value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                    placeholder={t('sshServers.credentials.optional')}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      setPassphrase(next)
+                      if (next && clearPassphrase) setClearPassphrase(false)
+                    }}
+                    placeholder={
+                      editing?.authType === 'key_file' && editing.hasPassphrase
+                        ? clearPassphrase
+                          ? t('sshServers.credentials.passphraseWillClearPlaceholder')
+                          : t('sshServers.credentials.keepExistingPlaceholder')
+                        : t('sshServers.credentials.optional')
+                    }
                     className="h-8.5 rounded-lg border border-border-default bg-surface px-2.5 text-ui text-foreground outline-none focus:border-(--focus)"
                   />
-                </label>
+                </div>
               </>
             )}
 

@@ -24,7 +24,9 @@ export function PreviewOnly({
   return (
     <section className="mx-sec">
       <h2 className="text-heading font-medium">{t('multi.preview')}</h2>
-      <p className="text-small text-secondary">{t('multi.previewNote')}</p>
+      <p className="text-small text-secondary">
+        {rows.some((i) => i.kind === 'avatar-pack') ? t('multi.packGuide') : t('multi.previewNote')}
+      </p>
       <div className="mx-grid mt-3">
         {rows.map((i) => (
           <article key={i.id} className="rounded-xl border border-border bg-card p-3 text-ui">

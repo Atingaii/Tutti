@@ -164,6 +164,7 @@ import {
   validateScratchRootPath,
   type ScratchRootIssue,
 } from '../agent-host/scratch'
+import { isRetiredHarness } from '@shared/agents'
 import {
   AUTO_AGENT_HARNESSES,
   HARNESS_IDS,
@@ -551,6 +552,89 @@ const isUsageIndicators: Check = (value, path) =>
     ? null
     : `"${path}" must list indicators of ${USAGE_INDICATORS_LIST}, each at most once`
 
+const MAX_DISABLED_LOG_AGENTS = 64
+const MAX_CUSTOM_LOG_PATH_AGENTS = 64
+const MAX_CUSTOM_LOG_PATHS_PER_AGENT = 32
+const MAX_CUSTOM_LOG_PATH_CHARS = 1024
+
+const isAgentIdString = (value: unknown): value is AgentId =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= 128
+
+const isDisabledLogAgents: Check = (value, path) => {
+  if (!Array.isArray(value) || value.length > MAX_DISABLED_LOG_AGENTS) {
+    return `"${path}" must be an array of at most ${MAX_DISABLED_LOG_AGENTS} agent ids`
+  }
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (!isAgentIdString(item)) return `"${path}" entries must be non-empty agent ids`
+    if (seen.has(item)) return `"${path}" must not repeat "${item}"`
+    seen.add(item)
+  }
+  return null
+}
+
+function readDisabledLogAgents(value: unknown): AgentId[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: AgentId[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (!isAgentIdString(item)) continue
+    const trimmed = item.trim() as AgentId
+    if (seen.has(trimmed)) continue
+    seen.add(trimmed)
+    out.push(trimmed)
+    if (out.length >= MAX_DISABLED_LOG_AGENTS) break
+  }
+  return out
+}
+
+const isCustomLogPaths: Check = (value, path) => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return `"${path}" must be an object mapping agent ids to path arrays`
+  }
+  const entries = Object.entries(value)
+  if (entries.length > MAX_CUSTOM_LOG_PATH_AGENTS) {
+    return `"${path}" may configure at most ${MAX_CUSTOM_LOG_PATH_AGENTS} agents`
+  }
+  for (const [agentId, paths] of entries) {
+    if (!isAgentIdString(agentId)) return `"${path}" contains an invalid agent id "${agentId}"`
+    if (!Array.isArray(paths) || paths.length > MAX_CUSTOM_LOG_PATHS_PER_AGENT) {
+      return `"${path}.${agentId}" must be an array of at most ${MAX_CUSTOM_LOG_PATHS_PER_AGENT} paths`
+    }
+    for (const p of paths) {
+      if (typeof p !== 'string' || p.trim().length === 0 || p.length > MAX_CUSTOM_LOG_PATH_CHARS) {
+        return `"${path}.${agentId}" entries must be non-empty path strings`
+      }
+    }
+  }
+  return null
+}
+
+function readCustomLogPaths(value: unknown): Partial<Record<AgentId, string[]>> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const out: Partial<Record<AgentId, string[]>> = {}
+  let agentCount = 0
+  for (const [agentId, rawPaths] of Object.entries(value)) {
+    if (!isAgentIdString(agentId) || !Array.isArray(rawPaths)) continue
+    const cleaned: string[] = []
+    const seen = new Set<string>()
+    for (const item of rawPaths) {
+      if (typeof item !== 'string') continue
+      const trimmed = item.trim()
+      if (!trimmed || trimmed.length > MAX_CUSTOM_LOG_PATH_CHARS || seen.has(trimmed)) continue
+      seen.add(trimmed)
+      cleaned.push(trimmed)
+      if (cleaned.length >= MAX_CUSTOM_LOG_PATHS_PER_AGENT) break
+    }
+    if (cleaned.length > 0) {
+      out[agentId as AgentId] = cleaned
+      agentCount++
+      if (agentCount >= MAX_CUSTOM_LOG_PATH_AGENTS) break
+    }
+  }
+  return out
+}
+
 // Stored values read leniently, so a file a later version wrote keeps what this one knows.
 const LENIENT_FIELDS: Partial<Record<FieldSection, Record<string, (value: unknown) => unknown>>> = {
   appearance: {
@@ -560,6 +644,8 @@ const LENIENT_FIELDS: Partial<Record<FieldSection, Record<string, (value: unknow
   },
   usage: {
     indicators: readUsageIndicators,
+    disabledLogAgents: readDisabledLogAgents,
+    customLogPaths: readCustomLogPaths,
   },
 }
 
@@ -711,6 +797,7 @@ const SECTION_FIELDS = {
     alwaysOnTop: isBoolean,
     sidebarHover: isBoolean,
     sidebarAutoFollow: isBoolean,
+    sidebarActivityTime: isBoolean,
     closeSidePanelWithLastTab: isBoolean,
     thisComputerName: oneOf(...THIS_COMPUTER_NAMES),
     sidebarOrder: isSidebarOrder,
@@ -749,6 +836,8 @@ const SECTION_FIELDS = {
   diagnostics: { verboseUntil: isVerboseUntil },
   usage: {
     fromComputer: isBoolean,
+    disabledLogAgents: isDisabledLogAgents,
+    customLogPaths: isCustomLogPaths,
     sidebar: oneOf('today', 'cost', 'limit', 'off'),
     limits: oneOf('used', 'left'),
     tokenUnit: oneOf(...TOKEN_UNITS),
@@ -2476,6 +2565,7 @@ export function withFirstStart(current: SettingsFile, found: unknown): SettingsF
     (id) =>
       wanted.has(id) &&
       !AUTO_AGENT_HARNESSES.includes(id) &&
+      !isRetiredHarness(id) &&
       next.agents[id]?.enabled === undefined,
   )
   for (const id of added) next.agents[id] = { ...next.agents[id], enabled: true }
@@ -3177,6 +3267,8 @@ export function hostSettings(settings: SettingsFile, systemLocale: Locale): Host
     usage: {
       fromComputer: settings.usage.fromComputer,
       limits: settings.usage.limits,
+      disabledLogAgents: [...(settings.usage.disabledLogAgents ?? [])],
+      customLogPaths: structuredClone(settings.usage.customLogPaths ?? {}),
     },
     sessionTitles: settings.general.sessionTitles,
     promptSuggestions: settings.general.promptSuggestions,

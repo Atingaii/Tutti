@@ -1011,10 +1011,86 @@
 .ui-as-chat-folder-row {
   contain: layout style;
 }
+/* While a project folder shows all rows, stick its header to the top of the sidebar scroller with
+   an opaque sidebar ground, a bottom hairline only while stuck, and a compact Show less button
+   before the hover tools without shifting layout or dodging the pointer. */
+.ui-as.ui-as .ui-as-chat-folder-row[data-sticky] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  align-items: center;
+  background: var(--bg-sidebar);
+}
+.ui-as.ui-as .ui-as-chat-folder-row[data-sticky][data-stuck] {
+  box-shadow: inset 0 -1px 0 0 var(--border-subtle);
+}
+.ui-as.ui-as .ui-as-chat-folder-row[data-sticky]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--sidebar-item-radius);
+  background: transparent;
+  pointer-events: none;
+}
+.ui-as.ui-as
+  .ui-as-chat-folder-row[data-sticky]:is(:hover, :has(:focus-visible), [data-menu])::before {
+  background: var(--hover);
+}
+.ui-as.ui-as .ui-as-chat-folder-row[data-sticky] > .ui-as-chat-folder {
+  position: relative;
+  z-index: 1;
+  padding-right: 6px;
+  background: transparent;
+}
+.ui-as.ui-as .ui-as-chat-folder-row[data-sticky] .tutti-row-end {
+  min-width: 0;
+}
+.ui-as.ui-as .ui-as-chat-folder-row[data-sticky] .tutti-row-end[data-empty] {
+  display: none;
+}
+.ui-as.ui-as .ui-as-chat-folder-row[data-sticky] > .ui-as-chat-row__tools {
+  position: relative;
+  top: auto;
+  right: auto;
+  z-index: 1;
+  flex: none;
+  padding-right: 4px;
+}
+.tutti-folder-show-less {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  margin-right: 4px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  transition: color var(--duration-fast) ease;
+}
+.tutti-folder-show-less:hover {
+  color: var(--fill-ink);
+}
 @media (hover: none), (pointer: coarse), (max-width: 719px) {
   /* An empty status slot leaves row content and badges flush against the always-visible tools. */
   :is(.ui-as-chat-row, .ui-as-chat-folder-row) .tutti-row-end[data-empty] {
     display: none;
+  }
+  /* Archive moves into More with the pin, so a session row keeps room for More alone; App Shell
+     counts it among the visible tools otherwise. */
+  .ui-as-chat-row__archive {
+    display: none;
+  }
+  .ui-as.ui-as
+    .ui-as-chat-row:has(> .ui-as-chat-row__tools > .ui-as-chat-row__archive)
+    .ui-as-chat-row__link {
+    padding-right: 34px;
   }
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 720px) {
@@ -1030,11 +1106,21 @@
   .ui-as-chat-folder-row[data-has-tools]:is(:hover, :has(:focus-visible), [data-menu])
     .tutti-row-end {
     opacity: 0;
+    pointer-events: none;
     transition: none;
   }
+  .ui-as.ui-as .ui-as-chat-folder-row[data-sticky] > .ui-as-chat-row__tools {
+    pointer-events: none;
+  }
+  .ui-as.ui-as
+    .ui-as-chat-folder-row[data-sticky]:is(:hover, :has(:focus-visible), [data-menu])
+    > .ui-as-chat-row__tools {
+    pointer-events: auto;
+  }
   /* Badged rows stay flush right while idle, then swap the end slot to 42 px (+ 8 px gap + 6 px
-     padding = 56 px) for two tools or 16 px (+ 8 px + 6 px = 30 px) for a single More button
-     without animating layout properties so badges clear the tools without per-frame reflows. */
+     padding = 56 px) for two tools, 68 px for three or 16 px (+ 8 px + 6 px = 30 px) for a single
+     More button without animating layout properties so badges clear the tools without per-frame
+     reflows. */
   .ui-as-chat-row[data-has-badges] {
     .tutti-row-end {
       min-width: 16px;
@@ -1065,13 +1151,23 @@
         margin-left: 0;
       }
     }
+    &[data-has-tools='3']:is(:hover, :has(:focus-visible), [data-menu], [data-badge-open]) {
+      .tutti-row-end {
+        min-width: 68px;
+      }
+      .tutti-row-end[data-empty] {
+        width: 68px;
+        margin-left: 0;
+      }
+    }
     &[data-has-tools]:is(:hover, :has(:focus-visible), [data-menu]) .tutti-row-end {
       opacity: 0;
       transition: none;
     }
   }
   /* Plain rows mask their trailing end under the hover tools statically without per-frame
-     custom-property gradient interpolation. Single-action rows narrow the fade by 26 px. */
+     custom-property gradient interpolation. Single-action rows narrow the fade by 26 px, rows with
+     three tools widen it by 26 px. */
   .ui-as-chat-row[data-has-tools]:not([data-has-badges]):is(
       :hover,
       :has(:focus-visible),
@@ -1088,10 +1184,25 @@
     .tutti-row-body {
     mask-image: linear-gradient(to right, black calc(100% - 40px), transparent calc(100% - 24px));
   }
-  /* 悬停普通行出现工具按钮时，行尾远端主机轻胶囊与低调 Bot 徽标直接隐去，避免被 50px 渐变遮罩截出残缺左半截。 */
+  .ui-as-chat-row[data-has-tools='3']:not([data-has-badges]):is(
+      :hover,
+      :has(:focus-visible),
+      [data-menu]
+    )
+    .tutti-row-body {
+    mask-image: linear-gradient(to right, black calc(100% - 92px), transparent calc(100% - 76px));
+  }
+  /* Under the hover tools the host pill, draft tag, pin mark and time hide at once, not half-cut by the 50 px fade. */
   .ui-as-chat-row[data-has-tools]:is(:hover, :has(:focus-visible), [data-menu])
-    :is(.tutti-host-pill, .tutti-bot-tag, .tutti-draft-tag, .tutti-project-pin-mark) {
+    :is(
+      .tutti-host-pill,
+      .tutti-bot-tag,
+      .tutti-draft-tag,
+      .tutti-project-pin-mark,
+      .tutti-row-time
+    ) {
     opacity: 0;
+    pointer-events: none;
     transition: none;
   }
   /* The tools go in the frame the row is left, so no tool shows over the title coming back. */
@@ -1102,8 +1213,37 @@
     transition: opacity var(--duration-fast) ease;
   }
 }
+.tutti-draft-tag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  font-size: var(--text-caption);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  transition: opacity var(--duration-fast) ease;
+}
+.tutti-draft-tag[data-surface] {
+  background: var(--bg-surface);
+}
+.tutti-draft-tag--interactive {
+  cursor: pointer;
+}
 .tutti-project-pin-mark {
   color: var(--faint);
+  transition: opacity var(--duration-fast) ease;
+}
+.tutti-row-time {
+  flex-shrink: 0;
+  font-size: var(--text-caption);
+  line-height: 1.2;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   transition: opacity var(--duration-fast) ease;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1121,8 +1261,11 @@
   .tutti-bot-section-running,
   .tutti-bot-size-tool,
   .tutti-projects-sort,
+  .tutti-projects-toggle-all,
+  .tutti-folder-show-less,
   .tutti-host-label__state,
   .tutti-project-pin-mark,
+  .tutti-row-time,
   .tutti-side-label__arrow,
   .tutti-pg-head,
   .tutti-pg-head__arrow,
@@ -1147,8 +1290,11 @@
     .tutti-bot-section-running,
     .tutti-bot-size-tool,
     .tutti-projects-sort,
+    .tutti-projects-toggle-all,
+    .tutti-folder-show-less,
     .tutti-host-label__state,
     .tutti-project-pin-mark,
+    .tutti-row-time,
     .tutti-side-label__arrow,
     .tutti-pg-head,
     .tutti-pg-head__arrow,
@@ -1388,6 +1534,20 @@ li[data-row-exit='dust'] > * {
   background: var(--shell-accent-soft);
   color: var(--shell-accent);
 }
+.tutti-projects-toggle-all {
+  flex: none;
+  margin: -4px 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-fast) ease,
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
+}
+.tutti-projects-label:is(:hover, :has(:focus-visible), [data-menu]) .tutti-projects-toggle-all {
+  opacity: 1;
+  pointer-events: auto;
+}
 /* Multi-host computer list: space host sections via container gap and draw inter-host hairlines
    outside each section's border box so drag feedback and placeholders keep identical metrics. */
 .tutti-side-list .tutti-side-hosts {
@@ -1454,8 +1614,10 @@ li[data-row-exit='dust'] > * {
   flex-direction: column;
 }
 @media (hover: none), (pointer: coarse), (max-width: 719px) {
-  .tutti-projects-sort {
+  .tutti-projects-sort,
+  .tutti-projects-toggle-all {
     opacity: 1;
+    pointer-events: auto;
   }
 }
 .tutti-host-head {
@@ -1542,6 +1704,9 @@ li[data-row-exit='dust'] > * {
 .ui-as-app[data-collapsed] .tutti-add-project,
 .ui-as-app[data-collapsed] .tutti-locate-session,
 .ui-as-app[data-collapsed] .tutti-projects-sort,
+.ui-as-app[data-collapsed] .tutti-projects-toggle-all,
+.ui-as-app[data-collapsed] .tutti-folder-show-less,
+.ui-as-app[data-collapsed] .tutti-draft-tag,
 .ui-as-app[data-collapsed] .tutti-bot-size-tool,
 .ui-as-app[data-collapsed] .tutti-bot-section-running,
 .ui-as-app[data-collapsed] .tutti-bot-row__expand,
@@ -13789,8 +13954,8 @@ button.tutti-ctx__part-row:focus-visible {
   flex: none;
   flex-direction: column;
 }
-.tutti-side-sortable[data-dragging],
-.tutti-side-hosts > .ui-as-side__group[data-dragging] {
+.tutti-side-sortable:is([data-dragging], [data-dnd-dragging]),
+.tutti-side-hosts > .ui-as-side__group:is([data-dragging], [data-dnd-dragging]) {
   border-radius: var(--radius-code);
   background: var(--bg-surface);
   box-shadow: var(--elevation-float);
@@ -13834,56 +13999,70 @@ button.tutti-ctx__part-row:focus-visible {
 .tutti-sort-row {
   position: relative;
 }
-.tutti-sort-row[data-dragging] {
-  opacity: 0.4;
+.tutti-sort-row[data-sort-active] {
+  transition: translate 250ms cubic-bezier(0.25, 1, 0.5, 1);
+  will-change: translate;
 }
-.tutti-sort-row[data-dragging] .ui-as-chat-row__tools {
-  opacity: 0 !important;
+.tutti-sort-row[data-shift] {
+  translate: 0 var(--tutti-sort-shift, 0px);
+}
+.tutti-sort-row[data-sort-slot] > * {
+  visibility: hidden;
   pointer-events: none;
 }
-.tutti-sort-row[data-drop]::after {
-  content: '';
-  position: absolute;
-  right: 6px;
-  z-index: 10;
-  height: 2px;
-  border-radius: calc(var(--radius) / 6);
-  background: var(--shell-accent);
+[data-sort-slot]:not(.tutti-sort-row) > .ui-as-chat-row {
+  visibility: hidden;
   pointer-events: none;
 }
-.tutti-sort-row[data-drop]::before {
-  content: '';
-  position: absolute;
-  z-index: 11;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--shell-accent);
+.tutti-sort-lifted {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  height: var(--sidebar-row-height);
+  border-radius: var(--radius-code);
+  background: var(--bg-surface);
+  box-shadow: var(--elevation-float);
+  color: var(--fill-ink);
   pointer-events: none;
+  user-select: none;
+  will-change: transform;
+  --agent-dot-ring: var(--bg-surface);
 }
-.tutti-sort-row[data-drop][data-indent]::after {
-  left: 28px;
+.tutti-sort-lifted[data-settling='slot'] {
+  transition: transform 250ms ease;
 }
-.tutti-sort-row[data-drop][data-indent]::before {
-  left: 24px;
+.tutti-sort-lifted[data-settling='fade'] {
+  opacity: 0;
+  transition:
+    transform 250ms ease,
+    opacity 180ms ease;
 }
-.tutti-sort-row[data-drop]:not([data-indent])::after {
-  left: 8px;
+.ui-as.tutti-sort-lifted > .ui-as-side__item.tutti-sort-lifted__row {
+  height: var(--sidebar-row-height);
+  padding-right: 6px;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--fill-ink);
+  transition: none;
 }
-.tutti-sort-row[data-drop]:not([data-indent])::before {
-  left: 4px;
+.tutti-sort-lifted .tutti-row-body {
+  mask-image: none !important;
 }
-.tutti-sort-row[data-drop='before']::after {
-  top: -1px;
+.tutti-sort-lifted .tutti-row-end {
+  opacity: 1 !important;
 }
-.tutti-sort-row[data-drop='before']::before {
-  top: -3px;
+.tutti-sort-lifted .tutti-row-end[data-empty] {
+  display: none;
 }
-.tutti-sort-row[data-drop='after']::after {
-  bottom: -1px;
+@media (prefers-reduced-motion: reduce) {
+  .tutti-sort-row[data-sort-active],
+  .tutti-sort-lifted {
+    transition: none !important;
+  }
 }
-.tutti-sort-row[data-drop='after']::before {
-  bottom: -3px;
+:root[data-reduce-motion='always'] :is(.tutti-sort-row[data-sort-active], .tutti-sort-lifted) {
+  transition: none !important;
 }
 body[data-sidebar-sorting] .ui-as-chat-row > .ui-as-chat-row__tools,
 body[data-sidebar-sorting] .ui-as-chat-folder-row > .ui-as-chat-row__tools {
@@ -13893,6 +14072,15 @@ body[data-sidebar-sorting] .ui-as-chat-folder-row > .ui-as-chat-row__tools {
 body[data-sidebar-sorting] .ui-as-chat-row .tutti-row-body,
 body[data-sidebar-sorting] .tutti-bot-row :is(.tutti-bot-row__head, .tutti-bot-row__sub) {
   mask-image: none !important;
+}
+body[data-sidebar-sorting] .tutti-glide-fill {
+  opacity: 0 !important;
+}
+body[data-sidebar-sorting]
+  .ui-as.ui-as
+  .ui-as-side__item:hover:not([aria-current='page']):not([data-multi-selected]) {
+  background: transparent;
+  color: var(--sidebar-item-fg);
 }
 
 /* 侧栏可选单层项目分组（方案 A：无彩色竖条的克制层级，折叠态聚合透出运行/待审批圆点）。 */

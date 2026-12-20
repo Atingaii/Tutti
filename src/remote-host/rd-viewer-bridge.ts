@@ -21,12 +21,19 @@ import {
 } from '@shared/remote-desktop'
 import type { MuxStream } from '@shared/remote/stream-mux'
 import type { LogFn } from '../agent-host/storage'
-import type { HostClient } from './client'
+import type { HostClient, HostRouteInfo } from './client'
 import type { DataLaneRouteKind } from './data-lane'
 
 function toViewerRouteKind(route: DataLaneRouteKind): RemoteDesktopRouteKind {
   if (route === 'official-relay' || route === 'main-relay') return 'relay'
   return route
+}
+
+function rpcFallbackRoute(info: HostRouteInfo): RemoteDesktopRouteKind | null {
+  if (!info.online || info.supportsDataLane || info.onOfficialRelay) return null
+  return info.routeKind === 'main-relay' || info.routeKind === 'official-relay'
+    ? null
+    : info.routeKind
 }
 
 function viewerErrorOf(error: unknown): RemoteDesktopViewerError {
@@ -137,8 +144,9 @@ export function attachRemoteDesktopViewerPort(
   void (async () => {
     const info = client.hostRouteInfo(hostId)
     // Legacy host without Data Lane support: ONLY allow RPC fallback on non-official-relay paths!
-    if (info.online && !info.supportsDataLane && !info.onOfficialRelay) {
-      sendToRenderer({ type: 'fallback-rpc', routeKind: 'direct' })
+    const fallback = rpcFallbackRoute(info)
+    if (fallback) {
+      sendToRenderer({ type: 'fallback-rpc', routeKind: fallback })
       cleanup()
       return
     }
@@ -151,7 +159,7 @@ export function attachRemoteDesktopViewerPort(
     const viewerId = `rd_${randomUUID().replaceAll('-', '').slice(0, 16)}`
     const controlMeta: Record<string, unknown> = {
       viewerId,
-      mode: params?.mode ?? 'control',
+      mode: params?.mode ?? 'view',
       ...(params?.takeOver === true ? { takeOver: true } : {}),
       ...(params?.quality ? { quality: params.quality } : {}),
       ...(params?.codec ? { codec: params.codec } : {}),
@@ -182,12 +190,9 @@ export function attachRemoteDesktopViewerPort(
     } catch (error) {
       if (closed || aborting.signal.aborted) return
       // Fallback to RPC ONLY if host lacks Data Lane on a non-official-relay route.
-      if (
-        error instanceof PortRequestError &&
-        error.code === 'unavailable' &&
-        !client.hostRouteInfo(hostId).onOfficialRelay
-      ) {
-        sendToRenderer({ type: 'fallback-rpc', routeKind: 'direct' })
+      const latestFallback = rpcFallbackRoute(client.hostRouteInfo(hostId))
+      if (error instanceof PortRequestError && error.code === 'unavailable' && latestFallback) {
+        sendToRenderer({ type: 'fallback-rpc', routeKind: latestFallback })
         cleanup()
         return
       }

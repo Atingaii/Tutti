@@ -2,7 +2,7 @@
 
 import type { PinnedSessionSortMode, SessionSummary } from './agent-host'
 import { isProjectPinned } from './session-pin'
-import { SIDEBAR_ROWS_SHOWN } from './sidebar-reveal'
+import { SIDEBAR_MIN_HIDDEN_ROWS, SIDEBAR_ROWS_SHOWN } from './sidebar-reveal'
 import type { TaskSummary } from './workflow'
 import { allTaskStepSessionIds } from './workflow-step-rows'
 
@@ -20,9 +20,53 @@ export function isNewSessionDraft(id: string): boolean {
   return id === NEW_SESSION_DRAFT || id.startsWith(NEW_SESSION_DRAFT_PREFIX)
 }
 
+const NEW_SESSION_PROJECT_PREFIX = `${NEW_SESSION_DRAFT_PREFIX}project:`
+const NEW_SESSION_SCRATCH_PREFIX = `${NEW_SESSION_DRAFT_PREFIX}scratch:`
+const NEW_SESSION_SUB_PREFIX = `${NEW_SESSION_DRAFT_PREFIX}sub:`
+
+/**
+ * Whether `id` is a trackable New session draft key (`new`, `new:project:<path>`,
+ * `new:scratch:<host|local>`, or `new:sub:<parentId>`).
+ */
+export function isTrackableNewSessionDraftId(id: string): boolean {
+  if (id === NEW_SESSION_DRAFT) return true
+  // The workspace scopes draft keys by both its primary and the target host.
+  if (id.startsWith(NEW_SESSION_DRAFT_PREFIX + '[')) {
+    try {
+      const fields: unknown = JSON.parse(id.slice(NEW_SESSION_DRAFT_PREFIX.length))
+      if (!Array.isArray(fields) || !fields.every((v) => typeof v === 'string' && v.length > 0))
+        return false
+      return fields.length === 3
+        ? fields[2] === 'new' || fields[2] === 'scratch'
+        : fields.length === 4 && (fields[2] === 'project' || fields[2] === 'sub')
+    } catch {
+      return false
+    }
+  }
+  if (id.startsWith(NEW_SESSION_PROJECT_PREFIX)) {
+    return id.length > NEW_SESSION_PROJECT_PREFIX.length
+  }
+  if (id.startsWith(NEW_SESSION_SCRATCH_PREFIX)) {
+    return id.length > NEW_SESSION_SCRATCH_PREFIX.length
+  }
+  if (id.startsWith(NEW_SESSION_SUB_PREFIX)) {
+    return id.length > NEW_SESSION_SUB_PREFIX.length
+  }
+  return false
+}
+
 /** Whether `id` refers to a real session draft tracked by the sidebar (excluding `new` and `bot:`). */
 export function isTrackableSessionDraftId(id: string): boolean {
   return id.length > 0 && !isNewSessionDraft(id) && !id.startsWith(BOT_DRAFT_PREFIX)
+}
+
+/**
+ * Whether `id` is tracked in the live reactive sidebar draft set: real sessions plus scoped or
+ * fallback New session drafts (`new`, `new:project:<path>`, `new:scratch:<host|local>`,
+ * `new:sub:<parentId>`), excluding `bot:` and empty or malformed keys.
+ */
+export function isTrackableDraftId(id: string): boolean {
+  return isTrackableSessionDraftId(id) || isTrackableNewSessionDraftId(id)
 }
 
 /** Minimal composer draft fields checked to determine whether a session holds an unsent draft. */
@@ -86,7 +130,7 @@ export function createDraftedSessionTracker(options?: {
     const next = new Set<string>()
     if (!options?.hydrate) return next
     for (const id of options.hydrate()) {
-      if (isTrackableSessionDraftId(id)) next.add(id)
+      if (isTrackableDraftId(id)) next.add(id)
     }
     return next
   }
@@ -113,7 +157,7 @@ export function createDraftedSessionTracker(options?: {
       }
     },
     setDrafted(sessionId, drafted) {
-      if (!isTrackableSessionDraftId(sessionId)) return false
+      if (!isTrackableDraftId(sessionId)) return false
       ensureHydrated()
       if (current.has(sessionId) === drafted) return false
       const next = new Set(current)
@@ -167,7 +211,11 @@ export interface DebouncedDraftStore<TDraft extends DraftContentSummary> {
   draftedSessions(): string[]
   draftedIds(): ReadonlySet<string>
   subscribeDraftedIds(listener: () => void): () => void
-  handleStorageChange(eventKey: string | null, newValue: string | null): void
+  /**
+   * Treats a cross-window storage notification as invalidation for `eventKey` (or all clean
+   * entries when `null`) and reconciles cached content and `draftedIds()` from current storage.
+   */
+  handleStorageChange(eventKey: string | null): void
   listenerCount(): number
 }
 
@@ -189,6 +237,9 @@ export function createDebouncedDraftStore<TDraft extends DraftContentSummary>(
   const key = (sessionId: string) => `${prefix}${sessionId}`
 
   const memory = new Map<string, TDraft>()
+  // Tracks drafts with unpersisted edits or failed/oversized writes so clean flushed drafts can
+  // stay cached in `memory` without blocking cross-window storage synchronization.
+  const dirty = new Set<string>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
 
   const safeStorage = (): DraftKeyValueStorage | null => {
@@ -237,17 +288,25 @@ export function createDebouncedDraftStore<TDraft extends DraftContentSummary>(
   const draftedSessions = (): string[] =>
     draftIds().filter((id) => isTrackableSessionDraftId(id) && hasDraftContent(read(id)))
 
-  const tracker = createDraftedSessionTracker({ hydrate: draftedSessions })
+  const trackedDrafts = (): string[] =>
+    draftIds().filter((id) => isTrackableDraftId(id) && hasDraftContent(read(id)))
+
+  const tracker = createDraftedSessionTracker({ hydrate: trackedDrafts })
 
   const flush = (sessionId: string): void => {
     const timer = timers.get(sessionId)
     if (timer) clearTimeout(timer)
     timers.delete(sessionId)
+    if (!dirty.has(sessionId)) return
     const draft = memory.get(sessionId)
-    if (draft === undefined) return
+    if (draft === undefined) {
+      dirty.delete(sessionId)
+      return
+    }
     if (options.isEmptyForPersistence(draft)) {
       removeStored(key(sessionId))
       memory.delete(sessionId)
+      dirty.delete(sessionId)
       tracker.setDrafted(sessionId, false)
       return
     }
@@ -262,7 +321,9 @@ export function createDebouncedDraftStore<TDraft extends DraftContentSummary>(
       const storage = safeStorage()
       if (storage) {
         storage.setItem(key(sessionId), value)
-        memory.delete(sessionId)
+        // Keep the flushed draft in memory so the next keystroke avoids re-reading and parsing storage.
+        memory.set(sessionId, persisted)
+        dirty.delete(sessionId)
       }
     } catch (error) {
       options.onWarn?.(`Could not save the draft for ${sessionId}; keeping it in memory`, error)
@@ -272,6 +333,7 @@ export function createDebouncedDraftStore<TDraft extends DraftContentSummary>(
 
   const write = (sessionId: string, draft: TDraft): void => {
     memory.set(sessionId, draft)
+    dirty.add(sessionId)
     tracker.setDrafted(sessionId, hasDraftContent(draft))
     const timer = timers.get(sessionId)
     if (timer) clearTimeout(timer)
@@ -286,20 +348,27 @@ export function createDebouncedDraftStore<TDraft extends DraftContentSummary>(
     if (timer) clearTimeout(timer)
     timers.delete(sessionId)
     memory.delete(sessionId)
+    dirty.delete(sessionId)
     removeStored(key(sessionId))
     tracker.setDrafted(sessionId, false)
   }
 
-  const handleStorageChange = (eventKey: string | null, newValue: string | null): void => {
+  const handleStorageChange = (eventKey: string | null): void => {
     if (eventKey === null) {
+      for (const sessionId of [...memory.keys()]) {
+        if (!dirty.has(sessionId)) memory.delete(sessionId)
+      }
       tracker.rehydrate()
       return
     }
     if (!eventKey.startsWith(prefix)) return
     const sessionId = eventKey.slice(prefix.length)
-    if (!isTrackableSessionDraftId(sessionId) || memory.has(sessionId)) return
-    const drafted = newValue !== null && hasDraftContent(options.parse(newValue))
-    tracker.setDrafted(sessionId, drafted)
+    if (dirty.has(sessionId)) return
+    // Treat the storage event as invalidation only: its snapshot may predate a newer local flush
+    // or clear that does not emit a storage event back to this window.
+    memory.delete(sessionId)
+    if (!isTrackableDraftId(sessionId)) return
+    tracker.setDrafted(sessionId, hasDraftContent(read(sessionId)))
   }
 
   return {
@@ -457,17 +526,54 @@ export function prioritizeDraftRows<
 
 /**
  * A group's rows: the first `rowsShown`, and past them any that must stay in sight (pinned,
- * waiting, running, active, or holding an unsent draft); every row once the group shows them all.
+ * waiting, running, active, or holding an unsent draft); every row once the group shows them all
+ * or when fewer than `minHidden` rows would actually be hidden.
  */
 export function limitSidebarRows<T>(
   tree: readonly T[],
   all: boolean,
   keep: (row: T) => boolean,
   rowsShown: number = SIDEBAR_ROWS_SHOWN,
+  minHidden: number = SIDEBAR_MIN_HIDDEN_ROWS,
 ): { rows: T[]; hidden: number } {
-  if (all || tree.length <= rowsShown) return { rows: [...tree], hidden: 0 }
+  if (all || tree.length < rowsShown + minHidden) return { rows: [...tree], hidden: 0 }
   const rows = tree.filter((node, i) => i < rowsShown || keep(node))
-  return { rows, hidden: tree.length - rows.length }
+  const hidden = tree.length - rows.length
+  if (hidden < minHidden) return { rows: [...tree], hidden: 0 }
+  return { rows, hidden }
+}
+
+/**
+ * Computes the visible rows and whether the group's "Show N more" / "Show less" toggle should
+ * appear. When `allShown` is true, collapsibility checks persistent keep-in-sight rows only
+ * (ignoring `shownId`) so selecting a tail row never hides "Show less"; once the user explicitly
+ * collapses while `shownId` is in the tail, pass `shownId: null` so the group actually collapses.
+ */
+export function resolveSidebarGroupRows<T extends SightSidebarRow>(
+  rows: readonly T[],
+  options: {
+    allShown: boolean
+    shownId: string | null
+    draftedIds?: ReadonlySet<string>
+    rowsShown?: number
+    minHidden?: number
+  },
+): { rows: T[]; hidden: number; collapsible: boolean } {
+  const {
+    allShown,
+    shownId,
+    draftedIds,
+    rowsShown = SIDEBAR_ROWS_SHOWN,
+    minHidden = SIDEBAR_MIN_HIDDEN_ROWS,
+  } = options
+  const keepRow = (row: T) => rowInSight(row, shownId, draftedIds)
+  const limited = limitSidebarRows(rows, allShown, keepRow, rowsShown, minHidden)
+  if (!allShown) {
+    return { ...limited, collapsible: limited.hidden > 0 }
+  }
+  const keepPersistent = (row: T) => rowInSight(row, null, draftedIds)
+  const collapsible = limitSidebarRows(rows, false, keepPersistent, rowsShown, minHidden).hidden > 0
+  return { ...limited, collapsible }
 }
 
 /**

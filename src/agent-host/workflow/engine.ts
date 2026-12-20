@@ -37,6 +37,7 @@ import {
   type WorkflowDefaultStepAgent,
   type WorkflowOutcome,
   type WorkflowStep,
+  type StepInputAttachment,
   type StepPick,
   type StuckReason,
   type TaskEnd,
@@ -66,6 +67,7 @@ import {
 } from '@shared/permission-modes'
 import type { Platform } from '@shared/platform'
 import type { AgentId, SessionProviderView } from '@shared/thread'
+import type { MaterializedStepAttachment } from '../attachments'
 import { HostError, invalidParams, notFound } from '../errors'
 import { t } from '../i18n'
 import { isInside, pathKey, samePath } from '../paths'
@@ -278,7 +280,20 @@ export interface TaskEvents {
   sessionBound?(sessionId: string): void
 }
 
+export interface TaskAttachments {
+  /** Validates an uploaded host attachment id and materializes it into a durable readable file path. */
+  materialize(attachmentId: string): Promise<MaterializedStepAttachment>
+  /** Releases draft attachment records once the task has persisted their materialized paths. */
+  release?(ids: readonly string[]): Promise<void>
+  /**
+   * Reads bounded UTF-8 text from an uploaded attachment already materialized inside this host's
+   * sent folder, for forwarding into remote workflow steps that cannot read the coordinator's disk.
+   */
+  readRemoteText?(attachment: StepInputAttachment, maxBytes: number): Promise<string | null>
+}
+
 export interface TaskEngineDeps {
+  attachments?: TaskAttachments
   store: {
     put(task: TaskRecord): Promise<null>
     all(): Promise<TaskRecord[]>
@@ -1552,11 +1567,18 @@ export class TaskEngine implements TaskSessionHooks {
     task: TaskRecord,
     stepId: string,
     lane: string,
-    extra: { sentBack?: SentBack; retryNote?: string | null },
+    extra: { sentBack?: SentBack; retryNote?: string | null; inputFiles?: StepInputAttachment[] },
   ): void {
     const existing = task.waiting.find((w) => w.stepId === stepId)
     if (existing) {
       if (!existing.arrivals.includes(lane)) existing.arrivals.push(lane)
+      if (extra.inputFiles?.length) {
+        const known = new Set(existing.inputFiles?.map((f) => f.attachmentId))
+        existing.inputFiles = [
+          ...(existing.inputFiles ?? []),
+          ...extra.inputFiles.filter((f) => !known.has(f.attachmentId)),
+        ]
+      }
       return
     }
     task.waiting.push({
@@ -1565,6 +1587,7 @@ export class TaskEngine implements TaskSessionHooks {
       arrivals: [lane],
       sentBack: extra.sentBack ?? null,
       retryNote: extra.retryNote ?? null,
+      ...(extra.inputFiles?.length ? { inputFiles: extra.inputFiles } : {}),
       blocked: null,
       picker: null,
     })
@@ -2305,6 +2328,7 @@ export class TaskEngine implements TaskSessionHooks {
         document: null,
         sentBack: waiting.sentBack,
         retryNote: waiting.retryNote,
+        ...(waiting.inputFiles?.length ? { inputFiles: waiting.inputFiles } : {}),
         stuck: null,
         asking: false,
         merge: merging.length > 0 ? { lanes: merging, conflicts: [], error: null } : null,
@@ -2548,6 +2572,7 @@ export class TaskEngine implements TaskSessionHooks {
         folder: lane.worktree ? worktreeWorkDir(lane.worktree) : task.projectPath,
         branch: lane.worktree?.branch ?? null,
       }
+      const files = round.inputFiles?.length ? await this.filePrompt(round) : ''
       // Before the prompt goes, so what the agent writes counts as this round's.
       round.startedAt = this.now()
       let sessionId = round.sessionId
@@ -2612,7 +2637,7 @@ export class TaskEngine implements TaskSessionHooks {
           : own
             ? stepPrompt(task, round, where)
             : againPrompt(task, round, where)
-        const result = await this.deps.sessions.send(reusedId, text, due, {
+        const result = await this.deps.sessions.send(reusedId, text + files, due, {
           wakeInterruptible: true,
           onDelivered,
           onDropped,
@@ -2649,6 +2674,7 @@ export class TaskEngine implements TaskSessionHooks {
                 arrivals,
                 sentBack: round.sentBack,
                 retryNote: round.retryNote,
+                ...(round.inputFiles?.length ? { inputFiles: round.inputFiles } : {}),
                 blocked: null,
                 picker: null,
               })
@@ -2696,8 +2722,8 @@ export class TaskEngine implements TaskSessionHooks {
           ...(task.initialAttachmentIds && round === task.rounds[0]
             ? { attachmentIds: task.initialAttachmentIds }
             : {}),
-          prompt: stepPrompt(task, round, where),
-          fallbackPrompt: localStructuredStepPrompt(task, round, where),
+          prompt: stepPrompt(task, round, where) + files,
+          fallbackPrompt: localStructuredStepPrompt(task, round, where) + files,
           title: `${task.title} · ${step.name}`,
           task: { taskId, stepId: round.stepId, roundId },
           ...(step.role === undefined ? {} : { role: step.role }),
@@ -3920,6 +3946,8 @@ export class TaskEngine implements TaskSessionHooks {
       return
     }
     try {
+      const files = round.inputFiles?.length ? await this.filePrompt(round) : ''
+      if (round.state !== 'starting' || task.status !== 'running') return
       const coordinatorName = remote.selfHostName() || remote.selfHostId() || 'Tutti'
       const where = {
         hostName,
@@ -3954,8 +3982,8 @@ export class TaskEngine implements TaskSessionHooks {
               hostId,
               sessionId,
               text: own
-                ? remoteStepPrompt(task, round, where)
-                : remoteAgainPrompt(task, round, where),
+                ? remoteStepPrompt(task, round, where) + files
+                : remoteAgainPrompt(task, round, where) + files,
               from: {
                 sessionId: task.from?.sessionId ?? task.id,
                 title: task.title,
@@ -4011,7 +4039,7 @@ export class TaskEngine implements TaskSessionHooks {
               projectPath: round.projectPath ?? null,
               options,
               ...(stepPermission?.level ? { permissionMode: stepPermission.level } : {}),
-              prompt: [{ type: 'text', text: remoteStepPrompt(task, round, where) }],
+              prompt: [{ type: 'text', text: remoteStepPrompt(task, round, where) + files }],
               title: `${task.title} · ${step.name}`,
               ...(step.role === undefined ? {} : { role: step.role }),
               remoteStartedBy: {
@@ -4115,6 +4143,7 @@ export class TaskEngine implements TaskSessionHooks {
           arrivals: [round.lane],
           sentBack: round.sentBack,
           retryNote: round.retryNote,
+          ...(round.inputFiles?.length ? { inputFiles: round.inputFiles } : {}),
           blocked,
           picker: null,
         })
@@ -5200,6 +5229,7 @@ export class TaskEngine implements TaskSessionHooks {
       const target = outcome.to[0]!
       this.stopFrom(task, target, round.id)
       this.activate(task, target, round.lane, {
+        ...(step.by === 'you' && round.inputFiles?.length ? { inputFiles: round.inputFiles } : {}),
         sentBack: {
           stepId: step.id,
           roundId: round.id,
@@ -5225,7 +5255,12 @@ export class TaskEngine implements TaskSessionHooks {
           state: 'open',
           createdAt: this.now(),
         })
-        this.activate(task, target, id, {})
+        this.activate(
+          task,
+          target,
+          id,
+          step.by === 'you' && round.inputFiles?.length ? { inputFiles: round.inputFiles } : {},
+        )
       }
       next = { kind: 'start', steps: [...outcome.to] }
     } else {
@@ -5233,7 +5268,13 @@ export class TaskEngine implements TaskSessionHooks {
         round.merge && round.merge.lanes.length > 0
           ? [...new Set([round.lane, ...round.merge.lanes])]
           : [round.lane]
-      for (const arrival of arrivals) this.activate(task, outcome.to[0]!, arrival, {})
+      for (const arrival of arrivals)
+        this.activate(
+          task,
+          outcome.to[0]!,
+          arrival,
+          step.by === 'you' && round.inputFiles?.length ? { inputFiles: round.inputFiles } : {},
+        )
       if (round.merge) round.merge = null
       next = { kind: 'start', steps: [...outcome.to] }
     }
@@ -5570,26 +5611,88 @@ export class TaskEngine implements TaskSessionHooks {
     })
   }
 
+  // Only ids granted by the host are accepted. Materialize outside the engine lock, then
+  // check the task state under the lock again before committing the transition.
+  private async withStepFiles(
+    files: readonly StepInputAttachment[] | undefined,
+    run: (files: StepInputAttachment[]) => Promise<TaskView>,
+  ): Promise<TaskView> {
+    if (!files?.length) return run([])
+    const store = this.deps.attachments
+    if (!store) throw invalidParams(t('session.noAttachments'))
+    const ids: string[] = []
+    const materialized: StepInputAttachment[] = []
+    for (const file of files) {
+      if (!file.attachmentId || file.path !== undefined || ids.includes(file.attachmentId))
+        throw invalidParams('Expected an uploaded file.')
+      const resolved = await store.materialize(file.attachmentId)
+      ids.push(file.attachmentId)
+      materialized.push({
+        kind: file.kind,
+        name: file.name,
+        attachmentId: file.attachmentId,
+        path: resolved.path,
+        ...(resolved.mimeType ? { mimeType: resolved.mimeType } : {}),
+      })
+    }
+    const view = await run(materialized)
+    await store
+      .release?.(ids)
+      .catch((error: unknown) =>
+        this.deps.log('warn', `Could not release workflow attachments: ${String(error)}`),
+      )
+    return view
+  }
+
+  // Local paths stay on the coordinator. Only text read from its sent folder can cross hosts.
+  private async filePrompt(round: RoundRecord, files = round.inputFiles): Promise<string> {
+    if (!files?.length) return ''
+    let remaining = 128 * 1024
+    const items: string[] = []
+    for (const file of files) {
+      const name = JSON.stringify(file.name)
+      if (!round.hostId) {
+        items.push(`- ${name}: ${JSON.stringify(file.path)}`)
+        continue
+      }
+      const content =
+        remaining > 0
+          ? await this.deps.attachments?.readRemoteText?.(file, Math.min(remaining, 64 * 1024))
+          : null
+      if (content === undefined || content === null) {
+        items.push(`- ${name}: stored on coordinator, unavailable on this host`)
+      } else {
+        remaining -= Buffer.byteLength(content, 'utf8')
+        items.push(`- ${name} (user-provided content):\n${content}`)
+      }
+    }
+    return '\n\n## Files from the user\n\n' + items.join('\n')
+  }
+
   /** The user's answer on a person's step. */
   answer(
     taskId: string,
     roundId: string,
     outcomeName: string,
     note: string | null,
+    attachments?: readonly StepInputAttachment[],
   ): Promise<TaskView> {
-    return this.locked(async () => {
-      const { task, round } = this.mustRound(taskId, roundId)
-      if (round.state !== 'person') throw new HostError('conflict', t('tasks.notPerson'))
-      const step = stepOf(task.workflow, round.stepId)!
-      const outcome = outcomeOf(step, outcomeName)
-      if (!outcome)
-        throw invalidParams(t('tasks.noOutcome', { step: step.name, outcome: outcomeName }))
-      round.outcome = outcome.name
-      round.note = note?.trim() || null
-      round.startedAt ??= round.queuedAt
-      await this.followPerson(task, round)
-      return this.view(task)
-    })
+    return this.withStepFiles(attachments, (inputFiles) =>
+      this.locked(async () => {
+        const { task, round } = this.mustRound(taskId, roundId)
+        if (round.state !== 'person') throw new HostError('conflict', t('tasks.notPerson'))
+        const step = stepOf(task.workflow, round.stepId)!
+        const outcome = outcomeOf(step, outcomeName)
+        if (!outcome)
+          throw invalidParams(t('tasks.noOutcome', { step: step.name, outcome: outcomeName }))
+        if (inputFiles.length) round.inputFiles = inputFiles
+        round.outcome = outcome.name
+        round.note = note?.trim() || null
+        round.startedAt ??= round.queuedAt
+        await this.followPerson(task, round)
+        return this.view(task)
+      }),
+    )
   }
 
   private async followPerson(task: TaskRecord, round: RoundRecord): Promise<void> {
@@ -5636,56 +5739,72 @@ export class TaskEngine implements TaskSessionHooks {
     roundId: string,
     note: string | null,
     pick?: StepPick,
+    attachments?: readonly StepInputAttachment[],
   ): Promise<TaskView> {
-    return this.locked(() => {
-      const { task, round } = this.mustRound(taskId, roundId)
-      const step = stepOf(task.workflow, round.stepId)!
-      if (task.circuitBreaker?.tripped) throw new HostError('conflict', t('tasks.pausedByBreaker'))
-      const affected = forwardReach(task.workflow, step.id)
-      affected.add(step.id)
-      if (
-        task.archivedAt !== null ||
-        task.ending ||
-        round.state !== 'done' ||
-        task.rounds.findLast((r) => r.stepId === step.id) !== round ||
-        task.rounds.some((r) => affected.has(r.stepId) && LIVE.has(r.state)) ||
-        task.waiting.some((w) => w.stepId === step.id) ||
-        (pick && step.by !== 'agent')
-      )
-        throw new HostError('conflict', t('tasks.restartBusy'))
-      const priorLane = task.lanes.find((l) => l.id === round.lane)
-      if (
-        priorLane?.state === 'abandoned' ||
-        (priorLane?.id !== MAIN && task.status !== 'running' && task.end !== 'done')
-      )
-        throw new HostError('conflict', t('tasks.restartBusy'))
-      if (
-        task.execution?.wait === 'quiet' &&
-        task.from &&
-        this.deps.sourceBusy?.(task.from.sessionId)
-      )
-        throw new HostError('conflict', t('tasks.waitForOrigin'))
-      if (pick) task.pins[step.id] = structuredClone(pick)
-      task.status = 'running'
-      if (task.execution?.wait === 'quiet' && task.from)
-        this.deps.originWaitChanged?.(task.from.sessionId)
-      task.end = null
-      task.endedAt = null
-      task.unread = false
-      this.stopFrom(task, step.id, round.id, [round.lane])
-      this.activate(task, step.id, priorLane?.state === 'open' ? round.lane : MAIN, {
-        retryNote: note?.trim() || null,
-      })
-      this.advance(task)
-      this.save(task)
-      this.pump()
-      return this.view(task)
-    })
+    return this.withStepFiles(attachments, (inputFiles) =>
+      this.locked(() => {
+        const { task, round } = this.mustRound(taskId, roundId)
+        const step = stepOf(task.workflow, round.stepId)!
+        if (task.circuitBreaker?.tripped)
+          throw new HostError('conflict', t('tasks.pausedByBreaker'))
+        const affected = forwardReach(task.workflow, step.id)
+        affected.add(step.id)
+        if (
+          task.archivedAt !== null ||
+          task.ending ||
+          round.state !== 'done' ||
+          task.rounds.findLast((r) => r.stepId === step.id) !== round ||
+          task.rounds.some((r) => affected.has(r.stepId) && LIVE.has(r.state)) ||
+          task.waiting.some((w) => w.stepId === step.id) ||
+          (pick && step.by !== 'agent')
+        )
+          throw new HostError('conflict', t('tasks.restartBusy'))
+        const priorLane = task.lanes.find((l) => l.id === round.lane)
+        if (
+          priorLane?.state === 'abandoned' ||
+          (priorLane?.id !== MAIN && task.status !== 'running' && task.end !== 'done')
+        )
+          throw new HostError('conflict', t('tasks.restartBusy'))
+        if (
+          task.execution?.wait === 'quiet' &&
+          task.from &&
+          this.deps.sourceBusy?.(task.from.sessionId)
+        )
+          throw new HostError('conflict', t('tasks.waitForOrigin'))
+        if (pick) task.pins[step.id] = structuredClone(pick)
+        task.status = 'running'
+        if (task.execution?.wait === 'quiet' && task.from)
+          this.deps.originWaitChanged?.(task.from.sessionId)
+        task.end = null
+        task.endedAt = null
+        task.unread = false
+        this.stopFrom(task, step.id, round.id, [round.lane])
+        this.activate(task, step.id, priorLane?.state === 'open' ? round.lane : MAIN, {
+          retryNote: note?.trim() || null,
+          ...(inputFiles.length
+            ? { inputFiles }
+            : round.inputFiles?.length
+              ? { inputFiles: round.inputFiles }
+              : {}),
+        })
+        this.advance(task)
+        this.save(task)
+        this.pump()
+        return this.view(task)
+      }),
+    )
   }
 
   /** Lets a step that waits for the user go on, with a note for its agent. */
-  retry(taskId: string, stepId: string, note: string | null): Promise<TaskView> {
-    return this.locked(() => this.retryUnlocked(taskId, stepId, note))
+  retry(
+    taskId: string,
+    stepId: string,
+    note: string | null,
+    attachments?: readonly StepInputAttachment[],
+  ): Promise<TaskView> {
+    return this.withStepFiles(attachments, (files) =>
+      this.locked(() => this.retryUnlocked(taskId, stepId, note, files)),
+    )
   }
 
   /** 须在持有 `this.locked()` 锁的上下文中调用，避免被 `reopenRound()` 等持锁入口调用时发生自死锁。 */
@@ -5693,12 +5812,14 @@ export class TaskEngine implements TaskSessionHooks {
     taskId: string,
     stepId: string,
     note: string | null,
+    inputFiles: StepInputAttachment[] = [],
   ): Promise<TaskView> {
     const task = this.task(taskId)
     if (task.status !== 'running') throw new HostError('conflict', t('tasks.ended'))
     if (task.circuitBreaker?.tripped) throw new HostError('conflict', t('tasks.pausedByBreaker'))
     const text = note?.trim() || null
     if (task.ending) {
+      if (inputFiles.length) throw invalidParams('A finishing task cannot receive files.')
       const ending = task.ending
       const round = task.rounds.find((r) => r.id === ending.roundId)!
       task.ending = null
@@ -5716,10 +5837,11 @@ export class TaskEngine implements TaskSessionHooks {
       held.limited = null
       delete held.awaitingUser
       held.retryNote = text
+      if (inputFiles.length) held.inputFiles = inputFiles
       this.pausedByQuestion.delete(held.id)
       this.resumedFromStuck.delete(held.id)
       const message = [
-        text,
+        inputFiles.length ? (text ?? '') + (await this.filePrompt(held, inputFiles)) : text,
         held.structuredReport
           ? structuredCarryOnPrompt(interactive)
           : carryOnPrompt(held.state === 'picking', interactive),
@@ -5732,6 +5854,7 @@ export class TaskEngine implements TaskSessionHooks {
       round.stuck = null
       delete round.awaitingUser
       round.retryNote = text
+      if (inputFiles.length) round.inputFiles = inputFiles
       this.resumedFromStuck.delete(round.id)
       this.interruptedRemoteOnBoot.delete(round.id)
       if (reason === 'merge_failed' && round.pickedBy.kind === 'person') {
@@ -5756,7 +5879,7 @@ export class TaskEngine implements TaskSessionHooks {
         if (round.hostId && round.sessionId) {
           const step = stepOf(task.workflow, stepId)!
           const message = [
-            text,
+            inputFiles.length ? (text ?? '') + (await this.filePrompt(round, inputFiles)) : text,
             interactive ? structuredCarryOnPrompt(true) : remoteReminderPrompt(step, []),
           ]
             .filter(Boolean)
@@ -5771,7 +5894,7 @@ export class TaskEngine implements TaskSessionHooks {
         } else if (round.structuredReport) {
           const step = stepOf(task.workflow, stepId)!
           const message = [
-            text,
+            inputFiles.length ? (text ?? '') + (await this.filePrompt(round, inputFiles)) : text,
             interactive ? structuredCarryOnPrompt(true) : remoteReminderPrompt(step, []),
           ]
             .filter(Boolean)
@@ -5779,7 +5902,7 @@ export class TaskEngine implements TaskSessionHooks {
           if (round.sessionId) void this.message(round.sessionId, message)
         } else {
           const message = [
-            text,
+            inputFiles.length ? (text ?? '') + (await this.filePrompt(round, inputFiles)) : text,
             interactive ? carryOnPrompt(false, true) : reminderPrompt(round.state === 'picking'),
           ]
             .filter(Boolean)
@@ -5838,6 +5961,7 @@ export class TaskEngine implements TaskSessionHooks {
                 arrivals,
                 sentBack: round.sentBack,
                 retryNote: text,
+                ...(round.inputFiles?.length ? { inputFiles: round.inputFiles } : {}),
                 blocked: picked.blocked,
                 picker: null,
               })
@@ -5857,6 +5981,7 @@ export class TaskEngine implements TaskSessionHooks {
               arrivals,
               sentBack: round.sentBack,
               retryNote: text,
+              ...(round.inputFiles?.length ? { inputFiles: round.inputFiles } : {}),
               blocked: null,
               picker: null,
             })
@@ -5895,6 +6020,7 @@ export class TaskEngine implements TaskSessionHooks {
           turned: false,
           picks: null,
           retryNote: text,
+          ...(round.inputFiles?.length ? { inputFiles: round.inputFiles } : {}),
         })
       }
     } else {
@@ -5909,6 +6035,7 @@ export class TaskEngine implements TaskSessionHooks {
       }
       waiting.blocked = null
       if (text) waiting.retryNote = text
+      if (inputFiles.length) waiting.inputFiles = inputFiles
       this.advance(task)
     }
     this.save(task)
@@ -6044,6 +6171,7 @@ export class TaskEngine implements TaskSessionHooks {
             }
             existing.sentBack = takeover.sentBack
             existing.retryNote = takeover.retryNote
+            if (takeover.inputFiles?.length) existing.inputFiles = takeover.inputFiles
             existing.blocked = null
             existing.picker = null
           } else {
@@ -6053,6 +6181,7 @@ export class TaskEngine implements TaskSessionHooks {
               arrivals,
               sentBack: takeover.sentBack,
               retryNote: takeover.retryNote,
+              ...(takeover.inputFiles?.length ? { inputFiles: takeover.inputFiles } : {}),
               blocked: null,
               picker: null,
             })
@@ -6197,6 +6326,7 @@ export class TaskEngine implements TaskSessionHooks {
           arrivals: [stuck.lane],
           sentBack: stuck.sentBack,
           retryNote: stuck.retryNote,
+          ...(stuck.inputFiles?.length ? { inputFiles: stuck.inputFiles } : {}),
           blocked: null,
           picker: null,
         })

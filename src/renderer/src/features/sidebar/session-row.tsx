@@ -1,5 +1,23 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { shouldShowSessionRowTime } from '@shared/sidebar-activity-time'
+import { compactAgo } from '@renderer/lib/format'
+import { useNow } from '@renderer/lib/use-now'
+import { useSettingsStore } from '@renderer/stores/settings-store'
+import { openNewSubSession } from '@renderer/stores/view'
+import { findBotWorkRequest } from '@renderer/lib/bot-ui-state'
+import { useArchivePending, useArchiveChecking } from './archive-confirm-model'
+import { quickArchiveSession } from './archive-with-undo'
 import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type CSSProperties,
+} from 'react'
+import {
+  Archive01Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
   MoreHorizontalIcon,
@@ -7,10 +25,11 @@ import {
   PinOffIcon,
   RoboticIcon,
 } from '@hugeicons/core-free-icons'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react'
 import { useTranslation } from 'react-i18next'
 import type { SessionSummary } from '@shared/agent-host'
-import { botSessionTitle } from '@shared/bots'
+import { botSessionTitle, isActiveBotRequest } from '@shared/bots'
+import { canArchiveSession } from '@shared/session-archive'
 import { subagentRunning } from '@shared/session-groups'
 import { sessionPinScope, supportsProjectPin } from '@shared/session-pin'
 import { pinSession } from '@renderer/app/actions'
@@ -58,12 +77,16 @@ import {
   type SessionNode,
 } from '@renderer/stores/sessions'
 import { useSessionDragSource } from '@renderer/features/split/session-drag-model'
-import { useSidebarRowSortState } from '@renderer/features/split/sidebar-reorder'
+import {
+  SIDEBAR_SORT_LAYOUT_TRANSITION,
+  SIDEBAR_SORT_LAYOUT_TRANSITION_INSTANT,
+  useSidebarRowSortState,
+} from '@renderer/features/split/sidebar-reorder'
 import { allPanes, paneWithSession } from '@renderer/features/split/layout'
 import { shownProjectBotIdsKey, parseShownProjectBotIds, useBotsStore } from '@renderer/stores/bots'
 import { useThreadsStore } from '@renderer/stores/threads'
 import { openSession, useViewStore } from '@renderer/stores/view'
-import { useDraftedSelector } from '@renderer/features/session/composer/drafts'
+import { useDraftedSelector, newSessionDraftId } from '@renderer/features/session/composer/drafts'
 import { firstWaiting } from '@renderer/features/session/waiting-card'
 import { shownBotChatSessionId } from './activity-sessions'
 import { RemoteHostPill } from './host-pill'
@@ -110,6 +133,17 @@ const BADGE_WORKTREE = 1
 const BADGE_PR = 2
 const BADGE_SUBAGENT = 4
 
+// Isolated leaf component so the shared 30 s clock tick never re-renders the whole session row.
+const SessionRowTime = memo(function SessionRowTime({ updatedAt }: { updatedAt: number }) {
+  useTranslation('common')
+  const now = useNow()
+  return (
+    <span data-session-row-time="" className="tutti-row-time">
+      {compactAgo(updatedAt, now)}
+    </span>
+  )
+})
+
 export const SessionRow = memo(function SessionRow({
   node,
   tabStopId,
@@ -123,6 +157,7 @@ export const SessionRow = memo(function SessionRow({
   branch,
   asBot = false,
   sortGroupKey,
+  pastLimit = false,
 }: {
   node: SessionNode
   /** The id of the list's one Tab stop, which the row it names takes. */
@@ -147,6 +182,8 @@ export const SessionRow = memo(function SessionRow({
   asBot?: boolean
   /** Sortable sidebar group key when this top-level row can be reordered by dragging. */
   sortGroupKey?: string
+  /** True when rendered past a collapsed group's 5-row limit (excluded from drag shifts). */
+  pastLimit?: boolean
 }) {
   const { t } = useTranslation('sidebar')
   const { summary, children } = node
@@ -285,7 +322,24 @@ export const SessionRow = memo(function SessionRow({
   const rename = useRenaming(() => row.current?.querySelector<HTMLElement>('[data-sidebar-row]'))
   const reorderGroup = branch ? undefined : sortGroupKey
   const drag = useSessionDragSource(summary.id, rename.renaming, reorderGroup)
-  const sortState = useSidebarRowSortState(reorderGroup, summary.id)
+  const sortState = useSidebarRowSortState(reorderGroup, summary.id, drag.draggableId)
+  const reduceMotion = useReducedMotionConfig()
+  const layoutActive =
+    Boolean(reorderGroup) &&
+    (sortState.groupSorting || sortState.groupSettling) &&
+    !sortState.settlingSelf
+  const checkingArchive = useArchiveChecking(summary.id)
+  const archivePending = useArchivePending(summary.id)
+  // The Archive tool shows where the menu's Archive acts: not on a Bot's running work, which it greys.
+  const botWorkActive = useBotsStore((s) =>
+    summary.origin === 'bot_work'
+      ? isActiveBotRequest(findBotWorkRequest(s.requestsById, summary))
+      : false,
+  )
+  const canQuickArchive = canArchiveSession(
+    botWorkActive ? { ...summary, activeBotRequest: true } : summary,
+  )
+
   const ownHints = useRenameHints(rename.renaming)
   const base = indent ? INDENT_PAD : ROW_PAD
   const pad = branch ? base + NESTED_STEP : base
@@ -370,7 +424,12 @@ export const SessionRow = memo(function SessionRow({
   const projectPinned = pinScope === 'project'
   const projectPinnable = supportsProjectPin(summary)
   const showProjectPinMark = Boolean(indent) && !context && !branch && projectPinned
-  const hasDraft = useDraftedSelector(
+  const subDraftKey = newSessionDraftId({ parentId: summary.id, hostId })
+  const hasSubDraft = useDraftedSelector(
+    (ids) => summary.archivedAt == null && ids.has(subDraftKey),
+    false,
+  )
+  const hasSessionDraft = useDraftedSelector(
     (ids) =>
       summary.archivedAt == null &&
       (ids.has(summary.id) ||
@@ -379,13 +438,23 @@ export const SessionRow = memo(function SessionRow({
           children.some((child) => child.summary.archivedAt == null && ids.has(child.summary.id)))),
     false,
   )
+  const hasDraft = hasSessionDraft || hasSubDraft
+  const showSidebarActivityTime = useSettingsStore((s) => s.settings.appearance.sidebarActivityTime)
+  const hasIndicator = !away && hasSessionIndicator(status, expiring)
+  const showActivityTime = shouldShowSessionRowTime({
+    enabled: showSidebarActivityTime,
+    away,
+    hasIndicator,
+    updatedAt: summary.updatedAt,
+  })
   const hasEndContent =
     hasDraft ||
     Boolean(botBadgeLabel) ||
     Boolean(dirTag) ||
     Boolean(remoteHostPill) ||
     showProjectPinMark ||
-    (!away && hasSessionIndicator(status, expiring))
+    hasIndicator ||
+    showActivityTime
 
   // Mod-click and Shift-click pick rows for a menu that acts on all of them; a plain click opens
   // the session and lets go of the picked ones.
@@ -551,18 +620,40 @@ export const SessionRow = memo(function SessionRow({
             <span className="truncate">{dirTag.label}</span>
           </span>
         )}
-        {hasDraft && (
-          <span
-            data-session-draft-tag=""
-            title={t('row.draftTooltip')}
-            className={cn(
-              'tutti-draft-tag inline-flex h-4.25 shrink-0 items-center rounded px-1.25 text-caption leading-none text-tertiary',
-              current ? 'bg-surface' : 'bg-subtle',
-            )}
-          >
-            {t('row.draft')}
-          </span>
-        )}
+        {hasDraft &&
+          (hasSubDraft && !away ? (
+            <span
+              role="button"
+              tabIndex={-1}
+              data-session-draft-tag=""
+              data-sub-session-draft-cue=""
+              data-surface={current ? '' : undefined}
+              aria-label={`${t('row.newSubSession')} — ${t('row.draftTooltip')}`}
+              title={t('row.draftTooltip')}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                event.stopPropagation()
+                outputsPrefetch.cancel()
+
+                setCardOpen(false)
+                openNewSubSession(summary, summary.agentId)
+              }}
+              onDoubleClick={(event) => event.stopPropagation()}
+              className="tutti-draft-tag tutti-draft-tag--interactive"
+            >
+              {t('row.draft')}
+            </span>
+          ) : (
+            <span
+              data-session-draft-tag=""
+              data-sub-session-draft-cue={hasSubDraft ? '' : undefined}
+              data-surface={current ? '' : undefined}
+              title={t('row.draftTooltip')}
+              className="tutti-draft-tag"
+            >
+              {t('row.draft')}
+            </span>
+          ))}
         {remoteHostPill && <RemoteHostPill host={remoteHostPill} />}
         {showProjectPinMark && (
           <span
@@ -575,7 +666,7 @@ export const SessionRow = memo(function SessionRow({
             <Glyph icon={PinIcon} size={11.5} />
           </span>
         )}
-        {!away && (
+        {hasIndicator ? (
           <SessionIndicator
             status={status}
             expiring={expiring}
@@ -587,7 +678,9 @@ export const SessionRow = memo(function SessionRow({
               showProjectPinMark
             }
           />
-        )}
+        ) : showActivityTime ? (
+          <SessionRowTime updatedAt={summary.updatedAt} />
+        ) : null}
       </RowEnd>
     </RowBody>
   )
@@ -745,9 +838,23 @@ export const SessionRow = memo(function SessionRow({
       className={cn('flex flex-col', reorderGroup && 'tutti-sort-row')}
       data-sort-row-id={reorderGroup ? summary.id : undefined}
       data-sort-section={reorderGroup && projectPinned ? 'project-pinned' : undefined}
-      data-indent={reorderGroup && indent ? '' : undefined}
-      data-dragging={sortState.dragging ? '' : undefined}
-      data-drop={sortState.drop ?? undefined}
+      data-sort-past-limit={reorderGroup && pastLimit ? '' : undefined}
+      data-sort-active={sortState.groupSorting ? '' : undefined}
+      data-sort-slot={sortState.slotHidden ? '' : undefined}
+      data-shift={sortState.shift !== 0 ? (sortState.shift < 0 ? 'up' : 'down') : undefined}
+      style={
+        sortState.shift !== 0
+          ? ({ '--tutti-sort-shift': `${sortState.shift}px` } as CSSProperties)
+          : undefined
+      }
+      layout={layoutActive ? 'position' : false}
+      transition={
+        layoutActive
+          ? reduceMotion
+            ? SIDEBAR_SORT_LAYOUT_TRANSITION_INSTANT
+            : SIDEBAR_SORT_LAYOUT_TRANSITION
+          : undefined
+      }
       variants={variants}
       initial={isReturning(summary.id) ? 'hidden' : false}
       animate="shown"
@@ -758,7 +865,7 @@ export const SessionRow = memo(function SessionRow({
         className="ui-as-chat-row"
         data-indent={indent || undefined}
         data-menu={menuOpen || moreOpen || undefined}
-        data-has-tools={!rename.renaming ? (canPin ? '2' : '1') : undefined}
+        data-has-tools={!rename.renaming ? 1 + Number(canQuickArchive) + Number(canPin) : undefined}
         data-has-badges={hasBadges || inlineChildToggle ? '' : undefined}
         data-badge-open={badgeOpen ? '' : undefined}
       >
@@ -881,6 +988,24 @@ export const SessionRow = memo(function SessionRow({
                   </DropdownMenuContent>
                 )}
               </DropdownMenu>
+              {canQuickArchive && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  disabled={checkingArchive}
+                  aria-busy={archivePending}
+                  aria-label={t('row.archive')}
+                  title={t('row.archive')}
+                  onClick={() => {
+                    outputsPrefetch.cancel()
+                    setCardOpen(false)
+                    quickArchiveSession(summary)
+                  }}
+                  className="ui-as-chat-row__tool ui-as-chat-row__archive"
+                >
+                  <Glyph icon={Archive01Icon} size={15} />
+                </button>
+              )}
               {canPin && (
                 <button
                   type="button"

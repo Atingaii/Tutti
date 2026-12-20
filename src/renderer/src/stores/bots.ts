@@ -3,7 +3,7 @@ import {
   resolveBotMemoryAccess,
   type BotMemoryAccess,
 } from '@shared/bot-memory-access'
-import { otherHosts, useHostsStore } from './hosts'
+import type { ResolveBotMemoryAccessInput } from '@shared/bot-memory-access'
 // Renderer Zustand store for Tutti Bots: the Bots of this computer and of every host it connects
 // to, each kept with its home host, their work ledger, target host snapshots, the plugin Bot
 // channels of this computer and of the hosts Bots live on, custom avatar cache, and bots.* RPC
@@ -504,11 +504,14 @@ function applyChannelsUpdate(
 }
 
 /** Whether this window connects to the host; the window's hosts store answers once it is up. */
+type LookupBotHost = (hostId: string) => ResolveBotMemoryAccessInput['remoteHostConnection']
+let connectionForBot: LookupBotHost = () => null
 let connectsTo: (hostId: string) => boolean = () => true
 
 /** Tells the store which hosts this window connects to, to name where a request runs. */
-export function followBotHosts(test: (hostId: string) => boolean): void {
-  connectsTo = test
+export function followBotHosts(lookup: LookupBotHost): void {
+  connectionForBot = lookup
+  connectsTo = (id) => lookup(id) != null
 }
 
 /**
@@ -736,16 +739,12 @@ export function readBotMemoryAccess(
     homes: botsState.homes,
     learnedHostId,
   })
-  const remoteHost =
-    homeHostId === null
-      ? null
-      : (otherHosts(useHostsStore.getState()).find((h) => h.id === homeHostId) ?? null)
   return resolveBotMemoryAccess({
     botId,
     homes: botsState.homes,
     learnedHostId,
     isLiveBot: Boolean(botsState.byId[botId]),
-    remoteHostConnection: remoteHost?.connection ?? null,
+    remoteHostConnection: homeHostId === null ? null : connectionForBot(homeHostId),
     offlineHint: options?.offlineHint,
   })
 }

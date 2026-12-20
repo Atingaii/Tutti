@@ -10801,9 +10801,12 @@ describe('SessionManager remote Bot work scope and metadata (#3112)', () => {
 })
 
 describe('Antigravity built-in plan and hidden-marker next-message route (#3185)', () => {
+  const savedCodex = process.env.KETTU_CODEX_SUGGEST
   const savedEnv = process.env.KETTU_AGY_SUGGEST
 
   afterEach(() => {
+    if (savedCodex === undefined) delete process.env.KETTU_CODEX_SUGGEST
+    else process.env.KETTU_CODEX_SUGGEST = savedCodex
     if (savedEnv === undefined) delete process.env.KETTU_AGY_SUGGEST
     else process.env.KETTU_AGY_SUGGEST = savedEnv
   })
@@ -11466,6 +11469,7 @@ describe('Antigravity built-in plan and hidden-marker next-message route (#3185)
   })
 
   it('defers Codex next-message sampling on background bot_work wakeups in bot_main until shown in front (#5497)', async () => {
+    process.env.KETTU_CODEX_SUGGEST = 'fork'
     const ws = path.join(dir, 'bot-codex-bg')
     await mkdir(ws, { recursive: true })
     const samples: (string | null | undefined)[] = []
@@ -11849,6 +11853,7 @@ describe('Antigravity built-in plan and hidden-marker next-message route (#3185)
   })
 
   it('requests lightweight suggestion forks for Codex and Pi without mutating parent session config', async () => {
+    process.env.KETTU_CODEX_SUGGEST = 'fork'
     const repo = path.join(dir, 'repo-lightweight-suggest-fork')
     await mkdir(repo, { recursive: true })
 

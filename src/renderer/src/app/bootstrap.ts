@@ -898,7 +898,9 @@ export function bootstrap(): Promise<unknown> {
   }
   if (!isWeb || isWorkspace) {
     initHosts()
-    followBotHosts((id) => otherHosts(useHostsStore.getState()).some((h) => h.id === id))
+    followBotHosts(
+      (id) => otherHosts(useHostsStore.getState()).find((h) => h.id === id)?.connection,
+    )
     if (!isWeb) initFleetUpdates()
     void loadHosts()
     initHostSessions({

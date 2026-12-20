@@ -18,6 +18,7 @@ import {
 import {
   applyPortableSettings,
   assertNoSensitiveLeak,
+  assertSafeSecretsVaultItem,
   exportPortableWorkspace,
   extractPortableSettings,
   prepareRoutineForApply,
@@ -85,6 +86,24 @@ function makeSamplePlugin(overrides: Partial<InstalledTuttiPlugin> = {}): Instal
 }
 
 describe('sync provider whitelist & sanitization', () => {
+  it('keeps Tutti and upstream account credentials out of encrypted provider and plugin exports', () => {
+    for (const key of [
+      'TUTTI_ACCESS_TOKEN',
+      'tuttiRefreshToken',
+      'kettu_access_token',
+      'kettuRefreshToken',
+    ]) {
+      expect(() =>
+        assertSafeSecretsVaultItem({ kind: 'plugin_secret', values: [{ [key]: 'sample' }] }),
+      ).toThrow(/forbidden identity key/)
+    }
+    expect(() =>
+      exportPortableWorkspace({
+        secretsVault: { agentEnv: { codex: { TUTTI_REFRESH_TOKEN: 'sample' } } },
+      }),
+    ).toThrow(/forbidden identity key/)
+  })
+
   it('whitelists portable settings and strips machine paths, proxy, remote, onboarding, and added agents', () => {
     const rawSettings = {
       version: 1 as const,
@@ -137,7 +156,14 @@ describe('sync provider whitelist & sanitization', () => {
         codeBlockWrap: true,
         codeBlockExpand: false,
         zoom: 1.1,
-        sidebarOrder: ['overview', 'marketplace', 'artifacts', 'routines', 'usage'],
+        sidebarOrder: [
+          'overview',
+          'marketplace',
+          'artifacts',
+          'routines',
+          'usage',
+          'remoteDesktop',
+        ],
         sidebarHidden: ['usage'],
       },
       thread: {
@@ -452,6 +478,8 @@ describe('sync provider whitelist & sanitization', () => {
   it('keeps optional domains opt-in (modelProviders default off), forces routines paused on remote apply, and never leaks secrets or memory', () => {
     const routine: Routine = {
       id: 'r-0123456789ab',
+      reportMode: 'errors',
+      botId: 'local-bot',
       name: 'Nightly Check',
       prompt: 'Check tests',
       agentId: 'claude-code~work',
@@ -594,6 +622,8 @@ describe('sync provider whitelist & sanitization', () => {
     expect(exportedRoutine?.kind).toBe('routine')
     if (exportedRoutine?.kind === 'routine') {
       expect(exportedRoutine.enabled).toBe(false)
+      expect(exportedRoutine.reportMode).toBe('errors')
+      expect(exportedRoutine).not.toHaveProperty('botId')
       expect(exportedRoutine.projectName).toBe('kettu')
       expect(exportedRoutine.agentId).toBe('claude-code')
       // 即使远端篡改 enabled=true，跨机应用时依然强制暂停

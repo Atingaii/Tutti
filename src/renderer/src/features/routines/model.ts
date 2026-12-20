@@ -629,6 +629,7 @@ export function duplicateRoutineDraft(routine: Routine): RoutineDraft {
       ? { allowSubsessions: routine.allowSubsessions }
       : {}),
     timeLimitMinutes: routine.timeLimitMinutes,
+    ...(routine.reportMode ? { reportMode: routine.reportMode } : {}),
     keptRunSessions: routine.keptRunSessions,
   }
 }

@@ -145,6 +145,7 @@ import type { LogFn } from '../agent-host/storage'
 import type { ActivityLog } from './activity'
 import { DataLaneRouter, HostDataLane } from './data-lane'
 import { DeviceDevices, isDeviceMethod } from './device-devices'
+import { DeviceRemoteDesktop, isRemoteDesktopRpcMethod } from './device-remote-desktop'
 import type { DiscoveryRequests, DiscoverySlot } from './discovery'
 import { DeviceTerminal, isTerminalMethod, notAllowed } from './device-terminal'
 import type { DeviceStore, RemovedDevice } from './devices'
@@ -265,6 +266,11 @@ export interface RemoteServerOptions {
   openTerminalPort?(device: PortDevice): Promise<PortChannel | null>
   /** A port to the device host for a device's mobile devices, or null while it cannot have one. */
   openDevicePort?(device: PortDevice): Promise<PortChannel | null>
+  /** A port to the Remote Desktop host service in main, or null where unsupported. */
+  openRemoteDesktopPort?(
+    device: PortDevice,
+    via: 'direct' | 'p2p' | 'relay',
+  ): Promise<PortChannel | null>
   /**
    * Hands an owner's call beyond its sessions to the host's parent, which answers it; without it
    * devices are refused these calls.
@@ -287,6 +293,19 @@ export interface RemoteServerOptions {
   /** 数据面连接零活跃流时的空闲回收超时（毫秒），默认 60 秒。 */
   dataLaneIdleMs?: number
   now?: () => number
+}
+
+/** How a device connection reached the host. */
+export type AcceptVia = 'direct' | 'p2p' | 'own-relay' | 'official-relay' | 'main-relay'
+
+/** True when a connection arrived through any relay (self-hosted or official). */
+export function isViaRelay(via: AcceptVia): boolean {
+  return via === 'own-relay' || via === 'official-relay' || via === 'main-relay'
+}
+
+/** True when a connection arrived through any official relay (regional or primary fallback). */
+export function isViaOfficialRelay(via: AcceptVia): boolean {
+  return via === 'official-relay' || via === 'main-relay'
 }
 
 /** The host's side of every device connection. */
@@ -327,17 +346,21 @@ export class RemoteServer {
    * Takes a device's connection, which ends at its first message unless that names a device.
    * Only one the relay joined, and so signed in to the host's account, may ask to be added.
    */
-  accept(transport: Transport, via: 'direct' | 'relay' = 'direct', node = 'main'): void {
+  accept(transport: Transport, via: AcceptVia | 'relay' = 'direct', node = 'main'): void {
     if (this.stopped) return transport.close()
-    if (this.options.workspaceAccess && (via !== 'relay' || !this.options.workspaceAccess())) {
+    const incoming = via === 'relay' ? 'main-relay' : via
+    if (
+      this.options.workspaceAccess &&
+      (!isViaRelay(incoming) || !this.options.workspaceAccess())
+    ) {
       return transport.close()
     }
-    this.connections.add(new DeviceConnection(transport, this, via === 'relay', node))
+    this.connections.add(new DeviceConnection(transport, this, incoming, node))
   }
 
   acceptDataPeer(transport: Transport, device: string) {
-    if (this.stopped || !this.options.workspaceAccess?.()) return transport.close()
-    this.connections.add(new DeviceConnection(transport, this, false, 'direct', device))
+    if (this.stopped || this.options.workspaceAccess?.() === false) return transport.close()
+    this.connections.add(new DeviceConnection(transport, this, 'p2p', 'direct', device))
   }
 
   workspaceRoutes(): Record<string, number> {
@@ -806,6 +829,15 @@ class DeviceConnection {
   private pairing: { code: PairingCode; publicKey: Uint8Array; hash: Uint8Array | null } | null =
     null
   /** False once the first message named a key, so it was no attempt at the pairing code. */
+  get viaRelay(): boolean {
+    return isViaRelay(this.acceptVia)
+  }
+  get viaMainRelay(): boolean {
+    return this.acceptVia === 'main-relay'
+  }
+  get viaOfficialRelay(): boolean {
+    return isViaOfficialRelay(this.acceptVia)
+  }
   private mayPair = true
   private discovery: Discovery | null = null
   /** Why a discovery handshake is answered only to be closed: another request or a cooldown. */
@@ -816,7 +848,7 @@ class DeviceConnection {
   constructor(
     readonly transport: Transport,
     private readonly server: RemoteServer,
-    readonly viaRelay: boolean,
+    readonly acceptVia: AcceptVia,
     readonly node: string,
     private readonly dataPeer?: string,
   ) {
@@ -1145,6 +1177,9 @@ class DeviceConnection {
       const lane = new HostDataLane({
         device: this.device,
         via: this.viaRelay ? 'relay' : 'direct',
+        acceptVia: this.acceptVia,
+        viaOfficialRelay: this.viaOfficialRelay,
+        viaMainRelay: this.viaMainRelay,
         version,
         channel: this.channel!,
         transport: this.transport,
@@ -1386,6 +1421,7 @@ class DeviceSession {
   private port: PortChannel | null
   private terminal: DeviceTerminal | null = null
   private devices: DeviceDevices | null = null
+  private remoteDesktop: DeviceRemoteDesktop | null = null
   /** Requests to note in the device's activity once they succeed, by id, with the title then. */
   private readonly noted = new Map<
     number,
@@ -1428,7 +1464,6 @@ class DeviceSession {
   /** What the device last heard of the host's own relay, and any deferred RTT update timer. */
   private ownRelaySent: { key: string; rtt: number | null; at: number } | null = null
   private ownRelayTimer: ReturnType<typeof setTimeout> | null = null
-
   constructor(
     private readonly server: RemoteServer,
     public device: PairedDevice,
@@ -1531,7 +1566,22 @@ class DeviceSession {
         name: this.device.name,
         ...(connection.deviceListWatch ? { deviceListWatch: true as const } : {}),
       },
+      viaMainRelay: () => this.connection?.viaMainRelay === true,
       open: (portDevice) => server.options.openDevicePort?.(portDevice) ?? Promise.resolve(null),
+      send: (value) => this.send(value),
+      log: server.options.log,
+    })
+    this.remoteDesktop = new DeviceRemoteDesktop({
+      device: { id: this.device.id, name: this.device.name },
+      via: () =>
+        this.connection?.acceptVia === 'p2p'
+          ? 'p2p'
+          : this.connection?.viaRelay
+            ? 'relay'
+            : 'direct',
+      viaOfficialRelay: () => this.connection?.viaOfficialRelay === true,
+      open: (portDevice, via) =>
+        server.options.openRemoteDesktopPort?.(portDevice, via) ?? Promise.resolve(null),
       send: (value) => this.send(value),
       log: server.options.log,
     })
@@ -1558,6 +1608,12 @@ class DeviceSession {
     this.connection = connection
     this.state = 'open'
     if (this.standby === connection) this.standby = null
+    if (connection.viaOfficialRelay) {
+      this.remoteDesktop?.movedToOfficialRelay()
+    }
+    if (connection.viaMainRelay) {
+      this.devices?.movedToMainRelay()
+    }
     if (!wasForeground && this.foreground) this.syncHostShown()
     // After the switch, so its end is not taken for this session's. The device stopped using the
     // previous one, even when it is this one, so what it had half sent there it sends again.
@@ -1720,6 +1776,7 @@ class DeviceSession {
     port?.close()
     this.terminal?.close(null)
     this.devices?.close(null)
+    this.remoteDesktop?.close(null)
     const connections = [this.connection, this.standby].filter((kept) => kept !== null)
     this.closing = Promise.all(connections.map((kept) => kept.sayClosing(reason))).then(() =>
       this.end(),
@@ -1743,13 +1800,13 @@ class DeviceSession {
     this.ownRelayTimer = null
     this.server.forgetToken(this.token)
     this.token = null
-    this.p2p?.close()
-    this.p2p = null
     this.outbox.close()
     this.pendingRequests.clear()
     this.uploads.closeAll()
     this.downloads.closeAll()
     this.forwards.close()
+    this.p2p?.close()
+    this.p2p = null
     for (const asked of this.asking.values()) asked.reject(ended())
     this.asking.clear()
     const port = this.port
@@ -1757,6 +1814,7 @@ class DeviceSession {
     port?.close()
     this.terminal?.close(null)
     this.devices?.close(null)
+    this.remoteDesktop?.close(null)
     const connection = this.connection
     const standby = this.standby
     this.connection = null
@@ -1870,7 +1928,6 @@ class DeviceSession {
         SESSION_SCOPE_FEATURE,
         RESPONSE_STREAM_FEATURE,
         DATA_LANE_FEATURE,
-        ...(this.offersP2p ? [P2P_FEATURE, P2P_DATA_FEATURE] : []),
         FILE_TRANSFER_FEATURE,
         HOST_FS_FEATURE,
         ...(this.version >= PUSH_VERSION && this.server.options.notifications?.()
@@ -1878,6 +1935,7 @@ class DeviceSession {
           : []),
         ...(this.regionsOffered ? [REGIONS_CHANNEL_FEATURE] : []),
         ...(this.standbys ? [STANDBY_FEATURE] : []),
+        ...(this.offersP2p ? [P2P_FEATURE, P2P_DATA_FEATURE] : []),
         ...(this.server.options.reverseHosts?.() ? [REVERSE_HOST_FEATURE] : []),
         ...(daemon ? [ACCOUNT_ATTACH_FEATURE] : []),
       ],
@@ -1920,8 +1978,8 @@ class DeviceSession {
 
   /** A message from the device once welcomed. */
   private fromDevice(value: unknown): void {
-    if (isP2pMessage(value)) return this.signalP2p(value)
     if (typeof value !== 'object' || value === null) return
+    if (isP2pMessage(value)) return this.signalP2p(value)
     const { type, id, method, name, stream, size, received, ms } = value as Record<string, unknown>
     if (type === 'request' && typeof id === 'number' && Number.isSafeInteger(id)) {
       this.lastRequest = Math.max(this.lastRequest, id)
@@ -2046,6 +2104,10 @@ class DeviceSession {
     }
     if (isDeviceMethod(method)) {
       this.devices?.request({ type, id, method, params })
+      return
+    }
+    if (isRemoteDesktopRpcMethod(method)) {
+      this.remoteDesktop?.request({ type, id, method, params })
       return
     }
     if (method === NOTIFICATIONS_GET || method === NOTIFICATIONS_SET) {

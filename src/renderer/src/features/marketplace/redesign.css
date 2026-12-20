@@ -3805,3 +3805,159 @@
 :root[data-reduce-motion='always'] .mx-space-panel--enter {
   animation: none;
 }
+
+.mx-rail {
+  display: none;
+}
+.mx-browse > .mx-space-panel {
+  min-width: 0;
+}
+.mx-sync {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+  font-size: var(--text-small);
+  color: var(--text-tertiary);
+}
+.mx-sync button {
+  display: grid;
+  place-items: center;
+  padding: var(--space-1);
+  border-radius: var(--radius);
+}
+.mx-sync button:disabled {
+  opacity: var(--opacity-disabled, 0.55);
+  cursor: wait;
+}
+.mx-sync button:hover:not(:disabled),
+.mx-rail button:hover {
+  background: var(--bg-hover);
+}
+.mx-sync button:focus-visible,
+.mx-rail button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@container ui-as-main (min-width: 53rem) {
+  .mx-browse {
+    display: grid;
+    grid-template-columns: clamp(9rem, 17%, 12rem) minmax(0, 1fr);
+    gap: var(--space-5);
+    align-items: start;
+  }
+  .mx-rail {
+    position: sticky;
+    top: 4rem;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding-inline-end: var(--space-3);
+    border-inline-end: 1px solid var(--border-subtle);
+    max-height: calc(100dvh - 7rem);
+    overflow: auto;
+  }
+  .mx-rail > span {
+    margin: var(--space-3) var(--space-2) var(--space-1);
+    font-size: var(--text-small);
+    color: var(--text-tertiary);
+  }
+  .mx-rail > button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    font-size: var(--text-ui);
+    text-align: start;
+    border-radius: var(--radius);
+    color: var(--text);
+  }
+  .mx-rail > button[aria-current] {
+    background: var(--bg-selected);
+    color: var(--ink);
+    font-weight: var(--weight-medium);
+  }
+  .mx-browse > .mx-space-panel > .mx-chips {
+    display: none;
+  }
+  .mx-browse .mx-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mx-installed .mx-group:not(.mx-group--first) > .mx-list {
+    display: grid;
+    gap: var(--space-3);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  .mx-installed .mx-group:not(.mx-group--first) > .mx-list > .mx-row {
+    min-width: 0;
+    border-radius: var(--radius);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--card-shadow);
+    background: var(--card);
+  }
+  .mx-installed .mx-group:not(.mx-group--first) > .mx-list > .mx-row::before {
+    display: none;
+  }
+}
+
+/* A compact switcher replaces the category rail when there is no space for both columns. */
+@container ui-as-main (min-width: 53rem) {
+  .mx:has(.mx-browse) .mx-bar .mx-seg {
+    display: none;
+  }
+  .mx:has(.mx-browse) .mx-bar {
+    justify-content: flex-end;
+  }
+  .mx:has(.mx-browse) .mx-bar:not(:has(.mx-bar__end)) {
+    display: none;
+  }
+  .mx:has(.mx-browse) .mx-bar__end {
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .mx:has(.mx-browse) .mx-bar .ui-as-search {
+    width: min(100%, 25rem);
+  }
+}
+@container ui-as-main (max-width:35rem) {
+  .mx-bar__end {
+    flex-wrap: wrap;
+    flex: 1 1 100%;
+  }
+  .mx-bar__end .ui-as-search {
+    min-width: 0;
+    flex: 1 1 9rem;
+  }
+  .mx-bar__end .k-v2-host-pill {
+    max-width: 44%;
+  }
+}
+.mx-origin-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  min-height: 2rem;
+  padding: var(--space-1) var(--space-2);
+  margin-inline-end: auto;
+  font-size: var(--text-ui);
+  color: var(--text);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.mx-origin-trigger:hover,
+.mx-origin-trigger[aria-expanded='true'] {
+  background: var(--bg-hover);
+}
+.mx-origin-trigger:focus-visible {
+  outline: 2px solid var(--focus);
+}
+@container ui-as-main (min-width:53rem) {
+  .mx:has(.mx-browse) .mx-bar {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+}

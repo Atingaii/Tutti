@@ -3,6 +3,7 @@
 // 有备用源时的低速慢源自动切换；校验完整后原子落盘，任意失败或取消均立即清理临时文件与目录。
 
 import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { mkdtemp, open, rename, rm, type FileHandle } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -30,6 +31,19 @@ export interface PackageDownloadProgress {
   percent: number
   /** 当前正在尝试的下载源 URL。 */
   source: string
+}
+
+export interface PackagePartHandle {
+  write(
+    buffer: Uint8Array,
+    offset?: number,
+    length?: number,
+    position?: number | null,
+  ): Promise<{ bytesWritten: number }>
+  truncate(len?: number): Promise<void>
+  sync(): Promise<void>
+  stat(): Promise<{ size: number }>
+  close(): Promise<void>
 }
 
 export interface DownloadPackageOptions {
@@ -63,6 +77,8 @@ export interface DownloadPackageOptions {
   onLog?: (message: string) => void
   /** 时钟函数，供测试注入。 */
   now?: () => number
+  /** Wraps the `.part` FileHandle opened for writing, for deterministic tests. */
+  wrapPartHandle?: (handle: FileHandle, partPath: string) => PackagePartHandle
 }
 
 export interface DownloadedPackage {
@@ -135,6 +151,74 @@ function packageUrl(source: string, version: string, fileName: string): string {
   return `${source}/download/v${encodeURIComponent(version)}/${encodeURIComponent(fileName)}`
 }
 
+/**
+ * Writes every byte of `data` to `handle` starting at `startOffset`, looping across short
+ * `FileHandle.write()` calls and failing on zero-progress or out-of-range `bytesWritten`.
+ */
+export async function writeAll(
+  handle: Pick<PackagePartHandle, 'write'>,
+  data: Uint8Array,
+  startOffset: number,
+  signal?: AbortSignal,
+): Promise<number> {
+  if (
+    !Number.isSafeInteger(startOffset) ||
+    startOffset < 0 ||
+    !Number.isSafeInteger(startOffset + data.byteLength)
+  ) {
+    throw new RangeError(`Invalid write start offset: ${startOffset}`)
+  }
+  let written = 0
+  while (written < data.byteLength) {
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new Error('Download aborted')
+    }
+    const remaining = data.byteLength - written
+    const slice = written === 0 ? data : data.subarray(written)
+    const result = await handle.write(slice, 0, remaining, startOffset + written)
+    const bytesWritten = result?.bytesWritten
+    if (!Number.isInteger(bytesWritten) || bytesWritten <= 0 || bytesWritten > remaining) {
+      throw new PackageDownloadError(
+        bytesWritten === 0
+          ? `Short write made no progress at offset ${startOffset + written} (${written} of ${data.byteLength} bytes written)`
+          : `Invalid bytesWritten (${bytesWritten}) at offset ${startOffset + written} (${remaining} bytes remaining)`,
+      )
+    }
+    written += bytesWritten
+  }
+  return written
+}
+
+async function openPartHandle(
+  partPath: string,
+  wrapPartHandle?: (handle: FileHandle, partPath: string) => PackagePartHandle,
+): Promise<PackagePartHandle> {
+  const rawHandle = await open(partPath, 'wx', 0o600)
+  if (!wrapPartHandle) return rawHandle
+  try {
+    return wrapPartHandle(rawHandle, partPath)
+  } catch (error) {
+    await rawHandle.close().catch(() => {})
+    throw error
+  }
+}
+
+/** Flushes a `.part` handle to disk, reads its persisted byte length, and closes it. */
+async function finalizePartHandle(handle: PackagePartHandle): Promise<number> {
+  let closed = false
+  try {
+    await handle.sync()
+    const { size } = await handle.stat()
+    closed = true
+    await handle.close()
+    return size
+  } finally {
+    if (!closed) {
+      await handle.close().catch(() => {})
+    }
+  }
+}
+
 type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>
 
 /** 安全等待响应体读取或 AbortSignal 中止，防止底层自定义流忽略 fetch signal 导致永久卡死。 */
@@ -183,6 +267,7 @@ interface SingleAttemptOptions {
   maxBytes: number
   onProgress?: (progress: PackageDownloadProgress) => void
   now: () => number
+  wrapPartHandle?: (handle: FileHandle, partPath: string) => PackagePartHandle
 }
 
 async function downloadFromSingleSource(
@@ -204,6 +289,7 @@ async function downloadFromSingleSource(
     maxBytes,
     onProgress,
     now,
+    wrapPartHandle,
   } = options
 
   await rm(partPath, { force: true }).catch(() => {})
@@ -221,7 +307,7 @@ async function downloadFromSingleSource(
   let stallTimer: ReturnType<typeof setTimeout> | null = null
   let slowTimer: ReturnType<typeof setTimeout> | null = null
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
-  let handle: FileHandle | null = null
+  let handle: PackagePartHandle | null = null
 
   const clearTimers = (): void => {
     if (connectTimer) {
@@ -272,9 +358,8 @@ async function downloadFromSingleSource(
       )
     }
 
-    handle = await open(partPath, 'w', 0o600)
+    handle = await openPartHandle(partPath, wrapPartHandle)
     reader = response.body.getReader()
-    const hash = createHash('sha256')
     let bytes = 0
     let windowStart = now()
     let windowBytes = 0
@@ -348,8 +433,7 @@ async function downloadFromSingleSource(
         }
       }
 
-      hash.update(value)
-      await handle.write(value)
+      await writeAll(handle, value, bytes - value.byteLength, attemptAbort.signal)
       onProgress?.({
         received: bytes,
         total,
@@ -369,6 +453,12 @@ async function downloadFromSingleSource(
       )
     }
 
+    const diskSize = await finalizePartHandle(handle)
+    handle = null
+    if (diskSize !== bytes) throw new PackageDownloadError('Incomplete package on disk')
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(partPath, { signal: attemptAbort.signal }))
+      hash.update(chunk)
     const actualSha256 = hash.digest('hex')
     if (actualSha256 !== expectedSha256) {
       throw new PackageDownloadError(
@@ -376,8 +466,6 @@ async function downloadFromSingleSource(
       )
     }
 
-    await handle.close()
-    handle = null
     onProgress?.({ received: bytes, total: total ?? bytes, percent: 100, source })
     return { bytes, sha256: actualSha256 }
   } catch (error) {
@@ -471,6 +559,7 @@ export async function downloadVerifiedPackage(
           maxBytes,
           onProgress: options.onProgress,
           now,
+          wrapPartHandle: options.wrapPartHandle,
         })
         await rename(partPath, finalPath)
         return {

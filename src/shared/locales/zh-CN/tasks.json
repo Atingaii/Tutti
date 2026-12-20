@@ -207,7 +207,8 @@
     "adjustPool": "调整本次候选池…",
     "applyPool": "应用到本次任务",
     "useAutoPool": "改用 Auto 候选池",
-    "allowSharedReview": "允许同模型审查"
+    "allowSharedReview": "允许同模型审查",
+    "projectUnknown": "主机“{{host}}”上未找到项目“{{project}}”。请核对步骤的远端项目配置，或在该主机上添加该项目后重试。"
   },
   "stuckTitle": "{{step}} 卡住了",
   "stuck": {
@@ -359,6 +360,7 @@
     "pinHint": "优先级：本次任务固定 > 工作流固定 > YAML 跨机声明 > 本机；留 Auto 则交由交棒 Agent 按需求复杂度与余量自动选模型。"
   },
   "editor": {
+    "readFailed": "无法读取此工作流。文件和草稿均已保留，请重新加载后再编辑。",
     "newTitle": "新建工作流",
     "namePlaceholder": "输入工作流名称",
     "descPlaceholder": "输入工作流简介（何时使用、做什么）…",
@@ -530,5 +532,37 @@
     "saveTools": "保存",
     "cancelTools": "取消",
     "updateForAttachments": "请连接运行 Tutti 0.1.120 或更高版本的电脑，再使用工作流附件。"
+  },
+  "stepTitle": {
+    "working": "进行中…",
+    "waitingInput": "等待输入…",
+    "renameSuffixHint": "节点前缀由系统固定，仅修改动态标题"
+  },
+  "workbench": {
+    "needsBannerSingle": "「{{step}}」等你处理",
+    "needsBannerMulti": "有 {{count}} 个节点等你处理 · 优先：{{step}}",
+    "needsBannerGo": "去处理",
+    "deliverablesTitle": "交付成品",
+    "saveWorkflow": "存为我的工作流",
+    "savedWorkflowToast": "已将「{{name}}」存为我的工作流",
+    "inputSubmit": "提交并继续",
+    "inputSubmitOutcome": "提交 · {{outcome}}",
+    "inputPlaceholder": "输入文本、补充材料或说明，回车提交并触发下游…",
+    "inputAttach": "添加图片或文件",
+    "inputRequiredHint": "请先输入内容、选择快捷选项或添加附件后再继续。",
+    "collabComplete": "完成此步并继续",
+    "collabCompleteHint": "协作讨论完成了？点击明确推进到下一节点。",
+    "collabNotePlaceholder": "可选：留给下一步的交接摘要…",
+    "retriggerPlaceholder": "输入新指令或补充材料，重新触发「{{step}}」…",
+    "retriggerButton": "带着这段输入重新触发此节点",
+    "retriggerSuccess": "已重新触发「{{step}}」",
+    "retriggerHint": "将以这段输入重跑「{{step}}」并刷新后续链路",
+    "sendToStepPlaceholder": "直接给正在运行的「{{step}}」发消息继续处理…",
+    "sendToStepHint": "直接发给当前运行中的「{{step}}」继续处理",
+    "sendToStep": "发送",
+    "liveConversation": "实时对话",
+    "stepDetails": "节点信息",
+    "openFullSession": "全屏打开",
+    "moreRecovery": "更多"
   }
 }

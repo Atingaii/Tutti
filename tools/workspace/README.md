@@ -598,9 +598,12 @@ Use a separate Linux user with a fresh data directory to transfer a computer to 
 different person. Never give another account a copy of an existing user's agent data.
 
 At `/market`, only administrators can browse listings or submit public GitHub repositories. An
-administrator reviews each version before publishing. The separate upstream
-catalog uses only public, official metadata fetched without user credentials.
-The connected workspace uses the selected computer's installation and consent flows.
+administrator reviews each version before publishing. Signed-in users can also browse the public Kettu directory in their connected workspace.
+The account service fetches all public pages anonymously from a fixed origin. It keeps the
+last complete snapshot when a refresh fails. The visible catalog checks once a minute and
+on reconnect. Kettu official listings, community publishers and Tutti submissions have
+separate labels. Refreshing never installs or updates an item. Installation and consent
+remain on the chosen computers. Unsupported package formats are for browsing only.
 
 For a client release, prepend the output of `node tools/workspace/downloads.mjs vX.Y.Z`
 to the release notes after all referenced artifacts are verified.

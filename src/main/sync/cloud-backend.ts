@@ -100,10 +100,15 @@ async function readJsonSafe(response: Response): Promise<ParsedErrorBody | null>
   }
 }
 
+function hasErrorTag(body: ParsedErrorBody | null, ...tags: string[]): boolean {
+  return [body?.error, body?.code].some(
+    (value) => typeof value === 'string' && tags.includes(value.toLowerCase()),
+  )
+}
+
 function isProRequiredResponse(status: number, body: ParsedErrorBody | null): boolean {
   if (status !== 403) return false
-  const tag = (body?.error ?? body?.code ?? '').toLowerCase()
-  return tag === 'pro_required' || tag === 'subscription_required'
+  return hasErrorTag(body, 'pro_required', 'subscription_required')
 }
 
 /** 复制为独立的 ArrayBuffer 视图，确保严格类型下可直接作为 fetch BodyInit 传入。 */
@@ -405,12 +410,21 @@ export class TuttiCloudSyncBackend implements SyncStorageBackend {
         serverGeneration,
       }
     }
-    if (res.status === 413 || res.status === 507 || body?.error === 'quota_exceeded') {
+    if (res.status === 413 || res.status === 507 || hasErrorTag(body, 'quota_exceeded')) {
       return {
         ok: false,
         reason: 'quota_exceeded',
-        usedBytes: body?.usedBytes,
-        quotaBytes: body?.quotaBytes,
+        ...(typeof body?.usedBytes === 'number' && Number.isFinite(body.usedBytes)
+          ? { usedBytes: body.usedBytes }
+          : {}),
+        ...(typeof body?.quotaBytes === 'number' && Number.isFinite(body.quotaBytes)
+          ? { quotaBytes: body.quotaBytes }
+          : body?.quotaBytes === null
+            ? { quotaBytes: null }
+            : {}),
+        ...(typeof body?.message === 'string' && body.message.trim().length > 0
+          ? { message: body.message.trim() }
+          : {}),
       }
     }
     if (res.status === 401) {

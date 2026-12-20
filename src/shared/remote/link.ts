@@ -396,6 +396,7 @@ export class HostLink {
   private paceMs = 0
   private readonly hostListeners = new Set<(event: unknown) => void>()
   private readonly terminalListeners = new Set<(event: unknown) => void>()
+  private readonly remoteDesktopListeners = new Set<(event: unknown) => void>()
   private readonly deviceListeners = new Set<(event: unknown) => void>()
   private readonly adminListeners = new Set<(event: HostAdminEvent) => void>()
   private readonly stateListeners = new Set<(state: LinkState) => void>()
@@ -430,6 +431,17 @@ export class HostLink {
   }
 
   /** The route carrying the active session, or null while disconnected. */
+  get welcomeFeatures(): readonly string[] {
+    return this.session?.welcome.features ?? []
+  }
+
+  onRemoteDesktopEvent(listener: (event: unknown) => void): () => void {
+    this.remoteDesktopListeners.add(listener)
+    return () => {
+      this.remoteDesktopListeners.delete(listener)
+    }
+  }
+
   get currentRoute(): LinkRoute | null {
     return this.session?.route ?? null
   }
@@ -1606,6 +1618,7 @@ export class HostLink {
         if (event.type.startsWith('device.') || event.type.startsWith('devices.')) {
           return emit(this.deviceListeners, event)
         }
+        if (event.type.startsWith('remoteDesktop.')) return emit(this.remoteDesktopListeners, event)
         const terminal = event.type.startsWith('terminal.')
         return emit(terminal ? this.terminalListeners : this.hostListeners, event)
       }

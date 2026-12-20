@@ -26,7 +26,12 @@ import { copy as c, manage, kinds, type Listing } from './management'
 interface CatalogRow extends Listing {
   mine: boolean
 }
-type Official = Pick<Listing, 'id' | 'name' | 'description' | 'kind' | 'version'>
+type Official = Pick<Listing, 'id' | 'name' | 'description' | 'version'> & {
+  kind: Listing['kind'] | 'avatar-pack'
+  handle: string
+  official: boolean
+}
+type Snapshot = { items: Official[]; stale: boolean; checkedAt: number | null }
 type Item = Official | CatalogRow
 type Install = (kind: 'skill' | 'plugin', url: string) => void
 interface Props {
@@ -49,6 +54,7 @@ const glyphs = {
   theme: PaintBoardIcon,
   'agent-plugin': PuzzleIcon,
   agent: AiBrain01Icon,
+  'avatar-pack': PaintBoardIcon,
   mcp: PlugSocketIcon,
 }
 const colors = {
@@ -57,6 +63,7 @@ const colors = {
   theme: 'bg-danger-tint text-danger',
   'agent-plugin': 'bg-subtle text-primary',
   agent: 'bg-info-tint text-info',
+  'avatar-pack': 'bg-success-tint text-success',
   mcp: 'bg-success-tint text-success',
 }
 const muted = 'text-small text-secondary'
@@ -97,6 +104,7 @@ function ListingGroup({
                     <Dialog.Title className="text-base font-semibold">{active.name}</Dialog.Title>
                     <div className={muted}>
                       {c[active.kind]} · {active.version}
+                      {'handle' in active && active.handle && <> · @{active.handle}</>}
                     </div>
                   </div>
                   <Dialog.Close
@@ -120,7 +128,9 @@ function ListingGroup({
                     <Glyph icon={LinkSquare01Icon} size={14} />
                   </a>
                 ) : (
-                  <p className={muted}>{c.connectedHint}</p>
+                  <p className={muted}>
+                    {!active.official && c.unverifiedPublisher} {c.connectedHint}
+                  </p>
                 )}
               </>
             )}
@@ -150,14 +160,23 @@ function ListingGroup({
                 </span>
               }
               verified={
-                !own && (
+                !own &&
+                item.official && (
                   <span className="mx-ok" title={c.official} aria-label={c.official}>
                     <Glyph icon={CheckmarkBadge01Icon} size={14} />
                   </span>
                 )
               }
               publisher={
-                own ? (mine ? c[item.state] : item.featured ? c.recommended : 'Tutti') : 'Kettu'
+                own
+                  ? mine
+                    ? c[item.state]
+                    : item.featured
+                      ? c.recommended
+                      : 'Tutti'
+                  : item.official
+                    ? 'Kettu'
+                    : '@' + item.handle
               }
               kindLabel={c[item.kind]}
               description={item.description}
@@ -195,13 +214,13 @@ export default function Market({ mine, query, install, session, kind = 'all' }: 
   const sid = useProfile((s) => session ?? s.profile?.session)
   const [refresh, reload] = useState(0)
   const [items, setItems] = useState<CatalogRow[] | null>(null)
-  const [official, setOfficial] = useState<Official[] | null>(null)
+  const [directory, setDirectory] = useState<Snapshot | null>(null)
   const [failed, setFailed] = useState(false)
   const [upstreamFailed, setUpstreamFailed] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [posting, setPosting] = useState(false)
-  const [choice, setChoice] = useState<Listing['kind'] | ''>('')
+  const [choice, setChoice] = useState<Item['kind'] | ''>('')
   useEffect(() => {
     if (!sid) return
     let current = true
@@ -218,20 +237,46 @@ export default function Market({ mine, query, install, session, kind = 'all' }: 
         failure(err)
         if (current) setFailed(true)
       })
-    // Connected views use the host directory, including its localized titles and install status.
-    if (session && !mine)
-      void manage<{ items: Official[] }>(sid, { action: 'official' })
-        .then((data) => {
-          if (current) setOfficial(data.items)
-        })
-        .catch((err: unknown) => {
-          failure(err)
-          if (current) setUpstreamFailed(true)
-        })
     return () => {
       current = false
     }
   }, [sid, mine, refresh, session])
+  useEffect(() => {
+    if (!session || !sid || mine) return
+    let active = true
+    let busy = false
+    let lastRead = 0
+    async function read() {
+      if (!active || busy || document.hidden || Date.now() - lastRead < 15000) return
+      busy = true
+      lastRead = Date.now()
+      try {
+        const next = await manage<Snapshot>(sid!, { action: 'directory' })
+        if (active) {
+          setDirectory(next)
+          setUpstreamFailed(next.checkedAt === null)
+        }
+      } catch (error) {
+        if (active) {
+          if (error instanceof WorkspaceError && [401, 403].includes(error.status))
+            location.replace('/?manage')
+          setUpstreamFailed(true)
+        }
+      } finally {
+        busy = false
+      }
+    }
+    void read()
+    const timer = window.setInterval(read, 60000)
+    document.addEventListener('visibilitychange', read)
+    window.addEventListener('online', read)
+    return () => {
+      active = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', read)
+      window.removeEventListener('online', read)
+    }
+  }, [session, sid, mine, refresh])
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!sid || busy) return
@@ -256,9 +301,14 @@ export default function Market({ mine, query, install, session, kind = 'all' }: 
   const filter = session ? choice : kind === 'all' ? '' : filters[kind]
   const match = (i: Item) =>
     (!filter || filter === i.kind) &&
-    [i.name, i.description, c[i.kind]].join(' ').toLowerCase().includes(query.trim().toLowerCase())
+    [i.name, i.description, c[i.kind], 'handle' in i ? i.handle : '']
+      .join(' ')
+      .toLowerCase()
+      .includes(query.trim().toLowerCase())
   const visible = items?.filter((i) => (mine ? i.mine : i.state === 'published') && match(i))
-  const upstream = official?.filter(match)
+  const upstream = directory?.items.filter(match)
+  const verified = upstream?.filter((i) => i.official) ?? []
+  const publicItems = upstream?.filter((i) => !i.official) ?? []
   const retry = (
     <div role="alert" className="flex items-center gap-2 py-4 text-secondary">
       {c.error}
@@ -367,7 +417,7 @@ export default function Market({ mine, query, install, session, kind = 'all' }: 
       ) : (
         session && (
           <div className="mx-chips" role="group" aria-label={c.marketTitle}>
-            {(['', ...kinds] as const).map((k) => (
+            {(['', ...kinds, 'avatar-pack'] as const).map((k) => (
               <button
                 className="mx-chip"
                 key={k}
@@ -395,20 +445,39 @@ export default function Market({ mine, query, install, session, kind = 'all' }: 
           mine={mine}
         />
       ) : null}
-      {session &&
-        !mine &&
-        (upstreamFailed
-          ? retry
-          : !upstream
-            ? loading
-            : upstream.length > 0 && (
-                <ListingGroup
-                  key={'official' + filter}
-                  title={c.official}
-                  items={upstream}
-                  mine={false}
-                />
-              ))}
+      {session && !mine && (
+        <>
+          {directory?.checkedAt && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-small text-secondary">
+              <span>
+                {c.marketSynced} · {new Date(directory.checkedAt).toLocaleString()}
+              </span>
+              {(directory.stale || upstreamFailed) && (
+                <span role="status" className="text-warning">
+                  {c.marketStale}
+                </span>
+              )}
+            </div>
+          )}
+          {upstreamFailed ? retry : !upstream ? loading : null}
+          {verified.length > 0 && (
+            <ListingGroup
+              key={'official' + filter}
+              title={c.official}
+              items={verified}
+              mine={false}
+            />
+          )}
+          {publicItems.length > 0 && (
+            <ListingGroup
+              key={'community' + filter}
+              title={c.upstreamCommunity}
+              items={publicItems}
+              mine={false}
+            />
+          )}
+        </>
+      )}
       {(mine || session) &&
         !failed &&
         !upstreamFailed &&

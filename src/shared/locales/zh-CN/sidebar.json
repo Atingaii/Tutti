@@ -76,7 +76,9 @@
       "openSettings": "打开设置",
       "showShortcuts": "显示快捷键",
       "toggleSidebar": "显示或隐藏侧边栏",
-      "starKettu": "在 GitHub 上 Star Tutti"
+      "starKettu": "在 GitHub 上 Star Tutti",
+      "openRemoteDesktop": "打开远程桌面",
+      "starTutti": "在 GitHub 上 Star Tutti"
     },
     "showAll": "显示全部 {{count}} 条",
     "sessionCount_other": "{{count}} 个会话",
@@ -848,5 +850,15 @@
       "desktop": "另一台电脑",
       "daemon": "另一台电脑"
     }
+  },
+  "botWork": {
+    "groupTitle_other": "{{bot}} 在这个项目里开的 {{count}} 段会话",
+    "open": "打开 {{bot}}",
+    "expand": "展开这 {{count}} 段",
+    "collapse": "收起",
+    "archiveFinished": "归档做完的 {{count}} 段",
+    "moveAllPrivate": "全部收回 Bot 私有",
+    "movedAllPrivate_other": "已把 {{count}} 段会话收回 Bot 私有",
+    "movedSomePrivate": "{{total}} 段中已收回 {{done}} 段。{{error}}"
   }
 }

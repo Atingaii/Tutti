@@ -324,6 +324,10 @@ export function applyConfigFolder(
   const out = { ...env }
   deleteEnv(out, folder.variable, platform)
   out[folder.variable] = folder.path
+  for (const [name, value] of Object.entries(folder.also ?? {})) {
+    deleteEnv(out, name, platform)
+    out[name] = value
+  }
   return out
 }
 
@@ -341,6 +345,7 @@ export function withHome(env: Env, home: string, platform: Platform): Env {
 
 /** The variable that moves an agent's configuration folder, and the folder picked for it. */
 export interface ConfigFolder {
+  also?: Record<string, string>
   variable: string
   path: string
 }

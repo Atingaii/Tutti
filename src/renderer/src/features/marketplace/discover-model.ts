@@ -2,7 +2,6 @@
 // into use-based sections, Featured picks, Workflows groups and search counts without
 // fabricating entries or counts.
 
-import { productName } from '@renderer/lib/product'
 import type { CatalogServer, CatalogSkill, MarketCatalog, MarketSkills } from '@shared/marketplace'
 import {
   mergeCommunityLocales,
@@ -214,9 +213,9 @@ export function isVerifiedPublisher(entry: DiscoverEntry): boolean {
   }
 }
 
-/** Readable publisher name: Tutti's official publisher reads "Tutti", community handles read "@handle". */
+/** Readable publisher name: The upstream publisher reads "Kettu", community handles read "@handle". */
 export function formatPublisherLabel(handle: string, official: boolean): string {
-  if (official && (handle === 'kettu-labs' || handle === 'kettu')) return productName
+  if (official && (handle === 'kettu-labs' || handle === 'kettu')) return 'Kettu'
   return handle.startsWith('@') ? handle : `@${handle}`
 }
 

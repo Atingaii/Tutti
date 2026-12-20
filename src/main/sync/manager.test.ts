@@ -32,7 +32,12 @@ import type { ManagedSshServer, SshCredentialSecret } from '@shared/ssh-vault'
 import { portableProjectKeyForLabel } from '../../agent-host/sync-bridge'
 import { TuttiCloudSyncBackend, SyncBackendError } from './cloud-backend'
 import { encryptSyncJson, InMemorySyncKeyStore } from './crypto'
-import { ConfigSyncManager, type LocalSyncAdapter, type SyncApplyBatch } from './manager'
+import {
+  ConfigSyncManager,
+  type LocalSyncAdapter,
+  type SyncApplyBatch,
+  type SyncApplyResult,
+} from './manager'
 import {
   applyPortableSettings,
   type ExportedSyncItems,
@@ -325,7 +330,7 @@ class InMemoryHostAdapter implements LocalSyncAdapter {
     }
   }
 
-  async applyRemoteChanges(batch: SyncApplyBatch): Promise<void> {
+  async applyRemoteChanges(batch: SyncApplyBatch): Promise<SyncApplyResult | void> {
     this.appliedBatches.push(structuredClone(batch))
     if (Object.keys(batch.settings).length > 0) {
       this.settings = applyPortableSettings(this.settings, batch.settings)
@@ -1682,6 +1687,135 @@ describe('ConfigSyncManager end-to-end two-device sync', () => {
     expect(adapterB.secretsVault?.ownRelayKey).toBeNull()
     expect(adapterB.hostsNetwork?.sshBookmarks).toEqual([])
     expect(adapterB.tasksBoard.has(cnTaskId)).toBe(false)
+  })
+
+  async function twoDevices(domain: ConfigSyncDomain) {
+    const vault = new FakeSyncVaultServer()
+    const options = async (deviceId: string) => ({
+      accountId: 'sync-test',
+      deviceId,
+      dataDir: await makeTempDir('tutti-sync-recovery-'),
+      keyStore: new InMemorySyncKeyStore(),
+      adapter: new InMemoryHostAdapter(),
+      backend: vault,
+      enabledDomains: [domain],
+    })
+    const first = await options('device-a')
+    const second = await options('device-b')
+    const a = new ConfigSyncManager(first)
+    const b = new ConfigSyncManager(second)
+    const { recoveryCode } = await a.initializeNewKey()
+    await b.importRecoveryCode(recoveryCode)
+    return {
+      a,
+      b,
+      vault,
+      source: first.adapter,
+      peer: second.adapter,
+      restart: () => new ConfigSyncManager(second),
+    }
+  }
+
+  it('reports failed credential applies, retries only the failed entries, and never replays a received deletion to the server', async () => {
+    const { a, b, vault, source, peer, restart } = await twoDevices('secrets')
+    source.secretsVault = { providerKeys: { one: 'one-test', two: 'two-test' } }
+    expect((await a.sync()).pushed).toBe(2)
+    const apply = peer.applyRemoteChanges.bind(peer)
+    peer.applyRemoteChanges = async (batch) => {
+      await apply({
+        ...batch,
+        upserts: batch.upserts.filter((u) => u.itemId !== 'provider-key:one'),
+      })
+      return { upserts: [{ domain: 'secrets', itemId: 'provider-key:one', status: 'failed' }] }
+    }
+    expect((await b.sync()).status).toBe('error')
+    expect(peer.secretsVault?.providerKeys).toEqual({ two: 'two-test' })
+    peer.applyRemoteChanges = apply
+    const afterRestart = restart()
+    expect((await afterRestart.sync()).status).toBe('ok')
+    expect(peer.appliedBatches.at(-1)?.upserts.map((u) => u.itemId)).toEqual(['provider-key:one'])
+    expect(peer.secretsVault?.providerKeys).toEqual(source.secretsVault.providerKeys)
+    source.secretsVault = { providerKeys: {} }
+    expect((await a.sync()).deleted).toBe(2)
+    const cursor = (await vault.status()).cursor
+    let attempts = 0
+    peer.applyRemoteChanges = async (batch) => {
+      attempts++
+      await apply({
+        ...batch,
+        deletes: batch.deletes.filter((d) => d.itemId !== 'provider-key:two'),
+      })
+      return { deletes: [{ domain: 'secrets', itemId: 'provider-key:two', status: 'failed' }] }
+    }
+    expect((await afterRestart.sync()).status).toBe('error')
+    expect(peer.secretsVault?.providerKeys).toEqual({ two: 'two-test' })
+    peer.unavailableScopes = ['secrets.marketKeys']
+    await afterRestart.sync()
+    expect(attempts).toBe(1)
+    peer.unavailableScopes = []
+    peer.applyRemoteChanges = apply
+    const next = restart()
+    expect((await next.sync()).status).toBe('ok')
+    expect(peer.appliedBatches.at(-1)?.deletes.map((d) => d.itemId)).toEqual(['provider-key:two'])
+    expect(peer.secretsVault?.providerKeys).toEqual({})
+    expect((await next.sync()).deleted).toBe(0)
+    expect((await vault.status()).cursor).toBe(cursor)
+  })
+
+  it('protects a local credential replaced between a failed delete and its retry', async () => {
+    const { a, b, source, peer, restart } = await twoDevices('secrets')
+    source.secretsVault = { ownRelayKey: 'original-value' }
+    await a.sync()
+    await b.sync()
+    source.secretsVault.ownRelayKey = null
+    await a.sync()
+    const apply = peer.applyRemoteChanges.bind(peer)
+    peer.applyRemoteChanges = async (batch) => ({
+      deletes: batch.deletes.map((d) => ({ ...d, status: 'failed' as const })),
+    })
+    await b.sync()
+    peer.secretsVault = { ownRelayKey: 'new-value' }
+    peer.applyRemoteChanges = apply
+    const resumed = restart()
+    expect((await resumed.sync()).pushed).toBe(1)
+    expect(peer.secretsVault.ownRelayKey).toBe('new-value')
+    await a.sync()
+    expect(source.secretsVault.ownRelayKey).toBe('new-value')
+  })
+
+  it('preserves the applied settings baseline across a 412 followed by a quota rejection and restart', async () => {
+    const { a, b, vault, source, peer, restart } = await twoDevices('settings')
+    const appearance = { theme: 'dark', zoom: 1 }
+    source.settings = { appearance }
+    await a.sync()
+    await b.sync()
+    appearance.theme = 'light'
+    await a.sync()
+    peer.settings.appearance = { theme: 'dark', zoom: 1.25 }
+    const list = vault.list.bind(vault)
+    const put = vault.put.bind(vault)
+    vault.list = async (params) => ({
+      vaultGeneration: vault.vaultGeneration,
+      nextCursor: params?.since ?? 0,
+      items: [],
+    })
+    let attempts = 0
+    vault.put = async (params) => {
+      if (++attempts === 1) return put(params)
+      return { ok: false, reason: 'quota_exceeded', usedBytes: 500, quotaBytes: 512 }
+    }
+    const failed = await b.sync()
+    expect(attempts).toBe(2)
+    expect(failed.status).toBe('error')
+    expect(failed.error).toContain('500 B / 512 B')
+    expect(peer.settings.appearance).toEqual({ theme: 'dark', zoom: 1.25 })
+    vault.list = list
+    vault.put = put
+    const resumed = restart()
+    expect((await resumed.sync()).status).toBe('ok')
+    expect(peer.settings.appearance).toEqual({ theme: 'light', zoom: 1.25 })
+    await a.sync()
+    expect(source.settings.appearance).toEqual(peer.settings.appearance)
   })
 
   it('retains pending upload state across failed PUT network errors and manager restarts for both items and settings', async () => {

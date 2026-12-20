@@ -76,7 +76,9 @@
       "openSettings": "Open Settings",
       "showShortcuts": "Show keyboard shortcuts",
       "toggleSidebar": "Toggle sidebar",
-      "starKettu": "Star Tutti on GitHub"
+      "starKettu": "Star Tutti on GitHub",
+      "openRemoteDesktop": "Open Remote Desktop",
+      "starTutti": "Star Tutti on GitHub"
     },
     "showAll": "Show all {{count}}",
     "sessionCount_one": "{{count}} session",
@@ -927,5 +929,17 @@
       "desktop": "other computer",
       "daemon": "other computer"
     }
+  },
+  "botWork": {
+    "groupTitle_one": "{{count}} session {{bot}} started in this project",
+    "groupTitle_other": "{{count}} sessions {{bot}} started in this project",
+    "open": "Open {{bot}}",
+    "expand": "Expand these {{count}} sessions",
+    "collapse": "Collapse",
+    "archiveFinished": "Archive {{count}} finished",
+    "moveAllPrivate": "Move all back to Bot private",
+    "movedAllPrivate_one": "Moved {{count}} session back to Bot private",
+    "movedAllPrivate_other": "Moved {{count}} sessions back to Bot private",
+    "movedSomePrivate": "Moved {{done}} of {{total}} back to Bot private. {{error}}"
   }
 }

@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { Popover } from '@base-ui/react/popover'
 import { useTranslation } from 'react-i18next'
+import type { ModelMentionRef } from '@shared/model-mentions'
 import { isSkillCommand, type SlashCommand } from '@shared/thread'
 import { emitAppEvent } from '@renderer/app/events'
 import { foldersOf } from '@renderer/features/session/composer/mentions'
@@ -54,6 +55,7 @@ import { ChipView } from './chip-view'
 import { isSurfaceMention, mentionResolver, type BotMentionRef, type Chip } from './chips'
 import { draftQuotes, useDraftQuotes } from './draft-quotes'
 import { useMentionSurfaces } from './mention-surfaces'
+import { draftModelMentions, useDraftModelMentions } from './model-mentions'
 import { useDraftMentions } from './plugin-mentions'
 import { draftSessionMentions, useDraftSessionMentions } from './session-mentions'
 import type { ComposerEditorHandle } from './editor'
@@ -128,6 +130,7 @@ export function usePromptChips({
   anchor,
   focused,
   popoverOpen,
+  onOpenModelChip,
 }: {
   draft: string
   sessionId: string | null
@@ -144,6 +147,8 @@ export function usePromptChips({
   focused: boolean
   /** A list opens over the box, which the strip leaves room for. */
   popoverOpen: boolean
+  /** Called when the user clicks an inline model assignment chip (with optional `part`: 'model' | 'mode'). */
+  onOpenModelChip?: (model: ModelMentionRef, element: HTMLElement, part?: string) => void
 }) {
   const { t } = useTranslation('composer')
   const paneId = usePane()?.paneId ?? null
@@ -201,6 +206,7 @@ export function usePromptChips({
   const plugins = useDraftMentions(draft)
   const quotes = useDraftQuotes(draft)
   const sessionMentions = useDraftSessionMentions(draft)
+  const modelMentions = useDraftModelMentions(draft)
   // Narrow bot subscription to mention metadata so bot status/activity updates keep `chipContext` stable.
   const botsMetaKey = useBotsStore((s) => {
     let key = ''
@@ -236,6 +242,13 @@ export function usePromptChips({
       draftSessionMentions(draft).find((item) => item.id === id) ??
       null,
     [draft, sessionMentions],
+  )
+  const resolveModel = useMemo(
+    () => (id: string) =>
+      modelMentions.find((item) => item.id === id) ??
+      draftModelMentions(draft).find((item) => item.id === id) ??
+      null,
+    [draft, modelMentions],
   )
   const exclusiveNames = useMemo(
     () => commands.filter((c) => !isSkillCommand(c)).map((c) => c.name),
@@ -300,9 +313,13 @@ export function usePromptChips({
   }
 
   const links = useLinkOpener(panelBrowserSession(panel))
-  const open = (chip: Chip) => {
+  const open = (chip: Chip, meta?: { element: HTMLElement; part?: string }) => {
     setHover(null)
     if (chip.kind === 'command' || chip.kind === 'skill') return
+    if (chip.kind === 'model') {
+      if (meta?.element) onOpenModelChip?.(chip.model, meta.element, meta.part)
+      return
+    }
     if (chip.kind === 'quote') {
       if (sessionId && chip.quote.entryId) {
         emitAppEvent({
@@ -389,10 +406,11 @@ export function usePromptChips({
       resolve,
       resolveQuote,
       resolveSession,
+      resolveModel,
       githubRepo,
       githubRepos,
       onHover: (chip, element) => handlers.current.onHover(chip, element),
-      onOpen: (chip) => handlers.current.open(chip),
+      onOpen: (chip, meta) => handlers.current.open(chip, meta),
       onLinkPasted: (from, to) => handlers.current.onLinkPasted(from, to),
       onMentioned: (keys) => handlers.current.onMentioned(keys),
       onMentionDeleted: (keys) => handlers.current.onMentionDeleted(keys),
@@ -406,6 +424,7 @@ export function usePromptChips({
       resolve,
       resolveQuote,
       resolveSession,
+      resolveModel,
       githubRepo,
       githubRepos,
       pasted,

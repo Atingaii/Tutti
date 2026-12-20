@@ -50,6 +50,7 @@ export interface CollapsedSessionNode<
 export type CollapsedSidebarRow<TNode extends CollapsedSessionNode = CollapsedSessionNode> =
   | { kind: 'session'; id: string; node: TNode }
   | { kind: 'task'; id: string; task: TaskSummary; origin?: TNode }
+  | { kind: 'bot-work'; id: string; nodes: readonly TNode[] }
 
 export type CollapsedFolderIndicatorKind =
   'waiting' | 'running' | 'starting' | 'background' | 'failed' | 'interrupted' | 'unread'
@@ -393,17 +394,21 @@ export function collectVisibleSidebarOrder<
 
   const flatten = (rows: readonly TRow[], open = true): string[] =>
     rows.flatMap((row) =>
-      row.kind === 'session'
-        ? flattenSessionTree([row.node], open ? expanded : () => false)
-        : [
-            row.id,
-            ...(open && sources.isTaskExpanded(row as Extract<TRow, { kind: 'task' }>)
-              ? [
-                  ...(row.origin ? [row.origin.summary.id] : []),
-                  ...buildWorkflowStepRows(row.task).map((step) => step.id),
-                ]
-              : []),
-          ],
+      row.kind === 'bot-work'
+        ? open && expanded(row.id)
+          ? flattenSessionTree(row.nodes, expanded)
+          : []
+        : row.kind === 'session'
+          ? flattenSessionTree([row.node], open ? expanded : () => false)
+          : [
+              row.id,
+              ...(open && sources.isTaskExpanded(row as Extract<TRow, { kind: 'task' }>)
+                ? [
+                    ...(row.origin ? [row.origin.summary.id] : []),
+                    ...buildWorkflowStepRows(row.task).map((step) => step.id),
+                  ]
+                : []),
+            ],
     )
 
   const projectRows = (project: TProject): string[] =>

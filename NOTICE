@@ -53,3 +53,11 @@ https://github.com/KettuAI/Kettu/tree/v0.1.83/src/remote-host
 Inline generated image galleries adapted for Tutti on 2026-12-18 from
 Kettu v0.1.83 by Amigoer and contributors.
 https://github.com/KettuAI/Kettu/commit/99df19aad
+
+Selected marketplace, agent, workflow, session, file transfer and WSL changes
+adapted for Tutti from Kettu v0.1.85 and subsequent development by Amigoer
+and contributors on 2026-12-20.
+https://github.com/KettuAI/Kettu/tree/c6320f872294c650e4734bfe8f5152ac5af48b61
+Remote Desktop host, viewer and transport changes were adapted from Kettu
+by Amigoer and contributors on 2026-12-20 for Tutti's human-operated sessions.
+https://github.com/KettuAI/Kettu/tree/c6320f872294c650e4734bfe8f5152ac5af48b61/src/main/remote-desktop

@@ -34,8 +34,9 @@ import {
 import { collectFinishedArchivableIds } from '@shared/session-auto-archive'
 import { isGloballyPinned, isProjectPinned, reorderSectionRowIds } from '@shared/session-pin'
 import { countDraftedRows, draftedIdsKeyForRows, prioritizeDraftRows } from '@shared/sidebar-drafts'
-import { archiveSession, newSession, unarchiveSession } from '@renderer/app/actions'
+import { newSession } from '@renderer/app/actions'
 import { retryHostState } from '@renderer/app/bootstrap'
+import { RemoteDesktopMenuItem } from '@renderer/features/remote-desktop/remote-desktop-entry'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -155,9 +156,11 @@ import {
   useActiveSessionLocateState,
   useAutoFollowActiveSession,
 } from './reveal-session'
+import { archiveFinishedSessions } from './archive-finished'
 import { ArchiveProjectDialog } from './archive-project'
 import { EditProjectDialog } from './edit-project'
 import { BotsGroup, HostBots } from './bot-group'
+import { BotWorkGroupRow } from './bot-work-group-row'
 import { HostEmpty, HostHeading, HostStateText, NeedsYouGroup } from './host-groups'
 import { useHostLabel } from './host-label'
 import { RemoteHostPill } from './host-pill'
@@ -922,7 +925,7 @@ function HostSection({
   onCreateGroup: (hostId: string | null, assignProject?: Project) => void
   onDissolveGroup: (hostId: string | null, group: ProjectGroup, projectCount: number) => void
 }) {
-  const { t } = useTranslation(['sidebar', 'bots'])
+  const { t } = useTranslation(['sidebar', 'bots', 'settings'])
   const away = isAway(useOtherHost(hostId)?.connection ?? null)
   const own = useMemo(
     () => projects.filter((project) => hostOfPath(project.path) === hostId),
@@ -947,6 +950,8 @@ function HostSection({
     pinnedTasks(s.summaries).some((task) => hostOfPath(task.projectPath) === hostId),
   )
   const botCount = useBotsStore((s) => (s.loaded ? botsOn(s.byId, s.homes, hostId).length : 0))
+  const otherHost = useOtherHost(hostId)
+  const wslHost = otherHost?.wsl ? otherHost : null
   const key = hostGroup(hostId)
   const open = useViewStore((s) => !s.collapsedProjects[key])
   const label = useHostLabel(hostId)
@@ -993,6 +998,21 @@ function HostSection({
         {t('hosts.foldAll')}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
+      {hostId !== null && <RemoteDesktopMenuItem hostId={hostId} hostName={label} online={!away} />}
+      {wslHost && wslHost.connection.state !== 'stopped' && (
+        <DropdownMenuItem
+          onClick={() =>
+            void (wslHost.connection.state === 'offline'
+              ? window.tutti.hosts.wakeWsl(wslHost.id)
+              : window.tutti.hosts.disconnectWsl(wslHost.id))
+          }
+        >
+          <MenuGlyph icon={Settings02Icon} />
+          {wslHost.connection.state === 'offline'
+            ? t('settings:hosts.page.wsl.wake')
+            : t('settings:hosts.page.wsl.disconnect')}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem
         onClick={() =>
           hostId === null ? openSettings('hosts') : openSettingsItem('hosts', hostId)
@@ -1238,8 +1258,8 @@ function ProjectGroup({
   )
   const tasks = useTasksStore(useShallow((s) => (project ? listedTasks(s.summaries, folders) : [])))
   const baseRows = useMemo(
-    () => sortedSidebarRows(tree, tasks, sortMode, customOrder, 'top'),
-    [tree, tasks, sortMode, customOrder],
+    () => sortedSidebarRows(tree, tasks, sortMode, customOrder, 'top', undefined, key),
+    [tree, tasks, sortMode, customOrder, key],
   )
   const projectDraftKey = useDraftedSelector((ids) => draftedIdsKeyForRows(baseRows, ids), '')
   const projectDraftedIds = useMemo(
@@ -1270,40 +1290,10 @@ function ProjectGroup({
     return collectFinishedArchivableIds(tree, { isActiveBotWork: (id) => activeSet.has(id) })
   }, [tree, activeBotWorkIds])
 
-  const handleArchiveFinished = useCallback(() => {
-    if (finishedIds.length === 0) return
-    const targets = [...finishedIds]
-    void Promise.allSettled(targets.map((id) => archiveSession(id, true))).then((results) => {
-      const done: string[] = []
-      let firstError: string | null = null
-      results.forEach((res, idx) => {
-        if (res.status === 'fulfilled') done.push(targets[idx]!)
-        else if (firstError === null) firstError = errorMessage(res.reason)
-      })
-      if (done.length === 0) {
-        if (firstError) toast(firstError, undefined, { tone: 'warning' })
-        return
-      }
-      const message = firstError
-        ? t('row.archivedSome', { done: done.length, total: targets.length, error: firstError })
-        : t('project.archivedFinished', { count: done.length })
-      toast(
-        message,
-        {
-          label: t('project.archivedFinishedUndo'),
-          onClick: () => {
-            void Promise.allSettled(done.map((id) => unarchiveSession(id))).then((undoRes) => {
-              const failed = undoRes.find(
-                (item): item is PromiseRejectedResult => item.status === 'rejected',
-              )
-              if (failed) toast(errorMessage(failed.reason), undefined, { tone: 'warning' })
-            })
-          },
-        },
-        firstError ? { tone: 'warning' } : undefined,
-      )
-    })
-  }, [finishedIds, t])
+  const handleArchiveFinished = useCallback(
+    () => archiveFinishedSessions(finishedIds, t),
+    [finishedIds, t],
+  )
 
   const persistSort = useCallback(
     (nextSort: SessionSortMode, order?: readonly string[]) => {
@@ -1713,6 +1703,15 @@ function GroupRow({
   showHost?: boolean
   sortGroupKey?: string
 }) {
+  if (row.kind === 'bot-work')
+    return (
+      <BotWorkGroupRow
+        tabStopId={tabStopId}
+        groupKey={row.id}
+        botId={row.botId}
+        nodes={row.nodes}
+      />
+    )
   return row.kind === 'session' ? (
     <SessionRow
       node={row.node}

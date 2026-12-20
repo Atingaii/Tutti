@@ -13,6 +13,7 @@ import type { Platform } from '@shared/platform'
 import { nextRuns, systemTimeZone, validateSchedule, type ScheduleProblem } from '@shared/schedule'
 import {
   isKeptRunSessions,
+  isReportMode,
   isPermissionScope,
   isSchedule,
   isTimeLimit,
@@ -342,6 +343,7 @@ export class RoutinesManager {
       !isSchedule(item.trigger.schedule) ||
       !isPermissionScope(item.scope) ||
       !isTimeLimit(item.timeLimitMinutes) ||
+      (item.reportMode !== undefined && !isReportMode(item.reportMode)) ||
       !isKeptRunSessions(item.keptRunSessions)
     ) {
       return {
@@ -385,6 +387,7 @@ export class RoutinesManager {
         trigger: structuredClone(item.trigger),
         scope: structuredClone(item.scope),
         timeLimitMinutes: item.timeLimitMinutes,
+        ...(item.reportMode !== undefined ? { reportMode: item.reportMode } : {}),
         keptRunSessions: item.keptRunSessions,
         // 安全红线：绝不擅自把本机原本暂停的定时任务改为开启
         enabled: existing.enabled,
@@ -428,6 +431,7 @@ export class RoutinesManager {
         ? { permissionMode: item.permissionMode }
         : {}),
       ...(item.allowSubsessions === true ? { allowSubsessions: true } : {}),
+      ...(item.reportMode !== undefined ? { reportMode: item.reportMode } : {}),
       timeLimitMinutes: item.timeLimitMinutes,
       keptRunSessions: item.keptRunSessions,
       // 安全红线：跨机新建定时任务强制置为暂停态（enabled: false）
@@ -561,6 +565,7 @@ export class RoutinesManager {
       else delete next.allowSubsessions
     }
     if (changes.timeLimitMinutes !== undefined) next.timeLimitMinutes = changes.timeLimitMinutes
+    if (changes.reportMode !== undefined) next.reportMode = changes.reportMode
     if (changes.keptRunSessions !== undefined) next.keptRunSessions = changes.keptRunSessions
     const turnedOn = changes.enabled === true && !routine.enabled
     if (changes.enabled !== undefined) next.enabled = changes.enabled

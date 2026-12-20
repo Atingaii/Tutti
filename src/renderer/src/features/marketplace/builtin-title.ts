@@ -39,14 +39,12 @@ export function communityName(
   item: Parameters<typeof rawName>[0] & Publisher,
   locale: string,
 ): string {
-  const name = rawName(item, locale)
-  return workspacePublisher(item) ? tuttiText(name) : name
+  return rawName(item, locale)
 }
 
 export function communityDescription(
   item: Parameters<typeof rawDescription>[0] & Publisher,
   locale: string,
 ): string | null {
-  const text = rawDescription(item, locale)
-  return text && workspacePublisher(item) ? tuttiText(text) : text
+  return rawDescription(item, locale)
 }

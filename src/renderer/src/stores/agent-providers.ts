@@ -1,3 +1,9 @@
+import {
+  resolveProviderRoute,
+  routeUpstreamProtocol,
+  supportsModelProviders,
+} from '@shared/agent-providers'
+import { harnessOf } from '@shared/agents'
 // 按智能体维度的纯静态模型服务商绑定状态，服务于智能体详情页与会话模型菜单。
 
 import { useEffect } from 'react'
@@ -265,4 +271,20 @@ export function openProvidersSettings(): void {
   } else {
     openSettings('agents')
   }
+}
+
+export function usableBoundProvidersFor(
+  agent: import('@shared/thread').AgentId,
+  config:
+    Pick<import('@shared/agent-providers').AgentProvidersConfig, 'bindings'> | null | undefined,
+  providers: readonly import('@shared/providers').ModelProvider[],
+) {
+  const harness = harnessOf(agent)
+  if (!config || !supportsModelProviders(harness)) return []
+  return config.bindings.flatMap((binding) => {
+    const provider = providers.find((p) => p.id === binding.providerId)
+    if (!provider) return []
+    const protocol = routeUpstreamProtocol(resolveProviderRoute(harness, provider, binding))
+    return protocol ? [{ binding, provider, protocol }] : []
+  })
 }

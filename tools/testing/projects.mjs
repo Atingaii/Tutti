@@ -67,6 +67,7 @@ export const ISOLATED_UNIT_TESTS = [
   'src/main/browser/extension.test.ts',
   'src/main/browser/external.test.ts',
   'src/main/browser/upload.test.ts',
+  'src/main/computer-overlay.test.ts',
   'src/main/computer-use.test.ts',
   'src/main/editors.test.ts',
   'src/main/host-sessions.test.ts',

@@ -366,34 +366,130 @@ export function officialItems(items) {
     }))
 }
 
-let cache = [],
-  nextRead = 0,
-  reading
-export async function officialCatalog() {
-  if (Date.now() >= nextRead) {
-    reading ??= (async () => {
-      const response = await fetch('https://www.kettu.sh/api/v1/marketplace/directory', {
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000),
-      })
-      if (!response.ok) throw new Error('Directory unavailable')
-      const chunks = []
-      let bytes = 0
-      for await (const chunk of response.body) {
-        bytes += chunk.length
-        if (bytes > 2097152) throw new Error('Invalid directory size')
-        chunks.push(chunk)
+const DIRECTORY = 'https://www.kettu.sh/api/v1/marketplace/directory'
+const MAX_DIRECTORY_BYTES = 8 * 1024 * 1024
+const MAX_DIRECTORY_PAGES = 64
+const REFRESH_MS = 45_000
+const RETRY_MS = 15_000
+
+// A cursor is opaque data, never a URL. No account or installation credential crosses origins.
+async function fetchDirectory(request) {
+  const signal = AbortSignal.timeout(12_000)
+  const seen = new Set()
+  const listings = new Map()
+  let cursor
+  let bytes = 0
+  do {
+    const url = new URL(DIRECTORY)
+    if (cursor) url.searchParams.set('cursor', cursor)
+    const response = await request(url, {
+      credentials: 'omit',
+      redirect: 'error',
+      signal,
+      headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new Error('Marketplace unavailable')
+    }
+    const chunks = []
+    for await (const chunk of response.body) {
+      bytes += chunk.length
+      if (bytes > MAX_DIRECTORY_BYTES) throw new Error('Marketplace response too large')
+      chunks.push(chunk)
+    }
+    const page = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (!Array.isArray(page?.items)) throw new Error('Invalid directory page')
+    for (const item of page.items) {
+      if (item?.visibility !== 'public' || typeof item.official !== 'boolean') continue
+      const kind = item.kind === 'mcp-server' ? 'mcp' : item.kind
+      if (![...kinds, 'avatar-pack'].includes(kind)) continue
+      if (
+        typeof item.id !== 'string' ||
+        !/^[a-z0-9_-]{1,80}$/i.test(item.id) ||
+        typeof item.name !== 'string' ||
+        typeof item.description !== 'string'
+      ) {
+        throw new Error('Invalid public listing')
       }
-      cache = officialItems(JSON.parse(Buffer.concat(chunks).toString('utf8')).items)
-      nextRead = Date.now() + 600000
-    })()
+      const locales = {}
+      for (const [lang, entry] of Object.entries(item.locales ?? {}).slice(0, 25)) {
+        if (!/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(lang) || !entry || typeof entry !== 'object')
+          continue
+        locales[lang] = {
+          ...(typeof entry.title === 'string' ? { title: entry.title.slice(0, 100) } : {}),
+          ...(typeof entry.description === 'string'
+            ? { description: entry.description.slice(0, 480) }
+            : {}),
+        }
+      }
+      listings.set(item.id, {
+        slug: typeof item.slug === 'string' ? item.slug.slice(0, 100) : '',
+        category: typeof item.category === 'string' ? item.category.slice(0, 50) : null,
+        installs: Number.isSafeInteger(item.installs) && item.installs >= 0 ? item.installs : null,
+        updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt.slice(0, 40) : '',
+        ...(Object.keys(locales).length ? { locales } : {}),
+        id: item.id,
+        name: item.name.slice(0, 100),
+        description: item.description.slice(0, 480),
+        kind,
+        version: typeof item.version === 'string' ? item.version.slice(0, 32) : '',
+        official: item.official,
+        handle: typeof item.handle === 'string' ? item.handle.slice(0, 80) : '',
+        visibility: 'public',
+      })
+    }
+    cursor = page.next
+    if (cursor == null) break
+    if (
+      typeof cursor !== 'string' ||
+      !/^[A-Za-z0-9+/=_-]{1,256}$/.test(cursor) ||
+      seen.has(cursor) ||
+      seen.size >= MAX_DIRECTORY_PAGES - 1
+    )
+      throw new Error('Invalid marketplace cursor')
+    seen.add(cursor)
+  } while (cursor)
+  return [...listings.values()]
+}
+
+// Coalesce viewers. A failed page must not replace a good catalog with a partial result.
+export function createMarketMirror({ request = fetch, now = Date.now, db } = {}) {
+  db?.exec(
+    'CREATE TABLE IF NOT EXISTS public_market_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), checked_at INTEGER NOT NULL, items TEXT NOT NULL) STRICT',
+  )
+  const saved = db?.prepare('SELECT checked_at, items FROM public_market_snapshot WHERE id=1').get()
+  let snapshot = { items: [], checkedAt: null, stale: true }
+  if (saved) {
+    try {
+      const items = JSON.parse(saved.items)
+      if (Array.isArray(items)) snapshot = { items, checkedAt: saved.checked_at, stale: true }
+    } catch {
+      // A damaged optional cache cannot block account service startup.
+    }
+  }
+  let nextRead = 0
+  let pending
+  return async function catalog() {
+    if (now() < nextRead) return snapshot
+    pending ??= fetchDirectory(request)
+      .then((items) => {
+        const checkedAt = now()
+        db?.prepare('INSERT OR REPLACE INTO public_market_snapshot VALUES (1,?,?)').run(
+          checkedAt,
+          JSON.stringify(items),
+        )
+        snapshot = { items, checkedAt, stale: false }
+        nextRead = checkedAt + REFRESH_MS
+      })
       .catch(() => {
-        nextRead = Date.now() + 60000
+        snapshot = { ...snapshot, stale: true }
+        nextRead = now() + RETRY_MS
       })
       .finally(() => {
-        reading = null
+        pending = undefined
       })
-    await reading
+    await pending
+    return snapshot
   }
-  return { items: cache }
 }

@@ -429,6 +429,10 @@
       "networkSubdomains": {
         "name": "网络",
         "description": "通过 https 连接任何匹配 {{domain}} 的域名。"
+      },
+      "desktopControl": {
+        "name": "查看屏幕并控制键鼠",
+        "description": "在明确开启远程桌面后，采集此电脑屏幕画面并注入鼠标、滚轮与键盘输入。"
       }
     },
     "install": {
@@ -1964,7 +1968,8 @@
       "automatic": "自动",
       "notarized": "Apple 公证",
       "sha256Verified": "SHA-256 已校验",
-      "builtin": "内建行为"
+      "builtin": "内建行为",
+      "highRisk": "高风险"
     },
     "islandSettings": {
       "cutoutStyle": "屏幕形态",
@@ -2005,7 +2010,8 @@
       "title": "卸载 {{name}}？",
       "bodyIsland": "卸载会立即停止灵动岛、移除 {{size}} 插件文件，并自动恢复 macOS 系统通知。",
       "bodyGeneric": "卸载会立即停止 {{name}} 并移除 {{size}} 插件文件。",
-      "confirm": "确认卸载"
+      "confirm": "确认卸载",
+      "bodyRemoteDesktop": "卸载会立即断开所有远端连接、移除 {{size}} 辅助程序与独立应用包，并自动关闭远程桌面开关。"
     },
     "toast": {
       "installed": "{{name}} 已安装并启用",
@@ -2016,6 +2022,36 @@
       "updated": "{{name}} 已更新至 v{{version}}",
       "rolledBack": "{{name}} 已回退至 v{{version}}",
       "failed": "操作失败：{{error}}"
+    },
+    "uninstallHintRemoteDesktop": "卸载将立即断开所有远端会话、移除 {{size}} 辅助程序文件，并关闭远程桌面开关。",
+    "remoteDesktop": {
+      "enableLabel": "允许已配对的主人设备控制此电脑",
+      "enableDesc": "开启后，同一账号下已配对的桌面、网页与移动设备可在 Tutti 运行期间查看或操控此屏幕。",
+      "enableLocalOnly": "出于安全限制，仅允许在该电脑本机开启远程桌面。",
+      "permissionsCardTitle": "macOS 系统权限",
+      "permissionsCardDesc": "请为独立的 Tutti Remote Desktop 辅助程序授予以下两项系统权限，以便采集屏幕并注入键鼠操作。",
+      "stepScreenTitle": "1. 屏幕录制",
+      "stepScreenDesc": "用于采集并硬件编码显示器画面。",
+      "stepAccessibilityTitle": "2. 辅助功能",
+      "stepAccessibilityDesc": "用于注入远端鼠标点击、滚轮与键盘输入。",
+      "permissionGranted": "已授权",
+      "permissionPending": "未授权",
+      "openSystemSettings": "打开系统设置",
+      "pollingHint": "正在自动检测权限状态，请在系统设置中勾选后稍候…",
+      "defaultQuality": "默认编码画质",
+      "defaultQualityDesc": "新会话默认采用的画质档位；连接后仍可在查看器顶部随时切换。",
+      "qualityOptions": {
+        "smooth": "流畅",
+        "auto": "自动",
+        "crisp": "高清",
+        "native": "原画"
+      },
+      "emergencyShortcut": "紧急断开快捷键",
+      "emergencyShortcutDesc": "任意界面按下即可立即断开所有远端桌面连接。",
+      "autoLock": "断开连接后自动锁屏",
+      "autoLockDesc": "当活跃的远程控制会话结束时自动锁定此电脑屏幕。",
+      "smartModifiers": "智能修饰键映射",
+      "smartModifiersDesc": "在 macOS 与 Windows/Linux 键盘之间自动适配主快捷键修饰键。"
     }
   },
   "redesign": {
@@ -2032,7 +2068,7 @@
     },
     "sections": {
       "featured": "精选",
-      "featuredSub": "Tutti 团队本周推荐",
+      "featuredSub": "按内容类型精选",
       "development": "开发",
       "design": "设计",
       "documents": "文档与数据",
@@ -2725,5 +2761,35 @@
         "appliedToast": "自定义 CSS 校验通过并已生效"
       }
     }
+  },
+  "multi": {
+    "refresh": "刷新市场",
+    "title": "安装到多台电脑",
+    "confirm": "将 @{{publisher}} 的 {{name}} {{version}} 安装到所选电脑，供全部智能体使用。请先查看包内容。凭据与授权需在各台电脑上分别配置。",
+    "install": "安装到 {{count}} 台电脑",
+    "close": "关闭",
+    "installing": "安装中…",
+    "done": "安装完成",
+    "failed": "失败，可重试",
+    "exists": "已安装",
+    "changed": "版本已变，请重新打开",
+    "setup": "请在该电脑单独配置",
+    "offline": "离线",
+    "categories": "分类",
+    "library": "管理",
+    "checked": "上次检查 {{time}}",
+    "stale": "上游暂不可用，显示上次结果",
+    "preview": "仅供预览",
+    "previewNote": "当前客户端暂不支持安装这些内容。",
+    "packs": "头像包",
+    "agent": "智能体",
+    "review": "确认安装",
+    "target": "目标电脑为 {{host}}。",
+    "official": "{{publisher}} 官方",
+    "community": "上游社区",
+    "pending": "安装后仍需在工作流中审核步骤，才可运行。",
+    "trust": "请确认你信任此发布者，并已查看所需权限。",
+    "cancel": "取消",
+    "all": "全部来源"
   }
 }

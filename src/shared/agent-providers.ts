@@ -129,12 +129,57 @@ export const HARNESS_SUPPORTED_PROTOCOLS: Partial<Record<HarnessId, readonly Pro
     minimax: ['chat'],
     kimi: ['chat'],
     glm: ['chat'],
+    goose: ['chat', 'responses', 'anthropic', 'gemini'],
+    'fast-agent': ['chat', 'responses', 'anthropic'],
+    codewhale: ['chat', 'responses', 'anthropic'],
+    deepagents: ['anthropic', 'responses'],
+    poolside: ['chat'],
+    dirac: ['chat'],
+    sigit: ['chat'],
+    kilo: ['anthropic', 'chat', 'responses'],
+    junie: ['chat', 'responses', 'anthropic', 'gemini'],
+    'mistral-vibe': ['chat', 'responses', 'anthropic'],
+    minion: ['chat'],
+    omp: ['anthropic', 'chat', 'responses', 'gemini'],
+    vtcode: ['chat', 'responses', 'anthropic', 'gemini'],
+    qoder: ['chat', 'responses', 'anthropic', 'gemini'],
+    'qoder-cn': ['chat', 'responses', 'anthropic', 'gemini'],
+    'crow-cli': ['chat'],
+    dimcode: ['chat', 'responses', 'anthropic', 'gemini'],
+    kimchi: ['chat', 'responses', 'anthropic', 'gemini'],
+    muse: ['responses'],
+    trae: ['chat', 'responses', 'anthropic', 'gemini'],
   }
 
 export function supportedProtocolsForHarness(harnessId: HarnessId): readonly ProviderProtocol[] {
   return HARNESS_SUPPORTED_PROTOCOLS[harnessId] ?? []
 }
 
+export const PRIVATE_ACP_HARNESSES = [
+  'goose',
+  'fast-agent',
+  'codewhale',
+  'deepagents',
+  'poolside',
+  'dirac',
+  'sigit',
+  'kilo',
+  'junie',
+  'mistral-vibe',
+  'minion',
+  'omp',
+  'vtcode',
+  'qoder',
+  'qoder-cn',
+  'crow-cli',
+  'dimcode',
+  'kimchi',
+  'muse',
+  'trae',
+] as const satisfies readonly HarnessId[]
+export function usesPrivateAcp(id: HarnessId): id is (typeof PRIVATE_ACP_HARNESSES)[number] {
+  return (PRIVATE_ACP_HARNESSES as readonly HarnessId[]).includes(id)
+}
 export function isCustomAcpHarness(
   id: HarnessId,
 ): id is 'qwen' | 'glm' | 'codebuddy' | 'minimax' | 'kimi' {
@@ -145,7 +190,8 @@ export function supportsModelProviders(
   harnessId: HarnessId,
   hostSupportsCustomAcp = true,
 ): boolean {
-  if (!hostSupportsCustomAcp && isCustomAcpHarness(harnessId)) return false
+  if (!hostSupportsCustomAcp && (isCustomAcpHarness(harnessId) || usesPrivateAcp(harnessId)))
+    return false
   return supportedProtocolsForHarness(harnessId).length > 0
 }
 

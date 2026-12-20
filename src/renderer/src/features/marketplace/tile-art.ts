@@ -313,7 +313,8 @@ function inferBrandFromSite(site: string | null | undefined): Mark | null {
 
 export function tileArt(subject: TileSubject): Art {
   if (subject.kind === 'kettu-plugin') {
-    if (subject.icon) return { type: 'image', src: subject.icon }
+    if (subject.icon && /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(subject.icon))
+      return { type: 'image', src: subject.icon }
     const mark = subject.marks ? brandMark(subject.name) : null
     if (mark) return { type: 'mark', mark }
     return { type: 'glyph', icon: PuzzleIcon, color: nameColor(subject.name) }

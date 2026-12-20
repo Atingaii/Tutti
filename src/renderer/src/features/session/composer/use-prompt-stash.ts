@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef } from 'react'
 import { Archive02Icon, ArrowTurnBackwardIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import { referencedModelMentions } from '@shared/model-mentions'
 import { onAppEvent } from '@renderer/app/events'
 import { toast } from '@renderer/components/ui/toast'
 import { usePane } from '@renderer/features/split/pane-context'
@@ -36,6 +37,7 @@ import {
 import { draftBrowserAnnotations, setDraftBrowserAnnotations } from './browser-annotations'
 import { draftQuotes, referencedDraftQuotes, setDraftQuotes } from './draft-quotes'
 import { flushDraft, hasMessage } from './drafts'
+import { draftModelMentions, setDraftModelMentions } from './model-mentions'
 import { draftMentions, setDraftMentions } from './plugin-mentions'
 import { useBoxText, type PromptBoxState } from './use-prompt-box'
 
@@ -125,6 +127,7 @@ export function usePromptStash({
     const savedAttachments = savedAttachmentsOf(held)
     const mentions = draftMentions(box.draft)
     const quotes = referencedDraftQuotes(text, draftQuotes(box.draft))
+    const modelMentions = referencedModelMentions(text, draftModelMentions(box.draft))
     const artifacts = draftArtifactAttachments(box.draft)
     const browserAnnotations = draftBrowserAnnotations(box.draft)
     return {
@@ -132,6 +135,7 @@ export function usePromptStash({
       attachments: savedAttachments,
       mentions,
       quotes,
+      modelMentions,
       artifacts,
       browserAnnotations,
     }
@@ -164,6 +168,7 @@ export function usePromptStash({
       const { compatible, otherHost } = partitionAttachmentsForHost(restored.attachments, hostId)
       setDraftQuotes(box.draft, restored.quotes)
       setDraftMentions(box.draft, restored.mentions)
+      setDraftModelMentions(box.draft, restored.modelMentions ?? [])
       setDraftArtifactAttachments(box.draft, restored.artifacts)
       setDraftBrowserAnnotations(box.draft, restored.browserAnnotations)
       restoreSavedAttachments(box.draft, compatible, hostId)

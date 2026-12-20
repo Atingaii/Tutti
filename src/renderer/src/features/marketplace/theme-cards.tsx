@@ -95,7 +95,7 @@ export function ThemeDiscoverCard({
       : null
   const open = () => openMarketplace({ item: itemKey({ kind: 'community', id: item.id }), tab })
 
-  const action = useMarketplaceThemeAction(item.id, name)
+  const action = useMarketplaceThemeAction(item, name)
   const summary = item.theme
   const installed = action.installed
 
@@ -248,7 +248,7 @@ export function ThemeDiscoverCard({
 /** Compact row action for CommunityRow when rendering a theme listing. */
 export function ThemeRowAction({ item, name }: { item: CommunityItem; name: string }) {
   const { t } = useTranslation('marketplace')
-  const action = useMarketplaceThemeAction(item.id, name)
+  const action = useMarketplaceThemeAction(item, name)
   return (
     <>
       {action.inUse ? (

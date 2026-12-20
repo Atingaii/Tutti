@@ -81,8 +81,8 @@
     "toggleChats": "Show or hide {{count}} chats of {{name}}",
     "expandChats": "Show chats",
     "collapseChats": "Hide chats",
-    "moreChats_one": "+{{count}} more chat…",
-    "moreChats_other": "+{{count}} more chats…",
+    "moreChats_one": "{{count}} more · see all on the Bot page",
+    "moreChats_other": "{{count}} more · see all on the Bot page",
     "line": {
       "needsYou": "Needs you",
       "failed": "Failed",
@@ -1602,5 +1602,14 @@
     "diffReadOnly": "Read-only",
     "remoteFileUnsupported": "Can’t open remote file {{path}} in a local app",
     "remoteFolderUnsupported": "Can’t reveal remote folder {{path}} in the local file manager"
+  },
+  "syncMode": {
+    "title": "Cross-device sync",
+    "singleHost": "Single instance (Home Host)",
+    "singleHostShort": "Single instance",
+    "singleHostHint": "Runs on one Home Host and manages multiple paired computers via grants. Cloud sync backs up persona and memory without cloning a second copy on other devices.",
+    "replica": "Independent copies per device",
+    "replicaShort": "Independent copies",
+    "replicaHint": "Syncs this Bot as a persona template and creates an independent local copy on each synced computer."
   }
 }

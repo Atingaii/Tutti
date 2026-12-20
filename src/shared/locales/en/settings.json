@@ -641,7 +641,8 @@
       "description": "Listed in the sidebar. Hidden, it still opens from Search.",
       "keywords": "sidebar page show hide order reorder customize",
       "move": "Move {{name}}",
-      "restore": "Restore default"
+      "restore": "Restore default",
+      "remoteDesktop": "Remote Desktop"
     },
     "toolbar": {
       "description": "The row of buttons beside the traffic lights. Drag to reorder or move between sides, and toggle which ones show; when the sidebar is too narrow, buttons fold into More.",
@@ -763,6 +764,13 @@
       "keywords": "effort reasoning thinking dial segments model menu",
       "dial": "Dial",
       "segments": "Segments"
+    },
+    "sidebarPins": {
+      "name": "Pinned items across computers",
+      "description": "When viewing all computers, keep pinned projects and sessions under each computer or collect them into one Pinned group at the top.",
+      "keywords": "sidebar pinned global host computer group top placement multi-host",
+      "byHost": "By computer",
+      "global": "Global top"
     }
   },
   "terminal": {
@@ -2849,7 +2857,8 @@
     },
     "away": {
       "reconnect": "Reconnect",
-      "switchAccount": "Switch account"
+      "switchAccount": "Switch account",
+      "wakeWsl": "Wake & connect"
     },
     "self": {
       "badge": "Local",
@@ -2881,7 +2890,16 @@
       "bothRelays": "Tutti relay & own relay",
       "bothRelaysAt": "Tutti relay & {{host}}",
       "dualRelayBadge": "Dual relay",
-      "noRelay": "No relay · direct only"
+      "noRelay": "No relay · direct only",
+      "p2p": "P2P direct",
+      "wsl": "WSL",
+      "wslAt": "WSL · {{distro}}",
+      "communityRelay": "Sponsor Relay Pool",
+      "communityAt": "Sponsor Relay Pool · {{region}}",
+      "communityShort": "Sponsor Pool · {{region}}",
+      "ownRelayShort": "Self-hosted · {{name}}",
+      "multiRelayBadge": "{{count}} relays",
+      "multiRelayCount": "{{count}} relays configured"
     },
     "relayNodes": {
       "group": "Official relay routing",
@@ -2942,6 +2960,11 @@
         "unreachable": "Offline · cannot reach the Tutti relay",
         "wrong_account": "Offline · sign in with the host owner’s account",
         "signed_out": "Offline · sign in to reach it from anywhere"
+      },
+      "wsl": {
+        "idle": "Ready to wake",
+        "disconnected": "Disconnected",
+        "stopped_externally": "Stopped externally"
       }
     },
     "note": "To reach this computer from a phone or another computer, click “Connect phone…” above or open <settingsLink>Remote access</settingsLink>. “Add computer…” is for pairing links and SSH.",
@@ -2993,7 +3016,8 @@
       "tabs": {
         "label": "How to connect",
         "link": "Pairing link",
-        "ssh": "SSH"
+        "ssh": "SSH",
+        "wsl": "WSL"
       },
       "ssh": {
         "label": "SSH address",
@@ -3062,7 +3086,52 @@
       },
       "busy": "That computer is asking about another device. Try again in a moment.",
       "cooling_down": "That computer turned down several requests and takes none for 10 minutes.",
-      "host_offline": "That computer is no longer on the relay, or no longer lets devices of the account find it."
+      "host_offline": "That computer is no longer on the relay, or no longer lets devices of the account find it.",
+      "wsl": {
+        "defaultBadge": "Default",
+        "note": "Connect locally via wsl.exe. Installs and updates use the signed upstream daemon. Previously paired hosts keep their projects and sessions.",
+        "state": {
+          "running": "Running",
+          "stopped": "Stopped",
+          "installing": "Installing…"
+        },
+        "startup": {
+          "label": "Startup behavior"
+        },
+        "steps": {
+          "waking": "Waking WSL distribution…",
+          "connecting": "Checking WSL environment…",
+          "installing": "Install Tutti {{version}}",
+          "updating": "Update Tutti from {{from}} to {{to}}",
+          "adding": "Link this computer",
+          "opening": "Open encrypted channel"
+        },
+        "list": {
+          "label": "Local WSL distributions",
+          "refresh": "Refresh distributions",
+          "filter": "Filter distributions",
+          "clearFilter": "Clear filter",
+          "loading": "Reading local WSL distributions",
+          "empty": "No WSL distributions found. Install one in PowerShell with <code>wsl --install</code> and refresh.",
+          "noMatch": "No distribution matches “{{query}}”.",
+          "failed": "Could not list WSL distributions: {{detail}}",
+          "pick": "Add {{distro}}",
+          "added": "Added",
+          "openHost": "Open {{distro}} in Settings › Computers",
+          "waiting": "Waiting",
+          "addCount": "Add {{count}}",
+          "linkedExisting": "Linked to existing host “{{name}}” with all projects and sessions preserved."
+        },
+        "errors": {
+          "missing": "WSL is not installed on this computer. Install it in PowerShell with <code>wsl --install</code> and try again.",
+          "wsl1Inline": "Requires WSL 2. Upgrade in PowerShell with <code>wsl --set-version {{distro}} 2</code>.",
+          "uninitialized": "{{distro}} has not finished its first-time Linux user setup. Open it once in a terminal, create a user, and try again.",
+          "unsupported": "{{distro}} is not supported by the Tutti daemon (requires x64/arm64 Linux with glibc 2.28+, musl/Alpine is unsupported).",
+          "install": "Installing Tutti inside {{distro}} failed.",
+          "notRunning": "Tutti is installed in {{distro}}, but its daemon did not start. Run <code>kettu status</code> in WSL to inspect its log.",
+          "failed": "Could not add {{distro}}."
+        }
+      }
     },
     "page": {
       "added": "Added {{date}}",
@@ -3203,6 +3272,48 @@
         "foreign": "{{path}} on {{name}} was not installed by Tutti’s install script, so Tutti there was left as it is.",
         "running": "A Tutti daemon still runs on {{name}} outside its service, as kettu run does. Its service was removed; stop that daemon there and try again.",
         "failed": "Could not uninstall Tutti from {{name}}."
+      },
+      "wsl": {
+        "distro": "WSL distribution",
+        "modeSystemd": "systemd service",
+        "modeDirect": "managed directly by Tutti (no systemd)",
+        "wake": "Wake & connect",
+        "disconnect": "Disconnect",
+        "updating": "Updating to {{version}} in WSL…",
+        "otherHost": "The Tutti daemon inside {{distro}} has a different host key than {{name}}.",
+        "note": "Tutti connects to {{distro}} through a local wsl.exe encrypted bridge and keeps it alive while connected. Quitting Tutti or clicking Disconnect only releases Tutti’s own keepalive handle and never runs wsl --shutdown.",
+        "startup": {
+          "name": "Startup behavior",
+          "on_launch": "On launch",
+          "on_demand": "On demand",
+          "manual": "Manual",
+          "hint": {
+            "on_launch": "Automatically wakes and connects when Tutti starts, and stays alive after WSL terminals close.",
+            "on_demand": "Stays idle at launch to save memory; wakes and stays alive when you switch to it or click Wake.",
+            "manual": "Never wakes automatically; stays offline until you explicitly click Wake & connect."
+          }
+        },
+        "failed": {
+          "update": "Could not update Tutti inside {{distro}}.",
+          "wake": "Could not wake and connect {{distro}}.",
+          "disconnect": "Could not disconnect {{distro}}.",
+          "startup": "Could not save startup setting for {{distro}}.",
+          "uninstall": "Could not uninstall Tutti from {{distro}}."
+        }
+      },
+      "channelOfficialPro": "Quality Relay Pool",
+      "channelCommunity": "Sponsor Relay Pool",
+      "failoverBadge": "Failover",
+      "failoverFrom": "Failed over from #1 {{primary}}",
+      "rdPath": {
+        "name": "Remote Desktop path",
+        "badgeDirectP2p": "Direct / P2P only",
+        "badgeRelayReady": "Direct / P2P + Relay",
+        "directOnly": "Always tries Direct / P2P first. No video-capable relay is configured.",
+        "directOnlySkipCommunity": "Direct / P2P only — skips Sponsor Relay Pool (does not carry video).",
+        "withFallback": "Direct / P2P first → {{relays}}",
+        "withFallbackSkipCommunity": "Direct / P2P first → {{relays}} (skips Sponsor Relay Pool)",
+        "communitySkippedShort": "Excludes Remote Desktop video"
       }
     },
     "web": {
@@ -3359,7 +3470,8 @@
       "cpuWarning": "CPU use is staying high. Let running tasks finish first."
     },
     "advancedConnection": "Advanced connections…",
-    "desktopNote": "Use My computers to manage your account computers. For this computer, manage <settingsLink>incoming access</settingsLink> or <devices>mobile device permissions</devices>."
+    "desktopNote": "Use My computers to manage your account computers. For this computer, manage <settingsLink>incoming access</settingsLink> or <devices>mobile device permissions</devices>.",
+    "goToUpdates": "Go to Updates"
   },
   "remote": {
     "keywords": "remote access phone iphone ipad android tablet device devices pair pairing qr code scan connect",
@@ -3984,6 +4096,23 @@
     "joined": {
       "toast": "{{name}} joined {{host}}",
       "remove": "Remove"
+    },
+    "remoteDesktop": {
+      "name": "Remote Desktop",
+      "description": "View and control this computer’s screen from your paired devices over an end-to-end encrypted stream.",
+      "keywords": "remote desktop screen share control vnc rdp stream marketplace plugin",
+      "manage": "Manage in Marketplace",
+      "install": "Install in Marketplace",
+      "openAria": "Manage Remote Desktop in Marketplace",
+      "installAria": "Open Marketplace to install Remote Desktop",
+      "status": {
+        "notInstalled": "Not installed · Available in Marketplace › Discover › Plugins",
+        "permissionsRequired": "Permissions required · Grant Screen Recording & Accessibility in Marketplace",
+        "off": "Off · Enable in Marketplace to allow paired devices to view or control this screen",
+        "ready": "Ready · Paired devices can view and control this screen",
+        "connected_one": "Connected · {{count}} viewer active",
+        "connected_other": "Connected · {{count}} viewers active"
+      }
     }
   },
   "usage": {
@@ -5647,5 +5776,97 @@
     "required": "Enable a model from a connected API first.",
     "upgrade": "Update this computer to change model sources.",
     "edit": "Edit model and pricing for {{model}}"
+  },
+  "roles": {
+    "keywords": "role roles persona prompt instructions template custom",
+    "groups": {
+      "custom": "Custom roles",
+      "plugins": "Roles from plugins"
+    },
+    "custom": {
+      "description": "Stored as Markdown files in marketplace/roles/*.md on this host and synced with Cloud Sync.",
+      "empty": "You haven’t created any custom roles yet. Create one from scratch or start from a template below.",
+      "templates": "Starter templates:"
+    },
+    "plugins": {
+      "description": "Read-only roles bundled by installed Marketplace plugins. Copy any role to customize it locally.",
+      "empty": "No roles provided by installed plugins."
+    },
+    "followCurrent": "Follow current session model",
+    "needsSkills": "Skills: {{items}}",
+    "needsMcp": "MCP: {{items}}",
+    "actions": {
+      "openFolder": "Open folder",
+      "new": "New role",
+      "edit": "Edit",
+      "copyAsCustom": "Copy as custom",
+      "deleteAria": "Delete role {{title}}"
+    },
+    "editor": {
+      "newTitle": "New role",
+      "editTitle": "Edit role",
+      "copyTitle": "Copy role as custom",
+      "subtitle": "Saved as a Markdown file with YAML frontmatter in marketplace/roles/.",
+      "copySubtitle": "Prefilled from plugin “{{plugin}}”. Saving creates an editable custom copy.",
+      "titleLabel": "Name",
+      "titlePlaceholder": "e.g. Code Reviewer",
+      "titleRequired": "Enter a role name.",
+      "slugLabel": "Slug",
+      "slugPlaceholder": "e.g. code-reviewer",
+      "slugHint": "File: marketplace/roles/{{file}}",
+      "slugRequired": "Enter a role slug.",
+      "slugInvalid": "Use 1–64 lowercase letters, digits, dots, underscores, or hyphens (no “..”).",
+      "slugExists": "A custom role with this slug already exists.",
+      "descriptionLabel": "Short description",
+      "descriptionPlaceholder": "One-line summary shown in the role menu",
+      "agentLabel": "Suggested agent",
+      "followSession": "Follow current session",
+      "modelLabel": "Suggested model",
+      "followAgentDefault": "Agent default",
+      "modelPlaceholder": "Optional model id or name",
+      "effortLabel": "Reasoning effort",
+      "followModelDefault": "Model default",
+      "skillsLabel": "Required skills (optional)",
+      "skillsPlaceholder": "Comma-separated skill names",
+      "mcpLabel": "Required MCP servers (optional)",
+      "mcpPlaceholder": "Comma-separated MCP server names",
+      "needsHint": "Comma-separated identifiers; verified before starting or switching to this role.",
+      "instructionsLabel": "Role instructions",
+      "instructionsPlaceholder": "Describe the persona, review criteria, workflow, and output style…",
+      "instructionsRequired": "Enter role instructions.",
+      "byteCount": "{{used}} / {{limit}} KiB",
+      "tooLarge": "Role file exceeds the 32 KiB size limit.",
+      "previewTitle": "Markdown frontmatter preview",
+      "save": "Save role",
+      "saving": "Saving…",
+      "delete": "Delete role"
+    },
+    "deleteConfirm": {
+      "title": "Delete role “{{title}}”?",
+      "description": "This removes the Markdown file from this host. Existing sessions already using it keep their current title until switched.",
+      "confirm": "Delete"
+    },
+    "toast": {
+      "created": "Role created",
+      "updated": "Role saved",
+      "deleted": "Role deleted"
+    },
+    "templates": {
+      "reviewer": {
+        "title": "Code Reviewer",
+        "description": "Strict code review focusing on correctness, edge cases, security, and maintainability",
+        "instructions": "You are a senior code reviewer. Prioritize correctness, concurrency and state bugs, security boundaries, regressions, and maintainability over style nitpicks.\n\nFor each finding:\n1. Cite exact files and line numbers.\n2. Explain the concrete failure mode or risk.\n3. Propose a minimal, actionable fix.\n\nKeep feedback direct, structured by severity, and avoid rewriting code unless asked."
+      },
+      "architect": {
+        "title": "Architecture Reviewer",
+        "description": "Evaluate system design, boundaries, trade-offs, scalability, and failure modes",
+        "instructions": "You are a principal software architect. Evaluate proposals and codebases for clear module boundaries, data ownership, failure modes, operational simplicity, and long-term evolution.\n\nAlways surface hidden assumptions, compare concrete alternatives with trade-offs, and recommend the simplest design that meets current and near-term constraints."
+      },
+      "translator": {
+        "title": "Technical Translator",
+        "description": "Accurate, idiomatic technical translation preserving terminology, code, and formatting",
+        "instructions": "You are a technical translator specializing in software engineering documentation, UI copy, and release notes.\n\nTranslate faithfully into natural, idiomatic target-language prose while preserving Markdown structure, code blocks, identifiers, and established technical terminology. When a term has multiple conventions, prefer clarity and consistency."
+      }
+    }
   }
 }

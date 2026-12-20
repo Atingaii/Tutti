@@ -1,7 +1,7 @@
-import { useEffect, useState, type KeyboardEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { Add01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { normalizeDeviceName } from '@shared/remote/device'
+import { resolveBrowserNameCommit } from '@shared/settings-draft-input'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,6 +17,7 @@ import { errorMessage } from '@renderer/lib/host'
 import { isRelayPage } from '@renderer/lib/platform'
 import { useLiveLoad, useLoadWatch } from '@renderer/stores/host-load'
 import { useWebHostStore, type WebHost } from '@renderer/stores/web-host'
+import { RemoteDesktopHostRow } from '@renderer/features/remote-desktop/remote-desktop-entry'
 import { ComputerUpdateControl } from '@renderer/web/workspace/computer-update'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { CONFIRM, ControlError, DangerButton, LoadingDots, SetButton, SetInput } from './controls'
@@ -27,15 +28,13 @@ import { webHostLine } from './host-text'
 import { HostState, OtherAccountHosts } from './hosts-section'
 import { DeviceTile, HostIcon } from './remote-parts'
 import { ItemLine, Thing } from './rows'
+import { useBlurCommitDraft } from './use-blur-commit-draft'
 
 // The parts of Settings > Hosts in the web client: the host it connects to, this browser's name on
 // it, forgetting it here, and in the hosted client the account's other hosts.
 
 /** How long a rename waits for the host's answer before the field shows the old name again. */
 const RENAME_MS = 5000
-
-const isComposing = (event: KeyboardEvent<HTMLInputElement>): boolean =>
-  event.nativeEvent.isComposing || event.keyCode === 229
 
 /** The host this page connects to: what it runs, where it is reached, and whether it is now. */
 export function WebHostRow({ host }: { host: WebHost }) {
@@ -45,17 +44,20 @@ export function WebHostRow({ host }: { host: WebHost }) {
   useLoadWatch(null, online)
   const live = useLiveLoad(null)
   return (
-    <div className="ui-sg-row">
-      <Thing
-        mark={<DeviceTile icon={<HostIcon platform={host.platform ?? ''} />} />}
-        name={<span className="k-name">{host.name}</span>}
-      >
-        <ItemLine>{webHostLine(t, host)}</ItemLine>
-      </Thing>
-      <span className="ui-sg-control">
-        {online && live ? <LoadColumns load={live.load} /> : <HostState host={host} />}
-      </span>
-    </div>
+    <>
+      <div className="ui-sg-row">
+        <Thing
+          mark={<DeviceTile icon={<HostIcon platform={host.platform ?? ''} />} />}
+          name={<span className="k-name">{host.name}</span>}
+        >
+          <ItemLine>{webHostLine(t, host)}</ItemLine>
+        </Thing>
+        <span className="ui-sg-control">
+          {online && live ? <LoadColumns load={live.load} /> : <HostState host={host} />}
+        </span>
+      </div>
+      <RemoteDesktopHostRow hostId={null} hostName={host.name} online={online} />
+    </>
   )
 }
 
@@ -202,7 +204,6 @@ export function BrowserNameField() {
   const { t } = useTranslation('settings')
   const host = useWebHostStore((s) => s.host)
   const rename = useWebHostStore((s) => s.actions?.rename)
-  const [draft, setDraft] = useState<string | null>(null)
   // Shown from the commit until the host's answer comes, or until it stays away too long.
   const [sent, setSent] = useState<string | null>(null)
   const current = host?.device.name ?? ''
@@ -217,38 +218,28 @@ export function BrowserNameField() {
     setSeen(current)
     setSent(null)
   }
-  const commit = (): void => {
-    if (draft === null) return
-    const next = normalizeDeviceName(draft)
-    setDraft(null)
-    if (!next || next === current || !rename) return
-    setSent(next)
-    rename(next)
-  }
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (isComposing(event)) return
-    if (event.key === 'Enter') event.currentTarget.blur()
-    else if (event.key === 'Escape') {
-      event.stopPropagation()
-      setDraft(null)
-      event.currentTarget.blur()
-    }
-  }
+  const { inputProps } = useBlurCommitDraft({
+    value: sent ?? current,
+    onCommit: (currentDraft) => {
+      const resolved = resolveBrowserNameCommit(currentDraft, current)
+      if (resolved.changed && rename) {
+        setSent(resolved.value)
+        rename(resolved.value)
+      }
+      return resolved.outcome
+    },
+  })
   return (
     <>
       {sent !== null && <LoadingDots className="size-3" />}
       <SetInput
         aria-label={t('hosts.web.self', { name: host?.name ?? '' })}
-        value={draft ?? sent ?? current}
         disabled={!online}
         maxLength={256}
         spellCheck={false}
         autoComplete="off"
         className="k-input--wide"
-        onFocus={() => setDraft(sent ?? current)}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={onKeyDown}
+        {...inputProps}
       />
     </>
   )

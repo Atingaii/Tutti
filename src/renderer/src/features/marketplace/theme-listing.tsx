@@ -124,7 +124,7 @@ export function ThemeListingPage({
         : null
   const updated = Date.parse(listing.updatedAt)
 
-  const action = useMarketplaceThemeAction(listing.id, localizedName)
+  const action = useMarketplaceThemeAction(listing, localizedName)
   const installed = preview ? undefined : action.installed
   const summary = listing.theme
 

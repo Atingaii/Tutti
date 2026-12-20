@@ -26,6 +26,7 @@ import type { MarketAccount, MarketCall, MarketCallAnswer } from './market-publi
 import type { MediaGrantRecord } from './media'
 import type { NotificationSoundScenario } from './notification-sounds'
 import type { Platform } from './platform'
+import type { RemoteDesktopBinaryViewerOpenParams } from './remote-desktop'
 import type { PlanLimitNoticeLevel } from './plan-limits'
 import type { PortError } from './port-rpc'
 import type { ProtocolBridgeFailureCode } from './protocol-bridge'
@@ -47,6 +48,9 @@ import type {
   SshAddress,
   SshManageAction,
   SshManageResult,
+  WslManageAction,
+  WslManageResult,
+  WslStartupMode,
 } from './remote/hosts'
 import type { ConfigSyncDomain, SyncKeyHandoffEnvelope } from './config-sync'
 import type {
@@ -1163,6 +1167,14 @@ export type MainToRemoteHost =
   // Adds the machine at an SSH address, the same way, and is closed as a pairing is; several
   // run at once under their own ids.
   | { type: 'remote-host:add-ssh-host'; pairId: number; address: SshAddress; model: string }
+  // Adds or links a local WSL 2 distribution on Windows, reporting progress via host-pairing.
+  | {
+      type: 'remote-host:add-wsl-host'
+      pairId: number
+      distro: string
+      startup: WslStartupMode
+      model: string
+    }
   // Add host closed: the pairing connection ends, unless it was added.
   | { type: 'remote-host:pair-host-close'; pairId: number }
   // Renames this computer on a host it is connected to; the host's `renamed` answers.
@@ -1178,6 +1190,8 @@ export type MainToRemoteHost =
   // An action of the page of a host added over SSH, run there over SSH; answered by
   // remote-host:ssh-managed under the same id.
   | { type: 'remote-host:manage-ssh'; requestId: number; id: string; action: SshManageAction }
+  // An action on a local WSL 2 host on Windows; answered by remote-host:wsl-managed.
+  | { type: 'remote-host:manage-wsl'; requestId: number; id: string; action: WslManageAction }
   // A port on this computer's loopback that reaches a dev server on a host, for the page of the
   // host's session; answered by remote-host:forwarding under the same id.
   | {
@@ -1255,6 +1269,12 @@ export type MainToRemoteHost =
   | { type: 'remote-host:client-pace'; ms: number }
   // 将一个桌面窗口的直连事件 MessagePort 移交给 remote-host，高频事件直发窗口。
   | { type: 'remote-host:connect-window'; windowId: number }
+  // 将一个桌面窗口的远程桌面二进制 Data Lane 观看端口移交给 remote-host。
+  | {
+      type: 'remote-host:open-rd-viewer'
+      hostId: string
+      params?: RemoteDesktopBinaryViewerOpenParams
+    }
   // 按桌面窗口独立设置远端补丁节拍（0ms 立即冲刷积压补丁）。
   | { type: 'remote-host:window-pace'; windowId: number; paceMs: number }
   // 回答 remote-host:delegate-daemon：返回代签发的 daemon 凭证或失败原因。
@@ -1446,6 +1466,22 @@ export type RemoteHostToMain =
   // A port to the device host for a device's mobile devices; answered by remote-host:port in the
   // desktop app and by remote-host:device-socket under Node.js.
   | { type: 'remote-host:open-device-port'; requestId: number; device: PortDevice }
+  // A port to the Remote Desktop host service in main; answered by remote-host:port.
+  | {
+      type: 'remote-host:open-remote-desktop-port'
+      requestId: number
+      device: PortDevice
+      via?: 'direct' | 'p2p' | 'relay'
+    }
+  // A binary Data Lane bridge port (`rd/control` or `rd/video`) to main; answered by remote-host:port.
+  | {
+      type: 'remote-host:open-remote-desktop-lane-port'
+      requestId: number
+      device: PortDevice
+      via: 'direct' | 'p2p' | 'relay'
+      channel: string
+      meta?: Record<string, unknown>
+    }
   | { type: 'remote-host:pairing'; codeId: number; pairing: PairingState }
   // A device of the account asks to be added, or that request ended.
   | { type: 'remote-host:discovery'; event: DiscoveryRequestEvent }
@@ -1469,6 +1505,9 @@ export type RemoteHostToMain =
   // The port remote-host:forward listens on, null when the host's session or the port is not there.
   | { type: 'remote-host:forwarding'; requestId: number; port: number | null }
   | { type: 'remote-host:ssh-managed'; requestId: number; result: SshManageResult }
+  | { type: 'remote-host:wsl-managed'; requestId: number; result: WslManageResult }
+  /** Reports spawned/exited wsl.exe child PIDs so Main can reap orphans on utility process crash. */
+  | { type: 'remote-host:wsl-pid'; pid: number; alive: boolean }
   // A call an owner's device makes of the host beyond its sessions; answered by
   // remote-host:admin-result.
   | {

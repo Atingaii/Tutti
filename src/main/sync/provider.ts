@@ -501,6 +501,7 @@ export interface PortableRoutineItem {
   permissionMode?: Routine['permissionMode']
   allowSubsessions?: boolean
   timeLimitMinutes: TimeLimitMinutes
+  reportMode?: NonNullable<Routine['reportMode']>
   keptRunSessions: Routine['keptRunSessions']
   /** 远端模板恒为 false，跨机应用时绝不允许自动激活重复触发。 */
   enabled: false
@@ -1399,6 +1400,7 @@ export function sanitizePluginItem(
 
   const hasNativeBinary =
     ('hasNativeBinary' in plugin && plugin.hasNativeBinary === true) ||
+    plugin.contents?.native === true ||
     (plugin.contents?.servers ?? []).some((server) => server.type === 'stdio')
 
   const stableId = source.kind === 'kettu' ? `kettu:${source.id}` : `github:${source.url}`
@@ -1470,6 +1472,7 @@ export function sanitizeRoutineTemplate(routine: Routine): PortableRoutineItem {
       ? { allowSubsessions: Boolean(routine.allowSubsessions) }
       : {}),
     timeLimitMinutes: routine.timeLimitMinutes,
+    ...(routine.reportMode !== undefined ? { reportMode: routine.reportMode } : {}),
     keptRunSessions: routine.keptRunSessions,
     enabled: false,
   }
@@ -1601,19 +1604,18 @@ const ALLOWED_SECRET_VAULT_KINDS = new Set([
 
 const FORBIDDEN_VAULT_KEYS = new Set([
   'hostidentitykey',
-  'host_identity_key',
   'deviceprivatekey',
-  'device_private_key',
   'noiseprivatekey',
-  'noise_private_key',
   'ed25519privatekey',
   'x25519privatekey',
   'backupkey',
-  'backup_key',
   'masterkey',
-  'master_key',
   'kettuaccesstoken',
   'ketturefreshtoken',
+  'tuttiaccesstoken',
+  'tuttirefreshtoken',
+  'tuttisessiontoken',
+  'kettusessiontoken',
 ])
 
 /** 校验 `secrets` 域单条 E2EE 凭据库载荷合法，严禁混入主机/设备身份私钥或同步主密钥。 */
@@ -1626,12 +1628,16 @@ export function assertSafeSecretsVaultItem(payload: unknown, context = 'secrets 
     throw new Error(`Refusing to serialize ${context}: unsupported vault kind "${String(kind)}"`)
   }
   const visit = (node: unknown, path: string): void => {
+    if (Array.isArray(node)) {
+      for (const [index, item] of node.entries()) visit(item, path + '[' + index + ']')
+      return
+    }
     if (!isRecord(node)) return
     for (const [k, v] of Object.entries(node)) {
-      if (FORBIDDEN_VAULT_KEYS.has(k.toLowerCase())) {
+      if (FORBIDDEN_VAULT_KEYS.has(k.toLowerCase().replace(/[_-]/g, ''))) {
         throw new Error(`Refusing to serialize ${context}: forbidden identity key at ${path}.${k}`)
       }
-      if (isRecord(v)) visit(v, `${path}.${k}`)
+      visit(v, `${path}.${k}`)
     }
   }
   visit(payload, '$')

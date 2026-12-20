@@ -1203,6 +1203,7 @@ describe('the host files', () => {
       scope: { level: 'read' as const, web: false },
       timeLimitMinutes: 60 as const,
       keptRunSessions: 50 as const,
+      reportMode: 'errors' as const,
       enabled: true,
       createdAt: 1,
       updatedAt: 2,

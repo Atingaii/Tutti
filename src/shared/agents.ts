@@ -51,6 +51,7 @@ export type HarnessId =
   | 'fast-agent'
   | 'minion'
   | 'zcode'
+  | 'trae'
   | 'fake-agent'
 
 export const HARNESS_IDS: readonly HarnessId[] = [
@@ -103,6 +104,7 @@ export const HARNESS_IDS: readonly HarnessId[] = [
   'fast-agent',
   'minion',
   'zcode',
+  'trae',
   'fake-agent',
 ]
 
@@ -143,6 +145,7 @@ export const MULTI_AGENT_HARNESSES: readonly HarnessId[] = [
   'codebuddy',
   'antigravity',
   'zcode',
+  'trae',
 ]
 
 /**

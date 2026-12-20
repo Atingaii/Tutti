@@ -57,6 +57,7 @@ function createFakeLink(requestImpl: (method: string, params?: unknown) => Promi
     onHostEvent: () => () => {},
     onTerminalEvent: () => () => {},
     onDeviceEvent: () => () => {},
+    onRemoteDesktopEvent: () => () => {},
   } as unknown as HostLink
 
   return {
@@ -583,5 +584,69 @@ describe('webApi avatars and resync recovery', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(observed.at(-1)).toBe('Fourth Name')
+  })
+})
+
+describe('browser remote desktop isolation', () => {
+  afterEach(() => {
+    vi.clearAllMocks()
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it('denies setup and screen RPCs over hosted links and never borrows the primary viewer for a missing peer', async () => {
+    stubBrowserGlobals()
+    const { webApi } = await import('./api')
+    const { WebDataLane } = await import('@shared/remote/web-data-lane')
+    const primary = createFakeLink(async () => null)
+    const dataLane = new WebDataLane({ link: primary.link, direct: null })
+    const api = webApi(primary.link, fakeSettings, {
+      id: 'primary',
+      address: null,
+      known: { name: 'Primary', deviceName: 'Browser' },
+      storage: null,
+      forget: async () => {},
+      officialRelayOnly: true,
+      dataLane,
+    })
+    await expect(
+      api.remoteDesktop.request('remoteDesktop.requestPermission', {
+        permission: 'screenRecording',
+      }),
+    ).rejects.toThrow()
+    await expect(api.remoteDesktop.request('remoteDesktop.open', {})).rejects.toMatchObject({
+      code: 'restricted',
+    })
+    expect(() => api.remoteDesktop.openBinaryViewer!('unpaired')).toThrow()
+    expect(primary.request).not.toHaveBeenCalled()
+    dataLane.close()
+  })
+
+  it('never dials a shared workspace relay when a screen stream cannot use WebRTC', async () => {
+    const { WebDataLane } = await import('@shared/remote/web-data-lane')
+    const { REMOTE_DESKTOP_PLUGIN_ID } = await import('@shared/native-plugins')
+    const { REMOTE_DESKTOP_CONTROL_CHANNEL } = await import('@shared/remote-desktop')
+    const dataDial = vi.fn(async () => {
+      throw new Error('unexpected shared relay dial')
+    })
+    const link = {
+      dataDial,
+      state: { kind: 'connected', welcome: { features: ['p2p-data'] } },
+      dataCredentials: { hello: { role: 'data' } },
+      openP2pDataTransport: vi.fn(async () => {
+        throw new Error('P2P unavailable')
+      }),
+    } as unknown as HostLink
+    for (const lane of [new WebDataLane({ link, direct: null }), new WebDataLane({ link })]) {
+      await expect(
+        lane.openStream({
+          kind: 'plugin',
+          pluginId: REMOTE_DESKTOP_PLUGIN_ID,
+          channel: REMOTE_DESKTOP_CONTROL_CHANNEL,
+        }),
+      ).rejects.toMatchObject({ code: 'restricted' })
+      expect(dataDial).not.toHaveBeenCalled()
+      lane.close()
+    }
   })
 })

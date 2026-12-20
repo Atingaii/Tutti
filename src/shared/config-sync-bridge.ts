@@ -38,6 +38,7 @@ export type SyncUnavailableScope =
   | 'tasksBoard'
   | 'secrets.marketKeys'
   | 'secrets.ssh'
+  | 'secrets.ownRelay'
   | 'secrets.cloudflare'
   | 'hostsNetwork.hostAliases'
 
@@ -135,6 +136,7 @@ export interface HostSyncRoutineItem {
   permissionMode?: Routine['permissionMode']
   allowSubsessions?: boolean
   timeLimitMinutes: TimeLimitMinutes
+  reportMode?: NonNullable<Routine['reportMode']>
   keptRunSessions: Routine['keptRunSessions']
   /** 远端模板恒为 false，跨机应用时绝不允许自动激活重复触发。 */
   enabled: boolean
@@ -276,11 +278,17 @@ export interface HostSyncApplyItemOutcome {
 /** Per-category apply outcomes aligned 1:1 with the corresponding `HostSyncApplyRequest` arrays. */
 export interface HostSyncApplyOutcomes {
   customSkillUpserts?: HostSyncApplyItemOutcome[]
+  customSkillDeletes?: HostSyncApplyItemOutcome[]
   pluginUpserts?: HostSyncApplyItemOutcome[]
+  pluginDeletes?: HostSyncApplyItemOutcome[]
   botUpserts?: HostSyncApplyItemOutcome[]
+  botDeletes?: HostSyncApplyItemOutcome[]
   routineUpserts?: HostSyncApplyItemOutcome[]
+  routineDeletes?: HostSyncApplyItemOutcome[]
   providerUpserts?: HostSyncApplyItemOutcome[]
+  providerDeletes?: HostSyncApplyItemOutcome[]
   memoryUpserts?: HostSyncApplyItemOutcome[]
+  memoryDeletes?: HostSyncApplyItemOutcome[]
   projectMetaUpserts?: HostSyncApplyItemOutcome[]
 }
 

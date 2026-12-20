@@ -31,7 +31,7 @@ import type {
 import { errorMessage, host, type HostRequest } from '@renderer/lib/host'
 
 /** How long the directory's Community and the installed items' standings are shown before a visit reads them again. */
-const COMMUNITY_MS = 5 * 60_000
+const COMMUNITY_MS = 60_000
 
 /** What a part of the Tutti Marketplace's directory is read for: a kind, a search, or filters. */
 export interface CommunityScope {
@@ -132,6 +132,7 @@ export interface MarketplaceStore {
   loadSkillTerminal(): Promise<void>
   setSkillTerminal(agentId: AgentId, on: boolean): Promise<SkillTerminalRow[]>
   loadMcpChecks(): Promise<void>
+  mcpCheckChanged(serverId: string, check: McpCheck): void
   loadMcpToolChanges(): Promise<void>
   mcpToolsChanged(serverId: string, changes: McpToolChanges | null): void
   /** The MCP catalog the host last answered with; null until it has. */
@@ -264,6 +265,16 @@ export function createMarketplaceStore(
   let terminalRead = 0
   let skillTerminalRead = 0
   let checkRevision = 0
+  let checkPushVersion = 0
+  // Tracks the latest push version per server so an in-flight loadMcpChecks() started earlier
+  // never overwrites a newer market.mcpCheckChanged update, while fresh host snapshots still
+  // overwrite stale cached entries and drop removed ones.
+  const checkPushedAt = new Map<string, number>()
+  let toolChangesRead = 0
+  let toolChangesPushVersion = 0
+  // Tracks the latest push version per server so an in-flight loadMcpToolChanges() started
+  // earlier never overwrites newer market.mcpToolsChanged updates or resurrects cleared ones.
+  const toolChangesPushedAt = new Map<string, number>()
   let connectionsRead = 0
   let ownPluginsRead = 0
   let pluginsRead = 0
@@ -370,13 +381,27 @@ export function createMarketplaceStore(
     },
     async loadMcpChecks() {
       const revision = ++checkRevision
+      const startedAtVersion = checkPushVersion
       auxInFlight.add('mcpChecks')
       try {
         const checks = await request('market.mcpChecks', undefined)
         if (revision === checkRevision) {
+          const settledVersion = checkPushVersion
           auxReadAt.mcpChecks = Date.now()
-          if (Object.keys(checks).length > 0 || Object.keys(get().mcpChecks).length > 0) {
-            set((state) => ({ mcpChecks: { ...checks, ...state.mcpChecks } }))
+          set((state) => {
+            const merged: Record<string, McpCheck> = { ...checks }
+            for (const [serverId, ver] of checkPushedAt) {
+              if (ver > startedAtVersion && Object.hasOwn(state.mcpChecks, serverId)) {
+                merged[serverId] = state.mcpChecks[serverId]!
+              }
+            }
+            if (Object.keys(merged).length === 0 && Object.keys(state.mcpChecks).length === 0) {
+              return state
+            }
+            return { mcpChecks: merged }
+          })
+          for (const [serverId, ver] of checkPushedAt) {
+            if (ver <= settledVersion) checkPushedAt.delete(serverId)
           }
         }
       } catch {
@@ -385,22 +410,56 @@ export function createMarketplaceStore(
         if (revision === checkRevision) auxInFlight.delete('mcpChecks')
       }
     },
+    mcpCheckChanged(serverId, check) {
+      checkPushVersion++
+      checkPushedAt.set(serverId, checkPushVersion)
+      set((state) => ({
+        mcpChecks: { ...state.mcpChecks, [serverId]: check },
+      }))
+    },
     async loadMcpToolChanges() {
+      const revision = ++toolChangesRead
+      const startedAtVersion = toolChangesPushVersion
       auxInFlight.add('mcpToolChanges')
       try {
         const list = await request('market.mcpToolChanges', undefined)
-        auxReadAt.mcpToolChanges = Date.now()
-        if (list.length > 0 || Object.keys(get().mcpToolChanges).length > 0) {
-          set({ mcpToolChanges: Object.fromEntries(list.map((item) => [item.serverId, item])) })
+        if (revision === toolChangesRead) {
+          const settledVersion = toolChangesPushVersion
+          auxReadAt.mcpToolChanges = Date.now()
+          set((state) => {
+            const merged = Object.fromEntries(list.map((item) => [item.serverId, item]))
+            for (const [serverId, ver] of toolChangesPushedAt) {
+              if (ver > startedAtVersion) {
+                if (Object.hasOwn(state.mcpToolChanges, serverId)) {
+                  merged[serverId] = state.mcpToolChanges[serverId]!
+                } else {
+                  delete merged[serverId]
+                }
+              }
+            }
+            if (
+              Object.keys(merged).length === 0 &&
+              Object.keys(state.mcpToolChanges).length === 0
+            ) {
+              return state
+            }
+            return { mcpToolChanges: merged }
+          })
+          for (const [serverId, ver] of toolChangesPushedAt) {
+            if (ver <= settledVersion) toolChangesPushedAt.delete(serverId)
+          }
         }
       } catch {
         // A host from before tool changes were held has none to show.
       } finally {
-        auxInFlight.delete('mcpToolChanges')
+        if (revision === toolChangesRead) auxInFlight.delete('mcpToolChanges')
       }
     },
     mcpToolsChanged(serverId, changes) {
+      toolChangesPushVersion++
+      toolChangesPushedAt.set(serverId, toolChangesPushVersion)
       set((state) => {
+        if (!changes && !Object.hasOwn(state.mcpToolChanges, serverId)) return state
         const next = { ...state.mcpToolChanges }
         if (changes) next[serverId] = changes
         else delete next[serverId]
@@ -617,7 +676,7 @@ export function createMarketplaceStore(
         at: known?.at ?? 0,
       })
       try {
-        const page = await request('market.community', {
+        const input = {
           ...(scope.kind ? { kind: scope.kind } : {}),
           ...(scope.q ? { q: scope.q } : {}),
           ...(scope.category ? { category: scope.category } : {}),
@@ -625,18 +684,36 @@ export function createMarketplaceStore(
           ...(scope.sort ? { sort: scope.sort } : {}),
           ...(scope.runtimeTier !== undefined ? { runtimeTier: scope.runtimeTier } : {}),
           ...(refresh ? { refresh } : {}),
-        })
-        if (communityReads.get(key) !== id || (scope.q && searchKey !== key)) return
+        }
+        const active = () => communityReads.get(key) === id && (!scope.q || searchKey === key)
+        let page = await request('market.community', input)
+        if (!active()) return
+        const yours = page.yours
+        const rows = new Map<string, CommunityItem>()
+        const cursors = new Set<string>()
+        while (true) {
+          for (const item of page.items) if (item.visibility === 'public') rows.set(item.id, item)
+          if (page.error || !page.next || cursors.size >= 7 || rows.size >= 500) break
+          if (cursors.has(page.next)) throw new Error('Repeated marketplace cursor')
+          cursors.add(page.next)
+          page = await request('market.community', { ...input, cursor: page.next })
+          if (!active()) return
+        }
+        if (page.error && known && known.items.length > 0) {
+          put({ ...known, loading: false, error: page.error })
+          return
+        }
         put({
           signedIn: page.signedIn,
-          items: page.items.filter((item) => item.official && item.visibility === 'public'),
-          yours: [],
+          items: [...rows.values()],
+          yours,
           next: page.next,
           loading: false,
           error: page.error,
           moreError: null,
           at: page.error ? 0 : Date.now(),
         })
+        if (known?.items.length && refresh) return
         // A first page read again starts the section over at its first rows.
         set((s) => ({
           more: Object.fromEntries(
@@ -645,7 +722,12 @@ export function createMarketplaceStore(
         }))
       } catch (e) {
         if (communityReads.get(key) !== id || (scope.q && searchKey !== key)) return
-        put({ ...get().communityPages[key]!, loading: false, error: errorMessage(e), at: 0 })
+        put({
+          ...get().communityPages[key]!,
+          loading: false,
+          error: errorMessage(e),
+          at: known?.at ?? 0,
+        })
       }
     },
     ensureCommunity(scope) {
@@ -689,9 +771,7 @@ export function createMarketplaceStore(
         update({
           items: [
             ...current.items,
-            ...page.items.filter(
-              (item) => item.official && item.visibility === 'public' && !seen.has(item.id),
-            ),
+            ...page.items.filter((item) => item.visibility === 'public' && !seen.has(item.id)),
           ],
           next: page.next,
           loading: false,

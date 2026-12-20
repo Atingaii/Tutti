@@ -30,6 +30,8 @@ import {
   type PermissionScope,
   type RoutineChanges,
   type RoutineOption,
+  type ReportMode,
+  isReportMode,
   type RoutineView,
   type Schedule,
   type TimeLimitMinutes,
@@ -145,8 +147,15 @@ export default function RoutinePage({
   /** The Bot New routine starts named, when it opened from that Bot's settings. */
   botId?: string | null
 }) {
+  const filter = useWindowHost()
+  const scope = filter.kind === 'one' ? (filter.hostId ?? 'local') : 'all'
   return routineId === null ? (
-    <NewRoutine example={example} duplicate={duplicate} bot={botId} />
+    <NewRoutine
+      key={JSON.stringify([scope, example, duplicate?.sourceId, botId])}
+      example={example}
+      duplicate={duplicate}
+      bot={botId}
+    />
   ) : (
     <ExistingRoutine routineId={routineId} />
   )
@@ -600,6 +609,8 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
             onAllowSubsessions={(allowSubsessions) => save({ allowSubsessions })}
             botId={routine.botId ?? null}
             onBotId={(botId) => save({ botId })}
+            reportMode={routine.reportMode ?? 'always'}
+            onReportMode={(reportMode) => save({ reportMode })}
             schedule={routine.trigger.schedule}
             savedSchedule={routine.trigger.schedule}
             done={routine.state === 'done'}
@@ -684,13 +695,15 @@ function NewRoutine({
   // host shown, the chosen project's.
   const fixedHost = windowHost.kind === 'one' ? windowHost.hostId : undefined
   const away = useWindowHostAway() !== null
-  const draftKey = `new:${example ?? ''}:${duplicate?.sourceId ?? ''}:${bot ?? ''}`
+  const draftKey = `new:${fixedHost === undefined ? 'all' : (fixedHost ?? 'local')}:${example ?? ''}:${duplicate?.sourceId ?? ''}:${bot ?? ''}`
   const [restoredDraft] = useState(() => {
-    const keptDraft = useRoutinesStore.getState().newDraft
+    const keptDraft = useRoutinesStore.getState().newDrafts[draftKey]
     return keptDraft?.key === draftKey ? keptDraft : null
   })
   const [seed] = useState(() => (example ? routineExample(example) : null))
-  const [copy] = useState(() => duplicate)
+  const [copy] = useState(() =>
+    fixedHost !== undefined && duplicate?.hostId !== fixedHost ? null : duplicate,
+  )
   const [name, setName] = useState(restoredDraft?.name ?? copy?.draft.name ?? seed?.name ?? '')
   const [prompt, setPrompt] = useState(
     restoredDraft?.prompt ?? copy?.draft.prompt ?? seed?.prompt ?? '',
@@ -735,14 +748,14 @@ function NewRoutine({
   const [agentId, setAgentId] = useState<AgentId | null>(() =>
     restoredDraft
       ? restoredDraft.agentId
-      : copy
+      : copy && copy.hostId === hostId
         ? copy.draft.agentId
         : readHostDefaultAgent(hostId, useAgentsStore.getState()),
   )
   const [values, setValues] = useState<OptionValues>(() =>
     restoredDraft
       ? restoredDraft.values
-      : copy
+      : copy && copy.hostId === hostId
         ? optionValues(copy.draft.options)
         : initialValues(agentId, hostId),
   )
@@ -777,6 +790,9 @@ function NewRoutine({
   const [allowSubsessions, setAllowSubsessions] = useState(
     restoredDraft ? restoredDraft.allowSubsessions : copy?.draft.allowSubsessions === true,
   )
+  const [reportMode, setReportMode] = useState<ReportMode>(
+    restoredDraft?.reportMode ?? copy?.draft.reportMode ?? 'always',
+  )
   const [botId, setBotId] = useState<string | null>(
     restoredDraft ? restoredDraft.botId : (copy?.draft.botId ?? bot),
   )
@@ -809,6 +825,7 @@ function NewRoutine({
       permissionMode,
       allowSubsessions,
       botId,
+      reportMode,
       schedule,
     })
   }, [
@@ -826,6 +843,7 @@ function NewRoutine({
     permissionMode,
     allowSubsessions,
     botId,
+    reportMode,
     schedule,
   ])
 
@@ -877,14 +895,14 @@ function NewRoutine({
           scope,
           ...(permissionMode !== null ? { permissionMode } : {}),
           ...(allowSubsessions ? { allowSubsessions: true } : {}),
-          ...(hostId === null && botId ? { botId } : {}),
+          ...(hostId === null && botId ? { botId, reportMode } : {}),
           timeLimitMinutes: timeLimit,
           keptRunSessions: kept,
         },
         hostId,
       )
       discardingRef.current = true
-      clearNewRoutineDraft()
+      clearNewRoutineDraft(draftKey)
       openRoutine(routine.id, { replace: true })
     } catch (failure) {
       setError(errorMessage(failure))
@@ -895,7 +913,7 @@ function NewRoutine({
 
   const cancelNew = () => {
     discardingRef.current = true
-    clearNewRoutineDraft()
+    clearNewRoutineDraft(draftKey)
     openRoutines({ toList: true, restoreScroll: true })
   }
 
@@ -980,6 +998,8 @@ function NewRoutine({
                 setAgentId(start)
                 setValues(initialValues(start, on))
                 setReadRoots([])
+                setBotId(null)
+                setReportMode('always')
               }
             }}
             onProjectError={setError}
@@ -1022,6 +1042,8 @@ function NewRoutine({
             onAllowSubsessions={setAllowSubsessions}
             botId={hostId === null ? botId : null}
             onBotId={setBotId}
+            reportMode={reportMode}
+            onReportMode={setReportMode}
             schedule={schedule}
             savedSchedule={null}
             onSchedule={setSchedule}
@@ -1129,6 +1151,8 @@ function RoutineFields({
   onAllowSubsessions,
   botId,
   onBotId,
+  reportMode,
+  onReportMode,
   schedule,
   savedSchedule,
   done = false,
@@ -1173,6 +1197,8 @@ function RoutineFields({
   onAllowSubsessions: (allow: boolean) => void
   botId: string | null
   onBotId: (botId: string | null) => void
+  reportMode: ReportMode
+  onReportMode: (mode: ReportMode) => void
   schedule: Schedule
   savedSchedule: Schedule | null
   /** A one-time routine that has run. */
@@ -1258,6 +1284,22 @@ function RoutineFields({
                 })),
               ]}
               onChange={(value) => onBotId(value ? value : null)}
+            />
+          </Row>
+        )}
+        {botId && (
+          <Row title={t('routine.reportTitle')} note={t('routine.reportHelp')}>
+            <Select
+              label={t('routine.reportTitle')}
+              value={reportMode}
+              options={[
+                { value: 'always', label: t('routine.reportAlways') },
+                { value: 'errors', label: t('routine.reportErrors') },
+                { value: 'never', label: t('routine.reportNever') },
+              ]}
+              onChange={(value) => {
+                if (isReportMode(value)) onReportMode(value)
+              }}
             />
           </Row>
         )}

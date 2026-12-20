@@ -104,7 +104,7 @@ async function setup({ regions = false, sendsLate = 0 } = {}) {
           socket.url.startsWith(HK.replace('https', 'wss'))
             ? transport
             : late(transport, 100, sendsLate),
-          'relay',
+          'official-relay',
         ),
       ),
     profile: () => null,
@@ -377,7 +377,10 @@ describe('a device moving its session between paths', () => {
             list.push(transport)
             serverTransports.set(origin, list)
             // HK is fast (10ms) and MAIN is a slower overseas backup (40ms).
-            server.accept(origin === HK ? late(transport, 10) : late(transport, 40), 'relay')
+            server.accept(
+              origin === HK ? late(transport, 10) : late(transport, 40),
+              'official-relay',
+            )
           }),
         profile: () => null,
         changed: () => {},
@@ -537,7 +540,10 @@ describe('a device moving its session between paths', () => {
         fetchInfo: relays.fetchInfo,
         accepted: (socket, origin) =>
           void webSocketTransport(socket, true).then((transport) =>
-            server.accept(origin === HK ? wrapHk(transport) : late(transport, 30), 'relay'),
+            server.accept(
+              origin === HK ? wrapHk(transport) : late(transport, 30),
+              'official-relay',
+            ),
           ),
         profile: () => null,
         changed: () => {},
@@ -818,7 +824,7 @@ describe("the web client's link moving between relay regions", () => {
       const link = new HostLink({
         dial: async () => {
           const [deviceEnd, hostEnd] = memoryTransports()
-          server.accept(jittery(hostEnd), 'relay')
+          server.accept(jittery(hostEnd), 'official-relay')
           return deviceEnd
         },
         routes: () => [
@@ -827,7 +833,7 @@ describe("the web client's link moving between relay regions", () => {
             relay: true,
             dial: async () => {
               const [deviceEnd, hostEnd] = memoryTransports()
-              server.accept(jittery(hostEnd), 'relay')
+              server.accept(jittery(hostEnd), 'official-relay')
               return deviceEnd
             },
           },

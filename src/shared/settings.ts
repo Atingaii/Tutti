@@ -1,5 +1,11 @@
 import type { BrowserEngineMode, BrowserIdleDetachMode } from './browser'
 import type { ComputerUseSettings } from './computer-use'
+import {
+  DEFAULT_REMOTE_DESKTOP_SETTINGS,
+  REMOTE_DESKTOP_QUALITIES,
+  type RemoteDesktopQuality,
+  type RemoteDesktopSettings,
+} from './remote-desktop'
 import { DEFAULT_EXTERNAL_MCP_SETTINGS, type ExternalMcpSettings } from './external-mcp'
 import { AUTOFIX_MAX_FAILURES } from './autofix'
 import { DEFAULT_BOT_GLOBAL_SETTINGS, type BotGlobalSettings } from './bots'
@@ -81,6 +87,12 @@ export {
   resolveTrayIconStyle,
   TRAY_ICON_STYLES,
   type TrayIconStyle,
+}
+export {
+  DEFAULT_REMOTE_DESKTOP_SETTINGS,
+  REMOTE_DESKTOP_QUALITIES,
+  type RemoteDesktopQuality,
+  type RemoteDesktopSettings,
 }
 export { DEFAULT_WORKFLOW_STEP_AGENT, type WorkflowDefaultStepAgent }
 export { THEME_MIX_PARTS, type ThemeMix, type ThemeMixPart }
@@ -438,6 +450,8 @@ export interface SettingsFile {
   }
   // 本机桌面应用控制设置；本机窗口与已配对主人设备均可读写（系统级权限授权仍在本机完成）
   computerUse: ComputerUseSettings
+  // Local host settings for optional remote desktop access (enabling is restricted to the local host).
+  remoteDesktop: RemoteDesktopSettings
   // Local/client customizable shortcut overrides and desktop global toggle-window shortcut (off by default).
   shortcuts: { overrides: CustomShortcutOverrides; toggleWindow: string }
   // Tutti's own services: the account, relay, push, sharing to Tutti and problem reports. Off is
@@ -517,7 +531,14 @@ export type LinkDestination = 'browser' | 'session'
 export type OpenLinksIn = LinkDestination | 'ask'
 
 /** The pages under New session in the sidebar, in their default order. */
-export const SIDEBAR_PAGES = ['overview', 'artifacts', 'routines', 'marketplace', 'usage'] as const
+export const SIDEBAR_PAGES = [
+  'overview',
+  'artifacts',
+  'routines',
+  'marketplace',
+  'usage',
+  'remoteDesktop',
+] as const
 export type SidebarPage = (typeof SIDEBAR_PAGES)[number]
 
 export function isSidebarPage(value: unknown): value is SidebarPage {
@@ -597,6 +618,7 @@ export const CONFIG_VARIABLES: Partial<Record<HarnessId, string>> = {
   deepseek: 'DSH_HOME',
   codebuddy: 'CODEBUDDY_CONFIG_DIR',
   zcode: 'ZCODE_DATA_BASE_DIR',
+  trae: 'TRAE_HOME',
 }
 
 /** The six classic selectable desktop app icons, in picker order. */
@@ -1043,6 +1065,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     inbox: { ...DEFAULT_REMOTE_INBOX_SETTINGS },
   },
   computerUse: { enabled: false, allowedApps: [], pauseOnUse: true, stopShortcut: '' },
+  remoteDesktop: { ...DEFAULT_REMOTE_DESKTOP_SETTINGS },
   shortcuts: { overrides: {}, toggleWindow: '' },
   cloud: { enabled: true },
   onboarding: { done: false, step: 'welcome' },
@@ -1142,6 +1165,7 @@ export interface SettingsPatch {
   privacy?: Partial<SettingsFile['privacy']>
   diagnostics?: Partial<SettingsFile['diagnostics']>
   computerUse?: Partial<SettingsFile['computerUse']> // allowedApps is replaced whole
+  remoteDesktop?: Partial<SettingsFile['remoteDesktop']>
   shortcuts?: Partial<SettingsFile['shortcuts']> // overrides is replaced whole
   cloud?: Partial<SettingsFile['cloud']>
   onboarding?: Partial<OnboardingState>

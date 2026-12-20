@@ -28,31 +28,81 @@ export function applyPriceSnapshot(snapshot: PriceList): void {
   PRICES = { asOf: snapshot.asOf, models: { ...prices.models, ...snapshot.models } }
 }
 
-const TRAILING_VARIANT = /-(?:extra-high|minimal|low|medium|high|xhigh|max|thinking|tiered|[a-z])$/
+const EFFORTS = new Set([
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'x-high',
+  'extra-high',
+  'max',
+  'persistent',
+  'none',
+  'off',
+])
+
+const TRAILING_TAG =
+  /(?:\s*\[[^\]]*\]|\s*\((?:extra-high|x-high|minimal|low|medium|high|xhigh|max|persistent|thinking|tiered|none|off)\))$/
 
 /**
- * Finds the public API pricing for a normalized model name: tries exact match, strips trailing
- * date, strips reasoning effort / thinking / routing suffixes, and finally falls back to `-preview`.
+ * One name per model across agents: lower-cased, without a provider prefix (`openai/`), a
+ * reasoning effort (`/high`, `(persistent)`), a context tag (`[1m]`) or a date suffix
+ * (`-20250929`, `-2026-03-05`).
+ */
+export function normalizeModel(name: string | null | undefined): string {
+  let model = (name ?? '').trim().toLowerCase()
+  for (let i = 0; i < 3; i++) {
+    const next = model.replace(TRAILING_TAG, '').trim()
+    if (next === model) break
+    model = next
+  }
+  const parts = model.split('/').filter(Boolean)
+  if (parts.length > 1 && EFFORTS.has(parts[parts.length - 1]!)) parts.pop()
+  model = parts[parts.length - 1] ?? ''
+  return model.replace(/-\d{8}$/, '').replace(/-\d{4}-\d{2}-\d{2}$/, '')
+}
+
+const TRAILING_VARIANT =
+  /(?:[-:](?:extra-high|x-high|minimal|low|medium|high|xhigh|max|persistent|thinking|tiered|none|off)|-[a-z]|-\d{8}|-\d{4}-\d{2}-\d{2})$/
+
+function lookupPrice(candidate: string, list: PriceList): ModelPrice | null {
+  if (!candidate) return null
+  const exact = Object.hasOwn(list.models, candidate) ? list.models[candidate] : undefined
+  if (exact) return exact
+  const dotted = candidate.replace(/(?<=\d)-(?=\d)/g, '.')
+  if (dotted !== candidate && Object.hasOwn(list.models, dotted)) return list.models[dotted]!
+  const dashed = candidate.replace(/(?<=\d)\.(?=\d)/g, '-')
+  if (dashed !== candidate && Object.hasOwn(list.models, dashed)) return list.models[dashed]!
+  return null
+}
+
+/**
+ * Finds the public API pricing for a model name: tries exact match, normalizes provider/tag
+ * wrappers, matches hyphen/dot version spelling, strips trailing reasoning effort / thinking /
+ * routing / date suffixes, and finally falls back to `-preview`.
  * Returns null for any model not listed in `PRICES`.
  */
 export function priceFor(model: string, list: PriceList = PRICES): ModelPrice | null {
   if (!model) return null
-  if (Object.hasOwn(list.models, model)) return list.models[model]!
+  const exact = Object.hasOwn(list.models, model) ? list.models[model] : undefined
+  if (exact) return exact
 
-  const dated = model.replace(/-\d{8}$/, '')
-  if (dated !== model && Object.hasOwn(list.models, dated)) return list.models[dated]!
+  const normalized = normalizeModel(model)
+  const direct = lookupPrice(normalized, list)
+  if (direct) return direct
 
-  // Strip trailing reasoning effort, thinking, or internal routing suffixes (e.g. -high, -n).
-  let base = dated
-  for (let i = 0; i < 3; i++) {
+  // Strip trailing reasoning effort, thinking, routing, or date suffixes (e.g. -persistent, -high, -n).
+  let base = normalized
+  for (let i = 0; i < 4; i++) {
     const next = base.replace(TRAILING_VARIANT, '')
     if (next === base) break
     base = next
-    if (Object.hasOwn(list.models, base)) return list.models[base]!
+    const matched = lookupPrice(base, list)
+    if (matched) return matched
   }
 
-  if (list.models[`${base}-preview`]) return list.models[`${base}-preview`]!
-  return null
+  return lookupPrice(`${base}-preview`, list)
 }
 
 /**

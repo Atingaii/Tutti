@@ -13,6 +13,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { nextModelPickerFillState, type ModelPickerFillState } from "@shared/model-picker-fill";
 import { useComposerMenuOpen } from "@renderer/lib/composer-menu-state";
@@ -248,6 +249,28 @@ export type ModelPickerProps = {
   focusListToken?: number;
   /** Tutti: move keyboard focus back to the rail on ArrowLeft from the list */
   onFocusRail?: () => void;
+  /** Tutti: hide the built-in trigger button when anchored to an external element (e.g. @ popover or inline chip) */
+  hideTrigger?: boolean;
+  /** Tutti: external anchor element when `hideTrigger` is true */
+  anchorRef?: RefObject<HTMLElement | null> | (() => HTMLElement | null);
+  /** Tutti: whether clicking a model row closes the menu immediately (default true; false for two-step confirm) */
+  closeOnSelect?: boolean;
+  /** Tutti: double-clicking a model row selects and commits immediately */
+  onDoublePick?: (id: string) => void;
+  /** Tutti: pressing Enter in the model list when `closeOnSelect` is false commits the highlighted/selected model */
+  onEnterConfirm?: (id: string) => void;
+  /** Tutti: additional setting row(s) rendered directly beneath the effort control */
+  extraSettings?: ReactNode;
+  /** Tutti: custom action rendered at the right side of the footer (e.g. Insert / Update button) */
+  footerAction?: ReactNode;
+  /** Tutti: external side panel docked beside the popover card (mutually exclusive with More models) */
+  sidePanel?: ReactNode | ((side: "left" | "right") => ReactNode);
+  /** Tutti: notified whenever the More models flyout opens or closes */
+  onFlyOpenChange?: (open: boolean) => void;
+  /** Tutti: increment to imperatively close the More models flyout (e.g. when another side panel opens) */
+  closeFlyToken?: number;
+  /** Tutti: optional Escape interceptor; returning true keeps the picker open */
+  onEscape?: () => boolean;
   labels?: Partial<PickerLabels>;
 };
 
@@ -432,10 +455,11 @@ type OptionProps = {
   labels: PickerLabels;
   onPoint: (index: number) => void;
   onPick: (index: number) => void;
+  onDoublePick?: (index: number) => void;
 };
 
 /** One model row – memoized, so pointing at a row in a long list stays quick */
-const Option = memo(function Option({ model: m, index: i, optionId, selected, active, lit, labels, onPoint, onPick }: OptionProps) {
+const Option = memo(function Option({ model: m, index: i, optionId, selected, active, lit, labels, onPoint, onPick, onDoublePick }: OptionProps) {
   const rated = m.speed !== undefined || m.quality !== undefined || m.cost !== undefined;
   return (
     <div
@@ -455,6 +479,9 @@ const Option = memo(function Option({ model: m, index: i, optionId, selected, ac
       }}
       onClick={() => {
         if (!m.disabled) onPick(i);
+      }}
+      onDoubleClick={() => {
+        if (!m.disabled) onDoublePick?.(i);
       }}
     >
       <Glyph model={m} />
@@ -689,6 +716,17 @@ export function ModelPicker({
   allowReselect = false,
   focusListToken,
   onFocusRail,
+  hideTrigger = false,
+  anchorRef,
+  closeOnSelect = true,
+  onDoublePick,
+  onEnterConfirm,
+  extraSettings,
+  footerAction,
+  sidePanel,
+  onFlyOpenChange,
+  closeFlyToken,
+  onEscape,
   labels: ownLabels,
   listFooter,
   more = [],
@@ -818,6 +856,7 @@ export function ModelPicker({
     setPointing(false);
     setHint(null);
     setFlyOpen(false);
+    onFlyOpenChange?.(false);
     setFlyPointing(false);
     setQuery("");
   }, [cardIdentity, startIndex]);
@@ -915,8 +954,13 @@ export function ModelPicker({
 
   useLayoutEffect(() => {
     if (!isOpen) return;
+    const resolveAnchorEl = (): HTMLElement | null => {
+      if (typeof anchorRef === "function") return anchorRef();
+      if (anchorRef) return anchorRef.current;
+      return triggerRef.current;
+    };
     const measure = () => {
-      const trigger = triggerRef.current?.getBoundingClientRect();
+      const trigger = resolveAnchorEl()?.getBoundingClientRect();
       const width = popRef.current?.offsetWidth ?? 0;
       if (!trigger || !width) return;
       const { left: start, right: end, top: ceiling, bottom: floor } = shownBounds(rootRef.current);
@@ -1085,13 +1129,20 @@ export function ModelPicker({
 
   /* ---------- Changing things ---------- */
 
-  const pickModel = (m: PickerModel | undefined) => {
+  const pickModel = (m: PickerModel | undefined, commit = false) => {
     if (!m || m.disabled) return;
     setInnerValue(m.id);
     if (allowReselect || m.id !== chosenId) onChange?.(m.id);
-    setOpen(false, focusInside() ? "trigger" : undefined);
+    if (commit) {
+      onDoublePick?.(m.id);
+      return;
+    }
+    if (closeOnSelect) {
+      setOpen(false, focusInside() ? "trigger" : undefined);
+    }
   };
-  const pick = (index: number) => pickModel(visibleModels[index]);
+  const pick = (index: number) => pickModel(visibleModels[index], false);
+  const doublePick = (index: number) => pickModel(visibleModels[index], true);
 
   /* ---------- Tutti: the More models card ---------- */
 
@@ -1109,17 +1160,25 @@ export function ModelPicker({
       setFlyPointing(true);
     }
     setFlyOpen(true);
+    onFlyOpenChange?.(true);
     if (focus) requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
   };
   const closeFly = (focusRow?: boolean) => {
     window.clearTimeout(flyTimer.current);
     setFlyOpen(false);
+    onFlyOpenChange?.(false);
     setFlyPointing(false);
     flyFillShownRef.current = false;
     setQuery("");
     if (focusRow) moreBtnRef.current?.focus({ preventScroll: true });
   };
   // Pointing opens it after a beat and leaving closes it after a longer one, so the pointer can cross the gap
+  const previousCloseToken = useRef(closeFlyToken);
+  useEffect(() => {
+    if (previousCloseToken.current === closeFlyToken) return;
+    previousCloseToken.current = closeFlyToken;
+    if (flyOpen) closeFly();
+  });
   const openFlySoon = () => {
     window.clearTimeout(flyTimer.current);
     flyTimer.current = window.setTimeout(() => openFly(false), 90);
@@ -1163,7 +1222,14 @@ export function ModelPicker({
       setFlyActive((a) => (((a + (e.key === "ArrowDown" ? 1 : -1)) % n) + n) % n);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      pickModel(shownMore[flyActive]);
+      const target = shownMore[flyActive];
+      if (!closeOnSelect && target && !target.disabled) {
+        pickModel(target, false);
+        onEnterConfirm?.(target.id);
+      } else {
+        pickModel(target);
+      }
+
     }
   };
   const toggleThinking = () => {
@@ -1180,14 +1246,16 @@ export function ModelPicker({
   };
 
   // The rows get stable handlers, so pointing at one row re-renders only the rows that change
-  const latest = useRef({ point: (_i: number) => {}, pick: (_i: number) => {} });
+  const latest = useRef({ point: (_i: number) => {}, pick: (_i: number) => {}, doublePick: (_i: number) => {} });
   latest.current.point = (i: number) => {
     setActive(i);
     setPointing(true);
   };
   latest.current.pick = (i: number) => pick(i);
+  latest.current.doublePick = (i: number) => doublePick(i);
   const onPoint = useCallback((i: number) => latest.current.point(i), []);
   const onPick = useCallback((i: number) => latest.current.pick(i), []);
+  const onOptionDoublePick = useCallback((i: number) => latest.current.doublePick(i), []);
 
   // A long list scrolls – the row the arrows are on stays in view
   useEffect(() => {
@@ -1229,7 +1297,15 @@ export function ModelPicker({
     else if (e.key === "End") move(n - 1);
     else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      pick(pointing ? active : chosenIndex >= 0 ? chosenIndex : 0);
+      const idx = pointing ? active : chosenIndex >= 0 ? chosenIndex : 0;
+      const target = visibleModels[idx];
+      if (!closeOnSelect && e.key === "Enter" && target && !target.disabled) {
+        pickModel(target, false);
+        onEnterConfirm?.(target.id);
+      } else {
+        pick(idx);
+      }
+
     }
   };
   // The fill sits under the chosen level – the levels are as wide as their words, so it is measured
@@ -1284,7 +1360,8 @@ export function ModelPicker({
   const onRootKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || !isOpen) return;
     e.stopPropagation();
-    setOpen(false, "trigger");
+    if (onEscape?.()) return;
+    setOpen(false, hideTrigger ? undefined : "trigger");
   };
 
   /* ---------- What the last row says ---------- */
@@ -1374,6 +1451,7 @@ export function ModelPicker({
     effortSlot ||
       ownEffort ||
       effortUnavailable ||
+      extraSettings ||
       (selects?.length ?? 0) > 0 ||
       (toggles?.length ?? 0) > 0 ||
       (actions?.length ?? 0) > 0,
@@ -1414,6 +1492,7 @@ export function ModelPicker({
         {css}
       </style>
 
+      {!hideTrigger && (
       <button
         ref={triggerRef}
         type="button"
@@ -1504,6 +1583,7 @@ export function ModelPicker({
         )}
         <ChevronIcon />
       </button>
+      )}
 
       <div
         id={`${uid}-menu`}
@@ -1603,6 +1683,7 @@ export function ModelPicker({
                       labels={labels}
                       onPoint={onPoint}
                       onPick={onPick}
+                      onDoublePick={onDoublePick ? onOptionDoublePick : undefined}
                     />
                   </Fragment>
                 ))}
@@ -1636,7 +1717,7 @@ export function ModelPicker({
               )}
               {rail && <div ref={springRef} className="ui-mdpc__spring" aria-hidden="true" />}
 
-              {toggles || selects || effortSlot || efforts || effortUnavailable ? (
+              {toggles || selects || effortSlot || efforts || effortUnavailable || extraSettings ? (
                 hasCustomSettings ? (
                   // Tutti: the agent's effort, segmented settings and switches in the same rows, and actions after them
                   <div className="ui-mdpc__settings">
@@ -1713,6 +1794,7 @@ export function ModelPicker({
                         </div>
                       )
                     )}
+                    {extraSettings}
                     {selects?.map((s) => (
                       <PickerSelectRow
                         key={s.id}
@@ -1839,10 +1921,12 @@ export function ModelPicker({
           <span className="ui-mdpc__caption" aria-hidden="true">
             <Swap id={captionKey}>{caption}</Swap>
           </span>
-          <span className="ui-mdpc__keys" aria-hidden="true">
-            <kbd>↑↓</kbd>
-            <kbd>↵</kbd>
-          </span>
+          {footerAction ?? (
+            <span className="ui-mdpc__keys" aria-hidden="true">
+              <kbd>↑↓</kbd>
+              <kbd>↵</kbd>
+            </span>
+          )}
           <span className="ui-mdpc__sr" aria-live="polite">
             {isOpen ? spoken : ""}
           </span>
@@ -1925,6 +2009,7 @@ export function ModelPicker({
             {moreNote && <div className="ui-mdpc__fly-note">{moreNote}</div>}
           </div>
         )}
+        {typeof sidePanel === "function" ? sidePanel(flySide) : sidePanel}
       </div>
     </div>
   );

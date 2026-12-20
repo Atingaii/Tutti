@@ -1,4 +1,5 @@
 import {
+  ComputerIcon,
   KanbanIcon,
   PieChartIcon,
   StackStarIcon,
@@ -15,4 +16,5 @@ export const PAGE_ICON: Record<SidebarPage, IconSvgElement> = {
   routines: TimeScheduleIcon,
   marketplace: Store01Icon,
   usage: PieChartIcon,
+  remoteDesktop: ComputerIcon,
 }

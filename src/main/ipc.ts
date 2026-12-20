@@ -28,15 +28,19 @@ import {
 } from '@shared/remote/discovery'
 import {
   isHostRelayRoute,
+  isWslStartupMode,
   MAX_HOST_ADDRESSES,
   normalizeHostDisplayName,
   parseIdentityFile,
   parseSshAddress,
+  parseWslDistroName,
   type HostPairStart,
   type HostRelayRoute,
   type HostsStatus,
   type SshManageAction,
   type SshManageResult,
+  type WslManageAction,
+  type WslManageResult,
 } from '@shared/remote/hosts'
 import { parsePairingLink } from '@shared/remote/pairing'
 import {
@@ -73,6 +77,7 @@ import {
   type NotificationSoundPreset,
 } from '@shared/notification-sounds'
 import { isAgentColor } from '@shared/settings'
+import { isRemoteDesktopViewerOpenParams } from '@shared/remote-desktop'
 import { isComputerPermissionKind } from '@shared/computer-use'
 import type {
   AppInfo,
@@ -148,6 +153,7 @@ import type { TrayPanel } from './tray-panel'
 import type { SettingsStore } from './settings'
 import type { Sharing } from './sharing'
 import { listSshConfigHosts } from './ssh-config'
+import { listWslDistros } from './wsl-distros'
 import type { SshAuditLog } from './ssh-audit'
 import type { SshVault } from './ssh-vault'
 import type {
@@ -213,6 +219,7 @@ export interface IpcDeps {
   agentHost: AgentHost
   terminalHost: TerminalHost
   deviceHost: DeviceHost
+  connectRemoteDesktop(sender: WebContents): void
   artifacts: Artifacts
   genUiFrames: GenUiFrames
   browserViews: BrowserViews
@@ -850,6 +857,7 @@ export function registerIpcHandlers({
   agentHost,
   terminalHost,
   deviceHost,
+  connectRemoteDesktop,
   artifacts,
   genUiFrames,
   browserViews,
@@ -1794,6 +1802,37 @@ export function registerIpcHandlers({
     if (typeof data !== 'boolean') throw new Error('"hosts:uninstall" takes whether to delete data')
     return manageSsh(id, { kind: 'uninstall', data })
   })
+  handle('hosts:wsl-distros', 0, () => listWslDistros({ known: remoteHost.hosts ?? [] }))
+  handle(
+    'hosts:add-wsl',
+    2,
+    async ({ event }, distroValue, startupValue): Promise<HostPairStart> => {
+      const distro = parseWslDistroName(distroValue)
+      if (!distro) return { kind: 'invalid' }
+      const startup = isWslStartupMode(startupValue) ? startupValue : 'on_launch'
+      const model = await computerModel()
+      return pairFor(event.sender, (listener) =>
+        remoteHost.addWslHost(distro, startup, model, listener),
+      )
+    },
+  )
+  const manageWsl = (id: unknown, action: WslManageAction): Promise<WslManageResult> =>
+    remoteHost.manageWslHost(hostIdArg(id), action)
+  handle('hosts:update-wsl', 1, (_, id) => manageWsl(id, { kind: 'update' }))
+  handle('hosts:wake-wsl', 1, (_, id) => manageWsl(id, { kind: 'wake' }))
+  handle('hosts:disconnect-wsl', 1, (_, id) => manageWsl(id, { kind: 'disconnect' }))
+  handle('hosts:set-wsl-startup', 2, (_, id, startup) => {
+    if (!isWslStartupMode(startup)) {
+      throw new Error('"hosts:set-wsl-startup" takes a WSL startup mode')
+    }
+    return manageWsl(id, { kind: 'startup', startup })
+  })
+  handle('hosts:uninstall-wsl', 2, (_, id, data) => {
+    if (typeof data !== 'boolean') {
+      throw new Error('"hosts:uninstall-wsl" takes whether to delete data')
+    }
+    return manageWsl(id, { kind: 'uninstall', data })
+  })
 
   handle('browser:show', 3, (_, id, agent, readOnly) => {
     if (typeof readOnly !== 'boolean')
@@ -1987,6 +2026,21 @@ export function registerIpcHandlers({
   on('agent-host:connect', (event) => agentHost.connect(event.sender))
   on('terminal-host:connect', (event) => terminalHost.connect(event.sender))
   on('device-host:connect', (event) => deviceHost.connect(event.sender))
+  on('remote-desktop:connect', (event) => connectRemoteDesktop(event.sender))
+  on('remote-desktop:open-viewer', (event, sessionId, hostId, params) => {
+    if (
+      typeof sessionId !== 'number' ||
+      !Number.isSafeInteger(sessionId) ||
+      sessionId < 1 ||
+      (params !== undefined && !isRemoteDesktopViewerOpenParams(params)) ||
+      typeof hostId !== 'string' ||
+      hostId.trim().length === 0 ||
+      hostId.length > 128
+    ) {
+      return
+    }
+    remoteHost.openRemoteDesktopViewer(event.sender, sessionId, hostId, params)
+  })
   on('host-sessions:connect', (event) => {
     hostSessions.connect(event.sender)
     remoteHost.connectWindowEvents(event.sender)

@@ -63,9 +63,18 @@ export const ACP_FOLDERS_DRIVER: HostedDriver = {
   connect: (context) => {
     const off = context.folderConfigOff ?? {}
     const platform: Platform = context.platform ?? (process.platform as Platform)
-    const start = (env: Env, cwd?: string, signal?: AbortSignal, extraArgs?: readonly string[]) => {
+    const start = (
+      env: Env,
+      cwd?: string,
+      signal?: AbortSignal,
+      extraArgs?: readonly string[],
+      argsBefore?: readonly string[],
+    ) => {
       const startedAt = Date.now()
-      const args = acpLaunchArgs(context.def.id, context.spec.args, extraArgs)
+      const args = [
+        ...(argsBefore ?? []),
+        ...acpLaunchArgs(context.def.id, context.spec.args, extraArgs),
+      ]
       const launchEnv = context.spec.env ? mergeEnv(env, context.spec.env, platform) : env
       const child = context.spawn({
         command: context.spec.command,
@@ -85,9 +94,9 @@ export const ACP_FOLDERS_DRIVER: HostedDriver = {
     }
     return new FolderConnections({
       make: (held) => start(held ? mergeEnv(context.env, off, platform) : context.env),
-      makeForProvider: (held, providerEnv, cwd, signal, providerArgs) => {
+      makeForProvider: (held, providerEnv, cwd, signal, providerArgs, argsBefore) => {
         const base = held ? mergeEnv(context.env, off, platform) : context.env
-        return start(mergeEnv(base, providerEnv, platform), cwd, signal, providerArgs)
+        return start(mergeEnv(base, providerEnv, platform), cwd, signal, providerArgs, argsBefore)
       },
     })
   },

@@ -2061,3 +2061,17 @@ it('imports only the changed tail of an OpenCode session and captures late compl
     db.close()
   }
 })
+
+it('prices stored Codex variants without guessing prices for unknown models', () => {
+  const base = priceFor('gpt-6.3-astra')
+  expect(base).not.toBeNull()
+  for (const model of [
+    'gpt-6.3-astra (Persistent)',
+    'openai/gpt-6-3-astra/persistent',
+    'gpt-6.3-astra:xhigh',
+    'gpt-6.3-astra [512k]',
+  ])
+    expect(priceFor(model)).toEqual(base)
+  expect(priceFor('custom/unknown (Persistent)')).toBeNull()
+  expect(priceFor('constructor')).toBeNull()
+})

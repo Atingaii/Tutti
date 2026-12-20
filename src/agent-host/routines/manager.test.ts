@@ -527,6 +527,34 @@ describe('RoutinesManager', () => {
     }
   })
 
+  it('syncs a routine report policy without importing a remote Bot or re-enabling the schedule', async () => {
+    const h = setup({ initialRoutines: [] })
+    const item = {
+      ...ROUTINE,
+      kind: 'routine' as const,
+      agentId: 'claude-code' as const,
+      projectName: null,
+      botId: 'remote-bot',
+    }
+    await h.manager.syncUpsertTemplate({ ...item, reportMode: 'never' })
+    const created = (await h.manager.listRawForSync())[0]!
+    expect(created).toMatchObject({ enabled: false, reportMode: 'never' })
+    expect(created.botId).toBeUndefined()
+    await h.manager.update(ID, { botId: 'local-bot' })
+    await h.manager.syncUpsertTemplate(item)
+    expect((await h.manager.listRawForSync())[0]).toMatchObject({
+      enabled: false,
+      botId: 'local-bot',
+      reportMode: 'never',
+    })
+    await h.manager.syncUpsertTemplate({ ...item, reportMode: 'errors' })
+    expect((await h.manager.listRawForSync())[0]).toMatchObject({
+      enabled: false,
+      botId: 'local-bot',
+      reportMode: 'errors',
+    })
+  })
+
   it('clears botId on empty string in update and omits null or empty botId on create', async () => {
     const h = setup({ initialRoutines: [{ ...ROUTINE, botId: 'bot-1' }] })
     await h.manager.load()

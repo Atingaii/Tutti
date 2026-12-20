@@ -1146,7 +1146,11 @@ describe('AgentHostSyncBridge', () => {
           syncUpsert: async () => {
             throw new Error('plugins write crashed')
           },
-          syncRemove: async () => ({ removed: false }),
+          syncRemove: async (id) => {
+            if (id === 'disabled') return { removed: false, warning: 'uninstall blocked' }
+            if (id === 'busy') throw new Error('plugin busy')
+            return { removed: false }
+          },
         },
         marketSkills: h.marketSkills,
         bots: h.bots,
@@ -1160,6 +1164,7 @@ describe('AgentHostSyncBridge', () => {
       expect(snap.warnings.some((w) => w.includes('plugins store crashed'))).toBe(true)
 
       const applyRes = await brokenBridge.applyChanges({
+        pluginDeletes: ['absent', 'disabled', 'busy'],
         pluginUpserts: [
           {
             id: 'kettu:broken',
@@ -1192,6 +1197,11 @@ describe('AgentHostSyncBridge', () => {
           },
         ],
       })
+      expect(applyRes.outcomes?.pluginDeletes?.map((o) => o.status)).toEqual([
+        'applied',
+        'failed',
+        'failed',
+      ])
       expect(applyRes.warnings.some((w) => w.includes('plugins write crashed'))).toBe(true)
       expect((await getBotOrNull(h.bots, 'bot-isolated1'))?.name).toBe('隔离验证 Bot')
     } finally {
@@ -1999,9 +2009,13 @@ describe('AgentHostSyncBridge', () => {
 
     const receiver = await createMemoryBridgeHarness([])
     const deferred = await receiver.bridge.applyChanges({
+      memoryDeletes: [{ layer: 'project', projectKey: projMem.projectKey ?? null, id: projMem.id }],
       memoryUpserts: [projMem],
       projectMetaUpserts: [projMeta],
     })
+    expect(deferred.outcomes?.memoryDeletes).toEqual([
+      { status: 'deferred', reason: 'unmapped_project' },
+    ])
     expect(deferred.outcomes?.memoryUpserts).toEqual([
       { status: 'deferred', reason: 'unmapped_project' },
     ])

@@ -1294,6 +1294,7 @@ const ENTRIES = {
   'appearance.sidebar-routines': sidebarPage('routines'),
   'appearance.sidebar-marketplace': sidebarPage('marketplace'),
   'appearance.sidebar-usage': sidebarPage('usage'),
+  'appearance.sidebar-remoteDesktop': sidebarPage('remoteDesktop'),
   'appearance.reduce-motion': {
     section: 'appearance',
     row: 'reduce-motion',
@@ -3111,6 +3112,16 @@ const ENTRIES = {
       (file) => file.remote.preventSleep,
       choices(REMOTE_PREVENT_SLEEP_MODES, (mode) => `remote.preventSleep.${mode}`),
     ),
+  },
+  'remote.remote-desktop': {
+    section: 'remote',
+    row: 'remote-desktop',
+    name: 'remote.remoteDesktop.name',
+    description: 'remote.remoteDesktop.description',
+    keywords: 'remote.remoteDesktop.keywords',
+    part: 'desktop',
+    kind: 'action',
+    on: (ctx) => ctx.desktop && (ctx.platform === 'darwin' || ctx.platform === 'win32'),
   },
   'remote.devices': {
     section: 'remote',

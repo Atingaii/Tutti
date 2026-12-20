@@ -83,7 +83,9 @@ async function setup(deviceToken: string | null) {
     openSocket: relays.openSocket,
     fetchInfo: relays.fetchInfo,
     accepted: (socket) =>
-      void webSocketTransport(socket, true).then((transport) => server.accept(transport, 'relay')),
+      void webSocketTransport(socket, true).then((transport) =>
+        server.accept(transport, 'own-relay'),
+      ),
     changed: () => {},
     log,
   })

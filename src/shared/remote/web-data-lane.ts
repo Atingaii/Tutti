@@ -1,4 +1,6 @@
 // Adapted from https://github.com/KettuAI/Kettu/tree/v0.1.83
+import { REMOTE_DESKTOP_PLUGIN_ID } from '../native-plugins'
+import { P2pPunchError } from './p2p'
 import { PortRequestError } from '../port-rpc'
 import {
   DATA_LANE_FEATURE,
@@ -15,17 +17,19 @@ import {
   type Ping,
   type Pong,
 } from './keepalive'
-import { awaitWelcome, openChannel, type HostLink } from './link'
+import { awaitWelcome, openChannel, type Dial, type HostLink } from './link'
 
 import { StreamMux, type MuxStream, type OpenStreamOptions } from './stream-mux'
 import type { Transport } from './transport'
 
 const WELCOME_TIMEOUT_MS = 15_000
 
-export type WebDataLaneRouteKind = 'workspace' | 'p2p'
+export type WebDataLaneRouteKind = 'workspace' | 'p2p' | 'lan-direct' | 'direct' | 'own-relay'
 
 export interface WebDataLaneOptions {
   link: HostLink
+  /** An explicit route for a viewer. Null permits only WebRTC. Omitted on file lanes. */
+  direct?: { dial: Dial; routeKind: 'lan-direct' | 'direct' | 'own-relay' } | null
   idleMs?: number
 }
 
@@ -64,6 +68,13 @@ export class WebDataLane {
     if (this.disposed) {
       throw new PortRequestError({ code: 'unavailable', message: 'Web data lane is closed' })
     }
+    const screen = target.kind === 'plugin' && target.pluginId === REMOTE_DESKTOP_PLUGIN_ID
+    if (screen !== (this.options.direct !== undefined)) {
+      throw new PortRequestError({
+        code: 'restricted',
+        message: 'The requested stream needs a different data lane',
+      })
+    }
     const existing = this.active
     if (existing && !existing.closed) {
       try {
@@ -99,12 +110,16 @@ export class WebDataLane {
   private async dial(signal?: AbortSignal, bypassBackoff = false): Promise<ActiveWebLane> {
     const { link } = this.options
     const creds = link.dataCredentials
-    if (!link.dataDial || link.state.kind !== 'connected') throw new Error('Workspace is offline')
+    const viewer = this.options.direct
+    if ((viewer === undefined && !link.dataDial) || link.state.kind !== 'connected')
+      throw new Error('Workspace is offline')
     const connect = async (routeKind: WebDataLaneRouteKind, stop?: AbortSignal) => {
       const dial = () =>
         routeKind === 'p2p'
           ? link.openP2pDataTransport(stop, { bypassBackoff })
-          : link.dataDial!(stop)
+          : routeKind === 'workspace'
+            ? link.dataDial!(stop)
+            : viewer!.dial(stop)
       const opened = await openChannel(dial, { ...creds, ...(stop ? { signal: stop } : {}) })
       const answer = await awaitWelcome(opened, WELCOME_TIMEOUT_MS, stop)
       if (
@@ -141,7 +156,27 @@ export class WebDataLane {
         return null
       }
     }
-    const { opened, answer, routeKind } = (await direct()) ?? (await connect('workspace', signal))
+    // A screen stream cannot share the platform relay, even if a file lane is already open.
+    const connectScreen = async () => {
+      if (viewer) return connect(viewer.routeKind, signal)
+      try {
+        return await connect('p2p', signal)
+      } catch (error) {
+        if (signal?.aborted || this.disposed || error instanceof PortRequestError) throw error
+        throw new PortRequestError({
+          code: 'restricted',
+          message: 'Remote desktop needs a direct connection',
+          data: {
+            officialRelayRestricted: true,
+            p2pReason: error instanceof P2pPunchError ? error.reason : 'ice_failed',
+          },
+        })
+      }
+    }
+    const { opened, answer, routeKind } =
+      viewer === undefined
+        ? ((await direct()) ?? (await connect('workspace', signal)))
+        : await connectScreen()
     const idleMs = this.options.idleMs ?? DATA_LANE_IDLE_MS
     let laneClosed = false
     let idleTimer: ReturnType<typeof setTimeout> | null = null

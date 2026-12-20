@@ -23,7 +23,7 @@ import { promisify } from 'node:util'
 import { relayPool } from './relay-pool.mjs'
 import { avatars } from './avatars.mjs'
 import { authorization, oauthEnvironment } from './identity.mjs'
-import { management, officialCatalog } from './management.mjs'
+import { management, createMarketMirror, officialItems } from './management.mjs'
 import { mailbox, challengeFrame, submitMail, verifyChallenge } from './registration.mjs'
 
 const MINUTE = 60_000
@@ -412,6 +412,7 @@ export function createAccountService({
   releaseKey = async () => null,
   onUpdateStatus,
   bootstrapAdmin,
+  marketRequest,
   oauth,
   now = Date.now,
   bodyTimeoutMs = 5000,
@@ -976,6 +977,7 @@ export function createAccountService({
   // Update requests only ask an enrolled daemon to run its own signed updater. No URLs,
   // arguments or install commands are accepted from browsers or passed to the daemon.
   const reports = new Map()
+  const marketDirectory = createMarketMirror({ now, db, request: marketRequest })
   const members = management({ db, now, transaction, fail, reports, bootstrapAdmin })
   const pool = relayPool({ db, now, transaction, fail, members })
   const updateWindow = 15 * MINUTE
@@ -1308,6 +1310,12 @@ export function createAccountService({
       return { ...photos.info(id) }
     },
 
+    async 'POST /api/workspace/market-directory'({ request }) {
+      const { sessionId } = browser(request)
+      if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
+      return marketDirectory()
+    },
+
     async 'POST /api/workspace/manage'(context) {
       const { request, body } = context
       const { account, sessionId } = browser(request)
@@ -1322,9 +1330,12 @@ export function createAccountService({
         }
         return pool.manage(account.id, body)
       }
-      if (body.action === 'official') {
+      if (body.action === 'official' || body.action === 'directory') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
-        return officialCatalog()
+        const snapshot = await marketDirectory()
+        return body.action === 'official'
+          ? { ...snapshot, items: officialItems(snapshot.items) }
+          : snapshot
       }
       if (body.action === 'reset') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')

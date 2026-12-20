@@ -76,13 +76,13 @@
       "exportedToast": "已导出「{{name}}」",
       "delete": "删除 Bot…"
     },
-    "chatCount_one": "{{count}} 对话",
-    "chatCount_other": "{{count}} 对话",
+    "chatCount_one": "{{count}} 个对话",
+    "chatCount_other": "{{count}} 个对话",
     "toggleChats": "展开或收起 {{name}} 的 {{count}} 个对话",
     "expandChats": "展开对话列表",
     "collapseChats": "收起对话列表",
-    "moreChats_one": "还有 {{count}} 个对话…",
-    "moreChats_other": "还有 {{count}} 个对话…",
+    "moreChats_one": "还有 {{count}} 个 · 在 Bot 页看全部",
+    "moreChats_other": "还有 {{count}} 个 · 在 Bot 页看全部",
     "line": {
       "needsYou": "等你",
       "failed": "失败",
@@ -1602,5 +1602,14 @@
     "diffReadOnly": "只读",
     "remoteFileUnsupported": "无法在本地应用中打开远端文件 {{path}}",
     "remoteFolderUnsupported": "无法在本地文件管理器中显示远端目录 {{path}}"
+  },
+  "syncMode": {
+    "title": "跨设备同步模式",
+    "singleHost": "单实例（绑定主电脑）",
+    "singleHostShort": "单实例",
+    "singleHostHint": "仅在主电脑运行，可通过授权统一管理多台已配对设备；云同步仅备份人设与记忆，不在其他设备克隆重复副本。",
+    "replica": "多机独立副本",
+    "replicaShort": "多机副本",
+    "replicaHint": "作为人设模板同步到每台开启云同步的电脑，各自生成独立对话与授权的本地 Bot 副本。"
   }
 }

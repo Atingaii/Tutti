@@ -1,3 +1,4 @@
+import { useInstallReview } from './install-review-context'
 // The single Marketplace card (D2): tile, name with one trust signal (verified badge OR community
 // installs, never both), publisher · kind, description, and one action (Install or ✓ Installed).
 
@@ -430,6 +431,7 @@ function CommunityCardAction({
 function CommunitySkillAction({ item, name }: { item: CommunityItem; name: string }) {
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
+  const review = useInstallReview()
   const id = kettuId(item.id)
   const kept = useKeptSkill(id)
   const busy = useBusy(busyKey('skill', id))
@@ -441,10 +443,14 @@ function CommunitySkillAction({ item, name }: { item: CommunityItem; name: strin
       loading={busy}
       aria-label={t('row.action', { action: t('row.install'), name })}
       onClick={() =>
-        void installSkill(scope, { kind: 'kettu', id: item.id }, 'all', id, {
-          changeAgents: (installedId) =>
-            requestQuickAgents({ kind: 'skill', id: installedId, hostId: scope.hostId }),
-        })
+        review(
+          item,
+          () =>
+            void installSkill(scope, { kind: 'kettu', id: item.id }, 'all', id, {
+              changeAgents: (installedId) =>
+                requestQuickAgents({ kind: 'skill', id: installedId, hostId: scope.hostId }),
+            }),
+        )
       }
     >
       {t('row.install')}
@@ -463,6 +469,7 @@ function CommunityWorkflowAction({
 }) {
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
+  const review = useInstallReview()
   const added = useListingWorkflow(item.id)
   const busy = useBusy(busyKey('community', item.id))
   if (added) return <CardInstalled />
@@ -472,7 +479,9 @@ function CommunityWorkflowAction({
       variant="secondary"
       loading={busy}
       aria-label={t('row.action', { action: t('row.install'), name })}
-      onClick={() => void addCommunityWorkflow(scope, item, { tab, stay: true, approve: true })}
+      onClick={() =>
+        review(item, () => void addCommunityWorkflow(scope, item, { tab, stay: true }))
+      }
     >
       {t('row.install')}
     </Button>

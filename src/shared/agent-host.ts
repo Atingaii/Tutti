@@ -26,6 +26,7 @@ import type {
   SshAccessLease,
   SshLeaseDurationMinutes,
   SshPortForward,
+  SshRevokeLeaseParams,
   SshTestResult,
 } from './ssh-vault'
 import type {
@@ -4222,7 +4223,7 @@ export interface HostContract {
     result: SshAccessLease[]
   }
   'ssh.revokeLease': {
-    params: { leaseId?: string; all?: boolean }
+    params: SshRevokeLeaseParams
     result: { revoked: number }
   }
   'ssh.listForwards': {

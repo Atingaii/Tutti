@@ -67,7 +67,14 @@ export interface RoutineRef {
   scheduledFor: number | null // the scheduled time it stands for; null for Run now
 }
 
+export type ReportMode = 'always' | 'errors' | 'never'
+export function isReportMode(value: unknown): value is ReportMode {
+  return value === 'always' || value === 'errors' || value === 'never'
+}
+
 export interface Routine {
+  /** Affects automatic Bot wakeups only, never approvals, alerts or history. */
+  reportMode?: ReportMode
   id: string // 'r-' and 12 hex digits
   name: string // the user's, or the prompt's first line cut to 60 characters
   prompt: string // sent as written

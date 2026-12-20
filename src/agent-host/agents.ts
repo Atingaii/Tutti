@@ -1,4 +1,4 @@
-import { isCustomAcpHarness } from '@shared/agent-providers'
+import { isCustomAcpHarness, usesPrivateAcp } from '@shared/agent-providers'
 // Agent supervision: detection, lazy start, one process per agent, idle stop, crash counting,
 // sign-in state and the AgentStatus every port sees. A harness's detection, installs and updates
 // are shared by its agents: its default agent and those added with folders of their own.
@@ -2109,7 +2109,15 @@ export class AgentManager {
     if (h.installing) await h.installing.catch(() => {})
     this.registeredSlot(agentId)
     this.assertEnabled(agentId)
-    if (slot.runtime) return slot.runtime
+    if (slot.runtime && !slot.runtime.connection.isClosed) return slot.runtime
+    if (slot.runtime?.connection.isClosed) {
+      if (slot.stopping) await slot.stopping
+      else await this.stopProcess(slot)
+      this.registeredSlot(agentId)
+      this.assertEnabled(agentId)
+      if (slot.runtime?.connection.isClosed) slot.runtime = null
+      if (slot.runtime) return slot.runtime
+    }
     if (slot.starting) return slot.starting
     if (slot.state === 'failed') {
       throw new HostError(
@@ -9606,10 +9614,15 @@ export class AgentManager {
       await this.stopProcess(slot)
     }
     let authStatusRead = false
-    if (slot.runtime?.init.capabilities.authStatus && slot.runtime.connection.readAuthStatus) {
+    if (
+      slot.runtime &&
+      !slot.runtime.connection.isClosed &&
+      slot.runtime.init.capabilities.authStatus &&
+      slot.runtime.connection.readAuthStatus
+    ) {
       try {
         await slot.runtime.connection.readAuthStatus(force ? { force: true } : undefined)
-        authStatusRead = true
+        if (!slot.runtime.connection.isClosed) authStatusRead = true
       } catch (error) {
         this.deps.diagnostics.log(
           'warn',
@@ -9764,7 +9777,7 @@ export class AgentManager {
       const canStart =
         !!slot.runtime || (slot.h.detection?.state === 'available' && !!slot.h.detection.spec)
       if (
-        !slot.runtime &&
+        (!slot.runtime || slot.runtime.connection.isClosed) &&
         !authStatusRead &&
         canStart &&
         ((afterSignIn && hadAuthStatus) ||
@@ -11240,7 +11253,9 @@ export class AgentManager {
     // The sign-in runs in a terminal without the folder, so its command carries the one in use.
     const signInFolder = (active ?? config)?.chosen
     const folderEnv: Record<string, string> =
-      signInFolder && slot.def.configVariable ? { [slot.def.configVariable]: signInFolder } : {}
+      signInFolder && slot.def.configVariable
+        ? { [slot.def.configVariable]: signInFolder, ...slot.def.folderVariables?.(signInFolder) }
+        : {}
     const folderArgs = this.folderArgs(slot)
     if (folderArgs.length > 0) Object.assign(folderEnv, slot.def.addedEnv)
     // An added agent that signs in only with its key offers none of the agent's own methods.
@@ -11306,6 +11321,25 @@ export class AgentManager {
             }
           : null)
       authMethods.splice(0, authMethods.length, ...(terminal ? [terminal] : []), ...kept)
+    }
+    if (slot.def.id === 'trae' && this.has(agentId)) {
+      for (const source of ['personal', 'from-app'] as const) {
+        const personal = source === 'personal'
+        const id = 'trae-' + source + '-login'
+        if (!authMethods.some((item) => item.id === id))
+          authMethods.push({
+            id,
+            name: personal ? t('trae.auth.personal') : t('trae.auth.fromApp'),
+            description: personal
+              ? t('trae.auth.personalDescription')
+              : t('trae.auth.fromAppDescription'),
+            type: 'terminal',
+            command: formatCommand(
+              { ...display, args: ['login', '--' + source], env: { ...display.env, ...folderEnv } },
+              platform,
+            ),
+          })
+      }
     }
     if (slot.def.id === 'gemini' && this.has(agentId) && authMethods.length === 0) {
       const launched = slot.def.launch.kind === 'package' ? (slot.def.launch.args ?? []) : []
@@ -11561,7 +11595,9 @@ export class AgentManager {
       id: slot.id,
       name: slot.name,
       harnessId: slot.def.id,
-      ...(isCustomAcpHarness(slot.def.id) && { customAcpProvider: true }),
+      ...((isCustomAcpHarness(slot.def.id) || usesPrivateAcp(slot.def.id)) && {
+        customAcpProvider: true,
+      }),
       customProviderEffort: true,
       officialLogin: this.loginModes(slot),
       harnessName: slot.def.name,

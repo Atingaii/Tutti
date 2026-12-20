@@ -5,6 +5,15 @@ import type { AppCommand, TuttiApi, QuitRequest } from '@shared/ipc'
 import { isLocale, type Locale } from '@shared/locale'
 import { TERMINAL_METHODS, type TerminalEvent, type TerminalsApi } from '@shared/terminal-host'
 import { DEVICE_METHODS, type DeviceEvent } from '@shared/device-host'
+import {
+  REMOTE_DESKTOP_METHODS,
+  type RemoteDesktopBinaryViewerHandle,
+  type RemoteDesktopBinaryViewerOpenParams,
+  type RemoteDesktopEvent,
+  type RemoteDesktopViewerInbound,
+  type RemoteDesktopViewerOutbound,
+  type RemoteDesktopViewerToHostControl,
+} from '@shared/remote-desktop'
 import { hostRequestLimit } from '@shared/host-request-limits'
 import { filePaths } from './attachments'
 import { HostsClient } from './hosts-client'
@@ -56,6 +65,137 @@ const devices = new PortClient<DeviceEvent>({
   transport: hostTransport('device-host'),
   lazy: true,
 })
+
+const remoteDesktop = new PortClient<RemoteDesktopEvent>({
+  label: 'remote desktop',
+  methods: REMOTE_DESKTOP_METHODS,
+  transport: hostTransport('remote-desktop'),
+  lazy: true,
+})
+
+let nextRdViewerSessionId = 1
+const pendingRdViewerSessions = new Map<
+  number,
+  {
+    closed: boolean
+    attach: (port: ClientPort) => void
+  }
+>()
+
+ipcRenderer.on('remote-desktop:viewer-port', (event, sessionId: number) => {
+  const [port] = event.ports as unknown as ClientPort[]
+  const entry = pendingRdViewerSessions.get(sessionId)
+  pendingRdViewerSessions.delete(sessionId)
+  if (!port) return
+  if (!entry || entry.closed) {
+    port.close()
+    return
+  }
+  entry.attach(port)
+})
+
+function openRemoteDesktopBinaryViewer(
+  hostId: string | null,
+  params?: RemoteDesktopBinaryViewerOpenParams,
+): RemoteDesktopBinaryViewerHandle {
+  const sessionId = nextRdViewerSessionId++
+  let attachTimeout: ReturnType<typeof setTimeout> | undefined
+  const listeners = new Set<(message: RemoteDesktopViewerInbound) => void>()
+  const queuedInbound: RemoteDesktopViewerInbound[] = []
+  const queuedOutbound: RemoteDesktopViewerToHostControl[] = []
+  let port: ClientPort | null = null
+  let closed = false
+
+  const deliver = (message: RemoteDesktopViewerInbound): void => {
+    if (closed) return
+    if (listeners.size === 0) {
+      if (queuedInbound.length < 256) queuedInbound.push(message)
+      return
+    }
+    for (const listener of [...listeners]) listener(message)
+  }
+
+  const entry = {
+    closed: false,
+    attach: (nextPort: ClientPort): void => {
+      if (closed) {
+        nextPort.close()
+        return
+      }
+      clearTimeout(attachTimeout)
+      port = nextPort
+      nextPort.onmessage = (ev: { data: unknown }) => {
+        if (closed || !ev.data || typeof ev.data !== 'object') return
+        deliver(ev.data as RemoteDesktopViewerInbound)
+      }
+      nextPort.start()
+      for (const msg of queuedOutbound.splice(0)) {
+        nextPort.postMessage({
+          type: 'control',
+          message: msg,
+        } satisfies RemoteDesktopViewerOutbound)
+      }
+    },
+  }
+
+  if (typeof hostId !== 'string' || hostId.length === 0) {
+    queueMicrotask(() => {
+      deliver({ type: 'fallback-rpc', routeKind: 'local' })
+    })
+  } else {
+    pendingRdViewerSessions.set(sessionId, entry)
+    attachTimeout = setTimeout(() => {
+      if (!pendingRdViewerSessions.delete(sessionId)) return
+      deliver({
+        type: 'error',
+        error: { code: 'unavailable', message: 'The remote desktop service did not respond' },
+      })
+    }, 10000)
+    send('remote-desktop:open-viewer', sessionId, hostId, params)
+  }
+
+  return {
+    send(message) {
+      if (closed) return
+      if (port) {
+        port.postMessage({ type: 'control', message } satisfies RemoteDesktopViewerOutbound)
+      } else if (queuedOutbound.length < 128) {
+        queuedOutbound.push(message)
+      }
+    },
+    onMessage(listener) {
+      listeners.add(listener)
+      if (queuedInbound.length > 0) {
+        for (const msg of queuedInbound.splice(0)) {
+          if (closed || !listeners.has(listener)) break
+          listener(msg)
+        }
+      }
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    close() {
+      if (closed) return
+      closed = true
+      clearTimeout(attachTimeout)
+      entry.closed = true
+      pendingRdViewerSessions.delete(sessionId)
+      listeners.clear()
+      queuedInbound.length = 0
+      queuedOutbound.length = 0
+      if (port) {
+        try {
+          port.postMessage({ type: 'close' } satisfies RemoteDesktopViewerOutbound)
+        } catch {
+          // Ignore close send errors.
+        }
+        port.close()
+        port = null
+      }
+    },
+  }
+}
 
 // Without a listener, main falls back to a native dialog instead of waiting forever.
 const quitListeners = new Set<(request: QuitRequest) => void>()
@@ -322,6 +462,13 @@ const api: TuttiApi = {
     changeSsh: (id, address) => invoke('hosts:change-ssh', id, address),
     reconnect: (id) => invoke('hosts:reconnect', id),
     uninstall: (id, data) => invoke('hosts:uninstall', id, data),
+    wslDistros: () => invoke('hosts:wsl-distros'),
+    addWsl: (distro, startup) => invoke('hosts:add-wsl', distro, startup ?? 'on_launch'),
+    updateWsl: (id) => invoke('hosts:update-wsl', id),
+    wakeWsl: (id) => invoke('hosts:wake-wsl', id),
+    disconnectWsl: (id) => invoke('hosts:disconnect-wsl', id),
+    setWslStartup: (id, startup) => invoke('hosts:set-wsl-startup', id, startup),
+    uninstallWsl: (id, data) => invoke('hosts:uninstall-wsl', id, data),
     onChanged: onHostsChanged,
     onPairing: onHostPairing,
     request: (hostId, method, params) => otherHosts.request(hostId, method, params),
@@ -675,6 +822,12 @@ const api: TuttiApi = {
     onOpened: onDeviceOpened,
     saveCapture: (device, kind, data) => invoke('devices:save-capture', device, kind, data),
   } as TuttiApi['devices'],
+  remoteDesktop: {
+    request: (method, params) => remoteDesktop.request(method, params),
+    onEvent: (listener) => remoteDesktop.onEvent(listener),
+    onConnection: (listener) => remoteDesktop.onConnection(listener),
+    openBinaryViewer: (hostId, params) => openRemoteDesktopBinaryViewer(hostId, params),
+  } as TuttiApi['remoteDesktop'],
 }
 
 contextBridge.exposeInMainWorld('tutti', api)

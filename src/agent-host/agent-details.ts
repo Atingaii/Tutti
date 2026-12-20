@@ -611,6 +611,17 @@ export function configLocations(
     case 'minion':
       // It keeps its data under MINION_ROOT, else ~/.minion, which Settings does not show.
       return []
+    case 'trae': {
+      // TRAE_HOME holds the main config, skills and rules, and the CLI's own folder under `cli`.
+      const moved = chosen ?? variable('TRAE_HOME')
+      const folder = moved ?? p.join(home, '.trae')
+      return layout(
+        folder,
+        moved ? 'TRAE_HOME' : null,
+        { id: 'settings', candidates: [p.join(folder, 'traecli.toml')], env: null },
+        'AGENTS.md',
+      )
+    }
     case 'fake-agent':
       return []
   }

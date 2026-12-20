@@ -164,6 +164,8 @@ function Editor({
   const [saving, setSaving] = useState(false)
   const loadKey = workflowId ? `${hostId ?? ''}:${workflowId}` : null
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const [readFailed, setReadFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const loading = loadKey !== null && loadedKey !== loadKey
   const editVersion = useRef(0)
   useEffect(() => {
@@ -237,6 +239,10 @@ function Editor({
     hostAt(hostId, 'workflows.read', { workflowId })
       .then((res) => {
         if (!active) return
+        if (!res.text?.trim()) {
+          setReadFailed(true)
+          return
+        }
         setEntry(res.entry)
         setPins(cached?.pins ?? res.entry.pins ?? {})
         setConflict(!!cached && cached.hash !== res.entry.hash)
@@ -255,17 +261,18 @@ function Editor({
           }
         }
         setDirty(!!cached)
+        setLoadedKey(loadKey)
       })
       .catch((error: unknown) => {
-        if (active) toast(errorMessage(error), undefined, { tone: 'warning' })
-      })
-      .finally(() => {
-        if (active) setLoadedKey(loadKey)
+        if (active) {
+          setReadFailed(true)
+          toast(errorMessage(error), undefined, { tone: 'warning' })
+        }
       })
     return () => {
       active = false
     }
-  }, [workflowId, hostId, loadKey, cached])
+  }, [workflowId, hostId, loadKey, cached, attempt])
 
   useEffect(() => {
     if (!editingTitle) return
@@ -541,6 +548,7 @@ function Editor({
   }
 
   const saveAndApprove = async (asCopy = false): Promise<WireWorkflowEntry | null> => {
+    if (loading || saving || readFailed) return null
     if (inspection.syntaxError) {
       toast(inspection.syntaxError, undefined, { tone: 'warning' })
       return null
@@ -606,6 +614,7 @@ function Editor({
   }
 
   const runNow = async () => {
+    if (loading || saving || readFailed) return
     let target = entry
     if (dirty || !target || target.approval !== 'approved') {
       target = await saveAndApprove()
@@ -711,6 +720,40 @@ function Editor({
     />
   )
 
+  if (loading || readFailed)
+    return (
+      <div className={cn(SHEET, 'flex h-full min-h-0 flex-1 flex-col')}>
+        <TopBar>
+          <NoDrag>
+            <Button variant="quiet" onClick={() => goBack(canShow)}>
+              <Glyph icon={ArrowLeft02Icon} size={15} />
+              {t('common:actions.back', 'Back')}
+            </Button>
+          </NoDrag>
+        </TopBar>
+        <div
+          className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-small text-secondary"
+          role={readFailed ? 'alert' : 'status'}
+        >
+          {readFailed ? (
+            <>
+              <p>{t('editor.readFailed')}</p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setReadFailed(false)
+                  setAttempt((n) => n + 1)
+                }}
+              >
+                {t('common:actions.retry')}
+              </Button>
+            </>
+          ) : (
+            t('editor.loading')
+          )}
+        </div>
+      </div>
+    )
   const leftSheet = (
     <div className={cn(SHEET, 'flex h-full min-h-0 flex-1 flex-col')}>
       {/* 52px 瘦身顶栏：左区 overflow-x-clip + 点击编辑自适应标题；右区配合 @container/top-bar 渐进降级零撞车 */}
@@ -890,11 +933,7 @@ function Editor({
       </TopBar>
 
       {/* 主编辑区：画布 | 分屏（DAG + 无损 YAML）| YAML */}
-      {loading ? (
-        <div className="flex flex-1 items-center justify-center text-meta text-tertiary">
-          {t('editor.loading')}
-        </div>
-      ) : viewMode === 'visual' ? (
+      {viewMode === 'visual' ? (
         dagCanvas
       ) : viewMode === 'yaml' ? (
         yamlPane

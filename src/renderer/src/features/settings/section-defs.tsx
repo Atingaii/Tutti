@@ -213,6 +213,7 @@ import {
   Zoom,
 } from './sections'
 import { useAllowedSites } from './allowed-sites'
+import { useRemoteDesktopAvailability } from '@renderer/features/remote-desktop/remote-desktop-availability'
 import { SidebarCard } from './sidebar-pages'
 import { ToolbarCard } from './toolbar-settings'
 import {
@@ -560,6 +561,10 @@ export function useAppearanceSection(clientOnly = false): SectionDef {
     card: (rows) => <SidebarCard rows={rows} />,
   })
   const sidebarOrder = useHostScope().useSettingsStore((s) => s.settings.appearance.sidebarOrder)
+  const remoteDesktopAvailable = useRemoteDesktopAvailability().available
+  const visibleSidebarOrder = remoteDesktopAvailable
+    ? sidebarOrder
+    : sidebarOrder.filter((page) => page !== 'remoteDesktop')
   const toolbarLeft = useHostScope().useSettingsStore((s) => s.settings.appearance.toolbarLeft)
   const toolbarRight = useHostScope().useSettingsStore((s) => s.settings.appearance.toolbarRight)
   const appIconDescription = t(
@@ -755,7 +760,7 @@ export function useAppearanceSection(clientOnly = false): SectionDef {
         ),
       },
       // Drawn by the group's card, which puts them in the sidebar's order.
-      ...sidebarOrder.filter(availablePage).map((page) => ({
+      ...visibleSidebarOrder.filter(availablePage).map((page) => ({
         id: pageRow(page),
         setting: `appearance.sidebar-${page}` as const,
         group: sidebar,

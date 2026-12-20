@@ -71,6 +71,7 @@ export interface NewRoutineFormDraft {
   readRoots: string[]
   permissionMode: WorkflowPermissionMode | null
   allowSubsessions: boolean
+  reportMode: NonNullable<RoutineView['reportMode']>
   botId: string | null
   schedule: Schedule
 }
@@ -97,7 +98,7 @@ interface RoutinesStore {
   runs: Record<string, RunsState>
   ending: RunEnding | null
   /** 新建例程页未提交的表单草稿。 */
-  newDraft: NewRoutineFormDraft | null
+  newDrafts: Record<string, NewRoutineFormDraft>
   /** 已有例程详情页未失焦保存的临时编辑草稿。 */
   editingDrafts: Record<string, RoutineEditingDraft>
   /** Reads the routines of the host named, null being this computer. */
@@ -166,7 +167,7 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
   others: {},
   runs: {},
   ending: null,
-  newDraft: null,
+  newDrafts: {},
   editingDrafts: {},
 
   async load(hostId = null) {
@@ -487,20 +488,33 @@ export function routinesHostClosed(hostId: string): void {
     }
     const others = { ...state.others }
     delete others[hostId]
-    return { byId, runs, others, order: state.order.filter((id) => !gone.has(id)) }
+    return {
+      byId,
+      runs,
+      others,
+      newDrafts: Object.fromEntries(
+        Object.entries(state.newDrafts).filter(([key]) => !key.startsWith('new:' + hostId + ':')),
+      ),
+      order: state.order.filter((id) => !gone.has(id)),
+    }
   })
 }
 
 /** 保存新建例程页未提交的表单草稿。 */
 export function setNewRoutineDraft(newDraft: NewRoutineFormDraft): void {
-  useRoutinesStore.setState({ newDraft })
+  useRoutinesStore.setState(({ newDrafts }) => ({
+    newDrafts: { ...newDrafts, [newDraft.key]: newDraft },
+  }))
 }
 
 /** 清空新建例程页草稿（创建成功、点击取消或开启全新新建流程时调用）。 */
-export function clearNewRoutineDraft(): void {
-  if (useRoutinesStore.getState().newDraft !== null) {
-    useRoutinesStore.setState({ newDraft: null })
-  }
+export function clearNewRoutineDraft(key?: string): void {
+  useRoutinesStore.setState(({ newDrafts }) => {
+    const drafts = { ...newDrafts }
+    if (key !== undefined) delete drafts[key]
+    else for (const id of Object.keys(drafts)) if (id.endsWith(':::')) delete drafts[id]
+    return { newDrafts: drafts }
+  })
 }
 
 /** 暂存已有例程详情页未失焦保存的名称/提示词改动。 */

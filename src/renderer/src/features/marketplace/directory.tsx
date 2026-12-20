@@ -1,3 +1,5 @@
+import { PreviewOnly } from './preview-only'
+import { useDirectorySnapshot, useDirectorySources } from './public-directory'
 // Marketplace directory shell: two spaces (Discover / Installed), top-right @handle chip for
 // Your page, one 3-column card everywhere, Discover organized by purpose with search counts and
 // Workflows intro.
@@ -19,6 +21,13 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   ComputerIcon,
+  BookOpen01Icon,
+  Flowchart01Icon,
+  PaintBoardIcon,
+  PlugSocketIcon,
+  PuzzleIcon,
+  CheckmarkBadge01Icon,
+  Compass01Icon,
   Folder01Icon,
   GithubIcon,
   InformationCircleIcon,
@@ -235,6 +244,77 @@ function HostSwitcherPill() {
   )
 }
 
+type OriginFilter = 'all' | 'official' | 'community' | 'tutti'
+
+function filterSources(src: DiscoverSources, origin: OriginFilter): DiscoverSources {
+  if (origin === 'all') return src
+  const pages = Object.fromEntries(
+    Object.entries(src.communityPages).map(([key, page]) => [
+      key,
+      {
+        ...page,
+        items: page.items.filter(
+          (item) => origin !== 'tutti' && item.official === (origin === 'official'),
+        ),
+        yours: [],
+      },
+    ]),
+  )
+  if (origin === 'tutti') return { ...src, communityPages: pages, search: null }
+  return {
+    ...src,
+    catalog: null,
+    catalogPending: false,
+    skills: null,
+    skillsPending: false,
+    search: null,
+    nativePlugins: [],
+    communityPages: pages,
+  }
+}
+
+const categoryIcon = {
+  all: Compass01Icon,
+  skills: BookOpen01Icon,
+  mcp: PlugSocketIcon,
+  workflow: Flowchart01Icon,
+  themes: PaintBoardIcon,
+  plugins: PuzzleIcon,
+} as const
+
+function SectionRail({ tab }: { tab: MarketplaceTab }) {
+  const { t } = useTranslation('marketplace')
+  return (
+    <nav aria-label={t('page.title')} className="mx-rail">
+      <span>{t('multi.categories')}</span>
+      {DISCOVER_KINDS.map((id) => (
+        <button
+          key={id}
+          type="button"
+          aria-current={tab === id ? 'page' : undefined}
+          onClick={() => setMarketplaceTab(id)}
+        >
+          <Icon icon={categoryIcon[id]} size={16} />
+          {id === 'all'
+            ? t('v2.spaces.discover')
+            : id === 'mcp'
+              ? t('sections.mcp')
+              : t(`page.tabs.${id}`)}
+        </button>
+      ))}
+      <span>{t('multi.library')}</span>
+      <button
+        type="button"
+        aria-current={tab === 'installed' ? 'page' : undefined}
+        onClick={() => setMarketplaceTab('installed')}
+      >
+        <Icon icon={CheckmarkBadge01Icon} size={16} />
+        {t('v2.spaces.installed')}
+      </button>
+    </nav>
+  )
+}
+
 export function Directory({
   tab,
   subtab,
@@ -326,7 +406,8 @@ export function Directory({
     return () => clearTimeout(timer)
   }, [q])
 
-  const expandScopeKey = `${tab}|${filter}`
+  const [origin, setOrigin] = useState<OriginFilter>('all')
+  const expandScopeKey = `${tab}|${origin}|${filter}`
   const expandedSectionId = expanded?.scopeKey === expandScopeKey ? expanded.id : null
   const onExpandSection = (id: string | null) =>
     setExpanded(id ? { scopeKey: expandScopeKey, id } : null)
@@ -358,6 +439,25 @@ export function Directory({
     // communityKey tracks tab and filter together.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [communityKey, useMarketplaceStore])
+
+  useEffect(() => {
+    if (communityKey === null) return
+    const tick = () => {
+      if (document.hidden || !navigator.onLine) return
+      const store = useMarketplaceStore.getState()
+      const page = store.communityPages[communityKey]
+      if (page?.loading || (page && Date.now() - page.at < 45000)) return
+      void store.loadCommunity(communityScopeFor(tab, filter), true)
+    }
+    const timer = window.setInterval(tick, 60000)
+    document.addEventListener('visibilitychange', tick)
+    window.addEventListener('online', tick)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+      window.removeEventListener('online', tick)
+    }
+  }, [communityKey, tab, filter, useMarketplaceStore])
 
   // Refresh community pages when account sign-in or cloud toggle changes.
   const accountState = useAccountStore((s) => s.status?.state ?? null)
@@ -445,16 +545,46 @@ export function Directory({
     },
   ]
 
+  const sources: { id: OriginFilter; label: string }[] = [
+    { id: 'all', label: t('multi.all') },
+    { id: 'official', label: t('multi.official', { publisher: 'Kettu' }) },
+    { id: 'community', label: t('multi.community') },
+    { id: 'tutti', label: 'Tutti' },
+  ]
   const barEnd: ReactNode =
     space === 'discover' ? (
-      <SearchField
-        placeholder={
-          discoverKind === 'workflow' ? t('redesign.search.workflows') : t('page.search')
-        }
-        width={260}
-        value={query}
-        onChange={(next) => useMarketplaceStore.setState({ query: next })}
-      />
+      <>
+        <Dropdown
+          align="start"
+          className="mx-origin"
+          items={sources.map(({ id, label }) => ({
+            label,
+            checked: origin === id,
+            onSelect: () => setOrigin(id),
+          }))}
+          trigger={({ open, toggle }) => (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-haspopup="menu"
+              className="mx-origin-trigger"
+              onClick={toggle}
+            >
+              {sources.find((x) => x.id === origin)?.label}
+              <Icon icon={ArrowDown01Icon} size={13} />
+            </button>
+          )}
+        />
+        <HostSwitcherPill />
+        <SearchField
+          placeholder={
+            discoverKind === 'workflow' ? t('redesign.search.workflows') : t('page.search')
+          }
+          width={260}
+          value={query}
+          onChange={(next) => useMarketplaceStore.setState({ query: next })}
+        />
+      </>
     ) : space === 'installed' ? (
       <>
         <HostSwitcherPill />
@@ -488,45 +618,48 @@ export function Directory({
           onPrefetchYou={prefetchYou}
         />
 
-        <div ref={stageRef} className="mx-space-panel">
-          {workspaceMarketAdmin && space === 'you' ? (
-            <Suspense fallback={<SkeletonSection />}>
-              <WorkspaceDirectory mine query={filter} />
-            </Suspense>
-          ) : space === 'you' ? (
-            <div key="you">
+        <div className="mx-browse">
+          <SectionRail tab={tab} />
+          <div ref={stageRef} className="mx-space-panel">
+            {workspaceMarketAdmin && space === 'you' ? (
               <Suspense fallback={<SkeletonSection />}>
-                <PublishedView query="" />
+                <WorkspaceDirectory mine query={filter} />
               </Suspense>
-            </div>
-          ) : space === 'installed' ? (
-            <div key="installed">
-              <Suspense fallback={<SkeletonSection />}>
-                <InstalledView
-                  query=""
-                  subtab={subtab}
-                  onSubtabChange={(next) => setMarketplaceSubtab(next)}
-                  onOpenImport={() => setDialog('import')}
-                  onOpenDiscover={() => setMarketplaceTab('all')}
-                />
-              </Suspense>
-            </div>
-          ) : (
-            <DiscoverBody
-              kind={discoverKind}
-              onInstallRepo={(kind, url) => {
-                setRepo(url)
-                setDialog(kind)
-              }}
-              query={filter}
-              registry={registry}
-              expandedSectionId={expandedSectionId}
-              onExpandSection={onExpandSection}
-              manualAddItems={manualAddItems}
-            />
-          )}
+            ) : space === 'you' ? (
+              <div key="you">
+                <Suspense fallback={<SkeletonSection />}>
+                  <PublishedView query="" />
+                </Suspense>
+              </div>
+            ) : space === 'installed' ? (
+              <div key="installed">
+                <Suspense fallback={<SkeletonSection />}>
+                  <InstalledView
+                    query=""
+                    subtab={subtab}
+                    onSubtabChange={(next) => setMarketplaceSubtab(next)}
+                    onOpenImport={() => setDialog('import')}
+                    onOpenDiscover={() => setMarketplaceTab('all')}
+                  />
+                </Suspense>
+              </div>
+            ) : (
+              <DiscoverBody
+                origin={origin}
+                kind={discoverKind}
+                onInstallRepo={(kind, url) => {
+                  setRepo(url)
+                  setDialog(kind)
+                }}
+                query={filter}
+                registry={registry}
+                expandedSectionId={expandedSectionId}
+                onExpandSection={onExpandSection}
+                manualAddItems={manualAddItems}
+              />
+            )}
+          </div>
         </div>
-
         {dialog === 'github' && (
           <Suspense fallback={null}>
             <AddFromGithubChooserDialog
@@ -623,6 +756,7 @@ export function Directory({
 }
 
 function DiscoverBody({
+  origin,
   onInstallRepo,
   kind,
   query,
@@ -631,6 +765,7 @@ function DiscoverBody({
   onExpandSection,
   manualAddItems,
 }: {
+  origin: OriginFilter
   onInstallRepo: (kind: 'skill' | 'plugin', url: string) => void
   kind: DiscoverKind
   query: string
@@ -647,7 +782,11 @@ function DiscoverBody({
   const { t, i18n } = useTranslation('marketplace')
   const locale = i18n.language
   const { useMarketplaceStore } = useHostScope()
-  const src = useDiscoverSources()
+  const { snapshot, refresh } = useDirectorySnapshot()
+  const community = communityScopeFor(kind, query)
+  const full = useDirectorySources(useDiscoverSources(), community, snapshot, locale)
+  const src = useMemo(() => filterSources(full, origin), [full, origin])
+  const currentPage = src.communityPages[communityScopeKey(community)]
   const isSearching = query.length > 0
 
   const searchBuckets = useMemo(
@@ -693,12 +832,34 @@ function DiscoverBody({
         })}
       </div>
 
-      {workspaceMarketAdmin && !expandedSection && (
+      {workspaceMarketAdmin && (origin === 'all' || origin === 'tutti') && !expandedSection && (
         <Suspense fallback={null}>
           <WorkspaceDirectory mine={false} kind={kind} query={query} install={onInstallRepo} />
         </Suspense>
       )}
 
+      {origin !== 'tutti' && currentPage?.at ? (
+        <div className="mx-sync">
+          <span>
+            {currentPage.error || snapshot?.stale
+              ? t('multi.stale')
+              : t('multi.checked', { time: new Date(currentPage.at).toLocaleTimeString() })}
+          </span>
+          <button
+            type="button"
+            className="mx-link"
+            disabled={currentPage.loading}
+            aria-label={t('multi.refresh')}
+            title={t('multi.refresh')}
+            onClick={() => {
+              refresh()
+              void useMarketplaceStore.getState().loadCommunity(community, true)
+            }}
+          >
+            <Icon icon={RefreshIcon} size={14} />
+          </button>
+        </div>
+      ) : null}
       <DiscoverNotes kind={kind} registry={registry} query={query} src={src} />
 
       {isSearching && searchBuckets ? (
@@ -810,6 +971,9 @@ function DiscoverBody({
             ))
           )}
         </>
+      )}
+      {origin !== 'tutti' && !expandedSection && (kind === 'all' || kind === 'themes') && (
+        <PreviewOnly origin={origin} snapshot={snapshot} query={query} />
       )}
     </>
   )
@@ -1016,7 +1180,8 @@ function DiscoverNotes({
     )
   }
   const community = communityScopeFor(kind, query)
-  const communityFailure = src.communityPages[communityScopeKey(community)]?.error ?? null
+  const currentPage = src.communityPages[communityScopeKey(community)]
+  const communityFailure = currentPage?.error ?? null
   if (communityFailure) {
     notes.push(
       <QuietNote

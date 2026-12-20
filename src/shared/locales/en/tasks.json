@@ -207,7 +207,8 @@
     "adjustPool": "Adjust Auto pool…",
     "applyPool": "Apply to this task",
     "useAutoPool": "Use Auto pool",
-    "allowSharedReview": "Allow same model"
+    "allowSharedReview": "Allow same model",
+    "projectUnknown": "Project “{{project}}” wasn’t found on host “{{host}}”. Check the step’s remote project setting or add it on that host, then retry."
   },
   "stuckTitle": "{{step}} is stuck",
   "stuck": {
@@ -359,6 +360,7 @@
     "pinHint": "Priority: task pin > workflow pin > YAML host > local. Leaving Auto lets the handing-off agent pick the model from your prompt complexity and remaining limits."
   },
   "editor": {
+    "readFailed": "Could not read the workflow. Your file and draft are unchanged. Retry to continue editing.",
     "newTitle": "New workflow",
     "namePlaceholder": "Workflow name",
     "descPlaceholder": "Describe what this workflow does and when to use it…",
@@ -530,5 +532,37 @@
     "saveTools": "Save",
     "cancelTools": "Cancel",
     "updateForAttachments": "Connect to a computer with Tutti 0.1.120 or later to start a workflow with attachments."
+  },
+  "stepTitle": {
+    "working": "Working…",
+    "waitingInput": "Waiting for input…",
+    "renameSuffixHint": "Node prefix stays locked; only the dynamic title is edited"
+  },
+  "workbench": {
+    "needsBannerSingle": "“{{step}}” needs your action",
+    "needsBannerMulti": "{{count}} steps need your action · Next: {{step}}",
+    "needsBannerGo": "Handle now",
+    "deliverablesTitle": "Deliverables",
+    "saveWorkflow": "Save as my workflow",
+    "savedWorkflowToast": "Saved “{{name}}” to your workflow library",
+    "inputSubmit": "Submit & continue",
+    "inputSubmitOutcome": "Submit · {{outcome}}",
+    "inputPlaceholder": "Enter text, background context, or instructions…",
+    "inputAttach": "Attach image or file",
+    "inputRequiredHint": "Provide text, select a choice, or attach a file before continuing.",
+    "collabComplete": "Complete & continue",
+    "collabCompleteHint": "Finished collaborating? Advance the workflow to the next step.",
+    "collabNotePlaceholder": "Optional handoff note for the next step…",
+    "retriggerPlaceholder": "Enter new instructions or materials to retrigger “{{step}}”…",
+    "retriggerButton": "Retrigger with input",
+    "retriggerSuccess": "Retriggered “{{step}}”",
+    "retriggerHint": "Reruns “{{step}}” with this input and refreshes downstream steps",
+    "sendToStepPlaceholder": "Send a message directly to running step “{{step}}”…",
+    "sendToStepHint": "Sends directly to “{{step}}” while it is running",
+    "sendToStep": "Send",
+    "liveConversation": "Conversation",
+    "stepDetails": "Details",
+    "openFullSession": "Full view",
+    "moreRecovery": "More"
   }
 }

@@ -16,6 +16,7 @@ import {
   type WorkflowPermissionMode,
 } from '@shared/permission-modes'
 import {
+  isReportMode,
   DEFAULT_KEPT_RUN_SESSIONS,
   DEFAULT_SCOPE,
   DEFAULT_TIME_LIMIT,
@@ -181,6 +182,12 @@ const SETTINGS: Record<string, object> = {
     description:
       'Whether runs of this Routine may call start_session to spawn sub-sessions (false by default). ' +
       'When true, sub-sessions are capped to this Routine permission ceiling.',
+  },
+  reportMode: {
+    type: 'string',
+    enum: ['always', 'errors', 'never'],
+    description:
+      'When to wake a bound Bot after a scheduled run. Defaults to always. Does not suppress approvals, failure alerts or run history.',
   },
   timeLimitMinutes: {
     type: 'integer',
@@ -571,6 +578,11 @@ function allowSubsessionsOf(value: unknown): boolean | undefined {
   return value
 }
 
+function reportOf(value: unknown) {
+  if (!isReportMode(value)) throw new Refusal('reportMode must be always, errors or never.')
+  return value
+}
+
 function timeLimitOf(value: unknown): Routine['timeLimitMinutes'] {
   if (!isTimeLimit(value)) {
     throw new Refusal(`timeLimitMinutes must be one of ${TIME_LIMITS.join(', ')}.`)
@@ -866,6 +878,7 @@ export class RoutineTools {
       ...(routine.allowSubsessions !== undefined
         ? { allowSubsessions: routine.allowSubsessions }
         : {}),
+      ...(routine.reportMode ? { reportMode: routine.reportMode } : {}),
       timeLimitMinutes: routine.timeLimitMinutes,
       enabled: routine.enabled,
     }
@@ -992,6 +1005,7 @@ export class RoutineTools {
         o.timeLimitMinutes === undefined || o.timeLimitMinutes === null
           ? DEFAULT_TIME_LIMIT
           : timeLimitOf(o.timeLimitMinutes),
+      ...(o.reportMode != null ? { reportMode: reportOf(o.reportMode) } : {}),
       keptRunSessions: DEFAULT_KEPT_RUN_SESSIONS,
     }
     const routine = this.cardOf({ ...draft, name: routineName(name, prompt), enabled: true })
@@ -1019,6 +1033,7 @@ export class RoutineTools {
     const view = await this.routineView(o)
     const now = this.now()
     const changes: RoutineChanges = {}
+    if (o.reportMode != null) changes.reportMode = reportOf(o.reportMode)
     const nextName = optionalString(o, 'name', ROUTINE_NAME_CHARS)
     if (nextName !== undefined && nextName.trim() !== view.name) changes.name = nextName
     if (o.prompt !== undefined && o.prompt !== null) {

@@ -430,6 +430,10 @@
       "networkSubdomains": {
         "name": "Network",
         "description": "Connect to any host matching {{domain}} over https."
+      },
+      "desktopControl": {
+        "name": "View screen and control mouse & keyboard",
+        "description": "Capture displays and inject mouse, scroll, and keyboard input on this computer when remote desktop is explicitly enabled."
       }
     },
     "install": {
@@ -2005,7 +2009,8 @@
       "automatic": "Automatic",
       "notarized": "Apple Notarized",
       "sha256Verified": "SHA-256 Verified",
-      "builtin": "Built-in"
+      "builtin": "Built-in",
+      "highRisk": "High risk"
     },
     "islandSettings": {
       "cutoutStyle": "Display cutout style",
@@ -2046,7 +2051,8 @@
       "title": "Uninstall {{name}}?",
       "bodyIsland": "This stops Dynamic Island immediately, removes {{size}} of plugin files, and automatically restores macOS system notifications.",
       "bodyGeneric": "This stops {{name}} immediately and removes {{size}} of plugin files.",
-      "confirm": "Uninstall"
+      "confirm": "Uninstall",
+      "bodyRemoteDesktop": "This disconnects active viewers immediately, removes {{size}} of helper files including the isolated app bundle, and disables remote desktop access."
     },
     "toast": {
       "installed": "{{name}} installed and ready",
@@ -2057,6 +2063,36 @@
       "updated": "{{name}} updated to v{{version}}",
       "rolledBack": "{{name}} rolled back to v{{version}}",
       "failed": "Action failed: {{error}}"
+    },
+    "uninstallHintRemoteDesktop": "Uninstalling stops active sessions, removes {{size}} of helper files, and turns off remote desktop access.",
+    "remoteDesktop": {
+      "enableLabel": "Allow paired owner devices to control this computer",
+      "enableDesc": "Paired desktop, web, and mobile devices on your account can view or control this screen while Tutti is running.",
+      "enableLocalOnly": "Remote desktop can only be turned on directly from this computer.",
+      "permissionsCardTitle": "macOS system permissions",
+      "permissionsCardDesc": "Grant both permissions to the isolated Tutti Remote Desktop helper so screen capture and input work reliably.",
+      "stepScreenTitle": "1. Screen Recording",
+      "stepScreenDesc": "Required to capture and hardware-encode your displays.",
+      "stepAccessibilityTitle": "2. Accessibility",
+      "stepAccessibilityDesc": "Required to inject remote mouse clicks, scrolling, and keyboard input.",
+      "permissionGranted": "Granted",
+      "permissionPending": "Not granted",
+      "openSystemSettings": "Open System Settings",
+      "pollingHint": "Checking permissions automatically while System Settings is open…",
+      "defaultQuality": "Default encoding quality",
+      "defaultQualityDesc": "Balance smoothness and sharpness for new viewer sessions; viewers can still override per session.",
+      "qualityOptions": {
+        "smooth": "Smooth",
+        "auto": "Auto",
+        "crisp": "Crisp",
+        "native": "Native"
+      },
+      "emergencyShortcut": "Emergency disconnect shortcut",
+      "emergencyShortcutDesc": "Immediately disconnects every active viewer from anywhere on this computer.",
+      "autoLock": "Lock screen automatically on disconnect",
+      "autoLockDesc": "Locks this computer as soon as an active remote control session ends.",
+      "smartModifiers": "Smart modifier mapping",
+      "smartModifiersDesc": "Automatically maps primary shortcut keys between macOS and Windows/Linux keyboards."
     }
   },
   "redesign": {
@@ -2073,7 +2109,7 @@
     },
     "sections": {
       "featured": "Featured",
-      "featuredSub": "Picked by the Tutti team this week",
+      "featuredSub": "Highlights across categories",
       "development": "Development",
       "design": "Design",
       "documents": "Documents and data",
@@ -2768,5 +2804,35 @@
         "appliedToast": "Custom CSS validated and applied"
       }
     }
+  },
+  "multi": {
+    "refresh": "Refresh marketplace",
+    "title": "Install on computers",
+    "confirm": "Install {{name}} {{version}} by @{{publisher}} for all agents on the selected computers. Review the package first. Credentials and authorizations stay on each computer.",
+    "install": "Install ({{count}})",
+    "close": "Close",
+    "installing": "Installing…",
+    "done": "Installed",
+    "failed": "Failed · retry",
+    "exists": "Already installed",
+    "changed": "Changed · reopen listing",
+    "setup": "Set up on this computer",
+    "offline": "Offline",
+    "categories": "Categories",
+    "library": "Library",
+    "checked": "Last checked {{time}}",
+    "stale": "Source unavailable · showing saved results",
+    "preview": "Preview only",
+    "previewNote": "This client cannot install these items yet.",
+    "packs": "Avatar pack",
+    "agent": "Agent",
+    "review": "Confirm installation",
+    "target": "Install on {{host}}.",
+    "official": "{{publisher}} official",
+    "community": "Community",
+    "pending": "Review the workflow steps before approving the installed workflow to run.",
+    "trust": "Check the requested permissions and make sure you trust this publisher.",
+    "cancel": "Cancel",
+    "all": "All sources"
   }
 }

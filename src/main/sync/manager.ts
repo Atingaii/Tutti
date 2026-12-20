@@ -21,6 +21,7 @@ import {
   type SyncPeerChangeEntry,
   type SyncPeerChangeNotification,
   type SyncPeerNotifier,
+  type SyncPutResult,
   type SyncStateKind,
   type SyncStatusSummary,
   type SyncStorageBackend,
@@ -157,6 +158,8 @@ interface PersistedItemState {
    * subsequent syncs until applied.
    */
   pendingApply?: 'deferred' | 'failed'
+  /** Retry a failed delete only while the local value still matches its original snapshot. */
+  pendingDeleteChecksum?: string
   /** True while local record changes or deletions have not yet been confirmed by the backend. */
   pendingUpload?: boolean
   record: CollectionItemRecord
@@ -218,6 +221,42 @@ function itemKey(domain: ConfigSyncDomain, itemId: string): string {
   return `${domain}\0${itemId}`
 }
 
+function formatSyncBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+function formatQuotaExceededError(
+  target: string,
+  putRes: Extract<SyncPutResult, { ok: false; reason: 'quota_exceeded' }>,
+): string {
+  const details: string[] = []
+  const hasUsed =
+    typeof putRes.usedBytes === 'number' &&
+    Number.isFinite(putRes.usedBytes) &&
+    putRes.usedBytes >= 0
+  const hasQuota =
+    typeof putRes.quotaBytes === 'number' &&
+    Number.isFinite(putRes.quotaBytes) &&
+    putRes.quotaBytes >= 0
+  if (hasUsed && hasQuota) {
+    details.push(`${formatSyncBytes(putRes.usedBytes!)} / ${formatSyncBytes(putRes.quotaBytes!)}`)
+  } else if (hasQuota && putRes.quotaBytes! > 0) {
+    details.push(`limit ${formatSyncBytes(putRes.quotaBytes!)}`)
+  } else if (hasUsed) {
+    details.push(`used ${formatSyncBytes(putRes.usedBytes!)}`)
+  }
+  const detailSuffix = details.length > 0 ? ` (${details.join(', ')})` : ''
+  const customMessage =
+    typeof putRes.message === 'string' && putRes.message.trim().length > 0
+      ? `: ${putRes.message.trim()}`
+      : ''
+  return `Sync storage quota exceeded while uploading "${target}"${detailSuffix}${customMessage}`
+}
+
 /** 匹配带冒号前缀的逻辑键或其超长哈希截断传输键（`_h1_<stem>-...` / `_h1_<stem>_...`）。 */
 function hasSyncPrefixToken(itemId: string, prefixWithColon: string): boolean {
   const logical = decodeSyncItemId(itemId) ?? itemId
@@ -262,6 +301,8 @@ function isScopeUnavailable(
   if (domain === 'secrets') {
     if (hasSyncPrefixToken(itemId, 'ssh-secret:')) return unavailableScopes.has('secrets.ssh')
     const decodedSecretId = decodeSyncItemId(itemId) ?? itemId
+    if (decodedSecretId === 'service:own-relay-key')
+      return unavailableScopes.has('secrets.ownRelay')
     if (decodedSecretId === 'service:cloudflare-token') {
       return unavailableScopes.has('secrets.cloudflare')
     }
@@ -1029,6 +1070,16 @@ export class ConfigSyncManager {
           const logicalItemId = knownLogical
           const key = itemKey(meta.domain, logicalItemId)
           const existingState = this.state.items[key]
+          // A stalled cursor can replay the same delete. The retry queue already owns it,
+          // including the decision to keep a newer local replacement.
+          if (
+            existingState?.revision === fetched.revision &&
+            existingState.remoteItemId === meta.itemId &&
+            (existingState.pendingDeleteChecksum ||
+              existingState.pendingUpload ||
+              existingState.record.deleted)
+          )
+            continue
           const remoteTomb = createTombstoneRecord({
             domain: meta.domain,
             itemId: logicalItemId,
@@ -1040,7 +1091,8 @@ export class ConfigSyncManager {
           const mergeRes = mergeCollectionItem(existingState?.record ?? null, remoteTomb, { now })
           const localLiveWon = mergeRes.winner === 'local' && !mergeRes.record.deleted
           this.state.items[key] = {
-            etag: fetched.etag ?? meta.etag ?? null,
+            // An acknowledged tombstone must never generate another DELETE on the next run.
+            etag: mergeRes.record.deleted ? null : (fetched.etag ?? meta.etag ?? null),
             revision: fetched.revision,
             remoteItemId: meta.itemId,
             ...(localLiveWon ? { pendingUpload: true } : {}),
@@ -1116,7 +1168,21 @@ export class ConfigSyncManager {
         })
         this.state.lamport = Math.max(this.state.lamport, remoteRecord.lamport)
 
-        const mergeRes = mergeCollectionItem(existingState?.record ?? null, remoteRecord, { now })
+        // A fresh value created after an acknowledged deletion is not a stale copy of
+        // the old record. Retain conflict protection for concurrent edits and pending deletes.
+        const recreated =
+          existingState?.record.deleted &&
+          !existingState.pendingUpload &&
+          !existingState.pendingDeleteChecksum &&
+          existingState.revision > 0 &&
+          fetched.revision > existingState.revision &&
+          remoteRecord.baseChecksum === null &&
+          remoteRecord.checksum !== existingState.record.baseChecksum
+        const mergeRes = mergeCollectionItem(
+          recreated ? null : (existingState?.record ?? null),
+          remoteRecord,
+          { now },
+        )
         if (mergeRes.conflict) {
           this.state.conflicts.push(mergeRes.conflict)
           newConflicts.push(mergeRes.conflict)
@@ -1223,6 +1289,21 @@ export class ConfigSyncManager {
       const batchUpsertKeys = new Set(applyBatch.upserts.map((u) => itemKey(u.domain, u.itemId)))
       const batchDeleteKeys = new Set(applyBatch.deletes.map((d) => itemKey(d.domain, d.itemId)))
       for (const [key, entry] of Object.entries(this.state.items)) {
+        if (entry.record.deleted && entry.pendingDeleteChecksum) {
+          const { domain, itemId } = entry.record
+          if (
+            domain === 'settings' ||
+            !this.isItemEnabled(domain, itemId) ||
+            isScopeUnavailable(domain, itemId, unavailableScopes) ||
+            this.hasUnresolvedConflict(domain, itemId)
+          )
+            continue
+          const current = (exportedLocal[domain] as Record<string, unknown>)[itemId]
+          if (current === undefined || computeSyncChecksum(current) !== entry.pendingDeleteChecksum)
+            delete entry.pendingDeleteChecksum
+          else if (!batchUpsertKeys.has(key) && !batchDeleteKeys.has(key))
+            applyBatch.deletes.push({ domain, itemId })
+        }
         if (!entry.pendingApply) continue
         if (entry.record.deleted || entry.gated || entry.record.value === null) {
           delete entry.pendingApply
@@ -1271,6 +1352,20 @@ export class ConfigSyncManager {
         })
         const applyResult = await this.options.adapter.applyRemoteChanges(applyBatch)
         this.recordApplyOutcomes(applyBatch.upserts, applyResult)
+        const failedDeletes = new Set(
+          applyResult?.deletes
+            ?.filter((d) => d.status === 'deferred' || d.status === 'failed')
+            .map((d) => itemKey(d.domain, d.itemId)),
+        )
+        for (const { domain, itemId } of applyBatch.deletes) {
+          const key = itemKey(domain, itemId)
+          const entry = this.state.items[key]
+          if (!entry?.record.deleted) continue
+          const current = (exportedLocal[domain] as Record<string, unknown>)[itemId]
+          if (failedDeletes.has(key) && current !== undefined)
+            entry.pendingDeleteChecksum = computeSyncChecksum(current)
+          else delete entry.pendingDeleteChecksum
+        }
       } else if (pendingRetryUpserts.length > 0) {
         const applyResult = await this.options.adapter.applyRemoteChanges({
           settings: {},
@@ -1308,7 +1403,7 @@ export class ConfigSyncManager {
         }
       }
 
-      // 5. 推送阶段（支持 412 乐观锁冲突自动拉取合并重试、409 代次冲突与 403 Pro 门禁）
+      // Only uploads acknowledged by the backend can clear the pending flag.
       reachedPushPhase = true
       let pushedCount = 0
       let deletedCount = 0
@@ -1317,6 +1412,7 @@ export class ConfigSyncManager {
       for (const groupId of dirtyGroups) {
         if (!this.enabledDomains.has('settings')) continue
         const pushRes = await this.pushSettingsGroup(groupId, masterKey)
+        if (pushRes.status === 'error') throw new Error(pushRes.error)
         if (pushRes.status === 'pro_required') {
           this.runState = 'pro_required'
           await this.saveState()
@@ -1350,13 +1446,6 @@ export class ConfigSyncManager {
         if (pushRes.status === 'pushed') {
           pushedCount += 1
           peerChanges.push(pushRes.peerEntry)
-          if (Object.keys(pushRes.remoteWinners).length > 0) {
-            await this.options.adapter.applyRemoteChanges({
-              settings: pushRes.remoteWinners,
-              upserts: [],
-              deletes: [],
-            })
-          }
         }
       }
 
@@ -1488,6 +1577,7 @@ export class ConfigSyncManager {
         }
 
         const pushRes = await this.pushCollectionItem(key, masterKey, now)
+        if (pushRes.status === 'error') throw new Error(pushRes.error)
         if (pushRes.status === 'pro_required') {
           this.runState = 'pro_required'
           await this.saveState()
@@ -1537,12 +1627,23 @@ export class ConfigSyncManager {
         })
       }
 
+      const pendingCredentials =
+        this.enabledDomains.has('secrets') &&
+        Object.values(this.state.items).some(
+          (entry) =>
+            entry.record.domain === 'secrets' &&
+            (entry.pendingApply || entry.pendingDeleteChecksum),
+        )
       this.state.lastSyncAt = this.now()
-      this.runState = 'idle'
+      this.runState = pendingCredentials ? 'error' : 'idle'
+      this.lastError = pendingCredentials
+        ? 'Some credentials could not be applied locally. They will be retried.'
+        : null
       await this.saveState()
 
       return {
-        status: 'ok',
+        status: pendingCredentials ? 'error' : 'ok',
+        ...(this.lastError ? { error: this.lastError } : {}),
         vaultGeneration: this.state.vaultGeneration,
         pulled: pulledCount,
         pushed: pushedCount,
@@ -1672,6 +1773,8 @@ export class ConfigSyncManager {
           continue
         }
 
+        if (existing.record.deleted && existing.pendingDeleteChecksum === checksum) continue
+        delete existing.pendingDeleteChecksum
         if (existing.pendingApply) {
           if (!existing.record.deleted && existing.record.checksum === checksum) {
             delete existing.pendingApply
@@ -1803,20 +1906,46 @@ export class ConfigSyncManager {
     return value
   }
 
+  private applyQuotaExceededResult(
+    target: string,
+    putRes: Extract<SyncPutResult, { ok: false; reason: 'quota_exceeded' }>,
+  ): { status: 'error'; error: string } {
+    if (
+      typeof putRes.usedBytes === 'number' &&
+      Number.isFinite(putRes.usedBytes) &&
+      putRes.usedBytes >= 0
+    ) {
+      this.state.usedBytes = putRes.usedBytes
+    }
+    if (
+      typeof putRes.quotaBytes === 'number' &&
+      Number.isFinite(putRes.quotaBytes) &&
+      putRes.quotaBytes >= 0
+    ) {
+      this.state.quotaBytes = putRes.quotaBytes
+    }
+    return {
+      status: 'error',
+      error: formatQuotaExceededError(target, putRes),
+    }
+  }
+
   private async pushSettingsGroup(
     groupId: string,
     masterKey: Uint8Array,
   ): Promise<
-    | { status: 'pushed'; peerEntry: SyncPeerChangeEntry; remoteWinners: Record<string, unknown> }
+    | { status: 'pushed'; peerEntry: SyncPeerChangeEntry }
     | { status: 'pro_required' }
     | { status: 'generation_mismatch'; serverGeneration: number }
+    | { status: 'error'; error: string }
     | { status: 'skipped' }
   > {
-    const remoteWinners: Record<string, unknown> = {}
+    const applied = this.state.settingsGroups[groupId]
+    if (!applied) return { status: 'skipped' }
+    // If a retry fails, the persisted baseline must still describe the settings on disk.
+    // mergeScalarFields returns a new field map for each merge.
+    const group = { ...applied }
     for (let attempt = 0; attempt <= this.maxConflictRetries; attempt++) {
-      const group = this.state.settingsGroups[groupId]
-      if (!group) return { status: 'skipped' }
-
       const wireGroupId = encodeSyncItemId(groupId)
       const trackedRemoteId = group.remoteItemId ?? (group.etag ? groupId : undefined)
       const useIfMatch = group.etag !== null && trackedRemoteId === wireGroupId
@@ -1848,14 +1977,34 @@ export class ConfigSyncManager {
       })
 
       if (putRes.ok) {
+        if (attempt > 0) {
+          const winners: Record<string, unknown> = {}
+          for (const [key, field] of Object.entries(group.fields)) {
+            const prior = applied.fields[key]
+            if (
+              !field.deleted &&
+              (!prior ||
+                prior.deleted ||
+                computeSyncChecksum(prior.value) !== computeSyncChecksum(field.value))
+            ) {
+              winners[key] = structuredClone(field.value)
+            }
+          }
+          if (Object.keys(winners).length > 0)
+            await this.options.adapter.applyRemoteChanges({
+              settings: winners,
+              upserts: [],
+              deletes: [],
+            })
+        }
         group.etag = putRes.etag
         group.revision = putRes.revision
         group.remoteItemId = wireGroupId
         delete group.pendingUpload
+        this.state.settingsGroups[groupId] = group
         if (putRes.usedBytes !== undefined) this.state.usedBytes = putRes.usedBytes
         return {
           status: 'pushed',
-          remoteWinners,
           peerEntry: {
             domain: 'settings',
             itemId: wireGroupId,
@@ -1873,6 +2022,10 @@ export class ConfigSyncManager {
       if (putRes.reason === 'vault_generation_mismatch') {
         return { status: 'generation_mismatch', serverGeneration: putRes.serverGeneration }
       }
+      if (putRes.reason === 'quota_exceeded') {
+        applied.pendingUpload = true
+        return this.applyQuotaExceededResult(`settings/${groupId}`, putRes)
+      }
       if (putRes.reason === 'etag_mismatch') {
         const latest = await this.options.backend.get('settings', wireGroupId)
         if (!latest || latest.deleted) {
@@ -1888,21 +2041,31 @@ export class ConfigSyncManager {
           itemId: wireGroupId,
           ciphertext: latest.ciphertext,
         })
+        if (
+          remotePayload.groupId &&
+          remotePayload.groupId !== groupId &&
+          remotePayload.groupId !== wireGroupId
+        ) {
+          return {
+            status: 'error',
+            error: 'Unexpected settings group while resolving a sync conflict',
+          }
+        }
         const merged = mergeScalarFields(group.fields, remotePayload.fields, this.state.lamport)
         this.state.lamport = Math.max(this.state.lamport, merged.nextLamport)
         group.fields = merged.merged
         group.etag = latest.etag
         group.revision = latest.revision
         group.remoteItemId = wireGroupId
-        for (const key of merged.changedKeys) {
-          const rec = merged.merged[key]
-          if (rec && !rec.deleted) remoteWinners[key] = structuredClone(rec.value)
-        }
         continue
       }
       return { status: 'skipped' }
     }
-    return { status: 'skipped' }
+    applied.pendingUpload = true
+    return {
+      status: 'error',
+      error: 'Sync settings changed during each retry. Changes remain pending.',
+    }
   }
 
   private async pushCollectionItem(
@@ -1914,14 +2077,16 @@ export class ConfigSyncManager {
     | { status: 'conflict'; conflict: SyncConflictCopy }
     | { status: 'pro_required' }
     | { status: 'generation_mismatch'; serverGeneration: number }
+    | { status: 'error'; error: string }
     | { status: 'skipped' }
   > {
+    const applied = this.state.items[key]
+    if (!applied || applied.record.deleted || applied.record.domain === 'settings') {
+      return { status: 'skipped' }
+    }
+    const { domain, itemId } = applied.record
+    const entry = { ...applied, record: { ...applied.record } }
     for (let attempt = 0; attempt <= this.maxConflictRetries; attempt++) {
-      const entry = this.state.items[key]
-      if (!entry || entry.record.deleted || entry.record.domain === 'settings') {
-        return { status: 'skipped' }
-      }
-      const { domain, itemId } = entry.record
       const wireItemId = encodeSyncItemId(itemId)
       const trackedRemoteId = entry.remoteItemId ?? (entry.etag ? itemId : undefined)
       const useIfMatch = entry.etag !== null && trackedRemoteId === wireItemId
@@ -1965,6 +2130,7 @@ export class ConfigSyncManager {
         entry.remoteItemId = wireItemId
         entry.record.baseChecksum = entry.record.checksum
         delete entry.pendingUpload
+        this.state.items[key] = entry
         if (putRes.usedBytes !== undefined) this.state.usedBytes = putRes.usedBytes
         return {
           status: 'pushed',
@@ -1985,6 +2151,10 @@ export class ConfigSyncManager {
       if (putRes.reason === 'vault_generation_mismatch') {
         return { status: 'generation_mismatch', serverGeneration: putRes.serverGeneration }
       }
+      if (putRes.reason === 'quota_exceeded') {
+        applied.pendingUpload = true
+        return this.applyQuotaExceededResult(`${domain}/${itemId}`, putRes)
+      }
       if (putRes.reason === 'etag_mismatch') {
         // 412 乐观锁冲突：拉取远端最新版本执行三方合并后再决定重试或保留冲突副本
         const latest = await this.options.backend.get(domain, wireItemId)
@@ -2001,15 +2171,30 @@ export class ConfigSyncManager {
           itemId: wireItemId,
           ciphertext: latest.ciphertext,
         })
+        if (
+          remotePayload.itemId &&
+          remotePayload.itemId !== itemId &&
+          remotePayload.itemId !== wireItemId
+        ) {
+          return { status: 'error', error: 'Unexpected item while resolving a sync conflict' }
+        }
+        const remoteValue = this.sanitizeIncomingItem(
+          domain,
+          remotePayload.value,
+          remotePayload.deviceId,
+        )
+        if (remoteValue === null || !this.isItemEnabled(domain, itemId, remoteValue))
+          return { status: 'skipped' }
         const remoteRecord = createActiveRecord({
           domain,
           itemId,
-          value: remotePayload.value,
+          value: remoteValue,
           lamport: remotePayload.lamport,
           updatedAt: remotePayload.updatedAt,
           deviceId: remotePayload.deviceId,
           baseChecksum: remotePayload.baseChecksum,
         })
+        this.state.lamport = Math.max(this.state.lamport, remoteRecord.lamport)
         const merged = mergeCollectionItem(entry.record, remoteRecord, { now })
         entry.etag = latest.etag
         entry.revision = latest.revision
@@ -2017,11 +2202,28 @@ export class ConfigSyncManager {
         entry.record = merged.record
         if (merged.conflict) {
           delete entry.pendingUpload
+          this.state.items[key] = entry
           this.state.conflicts.push(merged.conflict)
           return { status: 'conflict', conflict: merged.conflict }
         }
         if (merged.winner === 'remote') {
           delete entry.pendingUpload
+          if (applied.record.checksum === remoteRecord.checksum) {
+            this.state.items[key] = entry
+            return { status: 'skipped' }
+          }
+          if (
+            this.requireExecutableGate &&
+            remotePayload.deviceId !== this.options.deviceId &&
+            inspectExecutableCandidate(domain, itemId, remoteValue, remotePayload.deviceId)
+          ) {
+            // Route executable content through the regular pull path for approval.
+            this.state.cursor = Math.min(this.state.cursor, Math.max(0, latest.revision - 1))
+            return {
+              status: 'error',
+              error: 'Executable content changed during sync. Retry to review.',
+            }
+          }
           const remoteUpserts: SyncApplyBatch['upserts'] = [
             { domain, itemId, value: structuredClone(remoteRecord.value) },
           ]
@@ -2030,6 +2232,7 @@ export class ConfigSyncManager {
             upserts: remoteUpserts,
             deletes: [],
           })
+          this.state.items[key] = entry
           this.recordApplyOutcomes(remoteUpserts, applyResult)
           return { status: 'skipped' }
         }
@@ -2038,7 +2241,11 @@ export class ConfigSyncManager {
       }
       return { status: 'skipped' }
     }
-    return { status: 'skipped' }
+    applied.pendingUpload = true
+    return {
+      status: 'error',
+      error: 'Sync item changed during each retry. Changes remain pending.',
+    }
   }
 
   /**

@@ -2235,3 +2235,137 @@ test('only enrolled public IPv4 relays enter the browser connection policy', asy
   // The test listener is loopback and cannot supply a public address even with spoofed forwarding headers.
   assert.equal((await claim('auto', auto.body.token)).status, 400)
 })
+
+test('market refresh follows only public cursors and publishes complete snapshots atomically', async () => {
+  const { createMarketMirror } = await import('./management.mjs')
+  let now = 100000
+  const row = {
+    id: 'a',
+    name: 'A',
+    description: 'x',
+    kind: 'theme',
+    official: true,
+    visibility: 'public',
+  }
+  const calls = []
+  const replies = []
+  const mirror = createMarketMirror({
+    now: () => now,
+    request: async (url, options) => {
+      assert.equal(url.origin, 'https://www.kettu.sh')
+      assert.equal(url.pathname, '/api/v1/marketplace/directory')
+      assert.equal(options.redirect, 'error')
+      assert.equal(options.credentials, 'omit')
+      calls.push(url.searchParams.get('cursor'))
+      return Response.json(replies.shift())
+    },
+  })
+  replies.push(
+    { items: [row, { ...row, id: 'private', visibility: 'private' }], next: 'opaque+/=' },
+    {
+      items: [row, { ...row, id: 'b', version: '1.2.3', kind: 'mcp-server', official: false }],
+      next: null,
+    },
+  )
+  const [first, same] = await Promise.all([mirror(), mirror()])
+  assert.deepEqual(first, same)
+  assert.deepEqual(calls, [null, 'opaque+/='])
+  assert.deepEqual(
+    first.items.map((i) => i.id),
+    ['a', 'b'],
+  )
+  assert.equal(first.items[1].kind, 'mcp')
+  assert.equal(first.items[1].official, false)
+  assert.equal(first.stale, false)
+  now += 61000
+  replies.push({ items: [], next: 'a' }, { items: [], next: 'a' })
+  const stale = await mirror()
+  assert.equal(stale.stale, true)
+  assert.equal(stale.checkedAt, first.checkedAt)
+  assert.deepEqual(stale.items, first.items)
+  now += 61000
+  replies.push({ items: [{ ...row, id: 'c' }], next: null })
+  const replaced = await mirror()
+  assert.deepEqual(
+    replaced.items.map((i) => i.id),
+    ['c'],
+  )
+  assert.equal(replaced.stale, false)
+  assert.equal(replaced.checkedAt, now)
+})
+
+test('a failed initial marketplace sync is distinct from an empty successful response', async () => {
+  const { createMarketMirror } = await import('./management.mjs')
+  const mirror = createMarketMirror({
+    request: async () => Response.json({ items: [], next: 'https://example.test/' }),
+  })
+  assert.deepEqual(await mirror(), { items: [], checkedAt: null, stale: true })
+})
+
+test('signed-in workspaces can read the public mirror without access to market administration', async (t) => {
+  let calls = 0
+  const app = await start(t, {
+    marketRequest: async (url, options) => {
+      calls++
+      assert.equal(url.origin, 'https://www.kettu.sh')
+      assert.equal(new Headers(options.headers).has('authorization'), false)
+      return Response.json({
+        items: [
+          {
+            id: 'pack',
+            name: 'Pack',
+            kind: 'avatar-pack',
+            handle: 'kettu-labs',
+            description: 'Avatar',
+            visibility: 'public',
+            official: true,
+            callerSecret: 'private',
+          },
+          { id: 'local', name: 'Draft', kind: 'skill', visibility: 'private', official: true },
+          {
+            id: 'community',
+            name: 'Repo',
+            kind: 'skill',
+            description: 'A',
+            visibility: 'public',
+            official: false,
+            handle: 'someone',
+            version: '1.2.0',
+            locales: { 'zh-CN': { title: '中文', private: 'hidden' } },
+          },
+        ],
+      })
+    },
+  })
+  const u = await app.register('member@example.test')
+  const read = (session) =>
+    app.browserWrite('/market-directory', {
+      cookie: u.cookie,
+      headers: { 'x-tutti-session': session },
+      body: {},
+    })
+  assert.equal((await read('wrong')).status, 401)
+  assert.equal(calls, 0)
+  const res = await read(u.sessionId)
+  assert.equal(res.status, 200)
+  assert.deepEqual(
+    res.body.items.map((i) => [i.id, i.official]),
+    [
+      ['pack', true],
+      ['community', false],
+    ],
+  )
+  assert.deepEqual(res.body.items[1].locales, { 'zh-CN': { title: '中文' } })
+  assert.equal('callerSecret' in res.body.items[0], false)
+  assert.equal(
+    (
+      await app.browserWrite('/manage', {
+        cookie: u.cookie,
+        headers: { 'x-tutti-session': u.sessionId },
+        body: { action: 'directory' },
+      })
+    ).status,
+    403,
+  )
+  assert.equal(calls, 1)
+})

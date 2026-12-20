@@ -18,6 +18,8 @@ import {
 import {
   normalizeLocalCustomSkillId,
   type HostConfigSyncBridge,
+  type HostSyncApplyResult,
+  type HostSyncApplyItemOutcome,
   type HostSyncApplyRequest,
   type HostSyncBotPersonaItem,
   type HostSyncCustomSkillItem,
@@ -297,6 +299,11 @@ async function readWorkflowsDir(
   return out
 }
 
+const PORTABLE_SETTINGS_KEY_SET = new Set<string>(PORTABLE_SETTINGS_KEYS)
+const TOP_LEVEL_PORTABLE_SETTINGS_KEY_SET = new Set<string>(
+  PORTABLE_SETTINGS_KEYS.filter((key) => !key.includes('.')),
+)
+
 /** 根据便携设置变更集合构建合法的 `SettingsPatch`（仅触碰白名单键）。 */
 function buildPortableSettingsPatch(
   current: Record<string, unknown>,
@@ -304,10 +311,9 @@ function buildPortableSettingsPatch(
 ): SettingsPatch {
   const next = applyPortableSettings(current, portable)
   const patch: Record<string, unknown> = {}
-  const portableSet = new Set<string>(PORTABLE_SETTINGS_KEYS)
 
   for (const key of Object.keys(portable)) {
-    if (!portableSet.has(key)) continue
+    if (!PORTABLE_SETTINGS_KEY_SET.has(key) || portable[key] === undefined) continue
     const dot = key.indexOf('.')
     if (dot < 0) {
       patch[key] = next[key]
@@ -323,6 +329,29 @@ function buildPortableSettingsPatch(
   }
 
   return patch as SettingsPatch
+}
+
+/** Merges fallback settings patch entries into target at field granularity without overwriting existing keys. */
+function mergeMissingSettingsPatch(
+  target: Record<string, unknown>,
+  fallback: Record<string, unknown>,
+): void {
+  for (const [k, v] of Object.entries(fallback)) {
+    if (!Object.hasOwn(target, k)) {
+      target[k] = isRecord(v) ? { ...v } : v
+      continue
+    }
+    const existing = target[k]
+    if (!TOP_LEVEL_PORTABLE_SETTINGS_KEY_SET.has(k) && isRecord(existing) && isRecord(v)) {
+      const mergedSection: Record<string, unknown> = { ...existing }
+      for (const [subKey, subVal] of Object.entries(v)) {
+        if (!Object.hasOwn(mergedSection, subKey)) {
+          mergedSection[subKey] = subVal
+        }
+      }
+      target[k] = mergedSection
+    }
+  }
 }
 
 /** 将 `PortablePluginItem` 映射为发往 `agent-host` 的结构化同步项。 */
@@ -417,6 +446,11 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     }
 
     // 读取 E2EE 凭据库输入（严格故障隔离：钥匙串不可读时标记 unavailableScopes 绝不发删除墓碑）
+    // A missing adapter is different from an empty vault. It must never imply a deletion.
+    if (!this.deps.marketKeys) unavailableScopes.push('secrets.marketKeys')
+    if (!this.deps.sshSecrets) unavailableScopes.push('secrets.ssh')
+    if (!this.deps.ownRelayKey) unavailableScopes.push('secrets.ownRelay')
+    if (!this.deps.cloudflareToken) unavailableScopes.push('secrets.cloudflare')
     let secretsVault: LocalSecretsVaultInput | undefined
     if (
       this.deps.marketKeys ||
@@ -447,7 +481,11 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
         }
       }
       if (this.deps.ownRelayKey) {
-        vault.ownRelayKey = await this.deps.ownRelayKey.read().catch(() => null)
+        try {
+          vault.ownRelayKey = await this.deps.ownRelayKey.read()
+        } catch {
+          unavailableScopes.push('secrets.ownRelay')
+        }
       }
       if (this.deps.cloudflareToken) {
         try {
@@ -529,6 +567,9 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
 
   async applyRemoteChanges(batch: SyncApplyBatch): Promise<SyncApplyResult> {
     const upsertOutcomes: SyncApplyItemOutcome[] = []
+    const deleteOutcomes: SyncApplyItemOutcome[] = []
+    const memoryDeleteIds: string[] = []
+    const customSkillDeleteIds: string[] = []
     const current = this.deps.settings.get()
     const settingsPatch: Record<string, unknown> = buildPortableSettingsPatch(
       current as unknown as Record<string, unknown>,
@@ -989,11 +1030,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
             current as unknown as Record<string, unknown>,
             prefs.fields,
           ) as Record<string, unknown>
-          for (const [k, v] of Object.entries(merged)) {
-            if (!Object.hasOwn(settingsPatch, k)) {
-              settingsPatch[k] = v
-            }
-          }
+          mergeMissingSettingsPatch(settingsPatch, merged)
         }
       }
     }
@@ -1011,15 +1048,21 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
         const [kind, ...rest] = itemId.split(':')
         const stem = sanitizeFileStem(rest.join(':') || itemId)
         const dir = kind === 'role' ? this.rolesDir : this.commandsDir
-        await rm(join(dir, `${stem}.md`), { force: true }).catch(() => {})
+        await rm(join(dir, `${stem}.md`), { force: true }).catch(() => {
+          deleteOutcomes.push({ ...del, status: 'failed' })
+        })
       } else if (del.domain === 'workflows') {
         const stem = sanitizeFileStem(itemId)
         if (pluginWorkflowIds.has(stem) || pluginWorkflowIds.has(stem.toLowerCase())) continue
-        await Promise.all([
-          rm(join(this.workflowsDir, `${stem}.yaml`), { force: true }).catch(() => {}),
-          rm(join(this.workflowsDir, `${stem}.yml`), { force: true }).catch(() => {}),
-          rm(join(this.workflowsDir, `${stem}.md`), { force: true }).catch(() => {}),
-        ])
+        const removed = await Promise.allSettled(
+          ['.yaml', '.yml', '.md'].map((suffix) =>
+            rm(join(this.workflowsDir, stem + suffix), { force: true }),
+          ),
+        )
+        if (removed.some((r) => r.status === 'rejected')) {
+          deleteOutcomes.push({ ...del, status: 'failed' })
+          continue
+        }
         workflowDeletes.push(stem)
         workflowsTouched = true
       } else if (del.domain === 'mcp') {
@@ -1034,6 +1077,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
           const rawId = itemId.slice('custom:'.length)
           const normalizedId = normalizeLocalCustomSkillId(rawId)
           customSkillDeletes.push(normalizedId)
+          customSkillDeleteIds.push(del.itemId)
           const list = ensureSkillRefs()
           nextSkillRefs = list.filter(
             (s) => !(s.source === 'local' && (s.id === rawId || s.id === normalizedId)),
@@ -1060,11 +1104,13 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
         }
       } else if (del.domain === 'memory') {
         if (itemId.startsWith('global:')) {
+          memoryDeleteIds.push(del.itemId)
           memoryDeletes.push({ layer: 'global', id: itemId.slice('global:'.length) })
         } else if (itemId.startsWith('project:')) {
           const rest = itemId.slice('project:'.length)
           const colon = rest.indexOf(':')
           if (colon > 0) {
+            memoryDeleteIds.push(del.itemId)
             memoryDeletes.push({
               layer: 'project',
               projectKey: rest.slice(0, colon),
@@ -1075,6 +1121,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
           const rest = itemId.slice('bot:'.length)
           const colon = rest.indexOf(':')
           if (colon > 0) {
+            memoryDeleteIds.push(del.itemId)
             memoryDeletes.push({
               layer: 'bot',
               botId: rest.slice(0, colon),
@@ -1316,12 +1363,15 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     // Apply synced theme deletions after settings so removing the chosen theme falls back to Kettu.
     if (themeDeletes.length > 0) {
       if (!this.deps.themes) {
+        for (const id of themeDeletes)
+          deleteOutcomes.push({ domain: 'themes', itemId: id, status: 'deferred' })
         this.deps.log?.warn(
           `Skipped ${themeDeletes.length} synced theme deletion(s) because ThemeStore is unavailable`,
         )
       } else {
         for (const id of themeDeletes) {
           await this.deps.themes.removeSyncedTheme(id).catch((error: unknown) => {
+            deleteOutcomes.push({ domain: 'themes', itemId: id, status: 'failed' })
             this.deps.log?.warn(`Failed to remove synced theme "${id}": ${errorMessage(error)}`)
           })
         }
@@ -1329,12 +1379,23 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     }
     if (themeTweakDeletes.length > 0) {
       if (!this.deps.themes) {
+        for (const id of themeTweakDeletes)
+          deleteOutcomes.push({
+            domain: 'themes',
+            itemId: THEME_TWEAK_SYNC_PREFIX + id,
+            status: 'deferred',
+          })
         this.deps.log?.warn(
           `Skipped ${themeTweakDeletes.length} synced theme tweak deletion(s) because ThemeStore is unavailable`,
         )
       } else {
         for (const id of themeTweakDeletes) {
           await this.deps.themes.removeSyncedThemeTweak(id).catch((error: unknown) => {
+            deleteOutcomes.push({
+              domain: 'themes',
+              itemId: THEME_TWEAK_SYNC_PREFIX + id,
+              status: 'failed',
+            })
             this.deps.log?.warn(
               `Failed to remove synced theme tweak "${id}": ${errorMessage(error)}`,
             )
@@ -1342,39 +1403,74 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
         }
       }
     }
-    if (sshBookmarkDeletes.length > 0 && this.deps.sshVault) {
-      await this.deps.sshVault.deleteServers(sshBookmarkDeletes).catch((error: unknown) => {
-        this.deps.log?.warn(`Failed to delete synced SSH bookmarks: ${errorMessage(error)}`)
-      })
-    }
-    if (hasMarketSecretsChange && this.deps.marketKeys) {
-      await this.deps.marketKeys.applySyncSecrets(marketSecretsPatch).catch((error: unknown) => {
-        this.deps.log?.warn(`Failed to apply synced market secrets: ${errorMessage(error)}`)
-      })
-    }
-    if (this.deps.sshSecrets) {
-      for (const item of sshSecretsUpserts) {
-        await this.deps.sshSecrets.set(item.id, item.secret).catch((error: unknown) => {
-          this.deps.log?.warn(
-            `Failed to apply synced SSH secret "${item.id}": ${errorMessage(error)}`,
+    if (sshBookmarkDeletes.length) {
+      try {
+        if (!this.deps.sshVault) throw new Error('Missing SSH vault')
+        await this.deps.sshVault.deleteServers(sshBookmarkDeletes)
+      } catch (error) {
+        for (const del of batch.deletes) {
+          if (
+            (del.domain === 'hosts-network' || del.domain === 'optional') &&
+            del.itemId.startsWith('ssh-bookmark:')
           )
-        })
-      }
-      for (const id of sshSecretsDeletes) {
-        await this.deps.sshSecrets.delete(id).catch((error: unknown) => {
-          this.deps.log?.warn(`Failed to delete synced SSH secret "${id}": ${errorMessage(error)}`)
-        })
+            deleteOutcomes.push({ ...del, status: 'failed' })
+        }
+        this.deps.log?.warn(`Failed to delete synced SSH bookmarks: ${errorMessage(error)}`)
       }
     }
-    if (nextOwnRelayKey !== undefined && this.deps.ownRelayKey) {
-      await this.deps.ownRelayKey.write(nextOwnRelayKey).catch((error: unknown) => {
-        this.deps.log?.warn(`Failed to apply synced own-relay key: ${errorMessage(error)}`)
-      })
+    // Do not log credential-store errors. Some services echo the submitted secret.
+    const applySecret = async (
+      matches: (key: string) => boolean,
+      write: (() => Promise<unknown>) | undefined,
+    ) => {
+      try {
+        if (write) {
+          await write()
+          return
+        }
+      } catch {
+        this.deps.log?.warn('Could not apply a synced credential.')
+      }
+      const status = write ? 'failed' : 'deferred'
+      for (const { domain, itemId } of batch.upserts) {
+        if (domain === 'secrets' && matches(itemId)) upsertOutcomes.push({ domain, itemId, status })
+      }
+      for (const { domain, itemId } of batch.deletes) {
+        if (domain === 'secrets' && matches(itemId)) deleteOutcomes.push({ domain, itemId, status })
+      }
     }
-    if (nextCloudflareToken !== undefined && this.deps.cloudflareToken) {
-      await this.deps.cloudflareToken.write(nextCloudflareToken).catch((error: unknown) => {
-        this.deps.log?.warn(`Failed to apply synced Cloudflare token: ${errorMessage(error)}`)
-      })
+    const { marketKeys, sshSecrets, ownRelayKey, cloudflareToken } = this.deps
+    if (hasMarketSecretsChange) {
+      await applySecret(
+        (id) => !id.startsWith('ssh-secret:') && !id.startsWith('service:'),
+        marketKeys ? () => marketKeys.applySyncSecrets(marketSecretsPatch) : undefined,
+      )
+    }
+    for (const item of sshSecretsUpserts) {
+      await applySecret(
+        (key) => key === 'ssh-secret:' + item.id,
+        sshSecrets ? () => sshSecrets.set(item.id, item.secret) : undefined,
+      )
+    }
+    for (const id of sshSecretsDeletes) {
+      await applySecret(
+        (key) => key === 'ssh-secret:' + id,
+        sshSecrets ? () => sshSecrets.delete(id) : undefined,
+      )
+    }
+    if (nextOwnRelayKey !== undefined) {
+      const next = nextOwnRelayKey
+      await applySecret(
+        (key) => key === 'service:own-relay-key',
+        ownRelayKey ? () => ownRelayKey.write(next) : undefined,
+      )
+    }
+    if (nextCloudflareToken !== undefined) {
+      const next = nextCloudflareToken
+      await applySecret(
+        (key) => key === 'service:cloudflare-token',
+        cloudflareToken ? () => cloudflareToken.write(next) : undefined,
+      )
     }
     if (this.deps.hostAliases) {
       for (const alias of hostAliasUpserts) {
@@ -1391,6 +1487,11 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
         try {
           await this.deps.hostAliases.remove(hostId)
         } catch (error: unknown) {
+          deleteOutcomes.push({
+            domain: 'hosts-network',
+            itemId: 'host-alias:' + hostId,
+            status: 'failed',
+          })
           this.deps.log?.warn(
             `Failed to remove synced host alias "${hostId}": ${errorMessage(error)}`,
           )
@@ -1424,7 +1525,48 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     }
 
     if (Object.keys(stage2Request).length > 0) {
+      const recordDeletes = (result?: HostSyncApplyResult) => {
+        const track = (
+          domain: SyncApplyItemOutcome['domain'],
+          ids: readonly string[],
+          outcomes?: readonly HostSyncApplyItemOutcome[],
+        ) => {
+          for (const [index, itemId] of ids.entries()) {
+            // Older hosts omit item outcomes after a successful batch.
+            const outcome = outcomes?.[index]
+            const status = outcome?.status ?? (result && !outcomes ? 'applied' : 'failed')
+            if (status !== 'applied')
+              deleteOutcomes.push({
+                domain,
+                itemId,
+                status,
+                ...(outcome?.reason ? { reason: outcome.reason } : {}),
+              })
+          }
+        }
+        const outcomes = result?.outcomes
+        track('skills', customSkillDeleteIds, outcomes?.customSkillDeletes)
+        track('plugins', pluginDeletes, outcomes?.pluginDeletes)
+        track(
+          'optional',
+          botPersonaDeletes.map((id) => 'bot-persona:' + id),
+          outcomes?.botDeletes,
+        )
+        track(
+          'optional',
+          routineDeletes.map((id) => 'routine:' + id),
+          outcomes?.routineDeletes,
+        )
+        track(
+          'optional',
+          modelProviderDeletes.map((id) => 'model-provider:' + id),
+          outcomes?.providerDeletes,
+        )
+        track('memory', memoryDeleteIds, outcomes?.memoryDeletes)
+      }
+
       const recordStage2Failure = (reason: string): void => {
+        recordDeletes()
         for (const itemId of pluginUpsertIds) {
           upsertOutcomes.push({ domain: 'plugins', itemId, status: 'failed', reason })
         }
@@ -1463,6 +1605,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
           )
           recordStage2Failure('agent_host_unavailable')
         } else {
+          recordDeletes(stage2)
           for (const warning of stage2.warnings) this.deps.log?.warn(warning)
           const mapOutcomes = (
             domain: Exclude<ConfigSyncDomain, 'settings'>,
@@ -1490,7 +1633,10 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
       }
     }
 
-    return { upserts: upsertOutcomes }
+    return {
+      upserts: upsertOutcomes,
+      ...(deleteOutcomes.length ? { deletes: deleteOutcomes } : {}),
+    }
   }
 
   /**
@@ -1524,10 +1670,15 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     const currentExported = exportPortableWorkspace(currentRaw, {
       optionalDomains: effectiveOptional,
     })
-    const unavailableScopes = new Set<SyncUnavailableScope>(currentExported.unavailableScopes ?? [])
+    // Exclude scopes unavailable at capture or restore time from destructive deletes so
+    // existing local items survive rollback when the snapshot could not read that scope.
+    const unavailableScopes = new Set<SyncUnavailableScope>([
+      ...(currentExported.unavailableScopes ?? []),
+      ...(Array.isArray(snapshotState.unavailableScopes) ? snapshotState.unavailableScopes : []),
+    ])
 
     const batch: SyncApplyBatch = {
-      settings: restoreDomains.has('settings') ? snapshotState.settings : {},
+      settings: restoreDomains.has('settings') ? (snapshotState.settings ?? {}) : {},
       upserts: [],
       deletes: [],
     }
@@ -1545,6 +1696,8 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
         if (domain === 'memory' && unavailableScopes.has('memory')) continue
         if (domain === 'tasks-board' && unavailableScopes.has('tasksBoard')) continue
         if (domain === 'secrets') {
+          if (itemId === 'service:own-relay-key' && unavailableScopes.has('secrets.ownRelay'))
+            continue
           if (itemId.startsWith('ssh-secret:') && unavailableScopes.has('secrets.ssh')) continue
           if (
             itemId === 'service:cloudflare-token' &&
@@ -1603,7 +1756,14 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
       }
     }
 
-    await this.applyRemoteChanges(batch)
+    const result = await this.applyRemoteChanges(batch)
+    if (
+      [...(result.upserts ?? []), ...(result.deletes ?? [])].some(
+        (item) => item.domain === 'secrets' && item.status !== 'applied',
+      )
+    ) {
+      throw new Error('Some credentials could not be restored. Check local access and retry.')
+    }
   }
 
   /**

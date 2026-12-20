@@ -3,12 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { SIDEBAR_PAGES, type SidebarPage } from '@shared/settings'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { SortableGroup, SortableList } from '@renderer/features/sidebar/sortable-list'
-import {
-  availablePage,
-  isDefaultPages,
-  PAGE_ICON,
-  pageRow,
-} from '@renderer/features/sidebar/sidebar-pages'
+import { isDefaultPages, PAGE_ICON, pageRow } from '@renderer/features/sidebar/sidebar-pages'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { ControlError, SetButton, SettingSwitch } from './controls'
 import { rowText, type RowDef } from './model'
@@ -33,13 +28,14 @@ export function SidebarCard({ rows }: { rows: RowDef[] }) {
     const page = pageOf(row)
     return page ? [{ row, page }] : []
   })
+  const isShown = (page: SidebarPage) => pages.some((item) => item.page === page)
   // Only reorder the slots shown here, preserving other clients' pages.
   const withOrder = (shown: SidebarPage[]) => {
     let index = 0
-    return order.map((page) => (availablePage(page) ? (shown[index++] ?? page) : page))
+    return order.map((page) => (isShown(page) ? (shown[index++] ?? page) : page))
   }
   const move = (from: number, to: number) => {
-    const next = order.filter(availablePage)
+    const next = order.filter(isShown)
     const [page] = next.splice(from, 1)
     if (!page) return
     next.splice(to, 0, page)
@@ -88,8 +84,8 @@ export function SidebarCard({ rows }: { rows: RowDef[] }) {
             onClick={() =>
               apply({
                 appearance: {
-                  sidebarOrder: withOrder(SIDEBAR_PAGES.filter(availablePage)),
-                  sidebarHidden: hidden.filter((page) => !availablePage(page)),
+                  sidebarOrder: withOrder(SIDEBAR_PAGES.filter(isShown)),
+                  sidebarHidden: hidden.filter((page) => !isShown(page)),
                 },
               })
             }

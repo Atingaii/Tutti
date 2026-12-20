@@ -67,6 +67,9 @@ import type {
   SshAddress,
   SshConfigHosts,
   SshManageResult,
+  WslDistros,
+  WslManageResult,
+  WslStartupMode,
 } from './remote/hosts'
 import type { PairingState } from './remote/pairing'
 import type { RedeemShortPairingResult, ShortPairingCode } from './remote/short-pairing'
@@ -124,6 +127,11 @@ import type { AgentProvidersApi } from './agent-providers'
 import type { ProvidersApi } from './providers'
 import type { TerminalMethod, TerminalsApi } from './terminal-host'
 import type { DeviceCaptureKind, DevicesApi } from './device-host'
+import type {
+  RemoteDesktopApi,
+  RemoteDesktopBinaryViewerOpenParams,
+  RemoteDesktopRemoteMethod,
+} from './remote-desktop'
 import type { PreparedReport, ReportFileView, ReportRequest, ReportSubmitResult } from './report'
 import type {
   ThemePackageExportOptions,
@@ -836,6 +844,14 @@ export interface IpcInvokeContract {
   'hosts:change-ssh': { args: [id: string, address: SshAddress]; result: SshManageResult }
   'hosts:reconnect': { args: [id: string]; result: SshManageResult }
   'hosts:uninstall': { args: [id: string, data: boolean]; result: SshManageResult }
+  // Local WSL 2 distributions on Windows: discovery, onboarding, lifecycle, updates, and uninstall.
+  'hosts:wsl-distros': { args: []; result: WslDistros }
+  'hosts:add-wsl': { args: [distro: string, startup: WslStartupMode]; result: HostPairStart }
+  'hosts:update-wsl': { args: [id: string]; result: WslManageResult }
+  'hosts:wake-wsl': { args: [id: string]; result: WslManageResult }
+  'hosts:disconnect-wsl': { args: [id: string]; result: WslManageResult }
+  'hosts:set-wsl-startup': { args: [id: string, startup: WslStartupMode]; result: WslManageResult }
+  'hosts:uninstall-wsl': { args: [id: string, data: boolean]; result: WslManageResult }
   // The session's agent names the page's pill while a turn uses it.
   'browser:show': {
     args: [sessionId: string, agent: ControlAgent | null, readOnly: boolean]
@@ -1107,6 +1123,13 @@ export interface IpcSendContract {
   'agent-host:connect': []
   'terminal-host:connect': []
   'device-host:connect': []
+  'remote-desktop:connect': []
+  /** Opens a zero-base64 binary Data Lane viewer MessagePort to a paired remote host. */
+  'remote-desktop:open-viewer': [
+    sessionId: number,
+    hostId: string,
+    params?: RemoteDesktopBinaryViewerOpenParams,
+  ]
   /** The window's port to the sessions on other hosts, as `host-sessions:port`. */
   'host-sessions:connect': []
   'perf:interactive': []
@@ -1152,6 +1175,9 @@ export interface PreloadEventContract {
   'terminal-host:reset': HostResetEvent
   'device-host:port': []
   'device-host:reset': HostResetEvent
+  'remote-desktop:port': []
+  'remote-desktop:viewer-port': [sessionId: number]
+  'remote-desktop:reset': HostResetEvent
   'host-sessions:port': []
   /** remote-host 到渲染窗口的高频远端事件直连端口。 */
   'host-events:port': []
@@ -1503,6 +1529,20 @@ export interface TuttiApi {
     reconnect(id: string): Promise<SshManageResult>
     /** Uninstalls Tutti from a host added over SSH, its data too with `data`, then forgets it. */
     uninstall(id: string, data: boolean): Promise<SshManageResult>
+    /** Lists local WSL distributions on Windows via `wsl.exe`. */
+    wslDistros(): Promise<WslDistros>
+    /** Adds or links a local WSL 2 distribution on Windows, streaming progress via `onPairing`. */
+    addWsl(distro: string, startup?: WslStartupMode): Promise<HostPairStart>
+    /** Installs this computer's version inside a local WSL 2 host, then reconnects. */
+    updateWsl(id: string): Promise<WslManageResult>
+    /** Explicitly wakes a local WSL 2 host, acquires keepalive, and connects. */
+    wakeWsl(id: string): Promise<WslManageResult>
+    /** Explicitly disconnects a local WSL 2 host and releases Tutti's keepalive handle. */
+    disconnectWsl(id: string): Promise<WslManageResult>
+    /** Updates the startup policy (`on_launch`, `on_demand`, `manual`) of a local WSL 2 host. */
+    setWslStartup(id: string, startup: WslStartupMode): Promise<WslManageResult>
+    /** Uninstalls Tutti from a local WSL 2 host, its data too with `data`, then forgets it. */
+    uninstallWsl(id: string, data: boolean): Promise<WslManageResult>
     onChanged(listener: (status: HostsStatus) => void): () => void
     onPairing(listener: (event: HostPairingEvent) => void): () => void
     /**
@@ -1512,7 +1552,7 @@ export interface TuttiApi {
      */
     request(
       hostId: string,
-      method: HostMethod | HostAdminMethod | TerminalMethod,
+      method: HostMethod | HostAdminMethod | TerminalMethod | RemoteDesktopRemoteMethod,
       params: unknown,
     ): Promise<unknown>
     /** Each host's events, and whether its session opened, ended or must be read again. */
@@ -1928,4 +1968,6 @@ export interface TuttiApi {
      */
     saveCapture(device: string, kind: DeviceCaptureKind, data: ArrayBuffer): Promise<string | null>
   }
+  /** Local Remote Desktop host controls and permission probes (`sh.kettu.remote-desktop`). */
+  remoteDesktop: RemoteDesktopApi
 }

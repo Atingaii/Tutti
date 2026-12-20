@@ -615,6 +615,7 @@ export const AGENT_NAMES: Record<HarnessId, string> = {
   'fast-agent': 'fast-agent',
   minion: 'Minion Code',
   zcode: 'ZCode',
+  trae: 'TRAE CLI',
   'fake-agent': 'Fake agent',
 }
 

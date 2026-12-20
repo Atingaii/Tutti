@@ -1,3 +1,4 @@
+import { isRemoteDesktopRemoteMethod, type RemoteDesktopEvent } from '@shared/remote-desktop'
 import { runtimePeers } from '@shared/remote/p2p'
 import { hostRead } from '../host-read'
 import type { HostEvent } from '@shared/agent-host'
@@ -355,6 +356,9 @@ export function workspacePeers(
     link.onHostEvent((event) => {
       if (online()) send(id, { kind: 'event', event: event as HostEvent })
     })
+    link.onRemoteDesktopEvent((event) => {
+      if (online()) send(id, { kind: 'event', event: event as RemoteDesktopEvent })
+    })
     link.onTerminalEvent((event) => {
       if (online()) send(id, { kind: 'event', event: event as TerminalEvent })
     })
@@ -425,6 +429,15 @@ export function workspacePeers(
       }
     }
     if (primary) {
+      if (!self.hostId) {
+        const key = decodeRelayBytes(primary.hostKey)
+        if (key) {
+          const hostId = await deviceId(key)
+          if (signal.aborted) return
+          self = { ...self, hostId }
+          dirty = true
+        }
+      }
       machines.delete(primary.id)
       label = labels.get(primary.id) ?? primary.name
     }
@@ -503,6 +516,8 @@ export function workspacePeers(
         if (!peer || peer.status.connection.state !== 'online' || !isOtherHostMethod(method)) {
           throw new Error('The selected computer is unavailable')
         }
+        if (isRemoteDesktopRemoteMethod(method) && method !== 'remoteDesktop.status')
+          throw new Error('Remote desktop requires a direct connection')
         const request = new AbortController()
         const cancel = () => request.abort()
         const pending = peer.recovery?.pending.signal

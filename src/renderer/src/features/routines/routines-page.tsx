@@ -324,7 +324,9 @@ export default function RoutinesPage() {
                 size="md"
                 icon={<Icon icon={PlusSignIcon} size={15} />}
                 onClick={() => {
-                  clearNewRoutineDraft()
+                  clearNewRoutineDraft(
+                    `new:${hostId === undefined ? 'all' : (hostId ?? 'local')}:::`,
+                  )
                   openRoutine(null)
                 }}
               >

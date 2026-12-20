@@ -8,6 +8,7 @@ import {
   type ProjectGroup,
   type SessionSummary,
 } from '@shared/agent-host'
+import { botWorkBotId, botWorkGroupKey, botWorkGroups } from '@shared/bot-work-groups'
 import { projectGroupCollapseKey } from '@shared/project-groups'
 import {
   orderHostSidebarItems,
@@ -3167,6 +3168,7 @@ function sameNode(a: SessionNode, b: SessionNode): boolean {
  * suggestion card in it started the task, the conversation it started from, whose row it took.
  */
 export type SidebarRow =
+  | { kind: 'bot-work'; id: string; botId: string; nodes: SessionNode[] }
   | { kind: 'session'; id: string; node: SessionNode }
   | { kind: 'task'; id: string; task: TaskSummary; origin?: SessionNode }
 
@@ -3175,11 +3177,13 @@ export type SidebarRow =
  * the same list takes that session's row, the session hanging under it; one session goes under
  * one task, the latest.
  */
+export type ListedRow = Exclude<SidebarRow, { kind: 'bot-work' }>
+
 export function sidebarRows(
   nodes: readonly SessionNode[],
   tasks: readonly TaskSummary[],
   order: (row: SidebarRow) => number,
-): SidebarRow[] {
+): ListedRow[] {
   const byId = new Map(nodes.map((node) => [node.summary.id, node]))
   const origins = new Map<string, SessionNode>()
   const taken = new Set<string>()
@@ -3193,8 +3197,8 @@ export function sidebarRows(
   return [
     ...nodes
       .filter((node) => !taken.has(node.summary.id))
-      .map((node): SidebarRow => ({ kind: 'session', id: node.summary.id, node })),
-    ...tasks.map((task): SidebarRow => {
+      .map((node): ListedRow => ({ kind: 'session', id: node.summary.id, node })),
+    ...tasks.map((task): ListedRow => {
       const origin = origins.get(task.id)
       return origin
         ? { kind: 'task', id: task.id, task, origin }
@@ -3209,24 +3213,63 @@ export const byActivity = (row: SidebarRow): number => -rowUpdatedAt(row)
 /** In the order they were pinned, as Pinned lists its rows. */
 export const byPin = (row: SidebarRow): number => rowPinnedAt(row)
 
+const newestOf = (nodes: readonly SessionNode[], at: (node: SessionNode) => number): number =>
+  nodes.reduce((latest, node) => Math.max(latest, at(node)), 0)
+
+/** A Bot's row sorts by the newest of its sessions, whatever the sort. */
 function rowUpdatedAt(row: SidebarRow): number {
-  return row.kind === 'session'
-    ? row.node.summary.updatedAt
-    : Math.max(row.task.updatedAt, row.origin?.summary.updatedAt ?? 0)
+  if (row.kind === 'session') return row.node.summary.updatedAt
+  if (row.kind === 'bot-work') return newestOf(row.nodes, (node) => node.summary.updatedAt)
+  return Math.max(row.task.updatedAt, row.origin?.summary.updatedAt ?? 0)
 }
 
 function rowCreatedAt(row: SidebarRow): number {
-  return row.kind === 'session' ? row.node.summary.createdAt : row.task.createdAt
+  if (row.kind === 'session') return row.node.summary.createdAt
+  if (row.kind === 'bot-work') return newestOf(row.nodes, (node) => node.summary.createdAt)
+  return row.task.createdAt
 }
 
 function rowPinnedAt(row: SidebarRow): number {
+  if (row.kind === 'bot-work') return 0
   return (row.kind === 'session' ? row.node.summary.pinnedAt : row.task.pinnedAt) ?? 0
 }
 
 function rowTitle(row: SidebarRow): string {
-  return row.kind === 'session'
-    ? sessionTitle(row.node.summary)
-    : row.task.title?.trim() || row.task.id
+  if (row.kind === 'session') return sessionTitle(row.node.summary)
+  if (row.kind === 'bot-work') return row.nodes[0]?.summary.bot?.botName?.trim() || row.botId
+  return row.task.title?.trim() || row.task.id
+}
+
+const newestFirst = (a: SessionNode, b: SessionNode): number =>
+  b.summary.updatedAt - a.summary.updatedAt || (a.summary.id < b.summary.id ? -1 : 1)
+
+/**
+ * `rows` with the work sessions of each Bot that has two or more among them folded into one row,
+ * in the place of the first of them, newest first inside. `projectKey` is the project's, which
+ * with the Bot's id makes the row's own.
+ */
+function foldBotWork(rows: SidebarRow[], projectKey: string): SidebarRow[] {
+  const sessionRows = rows.filter(
+    (row): row is Extract<SidebarRow, { kind: 'session' }> => row.kind === 'session',
+  )
+  const groups = botWorkGroups(sessionRows, (row) => botWorkBotId(row.node.summary))
+  if (groups.size === 0) return rows
+  const folded: SidebarRow[] = []
+  for (const row of rows) {
+    const botId = row.kind === 'session' ? botWorkBotId(row.node.summary) : null
+    const group = botId ? groups.get(botId) : undefined
+    if (!botId || !group) {
+      folded.push(row)
+    } else if (group[0] === row) {
+      folded.push({
+        kind: 'bot-work',
+        id: botWorkGroupKey(botId, projectKey),
+        botId,
+        nodes: group.map((member) => member.node).sort(newestFirst),
+      })
+    }
+  }
+  return folded
 }
 
 function toSortableRow(row: SidebarRow) {
@@ -3263,7 +3306,8 @@ export function compareSidebarRows(
 
 /**
  * Builds a sidebar group's combined session and task rows sorted by `mode` and optional
- * `customOrder`.
+ * `customOrder`. With a project's key, as that project's group lists them, the Bot work sessions
+ * of each Bot with two or more fold into one row.
  */
 export function sortedSidebarRows(
   nodes: readonly SessionNode[],
@@ -3272,8 +3316,10 @@ export function sortedSidebarRows(
   customOrder?: readonly string[],
   unlistedPlacement: 'top' | 'bottom' = 'top',
   locale?: string,
+  projectKey?: string,
 ): SidebarRow[] {
-  const rows = sidebarRows(nodes, tasks, () => 0)
+  const flat = sidebarRows(nodes, tasks, () => 0)
+  const rows = projectKey === undefined ? flat : foldBotWork(flat, projectKey)
   return rows.sort(compareSidebarRows(mode, customOrder, unlistedPlacement, locale))
 }
 
@@ -3602,6 +3648,8 @@ export function visibleOrder(
           sortMode,
           project.sessionOrder,
           'top',
+          undefined,
+          project.path,
         ),
         activeDraftedIds,
         { sortMode },
@@ -3650,6 +3698,8 @@ function isFastVisibleSession(
     s.archivedAt ||
     !(s.scratch ? listedOrigin(s) : projectListedSession(s, view.shownBotIds)) ||
     s.origin === 'subagent' ||
+    // A Bot's work may be folded into its row, which only the targeted group check knows.
+    s.origin === 'bot_work' ||
     s.parentId
   ) {
     return false
@@ -3688,6 +3738,10 @@ function isFastVisibleSession(
   return !view.collapsedProjects[project.path]
 }
 
+/**
+ * The row folding a Bot's work in a project's group that lists the tree `rootId` roots, if it is
+ * folded there: the Bot has two or more such sessions and no task took this one's row.
+ */
 /**
  * The list's one Tab stop: the row in front while the list shows it, a session's, a task's or a
  * step's; otherwise the first group header, then no stop at all while the list has no rows.

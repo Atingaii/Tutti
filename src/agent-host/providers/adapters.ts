@@ -147,6 +147,7 @@ export interface SessionBridgeLease {
 
 /** 启动或打开 Tutti 托管会话时应用到智能体适配器的覆盖配置。 */
 export interface SessionProviderLaunchSpec {
+  argsBefore?: string[]
   acpModel?: string
   /** Owned by this launch only. The loopback route reads it when the next request starts. */
   providerEffort?: ConfigOption

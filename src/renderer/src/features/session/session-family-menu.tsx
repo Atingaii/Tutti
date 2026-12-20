@@ -4,6 +4,7 @@ import { providerName } from '@renderer/stores/providers'
 import { GlideList } from '@renderer/components/glide-list'
 import {
   Alert02Icon,
+  Archive01Icon,
   ArrowDown01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -18,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { SessionSummary } from '@shared/agent-host'
 import type { SessionUsage } from '@shared/thread'
+import { archiveCompletedSubsessions, unarchiveSession } from '@renderer/app/actions'
 import { backTo } from '@renderer/app/history'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { AgentDotWrap, AgentMark } from '@renderer/components/agents/agent-mark'
@@ -34,7 +36,10 @@ import { cn } from '@renderer/lib/utils'
 import { agentName } from '@renderer/stores/agents'
 import { hostOfSession, sessionTitle } from '@renderer/stores/sessions'
 import { useThreadsStore } from '@renderer/stores/threads'
-import { openSession } from '@renderer/stores/view'
+import { openSession, setFamilyFinishedExpanded, useViewStore } from '@renderer/stores/view'
+import { toast } from '@renderer/components/ui/toast'
+import { errorMessage } from '@renderer/lib/host'
+import { archivableFinishedCount, currentAndAncestorIds } from '@shared/session-family-finished'
 import { SUBAGENT_ICON } from './subagent/icon'
 import { BackgroundDots, TurnDots } from './turn-dots'
 import {
@@ -311,7 +316,7 @@ function LiveFamilyPopover(props: FamilyPopoverProps) {
 function FamilyPopover({
   family,
   onClose,
-  initialFinishedExpanded = false,
+  initialFinishedExpanded,
   initialFilterQuery = '',
   usageById,
   readAt,
@@ -327,18 +332,28 @@ function FamilyPopover({
   const tokenUnit = useTokenUnit()
   const [refreshing, setRefreshing] = useState(false)
   const finishedPanelId = useId()
-  const [finishedExpanded, setFinishedExpanded] = useState(initialFinishedExpanded)
+  const parentId = family.root.id
+  const storedFinishedExpanded = useViewStore((s) => s.familyFinishedExpanded[parentId] === true)
+  const [localFinishedExpanded, setLocalFinishedExpanded] = useState<boolean | undefined>(
+    initialFinishedExpanded,
+  )
+  const finishedExpanded = localFinishedExpanded ?? storedFinishedExpanded
   const [filterQuery, setFilterQuery] = useState(initialFilterQuery)
   const [visibleFinished, setVisibleFinished] = useState(FINISHED_PAGE_SIZE)
+  const [archiving, setArchiving] = useState(false)
 
   const partition = useMemo(() => partitionFamilyMembers(family.members), [family.members])
-  const showFinishedFilter = partition.finishedSubagents.length > FINISHED_FILTER_THRESHOLD
+  const archivableCount = useMemo(
+    () => (family.root.archivedAt !== null ? 0 : archivableFinishedCount(partition.finished)),
+    [family.root.archivedAt, partition.finished],
+  )
+  const showFinishedFilter = partition.finished.length > FINISHED_FILTER_THRESHOLD
   const filteredFinished = useMemo(
     () =>
       showFinishedFilter
-        ? filterFinishedSubagents(partition.finishedSubagents, filterQuery, sessionTitle)
-        : partition.finishedSubagents,
-    [showFinishedFilter, partition.finishedSubagents, filterQuery],
+        ? filterFinishedSubagents(partition.finished, filterQuery, sessionTitle)
+        : partition.finished,
+    [showFinishedFilter, partition.finished, filterQuery],
   )
   const { visible: visibleFinishedMembers, remainingCount } = useMemo(
     () => paginateFinishedSubagents(filteredFinished, visibleFinished),
@@ -346,13 +361,49 @@ function FamilyPopover({
   )
 
   const toggleFinished = () => {
-    setFinishedExpanded((prev) => {
-      if (prev) {
-        setFilterQuery('')
-        setVisibleFinished(FINISHED_PAGE_SIZE)
-      }
-      return !prev
-    })
+    const next = !finishedExpanded
+    if (!next) {
+      setFilterQuery('')
+      setVisibleFinished(FINISHED_PAGE_SIZE)
+    }
+    if (localFinishedExpanded !== undefined) {
+      setLocalFinishedExpanded(next)
+    }
+    setFamilyFinishedExpanded(parentId, next)
+  }
+
+  const handleArchiveAll = async () => {
+    if (archiving) return
+    setArchiving(true)
+    try {
+      const excludeIds = currentAndAncestorIds(family)
+      const { archived } = await archiveCompletedSubsessions(
+        partition.finished.map((m) => m.summary.id).filter((id) => !excludeIds.includes(id)),
+      )
+      if (archived.length === 0) return
+      const archivedIds = archived.map((item) => item.id)
+      toast(
+        t('sessionFamily.finished.archived', { count: archivedIds.length }),
+        {
+          label: t('sessionFamily.finished.undo'),
+          onClick: () => {
+            void Promise.allSettled(archivedIds.map((id) => unarchiveSession(id))).then(
+              (results) => {
+                const failed = results.find(
+                  (result): result is PromiseRejectedResult => result.status === 'rejected',
+                )
+                if (failed) toast(errorMessage(failed.reason), undefined, { tone: 'warning' })
+              },
+            )
+          },
+        },
+        { icon: Archive01Icon },
+      )
+    } catch (error) {
+      toast(errorMessage(error), undefined, { tone: 'warning' })
+    } finally {
+      setArchiving(false)
+    }
   }
 
   const rollup = useMemo(
@@ -492,25 +543,45 @@ function FamilyPopover({
             />
           ))}
         </div>
-        {partition.finishedSubagents.length > 0 && (
+        {partition.finished.length > 0 && (
           <div className="ks-family__finished" data-testid="session-family-finished-section">
-            <button
-              type="button"
-              className="ks-family__finished-toggle"
-              aria-expanded={finishedExpanded}
-              aria-controls={finishedPanelId}
-              data-expanded={finishedExpanded ? '' : undefined}
-              data-testid="session-family-finished-toggle"
-              onClick={toggleFinished}
-            >
-              <span aria-hidden className="ks-family__finished-chevron">
-                <Icon icon={ArrowRight01Icon} size={12} />
-              </span>
-              <span className="ks-family__finished-label">{t('sessionFamily.finished.title')}</span>
-              <span className="ks-family__finished-count tabular">
-                {partition.finishedSubagents.length}
-              </span>
-            </button>
+            <div className="ks-family__finished-head">
+              <button
+                type="button"
+                className="ks-family__finished-toggle"
+                aria-expanded={finishedExpanded}
+                aria-controls={finishedPanelId}
+                data-expanded={finishedExpanded ? '' : undefined}
+                data-testid="session-family-finished-toggle"
+                onClick={toggleFinished}
+              >
+                <span aria-hidden className="ks-family__finished-chevron">
+                  <Icon icon={ArrowRight01Icon} size={12} />
+                </span>
+                <span className="ks-family__finished-label">
+                  {t('sessionFamily.finished.title')}
+                </span>
+                <span className="ks-family__finished-count tabular">
+                  {partition.finished.length}
+                </span>
+              </button>
+              {archivableCount > 0 && (
+                <button
+                  type="button"
+                  className="ks-family__finished-archive"
+                  disabled={archiving}
+                  data-testid="session-family-archive-all"
+                  onClick={() => void handleArchiveAll()}
+                >
+                  {archiving ? (
+                    <Spinner className="size-3" />
+                  ) : (
+                    <Icon icon={Archive01Icon} size={12} />
+                  )}
+                  <span>{t('sessionFamily.finished.archiveAll')}</span>
+                </button>
+              )}
+            </div>
             {finishedExpanded && (
               <div
                 id={finishedPanelId}
@@ -739,12 +810,11 @@ function FamilyMemberRow({
   const finishedSubagent = isFinishedSubagent(member)
   const statusText = finishedSubagent
     ? t('sessionFamily.status.done')
-    : isSubagent && status === 'error'
+    : (isSubagent || inFinishedSection) && status === 'error'
       ? t('sessionFamily.status.failed')
       : memberStatusLabel(t, status)
   const relativeTime =
-    isSubagent &&
-    (finishedSubagent || status === 'error') &&
+    (inFinishedSection || (isSubagent && (finishedSubagent || status === 'error'))) &&
     Number.isFinite(summary.updatedAt) &&
     summary.updatedAt > 0
       ? shortAgo(summary.updatedAt)
@@ -769,9 +839,10 @@ function FamilyMemberRow({
   const tokOk = usageState.loadState === 'ready' && hasKnownTokens(usageState.usage)
   const costOk = usageState.loadState === 'ready' && hasKnownCost(usageState.usage)
   const usageTitle = formatMemberUsageTooltip(t, usageState, { exactCount, money })
-  // Omit repetitive "No data" labels on finished sub-agents so long histories stay scannable
+  // Omit repetitive "No data" labels on finished rows so long histories stay scannable
   // while keeping group-level token and cost rollups accurate across every member.
-  const hideMissingUsage = finishedSubagent && usageState.loadState === 'ready' && !tokOk && !costOk
+  const hideMissingUsage =
+    (finishedSubagent || inFinishedSection) && usageState.loadState === 'ready' && !tokOk && !costOk
 
   return (
     <div role="listitem">

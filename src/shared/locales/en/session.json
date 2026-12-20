@@ -802,13 +802,17 @@
       "idle": "Idle"
     },
     "finished": {
-      "title": "Finished sub-agents",
-      "listLabel": "Finished sub-agents",
-      "filterPlaceholder": "Filter finished sub-agents…",
-      "filterLabel": "Filter finished sub-agents",
+      "title": "Finished",
+      "listLabel": "Finished sessions",
+      "filterPlaceholder": "Filter finished sessions…",
+      "filterLabel": "Filter finished sessions",
       "clearFilter": "Clear filter",
-      "noMatches": "No matching finished sub-agents",
-      "showMore": "Show more ({{count}} older)"
+      "noMatches": "No matching finished sessions",
+      "showMore": "Show more ({{count}} older)",
+      "archiveAll": "Archive all",
+      "archived_one": "Archived {{count}} finished session",
+      "archived_other": "Archived {{count}} finished sessions",
+      "undo": "Undo"
     },
     "usage": {
       "totalTokens": "Group tokens",
@@ -3249,7 +3253,8 @@
       "settledDenied_one": "Denied SSH access to {{count}} server",
       "settledDenied_other": "Denied SSH access to {{count}} servers",
       "settledTimeout": "SSH access request timed out",
-      "settledCancelled": "SSH access request cancelled"
+      "settledCancelled": "SSH access request cancelled",
+      "revokeNotFoundToast": "SSH access was not revoked; the lease may have already expired or ended."
     },
     "exec": {
       "cardLabel": "SSH command approval",

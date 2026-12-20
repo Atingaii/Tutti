@@ -1,3 +1,8 @@
+import {
+  isModelMentionRef,
+  referencedModelMentions,
+  type ModelMentionRef,
+} from '@shared/model-mentions'
 // 输入框提示词主动暂存草稿箱（Prompt Stash）的状态与本地持久化存储：
 // 完整保存文本（含 `@` 文件/上下文引用）、插件 `@` 引用、已就绪附件、行内引用芯片、
 // 产物引用与页面元素引用，重启后自动恢复，且只负责暂存与恢复编辑，绝不触发自动发送。
@@ -52,6 +57,7 @@ export interface StashedPrompt {
   text: string
   attachments: SavedAttachment[]
   mentions: PluginMentionRef[]
+  modelMentions?: ModelMentionRef[]
   quotes: DraftQuote[]
   artifacts: AttachedArtifact[]
   browserAnnotations: BrowserElementAnnotation[]
@@ -62,6 +68,7 @@ export interface StashedPromptInput {
   text: string
   attachments: readonly SavedAttachment[]
   mentions: readonly PluginMentionRef[]
+  modelMentions?: readonly ModelMentionRef[]
   quotes: readonly DraftQuote[]
   artifacts: readonly AttachedArtifact[]
   browserAnnotations: readonly BrowserElementAnnotation[]
@@ -165,6 +172,7 @@ function normalizeInput(input: StashedPromptInput): Omit<StashedPrompt, 'id' | '
   const text = normalizeLineBreaks(input.text)
   const attachments = dedupeAttachments(input.attachments)
   const mentions = dedupeMentions(input.mentions, text)
+  const modelMentions = referencedModelMentions(text, input.modelMentions ?? [])
   const quotes = referencedDraftQuotes(text, input.quotes)
   const artifacts = dedupeArtifacts(input.artifacts)
   const browserAnnotations = dedupeBrowserAnnotations(input.browserAnnotations)
@@ -172,6 +180,7 @@ function normalizeInput(input: StashedPromptInput): Omit<StashedPrompt, 'id' | '
     text,
     attachments,
     mentions,
+    ...(modelMentions.length ? { modelMentions } : {}),
     quotes,
     artifacts,
     browserAnnotations,
@@ -211,6 +220,10 @@ function parseEntry(value: unknown): StashedPrompt | null {
         return true
       })
     : []
+  const modelMentions = referencedModelMentions(
+    text,
+    Array.isArray(value.modelMentions) ? value.modelMentions.filter(isModelMentionRef) : [],
+  )
   const quotes = referencedDraftQuotes(text, rawQuotes)
   const artifacts = Array.isArray(value.artifacts)
     ? dedupeArtifacts(value.artifacts.filter(isAttachedArtifact))
@@ -227,6 +240,7 @@ function parseEntry(value: unknown): StashedPrompt | null {
     text,
     attachments,
     mentions,
+    ...(modelMentions.length ? { modelMentions } : {}),
     quotes,
     artifacts,
     browserAnnotations,
@@ -580,6 +594,7 @@ export function updateStashedPrompt(id: string, nextText: string): UpdateStashRe
     ...target,
     text,
     mentions,
+    modelMentions: referencedModelMentions(text, target.modelMentions ?? []),
     quotes,
   }
   const nextItems = [...current]

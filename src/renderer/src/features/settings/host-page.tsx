@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   Cancel01Icon,
   CloudIcon,
@@ -10,7 +10,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { Trans } from '@renderer/lib/trans'
 import { addressKey, addressText, parseAddress } from '@shared/remote/address'
-import { DEVICE_NAME_CHARS } from '@shared/remote/device'
+import { resolveDeviceNameCommit } from '@shared/settings-draft-input'
 import {
   hostDisplayName,
   hostOriginalName,
@@ -20,6 +20,8 @@ import {
   type HostStatus,
   type SshAddress,
   type SshRoute,
+  WSL_DAEMON_VERSION,
+  type WslRoute,
 } from '@shared/remote/hosts'
 import { normalizeShortPairingCode, parsePairingLink } from '@shared/remote/pairing'
 import type { DirectAddress } from '@shared/remote/protocol'
@@ -46,6 +48,7 @@ import {
 import { isAway, useHostsStore } from '@renderer/stores/hosts'
 import { openSettingsItem } from '@renderer/stores/view'
 import { HostFileBrowserDialog } from '@renderer/features/files/host-file-browser'
+import { RemoteDesktopHostRow } from '@renderer/features/remote-desktop/remote-desktop-entry'
 import { uploadHostFiles } from '@renderer/stores/transfers'
 import { Fact } from './agent-parts'
 import {
@@ -66,6 +69,13 @@ import {
   ReconnectNow,
   RemoveSshHost,
 } from './host-ssh-manage'
+import {
+  RemoveWslHost,
+  WslConnectionActions,
+  WslTuttiRow,
+  WslTuttiUpdateFailure,
+  WslStartupRow,
+} from './host-wsl-manage'
 import { openHostSettings } from './host-sections'
 import {
   changeHost,
@@ -102,11 +112,9 @@ import {
   SettingsDialogFooter,
   SettingsDialogHeader,
 } from './settings-dialog'
+import { useBlurCommitDraft } from './use-blur-commit-draft'
 
 const back = () => openSettingsItem('hosts', null)
-
-const isComposing = (event: KeyboardEvent<HTMLInputElement>): boolean =>
-  event.nativeEvent.isComposing || event.keyCode === 229
 
 /**
  * A known host's page: whether it is online, how it is reached and at which addresses, this
@@ -115,12 +123,15 @@ const isComposing = (event: KeyboardEvent<HTMLInputElement>): boolean =>
 export function HostPage({ id }: { id: string }) {
   const { t } = useTranslation('settings')
   const host = useHostsStore((s) => s.status?.hosts?.find((entry) => entry.id === id) ?? null)
-  // Kept past the host: adding it over SSH again replaces it with one of a new id.
-  const [again, setAgain] = useState<{ ssh?: SshAddress } | null>(null)
+  // Kept past the host: adding it over SSH/WSL again replaces it with one of a new id.
+  const [again, setAgain] = useState<{ ssh?: SshAddress; wsl?: boolean } | null>(null)
   return (
     <>
       {host ? (
-        <HostPageBody host={host} onAddAgain={() => setAgain({ ssh: host.ssh })} />
+        <HostPageBody
+          host={host}
+          onAddAgain={() => setAgain({ ssh: host.ssh, wsl: host.wsl !== undefined })}
+        />
       ) : (
         <>
           <ItemPageHeader
@@ -139,6 +150,7 @@ export function HostPage({ id }: { id: string }) {
           if (!open) setAgain(null)
         }}
         ssh={again?.ssh}
+        initialTab={again?.wsl ? 'wsl' : undefined}
         onAdded={(added) => openSettingsItem('hosts', added.id)}
       />
     </>
@@ -153,6 +165,7 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
   const version = useHostsStore((s) => s.status?.self.version ?? null)
   const mainRelayUrl = useHostsStore((s) => mainRelayOrigin(s.status?.relayNodes))
   const sshHost = host.ssh ? (host as HostStatus & { ssh: SshRoute }) : null
+  const wslHost = host.wsl ? (host as HostStatus & { wsl: WslRoute }) : null
   const dualRelay = hostHasDualRelay(host, mainRelayUrl)
   const remoteVersion = host.version.trim()
   const pairedOlder = isOlderHostVersion(remoteVersion, version)
@@ -223,6 +236,38 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
                 </RowFrame>
                 {version && <TuttiRow host={sshHost} version={version} />}
               </>
+            ) : wslHost ? (
+              <>
+                <RowFrame
+                  text={
+                    <RowText name={t('hosts.page.route')} description={routeText(t, wslHost)} />
+                  }
+                >
+                  <WslConnectionActions host={wslHost} />
+                </RowFrame>
+                <RowFrame
+                  text={
+                    <RowText
+                      name={t('hosts.page.wsl.distro')}
+                      description={
+                        <span data-selectable="" className="k-mono">
+                          {wslHost.wsl.distro}
+                          {' · '}
+                          {t(
+                            wslHost.wsl.managedRun
+                              ? 'hosts.page.wsl.modeDirect'
+                              : 'hosts.page.wsl.modeSystemd',
+                          )}
+                        </span>
+                      }
+                    />
+                  }
+                >
+                  <Pill tone={online ? 'success' : 'neutral'}>{t('hosts.via.wsl')}</Pill>
+                </RowFrame>
+                <WslStartupRow host={wslHost} />
+                {version && <WslTuttiRow host={wslHost} version={WSL_DAEMON_VERSION} />}
+              </>
             ) : (
               <>
                 <RowFrame
@@ -283,6 +328,7 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
             )}
           </RowGroup>
           {sshHost && <TuttiUpdateFailure host={sshHost} />}
+          {wslHost && <WslTuttiUpdateFailure host={wslHost} />}
           <GroupNote>
             {host.ssh
               ? t('hosts.page.sshNote', { name, target: host.ssh.target })
@@ -315,6 +361,11 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
         )}
         <section aria-label={t('hostPicker.label')} className="k-group">
           <RowGroup>
+            <RemoteDesktopHostRow
+              hostId={host.id}
+              hostName={name}
+              online={!isAway(host.connection)}
+            />
             <RowFrame
               text={
                 <RowText
@@ -379,6 +430,8 @@ function HostPageBody({ host, onAddAgain }: { host: HostStatus; onAddAgain: () =
             >
               {sshHost ? (
                 <RemoveSshHost host={sshHost} onRemoved={back} />
+              ) : wslHost ? (
+                <RemoveWslHost host={wslHost} onRemoved={back} />
               ) : (
                 <RemoveHost host={host} />
               )}
@@ -465,43 +518,32 @@ function StoppedNotice({ host, onAddAgain }: { host: HostStatus; onAddAgain: () 
 function DeviceNameField({ host }: { host: HostStatus }) {
   const { t } = useTranslation('settings')
   const name = hostDisplayName(host)
-  const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const online = host.connection.state === 'online'
-  const commit = (): void => {
-    if (draft === null) return
-    const next = draft.trim()
-    setDraft(null)
-    if (next === '' || next === host.deviceName || [...next].length > DEVICE_NAME_CHARS) return
-    void changeHost(t, host, () => window.tutti.hosts.rename(host.id, next)).then(setError)
-  }
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (isComposing(event)) return
-    if (event.key === 'Enter') event.currentTarget.blur()
-    else if (event.key === 'Escape') {
-      event.stopPropagation()
-      setDraft(null)
-      event.currentTarget.blur()
-    }
-  }
+  const { inputProps } = useBlurCommitDraft({
+    value: host.deviceName,
+    onBeforeFocus: () => setError(null),
+    onCommit: (currentDraft) => {
+      const resolved = resolveDeviceNameCommit(currentDraft, host.deviceName)
+      if (resolved.changed) {
+        void changeHost(t, host, () => window.tutti.hosts.rename(host.id, resolved.value)).then(
+          setError,
+        )
+      }
+      return resolved.outcome
+    },
+  })
   return (
     <>
       <ControlError error={error} />
       <SetInput
         aria-label={t('hosts.add.nameLabel', { name })}
-        value={draft ?? host.deviceName}
         disabled={!online}
         maxLength={256}
         spellCheck={false}
         autoComplete="off"
         className="k-input--wide"
-        onFocus={() => {
-          setError(null)
-          setDraft(host.deviceName)
-        }}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={onKeyDown}
+        {...inputProps}
       />
     </>
   )

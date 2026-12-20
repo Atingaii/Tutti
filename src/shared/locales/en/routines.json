@@ -301,7 +301,12 @@
     "deleteWithSessions_other": "Its {{count}} run sessions are deleted with it.",
     "deleteNoSessions": "It has no run sessions.",
     "deleteConfirm": "Delete",
-    "deleteFailed": "The routine could not be deleted: {{error}}"
+    "deleteFailed": "The routine could not be deleted: {{error}}",
+    "reportTitle": "Wake the Bot after a run",
+    "reportHelp": "Reporting calls the model in the Bot chat. Run history, failure alerts and permission requests are always kept.",
+    "reportAlways": "After every run",
+    "reportErrors": "Only on failure",
+    "reportNever": "Never"
   },
   "runsHint": {
     "now": "Run now tries it.",

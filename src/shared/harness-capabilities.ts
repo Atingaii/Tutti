@@ -303,6 +303,7 @@ export const HARNESS_CAPABILITIES: Readonly<Record<HarnessId, HarnessCapabilityM
     sideChat: NO_SILENT_DELETE,
     workflowsAndRoutines: SUPPORTED,
   },
+  trae: acpProfile(LIMITS_NOT_YET_SUPPORTED),
   zcode: {
     steering: UPSTREAM_UNAVAILABLE,
     rewind: UPSTREAM_UNAVAILABLE,

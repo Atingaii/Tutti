@@ -583,14 +583,13 @@
       "unavailable": "{{command}} needs a program that was not found on PATH.",
       "notOnPath": "{{agent}} was installed in {{folder}}, but {{command}} is still not found on PATH. Add that folder to PATH and reload the environment, or choose the program in Settings › Harnesses.",
       "notFound": "{{agent}} was installed, but {{command}} is still not found on PATH. Reload the environment, or choose the program in Settings › Harnesses.",
-      "incomplete": "{{agent}} was installed, but its program cannot be run.",
+      "incomplete": "The download ended before the file was complete.",
       "programOutside": "The archive names a program outside its folder: {{command}}.",
       "programMissing": "The archive does not hold {{command}}.",
       "downloadStart": "Downloading {{name}}",
       "transfer": "Downloaded {{size}} at {{rate}}/s",
       "resume": "Retrying from {{size}} ({{attempt}}/{{max}})",
       "invalidRange": "The server returned an invalid download size or byte range.",
-      "incomplete": "The download ended before the file was complete.",
       "offerChanged": "The offered version or local program changed. Check for updates again.",
       "downloading": "Downloaded {{size}}",
       "downloadFailed": "The download of {{url}} answered HTTP {{status}}.",
@@ -1479,7 +1478,8 @@
     "noModel": "DeepSeek Harness has no model to run on",
     "didNotStart": "DeepSeek Harness did not start",
     "credentialsInvalid": "{{file}} is not valid YAML; fix it or remove the key there",
-    "credentialsNotMap": "{{file}} does not hold a credential map"
+    "credentialsNotMap": "{{file}} does not hold a credential map",
+    "queryUnsupported": "This DeepSeek Harness runtime does not support {{command}} (session/query is unavailable). Update DeepSeek Harness to 0.2.2 or newer."
   },
   "glm": {
     "account": {
@@ -2598,6 +2598,19 @@
         "direct": "{{channel}} private chat",
         "group": "{{channel}} group"
       }
+    }
+  },
+  "codebuddy": {
+    "model": {
+      "syncFailed": "Could not sync the selected model ({{model}}) with {{agent}} before sending ({{error}}). Try sending again."
+    }
+  },
+  "trae": {
+    "auth": {
+      "personal": "Sign in with a TRAE account",
+      "personalDescription": "Runs `traecli login --personal` in a terminal",
+      "fromApp": "Use the TRAE app's sign-in",
+      "fromAppDescription": "Runs `traecli login --from-app` in a terminal, which takes the account the TRAE app is signed in with"
     }
   }
 }

@@ -374,6 +374,24 @@ export class AgentHostSyncBridge {
     const outcomes: HostSyncApplyOutcomes = {}
     let customSkillsTouched = false
     let pluginsTouched = false
+    const applyDeletes = async <T>(
+      items: readonly T[],
+      label: string,
+      remove: (item: T) => Promise<void | HostSyncApplyItemOutcome>,
+    ): Promise<HostSyncApplyItemOutcome[]> => {
+      const results: HostSyncApplyItemOutcome[] = []
+      for (const item of items) {
+        try {
+          results.push((await remove(item)) ?? { status: 'applied' })
+        } catch (error) {
+          const message = 'Failed to remove synced ' + label + ': ' + errorMessage(error)
+          warnings.push(message)
+          this.deps.log?.('warn', message)
+          results.push({ status: 'failed' })
+        }
+      }
+      return results
+    }
 
     // 1. 自建纯文本 Skill 落盘与清理
     if (request.customSkillUpserts && request.customSkillUpserts.length > 0) {
@@ -394,15 +412,15 @@ export class AgentHostSyncBridge {
       outcomes.customSkillUpserts = skillOutcomes
     }
 
-    for (const rawId of request.customSkillDeletes ?? []) {
-      try {
-        const removed = await this.deps.marketSkills.syncDeleteCustomSkill(rawId)
-        if (removed) customSkillsTouched = true
-      } catch (error) {
-        const msg = `Failed to delete custom skill "${rawId}": ${errorMessage(error)}`
-        warnings.push(msg)
-        this.deps.log?.('warn', msg)
-      }
+    if (request.customSkillDeletes?.length) {
+      outcomes.customSkillDeletes = await applyDeletes(
+        request.customSkillDeletes,
+        'custom skill',
+        async (rawId) => {
+          const removed = await this.deps.marketSkills.syncDeleteCustomSkill(rawId)
+          if (removed) customSkillsTouched = true
+        },
+      )
     }
 
     if (customSkillsTouched || request.syncSkills) {
@@ -439,16 +457,20 @@ export class AgentHostSyncBridge {
       outcomes.pluginUpserts = pluginOutcomes
     }
 
-    for (const stableId of request.pluginDeletes ?? []) {
-      try {
-        const res = await this.deps.plugins.syncRemove(stableId)
-        if (res.warning) warnings.push(res.warning)
-        if (res.removed) pluginsTouched = true
-      } catch (error) {
-        const msg = `Failed to remove synced plugin "${stableId}": ${errorMessage(error)}`
-        warnings.push(msg)
-        this.deps.log?.('warn', msg)
-      }
+    if (request.pluginDeletes?.length) {
+      outcomes.pluginDeletes = await applyDeletes(
+        request.pluginDeletes,
+        'plugin',
+        async (stableId) => {
+          const res = await this.deps.plugins.syncRemove(stableId)
+          if (res.warning) {
+            warnings.push(res.warning)
+            if (!res.removed) return { status: 'failed' }
+          }
+          if (res.removed) pluginsTouched = true
+          return { status: 'applied' }
+        },
+      )
     }
 
     if (pluginsTouched) {
@@ -481,14 +503,10 @@ export class AgentHostSyncBridge {
       outcomes.botUpserts = botOutcomes
     }
 
-    for (const botId of request.botDeletes ?? []) {
-      try {
+    if (request.botDeletes?.length) {
+      outcomes.botDeletes = await applyDeletes(request.botDeletes, 'Bot', async (botId) => {
         await this.deps.bots.syncDeletePersona(botId)
-      } catch (error) {
-        const msg = `Failed to delete synced Bot "${botId}": ${errorMessage(error)}`
-        warnings.push(msg)
-        this.deps.log?.('warn', msg)
-      }
+      })
     }
 
     const needsProjectIdentities =
@@ -523,14 +541,14 @@ export class AgentHostSyncBridge {
       outcomes.routineUpserts = routineOutcomes
     }
 
-    for (const routineId of request.routineDeletes ?? []) {
-      try {
-        await this.deps.routines.syncDeleteTemplate(routineId)
-      } catch (error) {
-        const msg = `Failed to delete synced routine "${routineId}": ${errorMessage(error)}`
-        warnings.push(msg)
-        this.deps.log?.('warn', msg)
-      }
+    if (request.routineDeletes?.length) {
+      outcomes.routineDeletes = await applyDeletes(
+        request.routineDeletes,
+        'routine',
+        async (routineId) => {
+          await this.deps.routines.syncDeleteTemplate(routineId)
+        },
+      )
     }
 
     // 5. 模型服务商无 Key 结构更新、新建与删除
@@ -555,14 +573,14 @@ export class AgentHostSyncBridge {
       outcomes.providerUpserts = providerOutcomes
     }
 
-    for (const providerId of request.providerDeletes ?? []) {
-      try {
-        await this.deps.providers.syncRemoveStructure(providerId)
-      } catch (error) {
-        const msg = `Failed to delete synced model provider "${providerId}": ${errorMessage(error)}`
-        warnings.push(msg)
-        this.deps.log?.('warn', msg)
-      }
+    if (request.providerDeletes?.length) {
+      outcomes.providerDeletes = await applyDeletes(
+        request.providerDeletes,
+        'model provider',
+        async (providerId) => {
+          await this.deps.providers.syncRemoveStructure(providerId)
+        },
+      )
     }
 
     // 6. 记忆条目（Global / Project / Bot）同步写入与删除
@@ -602,18 +620,18 @@ export class AgentHostSyncBridge {
       }
       outcomes.memoryUpserts = memoryOutcomes
     }
-    if (this.deps.memory) {
-      for (const del of request.memoryDeletes ?? []) {
-        try {
-          const scope = this.resolveMemoryScope(del, projectIdentities)
-          if (!scope) continue
-          await this.deps.memory.syncDelete(scope, del.id)
-        } catch (error) {
-          const msg = `Failed to delete synced memory "${del.id}": ${errorMessage(error)}`
-          warnings.push(msg)
-          this.deps.log?.('warn', msg)
-        }
-      }
+    if (request.memoryDeletes?.length) {
+      outcomes.memoryDeletes = await applyDeletes(request.memoryDeletes, 'memory', async (del) => {
+        if (!this.deps.memory) return { status: 'deferred', reason: 'memory_unavailable' }
+        const scope = this.resolveMemoryScope(del, projectIdentities)
+        if (!scope)
+          return {
+            status: 'deferred',
+            reason: del.layer === 'project' ? 'unmapped_project' : 'unmapped_scope',
+          }
+        await this.deps.memory.syncDelete(scope, del.id)
+        return { status: 'applied' }
+      })
     }
 
     // 7. 跨机项目元数据（名称/图标/脚本/置顶）应用到本机同名项目

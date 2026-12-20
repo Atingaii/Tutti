@@ -1,3 +1,4 @@
+import { InstallReviewProvider } from './install-review'
 // The Marketplace on affectUI's Integrations screen: skills, MCP servers and workflows in sections
 // of two columns, a bar that stays at the top with the tabs, search and Add, and a listing for
 // each. It works on the window's host: the chosen one, or this computer while every host shows.
@@ -182,38 +183,40 @@ export default function MarketplacePage({
 
   return (
     <HostScopeContext.Provider value={scope}>
-      <AgentMarkHost.Provider value={scope.hostId}>
-        <div
-          ref={scroller}
-          aria-busy={reading || undefined}
-          className="k-mkt-scroll"
-          onScroll={(event) => {
-            const key = scrollKey()
-            const top = event.currentTarget.scrollTop
-            // 正在等待异步内容撑开以补位原滚动位置时，避免被临时较小的 scrollTop 覆写记忆值。
-            const pending = pendingRestore.current
-            if (pending && pending.key === key && top < pending.top - 2) return
-            rememberScroll(key, top)
-          }}
-        >
-          <div aria-hidden className="k-mkt-drag app-region-drag" />
-          {item && (marketplaceBrowsing || !item.startsWith('community:')) ? (
-            <Suspense fallback={null}>
-              <ListingPage
-                key={`${scope.hostId}|${item}`}
-                item={item}
-                tab={tab}
-                subtab={subtab}
-                hostId={hostId}
-                from={from}
-              />
-            </Suspense>
-          ) : marketplaceBrowsing ? (
-            <Directory key={scope.hostId ?? 'local'} tab={tab} subtab={subtab ?? 'overview'} />
-          ) : null}
-          <QuickAgentsHost />
-        </div>
-      </AgentMarkHost.Provider>
+      <InstallReviewProvider key={scope.hostId ?? 'local'}>
+        <AgentMarkHost.Provider value={scope.hostId}>
+          <div
+            ref={scroller}
+            aria-busy={reading || undefined}
+            className="k-mkt-scroll"
+            onScroll={(event) => {
+              const key = scrollKey()
+              const top = event.currentTarget.scrollTop
+              // 正在等待异步内容撑开以补位原滚动位置时，避免被临时较小的 scrollTop 覆写记忆值。
+              const pending = pendingRestore.current
+              if (pending && pending.key === key && top < pending.top - 2) return
+              rememberScroll(key, top)
+            }}
+          >
+            <div aria-hidden className="k-mkt-drag app-region-drag" />
+            {item && (marketplaceBrowsing || !item.startsWith('community:')) ? (
+              <Suspense fallback={null}>
+                <ListingPage
+                  key={`${scope.hostId}|${item}`}
+                  item={item}
+                  tab={tab}
+                  subtab={subtab}
+                  hostId={hostId}
+                  from={from}
+                />
+              </Suspense>
+            ) : marketplaceBrowsing ? (
+              <Directory key={scope.hostId ?? 'local'} tab={tab} subtab={subtab ?? 'overview'} />
+            ) : null}
+            <QuickAgentsHost />
+          </div>
+        </AgentMarkHost.Provider>
+      </InstallReviewProvider>
     </HostScopeContext.Provider>
   )
 }

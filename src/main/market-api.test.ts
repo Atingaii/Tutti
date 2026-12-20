@@ -403,6 +403,16 @@ describe('MarketApi errors', () => {
 })
 
 describe('MarketApi directory', () => {
+  it('skips unsupported future public types without losing supported listings or the cursor', async () => {
+    const item = { ...LISTING, version: '1.0.0', versions: ['1.0.0'], installs: 3 }
+    const { fetch } = fake(() =>
+      json(200, { items: [{ ...item, kind: 'future-kind' }, item], next: 'next' }),
+    )
+    const page = await api(fetch).directory({})
+    expect(page.items.map((i) => i.id)).toEqual([item.id])
+    expect(page.next).toBe('next')
+  })
+
   it('puts the cursor only in the directory’s cursor parameter', async () => {
     const { fetch, sent } = fake(() => json(200, { items: [], next: null }))
     await api(fetch).directory({ q: 'notes', kind: 'skill', cursor: 'a+b/c=' })

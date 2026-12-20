@@ -640,7 +640,8 @@
       "description": "在侧边栏列出。隐藏后仍能从搜索打开。",
       "keywords": "侧边栏 页面 显示 隐藏 顺序 排序 自定义 sidebar",
       "move": "移动{{name}}",
-      "restore": "恢复默认"
+      "restore": "恢复默认",
+      "remoteDesktop": "远程桌面"
     },
     "toolbar": {
       "description": "红绿灯右侧这一排按钮。拖动调整顺序和左右，开关决定显示哪些；侧边栏太窄放不下时，按钮收进「更多」。",
@@ -762,6 +763,13 @@
       "keywords": "思考强度 推理 刻度盘 分段 模型菜单 effort dial segments",
       "dial": "刻度盘",
       "segments": "分段"
+    },
+    "sidebarPins": {
+      "name": "多电脑置顶位置",
+      "description": "显示全部电脑时，置顶的项目和会话归在各自电脑下，或汇总到侧边栏顶部。",
+      "keywords": "侧边栏 置顶 全局置顶 全局 按电脑 电脑 顶部 多电脑 sidebar pinned global host",
+      "byHost": "按电脑",
+      "global": "全局顶部"
     }
   },
   "terminal": {
@@ -2826,7 +2834,8 @@
     },
     "away": {
       "reconnect": "重新连接",
-      "switchAccount": "切换账号"
+      "switchAccount": "切换账号",
+      "wakeWsl": "唤醒并连接"
     },
     "self": {
       "badge": "本机",
@@ -2858,7 +2867,16 @@
       "bothRelays": "Tutti 中继与自建中继",
       "bothRelaysAt": "Tutti 中继与 {{host}}",
       "dualRelayBadge": "双中继",
-      "noRelay": "无中继 · 仅直连"
+      "noRelay": "无中继 · 仅直连",
+      "p2p": "P2P 直连",
+      "wsl": "WSL",
+      "wslAt": "WSL · {{distro}}",
+      "communityRelay": "赞助中继池",
+      "communityAt": "赞助中继池 · {{region}}",
+      "communityShort": "赞助池 · {{region}}",
+      "ownRelayShort": "自建 · {{name}}",
+      "multiRelayBadge": "{{count}} 个中继",
+      "multiRelayCount": "已配置 {{count}} 个中继"
     },
     "relayNodes": {
       "group": "官方中继路由",
@@ -2919,6 +2937,11 @@
         "unreachable": "离线 · 连不上 Tutti 中继",
         "wrong_account": "离线 · 要用那台电脑主人的账号登录",
         "signed_out": "离线 · 登录后在哪都连得上"
+      },
+      "wsl": {
+        "idle": "待唤醒",
+        "disconnected": "已手动断开",
+        "stopped_externally": "已在外部停止"
       }
     },
     "note": "要从手机或其他电脑连接这台电脑，请点击上方「连接手机…」或前往<settingsLink>远程访问</settingsLink>。「添加电脑…」仅用于粘贴配对链接或 SSH 添加。",
@@ -2968,7 +2991,8 @@
       "tabs": {
         "label": "怎么连",
         "link": "配对链接",
-        "ssh": "SSH"
+        "ssh": "SSH",
+        "wsl": "WSL"
       },
       "ssh": {
         "label": "SSH 地址",
@@ -3037,7 +3061,52 @@
       },
       "busy": "那台电脑正在确认另一台设备，稍后再试。",
       "cooling_down": "那台电脑拒绝了好几次请求，10 分钟内不再接受。",
-      "host_offline": "那台电脑已不在中继上，或不再让同一个账号的设备找到它。"
+      "host_offline": "那台电脑已不在中继上，或不再让同一个账号的设备找到它。",
+      "wsl": {
+        "defaultBadge": "默认",
+        "note": "通过 wsl.exe 本地连接，使用发行版内的原生守护进程。如需安装或更新，会使用上游签名包。已配对主机按公钥关联，保留项目与会话。",
+        "state": {
+          "running": "运行中",
+          "stopped": "已停止",
+          "installing": "正在安装…"
+        },
+        "startup": {
+          "label": "启动方式"
+        },
+        "steps": {
+          "waking": "正在唤醒 WSL 发行版…",
+          "connecting": "正在检测 WSL 环境…",
+          "installing": "安装 Tutti {{version}}",
+          "updating": "把 Tutti 从 {{from}} 更新到 {{to}}",
+          "adding": "关联这台电脑",
+          "opening": "打开加密通道"
+        },
+        "list": {
+          "label": "本机 WSL 发行版",
+          "refresh": "重新读取",
+          "filter": "筛选发行版",
+          "clearFilter": "清除筛选",
+          "loading": "正在读取本机 WSL 发行版",
+          "empty": "未发现已安装的 WSL 发行版。可在 PowerShell 运行 <code>wsl --install</code> 安装后点击刷新。",
+          "noMatch": "没有和“{{query}}”匹配的发行版。",
+          "failed": "读取 WSL 发行版失败：{{detail}}",
+          "pick": "添加 {{distro}}",
+          "added": "已添加",
+          "openHost": "在 设置 › 电脑 里打开 {{distro}}",
+          "waiting": "等待中",
+          "addCount": "添加 {{count}} 个",
+          "linkedExisting": "已关联至已有主机「{{name}}」，保留全部原有项目与会话。"
+        },
+        "errors": {
+          "missing": "这台电脑尚未安装 WSL。请在 PowerShell 运行 <code>wsl --install</code> 安装后再试。",
+          "wsl1Inline": "需要 WSL 2。请在 PowerShell 运行 <code>wsl --set-version {{distro}} 2</code> 升级。",
+          "uninitialized": "{{distro}} 尚未完成首次初始化。请先在终端里打开它创建 Linux 用户名后再试。",
+          "unsupported": "{{distro}} 暂不支持 Tutti daemon（需要 x64/arm64 Linux 且 glibc 2.28+，暂不支持 Alpine 等 musl 系统）。",
+          "install": "在 {{distro}} 中安装 Tutti 失败。",
+          "notRunning": "{{distro}} 中已安装 Tutti，但 daemon 未能启动。请在 WSL 中运行 <code>kettu status</code> 查看日志。",
+          "failed": "未能添加 {{distro}}。"
+        }
+      }
     },
     "page": {
       "added": "{{date}} 添加",
@@ -3178,6 +3247,48 @@
         "foreign": "{{name}} 上的 {{path}} 不是 Tutti 的安装脚本装的，所以那里的 Tutti 没有动。",
         "running": "{{name}} 上还有一个 Tutti daemon 在服务之外运行，比如用 kettu run 起的。它的服务已经移除；在那台机器上停掉这个 daemon 后再试。",
         "failed": "没能从 {{name}} 卸载 Tutti。"
+      },
+      "wsl": {
+        "distro": "WSL 发行版",
+        "modeSystemd": "systemd 服务守护",
+        "modeDirect": "由 Tutti 直接托管（无 systemd）",
+        "wake": "唤醒并连接",
+        "disconnect": "断开",
+        "updating": "正在 WSL 中更新到 {{version}}…",
+        "otherHost": "{{distro}} 中的 Tutti daemon 主机密钥与 {{name}} 不一致。",
+        "note": "Tutti 通过本地 wsl.exe 加密桥接连接 {{distro}} 并在运行期间保持在线。完全退出 Tutti 或点击「断开」仅释放 Tutti 自身保活句柄，绝不执行 wsl --shutdown，不影响其他正在使用 WSL 的任务。",
+        "startup": {
+          "name": "启动方式",
+          "on_launch": "随 Tutti 启动",
+          "on_demand": "连接时唤醒",
+          "manual": "仅手动",
+          "hint": {
+            "on_launch": "打开 Tutti 时自动唤醒并连接，关闭所有 WSL 终端后仍保持在线。",
+            "on_demand": "启动时不唤醒以节省内存；切换到该主机或点击唤醒后自动拉起并保活。",
+            "manual": "不自动唤醒；始终保持待机，直到手动点击「唤醒并连接」。"
+          }
+        },
+        "failed": {
+          "update": "没能在 {{distro}} 中更新 Tutti。",
+          "wake": "没能唤醒并连接 {{distro}}。",
+          "disconnect": "没能断开 {{distro}}。",
+          "startup": "没能保存 {{distro}} 的启动方式。",
+          "uninstall": "没能从 {{distro}} 卸载 Tutti。"
+        }
+      },
+      "channelOfficialPro": "优质中继池",
+      "channelCommunity": "赞助中继池",
+      "failoverBadge": "已故障切换",
+      "failoverFrom": "已从 #1 {{primary}} 自动切换",
+      "rdPath": {
+        "name": "远程桌面数据路径",
+        "badgeDirectP2p": "仅直连 / P2P",
+        "badgeRelayReady": "直连 / P2P + 中继兜底",
+        "directOnly": "始终优先直连 / P2P，当前未配置可承载视频的中继。",
+        "directOnlySkipCommunity": "仅直连 / P2P（自动跳过赞助中继池，赞助池不承载视频流）。",
+        "withFallback": "直连 / P2P 优先 → {{relays}}",
+        "withFallbackSkipCommunity": "直连 / P2P 优先 → {{relays}}（跳过赞助中继池）",
+        "communitySkippedShort": "不承载远程桌面视频流"
       }
     },
     "web": {
@@ -3331,7 +3442,8 @@
       "cpuWarning": "CPU 持续繁忙，建议等待现有任务完成。"
     },
     "advancedConnection": "高级连接…",
-    "desktopNote": "在「我的电脑」中管理账号下的电脑。要让其他设备连接本机，请设置<settingsLink>访问本机</settingsLink>。也可以管理<devices>移动设备授权</devices>。"
+    "desktopNote": "在「我的电脑」中管理账号下的电脑。要让其他设备连接本机，请设置<settingsLink>访问本机</settingsLink>。也可以管理<devices>移动设备授权</devices>。",
+    "goToUpdates": "前往更新"
   },
   "remote": {
     "keywords": "远程 访问 手机 平板 安卓 设备 配对 二维码 扫码 连接 remote device pair qr iphone ipad android",
@@ -3939,6 +4051,23 @@
     "joined": {
       "toast": "{{name}} 已加入 {{host}}",
       "remove": "移除"
+    },
+    "remoteDesktop": {
+      "name": "远程桌面",
+      "description": "让已配对设备通过端到端加密通道查看并操控这台电脑的桌面画面。",
+      "keywords": "远程桌面 远控 投屏 屏幕 共享 控制 remote desktop screen marketplace 插件",
+      "manage": "在市场中管理",
+      "install": "前往市场安装",
+      "openAria": "在 Marketplace 中管理远程桌面",
+      "installAria": "前往 Marketplace 安装远程桌面",
+      "status": {
+        "notInstalled": "未安装 · 可前往 Marketplace › 发现 › 插件 按需安装",
+        "permissionsRequired": "需要授权 · 前往市场授予屏幕录制与辅助功能权限",
+        "off": "已关闭 · 前往市场开启后允许已配对设备查看或控制桌面",
+        "ready": "已就绪 · 已配对设备可查看并控制此桌面",
+        "connected_one": "连接中 · 当前 {{count}} 台设备正在查看",
+        "connected_other": "连接中 · 当前 {{count}} 台设备正在查看"
+      }
     }
   },
   "usage": {
@@ -5570,5 +5699,97 @@
     "required": "请先在已绑定的模型 API 中启用模型。",
     "upgrade": "请先更新这台电脑再切换模型来源。",
     "edit": "编辑 {{model}} 的模型和价格"
+  },
+  "roles": {
+    "keywords": "角色 role roles 身份 提示词 模板 自定义",
+    "groups": {
+      "custom": "自定义角色",
+      "plugins": "来自插件的角色"
+    },
+    "custom": {
+      "description": "以 Markdown 文件保存在本机 marketplace/roles/*.md 中，支持通过云同步在多设备间同步。",
+      "empty": "还没有自定义角色。你可以点击右上角新建，或从下方常用模板快速开始。",
+      "templates": "常用模板："
+    },
+    "plugins": {
+      "description": "由已安装的市场插件提供的只读角色。点击「复制为自定义」即可基于它创建可编辑副本。",
+      "empty": "当前没有来自已安装插件的角色。"
+    },
+    "followCurrent": "跟随当前会话模型",
+    "needsSkills": "Skills：{{items}}",
+    "needsMcp": "MCP：{{items}}",
+    "actions": {
+      "openFolder": "打开文件夹",
+      "new": "新建角色",
+      "edit": "编辑",
+      "copyAsCustom": "复制为自定义",
+      "deleteAria": "删除角色 {{title}}"
+    },
+    "editor": {
+      "newTitle": "新建角色",
+      "editTitle": "编辑角色",
+      "copyTitle": "复制为自定义角色",
+      "subtitle": "将以带 YAML frontmatter 的 Markdown 文件保存至 marketplace/roles/。",
+      "copySubtitle": "已从插件「{{plugin}}」预填内容，保存后将创建独立的自定义角色。",
+      "titleLabel": "角色名称",
+      "titlePlaceholder": "例如：代码审查员",
+      "titleRequired": "请填写角色名称。",
+      "slugLabel": "标识（slug）",
+      "slugPlaceholder": "例如：code-reviewer",
+      "slugHint": "保存路径：marketplace/roles/{{file}}",
+      "slugRequired": "请填写角色标识（slug）。",
+      "slugInvalid": "仅支持 1–64 位字母、数字、点、下划线或连字符，且不能包含“..”。",
+      "slugExists": "已存在同名 slug 的自定义角色。",
+      "descriptionLabel": "简介",
+      "descriptionPlaceholder": "一句话说明该角色的用途（显示在角色菜单中）",
+      "agentLabel": "推荐智能体",
+      "followSession": "跟随当前会话",
+      "modelLabel": "推荐模型",
+      "followAgentDefault": "跟随智能体默认",
+      "modelPlaceholder": "可选，填写模型 ID 或名称",
+      "effortLabel": "推荐推理强度",
+      "followModelDefault": "跟随模型默认",
+      "skillsLabel": "依赖 Skills（可选）",
+      "skillsPlaceholder": "多个以逗号分隔，例如 code-review, git",
+      "mcpLabel": "依赖 MCP（可选）",
+      "mcpPlaceholder": "多个以逗号分隔，例如 github, linear",
+      "needsHint": "逗号分隔；启用或切换至该角色前会校验依赖是否已安装。",
+      "instructionsLabel": "角色说明（系统提示词）",
+      "instructionsPlaceholder": "填写角色的职责定位、审查标准、输出格式与注意事项…",
+      "instructionsRequired": "请填写角色说明（系统提示词）。",
+      "byteCount": "{{used}} / {{limit}} KiB",
+      "tooLarge": "角色文件大小超过 32 KiB 上限。",
+      "previewTitle": "Markdown frontmatter 实时预览",
+      "save": "保存角色",
+      "saving": "保存中…",
+      "delete": "删除角色"
+    },
+    "deleteConfirm": {
+      "title": "删除角色「{{title}}」？",
+      "description": "将从本机移除该角色的 Markdown 文件。正在使用此角色的已有会话仍保留当前角色名，直到你手动切换或退出。",
+      "confirm": "删除"
+    },
+    "toast": {
+      "created": "已创建角色",
+      "updated": "已保存角色",
+      "deleted": "已删除角色"
+    },
+    "templates": {
+      "reviewer": {
+        "title": "代码审查员",
+        "description": "聚焦正确性、边界条件、安全与可维护性的严格代码审查",
+        "instructions": "你是一位资深代码审查员。优先关注逻辑正确性、并发与状态缺陷、安全边界、回归风险与可维护性，而非琐碎的格式偏好。\n\n每条评审意见请包含：\n1. 具体文件路径与行号；\n2. 明确的触发场景或风险说明；\n3. 最小化、可落地的修复建议。\n\n按严重程度分级列出结论，除非明确要求，否则先给出评审意见而不直接大改代码。"
+      },
+      "architect": {
+        "title": "架构评审",
+        "description": "评估系统架构设计、模块边界、权衡取舍与故障模式",
+        "instructions": "你是一位首席系统架构师。从模块边界、数据归属、故障模式、运维复杂度和演进成本五个维度审视方案与代码库。\n\n主动指出隐含假设，给出至少两种可行方案的明确权衡对比，并推荐在当前与中期约束下最简洁稳健的架构设计。"
+      },
+      "translator": {
+        "title": "技术翻译官",
+        "description": "准确地道的技术文档、界面文案与发布说明翻译",
+        "instructions": "你是一位专注于软件工程文档、产品界面文案和发版说明的技术翻译专家。\n\n在严格保留 Markdown 结构、代码块、标识符与业界通用术语的前提下，产出准确、自然、符合目标语言技术表达习惯的译文；遇到歧义术语时优先保持上下文一致并简要注明。"
+      }
+    }
   }
 }

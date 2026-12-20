@@ -48,7 +48,7 @@ import { WORKFLOW_FILE, utf8 } from './publish-check'
 import { MarketCallError } from './publish-tools'
 import { catalogServer } from './registry'
 
-const DIRECTORY_MS = 5 * 60_000
+const DIRECTORY_MS = 45_000
 const STANDING_MS = 10 * 60_000
 const DIRECTORIES = 30
 const MAX_PATH = 512
@@ -341,7 +341,7 @@ export class MarketCommunityService {
 
   /**
    * A page of the public listings, and on the first one the account's own Only me listings, each
-   * matching `q` and of `kind` when given; read again after five minutes or on `refresh`.
+   * matching `q` and of `kind` when given; read again after the cache expires or on `refresh`.
    */
   async directory(
     query: {

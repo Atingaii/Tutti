@@ -60,6 +60,7 @@ import { InMemorySyncKeyStore } from './crypto'
 import { DesktopLocalSyncAdapter } from './local-adapter'
 import { ConfigSyncManager } from './manager'
 import { ConfigSyncService } from './service'
+import { exportPortableWorkspace } from './provider'
 
 const SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
 const MCP_SCHEMA = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'
@@ -2359,6 +2360,84 @@ describe('DesktopLocalSyncAdapter 回归修复验证 (#5173, #5175, #5176, #5177
     expect(changedCount).toBe(2)
   })
 
+  it('retains the original IDs of failed and deferred deletes across the host bridge', async () => {
+    const settings = await SettingsStore.load(root)
+    const adapter = new DesktopLocalSyncAdapter({
+      userDataPath: root,
+      settings,
+      agentHost: {
+        readSnapshot: async () => null,
+        applyChanges: async () => ({
+          appliedCustomSkills: [],
+          warnings: [],
+          outcomes: {
+            pluginDeletes: [{ status: 'applied' }, { status: 'failed' }],
+            memoryDeletes: [{ status: 'deferred' }],
+            routineDeletes: [{ status: 'failed' }],
+          },
+        }),
+      },
+    })
+    const result = await adapter.applyRemoteChanges({
+      settings: {},
+      upserts: [],
+      deletes: [
+        { domain: 'plugins', itemId: 'kettu:ok' },
+        { domain: 'plugins', itemId: 'kettu:failed' },
+        { domain: 'memory', itemId: 'project:alpha:note' },
+        { domain: 'optional', itemId: 'routine:r-123456789012' },
+      ],
+    })
+    expect(result.deletes).toContainEqual({
+      domain: 'plugins',
+      itemId: 'kettu:failed',
+      status: 'failed',
+    })
+    expect(result.deletes).toContainEqual({
+      domain: 'memory',
+      itemId: 'project:alpha:note',
+      status: 'deferred',
+    })
+    expect(result.deletes).toContainEqual({
+      domain: 'optional',
+      itemId: 'routine:r-123456789012',
+      status: 'failed',
+    })
+  })
+
+  it('protects inaccessible credential stores during rollback and reports failed restore writes', async () => {
+    const settings = await SettingsStore.load(root)
+    let relay = 'active'
+    const adapter = new DesktopLocalSyncAdapter({
+      userDataPath: root,
+      settings,
+      ownRelayKey: {
+        read: async () => relay,
+        write: async (key) => {
+          if (key) throw new Error('secret in vendor response')
+          relay = ''
+        },
+      },
+    })
+    const snapshot = exportPortableWorkspace({ unavailableScopes: ['secrets.ownRelay'] })
+    await adapter.restoreBackupState(snapshot, { domains: ['secrets'] })
+    expect(relay).toBe('active')
+    const restored = exportPortableWorkspace({ secretsVault: { ownRelayKey: 'remote' } })
+    await expect(adapter.restoreBackupState(restored, { domains: ['secrets'] })).rejects.toThrow(
+      /credential/i,
+    )
+    expect(relay).toBe('active')
+    const unavailable = new DesktopLocalSyncAdapter({ userDataPath: root, settings })
+    expect((await unavailable.readLocalInput()).unavailableScopes).toEqual(
+      expect.arrayContaining([
+        'secrets.ownRelay',
+        'secrets.marketKeys',
+        'secrets.ssh',
+        'secrets.cloudflare',
+      ]),
+    )
+  })
+
   it('#5178: ownRelayKey.write(null) 删除磁盘文件防止重启复活，且 cloudflareToken 与 host_alias 全链路接通', async () => {
     const dir = path.join(root, 'secrets-hosts-5178')
     await mkdir(dir, { recursive: true })
@@ -2528,13 +2607,29 @@ describe('DesktopLocalSyncAdapter 回归修复验证 (#5173, #5175, #5176, #5177
         read: async () => {
           throw new Error('Sharing service is not ready')
         },
-        write: async () => {},
+        write: async () => {
+          throw new Error('failed with private material')
+        },
       },
       hostAliases: {
         list: () => null,
         apply: () => {},
       },
     })
+    const change = { domain: 'secrets', itemId: 'service:cloudflare-token' } as const
+    const failed = await unavailableAdapter.applyRemoteChanges({
+      settings: {},
+      upserts: [{ ...change, value: { kind: 'cloudflare_token', apiToken: cfToken } }],
+      deletes: [],
+    })
+    expect(failed.upserts).toContainEqual(expect.objectContaining({ ...change, status: 'failed' }))
+    expect(JSON.stringify(failed)).not.toContain('private material')
+    const removed = await unavailableAdapter.applyRemoteChanges({
+      settings: {},
+      upserts: [],
+      deletes: [change],
+    })
+    expect(removed.deletes).toContainEqual(expect.objectContaining({ ...change, status: 'failed' }))
     const unavailableInput = await unavailableAdapter.readLocalInput()
     expect(unavailableInput.unavailableScopes).toContain('secrets.cloudflare')
     expect(unavailableInput.unavailableScopes).toContain('hostsNetwork.hostAliases')

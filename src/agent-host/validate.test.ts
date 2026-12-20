@@ -1744,6 +1744,10 @@ describe('routine requests', () => {
 
   it('keeps the sessions of 100 runs unless the draft chooses another of the choices', () => {
     expect(posix['routines.create'](draft)).toMatchObject({ keptRunSessions: 100 })
+    expect(posix['routines.create']({ ...draft, reportMode: 'never' })).toMatchObject({
+      reportMode: 'never',
+    })
+    rejects(() => posix['routines.create']({ ...draft, reportMode: 'typo' }))
     expect(posix['routines.create']({ ...draft, keptRunSessions: 25 })).toMatchObject({
       keptRunSessions: 25,
     })
@@ -1759,6 +1763,11 @@ describe('routine requests', () => {
     })
     rejects(() => posix['routines.update']({ routineId, changes: { keptRunSessions: 0 } }))
     rejects(() => posix['routines.update']({ routineId, changes: { keptRunSessions: 1000 } }))
+    expect(posix['routines.update']({ routineId, changes: { reportMode: 'errors' } })).toEqual({
+      routineId,
+      changes: { reportMode: 'errors' },
+    })
+    rejects(() => posix['routines.update']({ routineId, changes: { reportMode: true } }))
   })
 
   it('validates botId on routine create and update', () => {

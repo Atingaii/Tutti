@@ -300,7 +300,12 @@
     "deleteWithSessions_other": "它的 {{count}} 个运行会话会一并删除。",
     "deleteNoSessions": "它没有运行会话。",
     "deleteConfirm": "删除",
-    "deleteFailed": "无法删除定时任务：{{error}}"
+    "deleteFailed": "无法删除定时任务：{{error}}",
+    "reportTitle": "任务结束后唤醒 Bot",
+    "reportHelp": "回报会让 Bot 主对话调用模型。运行记录、失败提醒和权限请求始终保留。",
+    "reportAlways": "每次回报",
+    "reportErrors": "仅失败时",
+    "reportNever": "从不唤醒"
   },
   "runsHint": {
     "now": "立即运行可以先试一次。",

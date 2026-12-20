@@ -732,7 +732,12 @@ export class MarketApi {
     const search = params.toString()
     const body = await this.json(`/directory${search ? `?${search}` : ''}`, { method: 'GET' })
     if (!Array.isArray(body?.items)) throw unexpected('directory')
-    return { items: body.items.map(parseListing), next: text(body.next) }
+    // An older host can still read supported items when a new listing type rolls out.
+    const items = body.items.filter((row: unknown) => {
+      const kind = record(row)?.kind
+      return typeof kind !== 'string' || kindOf(kind) !== null
+    })
+    return { items: items.map(parseListing), next: text(body.next) }
   }
 
   async listing(id: string): Promise<MarketListing> {

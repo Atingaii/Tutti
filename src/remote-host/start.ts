@@ -37,9 +37,14 @@ import { isAccountId, type WelcomeDaemonClientInfo } from '@shared/remote/protoc
 import { importKeyPair } from '@shared/remote/noise'
 import {
   isHostRelayRoute,
+  WSL_DAEMON_VERSION,
+  isWslStartupMode,
   parseSshAddress,
   parseSshManageAction,
+  parseWslDistroName,
+  parseWslManageAction,
   type SshManageResult,
+  type WslManageResult,
 } from '@shared/remote/hosts'
 import { parsePairingLink } from '@shared/remote/pairing'
 import { PUSH_URL } from '@shared/remote/push'
@@ -60,6 +65,7 @@ import {
   parseRelayInfo,
   relayHostId,
   relayInfoPath,
+  relayOrigin,
   relayTokenFamily,
   type HostRelay,
 } from '@shared/remote/relay'
@@ -83,6 +89,10 @@ import type { LogFn } from '../agent-host/storage'
 import { ActivityLog } from './activity'
 import { HostClient } from './client'
 import { DataLaneRouter, type OpenDataStreamOptions } from './data-lane'
+import {
+  bridgeRemoteDesktopDataLane,
+  type OpenRemoteDesktopLanePort,
+} from './device-remote-desktop'
 import { DeviceStore } from './devices'
 import { loadWorkspacePeers } from './peers'
 import { WorkspaceRelays } from './workspace-relays'
@@ -108,6 +118,10 @@ import {
   parseWaiting,
 } from './notifications'
 import { webPushStoreKey } from './web-push'
+import type {
+  RemoteDesktopBinaryViewerOpenParams,
+  RemoteDesktopViewerInbound,
+} from '@shared/remote-desktop'
 import { PairingCodes } from './pairing'
 import {
   attachPluginStreamBus,
@@ -115,6 +129,7 @@ import {
   type PluginStreamBus,
 } from './plugin-stream-bus'
 import { PluginRemoteBridge } from './plugin-remote'
+import { attachRemoteDesktopViewerPort } from './rd-viewer-bridge'
 import { jsonOf, openRelaySocket, readRelayInfo, relayRequest } from './relay-net'
 import { RemoteRegions } from './relay-regions'
 import { RelaySwitch } from './relay-switch'
@@ -174,6 +189,13 @@ export interface RemoteHostDeps {
   openTerminalPort(device: PortDevice): Promise<PortChannel | null>
   /** A port to the device host for a device's mobile devices, or null while it cannot run. */
   openDevicePort?(device: PortDevice): Promise<PortChannel | null>
+  /** A port to the Remote Desktop host service in main, or null where unsupported. */
+  openRemoteDesktopPort?(
+    device: PortDevice,
+    via: 'direct' | 'p2p' | 'relay',
+  ): Promise<PortChannel | null>
+  /** A binary Data Lane bridge port to main for `sh.kettu.remote-desktop` (`rd/control`, `rd/video`). */
+  openRemoteDesktopLanePort?: OpenRemoteDesktopLanePort
   /** A port to main for a host's device session; only the desktop app has one. */
   openMainPort?(hostId: string): Promise<PortChannel | null>
   /** 可选覆盖：是否允许已配对设备使用受控端口转发与端口发现（默认开启）。 */
@@ -204,6 +226,12 @@ export interface StartedRemoteHost {
   accept(transport: Transport): void
   /** 注册一个桌面窗口的远端事件直连端口。 */
   connectWindow(windowId: number, port: PortChannel<FromHosts>): void
+  /** 将一个桌面窗口的二进制远程桌面观看端口直接桥接到目标主机的 `rd/control` + `rd/video` 数据面。 */
+  openRemoteDesktopViewer(
+    hostId: string,
+    params: RemoteDesktopBinaryViewerOpenParams | undefined,
+    port: PortChannel<RemoteDesktopViewerInbound>,
+  ): void
   /** 主机侧持久化数据面流路由器（跨 `serve` 重启保留已注册的核心服务与插件处理器）。 */
   readonly dataLaneRouter: DataLaneRouter
   /** 主机侧受控回环端口转发与只读端口发现服务（core:forward / core:ports）。 */
@@ -273,6 +301,7 @@ export function startRemoteHost(
   // Serving starts and stops in the order main asks, each after the one before.
   let serving: Promise<Serving | null> = Promise.resolve(null)
   let client: HostClient | null = null
+  const peersReady = loadWorkspacePeers(log)
   const dataLaneRouter = new DataLaneRouter()
   const windowEvents = new DirectWindowEvents()
   let hostName = ''
@@ -608,6 +637,9 @@ export function startRemoteHost(
   inbox.register(dataLaneRouter)
   fileTransfer.register(dataLaneRouter)
   syncRelay.register(dataLaneRouter)
+  if (deps.openRemoteDesktopLanePort) {
+    bridgeRemoteDesktopDataLane(dataLaneRouter, deps.openRemoteDesktopLanePort, log)
+  }
   const pluginStreamBus = attachPluginStreamBus(dataLaneRouter, {
     openDataStream,
     permissions: remoteBridge.permissions,
@@ -661,6 +693,7 @@ export function startRemoteHost(
 
   async function serve(options: ServeOptions): Promise<Serving> {
     const { userDataPath, platform, appVersion, workspace } = init!
+    const dataPeers = await peersReady
     const staticKey = await importKeyPair(Buffer.from(options.privateKey, 'base64'))
     const uploads = path.join(userDataPath, 'remote', 'uploads')
     const [devices, activity] = await Promise.all([
@@ -755,7 +788,6 @@ export function startRemoteHost(
     const changed = (): void => {
       if (ready) send({ type: 'remote-host:status', status: status() })
     }
-    const dataPeers = workspace ? await loadWorkspacePeers(log) : null
     const server: RemoteServer = new RemoteServer({
       peers: () => dataPeers,
       ...(workspace
@@ -780,6 +812,8 @@ export function startRemoteHost(
       terminal,
       openTerminalPort: (device) => deps.openTerminalPort(device),
       openDevicePort: (device) => deps.openDevicePort?.(device) ?? Promise.resolve(null),
+      openRemoteDesktopPort: (device, via) =>
+        deps.openRemoteDesktopPort?.(device, via) ?? Promise.resolve(null),
       admin,
       changed,
       log,
@@ -852,13 +886,20 @@ export function startRemoteHost(
     notifications?.setWaiting(waiting)
     if (liveActivity) notifications?.setActivity(liveActivity)
     if (present !== null) notifications?.setPresent(present)
-    const acceptRelayDevice = (socket: WebSocket, node = 'main') =>
+    const acceptRelayDevice = (
+      socket: WebSocket,
+      node = 'main',
+      via: 'main-relay' | 'own-relay' | 'official-relay' = node === 'main'
+        ? 'main-relay'
+        : 'official-relay',
+    ) =>
       void webSocketTransport(socket, true).then(
-        (transport) => server.accept(transport, 'relay', node),
+        (transport) => server.accept(transport, via, node),
         () => {},
       )
     const relay = new RelaySwitch(() => {
       if (!relayKey || !relayId || !relayUrl) return null
+      const mainRelayOrigin = relayOrigin(relayUrl)
       const host = new RelayHost({
         main: relayUrl,
         id: relayId,
@@ -867,7 +908,14 @@ export function startRemoteHost(
         fetchInfo: (url, pin) => fetchRelayInfo(relayAddress(url), pin),
         // Each device the relay joins is a connection like a direct one, which may also ask to be
         // added as a device of the account.
-        accepted: (socket) => acceptRelayDevice(socket),
+        accepted: (socket, origin) =>
+          acceptRelayDevice(
+            socket,
+            'main',
+            mainRelayOrigin !== null && relayOrigin(origin) !== mainRelayOrigin
+              ? 'official-relay'
+              : 'main-relay',
+          ),
         profile: () =>
           (workspace ? trust?.active : discovery.on)
             ? hostProfile(staticKey.publicKey, server.options.host.name, platform)
@@ -912,7 +960,7 @@ export function startRemoteHost(
         key: relayKey,
         openSocket: openRelaySocket,
         fetchInfo: fetchRelayInfo,
-        accepted: (socket) => acceptRelayDevice(socket),
+        accepted: (socket) => acceptRelayDevice(socket, 'own', 'own-relay'),
         // 自建中继若宣告 `hosts` feature，则在开启可发现时上报主机 profile，供同中继免账号发现。
         profile: () =>
           discovery.on
@@ -1121,10 +1169,12 @@ export function startRemoteHost(
     device: NonNullable<Init['device']>,
   ): Promise<{ client: HostClient; report(): void }> {
     const { userDataPath, appVersion } = init!
+    const dataPeers = await peersReady
     const key = await importKeyPair(Buffer.from(device.privateKey, 'base64'))
     const hosts = init!.workspace ? HostStore.workspace() : await HostStore.load(userDataPath, log)
     let ready = false
     const started: HostClient = new HostClient({
+      wslDaemonVersion: WSL_DAEMON_VERSION,
       key,
       hosts,
       client: { kind: device.kind ?? 'desktop', version: appVersion, platform: device.platform },
@@ -1160,6 +1210,7 @@ export function startRemoteHost(
         }
       },
       pairing: (pairId, pairing) => send({ type: 'remote-host:host-pairing', pairId, pairing }),
+      onWslPid: (pid, alive) => send({ type: 'remote-host:wsl-pid', pid, alive }),
       reverse: {
         own: () => live?.ownHost() ?? null,
         grant: async (grant) => {
@@ -1190,6 +1241,8 @@ export function startRemoteHost(
         if (live?.loopback?.port === port) return true
         return false
       },
+      peers: () => dataPeers,
+      punched: (opened, reason) => regions?.punched(opened, reason),
       log,
     })
     if (clientPaceMs > 0) started.setPace(clientPaceMs)
@@ -2181,6 +2234,22 @@ export function startRemoteHost(
         withClient((c) => c.addSsh(pairId, address, typeof model === 'string' ? model : ''))
         break
       }
+      case 'remote-host:add-wsl-host': {
+        const { pairId, model } = message
+        const distro = parseWslDistroName(message.distro)
+        const startup = isWslStartupMode(message.startup) ? message.startup : 'on_launch'
+        if (!Number.isSafeInteger(pairId)) break
+        if (!distro) {
+          send({
+            type: 'remote-host:host-pairing',
+            pairId,
+            pairing: { state: 'failed', reason: 'wsl_failed' },
+          })
+          break
+        }
+        withClient((c) => c.addWsl(pairId, distro, startup, typeof model === 'string' ? model : ''))
+        break
+      }
       case 'remote-host:discover': {
         const { requestId } = message
         if (!Number.isSafeInteger(requestId)) break
@@ -2275,6 +2344,24 @@ export function startRemoteHost(
         if (!started) answer({ ok: false, reason: 'unknown_host' })
         break
       }
+      case 'remote-host:manage-wsl': {
+        const { requestId, id } = message
+        if (!Number.isSafeInteger(requestId)) break
+        const answer = (result: WslManageResult): void =>
+          send({ type: 'remote-host:wsl-managed', requestId, result })
+        const action = parseWslManageAction(message.action)
+        if (typeof id !== 'string' || !action) {
+          answer({ ok: false, reason: 'unknown_host' })
+          break
+        }
+        const started = withRunning(async () =>
+          answer(
+            client ? await client.manageWsl(id, action) : { ok: false, reason: 'unknown_host' },
+          ),
+        )
+        if (!started) answer({ ok: false, reason: 'unknown_host' })
+        break
+      }
       case 'remote-host:forward': {
         const { requestId, hostId, sessionId, forward, reservedPorts } = message
         if (!Number.isSafeInteger(requestId)) break
@@ -2341,6 +2428,13 @@ export function startRemoteHost(
     },
     connectWindow: (windowId, port) => {
       windowEvents.connectWindow(windowId, port)
+    },
+    openRemoteDesktopViewer: (hostId, params, port) => {
+      if (running) {
+        void running.then(() => attachRemoteDesktopViewerPort(client, hostId, params, port, log))
+        return
+      }
+      attachRemoteDesktopViewerPort(client, hostId, params, port, log)
     },
     dataLaneRouter,
     userForwards,

@@ -1,3 +1,4 @@
+import { usesPrivateAcp } from '@shared/agent-providers'
 // What every built-in agent shares: the types, the launch and detection helpers, and the list of
 // one module per agent in agents/.
 
@@ -64,6 +65,7 @@ import { QWEN } from './agents/qwen'
 import { SIGIT } from './agents/sigit'
 import { STAKPAK } from './agents/stakpak'
 import { VTCODE } from './agents/vtcode'
+import { TRAE } from './agents/trae'
 import { ZCODE } from './agents/zcode'
 import { listArchiveInstalls, programPath, type InstalledArchive } from './archive-install'
 import type { BinaryInstalls } from './binary-install'
@@ -227,6 +229,7 @@ export interface AgentDefinition {
   cli?: AdapterCli
   /** The variable that moves its configuration folder, which gives each agent a folder of its own. */
   configVariable?: string
+  folderVariables?: (folder: string) => Record<string, string>
   /**
    * Moves its configuration folder with a flag of its launch instead of a variable: an added
    * agent's process gets `flag <agent's folder>/<under>`. Its other commands have no such flag and
@@ -297,7 +300,7 @@ export interface MovedAccounts {
 }
 
 export function protocolOf(def: AgentDefinition): AgentProtocol {
-  return def.protocol ?? 'acp'
+  return def.protocol ?? (usesPrivateAcp(def.id) ? 'acp-folders' : 'acp')
 }
 
 // Re-exported so a definition is still read from the catalog that lists it.
@@ -352,6 +355,7 @@ export {
   STAKPAK,
   VTCODE,
   ZCODE,
+  TRAE,
 }
 
 /** The catalog; the fake agent exists only when main passes its path. */
@@ -406,6 +410,7 @@ export function buildCatalog(fakeAgentPath: string | null): AgentDefinition[] {
     FAST_AGENT,
     MINION,
     ZCODE,
+    TRAE,
   ]
   if (fakeAgentPath) catalog.push(fakeAgent(fakeAgentPath))
   return catalog
@@ -428,12 +433,20 @@ export function configFolders(
   for (const def of catalog) {
     const folder = settings.agents[def.id]?.configDir
     if (def.configVariable && folder)
-      folders[def.id] = { variable: def.configVariable, path: folder }
+      folders[def.id] = {
+        variable: def.configVariable,
+        path: folder,
+        also: def.folderVariables?.(folder),
+      }
   }
   for (const agent of settings.addedAgents) {
     const def = catalog.find((candidate) => candidate.id === harnessOf(agent.id))
     if (def?.configVariable)
-      folders[agent.id] = { variable: def.configVariable, path: agent.configDir }
+      folders[agent.id] = {
+        variable: def.configVariable,
+        path: agent.configDir,
+        also: def.folderVariables?.(agent.configDir),
+      }
   }
   return folders
 }

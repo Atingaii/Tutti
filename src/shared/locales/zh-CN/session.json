@@ -775,13 +775,16 @@
       "idle": "空闲"
     },
     "finished": {
-      "title": "已结束的子智能体",
-      "listLabel": "已结束的子智能体列表",
-      "filterPlaceholder": "筛选已结束的子智能体…",
-      "filterLabel": "筛选已结束的子智能体",
+      "title": "已结束",
+      "listLabel": "已结束的会话列表",
+      "filterPlaceholder": "筛选已结束会话…",
+      "filterLabel": "筛选已结束会话",
       "clearFilter": "清除筛选",
-      "noMatches": "没有匹配的已结束子智能体",
-      "showMore": "显示更多（还有 {{count}} 个更早的）"
+      "noMatches": "没有匹配的已结束会话",
+      "showMore": "显示更多（还有 {{count}} 个更早的）",
+      "archiveAll": "全部归档",
+      "archived_other": "已归档 {{count}} 个已结束会话",
+      "undo": "撤销"
     },
     "usage": {
       "totalTokens": "同组 Token",
@@ -3108,7 +3111,8 @@
       "settledRevoked_other": "已撤销 {{count}} 台服务器的 SSH 访问",
       "settledDenied_other": "已拒绝 {{count}} 台服务器的 SSH 访问",
       "settledTimeout": "SSH 访问申请已超时",
-      "settledCancelled": "SSH 访问申请已取消"
+      "settledCancelled": "SSH 访问申请已取消",
+      "revokeNotFoundToast": "未撤销 SSH 授权，该租约可能已过期或已结束。"
     },
     "exec": {
       "cardLabel": "SSH 命令执行审批",

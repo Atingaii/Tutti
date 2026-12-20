@@ -92,17 +92,4 @@ export function rowTotal(
   return row.input + row.output + (row.reasoning ?? 0) + row.cacheRead + row.cacheWrite
 }
 
-const EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'none'])
-
-/**
- * One name per model across agents: lower-cased, without a provider prefix (`openai/`), a
- * reasoning effort (`/high`), a context tag (`[1m]`) or a date suffix (`-20250929`, `-2026-03-05`).
- */
-export function normalizeModel(name: string | null | undefined): string {
-  let model = (name ?? '').trim().toLowerCase()
-  model = model.replace(/\[[^\]]*\]$/, '')
-  const parts = model.split('/').filter(Boolean)
-  if (parts.length > 1 && EFFORTS.has(parts[parts.length - 1]!)) parts.pop()
-  model = parts[parts.length - 1] ?? ''
-  return model.replace(/-\d{8}$/, '').replace(/-\d{4}-\d{2}-\d{2}$/, '')
-}
+export { normalizeModel } from '@shared/usage-pricing'

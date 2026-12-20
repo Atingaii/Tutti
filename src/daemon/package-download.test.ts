@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   downloadVerifiedPackage,
   PackageDownloadError,
+  writeAll,
   type PackageDownloadProgress,
 } from './package-download'
 
@@ -330,5 +331,93 @@ describe('downloadVerifiedPackage', () => {
 
     expect(requested).toEqual([`${SOURCE_A}/download/v0.2.0/${FILE_NAME}`])
     expect(readdirSync(tmpDir)).toEqual([])
+  })
+})
+
+describe('writeAll (#7683)', () => {
+  it('loops across partial FileHandle.write calls including subarray views and skips empty chunks', async () => {
+    const writes: Array<{ chunk: string; position: number | null | undefined }> = []
+    const handle = {
+      write: async (
+        buffer: Uint8Array,
+        offset = 0,
+        length = buffer.byteLength - offset,
+        position?: number | null,
+      ) => {
+        const take = Math.min(length, 3)
+        writes.push({
+          chunk: Buffer.from(buffer.subarray(offset, offset + take)).toString('utf8'),
+          position,
+        })
+        return { bytesWritten: take }
+      },
+    }
+
+    expect(await writeAll(handle, Buffer.alloc(0), 4)).toBe(0)
+    expect(writes).toEqual([])
+
+    const framed = Buffer.from('PREFIX:abcdefgh', 'utf8')
+    const slice = framed.subarray(7)
+    expect(await writeAll(handle, slice, 10)).toBe(8)
+    expect(writes).toEqual([
+      { chunk: 'abc', position: 10 },
+      { chunk: 'def', position: 13 },
+      { chunk: 'gh', position: 16 },
+    ])
+  })
+
+  it('rejects zero-progress, invalid bytesWritten, invalid startOffset, and aborted signals', async () => {
+    for (const bad of [0, -1, 1.5, Number.NaN, 9]) {
+      await expect(
+        writeAll(
+          { write: async () => ({ bytesWritten: bad }) },
+          Buffer.from('abcdefgh', 'utf8'),
+          0,
+        ),
+      ).rejects.toThrow(PackageDownloadError)
+    }
+
+    // Returning more than the remaining slice on a subsequent iteration must also fail.
+    let calls = 0
+    await expect(
+      writeAll(
+        {
+          write: async () => {
+            calls++
+            return { bytesWritten: calls === 1 ? 6 : 3 }
+          },
+        },
+        Buffer.from('abcdefgh', 'utf8'),
+        0,
+      ),
+    ).rejects.toThrow(/Invalid bytesWritten/)
+
+    for (const badOffset of [-1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER]) {
+      await expect(
+        writeAll(
+          { write: async () => ({ bytesWritten: 1 }) },
+          Buffer.from('ab', 'utf8'),
+          badOffset,
+        ),
+      ).rejects.toThrow(RangeError)
+    }
+
+    const abort = new AbortController()
+    let writeCalls = 0
+    await expect(
+      writeAll(
+        {
+          write: async () => {
+            writeCalls++
+            abort.abort(new Error('write aborted'))
+            return { bytesWritten: 3 }
+          },
+        },
+        Buffer.from('abcdefgh', 'utf8'),
+        0,
+        abort.signal,
+      ),
+    ).rejects.toThrow(/write aborted/)
+    expect(writeCalls).toBe(1)
   })
 })

@@ -1,4 +1,15 @@
-import type { HostEvent, HostMethod, HostParams, HostResult } from '@shared/agent-host'
+import {
+  resolveRemoteDispatchTargetHostId,
+  type ExecuteCrossHostDelegationInput,
+} from '@shared/cross-host-delegation'
+import type { Platform } from '@shared/platform'
+import type {
+  HostEvent,
+  HostMethod,
+  HostParams,
+  HostResult,
+  SessionSummary,
+} from '@shared/agent-host'
 import { hostConnections } from '@renderer/lib/host-connections'
 import { ARTIFACT_ID, artifactRef } from '@shared/artifacts'
 import { portErrorCode } from '@shared/port-rpc'
@@ -490,6 +501,8 @@ function isProjectCall(method: string): boolean {
 
 /** A host's result as the window names folders, with the sessions it lists learned. */
 export function fromHost(hostId: string, method: string, result: unknown): unknown {
+  // The origin can delegate to a third host. Only the caller knows which one owns the paths.
+  if (method === 'sessions.dispatchRemote') return result
   // A Bot's folders stay as its home host writes them, since its grants and requests name them
   // with the hosts as that host knows them; the Bots store reads them so.
   if (method.startsWith('bots.')) {
@@ -848,6 +861,149 @@ function qualifyWorktree(hostId: string, value: unknown): void {
       }
     }
   }
+}
+
+function retargetPath(targetHostId: string | null, value: string): string {
+  const raw = hostPath(value)
+  return targetHostId !== null ? onHost(targetHostId, raw) : raw
+}
+
+function retargetNonEmptyPath(targetHostId: string | null, value: string): string {
+  return value === '' ? '' : retargetPath(targetHostId, value)
+}
+
+function retargetWorktree(
+  targetHostId: string | null,
+  worktree: NonNullable<SessionSummary['worktree']>,
+): NonNullable<SessionSummary['worktree']> {
+  return {
+    ...worktree,
+    path: retargetNonEmptyPath(targetHostId, worktree.path),
+    ...(typeof worktree.cwd === 'string'
+      ? { cwd: retargetNonEmptyPath(targetHostId, worktree.cwd) }
+      : {}),
+    ...(Array.isArray(worktree.repositories)
+      ? {
+          repositories: worktree.repositories.map((entry) => ({
+            ...entry,
+            repo: retargetNonEmptyPath(targetHostId, entry.repo),
+            path: retargetNonEmptyPath(targetHostId, entry.path),
+          })),
+        }
+      : {}),
+    ...(Array.isArray(worktree.kept)
+      ? {
+          kept: worktree.kept.map((entry) => ({
+            ...entry,
+            repo: retargetNonEmptyPath(targetHostId, entry.repo),
+            path: retargetNonEmptyPath(targetHostId, entry.path),
+          })),
+        }
+      : {}),
+  }
+}
+
+/**
+ * Re-qualifies every host-scoped path field on a `SessionSummary` (`projectPath`, `projectOwner`,
+ * `folders`, `worktree`, `agentWorktree`) to match `targetHostId` (unqualified when null).
+ * Strips any prior `kettu-host:<other>:` prefix first so summaries forwarded through a different
+ * origin host never keep that host's prefix.
+ */
+export function retargetSessionSummary(
+  targetHostId: string | null,
+  summary: SessionSummary,
+): SessionSummary {
+  return {
+    ...summary,
+    projectPath: retargetPath(targetHostId, summary.projectPath),
+    ...(typeof summary.projectOwner === 'string'
+      ? { projectOwner: retargetPath(targetHostId, summary.projectOwner) }
+      : {}),
+    ...(Array.isArray(summary.folders)
+      ? { folders: summary.folders.map((folder) => retargetPath(targetHostId, folder)) }
+      : {}),
+    ...(summary.worktree ? { worktree: retargetWorktree(targetHostId, summary.worktree) } : {}),
+    ...(summary.agentWorktree
+      ? {
+          agentWorktree: {
+            ...summary.agentWorktree,
+            path: retargetNonEmptyPath(targetHostId, summary.agentWorktree.path),
+          },
+        }
+      : {}),
+  }
+}
+
+export interface DispatchManualCrossHostDelegationDeps {
+  requestAt?: typeof hostAt
+  getSelfHostId?: () => string | null
+  upsertSession?: (summary: SessionSummary) => void
+  learnSessionHost?: (hostId: string, sessionId: string) => void
+  forgetSessionHost?: (sessionId: string) => void
+  language?: () => string | undefined
+  emptyTaskError?: () => string
+  localHostUnavailableError?: () => string
+}
+
+/**
+ * Core manual cross-host delegation dispatcher: translates `(originHostId, targetHostId)` into the
+ * origin host's perspective (resolving this computer's paired `selfHostId` when delegating from a
+ * remote session back to this computer), invokes `sessions.dispatchRemote`, and re-normalizes every
+ * host-scoped path field and `sessionHosts` entry against the true target host.
+ */
+export async function dispatchManualCrossHostDelegation(
+  input: ExecuteCrossHostDelegationInput,
+  deps: DispatchManualCrossHostDelegationDeps = {},
+): Promise<{ delegationId: string; summary: SessionSummary }> {
+  const promptText = input.promptText.trim()
+  if (!promptText) {
+    throw new Error(deps.emptyTaskError?.() ?? i18n.t('composer:crossHostDelegation.emptyTask'))
+  }
+  const requestAt = deps.requestAt ?? hostAt
+  const selfHostId = input.selfHostId ?? deps.getSelfHostId?.() ?? null
+  const targetHostId = resolveRemoteDispatchTargetHostId({
+    originHostId: input.originHostId,
+    targetHostId: input.targetHostId,
+    selfHostId,
+  })
+  if (targetHostId === undefined) {
+    throw new Error(
+      deps.localHostUnavailableError?.() ??
+        i18n.t('composer:crossHostDelegation.localHostUnavailable'),
+    )
+  }
+  const rawProjectPath = input.targetProjectPath === null ? null : hostPath(input.targetProjectPath)
+  const language = deps.language ? deps.language() : i18n.language || undefined
+  const result = await requestAt(input.originHostId, 'sessions.dispatchRemote', {
+    originSessionId: input.originSessionId,
+    targetHostId,
+    targetHostName: input.targetHostName,
+    ...(input.targetHostPlatform
+      ? { targetHostPlatform: input.targetHostPlatform as Platform }
+      : {}),
+    targetProjectPath: rawProjectPath,
+    targetProjectName: input.targetProjectName,
+    targetAgentId: input.targetAgentId,
+    targetAgentName: input.targetAgentName,
+    taskText: input.taskText,
+    promptText,
+    ...(input.mode ? { mode: input.mode } : {}),
+    ...(input.worktree ? { worktree: true } : {}),
+    ...(language ? { language } : {}),
+  })
+
+  const effectiveTargetHostId = input.targetHostId
+  const qualifiedSummary = retargetSessionSummary(effectiveTargetHostId, result.summary)
+
+  if (effectiveTargetHostId !== null) {
+    if (deps.learnSessionHost) deps.learnSessionHost(effectiveTargetHostId, qualifiedSummary.id)
+    else learnSessionHosts(effectiveTargetHostId, [qualifiedSummary.id])
+  } else {
+    if (deps.forgetSessionHost) deps.forgetSessionHost(qualifiedSummary.id)
+    else forgetSessionHost(qualifiedSummary.id)
+  }
+  deps.upsertSession?.(qualifiedSummary)
+  return { delegationId: result.delegationId, summary: qualifiedSummary }
 }
 
 function qualifyAgentInboxItem(hostId: string, value: unknown): void {

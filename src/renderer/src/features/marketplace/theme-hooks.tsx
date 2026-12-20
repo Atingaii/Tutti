@@ -1,3 +1,5 @@
+import type { CommunityItem } from '@shared/market-community'
+import { useInstallReview } from './install-review-context'
 // Shared theme helpers and install/update/use hook for Marketplace theme cards and detail pages.
 
 import { useState } from 'react'
@@ -82,7 +84,12 @@ export function summaryContrastTotal(contrast: MarketThemeSummary['contrast'] | 
 }
 
 /** Shared Marketplace theme install/update/use action state with conflict dialog handling. */
-export function useMarketplaceThemeAction(listingId: string, name: string) {
+export function useMarketplaceThemeAction(
+  item: Pick<CommunityItem, 'id' | 'version' | 'official' | 'handle' | 'name' | 'kind'>,
+  name: string,
+) {
+  const review = useInstallReview()
+  const listingId = item.id
   const { t } = useTranslation('marketplace')
   const reason = useReason()
   const scope = useHostScope()
@@ -129,7 +136,9 @@ export function useMarketplaceThemeAction(listingId: string, name: string) {
     }
   }
 
-  const install = async (options?: { update?: boolean; use?: boolean }) => {
+  const install = (options?: { update?: boolean; use?: boolean }) =>
+    review(item, () => void installConfirmed(options))
+  const installConfirmed = async (options?: { update?: boolean; use?: boolean }) => {
     if (busy) return
     const mode = options?.update ? 'update' : 'install'
     setBusy(mode)

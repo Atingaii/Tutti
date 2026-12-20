@@ -1734,6 +1734,7 @@ export interface BotRequestSource {
   handoffId?: string
   /** Linked Routine and run IDs when triggered from a scheduled Routine. */
   routineId?: string
+  reportMode?: import('./routines').ReportMode
   runId?: string
   /** What someone outside asked, or a webhook's instruction, for the notice in the main chat. */
   asked?: string

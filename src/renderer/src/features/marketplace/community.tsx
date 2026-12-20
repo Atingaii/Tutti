@@ -1,3 +1,5 @@
+import { useInstallReview } from './install-review-context'
+import { MultiInstall } from './multi-install'
 import { McpInstalledHeaderActions, McpInstalledPage } from './mcp-server-page'
 // The Tutti Marketplace in the directory: what people published, at the Community trust level,
 // and the account's own Only me items. Their rows, install forms and listing, which install and
@@ -27,12 +29,7 @@ import {
   type BundleRef,
   type CommunityWorkflow,
 } from '@shared/market-community'
-import {
-  communityName,
-  communityDescription,
-  workspacePublisher,
-  builtinDescription,
-} from './builtin-title'
+import { communityName, communityDescription, workspacePublisher } from './builtin-title'
 import type { MarketListing, PublishAdds, PublishKind } from '@shared/market-publish'
 import { displayTitle, type CatalogServer } from '@shared/marketplace'
 import { Dropdown, Icon } from '@renderer/components/affect/app-shell'
@@ -790,7 +787,12 @@ function ListedOther({
             {preview ? (
               <PreviewInstall listing={listing} />
             ) : (
-              <Actions listing={listing} server={server} bundle={bundle} tab={tab} back={back} />
+              <>
+                <Actions listing={listing} server={server} bundle={bundle} tab={tab} back={back} />
+                {(listing.kind === 'skill' || (server && !bundle)) && (
+                  <MultiInstall key={listing.id + ':' + listing.version} listing={listing} />
+                )}
+              </>
             )}
             {overflowItems.length > 0 && (
               <Dropdown
@@ -851,9 +853,7 @@ function ListedOther({
                 className="mx-prose mx-prose--pre"
                 lang={resolvedAbout.englishFallback ? 'en' : undefined}
               >
-                {workspacePublisher(listing)
-                  ? builtinDescription(resolvedAbout.text)
-                  : resolvedAbout.text}
+                {resolvedAbout.text}
               </p>
             </>
           )}
@@ -1124,6 +1124,7 @@ function Actions({
   const busy = useBusy(busyKey('community', listing.id))
   const skillBusy = useBusy(busyKey('skill', id))
   const mcpBusy = useBusy(busyKey('mcp', id))
+  const review = useInstallReview()
   const [mcpDialogOpen, setMcpDialogOpen] = useState(false)
   const standing = {
     state: 'listed' as const,
@@ -1154,10 +1155,14 @@ function Actions({
         loading={skillBusy}
         onClick={() =>
           !skillBusy &&
-          void installSkill(scope, { kind: 'kettu', id: listing.id }, 'all', id, {
-            changeAgents: (installedId) =>
-              requestQuickAgents({ kind: 'skill', id: installedId, hostId: scope.hostId }),
-          })
+          review(
+            listing,
+            () =>
+              void installSkill(scope, { kind: 'kettu', id: listing.id }, 'all', id, {
+                changeAgents: (installedId) =>
+                  requestQuickAgents({ kind: 'skill', id: installedId, hostId: scope.hostId }),
+              }),
+          )
         }
       >
         {skillBusy ? t('install.installing') : t('row.install')}
@@ -1172,7 +1177,8 @@ function Actions({
         variant="primary"
         loading={busy}
         onClick={() =>
-          !busy && void addCommunityWorkflow(scope, listing, { tab, stay: true, approve: true })
+          !busy &&
+          review(listing, () => void addCommunityWorkflow(scope, listing, { tab, stay: true }))
         }
       >
         {busy ? t('install.installing') : t('row.install')}
@@ -1205,15 +1211,19 @@ function Actions({
               setMcpDialogOpen(true)
               return
             }
-            void installServer(
-              scope,
-              server,
-              'all',
-              {},
-              {
-                changeAgents: () =>
-                  requestQuickAgents({ kind: 'mcp', id: server.id, hostId: scope.hostId }),
-              },
+            review(
+              listing,
+              () =>
+                void installServer(
+                  scope,
+                  server,
+                  'all',
+                  {},
+                  {
+                    changeAgents: () =>
+                      requestQuickAgents({ kind: 'mcp', id: server.id, hostId: scope.hostId }),
+                  },
+                ),
             )
           }}
         >

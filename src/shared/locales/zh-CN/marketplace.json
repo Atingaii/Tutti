@@ -1742,7 +1742,12 @@
       "heldBanner": "{{count}} 个工具在 {{date}} 变了，接受之前不交给智能体",
       "noteBanner": "{{count}} 个工具在 {{date}} 变了。来源可信，只提示，智能体照常能用。",
       "byAgentBanner": "{{count}} 个工具在 {{date}} 变了。这个服务器由各个智能体自己跑，Tutti 拦不住。",
-      "reviewChanges": "查看变化"
+      "reviewChanges": "查看变化",
+      "callsLoadFailed": "无法加载调用记录。",
+      "callsRefreshFailed": "刷新调用记录失败，当前显示的为上次加载的内容，可能已过期。",
+      "retry": "重试",
+      "logsLoadFailed": "无法加载日志。",
+      "logsRefreshFailed": "刷新日志失败，当前显示的为上次加载的内容，可能已过期。"
     },
     "heldTag": "{{count}} 个工具有变化，已扣下",
     "changedTag": "{{count}} 个工具有变化",

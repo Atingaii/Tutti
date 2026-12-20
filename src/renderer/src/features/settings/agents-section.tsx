@@ -571,12 +571,10 @@ function AddAgentDialog({
               isAddedAgy ? { sharedConfig: sharedConfig === true } : undefined,
             ),
           enableDefaultAgent: (id, proxy) =>
-            useSettingsStore
-              .getState()
-              .update({
-                agents: { [id]: { enabled: true, hidden: false } },
-                ...(proxy ? { agentProxies: { [id]: proxy } } : {}),
-              }),
+            useSettingsStore.getState().update({
+              agents: { [id]: { enabled: true, hidden: false } },
+              ...(proxy ? { agentProxies: { [id]: proxy } } : {}),
+            }),
           setAgentProxy: (id, proxy) =>
             useSettingsStore.getState().update({ agentProxies: { [id]: proxy } }),
           setAgentColor: (id, color) => api.settings.setAgentColor(id, color),

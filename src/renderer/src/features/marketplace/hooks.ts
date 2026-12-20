@@ -1,3 +1,4 @@
+import { isPageHidden, subscribePageVisibility } from '@renderer/lib/page-visibility'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
@@ -339,4 +340,33 @@ export function useMcpInsight(server: MarketServer): McpServerInsight | null {
 export function useMcpToolChanges(serverId: string): McpToolChanges | null {
   const { useMarketplaceStore } = useHostScope()
   return useMarketplaceStore((s) => s.mcpToolChanges[serverId] ?? null)
+}
+
+export function startVisiblePoll(read: () => void, intervalMs: number): () => void {
+  let timer: ReturnType<typeof setInterval> | null = null
+  const start = () => {
+    if (timer !== null) return
+    timer = setInterval(read, intervalMs)
+  }
+  const stop = () => {
+    if (timer === null) return
+    clearInterval(timer)
+    timer = null
+  }
+  if (!isPageHidden()) {
+    read()
+    start()
+  }
+  const unsubscribe = subscribePageVisibility((hidden) => {
+    if (hidden) {
+      stop()
+    } else {
+      read()
+      start()
+    }
+  })
+  return () => {
+    unsubscribe()
+    stop()
+  }
 }

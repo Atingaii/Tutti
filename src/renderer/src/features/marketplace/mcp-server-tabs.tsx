@@ -1,8 +1,9 @@
 // What a kept MCP server's page shows of it as Tutti runs it: the instances running and who gets
 // it on Overview, then its tools, its recent calls and its processes' logs, each in a tab.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowDown01Icon,
   ArrowRight01Icon,
@@ -21,6 +22,13 @@ import type {
   McpServerLog,
   McpToolInfo,
 } from '@shared/mcp-insight'
+import {
+  createMcpPollRunner,
+  createMcpPollState,
+  mcpPollViewState,
+  scopeMcpPollState,
+  type McpPollState,
+} from '@shared/mcp-poll'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/affect/button'
 import { SegmentedControl } from '@renderer/components/affect/segmented-control'
@@ -46,7 +54,7 @@ import { useSessionsStore } from '@renderer/stores/sessions'
 import { openSession } from '@renderer/stores/view'
 import { changeServer, goesTo, setServerAgents } from './actions'
 import { McpToolChangesBanner, McpToolChangesDialog } from './mcp-tool-changes'
-import { useAgentName, useMcpToolChanges } from './hooks'
+import { startVisiblePoll, useAgentName, useMcpToolChanges } from './hooks'
 import { McpSignIn } from './mcp-library'
 import { homeShort } from './model'
 
@@ -57,16 +65,27 @@ export function McpRunning({ server }: { server: MarketServer }) {
   const { t } = useTranslation('marketplace')
   const { request } = useHostScope()
   const [instances, setInstances] = useState<McpInstanceInfo[] | null>(null)
-  const read = useCallback(() => {
-    request('market.mcpInstances', { serverId: server.id })
-      .then(setInstances)
-      .catch(() => setInstances([]))
-  }, [request, server.id])
+  const lastJsonRef = useRef<string | undefined>(undefined)
+  const mountedRef = useRef(true)
   useEffect(() => {
-    read()
-    const timer = setInterval(read, REFRESH_MS)
-    return () => clearInterval(timer)
-  }, [read])
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+  const applyInstances = useCallback((next: McpInstanceInfo[]) => {
+    if (!mountedRef.current) return
+    const serialized = JSON.stringify(next)
+    if (serialized === lastJsonRef.current) return
+    lastJsonRef.current = serialized
+    setInstances(next)
+  }, [])
+  const read = useCallback(() => {
+    void request('market.mcpInstances', { serverId: server.id })
+      .then(applyInstances)
+      .catch(() => applyInstances([]))
+  }, [request, server.id, applyInstances])
+  useEffect(() => startVisiblePoll(read, REFRESH_MS), [read])
   const running = (instances ?? []).filter((instance) => instance.running)
   const stop = (instance: McpInstanceInfo) => {
     request('market.mcpStop', { serverId: server.id, instance: instance.id })
@@ -395,36 +414,96 @@ function SearchField({
   )
 }
 
+function McpPollErrorBanner({
+  title,
+  detail,
+  stale = false,
+  retrying,
+  onRetry,
+}: {
+  title: string
+  detail: string
+  stale?: boolean
+  retrying: boolean
+  onRetry(): void
+}) {
+  const { t } = useTranslation('marketplace')
+  return (
+    <div className="k-mcp-error" role="alert" data-stale={stale ? '' : undefined}>
+      <div>
+        <strong>{title}</strong>
+        {detail && <p>{detail}</p>}
+      </div>
+      <Button size="sm" variant="secondary" disabled={retrying} onClick={onRetry}>
+        {t('mcp.page.retry')}
+      </Button>
+    </div>
+  )
+}
+
 const RANGES = { hour: 3_600_000, day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000 }
 type Range = keyof typeof RANGES
 
 /** A server's recent calls: metadata only, what was sent and returned staying in the session. */
 export function McpCallsTab({ server }: { server: MarketServer }) {
   const { t } = useTranslation('marketplace')
-  const { request } = useHostScope()
+  const { hostId, request } = useHostScope()
   const [failed, setFailed] = useState(false)
   const [range, setRange] = useState<Range>('day')
   const [query, setQuery] = useState('')
-  const [calls, setCalls] = useState<McpCallRecord[] | null>(null)
+  const trimmedQuery = query.trim()
+  const scopeKey = `${hostId ?? 'local'}\0${server.id}`
+  const queryKey = JSON.stringify([scopeKey, failed, range, trimmedQuery])
+  const [rawPollState, setPollState] = useState<McpPollState<McpCallRecord>>(() =>
+    createMcpPollState(scopeKey),
+  )
   const [open, setOpen] = useState<number | null>(null)
+  const [retryingKey, setRetryingKey] = useState<string | null>(null)
+  const retryRef = useRef<(() => Promise<void>) | null>(null)
+
   useEffect(() => {
-    let live = true
-    const read = () =>
-      request('market.mcpCalls', {
-        serverId: server.id,
-        failed,
-        since: Date.now() - RANGES[range],
-        ...(query.trim() ? { query: query.trim() } : {}),
-      })
-        .then((result) => live && setCalls(result.calls))
-        .catch(() => live && setCalls([]))
-    void read()
-    const timer = setInterval(() => void read(), REFRESH_MS)
+    const runner = createMcpPollRunner<McpCallRecord>({
+      scopeKey,
+      queryKey,
+      fetch: async () => {
+        const result = await request('market.mcpCalls', {
+          serverId: server.id,
+          failed,
+          since: Date.now() - RANGES[range],
+          ...(trimmedQuery ? { query: trimmedQuery } : {}),
+        })
+        return result.calls
+      },
+      formatError: errorMessage,
+      onUpdate: setPollState,
+    })
+    const poll = () => runner.poll()
+    retryRef.current = poll
+    const stopPoll = startVisiblePoll(() => {
+      void poll()
+    }, REFRESH_MS)
     return () => {
-      live = false
-      clearInterval(timer)
+      retryRef.current = null
+      runner.dispose()
+      stopPoll()
     }
-  }, [request, server.id, failed, range, query])
+  }, [request, server.id, scopeKey, queryKey, failed, range, trimmedQuery])
+
+  const pollState = scopeMcpPollState(rawPollState, scopeKey)
+  const calls = pollState.items
+  const pollError = pollState.error
+  const view = mcpPollViewState(pollState)
+  const retrying = retryingKey === queryKey
+  const retry = () => {
+    const run = retryRef.current
+    if (!run || retrying) return
+    const key = queryKey
+    setRetryingKey(key)
+    void run().finally(() => {
+      setRetryingKey((current) => (current === key ? null : current))
+    })
+  }
+
   return (
     <section className="k-mcp-server-card">
       <div className="k-mcp-toolbar">
@@ -464,32 +543,52 @@ export function McpCallsTab({ server }: { server: MarketServer }) {
         </Select>
         <SearchField value={query} onChange={setQuery} label={t('mcp.page.searchCalls')} />
       </div>
-      {calls === null ? null : calls.length === 0 ? (
-        <p className="k-mcp-muted">{t(failed ? 'mcp.page.noFailed' : 'mcp.page.noCalls')}</p>
-      ) : (
-        <table className="k-mcp-calls">
-          <thead>
-            <tr>
-              <th>{t('mcp.page.col.time')}</th>
-              <th>{t('mcp.page.col.tool')}</th>
-              <th>{t('mcp.page.col.session')}</th>
-              <th className="k-mcp-num">{t('mcp.page.col.duration')}</th>
-              <th className="k-mcp-num">{t('mcp.page.col.size')}</th>
-              <th>{t('mcp.page.col.result')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {calls.map((call, i) => (
-              <CallRow
-                key={`${call.at}-${i}`}
-                server={server}
-                call={call}
-                open={open === i}
-                toggle={() => setOpen(open === i ? null : i)}
-              />
-            ))}
-          </tbody>
-        </table>
+      {view === 'error' ? (
+        <McpPollErrorBanner
+          title={t('mcp.page.callsLoadFailed')}
+          detail={pollError ?? ''}
+          retrying={retrying}
+          onRetry={retry}
+        />
+      ) : view === 'loading' ? null : (
+        <>
+          {pollError !== null && (
+            <McpPollErrorBanner
+              stale
+              title={t('mcp.page.callsRefreshFailed')}
+              detail={pollError}
+              retrying={retrying}
+              onRetry={retry}
+            />
+          )}
+          {view === 'empty' ? (
+            <p className="k-mcp-muted">{t(failed ? 'mcp.page.noFailed' : 'mcp.page.noCalls')}</p>
+          ) : (
+            <table className="k-mcp-calls">
+              <thead>
+                <tr>
+                  <th>{t('mcp.page.col.time')}</th>
+                  <th>{t('mcp.page.col.tool')}</th>
+                  <th>{t('mcp.page.col.session')}</th>
+                  <th className="k-mcp-num">{t('mcp.page.col.duration')}</th>
+                  <th className="k-mcp-num">{t('mcp.page.col.size')}</th>
+                  <th>{t('mcp.page.col.result')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {calls!.map((call, i) => (
+                  <CallRow
+                    key={`${call.at}-${i}`}
+                    server={server}
+                    call={call}
+                    open={open === i}
+                    toggle={() => setOpen(open === i ? null : i)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
       )}
       <p className="k-mcp-muted k-mcp-foot">{t('mcp.page.callsKept')}</p>
     </section>
@@ -607,29 +706,103 @@ const ERROR = /\b(error|fatal|exception|panic|traceback)\b/i
 /** A command server's stderr, per instance, the last 1 MB each, its keys masked. */
 export function McpLogsTab({ server }: { server: MarketServer }) {
   const { t } = useTranslation('marketplace')
-  const { request } = useHostScope()
-  const [logs, setLogs] = useState<McpServerLog[] | null>(null)
+  const { hostId, request } = useHostScope()
+  const scopeKey = `${hostId ?? 'local'}\0${server.id}`
+  const [rawPollState, setPollState] = useState<McpPollState<McpServerLog>>(() =>
+    createMcpPollState(scopeKey),
+  )
   const [chosen, setChosen] = useState<string | null>(null)
+  const [retryingKey, setRetryingKey] = useState<string | null>(null)
+  const retryRef = useRef<(() => Promise<void>) | null>(null)
+
   useEffect(() => {
-    let live = true
-    const read = () =>
-      request('market.mcpLogs', { serverId: server.id })
-        .then((found) => live && setLogs(found))
-        .catch(() => live && setLogs([]))
-    void read()
-    const timer = setInterval(() => void read(), REFRESH_MS)
+    const runner = createMcpPollRunner<McpServerLog>({
+      scopeKey,
+      queryKey: scopeKey,
+      fetch: () => request('market.mcpLogs', { serverId: server.id }),
+      formatError: errorMessage,
+      onUpdate: setPollState,
+    })
+    const poll = () => runner.poll()
+    retryRef.current = poll
+    const stopPoll = startVisiblePoll(() => {
+      void poll()
+    }, REFRESH_MS)
     return () => {
-      live = false
-      clearInterval(timer)
+      retryRef.current = null
+      runner.dispose()
+      stopPoll()
     }
-  }, [request, server.id])
-  const sessions = useSessionsStore((s) => s.byId)
-  if (logs === null) return null
-  if (logs.length === 0) return <p className="k-mcp-muted k-mcp-empty">{t('mcp.page.noLogs')}</p>
-  const log = logs.find((item) => item.instance === chosen) ?? logs.at(-1)!
+  }, [request, server.id, scopeKey])
+
+  const pollState = scopeMcpPollState(rawPollState, scopeKey)
+  const logs = pollState.items
+  const pollError = pollState.error
+  const view = mcpPollViewState(pollState)
+  const retrying = retryingKey === scopeKey
+  const retry = () => {
+    const run = retryRef.current
+    if (!run || retrying) return
+    const key = scopeKey
+    setRetryingKey(key)
+    void run().finally(() => {
+      setRetryingKey((current) => (current === key ? null : current))
+    })
+  }
+
+  const logSessionIds = useMemo(
+    () =>
+      logs
+        ? [...new Set(logs.map((item) => item.sessionId).filter((id): id is string => Boolean(id)))]
+        : [],
+    [logs],
+  )
+  const sessionTitles = useSessionsStore(
+    useShallow((s) => {
+      const titles: Record<string, string | null | undefined> = {}
+      for (const id of logSessionIds) {
+        titles[id] = s.byId[id]?.title
+      }
+      return titles
+    }),
+  )
+  if (view === 'loading') return null
+  if (view === 'error') {
+    return (
+      <section className="k-mcp-server-card">
+        <McpPollErrorBanner
+          title={t('mcp.page.logsLoadFailed')}
+          detail={pollError ?? ''}
+          retrying={retrying}
+          onRetry={retry}
+        />
+        <p className="k-mcp-muted k-mcp-foot">{t('mcp.page.logsMasked')}</p>
+      </section>
+    )
+  }
+  if (view === 'empty') {
+    if (pollError !== null) {
+      return (
+        <section className="k-mcp-server-card">
+          <McpPollErrorBanner
+            stale
+            title={t('mcp.page.logsRefreshFailed')}
+            detail={pollError}
+            retrying={retrying}
+            onRetry={retry}
+          />
+          <p className="k-mcp-muted">{t('mcp.page.noLogs')}</p>
+          <p className="k-mcp-muted k-mcp-foot">{t('mcp.page.logsMasked')}</p>
+        </section>
+      )
+    }
+    return <p className="k-mcp-muted k-mcp-empty">{t('mcp.page.noLogs')}</p>
+  }
+  const activeLogs = logs!
+  const log = activeLogs.find((item) => item.instance === chosen) ?? activeLogs.at(-1)!
   const label = (item: McpServerLog) =>
     [
-      (item.sessionId && sessions[item.sessionId]?.title) || homeShort(item.folder),
+      (item.sessionId && sessionTitles[item.sessionId]) || homeShort(item.folder),
       item.running ? t('mcp.page.live') : t('mcp.page.ended'),
     ].join(' · ')
   const copy = () => {
@@ -643,17 +816,19 @@ export function McpLogsTab({ server }: { server: MarketServer }) {
       <div className="k-mcp-toolbar">
         <Select
           value={log.instance}
-          items={logs.map((item) => ({ value: item.instance, label: label(item) }))}
+          items={activeLogs.map((item) => ({ value: item.instance, label: label(item) }))}
           onValueChange={(next) => next && setChosen(next)}
         >
           <SelectTrigger aria-label={t('mcp.page.instance')} className="ui-ss-select k-select">
             <SelectValue>
-              {(value: string | null) => label(logs.find((item) => item.instance === value) ?? log)}
+              {(value: string | null) =>
+                label(activeLogs.find((item) => item.instance === value) ?? log)
+              }
             </SelectValue>
           </SelectTrigger>
           <SelectContent align="start">
             <SelectGroup>
-              {logs.map((item) => (
+              {activeLogs.map((item) => (
                 <SelectItem key={item.instance} value={item.instance}>
                   {label(item)}
                 </SelectItem>
@@ -665,6 +840,15 @@ export function McpLogsTab({ server }: { server: MarketServer }) {
           {t('mcp.page.copy')}
         </Button>
       </div>
+      {pollError !== null && (
+        <McpPollErrorBanner
+          stale
+          title={t('mcp.page.logsRefreshFailed')}
+          detail={pollError}
+          retrying={retrying}
+          onRetry={retry}
+        />
+      )}
       {log.text === '' ? (
         <p className="k-mcp-muted">{t('mcp.page.emptyLog')}</p>
       ) : (

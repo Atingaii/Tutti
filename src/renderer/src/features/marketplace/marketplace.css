@@ -2475,6 +2475,13 @@
   outline: none;
 }
 
+.k-mcp-calls-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
 .k-mcp-calls {
   width: 100%;
   border-collapse: collapse;

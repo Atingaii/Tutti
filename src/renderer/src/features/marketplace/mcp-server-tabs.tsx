@@ -564,29 +564,36 @@ export function McpCallsTab({ server }: { server: MarketServer }) {
           {view === 'empty' ? (
             <p className="k-mcp-muted">{t(failed ? 'mcp.page.noFailed' : 'mcp.page.noCalls')}</p>
           ) : (
-            <table className="k-mcp-calls">
-              <thead>
-                <tr>
-                  <th>{t('mcp.page.col.time')}</th>
-                  <th>{t('mcp.page.col.tool')}</th>
-                  <th>{t('mcp.page.col.session')}</th>
-                  <th className="k-mcp-num">{t('mcp.page.col.duration')}</th>
-                  <th className="k-mcp-num">{t('mcp.page.col.size')}</th>
-                  <th>{t('mcp.page.col.result')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {calls!.map((call, i) => (
-                  <CallRow
-                    key={`${call.at}-${i}`}
-                    server={server}
-                    call={call}
-                    open={open === i}
-                    toggle={() => setOpen(open === i ? null : i)}
-                  />
-                ))}
-              </tbody>
-            </table>
+            <div
+              className="k-mcp-calls-scroll"
+              role="region"
+              aria-label={t('mcp.tabs.calls')}
+              tabIndex={0}
+            >
+              <table className="k-mcp-calls">
+                <thead>
+                  <tr>
+                    <th>{t('mcp.page.col.time')}</th>
+                    <th>{t('mcp.page.col.tool')}</th>
+                    <th>{t('mcp.page.col.session')}</th>
+                    <th className="k-mcp-num">{t('mcp.page.col.duration')}</th>
+                    <th className="k-mcp-num">{t('mcp.page.col.size')}</th>
+                    <th>{t('mcp.page.col.result')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {calls!.map((call, i) => (
+                    <CallRow
+                      key={`${call.at}-${i}`}
+                      server={server}
+                      call={call}
+                      open={open === i}
+                      toggle={() => setOpen(open === i ? null : i)}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}

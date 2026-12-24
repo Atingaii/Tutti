@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-17",
+  "asOf": "2026-12-24",
   "models": {
     "abliterated-model": {
       "input": 0.000001,
@@ -14,6 +14,12 @@
       "cacheWrite": 0
     },
     "abliterated-model-large-flash": {
+      "input": 0.000001,
+      "output": 0.000002,
+      "cacheRead": 1e-7,
+      "cacheWrite": 0
+    },
+    "abliterated-model-large-flash-v2": {
       "input": 0.000001,
       "output": 0.000002,
       "cacheRead": 1e-7,
@@ -336,6 +342,13 @@
       "cacheWrite": 0.000005,
       "cacheWrite1h": 0.000008
     },
+    "anthropic.claude-opus-5-6": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 2e-7,
+      "cacheWrite": 0.000005,
+      "cacheWrite1h": 0.000008
+    },
     "anthropic.claude-sonnet-4-20250514-v1:0": {
       "input": 0.000003,
       "output": 0.000015,
@@ -364,6 +377,13 @@
       "cacheWrite1h": 0.000004
     },
     "anthropic.claude-sonnet-5-5": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 1e-7,
+      "cacheWrite": 0.0000025,
+      "cacheWrite1h": 0.000004
+    },
+    "anthropic.claude-sonnet-5-6": {
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 1e-7,
@@ -512,6 +532,12 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
+    "arlen-1": {
+      "input": 0.000003,
+      "output": 0.00001,
+      "cacheRead": 3e-7,
+      "cacheWrite": 0
+    },
     "au.anthropic.claude-fable-5": {
       "input": 0.000011,
       "output": 0.000055,
@@ -628,8 +654,8 @@
       "cacheWrite": 0
     },
     "beam-1.0-501b-a23b": {
-      "input": 4e-7,
-      "output": 0.0000012,
+      "input": 2.6e-7,
+      "output": 0.000001,
       "cacheRead": 4e-8,
       "cacheWrite": 0
     },
@@ -1090,11 +1116,32 @@
       "cacheWrite": 0.000005,
       "cacheWrite1h": 0.000008
     },
+    "claude-opus-5-6": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 2e-7,
+      "cacheWrite": 0.000005,
+      "cacheWrite1h": 0.000008
+    },
+    "claude-opus-5-6@default": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 2e-7,
+      "cacheWrite": 0.000005,
+      "cacheWrite1h": 0.000008
+    },
     "claude-opus-5.5": {
       "input": 0.000004,
       "output": 0.00002,
       "cacheRead": 2e-7,
       "cacheWrite": 0.000005
+    },
+    "claude-opus-5.6": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 2e-7,
+      "cacheWrite": 0.000005,
+      "cacheWrite1h": 0.000008
     },
     "claude-opus-5@default": {
       "input": 0.000005,
@@ -1177,11 +1224,32 @@
       "cacheWrite": 0.0000025,
       "cacheWrite1h": 0.000004
     },
+    "claude-sonnet-5-6": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 1e-7,
+      "cacheWrite": 0.0000025,
+      "cacheWrite1h": 0.000004
+    },
+    "claude-sonnet-5-6@default": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 1e-7,
+      "cacheWrite": 0.0000025,
+      "cacheWrite1h": 0.000004
+    },
     "claude-sonnet-5.5": {
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 1e-7,
       "cacheWrite": 0.0000025
+    },
+    "claude-sonnet-5.6": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 1e-7,
+      "cacheWrite": 0.0000025,
+      "cacheWrite1h": 0.000004
     },
     "claude-sonnet-5@default": {
       "input": 0.000002,
@@ -1784,10 +1852,16 @@
       "cacheWrite": 5.9997e-7
     },
     "databricks-deepseek-v4-1-flash-1214": {
-      "input": 3e-7,
-      "output": 0.0000012,
-      "cacheRead": 6e-9,
-      "cacheWrite": 3e-7
+      "input": 2.4997e-7,
+      "output": 0.00000100002,
+      "cacheRead": 4.97e-9,
+      "cacheWrite": 2.4997e-7
+    },
+    "databricks-deepseek-v4-1-flash-1214-fast": {
+      "input": 5.0001e-7,
+      "output": 0.00000199997,
+      "cacheRead": 1.001e-8,
+      "cacheWrite": 5.0001e-7
     },
     "databricks-deepseek-v4-flash-0731": {
       "input": 1.4e-7,
@@ -2587,6 +2661,12 @@
       "cacheRead": 1.6e-7,
       "cacheWrite": 0
     },
+    "deepseek-v4-pro:cloud": {
+      "input": 0.00000132,
+      "output": 0.00000396,
+      "cacheRead": 4.4e-8,
+      "cacheWrite": 0
+    },
     "deepseek-v4-pro:variant1": {
       "input": 0.00000255,
       "output": 0.0000051,
@@ -2678,15 +2758,21 @@
       "cacheWrite": 0
     },
     "deepseek-v4.1-flash-fast-fp4": {
-      "input": 1e-8,
-      "output": 0.0000012,
-      "cacheRead": 0,
-      "cacheWrite": 9e-8
+      "input": 3.25e-7,
+      "output": 0.0000013,
+      "cacheRead": 6.5e-9,
+      "cacheWrite": 3.25e-7
     },
     "deepseek-v4.1-flash-maas": {
       "input": 3e-7,
       "output": 0.0000012,
       "cacheRead": 3e-8,
+      "cacheWrite": 0
+    },
+    "deepseek-v4.1-flash:cloud": {
+      "input": 3e-7,
+      "output": 0.0000012,
+      "cacheRead": 6e-9,
       "cacheWrite": 0
     },
     "deepseek-v4p1-flash": {
@@ -2741,6 +2827,18 @@
       "input": 1.5e-7,
       "output": 6e-7,
       "cacheRead": 3e-9,
+      "cacheWrite": 0
+    },
+    "deepseek-v4p1-flash-1214-flex": {
+      "input": 7.5e-8,
+      "output": 6e-7,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "deepseek-v4p1-flash-1214-flex-spot": {
+      "input": 3.75e-8,
+      "output": 3e-7,
+      "cacheRead": 0,
       "cacheWrite": 0
     },
     "deepseek-v4p1-flash-1214-spot": {
@@ -3017,6 +3115,12 @@
       "input": 5.634e-7,
       "output": 0.0000025353,
       "cacheRead": 5.634e-7,
+      "cacheWrite": 0
+    },
+    "ernie-5.5-flash-preview": {
+      "input": 1.49138e-7,
+      "output": 5.96552e-7,
+      "cacheRead": 1.49138e-8,
       "cacheWrite": 0
     },
     "eu.amazon.nova-2-lite-v1:0": {
@@ -3755,6 +3859,18 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
+    "gemini-helium": {
+      "input": 0.0000015,
+      "output": 0.0000075,
+      "cacheRead": 7.5e-8,
+      "cacheWrite": 0
+    },
+    "gemini-helium-cyber-permissive": {
+      "input": 0.0000015,
+      "output": 0.0000075,
+      "cacheRead": 7.5e-8,
+      "cacheWrite": 0
+    },
     "gemini-omni-1.1-flash": {
       "input": 0.0000015,
       "output": 0.000009,
@@ -4224,9 +4340,9 @@
       "cacheWrite": 0
     },
     "glm-5.1": {
-      "input": 0.0000014,
-      "output": 0.0000044,
-      "cacheRead": 2.6e-7,
+      "input": 8.94828e-7,
+      "output": 0.00000357931,
+      "cacheRead": 8.94828e-8,
       "cacheWrite": 0
     },
     "glm-5.1-fp8": {
@@ -4307,6 +4423,12 @@
       "cacheRead": 5e-8,
       "cacheWrite": 0
     },
+    "glm-5.3-flash:cloud": {
+      "input": 1.5e-7,
+      "output": 5e-7,
+      "cacheRead": 3e-8,
+      "cacheWrite": 0
+    },
     "glm-5.3-flashx": {
       "input": 2.857142857142857e-7,
       "output": 0.000001,
@@ -4329,6 +4451,12 @@
       "input": 0.0000014,
       "output": 0.0000044,
       "cacheRead": 1.8e-7,
+      "cacheWrite": 0
+    },
+    "glm-5.4:cloud": {
+      "input": 0.0000014,
+      "output": 0.0000044,
+      "cacheRead": 2.6e-7,
       "cacheWrite": 0
     },
     "glm-5p1": {
@@ -4395,6 +4523,12 @@
       "input": 7.5e-8,
       "output": 2.5e-7,
       "cacheRead": 1.5e-8,
+      "cacheWrite": 0
+    },
+    "glm-5p3-flash-ultrafast": {
+      "input": 3.75e-7,
+      "output": 0.00000125,
+      "cacheRead": 7.5e-8,
       "cacheWrite": 0
     },
     "glm-5p3-flash-us": {
@@ -4578,6 +4712,13 @@
       "cacheWrite": 0.000005,
       "cacheWrite1h": 0.000008
     },
+    "global.anthropic.claude-opus-5-6": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cacheRead": 2e-7,
+      "cacheWrite": 0.000005,
+      "cacheWrite1h": 0.000008
+    },
     "global.anthropic.claude-sonnet-4-20250514-v1:0": {
       "input": 0.000003,
       "output": 0.000015,
@@ -4606,6 +4747,13 @@
       "cacheWrite1h": 0.000004
     },
     "global.anthropic.claude-sonnet-5-5": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 1e-7,
+      "cacheWrite": 0.0000025,
+      "cacheWrite1h": 0.000004
+    },
+    "global.anthropic.claude-sonnet-5-6": {
       "input": 0.000002,
       "output": 0.00001,
       "cacheRead": 1e-7,
@@ -4772,6 +4920,18 @@
         "output": 0.00006,
         "cacheRead": 8e-7,
         "cacheWrite": 0.00002
+      }
+    },
+    "global.openai.gpt-6.2-cyber": {
+      "input": 0.00004,
+      "output": 0.0002,
+      "cacheRead": 0.000002,
+      "cacheWrite": 0.00005,
+      "above272k": {
+        "input": 0.00008,
+        "output": 0.0003,
+        "cacheRead": 0.000004,
+        "cacheWrite": 0.0001
       }
     },
     "global.openai.gpt-6.2-sol": {
@@ -5464,6 +5624,18 @@
         "cacheWrite": 0.00002
       }
     },
+    "gpt-6.3-astra-law": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cacheRead": 4e-7,
+      "cacheWrite": 0.00001,
+      "above272k": {
+        "input": 0.000016,
+        "output": 0.00006,
+        "cacheRead": 8e-7,
+        "cacheWrite": 0.00002
+      }
+    },
     "gpt-audio": {
       "input": 0.0000025,
       "output": 0.00001,
@@ -5664,8 +5836,8 @@
     },
     "granite-4.2-8b": {
       "input": 6e-8,
-      "output": 2.5e-7,
-      "cacheRead": 0,
+      "output": 1.5e-7,
+      "cacheRead": 1.5e-8,
       "cacheWrite": 0
     },
     "granite-8b-code-instruct-128k": {
@@ -6187,6 +6359,13 @@
       "cacheWrite": 0.00000275,
       "cacheWrite1h": 0.0000044
     },
+    "in.anthropic.claude-sonnet-5-6": {
+      "input": 0.0000022,
+      "output": 0.000011,
+      "cacheRead": 1.1e-7,
+      "cacheWrite": 0.00000275,
+      "cacheWrite1h": 0.0000044
+    },
     "in.moonshotai.kimi-k3": {
       "input": 0.0000033,
       "output": 0.0000165,
@@ -6618,6 +6797,12 @@
       "cacheWrite": 0.000004,
       "cacheWrite1h": 0.000008
     },
+    "kimi-k3.1-pro:cloud": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cacheRead": 2e-7,
+      "cacheWrite": 0
+    },
     "kimi-k3p1-pro": {
       "input": 0.000002,
       "output": 0.00001,
@@ -6925,9 +7110,9 @@
       "cacheWrite": 0
     },
     "llama-3.1-8b-instruct": {
-      "input": 2e-8,
-      "output": 5e-8,
-      "cacheRead": 0,
+      "input": 2.2e-7,
+      "output": 2.2e-7,
+      "cacheRead": 2.2e-7,
       "cacheWrite": 0
     },
     "llama-3.1-8b-instruct-fast": {
@@ -8100,6 +8285,12 @@
       "cacheRead": 1.5e-8,
       "cacheWrite": 0
     },
+    "minimax-m3p1-flash-spot": {
+      "input": 7.5e-8,
+      "output": 3e-7,
+      "cacheRead": 7.5e-9,
+      "cacheWrite": 0
+    },
     "minimax-m4": {
       "input": 6e-7,
       "output": 0.000002325,
@@ -8212,6 +8403,30 @@
       "input": 1.5e-7,
       "output": 1.5e-7,
       "cacheRead": 1.5e-8,
+      "cacheWrite": 0
+    },
+    "mistral-5-0-flash": {
+      "input": 2.1e-7,
+      "output": 6e-7,
+      "cacheRead": 2.5e-8,
+      "cacheWrite": 0
+    },
+    "mistral-5-0-nano": {
+      "input": 1.05e-7,
+      "output": 3e-7,
+      "cacheRead": 1.25e-8,
+      "cacheWrite": 0
+    },
+    "mistral-5-flash": {
+      "input": 2.1e-7,
+      "output": 6e-7,
+      "cacheRead": 2.5e-8,
+      "cacheWrite": 0
+    },
+    "mistral-5-nano": {
+      "input": 1.05e-7,
+      "output": 3e-7,
+      "cacheRead": 1.25e-8,
       "cacheWrite": 0
     },
     "mistral-7b": {
@@ -9006,6 +9221,12 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
+    "nemotron-3-nano-omni-reasoning-30b-a3b": {
+      "input": 3e-7,
+      "output": 0.00000183,
+      "cacheRead": 3e-7,
+      "cacheWrite": 0
+    },
     "nemotron-3-super-120b-a12b": {
       "input": 3e-7,
       "output": 9e-7,
@@ -9034,6 +9255,12 @@
       "input": 3e-7,
       "output": 0.0000012,
       "cacheRead": 6e-8,
+      "cacheWrite": 0
+    },
+    "nemotron-3.5-lightning-30b-a3b": {
+      "input": 5e-8,
+      "output": 2e-7,
+      "cacheRead": 3e-8,
       "cacheWrite": 0
     },
     "nemotron-3.5-super-vl": {
@@ -9211,9 +9438,9 @@
       "cacheWrite": 0
     },
     "nvidia-nemotron-3.5-lightning-30b-a3b": {
-      "input": 7e-8,
-      "output": 2e-7,
-      "cacheRead": 4e-8,
+      "input": 5e-8,
+      "output": 1.6e-7,
+      "cacheRead": 1e-8,
       "cacheWrite": 0
     },
     "nvidia-nemotron-3.5-lightning-30b-a3b-bf16": {
@@ -9223,9 +9450,9 @@
       "cacheWrite": 0
     },
     "nvidia-nemotron-3.5-super-vl": {
-      "input": 1.5e-7,
-      "output": 5e-7,
-      "cacheRead": 2e-8,
+      "input": 1e-7,
+      "output": 4e-7,
+      "cacheRead": 8e-8,
       "cacheWrite": 0
     },
     "nvidia-nemotron-3.5-super-vl-120b-a12b": {
@@ -9316,6 +9543,48 @@
       "input": 0.0000011,
       "output": 0.0000044,
       "cacheRead": 2.75e-7,
+      "cacheWrite": 0
+    },
+    "oathbreaker-deepseek-v4.1-flash": {
+      "input": 4e-7,
+      "output": 0.0000012,
+      "cacheRead": 5e-8,
+      "cacheWrite": 0
+    },
+    "oathbreaker-deepseek-v4.1-flash-1214": {
+      "input": 4e-7,
+      "output": 0.0000012,
+      "cacheRead": 5e-8,
+      "cacheWrite": 0
+    },
+    "oathbreaker-deepseek-v4.1-flash-fast": {
+      "input": 5e-7,
+      "output": 0.0000015,
+      "cacheRead": 5e-8,
+      "cacheWrite": 0
+    },
+    "oathbreaker-glm-5.3": {
+      "input": 0.000003,
+      "output": 0.000004,
+      "cacheRead": 3e-7,
+      "cacheWrite": 0
+    },
+    "oathbreaker-glm-5.3-flash": {
+      "input": 4e-7,
+      "output": 0.0000012,
+      "cacheRead": 5e-8,
+      "cacheWrite": 0
+    },
+    "oathbreaker-kimi-k3.1-pro": {
+      "input": 0.0000045,
+      "output": 0.000007,
+      "cacheRead": 4.5e-7,
+      "cacheWrite": 0
+    },
+    "oathbreaker-qwen4-35b-a3b": {
+      "input": 1.6e-7,
+      "output": 4.8e-7,
+      "cacheRead": 2e-8,
       "cacheWrite": 0
     },
     "olmo-3-32b-think": {
@@ -9829,8 +10098,8 @@
       "cacheWrite": 0
     },
     "qwen-mt-plus": {
-      "input": 2.5e-7,
-      "output": 7.5e-7,
+      "input": 2.59e-7,
+      "output": 7.75e-7,
       "cacheRead": 0,
       "cacheWrite": 0
     },
@@ -10933,9 +11202,9 @@
       "cacheWrite": 0
     },
     "qwen4-35b-a3b": {
-      "input": 5.7e-8,
-      "output": 3.39e-7,
-      "cacheRead": 2.8e-9,
+      "input": 6e-8,
+      "output": 3.6e-7,
+      "cacheRead": 3e-9,
       "cacheWrite": 0
     },
     "qwen4-max": {
@@ -11265,6 +11534,20 @@
       "cacheWrite": 0.00000999999,
       "cacheWrite1h": 0.00001599997
     },
+    "system.ai.claude-opus-5-6": {
+      "input": 0.00000400001,
+      "output": 0.00001999998,
+      "cacheRead": 1.9999e-7,
+      "cacheWrite": 0.00000500003,
+      "cacheWrite1h": 0.00000800002
+    },
+    "system.ai.claude-sonnet-5-6": {
+      "input": 0.00000199997,
+      "output": 0.00000999999,
+      "cacheRead": 1.0003e-7,
+      "cacheWrite": 0.00000249998,
+      "cacheWrite1h": 0.00000400001
+    },
     "system.ai.gemini-4-carbon": {
       "input": 0.00000500003,
       "output": 0.00002500001,
@@ -11283,6 +11566,12 @@
       "cacheRead": 1.8753e-7,
       "cacheWrite": 0.00000374997
     },
+    "system.ai.gemini-helium": {
+      "input": 0.00000150002,
+      "output": 0.00000750002,
+      "cacheRead": 7.498e-8,
+      "cacheWrite": 0.00000150002
+    },
     "system.ai.gpt-6-2-astra": {
       "input": 0.00000800002,
       "output": 0.00004000003,
@@ -11296,15 +11585,15 @@
       }
     },
     "system.ai.gpt-6-3-astra": {
-      "input": 0.000008,
-      "output": 0.00004,
-      "cacheRead": 4e-7,
-      "cacheWrite": 0.000008,
+      "input": 0.00000800002,
+      "output": 0.00004000003,
+      "cacheRead": 3.9998e-7,
+      "cacheWrite": 0.00000999999,
       "above272k": {
-        "input": 0.000016,
-        "output": 0.00006,
-        "cacheRead": 8e-7,
-        "cacheWrite": 0.000016
+        "input": 0.00001599997,
+        "output": 0.0000599998,
+        "cacheRead": 8.0003e-7,
+        "cacheWrite": 0.00001999998
       }
     },
     "system.ai.kimi-k3": {
@@ -11379,6 +11668,12 @@
       "cacheRead": 0,
       "cacheWrite": 0
     },
+    "ultramarine-1-flash": {
+      "input": 1.5e-7,
+      "output": 5e-7,
+      "cacheRead": 3e-8,
+      "cacheWrite": 0
+    },
     "ultramarine-1-flash-us": {
       "input": 1.5e-7,
       "output": 5e-7,
@@ -11434,6 +11729,13 @@
       "cacheWrite": 0.000006,
       "cacheWrite1h": 0.0000096
     },
+    "us-gov.anthropic.claude-opus-5-6": {
+      "input": 0.0000048,
+      "output": 0.000024,
+      "cacheRead": 2.4e-7,
+      "cacheWrite": 0.000006,
+      "cacheWrite1h": 0.0000096
+    },
     "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0": {
       "input": 0.0000036,
       "output": 0.000018,
@@ -11449,6 +11751,13 @@
       "cacheWrite1h": 0.0000048
     },
     "us-gov.anthropic.claude-sonnet-5-5": {
+      "input": 0.0000024,
+      "output": 0.000012,
+      "cacheRead": 1.2e-7,
+      "cacheWrite": 0.000003,
+      "cacheWrite1h": 0.0000048
+    },
+    "us-gov.anthropic.claude-sonnet-5-6": {
       "input": 0.0000024,
       "output": 0.000012,
       "cacheRead": 1.2e-7,
@@ -11722,6 +12031,13 @@
       "cacheWrite": 0.0000055,
       "cacheWrite1h": 0.0000088
     },
+    "us.anthropic.claude-opus-5-6": {
+      "input": 0.0000044,
+      "output": 0.000022,
+      "cacheRead": 2.2e-7,
+      "cacheWrite": 0.0000055,
+      "cacheWrite1h": 0.0000088
+    },
     "us.anthropic.claude-sonnet-4-20250514-v1:0": {
       "input": 0.000003,
       "output": 0.000015,
@@ -11750,6 +12066,13 @@
       "cacheWrite1h": 0.0000044
     },
     "us.anthropic.claude-sonnet-5-5": {
+      "input": 0.0000022,
+      "output": 0.000011,
+      "cacheRead": 1.1e-7,
+      "cacheWrite": 0.00000275,
+      "cacheWrite1h": 0.0000044
+    },
+    "us.anthropic.claude-sonnet-5-6": {
       "input": 0.0000022,
       "output": 0.000011,
       "cacheRead": 1.1e-7,
@@ -11994,6 +12317,18 @@
         "output": 0.000066,
         "cacheRead": 8.8e-7,
         "cacheWrite": 0.000022
+      }
+    },
+    "us.openai.gpt-6.2-cyber": {
+      "input": 0.000044,
+      "output": 0.00022,
+      "cacheRead": 0.0000022,
+      "cacheWrite": 0.000055,
+      "above272k": {
+        "input": 0.000088,
+        "output": 0.00033,
+        "cacheRead": 0.0000044,
+        "cacheWrite": 0.00011
       }
     },
     "us.openai.gpt-6.2-sol": {
@@ -12323,7 +12658,7 @@
     "zai-glm-5-4": {
       "input": 0.0000014,
       "output": 0.0000044,
-      "cacheRead": 1.4e-7,
+      "cacheRead": 1.8e-7,
       "cacheWrite": 0
     },
     "zai-glm-latest": {

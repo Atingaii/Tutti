@@ -894,7 +894,10 @@ export function startRemoteHost(
         : 'official-relay',
     ) =>
       void webSocketTransport(socket, true).then(
-        (transport) => server.accept(transport, via, node),
+        (transport) => {
+          if (live?.server !== server) transport.close()
+          else server.accept(transport, via, node)
+        },
         () => {},
       )
     const relay = new RelaySwitch(() => {
@@ -1094,6 +1097,7 @@ export function startRemoteHost(
   function applyRelay(current: Serving): Promise<void> {
     relayMoves = relayMoves
       .then(async () => {
+        if (live !== current) return
         const nextOfficial = officialTarget()
         const nextOwn = ownTarget()
         if (nextOfficial !== officialFor || nextOwn !== ownFor) {
@@ -1101,6 +1105,7 @@ export function startRemoteHost(
           let targetOwn = nextOwn
           for (;;) {
             await within(current.server.relayMoved(nextRelay(current)), RELAY_MOVE_FLUSH_MS)
+            if (live !== current) return
             const latestOfficial = officialTarget()
             const latestOwn = ownTarget()
             if (latestOfficial === targetOfficial && latestOwn === targetOwn) break
@@ -1389,7 +1394,7 @@ export function startRemoteHost(
   function withServing(run: (serving: Serving) => unknown, otherwise?: () => void): boolean {
     return withRunning(async () => {
       const current = await serving.catch(() => null)
-      if (current) await run(current)
+      if (current && live === current) await run(current)
       else otherwise?.()
     })
   }
@@ -2424,7 +2429,9 @@ export function startRemoteHost(
       if (!running) return transport.close()
       void running
         .then(() => serving)
-        .then((current) => (current ? current.server.accept(transport) : transport.close()))
+        .then((current) =>
+          current && live === current ? current.server.accept(transport) : transport.close(),
+        )
     },
     connectWindow: (windowId, port) => {
       windowEvents.connectWindow(windowId, port)

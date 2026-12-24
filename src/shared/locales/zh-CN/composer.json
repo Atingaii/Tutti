@@ -504,7 +504,13 @@
     "expandPreview": "展开",
     "collapsePreview": "收起",
     "drawerFooter": "{{toggleShortcut}} 展开/收起 · {{stashShortcut}} 暂存",
-    "drawerFooterCompact": "插入后仅填入输入框，不会自动发送"
+    "drawerFooterCompact": "插入后仅填入输入框，不会自动发送",
+    "stashStorageFull": "无法暂存草稿",
+    "swapStorageFull": "无法互换草稿",
+    "storageFullHint": "已保留当前草稿和暂存条目，请检查本地存储后重试。",
+    "updateStorageFailed": "无法更新暂存列表",
+    "updateStorageFailedHint": "已保留原有暂存条目。",
+    "restoreStorageFailed": "已恢复到输入框，暂存列表中仍保留一份。"
   },
   "rewound": {
     "turns_other": "已回退 {{count}} 轮",

@@ -199,6 +199,13 @@ export function PromptStashDock() {
   const handleSaveCreate = () => {
     if (!canSaveStashedPromptText(createText)) return
     const { entry, evicted, persisted } = createStashedPrompt(createText)
+    if (!persisted) {
+      toast(t('stash.stashStorageFull'), undefined, {
+        tone: 'warning',
+        description: t('stash.storageFullHint'),
+      })
+      return
+    }
     if (!entry) return
     if (evicted.length > 0) {
       releaseUnusedSavedAttachments(evicted.flatMap((item) => item.attachments))
@@ -206,13 +213,15 @@ export function PromptStashDock() {
     setCreateText('')
     setCreating(false)
     setQuery('')
-    if (!persisted) {
-      toast(t('stash.stashedMemoryOnly'), undefined, { tone: 'warning' })
-    }
   }
 
   const handleCreateKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && isMod(event)) {
+    if (
+      event.key === 'Enter' &&
+      isMod(event) &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229
+    ) {
       event.preventDefault()
       handleSaveCreate()
     }
@@ -234,15 +243,19 @@ export function PromptStashDock() {
     })
     if (!allowed) return
     const { entry: updated, evicted, persisted } = updateStashedPrompt(entry.id, editText)
+    if (!persisted) {
+      toast(t('stash.updateStorageFailed'), undefined, {
+        tone: 'warning',
+        description: t('stash.updateStorageFailedHint'),
+      })
+      return
+    }
     if (!updated) return
     if (evicted.length > 0) {
       releaseUnusedSavedAttachments(evicted.flatMap((item) => item.attachments))
     }
     setEditingId(null)
     setEditText('')
-    if (!persisted) {
-      toast(t('stash.stashedMemoryOnly'), undefined, { tone: 'warning' })
-    }
   }
 
   const handleToggleExpand = (id: string) => {
@@ -754,7 +767,12 @@ function StashedPromptCard({
           value={editText}
           onChange={(event) => onEditTextChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && isMod(event)) {
+            if (
+              event.key === 'Enter' &&
+              isMod(event) &&
+              !event.nativeEvent.isComposing &&
+              event.keyCode !== 229
+            ) {
               event.preventDefault()
               onSaveEdit()
             }

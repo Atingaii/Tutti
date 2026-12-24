@@ -330,6 +330,7 @@ export type ProviderTestOutcome =
   'ok' | 'no_models_endpoint' | 'auth_error' | 'unreachable' | 'error'
 
 export interface ProviderTestResult {
+  modelsComplete?: boolean
   outcome: ProviderTestOutcome
   isLocal: boolean
   latencyMs: number | null

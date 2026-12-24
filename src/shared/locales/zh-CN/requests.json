@@ -123,5 +123,6 @@
     "raw": "Tutti 收发的 JSON-RPC",
     "summary_one": "{{count}} 轮 · Tutti 这次启动以来的消息",
     "summary_other": "{{count}} 轮 · Tutti 这次启动以来的消息"
-  }
+  },
+  "olderFailed": "没能加载更早的轮"
 }

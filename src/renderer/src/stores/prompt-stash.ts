@@ -339,20 +339,24 @@ function loadFromStorage(): StashedPrompt[] {
   return parseStashedPrompts(readJson<unknown>(PROMPT_STASH_STORAGE_KEY, null))
 }
 
-function persistItems(items: readonly StashedPrompt[]): {
+function persistItems(
+  items: readonly StashedPrompt[],
+  allowEviction = false,
+): {
   kept: StashedPrompt[]
   evicted: StashedPrompt[]
   persisted: boolean
 } {
   if (items.length === 0) {
-    removeKey(PROMPT_STASH_STORAGE_KEY)
-    return { kept: [], evicted: [], persisted: true }
+    return { kept: [], evicted: [], persisted: removeKey(PROMPT_STASH_STORAGE_KEY) }
   }
   const { raw, kept, evicted } = serializeStashedPrompts(items)
+  if (!allowEviction && evicted.length > 0) return { kept: [], evicted: [], persisted: false }
   if (raw.length * 2 <= MAX_STASH_BYTES && writeRaw(PROMPT_STASH_STORAGE_KEY, raw)) {
     return { kept, evicted, persisted: true }
   }
   // 写入失败（例如存储空间已满）时尝试进一步保留较新条目重试一次，最大限度保住最新暂存。
+  if (!allowEviction) return { kept: [], evicted: [], persisted: false }
   const trimmed = [...kept]
   const extraEvicted: StashedPrompt[] = []
   while (trimmed.length > 1) {
@@ -456,7 +460,11 @@ export interface StashPromptResult {
 }
 
 /** 将一条提示词压入暂存草稿箱顶部并持久化；若为空内容则忽略。 */
-export function stashPrompt(input: StashedPromptInput, now = Date.now()): StashPromptResult {
+export function stashPrompt(
+  input: StashedPromptInput,
+  now = Date.now(),
+  options?: { requirePersist?: boolean },
+): StashPromptResult {
   const normalized = normalizeInput(input)
   if (!hasStashableContent(normalized)) {
     return { entry: null, evicted: [], persisted: true }
@@ -471,7 +479,8 @@ export function stashPrompt(input: StashedPromptInput, now = Date.now()): StashP
   const combined = [entry, ...current]
   const overflow = combined.slice(MAX_STASHED_PROMPTS)
   const bounded = combined.slice(0, MAX_STASHED_PROMPTS)
-  const { kept, evicted, persisted } = persistItems(bounded)
+  const { kept, evicted, persisted } = persistItems(bounded, true)
+  if (!persisted && options?.requirePersist) return { entry: null, evicted: [], persisted: false }
   usePromptStashStore.setState({ items: kept })
   return { entry, evicted: [...overflow, ...evicted], persisted }
 }
@@ -488,7 +497,7 @@ export function takeStashedPrompt(id: string): TakeStashResult {
   if (!target) return { entry: null, persisted: true }
   const remaining = current.filter((item) => item.id !== id)
   const { kept, persisted } = persistItems(remaining)
-  usePromptStashStore.setState({ items: kept })
+  if (persisted) usePromptStashStore.setState({ items: kept })
   return { entry: target, persisted }
 }
 
@@ -517,6 +526,7 @@ export function swapStashedPrompt(
   const normalized = normalizeInput(currentInput)
   if (!hasStashableContent(normalized)) {
     const { kept, persisted } = persistItems(remaining)
+    if (!persisted) return { restored: null, stashed: null, evicted: [], persisted: false }
     usePromptStashStore.setState({ items: kept })
     return { restored, stashed: null, evicted: [], persisted }
   }
@@ -529,7 +539,8 @@ export function swapStashedPrompt(
   const combined = [stashed, ...remaining]
   const overflow = combined.slice(MAX_STASHED_PROMPTS)
   const bounded = combined.slice(0, MAX_STASHED_PROMPTS)
-  const { kept, evicted, persisted } = persistItems(bounded)
+  const { kept, evicted, persisted } = persistItems(bounded, true)
+  if (!persisted) return { restored: null, stashed: null, evicted: [], persisted: false }
   usePromptStashStore.setState({ items: kept })
   return { restored, stashed, evicted: [...overflow, ...evicted], persisted }
 }
@@ -546,6 +557,7 @@ export function removeStashedPrompt(id: string): RemoveStashResult {
   if (!removed) return { removed: null, persisted: true }
   const remaining = current.filter((item) => item.id !== id)
   const { kept, persisted } = persistItems(remaining)
+  if (!persisted) return { removed: null, persisted: false }
   usePromptStashStore.setState({ items: kept })
   return { removed, persisted }
 }
@@ -562,6 +574,7 @@ export function createStashedPrompt(text: string, now = Date.now()): StashPrompt
       browserAnnotations: [],
     },
     now,
+    { requirePersist: true },
   )
 }
 
@@ -600,6 +613,7 @@ export function updateStashedPrompt(id: string, nextText: string): UpdateStashRe
   const nextItems = [...current]
   nextItems[index] = updated
   const { kept, evicted, persisted } = persistItems(nextItems)
+  if (!persisted) return { entry: null, evicted: [], persisted: false }
   usePromptStashStore.setState({ items: kept })
   return { entry: updated, evicted, persisted }
 }
@@ -609,6 +623,7 @@ export function clearStashedPrompts(): { removed: StashedPrompt[]; persisted: bo
   const removed = [...usePromptStashStore.getState().items]
   if (removed.length === 0) return { removed: [], persisted: true }
   const { persisted } = persistItems([])
+  if (!persisted) return { removed: [], persisted: false }
   usePromptStashStore.setState({ items: [] })
   return { removed, persisted }
 }

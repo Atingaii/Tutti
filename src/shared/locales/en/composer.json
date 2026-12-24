@@ -526,7 +526,13 @@
     "expandPreview": "Preview",
     "collapsePreview": "Less",
     "drawerFooter": "{{toggleShortcut}} toggle · {{stashShortcut}} stash",
-    "drawerFooterCompact": "Insert fills the composer without sending"
+    "drawerFooterCompact": "Insert fills the composer without sending",
+    "stashStorageFull": "Could not save the draft",
+    "swapStorageFull": "Could not swap drafts",
+    "storageFullHint": "Your draft and saved prompts are intact. Check local storage and try again.",
+    "updateStorageFailed": "Could not update saved prompts",
+    "updateStorageFailedHint": "The original saved prompts are intact.",
+    "restoreStorageFailed": "Restored to the composer, but the saved copy could not be removed."
   },
   "rewound": {
     "turns_one": "Rewound {{count}} turn",

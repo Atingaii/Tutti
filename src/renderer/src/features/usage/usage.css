@@ -1123,7 +1123,7 @@
   white-space: nowrap;
 }
 
-/* 5px round-ended quota bar; time-gone shade and tick appear only on the hovered/focused row */
+/* 5px round-ended quota bar; the time-gone shade and tick are always drawn, the hovered row gets a ring */
 .k-u-qbar {
   position: relative;
   display: block;
@@ -1420,6 +1420,7 @@
 }
 .k-u-fig {
   position: relative;
+  container: k-fig / inline-size;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1487,7 +1488,7 @@ button.k-u-fig:focus-visible {
 }
 .k-u-fig__mid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px;
+  grid-template-columns: minmax(0, max-content) minmax(40px, 1fr);
   align-items: end;
   gap: var(--space-2);
   margin-top: 5px;
@@ -1495,8 +1496,8 @@ button.k-u-fig:focus-visible {
 .k-u-fig__mid strong {
   min-width: 0;
   overflow: hidden;
-  font-size: calc(24px * var(--type-scale-display));
-  line-height: 30px;
+  font-size: calc(clamp(19px, 11cqi, 24px) * var(--type-scale-display));
+  line-height: max(30px, 1.25em);
   font-weight: var(--weight-semibold);
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -1535,7 +1536,10 @@ button.k-u-fig:focus-visible {
 }
 .k-u-minibars {
   display: block;
-  width: 96px;
+  justify-self: end;
+  min-width: 0;
+  width: 100%;
+  max-width: 96px;
   height: 30px;
 }
 .k-u-minibars path {
@@ -1549,8 +1553,11 @@ button.k-u-fig:focus-visible {
 }
 .k-u-mix {
   display: flex;
+  justify-self: end;
   gap: calc(1.5px * var(--spacing-scale));
-  width: 96px;
+  min-width: 0;
+  width: 100%;
+  max-width: 96px;
   height: 6px;
   margin-bottom: 11px;
   overflow: hidden;
@@ -1560,6 +1567,15 @@ button.k-u-fig:focus-visible {
   display: block;
   min-width: 2px;
   height: 100%;
+}
+@container k-fig (max-width: 179px) {
+  .k-u-fig__mid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .k-u-minibars,
+  .k-u-mix {
+    display: none;
+  }
 }
 
 /* Trend: the title and its legend, the plot growing into the row's height, the facts under it */
@@ -2433,4 +2449,8 @@ button.k-u-session:is(:hover, :focus-visible) {
 }
 button.k-u-session:active {
   background: var(--bg-selected);
+}
+
+.k-u-missing {
+  margin: 0 0 var(--space-3);
 }

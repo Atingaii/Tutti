@@ -1,4 +1,3 @@
-import { matchesAgentFilter } from './model'
 import { useEffect, useRef, useState } from 'react'
 import { partsTotal, type TokenParts } from '@shared/usage'
 import { readUsageHosts } from '@renderer/lib/usage-reads'
@@ -6,6 +5,7 @@ import { hostAt } from '@renderer/lib/host'
 import type { UsagePage } from '@renderer/stores/usage'
 import {
   addInto,
+  matchesAgentFilter,
   metricValue,
   ZERO,
   type AgentFilter,
@@ -91,7 +91,8 @@ async function readBots(
         return
       }
       for (const row of bots) {
-        if (matchesAgentFilter(row.agentId, agent)) addBot(report, row.botId, row.name, row)
+        if (matchesAgentFilter(row.agentId, agent) && page.used[id]?.includes(row.agentId))
+          addBot(report, row.botId, row.name, row)
       }
     } catch {
       report.missing++
@@ -111,7 +112,7 @@ export function useBotUsage(page: UsagePage | null, agent: AgentFilter, workflow
     ? JSON.stringify([
         page.key,
         workflow,
-        Object.keys(page.used),
+        page.used,
         page.range.from,
         page.range.to,
         page.filters.scope,

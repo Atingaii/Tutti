@@ -141,6 +141,7 @@ export function QuotaSummaryTile({
   onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void
 }) {
   const { t } = useTranslation('usage')
+  const view = useLimitView()
   const { summary, cards, now } = quota
 
   let num: ReactNode
@@ -263,7 +264,7 @@ export function QuotaSummaryTile({
     viz = (
       <span className="k-u-clus">
         {shown.map((item) => (
-          <MiniAccountRing key={item.key} model={item} view="used" now={now} />
+          <MiniAccountRing key={item.key} model={item} view={view} now={now} />
         ))}
         {extra > 0 && <span className="k-u-clus__more">+{extra}</span>}
       </span>
@@ -396,7 +397,7 @@ function MiniAccountRing({
   )
 }
 
-/** Sticky toolbar for the Quota view: Used/Left switch, sort picker, and hover-for-time-gone hint. */
+/** Sticky toolbar for the Quota view: Used/Left switch, sort picker, and what the bars' tick means. */
 export function QuotaToolbar({ quota, away }: { quota: PlanQuotaState; away: boolean }) {
   const { t } = useTranslation('usage')
   if (quota.summary.kind === 'none') return null
@@ -408,7 +409,7 @@ export function QuotaToolbar({ quota, away }: { quota: PlanQuotaState; away: boo
       <span className="k-u-bar__end">
         <span className="k-u-key">
           <Icon icon={InformationCircleIcon} size={13} />
-          <span>{t('quota.hoverHint')}</span>
+          <span>{t('quota.tickHint')}</span>
         </span>
       </span>
     </div>
@@ -721,15 +722,14 @@ function QuotaAccountCard({
   const canJumpUsage = !reading && !away && card.places.length > 0
 
   const handleOpenUsage = () => {
-    openUsageAccount(
-      {
-        name: card.name,
-        tier: card.tier,
-        agentId: card.agentId,
-        hostId: card.hostId,
-      },
-      card.places.map((p) => p.agentId),
-    )
+    openUsageAccount({
+      name: card.name,
+      tier: card.tier,
+      agentId: card.agentId,
+      hostId: card.hostId,
+      cardKey: card.key,
+      places: card.places,
+    })
   }
 
   const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -888,7 +888,7 @@ function QuotaAccountCard({
   )
 }
 
-/** One window row: fixed 4-column bar layout; hovering or focusing reveals time gone + tooltip. */
+/** One window row: 4-column bar layout, time gone always drawn; hover or focus opens the tooltip. */
 function QuotaBarRow({
   card,
   item,
@@ -938,8 +938,10 @@ function QuotaBarRow({
       paceValue = t('quota.tip.runsOutAt', { time: when })
       paceTone = analysis.tone === 'bad' ? 'bad' : 'warn'
     } else if (pace.projected !== null) {
-      paceValue = t('quota.tip.projectedAtReset', {
-        percent: Math.round(Math.min(100, pace.projected)),
+      paceValue = t(left ? 'quota.tip.projectedLeftAtReset' : 'quota.tip.projectedAtReset', {
+        percent: Math.round(
+          left ? Math.max(0, 100 - pace.projected) : Math.min(100, pace.projected),
+        ),
       })
     }
   }
@@ -985,11 +987,9 @@ function QuotaBarRow({
           data-tone={analysis.tone}
           data-hl={active || undefined}
         >
-          {active && timeMark !== null && (
-            <s style={{ width: `${(timeMark * 100).toFixed(1)}%` }} />
-          )}
+          {timeMark !== null && <s style={{ width: `${(timeMark * 100).toFixed(1)}%` }} />}
           {fillShare > 0.001 && <i style={{ width: `${(fillShare * 100).toFixed(1)}%` }} />}
-          {active && timeMark !== null && <b style={{ left: `${(timeMark * 100).toFixed(1)}%` }} />}
+          {timeMark !== null && <b style={{ left: `${(timeMark * 100).toFixed(1)}%` }} />}
         </span>
         <b aria-hidden className="k-u-qrow__p k-num">
           {shownPct}%

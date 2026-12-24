@@ -20,6 +20,7 @@ import type {
 import { isAgyPlaceholderModel, resolveAgyModelName } from '../acp/agy-proto'
 import { transaction } from '../sqlite'
 import {
+  canonicalModel,
   normalizeModel,
   priceFor,
   PRICES,
@@ -523,7 +524,11 @@ function preparePrices(db: DatabaseSync) {
     }
   }
   setPrices(list)
-  return { ensurePrice, setPrices, pricesAsOf: () => list.asOf }
+  function storedNames(model: string): string[] {
+    const key = canonicalModel(model)
+    return [...new Set([model, key, ...[...seen].filter((id) => canonicalModel(id) === key)])]
+  }
+  return { storedNames, ensurePrice, setPrices, pricesAsOf: () => list.asOf }
 }
 
 // The threshold applies to individual requests, never to a quarter's or a turn's combined
@@ -710,7 +715,7 @@ const BOT_USAGE = `
     SELECT u.*,o.bot_id,o.name,o.role, CAST(u.at / ${QUARTER_MS} AS INTEGER) AS quarter,
            u.source = 'log' AND u.input+u.cache_read+u.cache_write > ${LONG_INPUT} AS is_long
     FROM temp.bot_owners o CROSS JOIN usage u USING(agent_id, session_id, source)
-    WHERE u.at>=? AND u.at<? AND (? IS NULL OR u.model=?)
+    WHERE u.at>=? AND u.at<? AND (? IS NULL OR u.model IN (SELECT value FROM json_each(?)))
       AND (? IS NULL OR COALESCE(u.project,'') IN (SELECT value FROM json_each(?)))
   ), ${PRICED_ROWS}`
 const REQUEST_SUMS = bucketSums('b.long_')
@@ -718,8 +723,11 @@ const REQUEST_FROM = 'FROM priced b LEFT JOIN temp.prices AS p ON p.model=b.mode
 
 const FILTER_WHERE = `
   WHERE b.quarter >= ? AND b.quarter < ?
-    AND (? IS NULL OR b.model = ?)
+    AND (? IS NULL OR b.model IN (SELECT value FROM json_each(?)))
     AND (? IS NULL OR b.project IN (SELECT value FROM json_each(?)))`
+
+// Euclidean modulo into [0, 95] before dividing by 4 so negative quarters or UTC offsets stay in [0, 23].
+const CLOCK_HOUR = `((((b.quarter + CAST(? AS INTEGER)) % ${QUARTERS_A_DAY}) + ${QUARTERS_A_DAY}) % ${QUARTERS_A_DAY}) / 4`
 
 function prepareAll(db: DatabaseSync) {
   const sql = (text: string): StatementSync => db.prepare(text)
@@ -811,14 +819,14 @@ function prepareAll(db: DatabaseSync) {
       SELECT b.quarter, b.agent_id, b.source, b.model, ${SUMS} FROM buckets b ${PRICE_JOIN}
       ${FILTER_WHERE}
       GROUP BY b.quarter, b.agent_id, b.source, b.model`),
-    // The local hour each bucket began in: its quarter moved by the offset, in quarters.
+    // The local hour each bucket began in: its quarter moved by the offset, normalized to [0, 23].
     clockBuckets: sql(`
-      SELECT ((b.quarter + CAST(? AS INTEGER)) % ${QUARTERS_A_DAY}) / 4 AS hour, b.agent_id, b.source, ${SUMS}
+      SELECT ${CLOCK_HOUR} AS hour, b.agent_id, b.source, ${SUMS}
       FROM buckets b ${PRICE_JOIN}
       WHERE b.quarter >= ? AND b.quarter < ?
       GROUP BY hour, b.agent_id, b.source`),
     filteredClockBuckets: sql(`
-      SELECT ((b.quarter + CAST(? AS INTEGER)) % ${QUARTERS_A_DAY}) / 4 AS hour, b.agent_id, b.source, ${SUMS}
+      SELECT ${CLOCK_HOUR} AS hour, b.agent_id, b.source, ${SUMS}
       FROM buckets b ${PRICE_JOIN}
       ${FILTER_WHERE}
       GROUP BY hour, b.agent_id, b.source`),
@@ -847,7 +855,7 @@ function prepareAll(db: DatabaseSync) {
              SUM(u.output) AS output, SUM(u.reasoning) AS reasoning,
              SUM(u.cache_read) AS cache_read, SUM(u.cache_write) AS cache_write
       FROM json_each(?) s CROSS JOIN usage u ON u.agent_id = s.key AND u.source = s.value
-      WHERE u.at >= ? AND u.at < ? AND (? IS NULL OR u.model = ?)
+      WHERE u.at >= ? AND u.at < ? AND (? IS NULL OR u.model IN (SELECT value FROM json_each(?)))
         AND (? IS NULL OR COALESCE(u.project,'') IN (SELECT value FROM json_each(?)))
       GROUP BY u.agent_id, u.source, u.session_id, u.project
       ORDER BY last DESC, u.agent_id, u.session_id, u.project LIMIT ? OFFSET ?`),
@@ -932,8 +940,8 @@ function botSummary(
   const args = (a: number, b: number) => [
     a * QUARTER_MS,
     b * QUARTER_MS,
-    filter.model ?? null,
-    filter.model ?? null,
+    filter.model === undefined ? null : 1,
+    filter.model === undefined ? null : JSON.stringify(sql.storedNames(filter.model)),
     filter.projects ? 1 : null,
     filter.projects ? JSON.stringify(filter.projects) : null,
   ]
@@ -1012,7 +1020,7 @@ function botSummary(
       else hours.set(key, { hour, agentId, ...values })
     }
     if (q < start || q >= end) continue
-    const model = String(row.model)
+    const model = canonicalModel(String(row.model))
     const project = row.project ? String(row.project) : null
     const mk = JSON.stringify([agentId, model]),
       pk = JSON.stringify([agentId, project])
@@ -1367,7 +1375,9 @@ export class UsageDb {
         }
         const filtered =
           filter !== undefined && (filter.model !== undefined || filter.projects !== undefined)
-        const modelParam = filter?.model ?? null
+        const modelFlag = filter?.model !== undefined ? 1 : null
+        const modelsJson =
+          filter?.model !== undefined ? JSON.stringify(sql.storedNames(filter.model)) : null
         const projectsFlag = filter?.projects !== undefined ? 1 : null
         const projectsJson = filter?.projects !== undefined ? JSON.stringify(filter.projects) : null
         let sessions: UsageSummary['sessions']
@@ -1379,8 +1389,8 @@ export class UsageDb {
             JSON.stringify(selected),
             quarterOf(from) * QUARTER_MS,
             quarterOf(to) * QUARTER_MS,
-            modelParam,
-            modelParam,
+            modelFlag,
+            modelsJson,
             projectsFlag,
             projectsJson,
             pageSize + 1,
@@ -1416,19 +1426,19 @@ export class UsageDb {
         }
         const queryDays = (a: number, b: number) =>
           filtered
-            ? sql.filteredDayBuckets.all(a, b, modelParam, modelParam, projectsFlag, projectsJson)
+            ? sql.filteredDayBuckets.all(a, b, modelFlag, modelsJson, projectsFlag, projectsJson)
             : sql.dayBuckets.all(a, b)
         const queryModels = (a: number, b: number) =>
           filtered
-            ? sql.filteredModelBuckets.all(a, b, modelParam, modelParam, projectsFlag, projectsJson)
+            ? sql.filteredModelBuckets.all(a, b, modelFlag, modelsJson, projectsFlag, projectsJson)
             : sql.modelBuckets.all(a, b)
         const queryProjects = (a: number, b: number) =>
           filtered
             ? sql.filteredProjectBuckets.all(
                 a,
                 b,
-                modelParam,
-                modelParam,
+                modelFlag,
+                modelsJson,
                 projectsFlag,
                 projectsJson,
               )
@@ -1439,8 +1449,8 @@ export class UsageDb {
                 offsetQuarters,
                 a,
                 b,
-                modelParam,
-                modelParam,
+                modelFlag,
+                modelsJson,
                 projectsFlag,
                 projectsJson,
               )
@@ -1466,13 +1476,15 @@ export class UsageDb {
             else days.set(key, { day, agentId, ...parts(row) })
           }
         }
-        const models = queryModels(quarterOf(from), quarterOf(to))
-          .filter(counts)
-          .map((row) => ({
-            agentId: String(row.agent_id) as AgentId,
-            model: String(row.model),
-            ...parts(row),
-          }))
+        const models = new Map<string, DbSummary['models'][number]>()
+        for (const row of queryModels(quarterOf(from), quarterOf(to)).filter(counts)) {
+          const agentId = String(row.agent_id) as AgentId
+          const model = canonicalModel(String(row.model))
+          const key = `${agentId}\n${model}`
+          const sum = models.get(key)
+          if (sum) addParts(sum, parts(row))
+          else models.set(key, { agentId, model, ...parts(row) })
+        }
         const projects = new Map<string, Omit<DbSummary['projects'][number], 'scratch'>>()
         for (const row of queryProjects(quarterOf(from), quarterOf(to)).filter(counts)) {
           const agentId = String(row.agent_id) as AgentId
@@ -1505,7 +1517,7 @@ export class UsageDb {
           ...(sessions ? { sessions } : {}),
           days: [...days.values()],
           clock: [...hours.values()],
-          models,
+          models: [...models.values()],
           projects: [...projects.values()],
           pricesAsOf: this.sql?.pricesAsOf() ?? PRICES.asOf,
         }

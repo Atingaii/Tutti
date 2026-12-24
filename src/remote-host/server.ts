@@ -151,8 +151,20 @@ import type { DiscoveryRequests, DiscoverySlot } from './discovery'
 import { DeviceTerminal, isTerminalMethod, notAllowed } from './device-terminal'
 import type { DeviceStore, RemovedDevice } from './devices'
 import { bytesSource, chunkStreamSource, Downloads, fileSource } from './downloads'
-import { defaultArchiveFilename, resolveHostPath } from './file-transfer'
-import { collectZipEntries, streamZipEntries, type ZipInputTarget } from './zip-stream'
+import {
+  defaultArchiveFilename,
+  resolveHostPath,
+  verifyProjectScopedRealPath,
+} from './file-transfer'
+import {
+  ZipArchiveError,
+  buildZipInputTargets,
+  collectZipEntries,
+  isZipLimitError,
+  isZipPermissionError,
+  streamZipEntries,
+  type ArchiveTargetSource,
+} from './zip-stream'
 import { HostForwards } from './forwards'
 import { ArtifactFrames, FRAME_PATH } from './frames'
 import type { DeviceNotifications } from './notifications'
@@ -1416,7 +1428,7 @@ class DeviceSession {
   /** 已解密、尚待写出回答最后一帧的设备请求，按请求 ID 记录方法名、会话 ID 与解密时刻。 */
   private readonly pendingRequests = new Map<
     number,
-    { method: string; sessionId?: string; decryptedAt: number }
+    { method: string; sessionId?: string; terminalId?: string; decryptedAt: number }
   >()
   private readonly now: () => number
   private port: PortChannel | null
@@ -1998,9 +2010,13 @@ class DeviceSession {
           typeof (reqParams as { sessionId?: unknown }).sessionId === 'string'
             ? (reqParams as { sessionId: string }).sessionId
             : undefined
+        const terminalId = isTerminalMethod(method)
+          ? (reqParams as { id?: unknown } | null)?.id
+          : null
         this.pendingRequests.set(id, {
           method: typeof method === 'string' ? method : 'unknown',
           ...(reqSessionId ? { sessionId: reqSessionId } : {}),
+          ...(typeof terminalId === 'string' ? { terminalId } : {}),
           decryptedAt: this.now(),
         })
       }
@@ -2379,8 +2395,16 @@ class DeviceSession {
     if (!resolved) {
       return fail({ code: 'invalid_params', message: 'Invalid file path' })
     }
+    const scoped = await verifyProjectScopedRealPath(resolved, rawPath, projectPath)
+    if (!scoped.ok) {
+      if (scoped.reason === 'outside') {
+        return fail({ code: 'invalid_params', message: 'File path escapes project root' })
+      }
+      return reply({ type: 'response', id, result: { kind: 'not_found' } satisfies FileReadResult })
+    }
+    const targetPath = scoped.fsPath
     if (this.fileReads >= MAX_FILE_STREAMS) {
-      const message = t('remote.mediaBusy', { max: MAX_FILE_STREAMS })
+      const message = t('remote.mediaBusy')
       return fail({ code: 'busy', message })
     }
     this.fileReads++
@@ -2389,7 +2413,7 @@ class DeviceSession {
     try {
       let info
       try {
-        info = await stat(resolved)
+        info = await stat(targetPath)
       } catch (err) {
         const code = (err as NodeJS.ErrnoException | undefined)?.code
         const kind: FileReadResult['kind'] =
@@ -2411,7 +2435,7 @@ class DeviceSession {
         })
       }
       try {
-        handle = await open(resolved, 'r')
+        handle = await open(targetPath, 'r')
       } catch (err) {
         const code = (err as NodeJS.ErrnoException | undefined)?.code
         const kind: FileReadResult['kind'] =
@@ -2489,7 +2513,7 @@ class DeviceSession {
       return fail({ code: 'invalid_params', message: 'paths must be a non-empty array' })
     }
     const projectPath = typeof record.projectPath === 'string' ? record.projectPath : undefined
-    const targets: ZipInputTarget[] = []
+    const targetSources: ArchiveTargetSource[] = []
     for (const raw of record.paths) {
       if (typeof raw !== 'string') {
         return fail({ code: 'invalid_params', message: 'Every path must be a string' })
@@ -2498,8 +2522,16 @@ class DeviceSession {
       if (!resolved) {
         return fail({ code: 'invalid_params', message: `Invalid path: ${raw}` })
       }
-      targets.push({ fsPath: resolved, archiveName: path.basename(resolved) })
+      const scoped = await verifyProjectScopedRealPath(resolved, raw, projectPath)
+      if (!scoped.ok) {
+        if (scoped.reason === 'outside') {
+          return fail({ code: 'invalid_params', message: `Path escapes project root: ${raw}` })
+        }
+        continue
+      }
+      targetSources.push({ fsPath: scoped.fsPath, resolvedPath: resolved })
     }
+    const targets = buildZipInputTargets(targetSources)
     if (this.fileReads >= MAX_FILE_STREAMS) {
       const message = t('remote.mediaBusy', { max: MAX_FILE_STREAMS })
       return fail({ code: 'busy', message })
@@ -2540,7 +2572,21 @@ class DeviceSession {
       reply({ type: 'response', id, result })
       this.downloads.start(stream)
     } catch (error) {
-      fail(isPortError(error) ? error : { code: 'internal', message: t('remote.fileUnreadable') })
+      if (error instanceof ZipArchiveError) {
+        fail({
+          code: isZipPermissionError(error)
+            ? 'forbidden'
+            : isZipLimitError(error)
+              ? 'invalid_params'
+              : 'internal',
+          message: error.message,
+          data: { archivePath: error.archivePath, errno: error.code },
+        })
+      } else if (isPortError(error)) {
+        fail(error)
+      } else {
+        fail({ code: 'internal', message: t('remote.fileUnreadable') })
+      }
     } finally {
       if (!streaming) this.fileReads--
     }
@@ -2767,6 +2813,7 @@ class DeviceSession {
         kind: 'answer',
         method: pending.method,
         ...(pending.sessionId ? { sessionId: pending.sessionId } : {}),
+        ...(pending.terminalId ? { terminalId: pending.terminalId } : {}),
         startedAt: pending.decryptedAt,
         ...(errorCode ? { error: errorCode } : {}),
       }

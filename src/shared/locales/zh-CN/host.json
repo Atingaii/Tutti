@@ -1479,7 +1479,8 @@
     "queryUnsupported": "当前 DeepSeek Harness 运行时不支持 {{command}}（缺少 session/query 接口），请将 DeepSeek Harness 更新到 0.2.2 或更高版本。",
     "emptyReply": "DeepSeek Harness 结束了这一轮，但没有返回内容。",
     "emptyReplyAfterReasoning": "DeepSeek Harness 完成思考后没有返回回复内容。",
-    "emptyReplyWithDetail": "DeepSeek Harness 结束了这一轮，但没有返回内容：{{detail}}"
+    "emptyReplyWithDetail": "DeepSeek Harness 结束了这一轮，但没有返回内容：{{detail}}",
+    "initializeTimeout": "DeepSeek Harness 已启动，但没有在 {{seconds}} 秒内完成初始化"
   },
   "glm": {
     "account": {

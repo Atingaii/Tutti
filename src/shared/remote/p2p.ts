@@ -488,6 +488,8 @@ export class P2pBackoff {
  */
 class SharedPeerConnection {
   private readonly transports = new Set<Transport>()
+  /** Channels still opening, which no transport stands for yet. */
+  private opening = 0
   private closed = false
 
   constructor(
@@ -511,9 +513,7 @@ class SharedPeerConnection {
     const transport = dataChannelTransport(channel, {
       onClose: () => {
         this.transports.delete(transport)
-        if (this.transports.size === 0) {
-          this.closePeer()
-        }
+        this.closeIfUnused()
       },
     })
     if (this.closed) {
@@ -522,6 +522,23 @@ class SharedPeerConnection {
     }
     this.transports.add(transport)
     return transport
+  }
+
+  /**
+   * Keeps the connection for a channel that is still opening, so another one closing meanwhile does
+   * not take it along. Call the result once, after the channel is attached or given up.
+   */
+  hold(): () => void {
+    this.opening++
+    return () => {
+      this.opening--
+      this.closeIfUnused()
+    }
+  }
+
+  private closeIfUnused(): void {
+    if (this.closed || this.transports.size > 0 || this.opening > 0) return
+    this.closePeer()
   }
 
   closeAll(): void {
@@ -742,6 +759,7 @@ export class PeerOffer {
         resolve(shared.attach(channel))
         return
       }
+      const release = shared.hold()
       let done = false
       const finish = (fn: () => void): void => {
         if (done) return
@@ -751,6 +769,7 @@ export class PeerOffer {
         channel.onclose = null
         channel.onerror = null
         fn()
+        release()
       }
       const timer = setTimeout(() => {
         finish(() => {
@@ -924,7 +943,7 @@ export class PeerAnswers {
       case 'p2p.close': {
         const current = this.pending
         if (!current || current.id !== message.id || current.opened) return
-        this.dropPending(current, false)
+        this.dropPending(current, null)
         break
       }
       case 'p2p.answer':
@@ -938,7 +957,7 @@ export class PeerAnswers {
     if (this.closed) return
     this.closed = true
     if (this.pending && !this.pending.opened) {
-      this.dropPending(this.pending, false)
+      this.dropPending(this.pending, null)
     }
     this.pending = null
   }
@@ -967,7 +986,7 @@ export class PeerAnswers {
     }
     // Replace any earlier un-opened pending attempt (established peers stay independent).
     if (this.pending && !this.pending.opened) {
-      this.dropPending(this.pending, false)
+      this.dropPending(this.pending, null)
     }
 
     const iceServers = iceServersOf(this.options.system.stun())
@@ -984,7 +1003,7 @@ export class PeerAnswers {
       id,
       pc,
       timer: setTimeout(() => {
-        if (!attempt.opened) this.dropPending(attempt, true)
+        if (!attempt.opened) this.dropPending(attempt, 'timeout')
       }, timeoutMs),
       pendingCandidates: [],
       queuedLocalCandidates: [],
@@ -1026,7 +1045,7 @@ export class PeerAnswers {
 
     const onStateChange = (): void => {
       if (attempt.closed || attempt.opened) return
-      if (isPeerFailedState(pc)) this.dropPending(attempt, true)
+      if (isPeerFailedState(pc)) this.dropPending(attempt, 'ice_failed')
     }
     pc.onconnectionstatechange = onStateChange
     if ('oniceconnectionstatechange' in pc) {
@@ -1112,7 +1131,7 @@ export class PeerAnswers {
       if (attempt.closed) return
       const localSdp = attempt.pc.localDescription?.sdp ?? answer.sdp
       if (!onlyDataSection(localSdp)) {
-        this.dropPending(attempt, true)
+        this.dropPending(attempt, 'ice_failed')
         return
       }
       attempt.answerSent = true
@@ -1122,11 +1141,12 @@ export class PeerAnswers {
         this.options.send(candidate)
       }
     } catch {
-      this.dropPending(attempt, true)
+      this.dropPending(attempt, 'ice_failed')
     }
   }
 
-  private dropPending(attempt: PendingHostAttempt, notify: boolean): void {
+  /** Gives up an attempt; `reason` is what the device is told, null when it needs no word. */
+  private dropPending(attempt: PendingHostAttempt, reason: P2pFailureReason | null): void {
     if (attempt.closed || attempt.opened) return
     attempt.closed = true
     clearTimeout(attempt.timer)
@@ -1137,8 +1157,8 @@ export class PeerAnswers {
     if ('oniceconnectionstatechange' in attempt.pc) {
       attempt.pc.oniceconnectionstatechange = null
     }
-    if (notify) {
-      this.options.send({ type: 'p2p.close', id: attempt.id })
+    if (reason) {
+      this.options.send({ type: 'p2p.close', id: attempt.id, reason })
     }
     try {
       attempt.pc.close()

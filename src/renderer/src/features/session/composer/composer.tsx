@@ -1139,6 +1139,7 @@ export const Composer = memo(function Composer({
         sameProtocol,
       })
         .then(() => {
+          if (providerReqSeq.current !== reqSeq) return true
           if (nextView === null && model && selection.modelId) {
             return set(model.id, selection.modelId)
           }
@@ -1165,6 +1166,7 @@ export const Composer = memo(function Composer({
         sameProtocol: false,
       })
         .then(() => {
+          if (providerReqSeq.current !== reqSeq) return true
           if (nextView === null && model && selection.modelId) {
             return set(model.id, selection.modelId)
           }
@@ -1195,6 +1197,7 @@ export const Composer = memo(function Composer({
         sameProtocol: true,
       })
         .then(() => {
+          if (providerReqSeq.current !== reqSeq) return true
           if (nextView === null && model && selection.modelId) {
             return set(model.id, selection.modelId)
           }
@@ -1234,6 +1237,7 @@ export const Composer = memo(function Composer({
         sameProtocol: false,
       })
         .then(() => {
+          if (providerReqSeq.current !== reqSeq) return true
           if (prevView === null && model?.pending) {
             return set(model.id, String(model.value))
           }
@@ -1249,6 +1253,7 @@ export const Composer = memo(function Composer({
     if (!current) return
     setProviderSwitch(null)
     if (current.mode === 'same-protocol') {
+      const reqSeq = ++providerReqSeq.current
       const prevView: SessionProviderView | null =
         current.previousTarget.kind === 'provider'
           ? {
@@ -1257,11 +1262,16 @@ export const Composer = memo(function Composer({
               model: current.previousTarget.model,
             }
           : null
+      setOptimisticProvider(prevView)
       void host('sessions.setProvider', {
         sessionId,
         provider: prevView,
         sameProtocol: true,
-      }).catch((e: unknown) => setConfigError(errorMessage(e)))
+      })
+        .catch((e: unknown) => setConfigError(errorMessage(e)))
+        .finally(() => {
+          if (providerReqSeq.current === reqSeq) setOptimisticProvider(undefined)
+        })
     }
   }
 

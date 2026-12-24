@@ -56,13 +56,16 @@ import { SubSessionStart } from './subagent/sub-session-start'
 import {
   attachReturnAnchor,
   itemAtTop,
+  attachScaleHold,
   leaveThread,
+  placeAtTop,
   nearStartAction,
   readingPosition,
   SCROLL_INTENT_KEYS,
   STICK_TO_BOTTOM_THRESHOLD,
   syncViewportScrollFollow,
   type ReadingPosition,
+  type ScaleHold,
   type ViewportScrollFollowState,
 } from './reading-position'
 import { playEntrance } from './thread-entrance'
@@ -526,6 +529,7 @@ function ScrollOnSend({ sent, onSend }: { sent: string | null; onSend: () => voi
 function ReturnTo({
   item,
   offset,
+  block,
   viewport,
   content,
   isSettling,
@@ -535,6 +539,7 @@ function ReturnTo({
 }: {
   item: string | null
   offset: number
+  block: ReadingPosition['block']
   viewport: RefObject<HTMLDivElement | null>
   content: RefObject<HTMLDivElement | null>
   isSettling: () => boolean
@@ -552,6 +557,7 @@ function ReturnTo({
       content: column,
       itemKey: item,
       offset,
+      block,
       isSettling,
       onPositioned,
       onFallbackEnd: () => {
@@ -563,6 +569,7 @@ function ReturnTo({
   }, [
     item,
     offset,
+    block,
     viewport,
     content,
     isSettling,
@@ -571,6 +578,41 @@ function ReturnTo({
     onDone,
     scrollToEnd,
   ])
+  return null
+}
+
+/** Keeps the end of the thread, or the line at its top, when the zoom or the text size changes. */
+function HoldOnScale({
+  holdRef,
+  viewport,
+  content,
+  following,
+  paused,
+}: {
+  holdRef: RefObject<ScaleHold | null>
+  viewport: RefObject<HTMLDivElement | null>
+  content: RefObject<HTMLDivElement | null>
+  following: () => boolean
+  paused: () => boolean
+}) {
+  const { scrollToEnd } = useMessageScroller()
+  useLayoutEffect(() => {
+    const view = viewport.current
+    const column = content.current
+    if (!view || !column) return
+    const attached = attachScaleHold({
+      viewport: view,
+      content: column,
+      following,
+      paused,
+      toEnd: () => scrollToEnd({ behavior: 'auto' }),
+    })
+    holdRef.current = attached
+    return () => {
+      attached.dispose()
+      holdRef.current = null
+    }
+  }, [holdRef, viewport, content, following, paused, scrollToEnd])
   return null
 }
 
@@ -1189,7 +1231,19 @@ export const Thread = memo(function Thread({
     if (SCROLL_INTENT_KEYS.has(event.key)) userScrolledRef.current = true
   }, [])
 
+  const scaleHold = useRef<ScaleHold | null>(null)
+  const selectedRef = useRef(selected)
+  useLayoutEffect(() => {
+    selectedRef.current = selected
+  }, [selected])
+  // A selection holds the thread, so a reply that streams on may have left the view behind.
+  const isFollowing = useCallback(
+    () => followBottomRef.current && !detachedRef.current && !selectedRef.current,
+    [],
+  )
+  const isReturning = useCallback(() => returnToRef.current !== null, [])
   const onViewportScroll = useCallback(() => {
+    if (scaleHold.current?.scrolled()) return
     const state: ViewportScrollFollowState = {
       followBottom: followBottomRef.current,
       detached: detachedRef.current,
@@ -1252,7 +1306,7 @@ export const Thread = memo(function Thread({
     const column = content.current
     return () => {
       if (!view || !column || !latest.current.returnPositioned) return
-      const top = itemAtTop(view, column, {
+      const top = placeAtTop(view, column, {
         edgeThreshold: STICK_TO_BOTTOM_THRESHOLD,
         detached: detachedRef.current,
       })
@@ -1416,10 +1470,18 @@ export const Thread = memo(function Thread({
           jumps={jumps}
         />
       </MessageScroller>
+      <HoldOnScale
+        holdRef={scaleHold}
+        viewport={viewport}
+        content={content}
+        following={isFollowing}
+        paused={isReturning}
+      />
       {returnTo && (returnShown || returnLost) && (
         <ReturnTo
           item={returnShown ? items[returnAt]!.key : null}
           offset={returnTo.offset}
+          block={returnTo.block}
           viewport={viewport}
           content={content}
           isSettling={isGapSettling}

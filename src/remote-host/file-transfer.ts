@@ -6,24 +6,58 @@
 // - `push-file`: stream any file from a paired device directly into either the host's inbox or an
 //   explicit target directory on the host using `.part` atomic writes and optional resume offset.
 
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
-import { mkdir, open, realpath, rename, rm, stat, type FileHandle } from 'node:fs/promises'
+import {
+  link,
+  lstat,
+  mkdir,
+  open,
+  realpath,
+  rename,
+  rm,
+  stat,
+  type FileHandle,
+} from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { PortRequestError } from '@shared/port-rpc'
+import { isDirectoryReadError } from '@shared/files'
+import { PortRequestError, type PortError } from '@shared/port-rpc'
 import type { LaneTarget } from '@shared/remote/data-lane'
 import { formatCollisionFilename, sanitizeInboxFilename } from '@shared/remote/inbox'
 import type { MuxStream } from '@shared/remote/stream-mux'
 import { DEFAULT_INBOX_DIR_NAME, type RemoteInboxSettings } from '@shared/settings'
 import type { LogFn } from '../agent-host/storage'
 import type { DataLaneRouter, IncomingLaneRequest, OpenDataStreamOptions } from './data-lane'
-import { collectZipEntries, streamZipEntries, type ZipInputTarget } from './zip-stream'
+import {
+  ZipArchiveError,
+  buildZipInputTargets,
+  collectZipEntries,
+  isZipLimitError,
+  isZipPermissionError,
+  streamZipEntries,
+  type ArchiveTargetSource,
+  type ResolvedZipEntry,
+} from './zip-stream'
 
 const CHUNK_BYTES = 64 * 1024
 const MAX_CONTROL_FRAME_BYTES = 16 * 1024
 const MAX_ARCHIVE_PATHS = 200
 const MAX_COLLISION_ATTEMPTS = 10_000
+const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0
+const UPLOAD_FILE_MODE = 0o600
+const UPLOAD_RM_RETRY_OPTIONS = { force: true, maxRetries: 3, retryDelay: 50 } as const
+const HARDLINK_UNSUPPORTED_CODES = new Set(['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'])
+const HARDLINK_FALLBACK_CODES = new Set([
+  'EPERM',
+  'EACCES',
+  'EXDEV',
+  'ENOTSUP',
+  'EOPNOTSUPP',
+  'ENOSYS',
+  'EINVAL',
+  'EMLINK',
+])
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
 
@@ -107,12 +141,30 @@ export interface TransferWriteHandle {
   close(): Promise<void>
 }
 
+export interface UploadFinalizeFs {
+  link: typeof link
+  lstat: typeof lstat
+  open: typeof open
+  rename: typeof rename
+  rm: typeof rm
+}
+
+const DEFAULT_UPLOAD_FINALIZE_FS: UploadFinalizeFs = {
+  link,
+  lstat,
+  open,
+  rename,
+  rm,
+}
+
 export interface HostFileTransferServiceOptions {
   getInboxConfig: () => RemoteInboxSettings
   defaultInboxDir?: () => string
   log?: LogFn
   /** Wraps the temporary `.part` FileHandle opened for incoming uploads, for tests. */
   wrapPartHandle?: (handle: FileHandle, partPath: string) => TransferWriteHandle
+  /** Overrides filesystem operations used when finalizing uploaded files, for tests. */
+  finalizeFs?: Partial<UploadFinalizeFs>
 }
 
 const defaultInboxDir = (): string => path.join(os.homedir(), 'Downloads', DEFAULT_INBOX_DIR_NAME)
@@ -125,21 +177,33 @@ function encodeNdjson(frame: unknown): Uint8Array<ArrayBuffer> {
   return textEncoder.encode(`${JSON.stringify(frame)}\n`)
 }
 
-export function resolveHostPath(targetPath: string, projectPath?: string): string | null {
-  const cleaned = targetPath.trim()
-  if (!cleaned || cleaned.includes('\0')) return null
+function expandAbsoluteOrHomeHostPath(targetPath: string): string | null {
+  if (!targetPath || targetPath.includes('\0')) return null
   const expanded =
-    cleaned === '~'
+    targetPath === '~'
       ? os.homedir()
-      : cleaned.startsWith('~/') || cleaned.startsWith('~\\')
-        ? path.join(os.homedir(), cleaned.slice(2))
-        : cleaned
-  if (path.isAbsolute(expanded)) {
-    return path.normalize(expanded)
-  }
-  if (projectPath && projectPath.trim() !== '') {
-    const root = path.resolve(projectPath.trim())
-    const resolved = path.resolve(root, expanded)
+      : targetPath.startsWith('~/') || targetPath.startsWith('~\\')
+        ? path.join(os.homedir(), targetPath.slice(2))
+        : targetPath
+  return path.isAbsolute(expanded) ? path.normalize(expanded) : null
+}
+
+function hasUsableProjectPath(projectPath?: string): projectPath is string {
+  return (
+    typeof projectPath === 'string' &&
+    projectPath.length > 0 &&
+    !projectPath.includes('\0') &&
+    projectPath.trim() !== ''
+  )
+}
+
+export function resolveHostPath(targetPath: string, projectPath?: string): string | null {
+  if (!targetPath || targetPath.includes('\0')) return null
+  const absolute = expandAbsoluteOrHomeHostPath(targetPath)
+  if (absolute !== null) return absolute
+  if (hasUsableProjectPath(projectPath)) {
+    const root = path.resolve(projectPath)
+    const resolved = path.resolve(root, targetPath)
     const rel = path.relative(root, resolved)
     if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
       return null
@@ -147,6 +211,47 @@ export function resolveHostPath(targetPath: string, projectPath?: string): strin
     return resolved
   }
   return null
+}
+
+/**
+ * When `rawPath` is relative to `projectPath`, verifies that its canonical realpath remains inside
+ * `realpath(projectPath)` so symlinks cannot escape project or Bot-granted roots during downloads.
+ */
+export async function verifyProjectScopedRealPath(
+  resolved: string,
+  rawPath: string,
+  projectPath?: string,
+): Promise<{ ok: true; fsPath: string } | { ok: false; reason: 'not_found' | 'outside' }> {
+  if (!hasUsableProjectPath(projectPath)) return { ok: true, fsPath: resolved }
+  if (expandAbsoluteOrHomeHostPath(rawPath) !== null) {
+    return { ok: true, fsPath: resolved }
+  }
+  let canonicalRoot: string
+  let canonicalTarget: string
+  try {
+    canonicalRoot = await realpath(path.resolve(projectPath))
+    canonicalTarget = await realpath(resolved)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { ok: false, reason: 'not_found' }
+    return { ok: false, reason: 'outside' }
+  }
+  const win = process.platform === 'win32'
+  const rootKey = win ? canonicalRoot.toLowerCase() : canonicalRoot
+  const targetKey = win ? canonicalTarget.toLowerCase() : canonicalTarget
+  const prefix = rootKey.endsWith(path.sep) ? rootKey : `${rootKey}${path.sep}`
+  if (targetKey !== rootKey && !targetKey.startsWith(prefix)) {
+    return { ok: false, reason: 'outside' }
+  }
+  return { ok: true, fsPath: canonicalTarget }
+}
+
+/**
+ * Builds a short, fixed-length temporary `.part` path in the same directory as `destPath` so long
+ * target filenames (e.g. 205-255 chars) never exceed filesystem path component limits.
+ */
+export function downloadPartPathFor(destPath: string): string {
+  return path.join(path.dirname(destPath), `.kettu-dl-${randomBytes(8).toString('hex')}.part`)
 }
 
 export function defaultArchiveFilename(paths: readonly string[]): string {
@@ -160,9 +265,12 @@ export function defaultArchiveFilename(paths: readonly string[]): string {
 
 export class HostFileTransferService {
   private readonly getDefaultInboxDir: () => string
+  private readonly finalizeFs: UploadFinalizeFs
+  private readonly finalizeLocks = new Map<string, Promise<void>>()
 
   constructor(private readonly options: HostFileTransferServiceOptions) {
     this.getDefaultInboxDir = options.defaultInboxDir ?? defaultInboxDir
+    this.finalizeFs = { ...DEFAULT_UPLOAD_FINALIZE_FS, ...options.finalizeFs }
   }
 
   register(router: DataLaneRouter): () => void {
@@ -204,6 +312,16 @@ export class HostFileTransferService {
       request.reject({ code: 'invalid_params', message: 'Invalid file path' })
       return
     }
+    const scoped = await verifyProjectScopedRealPath(resolved, rawPath, projectPath)
+    if (!scoped.ok) {
+      request.reject(
+        scoped.reason === 'not_found'
+          ? { code: 'not_found', message: 'File not found' }
+          : { code: 'invalid_params', message: 'File path escapes project root' },
+      )
+      return
+    }
+    const targetPath = scoped.fsPath
     const offset =
       typeof meta.offset === 'number' && Number.isSafeInteger(meta.offset) && meta.offset >= 0
         ? meta.offset
@@ -215,9 +333,17 @@ export class HostFileTransferService {
 
     let info
     try {
-      info = await stat(resolved)
+      info = await stat(targetPath)
     } catch {
       request.reject({ code: 'not_found', message: 'File not found' })
+      return
+    }
+    if (info.isDirectory()) {
+      request.reject({
+        code: 'invalid_params',
+        message: 'Target path is a directory',
+        data: { reason: 'is_directory' },
+      })
       return
     }
     if (!info.isFile()) {
@@ -232,7 +358,7 @@ export class HostFileTransferService {
 
     let handle: FileHandle
     try {
-      handle = await open(resolved, 'r')
+      handle = await open(targetPath, 'r')
     } catch {
       request.reject({ code: 'forbidden', message: 'Unable to open file for reading' })
       return
@@ -306,7 +432,7 @@ export class HostFileTransferService {
       return
     }
     const projectPath = typeof meta.projectPath === 'string' ? meta.projectPath : undefined
-    const targets: ZipInputTarget[] = []
+    const targetSources: ArchiveTargetSource[] = []
     for (const raw of meta.paths) {
       if (typeof raw !== 'string') {
         request.reject({ code: 'invalid_params', message: 'Every path must be a string' })
@@ -317,12 +443,45 @@ export class HostFileTransferService {
         request.reject({ code: 'invalid_params', message: `Invalid path: ${raw}` })
         return
       }
-      targets.push({ fsPath: resolved, archiveName: path.basename(resolved) })
+      const scoped = await verifyProjectScopedRealPath(resolved, raw, projectPath)
+      if (!scoped.ok) {
+        if (scoped.reason === 'outside') {
+          request.reject({ code: 'invalid_params', message: `Path escapes project root: ${raw}` })
+          return
+        }
+        continue
+      }
+      targetSources.push({ fsPath: scoped.fsPath, resolvedPath: resolved })
     }
+    const targets = buildZipInputTargets(targetSources)
 
     const abort = new AbortController()
-    const entries = await collectZipEntries(targets, abort.signal).catch(() => null)
-    if (!entries || entries.length === 0) {
+    let entries: ResolvedZipEntry[]
+    try {
+      entries = await collectZipEntries(targets, abort.signal)
+    } catch (error) {
+      if (error instanceof ZipArchiveError) {
+        request.reject({
+          code: isZipPermissionError(error)
+            ? 'forbidden'
+            : isZipLimitError(error)
+              ? 'invalid_params'
+              : 'internal',
+          message: error.message,
+          data: { archivePath: error.archivePath, errno: error.code },
+        })
+      } else {
+        request.reject({
+          code: isZipPermissionError(error) ? 'forbidden' : 'internal',
+          message:
+            error instanceof Error && error.message
+              ? error.message
+              : 'Unable to read files for archive',
+        })
+      }
+      return
+    }
+    if (entries.length === 0) {
       request.reject({ code: 'not_found', message: 'No readable files found for archive' })
       return
     }
@@ -354,10 +513,22 @@ export class HostFileTransferService {
       }
     } catch (error) {
       if (!stream.closed) {
-        void stream.cancel({
-          code: 'internal',
-          message: error instanceof Error ? error.message : 'Archive stream failed',
-        })
+        const portError: PortError =
+          error instanceof ZipArchiveError
+            ? {
+                code: isZipPermissionError(error)
+                  ? 'forbidden'
+                  : isZipLimitError(error)
+                    ? 'invalid_params'
+                    : 'internal',
+                message: error.message,
+                data: { archivePath: error.archivePath, errno: error.code },
+              }
+            : {
+                code: isZipPermissionError(error) ? 'forbidden' : 'internal',
+                message: error instanceof Error ? error.message : 'Archive stream failed',
+              }
+        void stream.cancel(portError)
       }
     }
   }
@@ -392,16 +563,16 @@ export class HostFileTransferService {
         : randomUUID()
 
     let targetRoot: string
-    if (typeof meta.targetDir === 'string' && meta.targetDir.trim() !== '') {
-      const projectPath = typeof meta.projectPath === 'string' ? meta.projectPath : undefined
+    const projectPath = typeof meta.projectPath === 'string' ? meta.projectPath : undefined
+    if (typeof meta.targetDir === 'string' && meta.targetDir.length > 0) {
       const resolved = resolveHostPath(meta.targetDir, projectPath)
       if (!resolved) {
         request.reject({ code: 'invalid_params', message: 'Invalid targetDir' })
         return
       }
       targetRoot = resolved
-    } else if (typeof meta.projectPath === 'string' && meta.projectPath.trim() !== '') {
-      targetRoot = path.resolve(meta.projectPath.trim())
+    } else if (hasUsableProjectPath(projectPath)) {
+      targetRoot = path.resolve(projectPath)
     } else {
       const configured = this.options.getInboxConfig().dir?.trim()
       targetRoot = configured || this.getDefaultInboxDir()
@@ -415,7 +586,7 @@ export class HostFileTransferService {
       return
     }
 
-    const partPath = path.join(targetRoot, `.kettu-upload-${transferId}.part`)
+    const partPath = path.join(targetRoot, `.kettu-upload-${transferId}-${randomUUID()}.part`)
     const stream = request.accept()
     let handle: TransferWriteHandle | null = null
     const hasher = createHash('sha256')
@@ -433,8 +604,8 @@ export class HostFileTransferService {
     try {
       handle = await openPartHandle(
         partPath,
-        fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC,
-        0o600,
+        fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW,
+        UPLOAD_FILE_MODE,
         this.options.wrapPartHandle,
       )
       await stream.write(encodeNdjson({ ok: true, resumeOffset: 0 } satisfies PushFileAck))
@@ -523,7 +694,21 @@ export class HostFileTransferService {
         return
       }
 
-      const final = await this.finalizeUpload(partPath, targetRoot, rawName, overwrite)
+      let final: { savedName: string; savedPath: string }
+      try {
+        final = await this.finalizeUpload(partPath, targetRoot, rawName, overwrite)
+      } catch (err) {
+        await rm(partPath, UPLOAD_RM_RETRY_OPTIONS).catch(() => {})
+        await stream.write(
+          encodeNdjson({
+            done: false,
+            error: 'io_error',
+            message: err instanceof Error ? err.message : 'Failed to finalize uploaded file',
+          }),
+        )
+        await stream.end()
+        return
+      }
       await stream.write(
         encodeNdjson({
           done: true,
@@ -546,28 +731,116 @@ export class HostFileTransferService {
     }
   }
 
+  private async withDirectoryFinalizeLock<T>(root: string, fn: () => Promise<T>): Promise<T> {
+    const key =
+      process.platform === 'win32' || process.platform === 'darwin' ? root.toLowerCase() : root
+    const prev = this.finalizeLocks.get(key) ?? Promise.resolve()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = prev.then(() => gate)
+    this.finalizeLocks.set(key, tail)
+    await prev
+    try {
+      return await fn()
+    } finally {
+      release()
+      if (this.finalizeLocks.get(key) === tail) {
+        this.finalizeLocks.delete(key)
+      }
+    }
+  }
+
   private async finalizeUpload(
     partPath: string,
     root: string,
     safeName: string,
     overwrite: 'rename' | 'replace',
   ): Promise<{ savedName: string; savedPath: string }> {
-    if (overwrite === 'replace') {
-      const dest = path.join(root, safeName)
-      await rename(partPath, dest)
-      return { savedName: safeName, savedPath: dest }
+    return this.withDirectoryFinalizeLock(root, async () => {
+      if (overwrite === 'replace') {
+        const dest = path.join(root, safeName)
+        if (path.dirname(dest) !== root || path.basename(dest) !== safeName) {
+          throw new Error('Resolved destination path escaped target directory')
+        }
+        await this.finalizeFs.rename(partPath, dest)
+        return { savedName: safeName, savedPath: dest }
+      }
+      return commitUploadWithoutOverwrite(partPath, root, safeName, this.finalizeFs)
+    })
+  }
+}
+
+async function commitUploadWithoutOverwrite(
+  partPath: string,
+  root: string,
+  safeName: string,
+  fsOps: UploadFinalizeFs,
+): Promise<{ savedName: string; savedPath: string }> {
+  let hardLinkUnsupported = false
+  for (let i = 0; i < MAX_COLLISION_ATTEMPTS; i++) {
+    const candidate = formatCollisionFilename(safeName, i)
+    const dest = path.join(root, candidate)
+    if (path.dirname(dest) !== root || path.basename(dest) !== candidate) {
+      throw new Error('Resolved destination path escaped target directory')
     }
-    for (let i = 0; i < MAX_COLLISION_ATTEMPTS; i++) {
-      const candidate = formatCollisionFilename(safeName, i)
-      const dest = path.join(root, candidate)
-      const exists = await stat(dest).catch(() => null)
-      if (!exists) {
-        await rename(partPath, dest)
+
+    if (!hardLinkUnsupported) {
+      try {
+        await fsOps.link(partPath, dest)
+        await fsOps.rm(partPath, UPLOAD_RM_RETRY_OPTIONS).catch(() => {})
         return { savedName: candidate, savedPath: dest }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code
+        if (code === 'EEXIST' || code === 'EISDIR') {
+          continue
+        }
+        if (!code || !HARDLINK_FALLBACK_CODES.has(code)) {
+          throw error
+        }
+        if (HARDLINK_UNSUPPORTED_CODES.has(code)) {
+          hardLinkUnsupported = true
+        }
       }
     }
-    throw new Error('Too many filename collisions in target directory')
+
+    // Fallback when hard links are unsupported (e.g. FAT32/exFAT/SMB) or blocked by a directory
+    // collision: atomically reserve an exclusive placeholder so rename never clobbers an existing
+    // file, directory, or symlink.
+    let placeholder: FileHandle
+    try {
+      placeholder = await fsOps.open(
+        dest,
+        fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW,
+        UPLOAD_FILE_MODE,
+      )
+    } catch (openErr) {
+      const openCode = (openErr as NodeJS.ErrnoException | undefined)?.code
+      if (openCode === 'EEXIST' || openCode === 'EISDIR') {
+        continue
+      }
+      if (openCode === 'EPERM' || openCode === 'EACCES') {
+        const existing = await fsOps.lstat(dest).catch(() => null)
+        if (existing) continue
+      }
+      throw openErr
+    }
+    try {
+      await placeholder.close()
+    } catch (closeErr) {
+      await fsOps.rm(dest, UPLOAD_RM_RETRY_OPTIONS).catch(() => {})
+      throw closeErr
+    }
+    try {
+      await fsOps.rename(partPath, dest)
+      return { savedName: candidate, savedPath: dest }
+    } catch (renameErr) {
+      await fsOps.rm(dest, UPLOAD_RM_RETRY_OPTIONS).catch(() => {})
+      throw renameErr
+    }
   }
+  throw new Error('Too many filename collisions in target directory')
 }
 
 function transferCancelledError(signal?: AbortSignal): Error {
@@ -828,6 +1101,86 @@ export interface PullTransferProgress {
   totalBytes: number | null
 }
 
+export type RemoteTransferTargetKind = 'file' | 'directory' | 'unknown'
+
+/** Returns true when a `pull-file` rejection indicates the remote path is a directory. */
+export function isPullFileDirectoryError(error: unknown): boolean {
+  if (isDirectoryReadError(error)) return true
+  if (error instanceof PortRequestError) {
+    return error.code === 'invalid_params' && error.message === 'Target path is not a regular file'
+  }
+  return false
+}
+
+/**
+ * Probes whether a remote transfer path is a regular file or a directory using a zero-byte
+ * `pull-file` request so no file data is transferred and older hosts remain supported.
+ */
+export async function probeRemoteFileTarget(
+  openDataStream: FileTransferOpenStreamFn,
+  hostId: string,
+  params: { path: string; projectPath?: string },
+  options?: { signal?: AbortSignal },
+): Promise<RemoteTransferTargetKind> {
+  const signal = options?.signal
+  let stream: MuxStream
+  try {
+    stream = await openTransferStream(
+      openDataStream,
+      hostId,
+      {
+        op: 'pull-file',
+        path: params.path,
+        ...(params.projectPath ? { projectPath: params.projectPath } : {}),
+        offset: 0,
+        length: 0,
+      },
+      signal,
+    )
+  } catch (error) {
+    return isPullFileDirectoryError(error) ? 'directory' : 'unknown'
+  }
+
+  const onAbortSignal = (): void => {
+    if (!stream.closed) {
+      void stream.cancel({ code: 'unavailable', message: 'Probe cancelled' })
+    }
+  }
+  if (signal?.aborted) {
+    onAbortSignal()
+    return 'unknown'
+  }
+  signal?.addEventListener('abort', onAbortSignal, { once: true })
+
+  try {
+    let doneResolve!: () => void
+    let doneReject!: (err: Error) => void
+    const finished = new Promise<void>((res, rej) => {
+      doneResolve = res
+      doneReject = rej
+    })
+    finished.catch(() => {})
+
+    await readFirstFrameAndRemainder(
+      stream,
+      (rawHeader) => parsePullFileAck(rawHeader),
+      async () => {},
+      () => doneResolve(),
+      (err) => doneReject(err),
+    )
+    await finished
+    await stream.end()
+    return 'file'
+  } catch {
+    if (!stream.closed) {
+      void stream.cancel({ code: 'unavailable', message: 'Probe closed' })
+    }
+    return 'unknown'
+  } finally {
+    signal?.removeEventListener('abort', onAbortSignal)
+  }
+}
+
 /** Pulls any remote file over Data Lane directly into `destPath` on local disk. */
 export async function pullRemoteFileToPath(
   openDataStream: FileTransferOpenStreamFn,
@@ -858,14 +1211,21 @@ export async function pullRemoteFileToPath(
   }
   signal?.addEventListener('abort', onAbortSignal, { once: true })
 
-  const partPath = `${params.destPath}.kettu-dl-${randomUUID()}.part`
+  const partPath = downloadPartPathFor(params.destPath)
   let handle: TransferWriteHandle | null = null
+  let partOpened = false
   let renamed = false
   try {
     throwIfAborted(signal)
     await mkdir(path.dirname(params.destPath), { recursive: true })
     throwIfAborted(signal)
-    handle = await openPartHandle(partPath, 'w', 0o644, options?.wrapPartHandle)
+    handle = await openPartHandle(
+      partPath,
+      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW,
+      0o644,
+      options?.wrapPartHandle,
+    )
+    partOpened = true
     throwIfAborted(signal)
 
     const hasher = createHash('sha256')
@@ -925,7 +1285,7 @@ export async function pullRemoteFileToPath(
     }
     await handle?.close().catch(() => {})
     handle = null
-    if (!renamed) {
+    if (!renamed && (partOpened || (err as NodeJS.ErrnoException | undefined)?.code !== 'EEXIST')) {
       await rm(partPath, { force: true }).catch(() => {})
     }
     throw err
@@ -966,14 +1326,21 @@ export async function pullRemoteArchiveToPath(
   }
   signal?.addEventListener('abort', onAbortSignal, { once: true })
 
-  const partPath = `${params.destPath}.kettu-dl-${randomUUID()}.part`
+  const partPath = downloadPartPathFor(params.destPath)
   let handle: TransferWriteHandle | null = null
+  let partOpened = false
   let renamed = false
   try {
     throwIfAborted(signal)
     await mkdir(path.dirname(params.destPath), { recursive: true })
     throwIfAborted(signal)
-    handle = await openPartHandle(partPath, 'w', 0o644, options?.wrapPartHandle)
+    handle = await openPartHandle(
+      partPath,
+      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW,
+      0o644,
+      options?.wrapPartHandle,
+    )
+    partOpened = true
     throwIfAborted(signal)
 
     let bytesWritten = 0
@@ -1026,7 +1393,7 @@ export async function pullRemoteArchiveToPath(
     }
     await handle?.close().catch(() => {})
     handle = null
-    if (!renamed) {
+    if (!renamed && (partOpened || (err as NodeJS.ErrnoException | undefined)?.code !== 'EEXIST')) {
       await rm(partPath, { force: true }).catch(() => {})
     }
     throw err

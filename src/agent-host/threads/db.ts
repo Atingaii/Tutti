@@ -1779,7 +1779,7 @@ export class ThreadDb {
         } catch {
           continue
         }
-        if (!isThreadEntry(parsed)) continue
+        if (!isStoredThreadEntry(parsed)) continue
         const indexed = indexedMessage(Number(row.pos), parsed, { includeStreaming: true })
         if (indexed) out.push(indexed)
       }
@@ -3647,4 +3647,20 @@ export class ThreadDb {
     }
     db.close()
   }
+}
+
+function isStoredThreadEntry(value: unknown): value is ThreadEntry {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const checkable = mapRefs(value as Record<string, unknown>, (ref) => {
+    if (
+      (ref.kind === 'audio' || ref.kind === 'video') &&
+      typeof ref.blob === 'string' &&
+      ref.blob !== '' &&
+      ref.data === undefined
+    ) {
+      return { ...ref, data: '' }
+    }
+    return ref
+  })
+  return isThreadEntry(checkable)
 }

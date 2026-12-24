@@ -99,4 +99,4 @@ export function rowTotal(
   return row.input + row.output + (row.reasoning ?? 0) + row.cacheRead + row.cacheWrite
 }
 
-export { normalizeModel } from '@shared/usage-pricing'
+export { canonicalModel, normalizeModel } from '@shared/usage-pricing'

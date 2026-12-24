@@ -73,7 +73,12 @@ export function formatRestartWarning(
   const backgroundTerminals = report.terminals.filter((terminal) => terminal.background)
   const verb = action === 'update' ? 'Updating and restarting' : 'Restarting'
   const lines: string[] = [
-    `${verb} the Tutti daemon will stop the following active work:`,
+    ...(report.incomplete
+      ? ['Tutti could not verify active sessions or terminals. Restarting may interrupt work.']
+      : []),
+    ...(report.sessions.length || report.terminals.length
+      ? [`${verb} the Tutti daemon will stop the following active work:`]
+      : []),
     ...formatBoundedList(
       report.sessions.map(formatSessionItem),
       `Active sessions (${report.sessions.length})`,
@@ -110,7 +115,7 @@ async function readBusyWorkReport(deps: RestartGuardDeps): Promise<DaemonBusyWor
     const unsupported = error instanceof ControlError && error.code === 'unknown_method'
     if (unsupported && deps.platform === 'linux' && running.service) {
       if (deps.fallbackCgroupScan) {
-        return deps.fallbackCgroupScan(running, excludePids)
+        return { ...(await deps.fallbackCgroupScan(running, excludePids)), incomplete: true }
       }
       const detected = await detectServiceCgroupProcesses({
         platform: deps.platform,
@@ -124,9 +129,10 @@ async function readBusyWorkReport(deps: RestartGuardDeps): Promise<DaemonBusyWor
         sessions: [],
         terminals: detected.processes,
         systemdCgroupKill: detected.inServiceCgroup,
+        incomplete: true,
       }
     }
-    return null
+    return { sessions: [], terminals: [], systemdCgroupKill: false, incomplete: true }
   }
 }
 
@@ -138,14 +144,15 @@ export async function confirmDaemonRestart(deps: RestartGuardDeps): Promise<bool
   if (deps.force) return true
   const report = await readBusyWorkReport(deps)
   if (!report) return true
-  if (report.sessions.length === 0 && report.terminals.length === 0) return true
+  if (!report.incomplete && report.sessions.length === 0 && report.terminals.length === 0)
+    return true
 
   deps.terminal.write(formatRestartWarning(deps.action, report))
 
   if (!deps.terminal.interactive) {
     const noun = deps.action === 'update' ? 'Updating and restarting' : 'Restarting'
     deps.terminal.error(
-      `${noun} the daemon requires --force or -y when active terminals or background processes are running without a terminal prompt`,
+      `${noun} the daemon requires --force or -y when work is active or could not be verified without a terminal prompt`,
     )
     return false
   }

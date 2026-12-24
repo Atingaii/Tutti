@@ -132,7 +132,8 @@
       "week_other": "{{count}} weeks",
       "month_one": "{{count}} month",
       "month_other": "{{count}} months"
-    }
+    },
+    "shared": "{{accounts}} are used through the same agent, so their usage can’t be told apart. These figures are for all of them."
   },
   "cache": {
     "noSplit": {
@@ -636,6 +637,7 @@
       "windowLeft": "Window left",
       "atPace": "At this pace",
       "runsOutAt": "Runs out ~{{time}}",
+      "projectedLeftAtReset": "~{{percent}}% left at reset",
       "projectedAtReset": "~{{percent}}% at reset",
       "status": "Status",
       "resets": "Resets"
@@ -649,6 +651,12 @@
       "withUnreported_one": "{{name}} doesn’t report plan quota; API-key and custom-provider agents have no plan and show only under Usage statistics.",
       "withUnreported_other": "{{name}} don’t report plan quota; API-key and custom-provider agents have no plan and show only under Usage statistics.",
       "apiKeyOnly": "API-key and custom-provider agents have no plan quota and show only under Usage statistics."
-    }
+    },
+    "tickHint": "The line on a bar shows how much of the window has passed"
+  },
+  "missing": {
+    "text": "{{names}} did not answer, so these figures are not complete.",
+    "unknown": "Usage unknown",
+    "why": "This account's usage is on {{names}}, which did not answer."
   }
 }

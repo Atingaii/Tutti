@@ -8,7 +8,7 @@
 import { MAX_MESSAGE, type Channel, type ChannelMessage } from '@shared/remote/channel'
 import { MAX_PACE_MS, type Resync } from '@shared/remote/protocol'
 import type { Transport } from '@shared/remote/transport'
-import { coalescePatches, type Patch } from '@shared/thread'
+import { coalescePatches, sameEpoch, type Patch } from '@shared/thread'
 
 export interface OutboxLimits {
   /** Messages written and not acknowledged, past which the next ones wait. */
@@ -58,6 +58,8 @@ export type OutboxTrace =
       method: string
       /** 回答所属会话 ID（若该请求作用于特定会话，防止同会话补丁越过自身回答）。 */
       sessionId?: string
+      /** The terminal a `terminals.*` request named. */
+      terminalId?: string
       /** 请求完成解密的时刻（毫秒）。 */
       startedAt: number
       error?: string
@@ -100,8 +102,11 @@ interface Batch {
   sessionId: string
   from: number
   seq: number
+  epoch?: string
   patches: Patch[]
 }
+
+const ALL_TERMINALS = Symbol('all terminals')
 
 type Priority = 'high' | 'normal' | 'bulk'
 
@@ -116,6 +121,10 @@ interface Entry {
   sessionId: string | null
   /** 是否为针对设备请求的回答（response/error）。 */
   isAnswer: boolean
+  /** The terminal a `terminal.*` event is about. */
+  terminalEvent: string | null
+  /** The terminal an answer to `terminals.*` is about, `ALL_TERMINALS` when it names none. */
+  terminalAnswer: string | typeof ALL_TERMINALS | null
   /** Its number once written, counted from 1. */
   seq: number
   /** A `session.patches` event's batch, which later ones of its session may merge into. */
@@ -341,14 +350,8 @@ export class Outbox {
   }
 
   private enqueue(entry: Entry): void {
-    if (entry.batch && this.merge(entry.batch, entry.size, entry.trace)) return this.pump()
-    // 对带 stateKey 的全量状态覆盖类事件（如 session.summary / browser.tabs / git.changed）在入队时即移除同 key 旧状态，
-    // 防止在触发 8 MiB overflow 前长期积压几十条过时状态。
-    if (entry.key !== null) this.coalesceQueuedState(entry)
-    this.queued.push(entry)
-    this.queuedBytes += entry.size
-    if (!entry.batch) this.queuedOther++
-    if (entry.stream) this.streamBytes += entry.size
+    // A merged batch adds its bytes too, so the limits below are checked either way.
+    if (!entry.batch || !this.merge(entry.batch, entry.size, entry.trace)) this.append(entry)
     if (this.queued.length > this.overflowAt || this.queuedBytes > this.overflowBytesAt) {
       this.overflow()
     }
@@ -356,6 +359,15 @@ export class Outbox {
       return this.options.overflowed()
     }
     this.pump()
+  }
+
+  private append(entry: Entry): void {
+    // Replace stale snapshots at enqueue time before they accumulate against the 8 MiB limit.
+    if (entry.key !== null) this.coalesceQueuedState(entry)
+    this.queued.push(entry)
+    this.queuedBytes += entry.size
+    if (!entry.batch) this.queuedOther++
+    if (entry.stream) this.streamBytes += entry.size
   }
 
   /**
@@ -387,7 +399,7 @@ export class Outbox {
       const waiting = this.queued[i]!
       if (!waiting.batch) return false
       if (waiting.batch.sessionId !== batch.sessionId) continue
-      if (waiting.batch.seq + 1 !== batch.from) return false
+      if (waiting.batch.seq + 1 !== batch.from || !sameEpoch(waiting.batch, batch)) return false
       if (waiting.size + size > this.limits.mergedBytes) return false
       waiting.batch.seq = batch.seq
       for (const patch of batch.patches) waiting.batch.patches.push(patch)
@@ -477,6 +489,7 @@ export class Outbox {
   /**
    * 按字节预算与优先级挑选下一条可写出的排队消息：
    * - 高优小消息可越过前面排队的大块/普通消息，但绝不打破同会话补丁顺序、不越过同会话回答、不越过 resync 与同 stateKey 状态；
+   * - an answer to `terminals.*` stays behind the earlier `terminal.*` events of its terminal;
    * - 当普通字节窗口被在途大消息占满时，高优小消息仍可使用独立的预留字节预算穿透发送；
    * - 通道完全空闲（unacked 为空）时允许任意单条超大消息发出，避免饥饿。
    */
@@ -530,6 +543,12 @@ export class Outbox {
       }
       // 相同状态键（例如同一会话的两条 session.summary）严格保序，防止旧状态覆盖新状态
       if (entry.key !== null && earlier.key === entry.key) return false
+      // A terminal's output before the answer to `terminals.attach` is in the answer's replay, which
+      // devices tell by the order alone.
+      if (entry.terminalAnswer !== null && earlier.terminalEvent !== null) {
+        if (entry.terminalAnswer === ALL_TERMINALS) return false
+        if (entry.terminalAnswer === earlier.terminalEvent) return false
+      }
       // resync 屏障不越过它前面的高优控制消息
       if (entry.resync && earlier.priority === 'high') return false
     }
@@ -613,6 +632,8 @@ function entryOf(
     priority: classifyPriority(message, size, batch, smallMessageBytes),
     sessionId,
     isAnswer,
+    terminalEvent: terminalOfEvent(value),
+    terminalAnswer: isAnswer ? terminalOfAnswer(value, trace) : null,
     seq: 0,
     batch,
     key: stateKey(value),
@@ -692,12 +713,37 @@ function eventSessionId(value: unknown): string | null {
   return null
 }
 
+/** The terminal a `terminal.*` event is about. */
+function terminalOfEvent(value: unknown): string | null {
+  const event = (value as { type?: unknown; event?: unknown } | null)?.event as
+    { type?: unknown; id?: unknown; info?: { id?: unknown } } | null | undefined
+  if (typeof event?.type !== 'string' || !event.type.startsWith('terminal.')) return null
+  const id = event.id ?? event.info?.id
+  return typeof id === 'string' ? id : null
+}
+
+/** The terminal an answer is about: the one its request named, or the one it made. */
+function terminalOfAnswer(
+  value: unknown,
+  trace: OutboxTrace | null,
+): string | typeof ALL_TERMINALS | null {
+  if (trace?.kind !== 'answer' || !trace.method.startsWith('terminals.')) return null
+  const made = (value as { result?: { id?: unknown } | null }).result?.id
+  return trace.terminalId ?? (typeof made === 'string' ? made : ALL_TERMINALS)
+}
+
 /** The message an entry sends: a merged batch says the first seq it covers. */
 function finished(entry: Entry): ChannelMessage {
   const { batch } = entry
   if (!batch || batch.from === batch.seq) return entry.message
-  const { sessionId, from, seq } = batch
-  const merged = { sessionId, seq, from, patches: coalescePatches(batch.patches) }
+  const { sessionId, from, seq, epoch } = batch
+  const merged = {
+    sessionId,
+    seq,
+    from,
+    ...(epoch === undefined ? {} : { epoch }),
+    patches: coalescePatches(batch.patches),
+  }
   return {
     kind: 'json',
     value: { type: 'event', event: { type: 'session.patches', batch: merged } },
@@ -711,12 +757,18 @@ function batchOf(value: unknown): Batch | null {
   if (type !== 'event' || typeof event !== 'object' || event === null) return null
   const { type: kind, batch } = event as { type?: unknown; batch?: unknown }
   if (kind !== 'session.patches' || typeof batch !== 'object' || batch === null) return null
-  const { sessionId, seq, from, patches } = batch as Record<string, unknown>
+  const { sessionId, seq, from, epoch, patches } = batch as Record<string, unknown>
   if (typeof sessionId !== 'string' || !Number.isSafeInteger(seq) || from !== undefined) {
     return null
   }
   if (!Array.isArray(patches)) return null
-  return { sessionId, from: seq as number, seq: seq as number, patches: [...(patches as Patch[])] }
+  return {
+    sessionId,
+    from: seq as number,
+    seq: seq as number,
+    ...(typeof epoch === 'string' ? { epoch } : {}),
+    patches: [...(patches as Patch[])],
+  }
 }
 
 /** Events whose newest one says all their kind does, of the agent host's and the host's own. */

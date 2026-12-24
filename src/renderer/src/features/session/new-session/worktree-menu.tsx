@@ -1,3 +1,4 @@
+import { createImeCompositionGuard } from '@shared/ime-guard'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import {
@@ -1293,6 +1294,7 @@ function BasePage({
 }
 
 function NamePage({ projectPath, onBack }: { projectPath: string; onBack: () => void }) {
+  const [ime] = useState(createImeCompositionGuard)
   const { t } = useTranslation('session')
   const slug = useWorktreeChoice((s) => s.slug)
   const branch = useWorktreeChoice((s) => namedBranch(s, projectPath))
@@ -1331,9 +1333,11 @@ function NamePage({ projectPath, onBack }: { projectPath: string; onBack: () => 
             aria-invalid={invalid || undefined}
             placeholder={t('worktree.namedForYou')}
             onChange={(event) => writeSlug(event.target.value.trim())}
+            onBlur={() => ime.reset()}
+            onCompositionStart={() => ime.onCompositionStart()}
+            onCompositionEnd={() => ime.onCompositionEnd()}
             onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229)
-                return
+              if (ime.isComposingKeyDown(event) || event.key !== 'Enter') return
               event.preventDefault()
               if (!invalid) onBack()
             }}

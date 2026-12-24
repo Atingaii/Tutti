@@ -1,3 +1,5 @@
+import { pageOfPlaces } from './merge'
+import { MissingHosts } from './missing-hosts'
 // Usage page: a single header, two summary tiles switching between usage statistics and plan
 // quota, a sticky view-specific toolbar, and the active view below.
 
@@ -235,11 +237,29 @@ function Page() {
 
   const hasPage = page !== null
   const quota = usePlanQuota(page?.used ?? NO_USED, view)
+  const chip = useUsageStore((s) => s.accountChip)
+  const selected = chip ? quota.cards.find((c) => c.key === chip.cardKey) : null
+  const places = selected?.card.places ?? chip?.places
+  const shownPage = useMemo(
+    () => (page && places ? pageOfPlaces(page, places) : page),
+    [page, places],
+  )
+  const shared = useMemo(() => {
+    if (!selected || !places) return []
+    const names = quota.cards
+      .filter((item) =>
+        item.card.places.some((p) =>
+          places.some((q) => p.hostId === q.hostId && p.agentId === q.agentId),
+        ),
+      )
+      .map((item) => item.card.name)
+    return names.length > 1 ? names : []
+  }, [selected, places, quota.cards])
   const waiting = useWaiting(page) && !away
 
   const allDays = useMemo(
-    () => (page ? dayTotals(page.summary, page.starts, 'all') : NO_TOTALS),
-    [page],
+    () => (shownPage ? dayTotals(shownPage.summary, shownPage.starts, 'all') : NO_TOTALS),
+    [shownPage],
   )
   const used = useMemo(
     () => new Set(allDays.filter((d) => d.total > 0).map((d) => d.day)),
@@ -355,7 +375,7 @@ function Page() {
     }
   }
 
-  const empty = !!page && page.summary.first === null && !narrowed
+  const empty = !!page && !page.missing.length && page.summary.first === null && !narrowed
   const usageBare = (away && !page) || unavailable || empty
   const showToolbar = view === 'usage' ? !usageBare : quota.summary.kind !== 'none'
   const cornerStyle =
@@ -387,8 +407,27 @@ function Page() {
         {page && importing && <ImportProgress alone={false} />}
         {page && <ExternalLogsBanner />}
         <AwayContent away={away}>
-          {page ? (
-            <Body page={page} allDays={allDays} waiting={waiting} />
+          {shownPage ? (
+            <>
+              <MissingHosts page={shownPage} />
+              {!shownPage.unread && (
+                <>
+                  {shared.length > 1 && (
+                    <p role="note" className="k-u-note">
+                      <Icon icon={InformationCircleIcon} size={13} />
+                      <span>
+                        {t('figures.shared', {
+                          accounts: new Intl.ListFormat(currentLocale(), {
+                            type: 'conjunction',
+                          }).format(shared),
+                        })}
+                      </span>
+                    </p>
+                  )}
+                  <Body page={shownPage} allDays={allDays} waiting={waiting} />
+                </>
+              )}
+            </>
           ) : (
             !error && <LoadingState />
           )}
@@ -472,7 +511,7 @@ function Page() {
                       {rangeText(page.range.from, page.range.to)}
                     </span>
                   )}
-                  <ExportMenu page={page} waiting={waiting} />
+                  {!shownPage?.unread && <ExportMenu page={shownPage} waiting={waiting} />}
                 </span>
               </div>
               <DrillFilterBar away={away} />
@@ -1121,7 +1160,7 @@ function ExportMenu({ page, waiting }: { page: PageData | null; waiting: boolean
     page.filters.model !== filters.model ||
     page.filters.project !== filters.project ||
     page.filters.bot?.id !== filters.bot?.id
-  const disabled = stale || waiting
+  const disabled = stale || waiting || page?.unread === true
 
   const hostLabel = useMemo(() => {
     if (isWeb || hosts.length === 0) return hostName(null)
@@ -1129,9 +1168,12 @@ function ExportMenu({ page, waiting }: { page: PageData | null; waiting: boolean
       hostFilter,
       hosts.map((host) => host.id),
     )
-    if (chosen === null) return t('page.allHosts')
-    return hostName(chosen === THIS_COMPUTER ? null : chosen)
-  }, [hosts, hostFilter, hostName, t])
+    if (chosen !== null) return hostName(chosen === THIS_COMPUTER ? null : chosen)
+    if (!page || Object.keys(page.used).length === 0) return t('page.allHosts')
+    return new Intl.ListFormat(currentLocale(), { type: 'conjunction' }).format(
+      Object.keys(page.used).map((id) => hostName(id || null)),
+    )
+  }, [hosts, hostFilter, hostName, t, page])
 
   const runExport = (format: UsageExportFormat) => {
     if (disabled || !page) return

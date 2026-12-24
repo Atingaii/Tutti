@@ -6,6 +6,8 @@ import { useCallback, useEffect, useEffectEvent, useId, useRef } from 'react'
 import { Archive02Icon, ArrowTurnBackwardIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { referencedModelMentions } from '@shared/model-mentions'
+import { ATTACHMENT_LIMIT } from '@shared/attachments'
+import { i18n } from '@renderer/lib/i18n'
 import { onAppEvent } from '@renderer/app/events'
 import { toast } from '@renderer/components/ui/toast'
 import { usePane } from '@renderer/features/split/pane-context'
@@ -43,14 +45,24 @@ import { useBoxText, type PromptBoxState } from './use-prompt-box'
 
 /** 单条删除指定暂存条目并清理不再被引用的宿主机附件。 */
 export function removeStashedPromptEntry(id: string): void {
-  const { removed } = removeStashedPrompt(id)
+  const { removed, persisted } = removeStashedPrompt(id)
+  if (!persisted)
+    toast(i18n.t('composer:stash.updateStorageFailed'), undefined, {
+      tone: 'warning',
+      description: i18n.t('composer:stash.updateStorageFailedHint'),
+    })
   if (!removed) return
   releaseUnusedSavedAttachments(removed.attachments)
 }
 
 /** 清空全部暂存条目并清理不再被引用的宿主机附件。 */
 export function clearAllStashedPromptEntries(): void {
-  const { removed } = clearStashedPrompts()
+  const { removed, persisted } = clearStashedPrompts()
+  if (!persisted)
+    toast(i18n.t('composer:stash.updateStorageFailed'), undefined, {
+      tone: 'warning',
+      description: i18n.t('composer:stash.updateStorageFailedHint'),
+    })
   if (removed.length > 0) {
     releaseUnusedSavedAttachments(removed.flatMap((item) => item.attachments))
   }
@@ -115,6 +127,10 @@ export function usePromptStash({
   /** 检查输入框附件是否处于不可快照状态，若正常则返回当前输入框完整快照。 */
   const readCurrentSnapshot = useCallback((): StashedPromptInput | 'blocked' => {
     const held = draftAttachments(box.draft)
+    if (held.length > ATTACHMENT_LIMIT) {
+      box.setError(t('attachments.limit'))
+      return 'blocked'
+    }
     if (held.some((item) => item.status === 'adding')) {
       box.setError(t('attachments.adding'))
       return 'blocked'
@@ -153,13 +169,23 @@ export function usePromptStash({
 
       if (hadCurrent) {
         const result = swapStashedPrompt(id, current)
+        if (!result.persisted) {
+          toast(t('stash.swapStorageFull'), undefined, {
+            tone: 'warning',
+            description: t('stash.storageFullHint'),
+          })
+          return
+        }
         restored = result.restored
         swapped = result.stashed !== null
         if (result.evicted.length > 0) {
           releaseUnusedSavedAttachments(result.evicted.flatMap((item) => item.attachments))
         }
       } else {
-        restored = takeStashedPrompt(id).entry
+        const result = takeStashedPrompt(id)
+        restored = result.entry
+        if (!result.persisted)
+          toast(t('stash.restoreStorageFailed'), undefined, { tone: 'warning' })
       }
 
       if (!restored) return
@@ -200,7 +226,16 @@ export function usePromptStash({
     if (snapshot === 'blocked') return false
     if (!hasStashableContent(snapshot)) return false
 
-    const { entry, evicted, persisted } = stashPrompt(snapshot)
+    const { entry, evicted, persisted } = stashPrompt(snapshot, Date.now(), {
+      requirePersist: true,
+    })
+    if (!persisted) {
+      toast(t('stash.stashStorageFull'), undefined, {
+        tone: 'warning',
+        description: t('stash.storageFullHint'),
+      })
+      return false
+    }
     if (!entry) return false
 
     // 清空当前输入框与草稿（保留 host 端附件记录由暂存条目继续持有）。
@@ -212,13 +247,13 @@ export function usePromptStash({
 
     const entryId = entry.id
     toast(
-      persisted ? t('stash.stashed') : t('stash.stashedMemoryOnly'),
+      t('stash.stashed'),
       {
         label: t('stash.restore'),
         icon: ArrowTurnBackwardIcon,
         onClick: () => restoreRef.current(entryId),
       },
-      persisted ? { icon: Archive02Icon } : { tone: 'warning' },
+      { icon: Archive02Icon },
     )
     return true
   }, [box, effectiveDisabled, readCurrentSnapshot, t])

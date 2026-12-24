@@ -11,7 +11,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
 import {
@@ -59,7 +58,6 @@ import { useViewStore } from '@renderer/stores/view'
 import { useNoteSendAvailability, type NoteDisabledReason } from './file-note-send'
 import {
   buildPreviewChatMessage,
-  clampFloatingChatHeight,
   extractRecentChatItems,
   formatContextChipLabel,
   latestAgentSummary,
@@ -67,6 +65,7 @@ import {
   resolveFloatingChatEscape,
   type PreviewChatFeedItem,
 } from './preview-chat-model'
+import { usePreviewChatResize } from './use-preview-chat-resize'
 
 const EMPTY_CONTEXTS: readonly PreviewChatContext[] = []
 const FOLLOW_BOTTOM_PX = 80
@@ -142,7 +141,13 @@ export function PreviewFloatingChat({ panel, sessionId, paneRef }: PreviewFloati
 
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [draggingResize, setDraggingResize] = useState(false)
+  const { draggingResize, startResize } = usePreviewChatResize({
+    active: mode === 'expanded',
+    panel,
+    panelHeight,
+    paneRef,
+    onResize: setPreviewChatHeight,
+  })
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
@@ -187,9 +192,10 @@ export function PreviewFloatingChat({ panel, sessionId, paneRef }: PreviewFloati
   // Auto-focus the floating chat textarea when requested (e.g. Ask Agent or Quote to chat).
   useEffect(() => {
     if (focusTick <= 0 || mode === 'hidden') return
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       textareaRef.current?.focus()
     })
+    return () => cancelAnimationFrame(frame)
   }, [focusTick, mode])
 
   // Auto-size textarea height cleanly up to its maximum without layout jitter.
@@ -319,32 +325,6 @@ export function PreviewFloatingChat({ panel, sessionId, paneRef }: PreviewFloati
       event.preventDefault()
       submit()
     }
-  }
-
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
-    event.preventDefault()
-    const startY = event.clientY
-    const startHeight = panelHeight
-    const viewportHeight = paneRef.current?.clientHeight ?? window.innerHeight
-    setDraggingResize(true)
-
-    const onMove = (moveEvent: PointerEvent) => {
-      const next = clampFloatingChatHeight(
-        startHeight + (startY - moveEvent.clientY),
-        viewportHeight,
-      )
-      setPreviewChatHeight(panel, next)
-    }
-    const onUp = () => {
-      setDraggingResize(false)
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
   }
 
   const hideShortcut = formatShortcut('Mod+.')

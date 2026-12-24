@@ -1,3 +1,4 @@
+import { readModelPages } from './model-list-pages'
 // Connectivity testing, single-address 3-protocol detection, and `/v1/models` sync
 // for model providers and local gateways. Gemini endpoints are tested when configured, never
 // detected from a single address.
@@ -46,6 +47,14 @@ function stripTrailingSlash(url: string): string {
 
 /** Builds the `/models` URL from a protocol base URL. */
 export function modelsEndpointUrl(baseUrl: string, protocol: ProviderProtocol): string {
+  const i = baseUrl.indexOf('?')
+  if (i !== -1) {
+    const endpoint = new URL(modelsEndpointUrl(baseUrl.slice(0, i), protocol))
+    const query = new URLSearchParams(baseUrl.slice(i + 1))
+    for (const [k, v] of endpoint.searchParams) if (!query.has(k)) query.append(k, v)
+    endpoint.search = query.toString()
+    return endpoint.href
+  }
   const base = stripTrailingSlash(baseUrl)
   if (protocol === 'gemini') {
     const { base: root, version } = splitGeminiEndpoint(base)
@@ -640,6 +649,8 @@ async function runMinimalProbe(
 }
 
 interface SingleProbeOutcome {
+  body?: unknown
+  modelsPartial?: boolean
   result: ProviderProtocolTestResult
   models: ProviderDiscoveredModel[]
   networkFailed?: boolean
@@ -837,8 +848,20 @@ async function probeModelsRoute(
   options: ProbeProviderOptions,
   isLocal: boolean,
 ): Promise<SingleProbeOutcome> {
+  const signal = AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS)
+  return readModelPages(modelsEndpointUrl(baseUrl, protocol), protocol, (url) =>
+    probeModelsPage(url, protocol, baseUrl, options, isLocal, signal),
+  )
+}
+async function probeModelsPage(
+  url: string,
+  protocol: ProviderProtocol,
+  baseUrl: string,
+  options: ProbeProviderOptions,
+  isLocal: boolean,
+  signal: AbortSignal,
+): Promise<SingleProbeOutcome> {
   const started = Date.now()
-  const url = modelsEndpointUrl(baseUrl, protocol)
   const effectiveAuthKind = isLocal && !options.apiKey ? 'none' : options.authKind
   const headers = buildProviderAuthHeaders(
     protocol,
@@ -850,7 +873,8 @@ async function probeModelsRoute(
     const response = await (options.fetch ?? fetch)(url, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS),
+      signal,
+      redirect: 'error',
     })
     const latencyMs = Date.now() - started
     if (
@@ -939,7 +963,27 @@ async function probeModelsRoute(
         },
       }
     }
+    if (
+      !Array.isArray(parsed) &&
+      !(isRecord(parsed) && (Array.isArray(parsed.data) || Array.isArray(parsed.models)))
+    ) {
+      return {
+        body: parsed,
+        models: [],
+        noModelsEndpoint: true,
+        result: {
+          protocol,
+          status: 'error',
+          url: baseUrl,
+          latencyMs,
+          httpStatus: response.status,
+          error: 'Invalid model list',
+          errorKind: 'invalid_address',
+        },
+      }
+    }
     return {
+      body: parsed,
       models: extractDiscoveredModels(parsed),
       result: {
         protocol,
@@ -1103,6 +1147,7 @@ async function probeSingleBaseUrl(options: ProbeProviderOptions): Promise<Provid
       outcome: 'ok',
       errorKind: null,
       isLocal,
+      modelsComplete: modelsOk && !modelsProbe.modelsPartial,
       latencyMs: inferenceLatency ?? modelsLatency,
       models,
       httpStatus: 200,
@@ -1314,6 +1359,9 @@ export async function testProviderConnection(
       isLocal,
       latencyMs: bestLatency,
       models,
+      modelsComplete: [...probedModelsUrls.values()].every(
+        (p) => p.result.status === 'ok' && !p.modelsPartial,
+      ),
       httpStatus: okResults[0]!.httpStatus ?? 200,
       message: null,
       protocols,
@@ -1409,6 +1457,7 @@ export async function fetchProviderModels(
   let anyNoModelsOnly = false
   let bestLatency: number | null = null
   let okHttpStatus: number | null = null
+  let complete = true
   const succeededUrls = new Set<string>()
   const unreachableUrls = new Set<string>()
 
@@ -1419,6 +1468,7 @@ export async function fetchProviderModels(
     if (succeededUrls.has(modelsUrl) || unreachableUrls.has(modelsUrl)) continue
 
     const probe = await probeModelsRoute(proto, rawUrl, effectiveOptions, isLocal)
+    if (probe.modelsPartial || probe.result.status !== 'ok') complete = false
     protocols[proto] = probe.result
     if (probe.result.status === 'ok') {
       succeededUrls.add(modelsUrl)
@@ -1453,6 +1503,7 @@ export async function fetchProviderModels(
       isLocal,
       latencyMs: bestLatency,
       models,
+      modelsComplete: complete,
       httpStatus: okHttpStatus ?? 200,
       message: null,
       protocols,

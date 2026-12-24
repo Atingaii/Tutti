@@ -4,6 +4,7 @@ import {
   coalescePatches,
   hasToolDigest,
   prependEntries,
+  sameEpoch,
   threadFromSnapshot,
   UnknownEntryError,
   type ContentRef,
@@ -56,6 +57,8 @@ export interface Replica {
   gap?: HistoryGap | undefined
   state: ThreadState | null // null until the first snapshot arrives
   seq: number
+  /** The start of the host that counts `seq`; absent from older hosts. */
+  epoch?: string
   status: 'loading' | 'ready' | 'error'
   error: string | null
   /** The cursor for the page before the loaded ones, or null once the thread's start is loaded. */
@@ -161,6 +164,19 @@ function invalidateReplica(sessionId: string): void {
     }
   }
 }
+// The starts of its host a session's snapshots have left behind, whose patches may still arrive.
+const endedEpochs = new Map<string, Set<string>>()
+
+function isEndedEpoch({ sessionId, epoch }: PatchBatch): boolean {
+  return epoch !== undefined && endedEpochs.get(sessionId)?.has(epoch) === true
+}
+
+function noteEpoch(sessionId: string, previous: string | undefined, next: string | undefined) {
+  if (previous === undefined || next === undefined || previous === next) return
+  const ended = endedEpochs.get(sessionId) ?? new Set()
+  endedEpochs.set(sessionId, ended.add(previous))
+}
+
 // Entries added live, with when they arrived; they animate in once, on their first render.
 const fresh = new Map<string, Map<string, number>>()
 const FRESH_FOR_MS = 1000
@@ -367,12 +383,15 @@ function firstSeq(batch: PatchBatch): number {
 }
 
 function receiveSnapshot(sessionId: string, snapshot: SessionSnapshot): boolean {
+  noteEpoch(sessionId, useThreadsStore.getState().replicas[sessionId]?.epoch, snapshot.epoch)
   let state = threadFromSnapshot(snapshot)
   let seq = snapshot.seq
   const now = performance.now()
   let activity = syncWritingActivitySnapshot(writingActivities.get(sessionId), state, now)
   let resyncNeeded = pendingOverflow.delete(sessionId)
-  const buffered = (pending.get(sessionId) ?? []).sort((a, b) => a.seq - b.seq)
+  const buffered = (pending.get(sessionId) ?? [])
+    .filter((b) => sameEpoch(b, snapshot))
+    .sort((a, b) => a.seq - b.seq)
   pending.delete(sessionId)
   const partial = snapshot.older !== null
   for (const batch of buffered) {
@@ -419,6 +438,7 @@ function receiveSnapshot(sessionId: string, snapshot: SessionSnapshot): boolean 
     gap: retain ? split : undefined,
     state,
     seq,
+    epoch: snapshot.epoch,
     status: 'ready',
     error: null,
     older: retain && previous ? previous.older : snapshot.older,
@@ -532,8 +552,10 @@ function flush(mode: ThreadFlushMode = 'all'): void {
       pending.set(batch.sessionId, list)
       continue
     }
-    if (batch.seq <= replica.seq) continue
-    if (firstSeq(batch) !== replica.seq + 1) {
+    if (isEndedEpoch(batch)) continue
+    const same = sameEpoch(batch, replica)
+    if (same && batch.seq <= replica.seq) continue
+    if (!same || firstSeq(batch) !== replica.seq + 1) {
       refetch.add(batch.sessionId)
       continue
     }
@@ -726,6 +748,7 @@ function markFresh(batch: PatchBatch, echoes: ReadonlySet<UserEntry>): void {
  */
 export function receiveBatch(batch: PatchBatch): void {
   const { sessionId } = batch
+  if (isEndedEpoch(batch)) return
   const urgent = isUrgentBackgroundBatch(batch)
   // The snapshot read at the next frame holds what this batch changes.
   if (resync.has(sessionId)) {
@@ -734,9 +757,10 @@ export function receiveBatch(batch: PatchBatch): void {
   }
   const last = queuedLast.get(sessionId)
   if (last) {
-    if (batch.seq <= last.seq) return
+    const same = sameEpoch(batch, last)
+    if (same && batch.seq <= last.seq) return
     const keepUrgent = urgent || urgentSessions.has(sessionId)
-    if (firstSeq(batch) === last.seq + 1) {
+    if (same && firstSeq(batch) === last.seq + 1) {
       const end = last.patches.pop()
       last.patches.push(...coalescePatches(end ? [end, ...batch.patches] : batch.patches))
       last.seq = batch.seq
@@ -762,6 +786,7 @@ export function receiveBatch(batch: PatchBatch): void {
     sessionId,
     seq: batch.seq,
     from: firstSeq(batch),
+    epoch: batch.epoch,
     patches: [...batch.patches],
   }
   queue.push(own)
@@ -1203,7 +1228,9 @@ export function focusSession(sessionId: string): Promise<void> {
 
 /**
  * After the agent host restarts, every watched session is watched again from a new snapshot; with
- * `only`, the sessions it picks, as those on a host whose connection opened again.
+ * `only`, the sessions it picks, as those on a host whose connection opened again. The patches that
+ * wait for a frame or a snapshot go: the new snapshot has what they changed, and a restarted host
+ * counts from the start again, so they could pass for the next ones after it.
  */
 export function rewatchAll(only?: (sessionId: string) => boolean): void {
   invalidateOutlines(only)
@@ -1211,6 +1238,12 @@ export function rewatchAll(only?: (sessionId: string) => boolean): void {
   for (const sessionId of [...watched]) {
     if (only && !only(sessionId)) continue
     watchedOnHost.delete(sessionId)
+    invalidateReplica(sessionId)
+    pending.delete(sessionId)
+    pendingOverflow.delete(sessionId)
+    resync.delete(sessionId)
+    dropQueuedFor(sessionId)
+    seekEpoch.delete(sessionId)
     const gen = ensureReplicaGen(sessionId)
     forgetOutline(sessionId)
     void ensureWatchedOnHost(sessionId).then(() => {
@@ -1229,6 +1262,7 @@ export function forgetSession(sessionId: string): void {
   suggestionHolds.delete(sessionId)
   forgetOutline(sessionId)
   forgetReadingPosition(sessionId)
+  endedEpochs.delete(sessionId)
   useThoughtTranslationsStore.getState().clearSession(sessionId)
   clearSessionContext(sessionId)
   forgetSessionBranches(sessionId)

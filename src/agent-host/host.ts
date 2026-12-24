@@ -280,7 +280,7 @@ import { MarketIcons } from './marketplace/icons'
 import { MarketConnectionsService } from './marketplace/connections'
 import { logText } from './localized-error'
 import { parseSignIns } from './marketplace/oauth'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { Answers, answersFile } from './mcp-router/answers'
 import { McpRouter } from './mcp-router/router'
 import { McpCalls } from './mcp-router/calls'
@@ -869,6 +869,8 @@ export class AgentHost {
   /** Validated artifact templates provided by enabled plugins. */
   private readonly pluginTemplates: PluginTemplates
   readonly hub: PortHub
+  /** This start of the host, told with what counts from it: the sessions' snapshots and patches. */
+  private readonly epoch = randomBytes(6).toString('base64url')
   private settings: HostSettings
   private readonly git: GitServiceApi | null
   /** Runs git for the project's files, with the agent environment. */
@@ -3573,7 +3575,8 @@ export class AgentHost {
         },
       },
       events: {
-        patches: (batch, portIds, legacy) => {
+        patches: (counted, portIds, legacy) => {
+          const batch = { ...counted, epoch: this.epoch }
           if (!legacy) {
             this.hub.send(portIds, { type: 'session.patches', batch })
             return
@@ -3588,7 +3591,10 @@ export class AgentHost {
             else older.push(portId)
           }
           if (modern.length > 0) this.hub.send(modern, { type: 'session.patches', batch })
-          if (older.length > 0) this.hub.send(older, { type: 'session.patches', batch: legacy() })
+          if (older.length > 0) {
+            const downgraded = { ...legacy(), epoch: this.epoch }
+            this.hub.send(older, { type: 'session.patches', batch: downgraded })
+          }
         },
         summary: (summary, portIds, rev) => {
           const event: HostEvent =
@@ -9584,14 +9590,13 @@ export class AgentHost {
       'sessions.import': (params) => sessions.importSession(params),
       'sessions.open': async ({ sessionId }, { device }) => {
         const wantsDigest = !device || device.toolDigests
-        return digestsFor(device, await sessions.open(sessionId, imagesFor(device), wantsDigest))
+        const snapshot = await sessions.open(sessionId, imagesFor(device), wantsDigest)
+        return { ...digestsFor(device, snapshot), epoch: this.epoch }
       },
       'sessions.snapshot': async ({ sessionId, from }, { device }) => {
         const wantsDigest = !device || device.toolDigests
-        return digestsFor(
-          device,
-          await sessions.snapshot(sessionId, from, imagesFor(device), wantsDigest),
-        )
+        const snapshot = await sessions.snapshot(sessionId, from, imagesFor(device), wantsDigest)
+        return { ...digestsFor(device, snapshot), epoch: this.epoch }
       },
       'sessions.page': async ({ sessionId, before, from, exact }, { device }) => {
         const wantsDigest = !device || device.toolDigests

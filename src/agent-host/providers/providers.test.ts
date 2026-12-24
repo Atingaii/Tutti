@@ -451,7 +451,11 @@ describe('ProviderLibrary security, persistence, local gateways, and sync', () =
     const signer = makeSigningPair()
     // Newer than the bundled catalog, so the remote one takes over.
     const sequence = loadBundledProviderManifest().sequence + 1
-    const signed = signer.signDocument({ ...SAMPLE_MANIFEST, sequence })
+    const signed = signer.signDocument({
+      ...SAMPLE_MANIFEST,
+      sequence,
+      updatedAt: loadBundledProviderManifest().updatedAt,
+    })
 
     const library = new ProviderLibrary({
       userDataPath: dir,

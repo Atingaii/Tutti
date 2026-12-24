@@ -3046,13 +3046,24 @@ export interface PatchBatch {
   seq: number
   /** The seq of the first batch, when this one merges several up to `seq`, as a slow device gets. */
   from?: number
+  /** The start of the host it comes from, as its snapshots name it; absent from older hosts. */
+  epoch?: string
   patches: Patch[]
+}
+
+/**
+ * Whether two parts of a session can come from one start of its host. A host counts `seq` in memory
+ * and begins again when it restarts, so numbers of two starts never compare. Older hosts do not say.
+ */
+export function sameEpoch(a: { epoch?: string }, b: { epoch?: string }): boolean {
+  return a.epoch === undefined || b.epoch === undefined || a.epoch === b.epoch
 }
 
 export type PlanEntry = Extract<ThreadEntry, { kind: 'plan' }>
 
 /** A session as it is shown: its view and the latest page of its thread. */
 export interface SessionSnapshot {
+  epoch?: string
   session: SessionView
   entries: ThreadEntry[]
   seq: number
@@ -3531,10 +3542,16 @@ export function cutToolOutput(text: string): string {
     : text
 }
 
+/**
+ * A run of backticks that opens or closes a fence. The indent stays on its own line: with `\s*` each
+ * blank line would read all the blank lines after it, seconds for one output of nothing else.
+ */
+export const OUTPUT_FENCE_RUN = /^[^\S\n\r\u2028\u2029]*(`{3,})/gm
+
 /** 将命令输出包装成围栏代码块，围栏反引号数严格大于正文内最长的连续反引号。 */
 export function fenceToolOutput(text: string): string {
   let longest = 2
-  for (const match of text.matchAll(/^\s*(`{3,})/gm)) longest = Math.max(longest, match[1]!.length)
+  for (const match of text.matchAll(OUTPUT_FENCE_RUN)) longest = Math.max(longest, match[1]!.length)
   const fence = '`'.repeat(longest + 1)
   return `${fence}\n${text.replace(/\n$/, '')}\n${fence}`
 }

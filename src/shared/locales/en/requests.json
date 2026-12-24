@@ -123,5 +123,6 @@
     "raw": "JSON-RPC as Tutti exchanged it",
     "summary_one": "{{count}} turn · messages since Tutti started",
     "summary_other": "{{count}} turns · messages since Tutti started"
-  }
+  },
+  "olderFailed": "Couldn't load earlier turns"
 }

@@ -244,6 +244,7 @@ export function usePromptBox({
   const {
     position: historyPosition,
     move: moveHistory,
+    cancel: cancelHistory,
     close: closeHistory,
     leave: leaveHistory,
   } = useInputHistory({
@@ -251,9 +252,8 @@ export function usePromptBox({
     disabled,
     editor,
     // Not written to the draft: the draft stays what it was until the text is edited.
-    onRecall: (next) => {
+    onShow: (next) => {
       source.set(next, null)
-      editor.current?.setText(next)
       setError(null)
     },
     onError: () => setError(t('prompt.historyFailed')),
@@ -785,6 +785,7 @@ export function usePromptBox({
       changed,
       historyPosition,
       moveHistory,
+      cancelHistory,
       leaveHistory,
       // For the view.
       addRequest,
@@ -830,6 +831,7 @@ export function usePromptBox({
       changed,
       historyPosition,
       moveHistory,
+      cancelHistory,
       leaveHistory,
       addRequest,
       setCaret,

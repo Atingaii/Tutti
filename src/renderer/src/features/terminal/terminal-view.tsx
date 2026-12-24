@@ -34,6 +34,8 @@ import {
   type TerminalState,
 } from '@renderer/stores/terminals'
 import { useViewStore } from '@renderer/stores/view'
+import { Spinner } from '@renderer/components/ui/spinner'
+import { useTerminalReconnecting } from './reconnecting'
 import { terminalCopyShortcut, terminalFindShortcut, terminalPasteShortcut } from './terminal-keys'
 import { TerminalSearchBar } from './terminal-search-bar'
 import {
@@ -89,6 +91,8 @@ export function TerminalView({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchInit, setSearchInit] = useState({ query: '', seq: 0 })
   const stopped = terminal.stale
+  const reconnecting =
+    useTerminalReconnecting(terminal.id) && !stopped && terminal.exitCode === null
   const terminalSessionId = terminal.sessionId ?? terminal.owner?.sessionId ?? null
   const readOnly = useSessionBotWorkReadOnly(terminalSessionId)
   const ask = useAsk()
@@ -309,6 +313,18 @@ export function TerminalView({
           render={<div ref={screenRef} className="kp-tscreen" data-terminal={terminal.id} />}
         >
           <div ref={container} className="kp-tscreen__xterm" />
+          {/* Over the screen, so the terminal keeps its size. */}
+          {reconnecting && (
+            <div
+              role="status"
+              className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center"
+            >
+              <span className="flex items-center gap-1.5 rounded-2xl bg-popover px-3 py-1 text-xs text-secondary shadow-menu">
+                <Spinner className="size-3" />
+                {t('view.reconnecting')}
+              </span>
+            </div>
+          )}
           {searchOpen && instance && (
             <TerminalSearchBar
               instance={instance}

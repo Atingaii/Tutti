@@ -867,6 +867,8 @@ const PER_SESSION_IDLE_HARNESSES: ReadonlySet<string> = new Set([
   'claude-code',
   'antigravity',
   'codebuddy',
+  'pi',
+  'deepseek',
 ])
 
 /** What a step may do without asking until it reports: edit and run commands in its folder. */
@@ -16245,7 +16247,13 @@ export class SessionManager {
             if (live.record.origin === 'bot_main') {
               this.notifyBotChatTitle(live.id, effect.title, 'auto')
             }
-            this.maybeLocalizeUpstreamTitle(live, effect.title, live.titleLanguage)
+            if (effect.byUser && this.sessionTitleConstraints() !== '') {
+              // The user's own title is never rewritten, nor replaced by a rewrite under way.
+              this.bumpTitleMutation(live.id)
+              live.record.titleConstrained = true
+            } else {
+              this.maybeLocalizeUpstreamTitle(live, effect.title, live.titleLanguage)
+            }
           }
         }
         this.persist(live)
@@ -22358,8 +22366,10 @@ export class SessionManager {
 
   /**
    * When an idle session lets its agent go, and why; null while nothing ends it for idleness.
-   * Claude Code's follow the idle rule; per-session CLI harnesses also tighten under memory
-   * pressure, while the rest follow `timings`.
+   * When an `IdleRelease` policy is wired, every harness honors its rule (including `null` under
+   * `release === 'never'`); Claude Code additionally applies its prompt-cache guard and cache-TTL
+   * cap, while other harnesses extend past `due` to any explicit positive `usage.cache.ttl`.
+   * Without `IdleRelease`, all harnesses fall back to `timings`.
    */
   private releaseAt(live: Live, now: number): { due: number; why: string } | null {
     if (live.releaseAfterIdle !== null) {
@@ -22372,69 +22382,67 @@ export class SessionManager {
     const hiddenFrom = Math.max(idleSince, live.hiddenSince ?? now)
     const idle = this.deps.idleRelease
     const harness = harnessOf(live.record.agentId)
-    if (!idle || harness !== 'claude-code') {
-      const rule = idle?.rule()
-      const critical = rule?.now === true || idle?.memoryState() === 'critical'
+    if (!idle) {
       const expiry = explicitCacheExpiresAt(live)
-      if (harness === 'antigravity' || harness === 'codebuddy') {
-        if (critical) return { due: now, why: 'memory critical' }
-        const tight = idle?.memoryState() === 'tight' && rule
-        const shownMs = tight ? Math.min(releaseShownMs, rule.inView * MINUTE) : releaseShownMs
-        const hiddenMs = tight
-          ? Math.min(releaseHiddenMs, rule.outOfView * MINUTE)
-          : releaseHiddenMs
-        let due = front ? idleSince + shownMs : hiddenFrom + hiddenMs
-        let why = front
-          ? tight && shownMs < releaseShownMs
-            ? 'memory tight'
-            : 'idle in view'
-          : 'out of view'
-        // 非 critical 内存压力下，携带有效 usage.cache 时延后至缓存过期后再释放，避免切页提前击穿缓存。
-        if (expiry !== null && expiry > now && expiry > due) {
-          due = expiry
-          why = 'cache expired'
-        }
-        // Recycle a long-lived agy process once it has completed enough subagents and sits idle;
-        // the session stays open in the UI and resumes in a clean process on the next prompt.
-        if (
-          harness === 'antigravity' &&
-          live.agyCompletedSubagentIds.size >= this.timings.agyRecycleSubagents
-        ) {
-          const recycleDue = idleSince + this.timings.releaseAgySubagentMs
-          if (recycleDue < due) {
-            due = recycleDue
-            why = 'subagent recycle'
-          }
-        }
-        return { due, why }
-      }
       let due = front ? idleSince + releaseShownMs : hiddenFrom + releaseHiddenMs
       let why = front ? 'idle in view' : 'out of view'
-      // 非 critical 内存压力下，对所有携带有效 usage.cache 的 harness 统一等待缓存过期后再回收。
-      if (!critical && expiry !== null && expiry > now && expiry > due) {
+      if (expiry !== null && expiry > now && expiry > due) {
         due = expiry
         why = 'cache expired'
+      }
+      if (
+        harness === 'antigravity' &&
+        live.agyCompletedSubagentIds.size >= this.timings.agyRecycleSubagents
+      ) {
+        const recycleDue = idleSince + this.timings.releaseAgySubagentMs
+        if (recycleDue < due) {
+          due = recycleDue
+          why = 'subagent recycle'
+        }
       }
       return { due, why }
     }
     const rule = idle.rule()
     if (!rule) return null
     if (rule.now) return { due: now, why: 'memory critical' }
-    const expiry = cacheExpiresAt(live)
-    // Never sooner than the shortest wait, as when an attach sent nothing to renew the cache.
-    const floor = idleSince + releaseUnusedMs
-    // On a version whose resumes lost the cache, a released session would write it all again.
-    if (expiry !== null && this.cacheGuarded(live)) {
-      return { due: Math.max(expiry, floor), why: 'cache expired' }
+    if (harness === 'claude-code') {
+      const expiry = cacheExpiresAt(live)
+      // Never sooner than the shortest wait, as when an attach sent nothing to renew the cache.
+      const floor = idleSince + releaseUnusedMs
+      // On a version whose resumes lost the cache, a released session would write it all again.
+      if (expiry !== null && this.cacheGuarded(live)) {
+        return { due: Math.max(expiry, floor), why: 'cache expired' }
+      }
+      let due = front ? idleSince + rule.inView * MINUTE : hiddenFrom + rule.outOfView * MINUTE
+      let why = front ? 'idle in view' : 'out of view'
+      // Past it the next turn writes the whole context again anyway, and the process saves little.
+      if (expiry !== null && expiry < due) {
+        due = expiry
+        why = 'cache expired'
+      }
+      return { due: Math.max(due, floor), why }
     }
+    const expiry = explicitCacheExpiresAt(live)
     let due = front ? idleSince + rule.inView * MINUTE : hiddenFrom + rule.outOfView * MINUTE
     let why = front ? 'idle in view' : 'out of view'
-    // Past it the next turn writes the whole context again anyway, and the process saves little.
-    if (expiry !== null && expiry < due) {
+    // Preserve the explicit cache lifetime across tab switches unless memory is critical.
+    if (expiry !== null && expiry > now && expiry > due) {
       due = expiry
       why = 'cache expired'
     }
-    return { due: Math.max(due, floor), why }
+    // Recycle a long-lived agy process once it has completed enough subagents and sits idle;
+    // the session stays open in the UI and resumes in a clean process on the next prompt.
+    if (
+      harness === 'antigravity' &&
+      live.agyCompletedSubagentIds.size >= this.timings.agyRecycleSubagents
+    ) {
+      const recycleDue = idleSince + this.timings.releaseAgySubagentMs
+      if (recycleDue < due) {
+        due = recycleDue
+        why = 'subagent recycle'
+      }
+    }
+    return { due, why }
   }
 
   /** Its version lost the cache on resumes, so it keeps its agent until the cache expires. */
@@ -25059,6 +25067,8 @@ export class SessionManager {
     provider: SessionProviderView | null,
     sameProtocol = false,
   ): Promise<SessionProviderSwitchResult> {
+    const pendingConfig = this.configQueues.get(sessionId)
+    if (pendingConfig) await pendingConfig
     const live = await this.revive(sessionId)
     if (live.applyingPendingSwitch) {
       await live.applyingPendingSwitch.catch(() => {})
@@ -25076,7 +25086,16 @@ export class SessionManager {
       const prev = live.record.provider ?? null
       // 切回当前会话原本生效的服务商与模型时，取消运行中预约态。
       if (sameSessionProvider(prev, provider)) {
+        const hadPendingProvider =
+          live.pendingProviderSwitch !== null || Boolean(live.thread.session.pendingProvider)
         live.pendingProviderSwitch = null
+        // Canceling a deferred switch back to a third-party provider (or undoing a pending
+        // provider switch) must also clear any companion pending native model/effort switch so
+        // turn-end does not write it onto the live session.
+        if ((provider !== null || hadPendingProvider) && live.pendingModelSwitch !== null) {
+          live.pendingModelSwitch = null
+          this.syncPendingModelView(live)
+        }
         if (live.thread.session.pendingProvider) {
           this.update(live, { pendingProvider: null })
         }
@@ -27547,20 +27566,26 @@ export class SessionManager {
   }
 
   /**
-   * On-demand asynchronous localization for an English upstream title pushed or listed by an
-   * own-titling agent when the target UI language is non-English. Runs at most once per live
-   * session and never overrides user or explicit given titles.
+   * On-demand asynchronous rewrite of a title pushed or listed by an own-titling agent: any title
+   * when naming constraints are set, else an English one when the target UI language is
+   * non-English. Runs at most once per live session, with constraints once per session also across
+   * restarts, and never overrides user or explicit given titles.
    */
   private maybeLocalizeUpstreamTitle(
     live: Live,
     upstreamTitle: string,
     clientLanguage: string | null,
   ): void {
-    if (this.stopped || live.replaying || live.titleLocalizationAttempted) return
+    if (this.stopped || live.replaying) return
+    if (live.titleLocalizationAttempted || live.record.titleConstrained) return
     const settings = this.deps.settings()
     if (!settings.sessionTitles) return
-    if (!(settings.localizeUpstreamTitles ?? DEFAULT_SETTINGS.general.localizeUpstreamTitles))
-      return
+    const constraints = this.sessionTitleConstraints()
+    const uiLanguage = clientLanguage ?? this.hostTitleLanguage()
+    const localize =
+      (settings.localizeUpstreamTitles ?? DEFAULT_SETTINGS.general.localizeUpstreamTitles) &&
+      shouldLocalizeUpstreamTitle(upstreamTitle, uiLanguage)
+    if (!localize && constraints === '') return
     const eligible =
       live.record.origin === 'user'
         ? live.record.customTitle === undefined && live.record.titleSource === 'agent'
@@ -27569,18 +27594,31 @@ export class SessionManager {
     if (!eligible) return
     const runtime = this.deps.agents.runtime(live.record.agentId)
     if (!runtime || runtime.init.capabilities.ownTitles === null) return
-    const language = clientLanguage ?? this.hostTitleLanguage()
-    if (!shouldLocalizeUpstreamTitle(upstreamTitle, language)) return
     live.titleLocalizationAttempted = true
+    if (constraints !== '') {
+      // Saved before the model is asked, so a failed try is not repeated after a restart.
+      live.record.titleConstrained = true
+      this.persist(live)
+    }
     const startSeq = this.titleMutationSeq.get(live.id) ?? 0
-    void this.localizeUpstreamTitle(live, upstreamTitle, language, startSeq)
+    void this.localizeUpstreamTitle(
+      live,
+      upstreamTitle,
+      localize ? uiLanguage : null,
+      constraints,
+      startSeq,
+    )
   }
 
-  /** Asks the configured lightweight model to localize an upstream title, keeping it on failure. */
+  /**
+   * Asks the configured lightweight model to rewrite an upstream title, keeping it on failure. A
+   * null `language` keeps the title's own, unless the constraints ask for another.
+   */
   private async localizeUpstreamTitle(
     live: Live,
     upstreamTitle: string,
-    language: string,
+    language: string | null,
+    constraints: string,
     startSeq: number,
   ): Promise<void> {
     const { agentId } = live.record
@@ -27592,12 +27630,11 @@ export class SessionManager {
         run: async (writer, chosen, providerLaunch) => {
           if (this.stopped) return null
           await mkdir(this.deps.reportsDir, { recursive: true })
-          const constraints = this.sessionTitleConstraints()
           return localizeSessionTitle(writer, {
             dir: this.deps.reportsDir,
             model: chosen.model,
             title: upstreamTitle,
-            language,
+            ...(language !== null ? { language } : {}),
             ...(constraints ? { constraints } : {}),
             log: (line) => this.deps.diagnostics.log('warn', line),
             ...(providerLaunch ? { providerLaunch } : {}),
@@ -27607,8 +27644,12 @@ export class SessionManager {
       if (this.stopped || localized === null) return
       const cleaned = titleWithoutAhead(localized).trim()
       if (!cleaned) return
-      if (cleaned.toLowerCase() === upstreamTitle.trim().toLowerCase()) return
-      if (expectsNonLatinScript(language) && shouldLocalizeUpstreamTitle(cleaned, language)) return
+      // Constraints choose the language, and an unchanged title is one that already follows them.
+      if (constraints === '' && language !== null) {
+        if (cleaned.toLowerCase() === upstreamTitle.trim().toLowerCase()) return
+        if (expectsNonLatinScript(language) && shouldLocalizeUpstreamTitle(cleaned, language))
+          return
+      }
       this.applyLocalizedTitle(live, cleaned, startSeq)
     } catch (error) {
       if (error instanceof HiddenLightTargetError) {
@@ -31440,6 +31481,9 @@ export class SessionManager {
     if (closed && turn.cancelRequested) {
       // The user had stopped it before the agent exited, so it ends stopped, as on the exit event,
       // and a prompt Send now chose waits first in the paused queue.
+      if (live.connection && !live.connection.isClosed && live.record.acpSessionId !== '') {
+        live.connection.unregister(live.record.acpSessionId, live.target)
+      }
       live.connection = null
       live.connectionAgentId = null
       this.releaseLiveBridgeLease(live)
@@ -31574,6 +31618,9 @@ export class SessionManager {
       this.finishTurn(live, turn, null, null, classifiedFailure)
       live.record.lastTurn = nextLastTurn
       if (closed) {
+        if (live.connection && !live.connection.isClosed && live.record.acpSessionId !== '') {
+          live.connection.unregister(live.record.acpSessionId, live.target)
+        }
         live.connection = null
         live.connectionAgentId = null
         this.releaseLiveBridgeLease(live)
@@ -31761,6 +31808,9 @@ export class SessionManager {
       })
     } else if (closed) {
       // The agent's exit, which follows, closes the session; a send before it attaches anew.
+      if (live.connection && !live.connection.isClosed && live.record.acpSessionId !== '') {
+        live.connection.unregister(live.record.acpSessionId, live.target)
+      }
       live.connection = null
       live.connectionAgentId = null
       this.releaseLiveBridgeLease(live)

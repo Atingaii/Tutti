@@ -1098,6 +1098,15 @@ export const PromptBox = memo(function PromptBox({
     })
     // IME composition: no key reaches a popover, and Enter confirms the candidate, never sends.
     if (handling === 'block') return false
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'z' &&
+      box.historyPosition !== null &&
+      box.leaveHistory()
+    )
+      return true
     if (chips.keyDown(event)) return true
     if (
       open &&
@@ -1183,10 +1192,7 @@ export const PromptBox = memo(function PromptBox({
       chooseItem(row)
       return true
     }
-    if (!open && !modified && box.historyPosition && event.key === 'Escape') {
-      box.leaveHistory()
-      return true
-    }
+    if (!open && !modified && event.key === 'Escape' && box.leaveHistory()) return true
     if (
       !open &&
       !modified &&
@@ -1307,6 +1313,7 @@ export const PromptBox = memo(function PromptBox({
             }}
             onBlur={blur}
             onCompositionStart={() => {
+              box.cancelHistory()
               const next = { open: mentionOpen || hashOpen }
               composingRef.current = next
               if (mentionKey !== null || hashKey !== null) setComposition(next)

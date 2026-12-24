@@ -527,6 +527,8 @@ export interface SessionRecord {
   folders?: string[]
   title: string | null
   titleSource?: 'agent' | 'written' | 'given' // absent: the cut first line (or none); 'given': set explicitly by an agent, plugin or workflow
+  /** The naming constraints had their one try at the agent's own title, or the user gave it. */
+  titleConstrained?: true
   createdAt: number
   updatedAt: number
   lastViewedAt: number | null
@@ -1803,6 +1805,7 @@ export function parseSessionsFile(data: Record<string, unknown>): SessionsFile |
       item.titleSource === 'given'
         ? { titleSource: item.titleSource }
         : {}),
+      ...(item.titleConstrained === true ? { titleConstrained: true as const } : {}),
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
       lastViewedAt: item.lastViewedAt,

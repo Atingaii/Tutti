@@ -16,6 +16,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { SearchIndexing, SessionFindMatch } from '@shared/agent-host'
+import { createImeCompositionGuard, resolveSearchEnterNavigationDelta } from '@shared/ime-guard'
 import { longEnough, queryWords } from '@shared/search-fold'
 import { onAppEvent } from '@renderer/app/events'
 import { IconAction } from '@renderer/components/copy-action'
@@ -122,6 +123,7 @@ export function FindInSession({
   const [domCounts, setDomCounts] = useState<ReadonlyMap<string, number>>(() => new Map())
   const [target, setTarget] = useState<Target | null>(null)
   const [focusTick, setFocusTick] = useState(0)
+  const [ime] = useState(createImeCompositionGuard)
   const input = useRef<HTMLInputElement>(null)
   const leftFocus = useRef<HTMLElement | null>(null)
   const nonce = useRef(0)
@@ -576,16 +578,19 @@ export function FindInSession({
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.nativeEvent.isComposing) return
+    if (ime.isComposingKeyDown(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
       close()
-    } else if (event.key === 'Enter' && event.target === input.current) {
-      event.preventDefault()
-      if (shownStatus === 'failed') setAttempt((count) => count + 1)
-      else step(event.shiftKey ? -1 : 1)
+      return
     }
+    if (event.target !== input.current) return
+    const delta = resolveSearchEnterNavigationDelta(event)
+    if (delta === 0) return
+    event.preventDefault()
+    if (shownStatus === 'failed') setAttempt((count) => count + 1)
+    else step(delta)
   }
 
   if (!open) return null
@@ -627,6 +632,9 @@ export function FindInSession({
           autoComplete="off"
           className="ks-find__input"
           onChange={(event) => setQuery(event.target.value)}
+          onBlur={() => ime.reset()}
+          onCompositionStart={() => ime.onCompositionStart()}
+          onCompositionEnd={() => ime.onCompositionEnd()}
         />
         <span
           role="status"

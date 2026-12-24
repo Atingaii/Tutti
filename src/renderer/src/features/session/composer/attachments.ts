@@ -88,7 +88,7 @@ export function pastedImages(data: DataTransfer, plainText?: string): File[] {
  */
 export function attachImages(draft: string, files: readonly File[], hostId: string | null): number {
   const items = draftAttachments(draft)
-  const room = Math.max(0, ATTACHMENT_LIMIT - items.length)
+  const room = attachmentRoom(draft)
   const taken = files.slice(0, room)
   let number = nextNumber(items, 'composer:attachments.imageName')
   const added: DraftAttachment[] = taken.map((file) => ({
@@ -209,7 +209,7 @@ export function pastedText(data: DataTransfer, plainText?: string): string | nul
  */
 export function attachPastedText(draft: string, text: string, hostId: string | null): number {
   const items = draftAttachments(draft)
-  if (items.length >= ATTACHMENT_LIMIT) return 1
+  if (attachmentRoom(draft) === 0) return 1
   const bytes = new TextEncoder().encode(text)
   const item: DraftAttachment = {
     key: `a${nextKey++}`,
@@ -305,9 +305,24 @@ function addingTile(name: string, size: number | null, folder: boolean): DraftAt
   }
 }
 
+// An unqueue or rewind round trip can overlap pastes and other restores.
+const reservedRoom = new Map<string, number>()
+export function reserveAttachmentRoom(draft: string, count: number): () => void {
+  if (!count) return () => {}
+  reservedRoom.set(draft, (reservedRoom.get(draft) ?? 0) + count)
+  return () => {
+    const left = (reservedRoom.get(draft) ?? 0) - count
+    if (left > 0) reservedRoom.set(draft, left)
+    else reservedRoom.delete(draft)
+  }
+}
+
 /** How many more attachments a composer takes. */
 export function attachmentRoom(draft: string): number {
-  return Math.max(0, ATTACHMENT_LIMIT - draftAttachments(draft).length)
+  return Math.max(
+    0,
+    ATTACHMENT_LIMIT - draftAttachments(draft).length - (reservedRoom.get(draft) ?? 0),
+  )
 }
 
 /**
@@ -754,6 +769,9 @@ export function attachmentsBlock(
   text: string,
 ): AttachmentsBlock | null {
   if (items.length === 0) return null
+  if (items.length > ATTACHMENT_LIMIT) {
+    return { message: i18n.t('composer:attachments.limit'), adding: false }
+  }
   // What could not be added, or is gone since, stays until removed rather than leaving it out.
   if (items.some((item) => item.status === 'failed')) {
     return { message: i18n.t('composer:attachments.removeFailed'), adding: false }
@@ -807,20 +825,21 @@ export function contentAttachments(content: readonly UserContent[]): Attachment[
 
 /**
  * Attachments a queued or unsent message held, back in a composer as added ones. Returns how many
- * did not fit under the limit; their records go.
+ * exceed the limit. Keep them visible until the user chooses which ones to remove.
  */
-export function restoreAttachments(draft: string, content: readonly UserContent[]): number {
+export function restoreAttachments(
+  draft: string,
+  content: readonly UserContent[],
+  hostId: string | null = null,
+): number {
   restoreDraftMentions(draft, contentMentions(content))
   const restored = contentAttachments(content).map((attachment) =>
-    readyTile({ attachment, pixels: null, scaled: null }),
+    readyTile({ attachment, pixels: null, scaled: null, ...(hostId ? { hostId } : {}) }),
   )
   if (restored.length === 0) return 0
   const items = draftAttachments(draft)
-  const room = Math.max(0, ATTACHMENT_LIMIT - items.length)
-  setDraftAttachments(draft, [...items, ...restored.slice(0, room)])
-  const left = restored.slice(room)
-  for (const item of left) removeRecord(item)
-  return left.length
+  setDraftAttachments(draft, [...items, ...restored])
+  return Math.max(0, items.length + restored.length - ATTACHMENT_LIMIT)
 }
 
 /**
@@ -848,7 +867,11 @@ export function releaseResentDraft(draft: string): void {
  * Makes a composer's attachments `content`'s again, as Put back does: the others go with their
  * records, and one of `content` the composer no longer shows comes back.
  */
-export function resetAttachments(draft: string, content: readonly UserContent[]): void {
+export function resetAttachments(
+  draft: string,
+  content: readonly UserContent[],
+  hostId: string | null = null,
+): void {
   setDraftMentions(draft, contentMentions(content))
   const wanted = contentAttachments(content)
   const ids = new Set(wanted.map((attachment) => attachment.id))
@@ -858,7 +881,9 @@ export function resetAttachments(draft: string, content: readonly UserContent[])
   const shown = new Set(kept.map((item) => item.attachment!.id))
   const back = wanted
     .filter((attachment) => !shown.has(attachment.id))
-    .map((attachment) => readyTile({ attachment, pixels: null, scaled: null }))
+    .map((attachment) =>
+      readyTile({ attachment, pixels: null, scaled: null, ...(hostId ? { hostId } : {}) }),
+    )
   setDraftAttachments(draft, [...kept, ...back])
 }
 

@@ -6,6 +6,7 @@
 import { getDomain } from 'tldts'
 import type { CatalogServer, McpSpec, McpValue } from '@shared/marketplace'
 import { DEVICE_HOSTS } from './oauth'
+import { runnerArgs } from './runner'
 
 export const REGISTRY_URL = 'https://registry.modelcontextprotocol.io/v0.1'
 
@@ -15,6 +16,8 @@ export interface Listing {
   brand?: string
   /** Shown when the entry has no title of its own. */
   title?: string
+  /** Extra search aliases (e.g. localized names or romanizations) matched alongside title and id. */
+  keywords?: readonly string[]
   /** Overrides the registry description when the curated spec needs extra setup instructions. */
   description?: string
   /** Overrides the registry transport/spec when a curated server connects differently. */
@@ -241,20 +244,14 @@ function packageSpec(pkg: Fields, listing: Listing | undefined): McpSpec | null 
     let spec: McpSpec
     if (kind === 'npm') {
       if ((base && base !== NPM_REGISTRY) || !version || /\s/.test(version)) return null
-      spec = {
-        type: 'stdio',
-        command: 'npx',
-        args: ['-y', ...runtime, `${identifier}@${version}`, ...args],
-        env,
-      }
+      const words = runnerArgs('npx', { identifier, version }, runtime, args)
+      if (!words) return null
+      spec = { type: 'stdio', command: 'npx', args: ['-y', ...words], env }
     } else if (kind === 'pypi') {
       if ((base && base !== PYPI_REGISTRY) || !version || /\s/.test(version)) return null
-      spec = {
-        type: 'stdio',
-        command: 'uvx',
-        args: [...runtime, `${identifier}==${version}`, ...args],
-        env,
-      }
+      const words = runnerArgs('uvx', { identifier, version }, runtime, args)
+      if (!words) return null
+      spec = { type: 'stdio', command: 'uvx', args: words, env }
     } else if (kind === 'oci') {
       const tagged =
         /[:@][^/]*$/.test(identifier) || !version ? identifier : `${identifier}:${version}`
@@ -321,6 +318,7 @@ export function catalogServer(entry: unknown, listing?: Listing): CatalogServer 
     repository,
     website: httpsUrl(server.websiteUrl),
     brand: listing?.brand ?? null,
+    ...(listing?.keywords?.length ? { keywords: [...listing.keywords] } : {}),
     spec,
   }
 }

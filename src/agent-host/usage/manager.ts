@@ -116,8 +116,10 @@ export class UsageManager {
   private interval: ReturnType<typeof setInterval> | null = null
   /** The scan that runs or is queued last; it resolves with its error, if it failed. */
   private scanning: Promise<Error | null> | null = null
-  /** Turning the setting off cancelled `scanning`, so a full scan follows it instead of joining. */
-  private scanCancelled = false
+  /** The scan under way; `cancelled` once the setting was turned off, so none joins it. */
+  private runningScan: { agents: Set<AgentId> | null; cancelled: boolean } | null = null
+  /** The one scan that waits to start, which later asks join; null `agents` stands for all. */
+  private waitingScan: { agents: Set<AgentId> | null } | null = null
   private stopped = false
   /** The environments the locations are shown with, by agent; the readers see the same ones. */
   private envs: Partial<Record<AgentId, Record<string, string | undefined>>> = {}
@@ -233,7 +235,7 @@ export class UsageManager {
     this.firstTimer = null
     this.interval = null
     if (this.scanning) {
-      this.scanCancelled = true
+      if (this.runningScan) this.runningScan.cancelled = true
       void this.deps.store?.cancel().catch(() => {})
     }
   }
@@ -244,7 +246,7 @@ export class UsageManager {
     this.fromComputer = on
     if (on) void this.scan()
     else {
-      if (this.scanning) this.scanCancelled = true
+      if (this.runningScan) this.runningScan.cancelled = true
       void this.deps.store?.cancel().catch(() => {})
     }
     this.publish()
@@ -461,15 +463,29 @@ export class UsageManager {
     if (!store || !this.fromComputer || this.stopped || this.unavailable) {
       return this.scanning ?? Promise.resolve(null)
     }
-    // A full scan asked for while one runs joins it; a scan of chosen agents follows it.
-    if (this.scanning && !agents && !this.scanCancelled) return this.scanning
-    this.scanCancelled = false
+    // A full scan asked for while one runs joins it; behind any other scan it has to follow.
+    const running = this.runningScan
+    if (!agents && running && !running.agents && !running.cancelled && this.scanning) {
+      return this.scanning
+    }
+    // Whatever is asked for while a scan still waits joins that one, widening it as needed, so a
+    // burst of log writes during a long import queues one scan instead of one per quiet moment.
+    if (this.waitingScan && this.scanning) {
+      if (!agents) this.waitingScan.agents = null
+      else for (const id of agents) this.waitingScan.agents?.add(id)
+      return this.scanning
+    }
+    const request = { agents: agents ? new Set(agents) : null }
+    this.waitingScan = request
     const run = (this.scanning ?? Promise.resolve(null))
       .then(async () => {
+        this.waitingScan = null
+        const wanted = request.agents
+        this.runningScan = { agents: wanted, cancelled: false }
         // The setting may have been turned off while this scan waited for the one before.
         if (!this.fromComputer || this.stopped) return null
-        const requested = agents
-          ? agents.filter((id) => this.readerById.has(id))
+        const requested = wanted
+          ? [...wanted].filter((id) => this.readerById.has(id))
           : this.activeReaders.map((r) => r.agentId)
         if (requested.length === 0) return null
         const diff = await this.readEnvs(requested)
@@ -514,9 +530,9 @@ export class UsageManager {
         return error as Error
       })
     const tracked: Promise<Error | null> = run.finally(() => {
-      if (this.scanning !== tracked) return
-      this.scanning = null
-      this.scanCancelled = false
+      // The scan that waits, if any, starts only after this.
+      this.runningScan = null
+      if (this.scanning === tracked) this.scanning = null
     })
     this.scanning = tracked
     return tracked

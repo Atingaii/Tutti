@@ -1489,7 +1489,8 @@
     "queryUnsupported": "This DeepSeek Harness runtime does not support {{command}} (session/query is unavailable). Update DeepSeek Harness to 0.2.2 or newer.",
     "emptyReply": "DeepSeek Harness ended the turn without a response.",
     "emptyReplyAfterReasoning": "DeepSeek Harness finished reasoning without returning a response.",
-    "emptyReplyWithDetail": "DeepSeek Harness ended the turn without a response: {{detail}}"
+    "emptyReplyWithDetail": "DeepSeek Harness ended the turn without a response: {{detail}}",
+    "initializeTimeout": "DeepSeek Harness started but did not finish initializing within {{seconds}} seconds"
   },
   "glm": {
     "account": {

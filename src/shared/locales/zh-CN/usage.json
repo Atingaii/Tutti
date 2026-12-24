@@ -125,7 +125,8 @@
       "day_other": "{{count}} 天",
       "week_other": "{{count}} 周",
       "month_other": "{{count}} 个月"
-    }
+    },
+    "shared": "{{accounts}} 共用同一个智能体，用量分不开，下面的数字是它们的合计"
   },
   "cache": {
     "noSplit": {
@@ -598,6 +599,7 @@
       "windowLeft": "窗口还剩",
       "atPace": "照现在的速度",
       "runsOutAt": "约 {{time}} 用完",
+      "projectedLeftAtReset": "重置时约剩 {{percent}}%",
       "projectedAtReset": "重置时约 {{percent}}%",
       "status": "状态",
       "resets": "重置"
@@ -610,6 +612,12 @@
     "footer": {
       "withUnreported_other": "{{name}} 不报告套餐额度；用 API key 或自定义服务商的 Agent 没有套餐，只在用量统计里。",
       "apiKeyOnly": "用 API key 或自定义服务商的 Agent 没有套餐额度，只在用量统计里。"
-    }
+    },
+    "tickHint": "竖线：窗口的时间过去了多少"
+  },
+  "missing": {
+    "text": "{{names}} 没有答复，下面的数字不完整。",
+    "unknown": "用量未知",
+    "why": "这个账号的用量在 {{names}} 上，但没有收到答复。"
   }
 }

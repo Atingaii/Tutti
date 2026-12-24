@@ -49,6 +49,7 @@ import type { ProviderLibraryService } from './index'
 import {
   PROVIDERS_MANIFEST_KEYS,
   PROVIDERS_MANIFEST_URL,
+  cachedManifestWins,
   endpointsMatchRoute,
   fetchProviderManifest,
   hasLegacyYuyuEndpoints,
@@ -466,7 +467,7 @@ export class ProviderLibrary implements ProviderLibraryService {
       }
       const verified = verifyProviderManifest(
         { payload: parsed.payload, signature: parsed.signature },
-        this.bundledManifest.sequence,
+        0, // Kept even when the bundled list is newer: served lists must not go back behind it.
         this.manifestKeys,
       )
       if (!verified.ok) {
@@ -616,10 +617,10 @@ export class ProviderLibrary implements ProviderLibraryService {
   }
 
   private activeManifest(): { manifest: ProviderPresetManifest; source: 'bundled' | 'cached' } {
-    if (this.cachedManifest && this.cachedManifest.sequence >= this.bundledManifest.sequence) {
-      return { manifest: this.cachedManifest, source: 'cached' }
-    }
-    return { manifest: this.bundledManifest, source: 'bundled' }
+    const { cachedManifest: cached, bundledManifest: bundled } = this
+    return cached && cachedManifestWins(cached, bundled)
+      ? { manifest: cached, source: 'cached' }
+      : { manifest: bundled, source: 'bundled' }
   }
 
   private findPreset(presetId: string): ProviderPreset | null {
@@ -713,16 +714,19 @@ export class ProviderLibrary implements ProviderLibraryService {
         userAgent: this.deps.userAgent,
         fetch: this.fetchFn,
       })
-      const currentSequence = this.activeManifest().manifest.sequence
-      const verified = parseProviderManifest(body, currentSequence, this.manifestKeys)
+      const before = this.activeManifest()
+      const servedSequence = this.cachedManifest?.sequence ?? 0
+      const verified = parseProviderManifest(body, servedSequence, this.manifestKeys)
       if (!verified.ok) {
         this.log('warn', `Rejected fetched provider manifest: ${verified.reason}`)
         return false
       }
       await this.saveManifestCache(verified.signed)
       this.cachedManifest = verified.manifest
-      const entriesChanged = await this.applyPresetUpdates(verified.manifest, { notify: false })
-      if (entriesChanged || verified.manifest.sequence > currentSequence) {
+      const { manifest, source } = this.activeManifest()
+      const entriesChanged = await this.applyPresetUpdates(manifest, { notify: false })
+      const { sequence } = before.manifest
+      if (entriesChanged || source !== before.source || manifest.sequence !== sequence) {
         this.notify()
       }
       return true
@@ -1389,7 +1393,9 @@ export class ProviderLibrary implements ProviderLibraryService {
       ) {
         this.modelsCheckedAt.set(existing.id, checkedAt)
         const merged = mergeUpstreamModels(existing.models, result.models, {
-          partial: Object.values(result.protocols ?? {}).some((p) => p.status !== 'ok'),
+          partial:
+            result.modelsComplete === false ||
+            Object.values(result.protocols ?? {}).some((p) => p.status !== 'ok'),
           isLocal: isLocalEndpoints(existing.endpoints),
           isLocalPreset: preset?.category === 'local',
           presetId: existing.presetId,
@@ -1462,7 +1468,9 @@ export class ProviderLibrary implements ProviderLibraryService {
     const checkedAt = this.now()
     this.modelsCheckedAt.set(providerId, checkedAt)
 
-    const partial = Object.values(probe.protocols ?? {}).some((p) => p.status !== 'ok')
+    const partial =
+      probe.modelsComplete === false ||
+      Object.values(probe.protocols ?? {}).some((p) => p.status !== 'ok')
     const upstreamIds = new Set(probe.models.map((model) => model.id))
     const currentIds = new Set(current.models.map((model) => model.id))
 
@@ -1646,7 +1654,9 @@ export class ProviderLibrary implements ProviderLibraryService {
     if (probe.outcome === 'ok') {
       const preset = current.presetId ? this.findPreset(current.presetId) : null
       const merged = mergeUpstreamModels(current.models, probe.models, {
-        partial: Object.values(probe.protocols ?? {}).some((p) => p.status !== 'ok'),
+        partial:
+          probe.modelsComplete === false ||
+          Object.values(probe.protocols ?? {}).some((p) => p.status !== 'ok'),
         isLocal: isLocalEndpoints(current.endpoints),
         isLocalPreset: preset?.category === 'local',
         presetId: current.presetId,

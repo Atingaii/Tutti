@@ -27,6 +27,7 @@ import {
   FILE_SEARCH_LIMIT,
   HTML_PREVIEW_LIMIT,
   fileReadLimit,
+  formatFileMatchPreview,
   type DeviceFileContent,
   type FileContent,
   type FileList,
@@ -449,17 +450,8 @@ async function writeNew(at: string, bytes: Uint8Array): Promise<void> {
   await handle.close()
 }
 
-/** A line as a match shows it: without its line end and cut to `chars` characters. */
-function cutLine(line: string, chars: number): string {
-  const text = line.endsWith('\r') ? line.slice(0, -1) : line
-  if (text.length <= chars) return text
-  // Do not leave half of a surrogate pair at the cut.
-  const end = /[\uD800-\uDBFF]/.test(text[chars - 1] ?? '') ? chars - 1 : chars
-  return text.slice(0, end)
-}
-
 /** Parses `git grep -z -n` output: `path NUL line NUL text LF`, in that order. */
-function parseGrep(output: string, limit: number, chars: number): FileSearch {
+function parseGrep(output: string, query: string, limit: number, chars: number): FileSearch {
   const matches: FileMatch[] = []
   let at = 0
   while (at < output.length) {
@@ -474,7 +466,7 @@ function parseGrep(output: string, limit: number, chars: number): FileSearch {
     matches.push({
       path: output.slice(at, pathEnd),
       line: Number(output.slice(pathEnd + 1, lineEnd)),
-      text: cutLine(output.slice(lineEnd + 1, textEnd), chars),
+      text: formatFileMatchPreview(output.slice(lineEnd + 1, textEnd), query, chars),
     })
     at = textEnd + 1
   }
@@ -1301,7 +1293,7 @@ export class FilesService {
     ])
     if (result.failure === 'max-buffer') {
       return {
-        ...parseGrep(result.stdout, this.limits.search, this.limits.matchChars),
+        ...parseGrep(result.stdout, query, this.limits.search, this.limits.matchChars),
         truncated: true,
       }
     }
@@ -1309,7 +1301,7 @@ export class FilesService {
     if (result.failure === null && result.code === 1) return EMPTY_SEARCH
     const output = gitOutput('git grep', result)
     if (output === null) return this.scan(root, query)
-    return parseGrep(output, this.limits.search, this.limits.matchChars)
+    return parseGrep(output, query, this.limits.search, this.limits.matchChars)
   }
 
   private git(root: string, args: string[]): Promise<ExecResult> {
@@ -1559,7 +1551,9 @@ export class FilesService {
     const matches: FileMatch[] = []
     for (let from = 0; from < paths.length; from += SCAN_BATCH) {
       const batch = await Promise.all(
-        paths.slice(from, from + SCAN_BATCH).map((file) => this.scanFile(root, file, needle)),
+        paths
+          .slice(from, from + SCAN_BATCH)
+          .map((file) => this.scanFile(root, file, query, needle)),
       )
       for (const found of batch) {
         for (const match of found) {
@@ -1572,7 +1566,12 @@ export class FilesService {
   }
 
   /** Up to one more match than the search limit, so the caller can tell it was exceeded. */
-  private async scanFile(root: string, relative: string, needle: string): Promise<FileMatch[]> {
+  private async scanFile(
+    root: string,
+    relative: string,
+    query: string,
+    needle: string,
+  ): Promise<FileMatch[]> {
     let bytes: Buffer
     try {
       const real = await this.resolveInside(root, relative)
@@ -1589,7 +1588,11 @@ export class FilesService {
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index]!
       if (!line.toLowerCase().includes(needle)) continue
-      found.push({ path: relative, line: index + 1, text: cutLine(line, this.limits.matchChars) })
+      found.push({
+        path: relative,
+        line: index + 1,
+        text: formatFileMatchPreview(line, query, this.limits.matchChars),
+      })
       if (found.length > this.limits.search) break
     }
     return found

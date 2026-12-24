@@ -80,31 +80,31 @@
 }
 
 /* Pin the dialog header, action error notice and footer so long tool diffs scroll only the body. */
-.k-mcp-changes-dialog.kettu-sd {
+.k-mcp-changes-dialog.tutti-sd {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-.k-mcp-changes-dialog.kettu-sd > .kettu-sd__head,
-.k-mcp-changes-dialog.kettu-sd > .kettu-sd__foot,
-.k-mcp-changes-dialog.kettu-sd > .k-mcp-changes__error {
+.k-mcp-changes-dialog.tutti-sd > .tutti-sd__head,
+.k-mcp-changes-dialog.tutti-sd > .tutti-sd__foot,
+.k-mcp-changes-dialog.tutti-sd > .k-mcp-changes__error {
   flex: none;
 }
 
-.k-mcp-changes-dialog.kettu-sd > .kettu-sd__head {
+.k-mcp-changes-dialog.tutti-sd > .tutti-sd__head {
   padding-block-end: 0.75rem;
   border-block-end: var(--hairline) solid var(--border-subtle);
 }
 
-.k-mcp-changes-dialog.kettu-sd > .kettu-sd__body {
+.k-mcp-changes-dialog.tutti-sd > .tutti-sd__body {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding-block: 0.875rem;
 }
 
-.k-mcp-changes-dialog.kettu-sd > .k-mcp-changes__error {
+.k-mcp-changes-dialog.tutti-sd > .k-mcp-changes__error {
   margin: 0;
   max-height: 6rem;
   overflow-y: auto;
@@ -112,11 +112,11 @@
   border-block-start: var(--hairline) solid var(--border-subtle);
 }
 
-.k-mcp-changes-dialog.kettu-sd > .kettu-sd__foot {
+.k-mcp-changes-dialog.tutti-sd > .tutti-sd__foot {
   border-block-start: var(--hairline) solid var(--border-subtle);
 }
 
-.k-mcp-changes-dialog.kettu-sd > .k-mcp-changes__error + .kettu-sd__foot {
+.k-mcp-changes-dialog.tutti-sd > .k-mcp-changes__error + .tutti-sd__foot {
   border-block-start: none;
   padding-block-start: 0.625rem;
 }

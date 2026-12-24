@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeRelays } from '@shared/remote/fake-relay'
 import type { HostAdminEvent } from '@shared/remote/host-admin'
 import type { HostConnection } from '@shared/remote/hosts'
@@ -33,8 +33,39 @@ const LAN: DirectAddress = { host: '192.168.1.8', port: 47821 }
 const log = (): void => {}
 const cleanups: (() => Promise<void> | void)[] = []
 
+// The links go by measured round trips and by silences, so on a busy machine real time would make a
+// fast route look slow and a live connection silent. The clock here is fake and moves on by itself,
+// 1 ms at a time and no faster than real time, once the work under way had its turn: what a test
+// makes late is all the lateness the links see. `expect.poll` still waits in real time.
+const realTimeout = globalThis.setTimeout
+let stopClock = async (): Promise<void> => {}
+
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+  })
+  let running = true
+  const ticking = (async () => {
+    while (running) {
+      await new Promise<void>((resolve) => realTimeout(resolve, 1))
+      // The channels' encryption runs on the thread pool in turn, so this ends after what they began.
+      await crypto.subtle.digest('SHA-256', new Uint8Array(1))
+      await vi.advanceTimersByTimeAsync(1)
+    }
+  })()
+  stopClock = async () => {
+    running = false
+    await ticking
+    vi.useRealTimers()
+  }
+})
+
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  try {
+    for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  } finally {
+    await stopClock()
+  }
 })
 
 function tempDir(): string {
@@ -57,7 +88,7 @@ function late(transport: Transport, ms: number, sendMs = 0): Transport {
 }
 
 /**
- * A host on the relay at MAIN, which it hears through 100 ms late and sends through `sendsLate` ms
+ * A host on the relay at MAIN, which it hears through 250 ms late and sends through `sendsLate` ms
  * late, and with `regions` also on HK, which it hears at once; the device then ranks both, MAIN
  * first.
  */
@@ -103,7 +134,7 @@ async function setup({ regions = false, sendsLate = 0 } = {}) {
         server.accept(
           socket.url.startsWith(HK.replace('https', 'wss'))
             ? transport
-            : late(transport, 100, sendsLate),
+            : late(transport, 250, sendsLate),
           'official-relay',
         ),
       ),
@@ -715,7 +746,7 @@ describe("the web client's link moving between relay regions", () => {
           if (key === 'fast' && !fastUp) throw new Error('The region is down')
           dials[key]++
           const [deviceEnd, hostEnd] = memoryTransports()
-          server.accept(key === 'slow' ? late(hostEnd, 100) : hostEnd, 'relay')
+          server.accept(key === 'slow' ? late(hostEnd, 250) : hostEnd, 'relay')
           return deviceEnd
         },
       })

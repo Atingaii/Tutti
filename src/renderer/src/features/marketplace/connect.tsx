@@ -75,7 +75,7 @@ function ConnectPanel({
   const scope = useHostScope()
   const hostName = useHostName()
   const flow = useConnectFlow(server.id)
-  const [agents, setAgents] = useState<AgentChoice>(kept?.agents ?? 'all')
+  const [agents, setAgents] = useState<AgentChoice>(kept?.agents ?? flow?.agents ?? 'all')
   const [reopening, setReopening] = useState(false)
   // Whether this popover has seen a Connect, so that its end closes it.
   const [seen, setSeen] = useState(flow !== null)
@@ -174,6 +174,12 @@ function ConnectPanel({
       </div>
     )
   }
+  const audience = !kept && (
+    <div className="k-mkt-install__field">
+      <small>{t('install.useIn')}</small>
+      <AgentPicker value={agents} onChange={setAgents} label={t('install.useIn')} />
+    </div>
+  )
   if (flow?.phase === 'failed') {
     return (
       <div className="k-mkt-connect" role="alert">
@@ -181,6 +187,7 @@ function ConnectPanel({
         <span className="k-mkt-connect__error" data-selectable="">
           {t('connect.failed', { error: flow.error })}
         </span>
+        {audience}
         <div className="k-mkt-connect__actions">
           <Button size="sm" icon={<Icon icon={RefreshIcon} size={14} />} onClick={start}>
             {t('common:actions.retry')}
@@ -203,12 +210,7 @@ function ConnectPanel({
             ? t('connect.browserNoteOnHost', { service: name, host: hostLabel })
             : t('connect.browserNote', { service: name })}
       </span>
-      {!kept && (
-        <div className="k-mkt-install__field">
-          <small>{t('install.useIn')}</small>
-          <AgentPicker value={agents} onChange={setAgents} label={t('install.useIn')} />
-        </div>
-      )}
+      {audience}
       <Button
         size="sm"
         type="submit"

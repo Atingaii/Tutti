@@ -26,8 +26,16 @@ export function githubSource(text: string): GithubSource | null {
   const url = URL.parse(text.trim())
   if (!url || url.protocol !== 'https:' || url.hostname !== 'github.com') return null
   if (url.username || url.password || url.port) return null
-  const parts = url.pathname.split('/').filter((part) => part !== '')
-  const [owner, rawRepo, kind, ref, ...rest] = parts.map((part) => decodeURIComponent(part))
+  let parts: string[]
+  try {
+    parts = url.pathname
+      .split('/')
+      .filter(Boolean)
+      .map((part) => decodeURIComponent(part))
+  } catch {
+    return null
+  }
+  const [owner, rawRepo, kind, ref, ...rest] = parts
   const repo = rawRepo?.replace(/\.git$/, '')
   if (!owner || !repo || !NAME.test(owner) || !NAME.test(repo) || repo === '.' || repo === '..') {
     return null
@@ -35,7 +43,17 @@ export function githubSource(text: string): GithubSource | null {
   if (kind === undefined) return { owner, repo, ref: null, path: '' }
   if ((kind !== 'tree' && kind !== 'blob') || !ref || !/^[A-Za-z0-9_.\-/]+$/.test(ref)) return null
   const path = rest.join('/')
-  if (rest.some((part) => part === '..' || part === '.' || part.includes('\\'))) return null
+  if (
+    rest.some(
+      (part) =>
+        part === '..' ||
+        part === '.' ||
+        part.includes('/') ||
+        part.includes('\\') ||
+        part.includes('\0'),
+    )
+  )
+    return null
   // A link to the SKILL.md itself names its folder.
   return { owner, repo, ref, path: kind === 'blob' ? rest.slice(0, -1).join('/') : path }
 }

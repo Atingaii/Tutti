@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/commit/ab4ddd328
 // Where the flowchart draws a workflow: the steps in rows from the top, forward arrows going down and
 // steps that run side by side in one row, arrows back on lanes beside the rows. Laid out from the
 // Workflow's own order, since no graph layout library is part of the app. `sideways` turns a layout
@@ -28,6 +29,36 @@ export interface FlowMetrics {
 
 export type Point = [number, number]
 
+export interface FlowRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface FlowLabelSize {
+  width: number
+  height: number
+}
+
+export interface FlowEdgeRef {
+  id: string
+  from: string
+  to: string
+  outcomes: string[]
+  back: boolean
+}
+
+export interface FlowLayoutOptions {
+  lengthOf?: (stepId: string) => number
+  /** Measured or estimated label dimensions for an edge (back-arrows and skip-row lanes). */
+  labelSizeOf?: (edge: FlowEdgeRef) => FlowLabelSize | null
+  /** Minimum horizontal clearance between any node card and a lane's label (default 12). */
+  labelCardGap?: number
+  /** Minimum horizontal clearance between adjacent lane labels or lines (default 12). */
+  labelGap?: number
+}
+
 export interface NodeBox {
   id: string
   x: number
@@ -52,8 +83,10 @@ export interface FlowEdge {
   to: string
   back: boolean
   points: Point[]
-  /** Where its label sits: centred, or starting there and running away from the rows. */
+  /** Where its label sits: centred on its lane or along the arrow. */
   label: Point
+  /** Bounding box of the edge's rendered label when a label size was supplied; null otherwise. */
+  labelBox: FlowRect | null
   align: 'center' | 'start' | 'end'
   /** Several arrows end at this point, which a dot marks. */
   join: boolean
@@ -67,7 +100,45 @@ export interface FlowLayout {
   edges: FlowEdge[]
 }
 
+const DEFAULT_LABEL_CARD_GAP = 12
+const DEFAULT_LABEL_GAP = 12
+const DEFAULT_SKIP_STEP = 6
+
 const endKey = (end: TaskEnd) => `end:${end}`
+
+/** Pure text-width fallback for environments without DOM measurement (SSR, tests, first pass). */
+export function estimateFlowLabelSize(
+  text: string,
+  options?: { fontSize?: number; padX?: number; height?: number; maxWidth?: number },
+): FlowLabelSize {
+  const fontSize = options?.fontSize ?? 11
+  const padX = options?.padX ?? 12
+  const height = options?.height ?? 16
+  const maxWidth = options?.maxWidth ?? 240
+  let width = 0
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0
+    if (
+      (code >= 0x2e80 && code <= 0x9fff) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe30 && code <= 0xfe4f) ||
+      (code >= 0xff00 && code <= 0xffef) ||
+      code > 0xffff
+    ) {
+      width += fontSize * 1.05
+    } else if ("ilItfrj1.,:;|' ".includes(ch)) {
+      width += fontSize * 0.38
+    } else if ('WM@%mw'.includes(ch)) {
+      width += fontSize * 0.85
+    } else {
+      width += fontSize * 0.58
+    }
+  }
+  return {
+    width: Math.min(maxWidth, Math.ceil(width + padX)),
+    height,
+  }
+}
 
 /** The row of each step: one below the lowest step an arrow forward comes from. */
 function rowsOf(workflow: Workflow): Map<string, number> {
@@ -89,14 +160,150 @@ function rowsOf(workflow: Workflow): Map<string, number> {
 }
 
 /**
+ * Lists every side-lane edge (back-arrows and skip-row forward arrows) with the exact edge ID
+ * `layoutFlow` assigns, so callers can pre-measure their rendered label widths before layout.
+ */
+export function flowLaneEdges(workflow: Workflow): FlowEdgeRef[] {
+  if (workflow.steps.length === 0) return []
+  const rows = rowsOf(workflow)
+  const rowCount = Math.max(...rows.values()) + 1
+  const out: FlowEdgeRef[] = []
+
+  for (const step of workflow.steps) {
+    const fromRow = rows.get(step.id)!
+    const ways: { key: string; names: string[]; targets: string[]; end: TaskEnd | null }[] = []
+    for (const outcome of step.outcomes.filter((o) => !isBackArrow(workflow, step.id, o))) {
+      const targets = outcome.end ? [endKey(outcome.end)] : outcome.to
+      const key = targets.join('|')
+      const way = ways.find((w) => w.key === key)
+      if (way) way.names.push(outcome.name)
+      else ways.push({ key, names: [outcome.name], targets, end: outcome.end })
+    }
+    const skipping = (way: (typeof ways)[number]) =>
+      way.targets.some((to) => (rows.get(to) ?? rowCount) > fromRow + 1)
+    ways.sort((a, b) => Number(skipping(b)) - Number(skipping(a)))
+    for (const way of ways) {
+      for (const to of way.targets) {
+        const targetRow = way.end ? rowCount : (rows.get(to) ?? rowCount)
+        if (targetRow <= fromRow + 1) continue
+        out.push({
+          id: `${step.id}/${way.key}/${to}`,
+          from: step.id,
+          to,
+          outcomes: way.names,
+          back: false,
+        })
+      }
+    }
+  }
+
+  for (const step of workflow.steps) {
+    for (const outcome of step.outcomes) {
+      if (!isBackArrow(workflow, step.id, outcome)) continue
+      for (const to of outcome.to) {
+        out.push({
+          id: `${step.id}/${outcome.name}/${to}/back`,
+          from: step.id,
+          to,
+          outcomes: outcome.name ? [outcome.name] : [],
+          back: true,
+        })
+      }
+    }
+    if (step.youReview) {
+      out.push({
+        id: `${step.id}//${step.id}/back`,
+        from: step.id,
+        to: step.id,
+        outcomes: [],
+        back: true,
+      })
+    }
+  }
+
+  return out
+}
+
+function validLabelSize(size: FlowLabelSize | null | undefined): FlowLabelSize | null {
+  if (!size || !Number.isFinite(size.width) || !Number.isFinite(size.height)) return null
+  if (size.width <= 0 || size.height <= 0) return null
+  return size
+}
+
+function centeredBox(center: Point, size: FlowLabelSize | null): FlowRect | null {
+  if (!size) return null
+  return {
+    x: center[0] - size.width / 2,
+    y: center[1] - size.height / 2,
+    width: size.width,
+    height: size.height,
+  }
+}
+
+interface LanePlacement {
+  offsets: number[]
+  sizes: (FlowLabelSize | null)[]
+  room: number
+}
+
+/**
+ * Places parallel side lanes outward from the node columns so each lane's label stays strictly
+ * clear of every node card, any inner lane, and adjacent labels.
+ */
+function placeSideLanes(
+  sizes: (FlowLabelSize | null)[],
+  params: {
+    laneStart: number
+    laneGap: number
+    labelRoom: number
+    labelCardGap: number
+    labelGap: number
+    innerExtent: number
+  },
+): LanePlacement {
+  if (sizes.length === 0) return { offsets: [], sizes: [], room: 0 }
+  const { laneStart, laneGap, labelRoom, labelCardGap, labelGap, innerExtent } = params
+  const offsets: number[] = []
+  let hasMeasured = false
+  for (let i = 0; i < sizes.length; i++) {
+    const curr = sizes[i]!
+    const currHalf = curr ? curr.width / 2 : 0
+    if (curr) hasMeasured = true
+    if (i === 0) {
+      const fromCards = curr ? Math.max(laneStart, currHalf + labelCardGap) : laneStart
+      const fromInner = innerExtent > 0 ? innerExtent + labelGap + currHalf : 0
+      offsets.push(Math.max(fromCards, fromInner))
+    } else {
+      const prev = sizes[i - 1]!
+      const prevHalf = prev ? prev.width / 2 : 0
+      const labelStep = prev || curr ? prevHalf + currHalf + labelGap : 0
+      offsets.push(offsets[i - 1]! + Math.max(laneGap, labelStep))
+    }
+  }
+  const lastOffset = offsets[offsets.length - 1]!
+  const lastSize = sizes[sizes.length - 1]!
+  const lastHalf = lastSize ? lastSize.width / 2 : 0
+  const room = hasMeasured
+    ? Math.max(lastOffset + lastHalf + labelCardGap, lastOffset + laneGap / 2)
+    : lastOffset + labelRoom
+  return { offsets, sizes, room }
+}
+
+/**
  * Lays out the workflow; every coordinate is in the chart's own box, from its top left. With
  * `lengthOf`, each row runs as far down as its longest step needs instead of `nodeH`.
  */
 export function layoutFlow(
   workflow: Workflow,
   m: FlowMetrics,
-  lengthOf?: (stepId: string) => number,
+  options?: ((stepId: string) => number) | FlowLayoutOptions,
 ): FlowLayout {
+  const opts: FlowLayoutOptions =
+    typeof options === 'function' ? { lengthOf: options } : (options ?? {})
+  const lengthOf = opts.lengthOf
+  const labelSizeOf = opts.labelSizeOf
+  const labelCardGap = opts.labelCardGap ?? DEFAULT_LABEL_CARD_GAP
+  const labelGap = opts.labelGap ?? DEFAULT_LABEL_GAP
   const { nodeW: NODE_W, nodeH: NODE_H, endSize: END_SIZE, colGap: COL_GAP, rowGap: ROW_GAP } = m
   const {
     laneStart: LANE_START,
@@ -114,6 +321,63 @@ export function layoutFlow(
   )
   const widest = Math.max(...byRow.map((ids) => ids.length), ends.length)
   const rowsWidth = widest * NODE_W + (widest - 1) * COL_GAP
+
+  // Collect forward ways up front so left-side skip-row lanes reserve exact width for their labels.
+  const forwardWaysByStep = new Map<
+    string,
+    { key: string; names: string[]; targets: string[]; end: TaskEnd | null }[]
+  >()
+  const skipEdgeSizes = new Map<string, FlowLabelSize | null>()
+  const skipEdgeOrder: string[] = []
+  for (const step of workflow.steps) {
+    const fromRow = rows.get(step.id)!
+    const ways: { key: string; names: string[]; targets: string[]; end: TaskEnd | null }[] = []
+    for (const outcome of step.outcomes.filter((o) => !isBackArrow(workflow, step.id, o))) {
+      const targets = outcome.end ? [endKey(outcome.end)] : outcome.to
+      const key = targets.join('|')
+      const way = ways.find((w) => w.key === key)
+      if (way) way.names.push(outcome.name)
+      else ways.push({ key, names: [outcome.name], targets, end: outcome.end })
+    }
+    const skipping = (way: (typeof ways)[number]) =>
+      way.targets.some((to) => (rows.get(to) ?? rowCount) > fromRow + 1)
+    ways.sort((a, b) => Number(skipping(b)) - Number(skipping(a)))
+    forwardWaysByStep.set(step.id, ways)
+    for (const way of ways) {
+      for (const to of way.targets) {
+        const targetRow = way.end ? rowCount : (rows.get(to) ?? rowCount)
+        if (targetRow <= fromRow + 1) continue
+        const id = `${step.id}/${way.key}/${to}`
+        const size = validLabelSize(
+          labelSizeOf?.({ id, from: step.id, to, outcomes: way.names, back: false }),
+        )
+        skipEdgeSizes.set(id, size)
+        skipEdgeOrder.push(id)
+      }
+    }
+  }
+
+  const skipOffsets = new Map<string, number>()
+  let skipOuterExtent = 0
+  let prevSkipOffset = 0
+  let prevSkipSize: FlowLabelSize | null = null
+  for (let i = 0; i < skipEdgeOrder.length; i++) {
+    const id = skipEdgeOrder[i]!
+    const size = skipEdgeSizes.get(id) ?? null
+    const half = size ? size.width / 2 : 0
+    let offset: number
+    if (i === 0) {
+      offset = size ? Math.max(LANE_START / 2, half + labelCardGap) : LANE_START / 2
+    } else {
+      const prevHalf = prevSkipSize ? prevSkipSize.width / 2 : 0
+      const labelStep = prevSkipSize || size ? prevHalf + half + labelGap : 0
+      offset = prevSkipOffset + Math.max(DEFAULT_SKIP_STEP, labelStep)
+    }
+    skipOffsets.set(id, offset)
+    skipOuterExtent = Math.max(skipOuterExtent, offset + half)
+    prevSkipOffset = offset
+    prevSkipSize = size
+  }
 
   // Arrows back, the shortest nearest the rows, each on its own lane at its side.
   const backs = workflow.steps.flatMap((s) =>
@@ -136,12 +400,37 @@ export function layoutFlow(
   const span = (back: { from: string; to: string }) => rows.get(back.from)! - rows.get(back.to)!
   const lanes = { left: [] as typeof backs, right: [] as typeof backs }
   for (const back of [...backs].sort((a, b) => span(a) - span(b))) lanes[sideOf(back)].push(back)
-  const room = (count: number) => (count ? LANE_START + (count - 1) * LANE_GAP + LABEL_ROOM : 0)
-  const leftRoom = room(lanes.left.length)
-  // Arrows that skip rows forward go down a lane at the left.
-  const skipRoom = (LANE_START * 5) / 6
 
-  const originX = PAD + Math.max(leftRoom, skipRoom)
+  const measureBack = (back: (typeof backs)[number]): FlowLabelSize | null => {
+    const id = `${back.from}/${back.outcome}/${back.to}/back`
+    const outcomes = back.outcome ? [back.outcome] : []
+    return validLabelSize(labelSizeOf?.({ id, from: back.from, to: back.to, outcomes, back: true }))
+  }
+
+  const leftPlacement = placeSideLanes(lanes.left.map(measureBack), {
+    laneStart: LANE_START,
+    laneGap: LANE_GAP,
+    labelRoom: LABEL_ROOM,
+    labelCardGap,
+    labelGap,
+    innerExtent: skipOuterExtent,
+  })
+  const rightPlacement = placeSideLanes(lanes.right.map(measureBack), {
+    laneStart: LANE_START,
+    laneGap: LANE_GAP,
+    labelRoom: LABEL_ROOM,
+    labelCardGap,
+    labelGap,
+    innerExtent: 0,
+  })
+
+  // Arrows that skip rows forward go down a lane at the left.
+  const defaultSkipRoom = (LANE_START * 5) / 6
+  const skipRoom =
+    skipOuterExtent > 0
+      ? Math.max(defaultSkipRoom, skipOuterExtent + labelCardGap)
+      : defaultSkipRoom
+  const originX = PAD + Math.max(leftPlacement.room, skipRoom)
   const rowLength = byRow.map((ids) =>
     lengthOf ? Math.max(...ids.map((id) => lengthOf(id))) : NODE_H,
   )
@@ -169,8 +458,6 @@ export function layoutFlow(
   }))
   const box = new Map(nodes.map((n) => [n.id, n]))
   const right = originX + rowsWidth
-  const laneX = (side: 'left' | 'right', i: number) =>
-    side === 'right' ? right + LANE_START + i * LANE_GAP : originX - LANE_START - i * LANE_GAP
 
   const edges: FlowEdge[] = []
   const incoming = new Map<string, number>()
@@ -182,18 +469,7 @@ export function layoutFlow(
   // other arrows, whose labels would sit on the same spot.
   for (const step of workflow.steps) {
     const from = box.get(step.id)!
-    const ways: { key: string; names: string[]; targets: string[]; end: TaskEnd | null }[] = []
-    for (const outcome of step.outcomes.filter((o) => !isBackArrow(workflow, step.id, o))) {
-      const targets = outcome.end ? [endKey(outcome.end)] : outcome.to
-      const key = targets.join('|')
-      const way = ways.find((w) => w.key === key)
-      if (way) way.names.push(outcome.name)
-      else ways.push({ key, names: [outcome.name], targets, end: outcome.end })
-    }
-    // Arrows that skip rows go down the left side, so they leave from the left and cross no other.
-    const skipping = (way: (typeof ways)[number]) =>
-      way.targets.some((to) => (box.get(to)?.row ?? rowCount) > from.row + 1)
-    ways.sort((a, b) => Number(skipping(b)) - Number(skipping(a)))
+    const ways = forwardWaysByStep.get(step.id) ?? []
     ways.forEach((way, j) => {
       const exitX = from.x + (NODE_W * (j + 1)) / (ways.length + 1)
       const bottom = from.y + from.length
@@ -205,10 +481,14 @@ export function layoutFlow(
         const ty = endBox ? endBox.y - END_SIZE / 2 : target!.y
         const targetRow = endBox ? rowCount : target!.row
         const skips = targetRow > from.row + 1
+        const id = `${step.id}/${way.key}/${to}`
         let points: Point[]
+        let label: Point = [exitX, bottom + 14]
+        let labelBox: FlowRect | null = null
         if (skips) {
-          // Down the side, clear of the rows it passes.
-          const lane = originX - LANE_START / 2 - j * 6
+          // Down the side, clear of the rows it passes and sized for any skip-lane label.
+          const offset = skipOffsets.get(id) ?? LANE_START / 2 + j * DEFAULT_SKIP_STEP
+          const lane = originX - offset
           const before = ty - ROW_GAP / 2
           points = [
             [exitX, bottom],
@@ -218,6 +498,11 @@ export function layoutFlow(
             [tx, before],
             [tx, ty],
           ]
+          const skipSize = skipEdgeSizes.get(id) ?? null
+          if (skipSize) {
+            label = [lane, (bus + before) / 2]
+            labelBox = centeredBox(label, skipSize)
+          }
         } else {
           points = [
             [exitX, bottom],
@@ -228,13 +513,14 @@ export function layoutFlow(
         }
         incoming.set(to, (incoming.get(to) ?? 0) + 1)
         const edge: FlowEdge = {
-          id: `${step.id}/${way.key}/${to}`,
+          id,
           from: step.id,
           outcomes: way.names,
           to,
           back: false,
           points,
-          label: [exitX, bottom + 14],
+          label,
+          labelBox,
           align: 'center',
           join: false,
         }
@@ -249,15 +535,17 @@ export function layoutFlow(
     if (arrival && !edge.join) edge.label = arrival
   }
 
-  // Arrows back: out of the step's side, along its lane, into the target's side, each leaving and
-  // entering at a height of its own; the label starts at the lane, by where it enters.
+  // Arrows back: out of the step's side, along its own lane, into the target's side, each leaving
+  // and entering at a height of its own; the label sits centred on its vertical lane run.
   for (const side of ['left', 'right'] as const) {
+    const placement = side === 'right' ? rightPlacement : leftPlacement
     const exits = new Map<string, number>()
     const entries = new Map<string, number>()
     lanes[side].forEach((back, i) => {
       const from = box.get(back.from)!
       const to = box.get(back.to)!
-      const x = laneX(side, i)
+      const offset = placement.offsets[i]!
+      const x = side === 'right' ? right + offset : originX - offset
       const dir = side === 'right' ? 1 : -1
       const open =
         side === 'right'
@@ -290,6 +578,8 @@ export function layoutFlow(
             [sideX(to) - dir * (m.bend + entry * 12), to.y - 12 - entry * 6],
             [sideX(to) - dir * (m.bend + entry * 12), to.y],
           ]
+      const laneLabel: Point = [x, (out[out.length - 1]![1] + into[0]![1]) / 2]
+      const labelSize = placement.sizes[i] ?? null
       edges.push({
         id: `${back.from}/${back.outcome}/${back.to}/back`,
         from: back.from,
@@ -297,16 +587,16 @@ export function layoutFlow(
         to: back.to,
         back: true,
         points: [...out, ...into],
-        label: [x + dir * 6, into[0]![1] + 10],
-        align: side === 'right' ? 'start' : 'end',
+        label: laneLabel,
+        labelBox: centeredBox(laneLabel, labelSize),
+        align: 'center',
         join: false,
       })
     })
   }
 
-  const rightRoom = room(lanes.right.length)
   return {
-    width: right + rightRoom + PAD,
+    width: right + rightPlacement.room + PAD,
     height: (ends.length ? endTop + END_SIZE + 22 : rowY(rowCount) - ROW_GAP) + PAD,
     nodes,
     ends: endBoxes,
@@ -347,12 +637,46 @@ export function sideways(layout: FlowLayout): FlowLayout {
     height: layout.width,
     nodes: layout.nodes.map((n) => ({ ...n, x: n.y, y: n.x })),
     ends: layout.ends.map((e) => ({ ...e, x: e.y, y: e.x })),
-    edges: layout.edges.map((e) => ({ ...e, points: e.points.map(turn), label: turn(e.label) })),
+    edges: layout.edges.map((e) => ({
+      ...e,
+      points: e.points.map(turn),
+      label: turn(e.label),
+      labelBox: e.labelBox
+        ? {
+            x: e.labelBox.y,
+            y: e.labelBox.x,
+            width: e.labelBox.height,
+            height: e.labelBox.width,
+          }
+        : null,
+    })),
   }
 }
 
-/** Where a lane's label sits: the middle of the arrow's longest run, along its lane. */
+/**
+ * Where a lane's label sits: prefers the arrow's interior vertical lane run (so wide horizontal
+ * entry/exit runs on outer lanes never pull the label off its lane), else the longest run.
+ */
 export function laneMiddle(points: Point[]): Point {
+  let bestVertical: [Point, Point] | null = null
+  let bestVerticalLen = -1
+  for (let i = 1; i < points.length - 2; i++) {
+    const a = points[i]!
+    const b = points[i + 1]!
+    if (a[0] === b[0]) {
+      const len = Math.abs(b[1] - a[1])
+      if (len > bestVerticalLen) {
+        bestVertical = [a, b]
+        bestVerticalLen = len
+      }
+    }
+  }
+  if (bestVertical) {
+    return [
+      (bestVertical[0][0] + bestVertical[1][0]) / 2,
+      (bestVertical[0][1] + bestVertical[1][1]) / 2,
+    ]
+  }
   let best: [Point, Point] = [points[0]!, points[1]!]
   for (let i = 1; i < points.length - 1; i++) {
     const a = points[i]!

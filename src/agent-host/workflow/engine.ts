@@ -99,6 +99,7 @@ import {
   resolveConcretePick,
   resolveStepPick,
   reviewed,
+  sameReviewTarget,
   type PickFacts,
   type PickInput,
   type RoleHint,
@@ -1687,17 +1688,25 @@ export class TaskEngine implements TaskSessionHooks {
     base: HeldPick,
     agents: readonly WorkflowAgent[],
   ): HeldPick {
-    if (step.reviewOf.length === 0) return base
+    if (step.reviewOf.length === 0 || task.allowSharedReviewSteps?.includes(step.id)) return base
     const reviewedDone = reviewed(task, step)
-    const same = reviewedDone.some(
-      (done) => done.agentId === base.by.agentId && done.model === base.by.model,
+    const same = reviewedDone.some((done) =>
+      sameReviewTarget(
+        done,
+        base.by,
+        agents.find((a) => a.id === base.by.agentId),
+      ),
     )
     if (!same) return base
     const now = this.now()
     const ignorePlanLimits = task.ignorePlanLimits === true
     const inherited = this.inheritedPick(task)
     const candidates = agents.filter(
-      (agent) => !agent.disabled && !agent.missing && STEP_HARNESSES.has(agent.harness),
+      (agent) =>
+        !agent.disabled &&
+        !agent.missing &&
+        STEP_HARNESSES.has(agent.harness) &&
+        this.deps.library.autoPick(agent.id, agent.apiKey).allowed,
     )
     // 优先寻找不同的 Agent（默认模型），其次寻找同一 Agent 下的不同模型。
     for (const candidate of candidates) {
@@ -1707,9 +1716,7 @@ export class TaskEngine implements TaskSessionHooks {
         inherited,
         candidate,
       )
-      const collides = reviewedDone.some(
-        (done) => done.agentId === pick.agentId && done.model === pick.model,
-      )
+      const collides = reviewedDone.some((done) => sameReviewTarget(done, pick, candidate))
       if (!collides && blockedFor(candidate, pick, step, now, { ignorePlanLimits }) === null) {
         return {
           by: pick,
@@ -1722,9 +1729,7 @@ export class TaskEngine implements TaskSessionHooks {
       const models = candidate.models ?? []
       for (const m of models) {
         const pick: StepPick = { agentId: candidate.id, model: m.value, effort: null }
-        const collides = reviewedDone.some(
-          (done) => done.agentId === pick.agentId && done.model === pick.model,
-        )
+        const collides = reviewedDone.some((done) => sameReviewTarget(done, pick, candidate))
         if (!collides && blockedFor(candidate, pick, step, now, { ignorePlanLimits }) === null) {
           return {
             by: pick,
@@ -1835,10 +1840,7 @@ export class TaskEngine implements TaskSessionHooks {
       exclude.length > 0
         ? evaluation.usable.filter(
             (entry) =>
-              !exclude.some(
-                (done) =>
-                  done.agentId === entry.candidate.agentId && done.model === entry.candidate.model,
-              ),
+              !exclude.some((done) => sameReviewTarget(done, entry.candidate, entry.agent)),
           )
         : evaluation.usable
     if (usable.length === 0) return null
@@ -2026,10 +2028,22 @@ export class TaskEngine implements TaskSessionHooks {
       return this.pickFromAutoPool(task, step, agents, pool, { kind: 'first' })
     }
     if (previous?.by) {
+      // The step being reviewed can change hands after a send-back.
+      const reviewConflict =
+        step.reviewOf.length > 0 &&
+        !task.allowSharedReviewSteps?.includes(step.id) &&
+        reviewed(task, step).some((done) =>
+          sameReviewTarget(
+            done,
+            previous.by!,
+            agents.find((a) => a.id === previous.by!.agentId),
+          ),
+        )
       if (enforcePool && pool !== null) {
         const prevAgent = agents.find((a) => a.id === previous.by!.agentId)
         const concrete = resolveConcretePick(previous.by, inherited, prevAgent)
         const prevAllowed =
+          !reviewConflict &&
           prevAgent !== undefined &&
           !prevAgent.disabled &&
           !prevAgent.missing &&
@@ -2055,11 +2069,14 @@ export class TaskEngine implements TaskSessionHooks {
           'Switched within the Auto candidate pool because the previous model is unavailable',
         )
       }
-      return {
+      const reuse: HeldPick = {
         by: { ...previous.by },
         pickedBy: { kind: 'previous', roundId: previous.id },
         reason: null,
       }
+      return reviewConflict && task.stepModel?.mode !== 'locked'
+        ? this.applyCrossReviewAvoidance(task, step, reuse, agents)
+        : reuse
     }
     if (stepIndex(task.workflow, step.id) === 0 && task.rounds.length === 0) {
       const defaultPick = this.resolveDefaultStepPick(task, step, workflowPins, agents)
@@ -2194,8 +2211,7 @@ export class TaskEngine implements TaskSessionHooks {
         ({ agent, pick }) => blockedFor(agent, pick, step, now, { ignorePlanLimits }) === null,
       )
     const distinct = usable.find(
-      ({ pick }) =>
-        !reviewedDone.some((done) => done.agentId === pick.agentId && done.model === pick.model),
+      ({ agent, pick }) => !reviewedDone.some((done) => sameReviewTarget(done, pick, agent)),
     )
     const chosen = distinct ?? usable[0]
     if (!chosen) {
@@ -6144,8 +6160,14 @@ export class TaskEngine implements TaskSessionHooks {
       if (task.status === 'running' && resolvedPin) {
         const held = task.rounds.find((r) => r.stepId === stepId && heldWorking(r))
         const stuck = task.rounds.findLast((r) => r.stepId === stepId && r.state === 'stuck')
-        // 对限额挂起且换了执行者的轮次，或卡死（stuck）轮次，停止旧轮次并按新 Pin 重新排队运行。
-        const takeover = held && !samePick(held.by, resolvedPin) ? held : stuck ? stuck : undefined
+        // A submitted decision that exhausted its return limit still needs human action.
+        const interrupted = held ?? stuck
+        const takeover =
+          interrupted &&
+          interrupted.stuck?.reason !== 'send_back_limit' &&
+          !samePick(interrupted.by, resolvedPin)
+            ? interrupted
+            : undefined
         if (takeover) {
           this.stopRound(takeover)
           // 清理旧轮次曾为下游写入的预选与 picker 绑定，避免孤儿引用残留在任务状态中。
@@ -6370,7 +6392,7 @@ export class TaskEngine implements TaskSessionHooks {
           options.addDurationMinutes !== undefined || tripped.kind === 'max_duration'
         if (shouldExtendRounds) {
           const delta = options.addRounds ?? DEFAULT_EXTEND_ROUNDS
-          const base = Math.max(cb.maxRounds ?? 0, task.rounds.length)
+          const base = Math.max(cb.maxRounds ?? 0, effectiveRounds(task))
           cb.maxRounds = base + delta
         }
         if (shouldExtendDuration) {
@@ -6560,21 +6582,30 @@ export class TaskEngine implements TaskSessionHooks {
     if (!found) return true
     const { task, round } = found
     const step = stepOf(task.workflow, round.stepId)
-    if (!step) return true
-    const pool = effectiveAutoPool(task)
-    if (pool === null) return true
-    if (!this.isAutoModeTask(task) && step.role === undefined) return true
-    if (!isInAutoModelPool(pool, agentId, model)) return false
-    const agent = this.deps.agents().find((a) => a.id === agentId)
-    if (!agent || agent.disabled || agent.missing || !STEP_HARNESSES.has(agent.harness)) {
+    if (
+      !step ||
+      !this.isAutoModeTask(task) ||
+      task.pins[step.id] ||
+      this.effectiveWorkflowPin(task, this.deps.library.pins(task.workflowId), step.id)
+    )
       return false
-    }
-    if (!this.deps.library.autoPick(agent.id, agent.apiKey).allowed) return false
-    if (step.reviewOf.length > 0 && !task.allowSharedReviewSteps?.includes(step.id)) {
-      if (reviewed(task, step).some((done) => done.agentId === agentId && done.model === model)) {
-        return false
-      }
-    }
+    const pool = effectiveAutoPool(task)
+    if (pool !== null && !isInAutoModelPool(pool, agentId, model)) return false
+    const candidates = evaluateAutoModelPool(
+      [{ agentId, model }],
+      step,
+      this.deps.agents(),
+      (agent) => this.deps.library.autoPick(agent.id, agent.apiKey).allowed,
+      this.now(),
+      { ignorePlanLimits: task.ignorePlanLimits === true },
+    )
+    const next = candidates.usable[0]
+    if (!next) return false
+    if (
+      !task.allowSharedReviewSteps?.includes(step.id) &&
+      reviewed(task, step).some((done) => sameReviewTarget(done, next.candidate, next.agent))
+    )
+      return false
     return true
   }
 
@@ -6776,7 +6807,7 @@ export class TaskEngine implements TaskSessionHooks {
   private checkRoundBreaker(task: TaskRecord, now = this.now()): boolean {
     const cb = task.circuitBreaker
     if (!cb || cb.tripped || cb.maxRounds === null) return false
-    if (task.rounds.length < cb.maxRounds) return false
+    if (task.rounds.length < cb.maxRounds || effectiveRounds(task) < cb.maxRounds) return false
     const elapsedMs = this.activeElapsedMs(task, now)
     this.tripCircuitBreaker(task, 'max_rounds', now, elapsedMs, cb.maxRounds)
     return true
@@ -6799,7 +6830,7 @@ export class TaskEngine implements TaskSessionHooks {
     cb.tripped = {
       kind,
       at: now,
-      rounds: task.rounds.length,
+      rounds: effectiveRounds(task),
       elapsedMs,
       limit,
     }
@@ -6819,7 +6850,7 @@ export class TaskEngine implements TaskSessionHooks {
     }
     this.deps.log(
       'info',
-      `Workflow task ${task.id} tripped circuit breaker (${kind}: rounds=${task.rounds.length}, elapsedMs=${elapsedMs}, limit=${limit})`,
+      `Workflow task ${task.id} tripped circuit breaker (${kind}: rounds=${cb.tripped.rounds}, stopped=${task.rounds.length - cb.tripped.rounds}, elapsedMs=${elapsedMs}, limit=${limit})`,
     )
   }
 
@@ -6900,6 +6931,11 @@ export class TaskEngine implements TaskSessionHooks {
 
 function firstLine(text: string): string {
   return text.trim().split('\n')[0]?.trim() || 'Task'
+}
+
+/** Stopped attempts stay in history but no longer advance the workflow. */
+function effectiveRounds(task: TaskRecord): number {
+  return task.rounds.reduce((count, round) => (round.state === 'stopped' ? count : count + 1), 0)
 }
 
 function samePick(a: StepPick | null, b: StepPick): boolean {

@@ -848,6 +848,14 @@ describe('the task engine', () => {
       limit: 1,
     })
 
+    await h.engine.pinStep(task.id, 'join', { agentId: 'claude-code', model: 'opus', effort: null })
+    await h.settle()
+    expect(h.engine.get(task.id).rounds).toHaveLength(stuck.rounds.length)
+    expect(h.engine.get(task.id).needs[0]).toMatchObject({
+      kind: 'stuck',
+      reason: 'send_back_limit',
+    })
+
     // Retry lets the arrow be taken once more.
     await h.engine.retry(task.id, 'join', 'One more try')
     await h.settle()
@@ -5933,6 +5941,38 @@ steps:
         to: build
 `
 
+  it('keeps identical pins idle and excludes superseded attempts from the round budget', async () => {
+    const h = await harness({ workflows: { loop: LOOP_FLOW } })
+    const task = await h.start('loop')
+    const session = h.sessionOf(task.id, 'build')
+    h.engine.sessionGone(session)
+    await h.settle()
+    const previous = h.engine.get(task.id).rounds[0]!
+    expect(previous.state).toBe('stuck')
+    await h.engine.pinStep(task.id, 'build', previous.by)
+    await h.settle()
+    expect(h.engine.get(task.id).rounds).toHaveLength(1)
+    await h.engine.pinStep(task.id, 'build', { agentId: 'codex', model: 'gpt', effort: null })
+    await h.settle()
+    const replacement = h.sessionOf(task.id, 'build')
+    await h.engine.report(replacement, done)
+    await h.engine.pick(replacement, [
+      { step: 'review', agent: 'claude-code', model: 'opus', effort: null, reason: 'independent' },
+    ])
+    await h.settle()
+    const active = h.engine.get(task.id)
+    expect(active.circuitBreaker?.tripped).toBeNull()
+    expect(active.rounds.filter((r) => r.state !== 'stopped')).toHaveLength(2)
+    const review = h.sessionOf(task.id, 'review')
+    await h.engine.report(review, { outcome: 'Fix', note: 'Needs work', artifactId: null })
+    await h.settle()
+    expect(h.engine.get(task.id).circuitBreaker?.tripped).toMatchObject({
+      kind: 'max_rounds',
+      rounds: 2,
+    })
+    h.engine.close()
+  })
+
   it('trips max_rounds before starting the (N+1)th round, converges to needs_you, and resumes after extension', async () => {
     let clock = 10_000
     const hs = await harness({
@@ -6157,6 +6197,112 @@ steps:
         to: build
         limit: 2
 `
+
+  it('does not silently switch a fixed or inherited step to another account', async () => {
+    for (const locked of [true, false]) {
+      const h = await harness({
+        workflows: { two: TWO_STEP },
+        agents: [agent('claude-code', ['opus']), agent('codex', ['gpt'])],
+        defaultStepAgent: () => ({ mode: 'session' }),
+      })
+      const task = await h.engine.start({
+        projectPath: '/repo',
+        workflowId: h.workflowIds.two!,
+        text: 'Policy',
+        agentId: 'claude-code',
+        options: { model: 'opus' },
+        ...(locked
+          ? {
+              stepModel: {
+                mode: 'locked' as const,
+                pick: { agentId: 'claude-code' as const, model: 'opus', effort: null },
+              },
+            }
+          : {}),
+      })
+      await h.settle()
+      expect(h.engine.allowsAutoFallback(h.sessionOf(task.id, 'plan'), 'codex', 'gpt')).toBe(false)
+      expect(h.engine.allowsAutoFallback('ordinary-chat', 'codex', 'gpt')).toBe(true)
+      h.engine.close()
+    }
+  })
+
+  it('honors Auto exclusions without a pool and compares the reviewed default model', async () => {
+    const agents = [
+      agent('claude-code', ['sonnet', 'opus'], { defaultModel: 'sonnet' }),
+      agent('codex', ['gpt']),
+    ]
+    const h = await harness({
+      workflows: { rev: BUILD_REVIEW },
+      agents,
+      defaultStepAgent: () => ({ mode: 'auto' }),
+    })
+    const task = await h.start('rev', { model: 'sonnet' })
+    const build = h.sessionOf(task.id, 'build')
+    await h.engine.report(build, done)
+    await h.engine.pick(build, [
+      { step: 'review', agent: 'codex', model: 'gpt', effort: null, reason: 'independent' },
+    ])
+    await h.settle()
+    const persisted = h.store.get(task.id)!
+    const review = h.sessionOf(task.id, 'review')
+    h.engine.close()
+    persisted.rounds[0]!.by!.model = null
+    const h2 = await harness({
+      workflows: { rev: BUILD_REVIEW },
+      agents,
+      defaultStepAgent: () => ({ mode: 'auto' }),
+      stored: [persisted],
+      live: [review],
+    })
+    expect(h2.engine.allowsAutoFallback(review, 'claude-code', 'sonnet')).toBe(false)
+    expect(h2.engine.allowsAutoFallback(review, 'claude-code', 'opus')).toBe(true)
+    h2.library.setSettings({ autoPick: { 'claude-code': false } })
+    expect(h2.engine.allowsAutoFallback(review, 'claude-code', 'opus')).toBe(false)
+    h2.engine.close()
+  })
+
+  it('rechecks the previous reviewer when a reworked step moves onto its model', async () => {
+    const h = await harness({
+      workflows: { rev: BUILD_REVIEW },
+      agents: [agent('claude-code', ['sonnet']), agent('codex', ['gpt'])],
+      defaultStepAgent: () => ({ mode: 'auto' }),
+    })
+    const task = await h.engine.start({
+      projectPath: '/repo',
+      workflowId: h.workflowIds.rev!,
+      text: 'Review twice',
+      agentId: 'claude-code',
+      options: { model: 'sonnet' },
+      stepModel: {
+        mode: 'auto',
+        pool: [
+          { agentId: 'claude-code', model: 'sonnet' },
+          { agentId: 'codex', model: 'gpt' },
+        ],
+      },
+    })
+    await h.settle()
+    const build = h.sessionOf(task.id, 'build')
+    await h.engine.report(build, done)
+    await h.engine.pick(build, [
+      { step: 'review', agent: 'codex', model: 'gpt', effort: null, reason: 'independent' },
+    ])
+    await h.settle()
+    const review = h.sessionOf(task.id, 'review')
+    await h.engine.pinStep(task.id, 'build', { agentId: 'codex', model: 'gpt', effort: null })
+    await h.engine.report(review, { outcome: 'Fail', note: 'Needs work', artifactId: null })
+    await h.settle()
+    const second = h.sessionOf(task.id, 'build')
+    expect(h.engine.get(task.id).rounds.at(-1)?.by?.agentId).toBe('codex')
+    await h.engine.report(second, done)
+    await h.settle()
+    expect(h.engine.get(task.id).rounds.at(-1)).toMatchObject({
+      stepId: 'review',
+      by: { agentId: 'claude-code', model: 'sonnet' },
+    })
+    h.engine.close()
+  })
 
   it('inherits persisted default pool across tasks, snapshots it at start, and isolates running tasks from later Settings edits', async () => {
     const hs = await harness({

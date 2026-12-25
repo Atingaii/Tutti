@@ -1,10 +1,10 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo } from 'react'
 import { SparklesIcon, Tick02Icon, UserIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { Workflow, WireWorkflowEntry } from '@shared/workflow'
 import type { AgentId } from '@shared/thread'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
-import type { FlowEdge, FlowMetrics } from '@renderer/features/tasks/flow-layout'
+import type { FlowEdgeRef, FlowMetrics } from '@renderer/features/tasks/flow-layout'
 import { outcomeTitle } from '@renderer/features/tasks/model'
 import { SidewaysFlow } from '@renderer/features/tasks/sideways-flow'
 import { Phrase } from '@renderer/features/tasks/phrase'
@@ -53,10 +53,13 @@ export function WorkflowPreview({
   const { t, i18n } = useTranslation(['session', 'tasks'])
   const workflow = entry.workflow
   const description = workflow.locales[i18n.language]?.description ?? workflow.description
-  const label = (edge: FlowEdge) =>
-    edge.outcomes.length > 0
-      ? edge.outcomes.map((o) => outcomeTitle(workflow, edge.from, o)).join(t('tasks:or'))
-      : t('tasks:flow.youSendBack')
+  const label = useCallback(
+    (edge: FlowEdgeRef) =>
+      edge.outcomes.length > 0
+        ? edge.outcomes.map((o) => outcomeTitle(workflow, edge.from, o)).join(t('tasks:or'))
+        : t('tasks:flow.youSendBack'),
+    [workflow, t],
+  )
   // As tall as the longest name needs, so no name is cut off.
   const metrics = useMemo(() => {
     const lines = Math.max(
@@ -92,7 +95,7 @@ export function WorkflowPreview({
         workflow={workflow}
         metrics={metrics}
         scale={(width) => MAX_W / width}
-        labelOf={(edge) => (edge.back || edge.points.length > 4 ? label(edge) : null)}
+        labelOf={label}
         labelClassName="text-[9.5px] tracking-[0.3px] uppercase"
         className="overflow-hidden rounded-lg bg-(--thread-card) shadow-[inset_0_0_0_0.5px_var(--color-border-soft)]"
         step={(step, index) => {

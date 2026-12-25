@@ -42,13 +42,14 @@ import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui
 import { Glyph } from '@renderer/features/shell/glyph'
 import {
   headOf,
-  laneMiddle,
+  flowLaneEdges,
   layoutFlow,
   pathOf,
   type FlowEdge,
   type FlowLayout,
   type FlowMetrics,
 } from '@renderer/features/tasks/flow-layout'
+import { useEdgeLabelSizes } from '@renderer/features/tasks/use-edge-label-sizes'
 import { outcomeTitle } from '@renderer/features/tasks/model'
 import { cn } from '@renderer/lib/utils'
 import { useAgentOptionsStore } from '@renderer/stores/agent-options'
@@ -271,7 +272,31 @@ export function WorkflowBlueprint({
   const stepById = useMemo(() => new Map(workflow.steps.map((s) => [s.id, s])), [workflow.steps])
 
   // 计算工作流结构复杂度：是否需要双行紧凑卡、封顶 Pan/Zoom 视口。
-  const probeLayout = useMemo(() => layoutFlow(workflow, STANDARD_METRICS), [workflow])
+  const labelEntries = useMemo(
+    () =>
+      flowLaneEdges(workflow).map((edge) => ({
+        id: edge.id,
+        text:
+          edge.outcomes.length > 0
+            ? edge.outcomes.map((o) => outcomeTitle(workflow, edge.from, o)).join(t('tasks:or'))
+            : t('tasks:flow.youSendBack'),
+      })),
+    [workflow, t],
+  )
+  const { labelSizeOf, probe: labelProbe } = useEdgeLabelSizes(
+    labelEntries,
+    'tutti-wf-edge-pill max-w-60 truncate',
+    {
+      fontSize: 10.5,
+      padX: 14,
+      height: 18,
+      maxWidth: 240,
+    },
+  )
+  const probeLayout = useMemo(
+    () => layoutFlow(workflow, STANDARD_METRICS, { labelSizeOf }),
+    [workflow, labelSizeOf],
+  )
   const rowCounts = useMemo(() => {
     const map = new Map<number, number>()
     for (const n of probeLayout.nodes) map.set(n.row, (map.get(n.row) ?? 0) + 1)
@@ -281,8 +306,9 @@ export function WorkflowBlueprint({
   const isDenseParallel = maxParallel >= 3
   const metrics = isDenseParallel ? PARALLEL_DENSE_METRICS : STANDARD_METRICS
   const layout = useMemo(
-    () => (isDenseParallel ? layoutFlow(workflow, PARALLEL_DENSE_METRICS) : probeLayout),
-    [workflow, isDenseParallel, probeLayout],
+    () =>
+      isDenseParallel ? layoutFlow(workflow, PARALLEL_DENSE_METRICS, { labelSizeOf }) : probeLayout,
+    [workflow, isDenseParallel, probeLayout, labelSizeOf],
   )
   const isComplex = workflow.steps.length >= 6 || maxParallel >= 3 || layout.height > 460
 
@@ -378,15 +404,13 @@ export function WorkflowBlueprint({
     [workflow.steps],
   )
 
+  const edgeLabels = useMemo(
+    () => new Map(labelEntries.map(({ id, text }) => [id, text])),
+    [labelEntries],
+  )
   const edgeLabelText = useCallback(
-    (edge: FlowEdge): string | null => {
-      if (!edge.back && edge.points.length <= 4) return null
-      if (edge.outcomes.length > 0) {
-        return edge.outcomes.map((o) => outcomeTitle(workflow, edge.from, o)).join(t('tasks:or'))
-      }
-      return t('tasks:flow.youSendBack')
-    },
-    [workflow, t],
+    (edge: FlowEdge) => edgeLabels.get(edge.id) ?? null,
+    [edgeLabels],
   )
 
   return (
@@ -397,6 +421,7 @@ export function WorkflowBlueprint({
           isComplex && 'tutti-wf-blueprint--wide',
         )}
       >
+        {labelProbe}
         {/* 毛玻璃蓝图摘要顶栏：1 秒看清涉及的 Agent、人工暂停点，以及 [DAG | List] 与 ⤢ 大图切换 */}
         <div className="tutti-wf-bp-head flex h-9 items-center justify-between gap-2 px-3.5 text-small">
           <div className="flex min-w-0 items-center gap-2">
@@ -1174,7 +1199,7 @@ function DagViewport({
         {layout.edges.map((edge) => {
           const text = edgeLabelText(edge)
           if (!text) return null
-          const [lx, ly] = edge.back ? laneMiddle(edge.points) : edge.label
+          const [lx, ly] = edge.label
           const hl =
             edge.back &&
             activeHighlight !== null &&
@@ -1182,7 +1207,8 @@ function DagViewport({
           return (
             <span
               key={`lbl-${edge.id}`}
-              className={cn('tutti-wf-edge-pill', hl && 'is-highlighted')}
+              title={text}
+              className={cn('tutti-wf-edge-pill max-w-60 truncate', hl && 'is-highlighted')}
               style={{ left: lx, top: ly }}
             >
               {text}

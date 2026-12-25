@@ -275,9 +275,24 @@ export function reviewed(
   step: WorkflowStep,
 ): { stepId: string; agentId: AgentId; model: string | null }[] {
   return step.reviewOf.flatMap((stepId) => {
-    const round = task.rounds.findLast((r) => r.stepId === stepId && r.by !== null)
+    const round = task.rounds.findLast(
+      (r) => r.stepId === stepId && r.by !== null && r.state !== 'stopped',
+    )
     return round?.by ? [{ stepId, agentId: round.by.agentId, model: round.by.model }] : []
   })
+}
+
+/** An omitted model means the agent's default. When that default is
+ * unknown, switching to the same agent cannot establish an independent review. */
+export function sameReviewTarget(
+  work: Pick<StepPick, 'agentId' | 'model'>,
+  reviewer: Pick<StepPick, 'agentId' | 'model'>,
+  agent: WorkflowAgent | undefined,
+): boolean {
+  if (work.agentId !== reviewer.agentId) return false
+  const source = work.model ?? agent?.defaultModel
+  const target = reviewer.model ?? agent?.defaultModel
+  return !source || !target || source === target
 }
 
 export interface PickInput {
@@ -519,9 +534,7 @@ export function checkPick(
   )
   let reviewShared = false
   const reviewedDone = reviewed(task, step)
-  const same = reviewedDone.filter(
-    (done) => done.agentId === agent.id && done.model === resolved.model,
-  )
+  const same = reviewedDone.filter((done) => sameReviewTarget(done, resolved, agent))
   if (same.length > 0) {
     if (pool !== null) {
       if (task.allowSharedReviewSteps?.includes(step.id)) {
@@ -533,10 +546,7 @@ export function checkPick(
         })
         const distinct = evaluation.usable.filter(
           (entry) =>
-            !reviewedDone.some(
-              (done) =>
-                done.agentId === entry.candidate.agentId && done.model === entry.candidate.model,
-            ),
+            !reviewedDone.some((done) => sameReviewTarget(done, entry.candidate, entry.agent)),
         )
         const detail =
           distinct.length > 0
@@ -556,8 +566,8 @@ export function checkPick(
           STEP_HARNESSES.has(candidate.harness) &&
           (candidate.models ?? [{ value: null as string | null }]).some(
             (model) =>
-              !reviewedDone.some(
-                (done) => done.agentId === candidate.id && done.model === model.value,
+              !reviewedDone.some((done) =>
+                sameReviewTarget(done, { agentId: candidate.id, model: model.value }, candidate),
               ),
           ),
       )

@@ -550,6 +550,7 @@ async function failConnect(
   const flow = flowOf(scope, serverId)
   if (!flow) return
   if (flow.fresh) await dropFresh(scope, serverId, title)
+  if (flowOf(scope, serverId) !== flow) return
   setConnectFlow(scope.useMarketplaceStore, serverId, {
     ...flow,
     fresh: false,
@@ -591,6 +592,7 @@ export async function connectServer(
   const openOnHost = opensBrowserOnHost(scope, server.spec)
   setConnectFlow(scope.useMarketplaceStore, serverId, {
     serverId,
+    agents,
     fresh: false,
     phase: 'starting',
     start: null,
@@ -622,6 +624,7 @@ export async function connectServer(
     } catch (e) {
       setConnectFlow(scope.useMarketplaceStore, serverId, {
         serverId,
+        agents,
         fresh: false,
         phase: 'failed',
         start: null,

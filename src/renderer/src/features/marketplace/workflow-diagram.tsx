@@ -43,13 +43,14 @@ import { AgentMark } from '@renderer/components/agents/agent-mark'
 import {
   headOf,
   intoJoin,
-  laneMiddle,
+  flowLaneEdges,
   layoutFlow,
   pathOf,
   sideways,
   type FlowEdge,
   type FlowMetrics,
 } from '@renderer/features/tasks/flow-layout'
+import { useEdgeLabelSizes } from '@renderer/features/tasks/use-edge-label-sizes'
 import { textWidth } from '@renderer/features/tasks/wrapped-lines'
 
 /**
@@ -129,9 +130,43 @@ function Canvas({ workflow, pins }: { workflow: Workflow; pins?: Record<string, 
       }),
     )
   }, [workflow, locale, t])
+  const labelEntries = useMemo(
+    () =>
+      flowLaneEdges(drawn).flatMap((edge) => {
+        if (!edge.back && edge.to !== 'end:dropped') return []
+        const step = workflow.steps.find((s) => s.id === edge.from)!
+        const name = edge.outcomes
+          .map((o) => outcomeName(workflow, edge.from, o, locale))
+          .join(t('tasks:or'))
+        const limit =
+          step.outcomes.find((o) => o.name === edge.outcomes[0])?.limit ?? workflow.sendBackLimit
+        const text = edge.back
+          ? `${name}${t('tasks:separator')}${t('tasks:flow.upTo', { limit })}`
+          : name
+        return text ? [{ id: edge.id, text }] : []
+      }),
+    [drawn, workflow, locale, t],
+  )
+  const edgeLabels = useMemo(
+    () => new Map(labelEntries.map(({ id, text }) => [id, text])),
+    [labelEntries],
+  )
+  const { labelSizeOf, probe: labelProbe } = useEdgeLabelSizes(labelEntries, 'k-flow__label', {
+    fontSize: 10.5,
+    padX: 12,
+    height: 16,
+    maxWidth: 184,
+    sideways: true,
+  })
   const layout = useMemo(
-    () => sideways(layoutFlow(drawn, METRICS, (id) => lengths.get(id) ?? METRICS.nodeH)),
-    [drawn, lengths],
+    () =>
+      sideways(
+        layoutFlow(drawn, METRICS, {
+          lengthOf: (id) => lengths.get(id) ?? METRICS.nodeH,
+          labelSizeOf,
+        }),
+      ),
+    [drawn, lengths, labelSizeOf],
   )
   const nodes = useMemo<Node[]>(
     () => [
@@ -165,21 +200,9 @@ function Canvas({ workflow, pins }: { workflow: Workflow; pins?: Record<string, 
   const edges = useMemo<Edge[]>(
     () =>
       layout.edges.map((edge) => {
-        const step = workflow.steps.find((s) => s.id === edge.from)!
-        const name = edge.outcomes
-          .map((o) => outcomeName(workflow, edge.from, o, locale))
-          .join(t('tasks:or'))
-        const limit =
-          step.outcomes.find((o) => o.name === edge.outcomes[0])?.limit ?? workflow.sendBackLimit
         // An arrow to the early end runs above the steps like one back, so it is dashed as they are.
         const dashed = edge.back || edge.to === 'end:dropped'
-        // Only the lanes are named, as on the task's chart; a forward arrow's gap is too short.
-        const lane = edge.back || (edge.to === 'end:dropped' && edge.points.length > 4)
-        const label = !lane
-          ? null
-          : edge.back
-            ? `${name}${t('tasks:separator')}${t('tasks:flow.upTo', { limit })}`
-            : name
+        const label = edgeLabels.get(edge.id) ?? null
         return {
           id: edge.id,
           source: edge.from,
@@ -188,7 +211,7 @@ function Canvas({ workflow, pins }: { workflow: Workflow; pins?: Record<string, 
           data: { edge, label, dashed } satisfies ArrowData,
         }
       }),
-    [layout, workflow, locale, t],
+    [layout, edgeLabels],
   )
 
   const box = useRef<HTMLDivElement>(null)
@@ -234,6 +257,7 @@ function Canvas({ workflow, pins }: { workflow: Workflow; pins?: Record<string, 
       className="k-flow"
       style={{ height }}
     >
+      {labelProbe}
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -288,7 +312,7 @@ const FlowArrow = memo(function FlowArrow({ data }: EdgeProps) {
   const { edge, label, dashed } = data as ArrowData
   // Into a join the arrow stops at its dot.
   const { points, dot } = edge.join ? intoJoin(edge.points) : { points: edge.points, dot: null }
-  const [x, y] = laneMiddle(edge.points)
+  const [x, y] = edge.label
   return (
     <>
       <BaseEdge
@@ -301,7 +325,8 @@ const FlowArrow = memo(function FlowArrow({ data }: EdgeProps) {
       {label && (
         <EdgeLabelRenderer>
           <span
-            className="k-flow__label"
+            title={label}
+            className="k-flow__label pointer-events-auto!"
             style={{ transform: `translate(${x}px, ${y}px) translate(-50%, -50%)` }}
           >
             {label}

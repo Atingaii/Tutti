@@ -15,6 +15,7 @@ import {
   type ConnectStart,
   type MarketCatalog,
   type MarketConnections,
+  type MarketServer,
   type MarketKeyState,
   type MarketKeysPatch,
   type MarketSearch,
@@ -105,6 +106,8 @@ export interface MarketSearchState {
 /** A Connect under way or failed, as its popover shows it, by server id. */
 export interface ConnectFlow {
   serverId: string
+  /** The selected agents survive the popover being dismissed during sign-in. */
+  agents: MarketServer['agents']
   /** Added to the settings by this Connect, so removed again if it does not finish. */
   fresh: boolean
   phase: 'starting' | 'waiting' | 'failed'

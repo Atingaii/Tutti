@@ -2,7 +2,7 @@
 // who does it, its name and a line under it, each on up to two lines rather than cut off; what a
 // step does shows on hover. The suggestion card, a task's delivery and the publish card draw it.
 
-import { memo, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { SparklesIcon, Tick02Icon, UserIcon } from '@hugeicons/core-free-icons'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -18,7 +18,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/compone
 import { Glyph } from '@renderer/features/shell/glyph'
 import { listOf, localStepName } from '@renderer/features/session/new-session/workflow-picks'
 import { cn } from '@renderer/lib/utils'
-import { layoutFlow, sideways, type FlowEdge, type FlowMetrics } from './flow-layout'
+import { layoutFlow, sideways, type FlowEdgeRef, type FlowMetrics } from './flow-layout'
 import { outcomeTitle, whoPicksText } from './model'
 import { SidewaysFlow } from './sideways-flow'
 import { Phrase } from './phrase'
@@ -162,10 +162,13 @@ export const WorkflowChart = memo(function WorkflowChart({
     return { ...base, nodeH: TILE_X + width, nodeW: Math.max(base.nodeW, tallest) }
   }, [drawn, workflow, tools, room, t, pickLabel])
   // Only the lanes are named, where there is room; a forward arrow's gap is too short.
-  const label = (edge: FlowEdge): string | null =>
-    (edge.back || (edge.to === 'end:dropped' && edge.points.length > 4)) && edge.outcomes.length > 0
-      ? edge.outcomes.map((o) => outcomeTitle(workflow, edge.from, o)).join(t('tasks:or'))
-      : null
+  const label = useCallback(
+    (edge: FlowEdgeRef): string | null =>
+      (edge.back || edge.to === 'end:dropped') && edge.outcomes.length > 0
+        ? edge.outcomes.map((o) => outcomeTitle(workflow, edge.from, o)).join(t('tasks:or'))
+        : null,
+    [workflow, t],
+  )
   return (
     <div
       ref={box}

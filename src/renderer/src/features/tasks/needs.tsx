@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode, type Ref } from 'react'
 import {
   Alert02Icon,
   Comment01Icon,
@@ -109,6 +109,7 @@ function ReviewCard({ view, roundId }: { view: TaskView; roundId: string }) {
   const round = view.rounds.find((r) => r.id === roundId)
   const [note, setNote] = useState('')
   const [empty, setEmpty] = useState(false)
+  const noteRef = useRef<HTMLTextAreaElement>(null)
   const { busy, error, run } = useTaskRequest(view.id)
   const { threads } = useComments(round?.document?.artifactId ?? null)
   if (!round) return null
@@ -154,12 +155,13 @@ function ReviewCard({ view, roundId }: { view: TaskView; roundId: string }) {
             // A send back must give the next round something to fix.
             if (!note.trim() && comments === 0) {
               setEmpty(true)
+              noteRef.current?.focus()
               return
             }
             void answer(false)
           }}
           preview={
-            <div className="flex flex-col gap-2.5">
+            <div className="flex max-h-[clamp(7.5rem,calc(100dvh-18rem),22rem)] min-h-0 flex-col gap-2.5 overflow-y-auto px-0.5 pb-1 *:shrink-0">
               {reportedNote && (
                 <div className="flex min-w-0 flex-col" data-selectable="">
                   <MarkdownNote text={reportedNote} maxHeight={200} />
@@ -187,6 +189,7 @@ function ReviewCard({ view, roundId }: { view: TaskView; roundId: string }) {
                 </span>
               )}
               <NoteField
+                ref={noteRef}
                 value={note}
                 onChange={(value) => {
                   setNote(value)
@@ -680,7 +683,7 @@ function CircuitBreakerCard({
             value={amountInput}
             disabled={busy}
             onChange={(event) => setAmountInput(event.target.value)}
-            className="h-7 w-20 rounded-[8px] bg-(--bg-surface) px-2 text-small font-medium text-(--thread-ink) tabular-nums shadow-[inset_0_0_0_0.5px_var(--border-strong)] outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--focus)]"
+            className="h-7 w-20 rounded-[8px] bg-(--bg-surface) px-2 text-small font-medium text-(--thread-ink) tabular-nums shadow-[inset_0_0_0_0.5px_var(--border-strong)] outline-none focus-visible:shadow-[inset_0_0_0_1.5px_var(--focus)]"
           />
         </label>
       </div>
@@ -832,7 +835,7 @@ function MarkdownNote({ text, maxHeight = 120 }: { text: string; maxHeight?: num
       maxHeight={maxHeight}
       more={t('sentBack.more')}
       less={t('sentBack.less')}
-      buttonClassName="-mx-1.5 mt-1"
+      buttonClassName="mt-1"
     >
       <Markdown markdown={text} className="markdown-compact" />
     </Clamp>
@@ -840,16 +843,19 @@ function MarkdownNote({ text, maxHeight = 120 }: { text: string; maxHeight?: num
 }
 
 function NoteField({
+  ref,
   value,
   onChange,
   placeholder,
 }: {
+  ref?: Ref<HTMLTextAreaElement>
   value: string
   onChange: (value: string) => void
   placeholder: string
 }) {
   return (
     <textarea
+      ref={ref}
       rows={1}
       value={value}
       placeholder={placeholder}
@@ -862,7 +868,7 @@ function NoteField({
           event.currentTarget.blur()
         }
       }}
-      className="field-sizing-content max-h-40 min-h-9 w-full resize-none rounded-[9px] bg-(--bg-surface) px-2.5 py-2 text-small text-(--thread-ink) shadow-[inset_0_0_0_0.5px_var(--border-strong)] outline-none placeholder:text-(--thread-faint) focus-visible:shadow-[inset_0_0_0_1px_var(--focus)]"
+      className="field-sizing-content max-h-40 min-h-9 w-full resize-none rounded-[9px] bg-(--bg-surface) px-2.5 py-2 text-small text-(--thread-ink) shadow-[inset_0_0_0_0.5px_var(--border-strong)] outline-none placeholder:text-(--thread-faint) focus-visible:shadow-[inset_0_0_0_1.5px_var(--focus)]"
     />
   )
 }

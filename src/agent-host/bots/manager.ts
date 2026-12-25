@@ -1,3 +1,29 @@
+import { heldResult } from './work-approval'
+import type { BotItemAction, BotItemResult } from '@shared/bot-items'
+import type { BotItemContext } from './items'
+import { BotJournals } from './journals'
+import { WorkReviews } from './work-reviews'
+import {
+  retainedWork,
+  unconfirmed,
+  matchesReceipt,
+  beginReview,
+  heldOnDisk,
+  passed,
+  revise,
+  reviewNotice,
+  reviewPrompt,
+  withProof,
+} from './review'
+import {
+  parseBotCoordination,
+  parseBotRequirements,
+  type BotCoordination,
+  type BotRequirements,
+  type BotReviewAction,
+  type BotProof,
+  type BotAcceptance,
+} from '@shared/bot-review'
 import { AvatarPackStore } from './avatar-packs'
 // Core Tutti Bot coordinator (BotManager): manages local Bot definitions, isolated main
 // conversations, plugin-provided external channels, Routines, the 6-step cross-computer
@@ -151,6 +177,8 @@ import {
   type BotWebhookInput,
   type BotWorkPermissionAnswer,
   type BotWorkSessionState,
+  type BotReceiptQuery,
+  type BotWorkReceipt,
   type BotWorkVisibility,
   type BotWorkspaceFileContent,
   type BotWorkspaceList,
@@ -501,6 +529,20 @@ export interface BotSessionBridge {
     },
   ): Promise<void>
   /** Reads the latest assistant reply text from a local session. */
+  reviewFolder?(request: BotRequest): string | null
+  readBotReceipt?(query: BotReceiptQuery): Promise<BotWorkReceipt | null>
+  readBotProof?(query: {
+    sessionId: string
+    requestId: string
+    botId: string
+    since: number
+    project: string
+    hostId: string | null
+  }): Promise<BotProof | null>
+  readBotMessages?(
+    sessionId: string,
+    messageId: string,
+  ): Promise<readonly import('@shared/bot-items').BotItemMessage[]>
   readLatestReply(sessionId: string): Promise<string | null>
   /** What started a chat session's latest turn and its reply, read before the next turn starts. */
   chatTurn?(sessionId: string): { origin: ChatTurnOrigin; reply: string | null } | null
@@ -545,6 +587,13 @@ export interface BotSessionBridge {
   ): number
   /** Marks a Bot main session so its next turn injects refreshed Bot context without altering thread display. */
   markBotContextDirty?(sessionId: string): void
+  coordinationChanged?(sessionId: string): void
+  botContextBudget?(
+    sessionId: string,
+  ): Pick<
+    BotItemContext,
+    'windowTokens' | 'remainingTokens' | 'toolTokens' | 'replayTokens' | 'query'
+  >
   /** How far a session goes without asking, for the ceiling of work it hands to a Bot. */
   starterRank?(sessionId: string): ModeRank | null
   /** Bot ownership metadata for a local session, if it belongs to a Bot. */
@@ -655,6 +704,7 @@ export interface BotSessionBridge {
   workState?(sessionId: string): BotWorkSessionState | null
   /** Returns whether a local session is currently awaiting user approval on a card. */
   isSessionWaiting?(sessionId: string): boolean
+  canYieldApproval?(sessionId: string, requestId: string): boolean
   /** Returns whether any client port currently shows this local session in front. */
   isSessionInFront?(sessionId: string): boolean
   /** Notifies SessionManager when the set of client ports showing a Bot main session changes. */
@@ -795,6 +845,11 @@ export interface BotManagerDeps {
 }
 
 export interface DispatchParams {
+  acceptance?: BotRequirements
+  afterRequirement?: 'accepted' | 'delivered'
+  itemConstraints?: string[]
+  itemId?: string
+  reviewOf?: BotRequest['reviewOf']
   botId: string
   targetHostId: string | null
   projectPath: string
@@ -865,6 +920,7 @@ interface BotChatTitleRollback {
 
 /** 显式返工重新武装前的任务字段快照，用于失败回滚与并发防覆盖。 */
 interface BotRequestReworkSnapshot {
+  acceptance?: BotAcceptance
   token: symbol
   status: BotRequest['status']
   endedAt: BotRequest['endedAt']
@@ -1379,6 +1435,7 @@ export class BotManager {
   private readonly bots = new Map<string, Bot>()
   private readonly roles = new Map<string, BotRoleSnapshot>()
   private readonly requests = new Map<string, BotRequest>()
+  private hasCoordinatedWork = false
   /** Consecutive unattended report wakeups since the last user message. */
   private readonly unattendedRounds = new WatchedMap<string, number>(() => this.saveRuntimeSoon())
   /** Monotonic per-Bot reset generation so failed async sends never roll back across a user reset. */
@@ -1389,7 +1446,13 @@ export class BotManager {
   private readonly pendingReports = new WatchedMap<string, BotRequest[]>(() =>
     this.saveRuntimeSoon(),
   )
-  private readonly reportTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly reportTimers = new Map<
+    string,
+    {
+      handle: ReturnType<typeof setTimeout>
+      batch: boolean
+    }
+  >()
   /** 正在执行异步汇报投递的 Bot 计数表，用于在防抖取出到送达主会话之间保持主会话活跃不被误释放。 */
   private readonly flushingReports = new Map<string, number>()
   /** The queue pass running per Bot, and the Bots whose queue changed during it. */
@@ -1627,9 +1690,15 @@ export class BotManager {
     for (const item of storedBots) {
       this.bots.set(item.bot.id, item.bot)
       this.roles.set(item.bot.id, item.roleSnapshot)
+      if (item.bot.coordination?.enabled) {
+        await this.journals
+          .refresh(item.bot.id)
+          .catch(() => this.deps.log('warn', 'Could not read linked Bot work.'))
+      }
     }
     this.requests.clear()
     for (const req of storedRequests) {
+      if (isCoordinated(req)) this.hasCoordinatedWork = true
       this.requests.set(req.id, req)
     }
     this.handoffs.clear()
@@ -1682,9 +1751,54 @@ export class BotManager {
     this.deps.webhooks?.changed()
   }
 
-  /** 启动恢复主入口：先统一探测并限流恢复中断任务，再按序放行各 Bot 排队中的普通任务。 */
+  private async restoreApprovalWaits() {
+    if (!this.hasCoordinatedWork) return
+    for (const r of this.requests.values()) {
+      const marker = r.approvalWait
+      if (
+        !marker ||
+        !r.acceptance ||
+        r.targetHostId !== null ||
+        !r.sessionId ||
+        r.archivedAt !== null ||
+        (!isReleased(r) && r.status !== 'waiting_user')
+      )
+        continue
+      if (this.disposed) return
+      const bot = this.bots.get(r.botId)
+      if (!bot) continue
+      const pending = this.deps.sessions
+        .pendingWorkPermissions?.(r.sessionId)
+        .find(
+          (p) =>
+            p.requestId === marker.requestId &&
+            p.botId === r.botId &&
+            p.workSessionId === r.sessionId,
+        )
+      if (
+        !this.reviewAccess(bot, r, true) ||
+        marker.revision !== r.acceptance.revision ||
+        r.supersededBy
+      ) {
+        await this.failResumed(
+          bot,
+          r,
+          new HostError('conflict', 'The work changed during approval.'),
+        )
+      } else if (pending) {
+        await this.trackWorkPermission(pending, true)
+      } else if (isReleased(r)) {
+        r.status = 'approval_timeout'
+        r.error = 'The previous approval could not be confirmed. Check the original session.'
+        await this.saveReview(r)
+      }
+    }
+  }
+
   private async runStartupRecovery(): Promise<void> {
     if (this.disposed) return
+    await this.restoreApprovalWaits()
+    await this.recoverClaims()
     await this.settleCutWork(undefined, { startup: true })
     if (this.disposed) return
     if (this.hasQueuedResumeWork()) {
@@ -1948,6 +2062,7 @@ export class BotManager {
 
   private async doDispose(): Promise<void> {
     this.disposed = true
+    await this.journalService?.finish()
     const flushRuntime = this.runtimeTimer !== null && this.loaded
     if (this.runtimeTimer) {
       clearTimeout(this.runtimeTimer)
@@ -1970,7 +2085,7 @@ export class BotManager {
     this.heldAnswers.clear()
     this.answeringWorkPermissions.clear()
     this.settlingWorkPermissions.clear()
-    for (const timer of this.reportTimers.values()) clearTimeout(timer)
+    for (const timer of this.reportTimers.values()) clearTimeout(timer.handle)
     this.reportTimers.clear()
     this.flushingReports.clear()
     for (const cancel of this.retryCancels) cancel()
@@ -2990,6 +3105,518 @@ export class BotManager {
     }
   }
 
+  private journalService?: BotJournals
+
+  private get journals(): BotJournals {
+    return (this.journalService ??= new BotJournals({
+      bots: this.bots,
+      requests: this.requests,
+      deps: this.deps,
+      directory: (id) => this.storage.botDir(id),
+      access: (bot, r, write) => this.reviewAccess(bot, r, write),
+      coordination: (id) => this.coordination(id),
+      botIdOfChat: (id) => this.botIdOfChat(id),
+      openChatSessions: (bot) => this.openChatSessions(bot),
+      notifyChange: (r) => this.markReviewDependents(r),
+      remote: (call) => this.callRemote(call),
+      now: () => this.now(),
+      saved: (requests) => this.saveReviews(requests),
+    }))
+  }
+
+  async items(botId: string, action: BotItemAction, caller?: string): Promise<BotItemResult> {
+    await this.load()
+    return this.journals.items(botId, action, caller)
+  }
+
+  reviewSender(callerId: string, hostId: string | null, sessionId: string): FromSession | null {
+    if (!this.hasCoordinatedWork) return null
+    const task = this.findLatestRequestForSession(hostId, sessionId)
+    if (!task || !isCoordinated(task) || !this.authorizeBotWork(callerId, sessionId, hostId, true))
+      return null
+    const bot = this.bots.get(task.botId)
+    if (!bot) return null
+    return {
+      sessionId: callerId,
+      title: bot.name,
+      report: false,
+      bot: { id: bot.id, name: bot.name, level: task.level ?? 'read' },
+    }
+  }
+
+  authorizeBotWork(
+    callerId: string,
+    sessionId: string,
+    hostId: string | null,
+    write = false,
+  ): boolean {
+    if (!this.hasCoordinatedWork) return true
+    const task = this.findLatestRequestForSession(hostId, sessionId)
+    if (!task || !isCoordinated(task)) return true
+    const bot = this.bots.get(task.botId)
+    return (
+      !!bot &&
+      !!callerId &&
+      task.source.sessionId === callerId &&
+      !!this.coordination(callerId) &&
+      this.reviewAccess(bot, task, write) &&
+      (!write || (!task.reviewOf && !task.supersededBy && !task.acceptance?.pendingSend))
+    )
+  }
+
+  coordination(sessionId: string): BotCoordination | null {
+    const id = this.botIdOfChat(sessionId)
+    const bot = id ? this.bots.get(id) : undefined
+    if (!bot?.coordination?.enabled || bot.paused || !this.isChatSessionActive(bot, sessionId))
+      return null
+    const chat = botChatOfSession(bot, sessionId)
+    if (!chat || chat.kind === 'channel') return null
+    if (sessionId === bot.mainSessionId) {
+      const slot = this.activeMainTurn(bot.id)
+      if (slot && slot.kind !== 'other') return null
+    }
+    return bot.coordination
+  }
+
+  private reviewService?: WorkReviews
+  private get reviews(): WorkReviews {
+    return (this.reviewService ??= new WorkReviews({
+      bots: this.bots,
+      requests: this.requests,
+      sessions: this.deps.sessions,
+      active: () => !this.disposed,
+      now: () => this.now(),
+      coordination: (id) => this.coordination(id),
+      access: (bot, r, write) => this.reviewAccess(bot, r, write),
+      remote: (call) => this.callRemote(call),
+      save: (...requests) => this.saveReviews(requests),
+      notifyChange: (r) => this.markReviewDependents(r),
+      ready: (r) => this.drainAfter(r),
+      send: (id, text, options) => this.sendToWorkSession(id, text, options),
+      dispatch: (params) => this.dispatch(params),
+    }))
+  }
+
+  async reviewWork(botId: string, input: BotReviewAction, caller?: string): Promise<BotRequest> {
+    await this.load()
+    const result = await this.reviews.act(botId, input, caller)
+    const bot = this.bots.get(botId)
+    if (
+      !bot ||
+      this.requests.get(result.id) !== result ||
+      !this.reviewAccess(bot, result) ||
+      (caller !== undefined && (!this.coordination(caller) || result.source.sessionId !== caller))
+    ) {
+      throw new HostError('forbidden', 'The requested evidence is no longer available.')
+    }
+    const view = projectRequestForClient(result)
+    if (!result.acceptance?.history.length) return view
+    const history = result.acceptance.history.filter((round) => {
+      const ids = [
+        round.proof?.requestId,
+        round.verification?.requestId,
+        round.reviewerProof?.requestId,
+      ]
+      return ids.every((id) => {
+        if (!id) return true
+        const request = this.requests.get(id)
+        return (
+          !!request &&
+          request.source.sessionId === result.source.sessionId &&
+          this.directReviewAccess(bot, request, false)
+        )
+      })
+    })
+    return { ...view, acceptance: { ...result.acceptance, history } }
+  }
+
+  private reviewAccess(bot: Bot, r: BotRequest, write = false): boolean {
+    if (r.botId !== bot.id || r.handedOff || r.parentRequestId || r.source.kind !== 'main')
+      return false
+    const chat = botChatOfSession(bot, r.source.sessionId)
+    if (
+      !chat ||
+      chat.kind === 'channel' ||
+      !chat.sessionId ||
+      this.deps.sessions.chatSessionState?.(chat.sessionId, bot.id) === 'missing'
+    )
+      return false
+    if (r.checkFor) {
+      const base = this.requests.get(r.checkFor)
+      if (
+        !base ||
+        base.source.sessionId !== r.source.sessionId ||
+        !this.directReviewAccess(bot, base, false)
+      )
+        return false
+    }
+    if (r.reviewOf) {
+      const owner = this.requests.get(r.reviewOf.requestId)
+      if (
+        !owner ||
+        owner.source.sessionId !== r.source.sessionId ||
+        !this.directReviewAccess(bot, owner, false)
+      )
+        return false
+    }
+    if (r.acceptance?.verification) {
+      const verifier = this.requests.get(r.acceptance.verification.requestId)
+      if (
+        !verifier ||
+        verifier.targetHostId !== r.acceptance.verification.hostId ||
+        verifier.source.sessionId !== r.source.sessionId ||
+        !this.directReviewAccess(bot, verifier, false)
+      )
+        return false
+    }
+    return this.directReviewAccess(bot, r, write)
+  }
+
+  private directReviewAccess(bot: Bot, r: BotRequest, write: boolean): boolean {
+    if (
+      r.botId !== bot.id ||
+      r.handedOff ||
+      r.parentRequestId ||
+      r.source.kind !== 'main' ||
+      !r.source.sessionId
+    )
+      return false
+    if (r.workspace) return true
+    const grant = grantLevelForTarget(
+      bot.grants,
+      this.getTemporaryGrants(bot.id, r.source.sessionId),
+      {
+        hostId: r.targetHostId,
+        path: r.projectPath,
+        source: r.extraFolder ? 'extra_folder' : 'project',
+      },
+      r.targetPlatform,
+    )
+    const requested = r.level ?? grantLevelOfScope(r.scope.level)
+    return grant !== null && (!write || minGrantLevel(grant, requested) === requested)
+  }
+
+  private retainsReview(r: BotRequest): boolean {
+    return this.hasCoordinatedWork && retainedWork(this.requests).has(r.id)
+  }
+
+  private markReviewDependents(r: BotRequest): void {
+    for (const job of this.requests.values()) {
+      if (
+        job.gate?.basis?.requestId !== r.id ||
+        job.botId !== r.botId ||
+        job.gate.phase !== 'started'
+      )
+        continue
+      job.gate = { ...job.gate, phase: 'affected' }
+      this.emitRequest(job)
+    }
+  }
+
+  private saveReview(r: BotRequest) {
+    return this.saveReviews([r])
+  }
+
+  private async saveReviews(requests: BotRequest[]): Promise<void> {
+    if (!requests.length) return
+    for (const r of requests) r.updatedAt = this.now()
+    await this.persistRequests()
+    for (const r of requests) {
+      if (this.requests.get(r.id) === r) this.emitRequest(r)
+    }
+    const bot = this.bots.get(requests[0]!.botId)
+    if (bot) await this.emitBotChanged(bot)
+  }
+
+  private reviewDependency(
+    bot: Bot,
+    params: DispatchParams,
+    retried: BotRequest | null,
+  ): BotRequest | null {
+    if (params.afterRequirement !== undefined && !params.after)
+      throw invalidParams('after_requirement needs a predecessor.')
+    if (
+      params.afterRequirement !== undefined &&
+      !['accepted', 'delivered'].includes(params.afterRequirement)
+    )
+      throw invalidParams('Unknown dependency requirement.')
+    const waiting = params.afterRequirement === 'accepted'
+    const base = waiting && params.after ? this.retriedRequest(bot.id, params.after) : null
+    if (base) {
+      if (
+        !base.acceptance ||
+        !this.reviewAccess(bot, base) ||
+        base.source.sessionId !== params.source?.sessionId
+      ) {
+        throw invalidParams(
+          'Choose an authorized predecessor with acceptance criteria in this chat.',
+        )
+      }
+      if (params.reviewOf) throw invalidParams('A reviewer cannot depend on acceptance.')
+    }
+    if (retried || base) {
+      const seen = new Set<string>()
+      let current = base ?? (params.after ? this.requests.get(params.after) : undefined)
+      while (current) {
+        current = this.latestAttempt(current)
+        if (
+          seen.has(current.id) ||
+          current.supersededBy ||
+          current.botId !== bot.id ||
+          (retried && botTaskIdOf(current) === botTaskIdOf(retried))
+        )
+          throw invalidParams('Invalid dependency cycle.')
+        seen.add(current.id)
+        const id: string | undefined = current.gate?.after ?? current.waitsFor
+        current = id ? this.requests.get(id) : undefined
+      }
+    }
+    return base
+      ? this.latestAttempt(base)
+      : params.after
+        ? this.awaitedRequest(bot.id, params.after)
+        : null
+  }
+
+  private reviewFields(
+    bot: Bot,
+    params: DispatchParams,
+    retried: BotRequest | null,
+    now: number,
+  ): Partial<BotRequest> {
+    const previous = retried?.acceptance
+    const itemId = params.itemId ?? retried?.itemId
+    const prior = params.after ? this.requests.get(params.after) : undefined
+    const checkFor =
+      retried?.checkFor ??
+      (prior?.acceptance &&
+      bot.coordination?.enabled &&
+      prior.source.sessionId === params.source?.sessionId &&
+      prior.targetHostId !== params.targetHostId &&
+      params.level === 'read' &&
+      !params.workspace &&
+      !params.acceptance &&
+      params.afterRequirement !== 'accepted' &&
+      this.reviewAccess(bot, prior)
+        ? prior.id
+        : undefined)
+    if (
+      !params.acceptance &&
+      !params.afterRequirement &&
+      !itemId &&
+      !previous &&
+      !params.reviewOf &&
+      !checkFor
+    )
+      return {}
+    if (
+      !params.source?.sessionId ||
+      params.source.kind !== 'main' ||
+      params.parentSessionId ||
+      !this.coordination(params.source.sessionId) ||
+      this.botIdOfChat(params.source.sessionId) !== bot.id ||
+      (retried &&
+        (!this.reviewAccess(bot, retried) || retried.source.sessionId !== params.source.sessionId))
+    ) {
+      throw new HostError('forbidden', 'Enable coordination in a personal Bot chat first.')
+    }
+    const acceptance = params.acceptance
+      ? beginReview(params.acceptance, now, previous, itemId)
+      : previous
+        ? revise(previous, now)
+        : undefined
+    if (acceptance && params.itemConstraints) acceptance.itemConstraints = params.itemConstraints
+    return {
+      ...(itemId ? { itemId, itemConstraints: params.itemConstraints } : {}),
+      ...(params.reviewOf ? { reviewOf: params.reviewOf } : {}),
+      ...(checkFor ? { checkFor } : {}),
+      ...(acceptance ? { acceptance } : {}),
+      ...(params.afterRequirement === 'accepted'
+        ? { gate: { after: params.after!, phase: 'held' } }
+        : {}),
+    }
+  }
+
+  private gateOwner(request: BotRequest): BotRequest | null {
+    const bot = this.bots.get(request.botId)
+    const gate = request.gate
+    if (
+      !gate ||
+      !bot?.coordination?.enabled ||
+      bot.paused ||
+      !request.source.sessionId ||
+      !this.isChatSessionActive(bot, request.source.sessionId) ||
+      !this.reviewAccess(bot, request)
+    )
+      return null
+    const named = this.requests.get(gate.after)
+    if (
+      !named ||
+      !this.reviewAccess(bot, named) ||
+      named.source.sessionId !== request.source.sessionId
+    )
+      return null
+    const latest = this.latestAttempt(named)
+    if (
+      latest.supersededBy ||
+      latest.source.sessionId !== request.source.sessionId ||
+      !this.reviewAccess(bot, latest)
+    )
+      return null
+    return latest
+  }
+
+  private claimStillValid(request: BotRequest): boolean {
+    const basis = request.gate?.basis
+    const predecessor = this.gateOwner(request)
+    const a = predecessor?.acceptance
+    return (
+      !!basis &&
+      !!a &&
+      predecessor?.id === basis.requestId &&
+      predecessor.status === 'delivered' &&
+      (!a.verification || !this.requests.get(a.verification.requestId)?.supersededBy) &&
+      passed(a) &&
+      a.revision === basis.revision &&
+      a.proof?.version === basis.version
+    )
+  }
+
+  private async recoverClaims(hostId?: string, botId?: string): Promise<void> {
+    for (const r of this.requests.values()) {
+      if (this.disposed) return
+      if (
+        unconfirmed(r) &&
+        (!hostId || r.targetHostId === hostId) &&
+        (!botId || r.botId === botId)
+      ) {
+        await this.recoverClaim(r)
+      }
+    }
+  }
+
+  private async recoverClaim(r: BotRequest): Promise<void> {
+    const bot = this.bots.get(r.botId)
+    if (!bot?.coordination?.enabled || !unconfirmed(r) || !this.reviewAccess(bot, r)) return
+    const query = { botId: bot.id, requestId: r.id, project: r.projectPath, agentId: r.agentId }
+    let receipt: unknown
+    try {
+      if (r.targetHostId === null) receipt = await this.deps.sessions.readBotReceipt?.(query)
+      else {
+        const answer = await this.callRemote({
+          kind: 'work_delivery',
+          op: 'receipt',
+          hostId: r.targetHostId,
+          ...query,
+        })
+        if (answer.ok) receipt = (answer.data as { receipt?: unknown } | null)?.receipt
+      }
+    } catch {
+      return
+    }
+    if (
+      !matchesReceipt(query, receipt) ||
+      this.disposed ||
+      this.requests.get(r.id) !== r ||
+      this.bots.get(bot.id) !== bot ||
+      !unconfirmed(r) ||
+      !r.gate ||
+      !this.reviewAccess(bot, r) ||
+      this.findLatestRequestForSession(r.targetHostId, receipt.sessionId)
+    )
+      return
+    r.sessionId = receipt.sessionId
+    r.branch = receipt.branch
+    if (r.status === 'cancelled') {
+      r.gate.phase = 'affected'
+      await this.cancelRequest(r.id)
+      return
+    }
+    r.gate.phase = this.claimStillValid(r) ? 'started' : 'affected'
+    r.status = 'running'
+    r.startedAt ??= r.updatedAt
+    r.endedAt = null
+    r.error = null
+    this.noteFolderKind(r)
+    await this.saveReview(r)
+    this.syncMainDispatchCard(bot, r)
+    const probe = await this.readWorkStateProbe(r)
+    if (
+      probe.kind === 'found' &&
+      this.requests.get(r.id) === r &&
+      r.status === 'running' &&
+      r.sessionId === receipt.sessionId
+    ) {
+      if (probe.state.interrupted) {
+        r.status = 'waiting_user'
+        r.error = 'Review the interrupted work before continuing.'
+        await this.saveReview(r)
+      } else await this.applySessionState(r, probe.state)
+    }
+  }
+
+  private async claimGate(request: BotRequest): Promise<boolean> {
+    const gate = request.gate
+    if (!gate) return true
+    if (gate.phase !== 'held' || request.status !== 'queued') return false
+    const before = this.gateOwner(request)
+    if (!before?.acceptance || !passed(before.acceptance) || before.status !== 'delivered')
+      return false
+    const reviewed = await this.reviews.refreshProof(before).catch(() => null)
+    if (
+      !reviewed?.proof ||
+      !passed(reviewed) ||
+      before.acceptance !== reviewed ||
+      before.status !== 'delivered' ||
+      this.gateOwner(request) !== before ||
+      this.requests.get(request.id) !== request ||
+      request.gate !== gate ||
+      request.status !== 'queued'
+    )
+      return false
+    const liveBot = this.bots.get(request.botId)
+    if (
+      (liveBot?.coordination?.independentReview || reviewed.reviewerId) &&
+      !(await this.reviews.reviewerEvidence(before, reviewed))
+    )
+      return false
+    if (
+      before.acceptance !== reviewed ||
+      request.gate !== gate ||
+      this.gateOwner(request) !== before ||
+      request.status !== 'queued'
+    )
+      return false
+    if (!liveBot || !this.hasConcurrencySlot(liveBot) || this.writerAhead(request)) return false
+    request.gate = {
+      after: gate.after,
+      phase: 'claiming',
+      basis: { requestId: before.id, revision: reviewed.revision, version: reviewed.proof.version },
+    }
+    request.status = 'received'
+    if (this.writesFiles(request)) this.launchingWriters.add(request.id)
+    let claimed = false
+    try {
+      await this.persistRequests()
+      claimed =
+        !this.disposed &&
+        this.requests.get(request.id) === request &&
+        request.status === 'received' &&
+        this.gateOwner(request) === before &&
+        before.acceptance === reviewed &&
+        before.status === 'delivered' &&
+        this.bots.get(request.botId)?.grants === liveBot.grants
+      return claimed
+    } finally {
+      if (!claimed) {
+        this.launchingWriters.delete(request.id)
+        request.gate = gate
+        if (request.status === 'received') this.markQueued(request)
+        await this.persistRequests()
+      }
+    }
+  }
+
   /** Whether a Bot is currently paused. */
   isPaused(botId: string): boolean {
     return this.bots.get(botId)?.paused === true
@@ -3320,8 +3947,14 @@ export class BotManager {
   async sweepTempFolders(): Promise<void> {
     if (!this.loaded || this.disposed) return
     const now = this.now()
+    const protectedBots = new Set<string>()
+    for (const id of retainedWork(this.requests)) {
+      const request = this.requests.get(id)
+      if (request?.workspace) protectedBots.add(request.botId)
+    }
     for (const botId of [...this.bots.keys()]) {
       if (this.disposed) return
+      if (protectedBots.has(botId)) continue
       try {
         const removed = await this.storage.sweepTemp(
           botId,
@@ -3440,7 +4073,36 @@ export class BotManager {
     if (!asking && !released) delete request.askedAt
   }
 
-  private approvalReleaseMs(): number {
+  private approvalReleaseMs(r: BotRequest): number {
+    const policy = this.bots.get(r.botId)?.coordination
+    if (
+      policy?.enabled &&
+      policy.releaseApproval &&
+      r.acceptance &&
+      r.targetHostId === null &&
+      r.sessionId &&
+      !r.inPlace &&
+      !this.writesFiles(r)
+    ) {
+      const state = this.deps.sessions.workState?.(r.sessionId)
+      const tracked = [...this.workPermissions.values()].find(
+        (p) => p.workSessionId === r.sessionId && p.state === 'escalated',
+      )
+      const hold = this.deps.sessions.sessionHoldReason?.(r.sessionId)
+      if (
+        tracked &&
+        this.deps.sessions.respondWorkPermission &&
+        !this.answeringWorkPermissions.has(tracked.snapshot.requestId) &&
+        (hold == null || hold === 'awaiting_permission') &&
+        !this.hasOpenFolderWork(r.id) &&
+        this.deps.sessions.canYieldApproval?.(r.sessionId, tracked.snapshot.requestId) === true &&
+        state?.status === 'awaiting_permission' &&
+        state.permissionCount === 1 &&
+        !state.workPending &&
+        this.deps.sessions.isSessionWaiting?.(r.sessionId) === true
+      )
+        return 0
+    }
     return this.deps.approvalReleaseMs ?? BOT_APPROVAL_RELEASE_MS
   }
 
@@ -3457,7 +4119,7 @@ export class BotManager {
       if (!this.heldAnswers.has(request.id)) due = request.askedAt + this.approvalExpireMs()
     }
     if (waiting && request.waitingUserSince !== undefined) {
-      const release = request.waitingUserSince + this.approvalReleaseMs()
+      const release = request.waitingUserSince + this.approvalReleaseMs(request)
       if (due === null || release < due) due = release
     }
     return due
@@ -3510,7 +4172,7 @@ export class BotManager {
       if (
         waiting &&
         request.waitingUserSince !== undefined &&
-        now - request.waitingUserSince >= this.approvalReleaseMs()
+        now - request.waitingUserSince >= this.approvalReleaseMs(request)
       ) {
         await this.releaseSlot(bot, request)
       }
@@ -3575,6 +4237,19 @@ export class BotManager {
    * its card while that still waits, or else from a short prompt.
    */
   private async resumeReleased(bot: Bot, request: BotRequest): Promise<void> {
+    if (
+      request.acceptance &&
+      (!this.reviewAccess(bot, request, true) ||
+        request.supersededBy ||
+        request.approvalWait?.revision !== request.acceptance.revision)
+    ) {
+      await this.failResumed(
+        bot,
+        request,
+        new HostError('forbidden', 'The original work grant is no longer available.'),
+      )
+      return
+    }
     delete request.releasedAt
     const held = this.heldAnswers.get(request.id)
     this.heldAnswers.delete(request.id)
@@ -3585,13 +4260,26 @@ export class BotManager {
       (held && escalated.find((item) => item.snapshot.requestId === held.requestId)) ??
       (held ? undefined : escalated[0])
     request.updatedAt = this.now()
+    if (request.acceptance && !tracked) {
+      await this.failResumed(
+        bot,
+        request,
+        new HostError(
+          'conflict',
+          'The original approval is no longer available. Check the work session.',
+        ),
+      )
+      return
+    }
     if (tracked && held) {
-      request.status = 'running'
-      await this.persistRequests()
-      this.syncMainDispatchCard(bot, request)
-      this.emitRequest(request)
-      await this.emitBotChanged(this.bots.get(bot.id) ?? bot)
+      const permissionId = held.requestId
+      this.answeringWorkPermissions.set(permissionId, held.device ?? null)
       try {
+        request.status = 'running'
+        await this.persistRequests()
+        this.syncMainDispatchCard(bot, request)
+        this.emitRequest(request)
+        await this.emitBotChanged(this.bots.get(bot.id) ?? bot)
         const result = await this.forwardWorkPermissionAnswer(tracked, held.answer, held.device)
         await this.onWorkPermissionSettled(tracked.workSessionId, held.requestId, result)
       } catch (error) {
@@ -3600,6 +4288,8 @@ export class BotManager {
           `Could not hand a held answer to Bot work ${request.id}: ${String(error)}`,
         )
         await this.failResumed(bot, request, error)
+      } finally {
+        this.answeringWorkPermissions.delete(permissionId)
       }
       return
     }
@@ -3643,12 +4333,20 @@ export class BotManager {
   }
 
   private async failResumed(bot: Bot, request: BotRequest, error: unknown): Promise<void> {
+    if (this.requests.get(request.id) !== request || BOT_TERMINAL_STATUSES.has(request.status))
+      return
     const prevStatus = request.status
     request.status = 'failed'
     request.error = error instanceof Error ? error.message : String(error)
     request.summary = null
     request.endedAt = this.now()
     request.updatedAt = this.now()
+    if (request.acceptance && request.sessionId) {
+      this.heldAnswers.delete(request.id)
+      delete request.approvalWait
+      await this.settleAllWorkPermissions(request.sessionId, 'withdrawn')
+      if (this.requests.get(request.id) !== request || request.status !== 'failed') return
+    }
     await this.finishRequest(bot, request, prevStatus)
   }
 
@@ -3729,6 +4427,7 @@ export class BotManager {
       channelReplies,
       grantAsks,
       ...legacyView(currentBot),
+      coordinationSupported: true,
       roleMarkdown: roleSnapshot?.markdown ?? '',
       roleHash: roleSnapshot?.hash ?? hashRoleMarkdown(''),
       status: computeBotStatus(currentBot, { needsYouCount, activeCount, mainRunning }),
@@ -3850,9 +4549,49 @@ export class BotManager {
     await this.emitBotChanged(bot)
   }
 
+  private requestView(request: BotRequest): BotRequest {
+    if (!isCoordinated(request)) return projectRequestForClient(request)
+    const bot = this.bots.get(request.botId)
+    const view = { ...projectRequestForClient(request) }
+    if (!bot || !this.reviewAccess(bot, request)) {
+      view.prompt = ''
+      view.summary = null
+      view.error = null
+      delete view.delivery
+      delete view.acceptance
+      delete view.itemId
+      delete view.itemConstraints
+      delete view.gate
+      delete view.reviewOf
+      delete view.checkFor
+    } else if (view.acceptance) {
+      const summary = { ...view.acceptance, history: [] }
+      delete summary.proof
+      delete summary.reviewerProof
+      if (summary.verification)
+        summary.verification = {
+          requestId: summary.verification.requestId,
+          hostId: summary.verification.hostId,
+        }
+      delete summary.lastFollowUp
+      delete summary.pendingReceipt
+      view.acceptance = summary
+    }
+    return view
+  }
+
   private emitRequest(request: BotRequest): void {
     this.syncClock(request)
-    this.deps.emit({ type: 'bot.request', request: projectRequestForClient(request) })
+    this.journalService?.observeWork(request)
+    if (
+      request.acceptance &&
+      this.pendingReports.has(request.botId) &&
+      (request.status === 'waiting_user' ||
+        request.status === 'approval_timeout' ||
+        request.status === 'cancelled')
+    )
+      this.armReportTimer(request.botId)
+    this.deps.emit({ type: 'bot.request', request: this.requestView(request) })
   }
 
   /** Work someone or something else triggered has a time limit; the owner's own has none. */
@@ -3962,10 +4701,23 @@ export class BotManager {
     this.armWaitExpiry()
     this.armApprovalTimer()
     const run = async () => {
-      const pinnedIds = new Set<string>()
+      const pinnedIds = this.hasCoordinatedWork ? retainedWork(this.requests) : new Set<string>()
+      this.journalService?.pin(pinnedIds)
       for (const handoff of this.handoffs.values()) {
         for (const reqId of handoff.requestIds) pinnedIds.add(reqId)
       }
+      if (this.hasCoordinatedWork)
+        for (const request of this.requests.values()) {
+          if (request.itemId || request.acceptance?.itemId || pinnedIds.has(request.id)) {
+            pinnedIds.add(request.id)
+            for (const id of [
+              request.acceptance?.verification?.requestId,
+              request.acceptance?.reviewerId,
+            ]) {
+              if (id && this.requests.get(id)?.botId === request.botId) pinnedIds.add(id)
+            }
+          }
+        }
       await this.storage.saveRequests([...this.requests.values()], pinnedIds)
     }
     const next = this.requestsWrite.then(run, run)
@@ -3989,7 +4741,7 @@ export class BotManager {
     )
     const requests = [...this.requests.values()]
       .sort((a, b) => b.createdAt - a.createdAt)
-      .map(projectRequestForClient)
+      .map((r) => this.requestView(r))
     return { bots, requests, channels: this.channels.listChannels() }
   }
 
@@ -4269,6 +5021,14 @@ export class BotManager {
     const { grants: nextGrants } = this.validChanges(current, changes)
 
     const next: Bot = { ...current }
+    if (changes.coordination !== undefined) {
+      if (changes.coordination === null) delete next.coordination
+      else {
+        const policy = parseBotCoordination(changes.coordination)
+        if (!policy) throw invalidParams('Invalid Bot coordination options.')
+        next.coordination = policy
+      }
+    }
     if (changes.name !== undefined) next.name = changes.name.trim()
     if (changes.handle !== undefined) next.handle = changes.handle.trim().toLowerCase()
     if (changes.description !== undefined) {
@@ -4401,9 +5161,22 @@ export class BotManager {
         }),
       ).catch(() => {})
     }
-    if (writeOutcome.roleWritten || writeOutcome.roleExternalChanged || nextGrants !== null) {
+    if (changes.coordination?.enabled && !current.coordination?.enabled) {
+      await this.journals
+        .refresh(botId)
+        .catch(() => this.deps.log('warn', 'Could not read linked Bot work.'))
+      await this.recoverClaims(undefined, botId)
+      this.armWaitExpiry()
+    }
+    if (
+      changes.coordination !== undefined ||
+      writeOutcome.roleWritten ||
+      writeOutcome.roleExternalChanged ||
+      nextGrants !== null
+    ) {
       for (const sessionId of this.openChatSessions(next)) {
         this.deps.sessions.markBotContextDirty?.(sessionId)
+        if (changes.coordination !== undefined) this.deps.sessions.coordinationChanged?.(sessionId)
       }
     }
     await this.channels.syncAll()
@@ -4412,7 +5185,16 @@ export class BotManager {
       refreshRole: requestedRole === undefined,
     })
     // 当用户放宽或解除并发上限时，立即尝试放行排队中的待恢复与普通任务。
-    if (changes.limits !== undefined) {
+    if (nextGrants !== null) {
+      for (const request of this.requests.values()) {
+        if (request.botId === botId && (request.acceptance || request.gate || request.itemId))
+          this.deps.emit({ type: 'bot.request', request: this.requestView(request) })
+      }
+    }
+    if (changes.coordination !== undefined) this.armApprovalTimer()
+    if (changes.coordination !== undefined && this.pendingReports.has(botId))
+      this.armReportTimer(botId)
+    if (changes.limits !== undefined || changes.coordination?.enabled) {
       this.scheduleDrainForBots([botId])
     }
     return view
@@ -4749,7 +5531,7 @@ export class BotManager {
     }
     const timer = this.reportTimers.get(botId)
     if (timer) {
-      clearTimeout(timer)
+      clearTimeout(timer.handle)
       this.reportTimers.delete(botId)
     }
     this.pendingReports.delete(botId)
@@ -4790,6 +5572,7 @@ export class BotManager {
         this.requests.delete(reqId)
       }
     }
+    this.journalService?.remove(botId)
     this.bots.delete(botId)
     this.roles.delete(botId)
     if (bot.webhooks?.length) {
@@ -5142,14 +5925,29 @@ export class BotManager {
   /** Called when a local or remote Bot work session pauses on a permission, question, plan, or elicitation. */
   async onWorkPermissionRequested(snapshot: BotWorkPermissionSnapshot): Promise<void> {
     await this.load()
+    return this.trackWorkPermission(snapshot, false)
+  }
+
+  private async trackWorkPermission(
+    snapshot: BotWorkPermissionSnapshot,
+    restoring: boolean,
+  ): Promise<void> {
     const bot = this.bots.get(snapshot.botId)
     if (!bot) return
-    const req = [...this.requests.values()].find((r) => r.sessionId === snapshot.workSessionId)
-    if (!req) return
+    const req = this.findLatestRequestForSession(snapshot.hostId ?? null, snapshot.workSessionId)
+    if (!req || req.botId !== bot.id) return
+    if (
+      isCoordinated(req) &&
+      (!this.reviewAccess(bot, req, true) ||
+        req.supersededBy ||
+        BOT_TERMINAL_STATUSES.has(req.status))
+    )
+      return
     const key = workPermissionKey(snapshot.workSessionId, snapshot.requestId)
     if (this.workPermissions.has(key)) return
 
     const tracked: TrackedWorkPermission = {
+      ...(isCoordinated(req) ? { coordinated: true, revision: req.acceptance?.revision } : {}),
       botId: bot.id,
       botRequestId: req.id,
       workSessionId: snapshot.workSessionId,
@@ -5169,6 +5967,12 @@ export class BotManager {
       escalatedEntryId: null,
       waitingTitle: null,
       wakeDispatched: false,
+    }
+
+    if (restoring) {
+      this.workPermissions.set(key, tracked)
+      await this.escalateTrackedPermission(tracked, { restoring: true })
+      return
     }
 
     // Check live Bot MCP tool grants for remote (or uncached) work sessions before waking or escalating.
@@ -5322,8 +6126,11 @@ export class BotManager {
         }
       }
 
-      const result = await this.forwardWorkPermissionAnswer(tracked, params.answer)
-      await this.onWorkPermissionSettled(params.workSessionId, params.requestId, result)
+      if (tracked.coordinated) await this.answerTrackedPermission(tracked, params.answer)
+      else {
+        const result = await this.forwardWorkPermissionAnswer(tracked, params.answer)
+        await this.onWorkPermissionSettled(params.workSessionId, params.requestId, result)
+      }
       return {
         message: `Answered request ${params.requestId} in work session ${params.workSessionId}.`,
         data: { sessionId: params.workSessionId, requestId: params.requestId },
@@ -5376,6 +6183,27 @@ export class BotManager {
     })
   }
 
+  private currentApproval(tracked: TrackedWorkPermission) {
+    if (!tracked.coordinated) return true
+    const bot = this.bots.get(tracked.botId)
+    const r = this.requests.get(tracked.botRequestId)
+    return (
+      !!bot &&
+      !!r &&
+      !this.disposed &&
+      r.sessionId === tracked.workSessionId &&
+      r.targetHostId === tracked.targetHostId &&
+      this.workPermissions.get(
+        workPermissionKey(tracked.workSessionId, tracked.snapshot.requestId),
+      ) === tracked &&
+      !r.supersededBy &&
+      r.archivedAt === null &&
+      !BOT_TERMINAL_STATUSES.has(r.status) &&
+      this.reviewAccess(bot, r, true) &&
+      r.acceptance?.revision === tracked.revision
+    )
+  }
+
   /** 统一执行被追踪工作权限的用户审批：维护并发槽位、heldAnswers、转发执行与全端双向消卡。 */
   private async answerTrackedPermission(
     tracked: TrackedWorkPermission,
@@ -5385,25 +6213,19 @@ export class BotManager {
     const requestId = tracked.snapshot.requestId
     const bot = this.bots.get(tracked.botId)
     const req = this.requests.get(tracked.botRequestId)
+    if (!this.currentApproval(tracked)) throw notFound(t('session.waiting.permission.gone'))
     if (req && isReleased(req)) {
       const existingHeld = this.heldAnswers.get(req.id)
-      if (existingHeld) {
-        throw this.alreadyAnsweredError(existingHeld.device ?? null)
-      }
-      // 审批响应在槽位占满或 Bot 暂停时排队等待槽位；问答回复立即放行，由底层会话生成回答结果。
-      if ('optionId' in answer && bot && (bot.paused || !this.hasConcurrencySlot(bot))) {
-        const opt = tracked.snapshot.permission.options.find((o) => o.id === answer.optionId)
-        if (!opt) {
-          throw invalidParams(`${answer.optionId} is not an option of request ${requestId}`)
-        }
-        if (answer.optionId === KETTU_ALLOW_BOT_MCP_OPTION_ID) {
+      if (existingHeld) throw this.alreadyAnsweredError(existingHeld.device ?? null)
+      if (
+        ('optionId' in answer || tracked.coordinated) &&
+        bot &&
+        (bot.paused || !this.hasConcurrencySlot(bot))
+      ) {
+        const result = heldResult(tracked.snapshot, answer, device)
+        if ('optionId' in answer && answer.optionId === KETTU_ALLOW_BOT_MCP_OPTION_ID) {
           await this.persistBotMcpGrantFromWorkSnapshot(tracked)
-        }
-        const result: NonNullable<ToolEntry['permissionResult']> = {
-          optionId: answer.optionId,
-          kind: opt.kind,
-          ...(answer.note ? { note: answer.note } : {}),
-          ...(device ? { device } : {}),
+          if (!this.currentApproval(tracked)) throw notFound(t('session.waiting.permission.gone'))
         }
         this.heldAnswers.set(req.id, { requestId, answer, ...(device ? { device } : {}) })
         if (tracked.state === 'escalated' && tracked.escalatedSessionId) {
@@ -5416,8 +6238,9 @@ export class BotManager {
         if (req.status !== 'queued') await this.queueAgain(bot, req)
         return result
       }
+      if (tracked.coordinated) heldResult(tracked.snapshot, answer, device)
       delete req.releasedAt
-      req.status = 'waiting_user'
+      req.status = tracked.coordinated ? 'running' : 'waiting_user'
       req.waitingUserSince = this.now()
       req.updatedAt = this.now()
       await this.persistRequests()
@@ -5481,6 +6304,18 @@ export class BotManager {
       if (!tracked) {
         const held = this.findHeldAnswerByRequestId(requestId)
         if (held) throw this.alreadyAnsweredError(held.device ?? null)
+        if (this.hasCoordinatedWork) {
+          const r = this.findLatestRequestForSession(null, workSessionId)
+          if (
+            r &&
+            isCoordinated(r) &&
+            (r.supersededBy ||
+              BOT_TERMINAL_STATUSES.has(r.status) ||
+              isReleased(r) ||
+              r.approvalWait)
+          )
+            throw notFound(t('session.waiting.permission.gone'))
+        }
         return null
       }
       return await this.answerTrackedPermission(tracked, answer, device)
@@ -5515,6 +6350,7 @@ export class BotManager {
       }
       const req = this.requests.get(tracked.botRequestId)
       if (!req) return
+      if (req.approvalWait?.requestId === requestId) delete req.approvalWait
       const nextEscalated = [...this.workPermissions.values()].find(
         (item) => item.workSessionId === workSessionId && item.state === 'escalated',
       )
@@ -5540,6 +6376,15 @@ export class BotManager {
           changed = true
         }
         if (
+          tracked.coordinated &&
+          isReleased(req) &&
+          (result === 'withdrawn' || result === 'cancelled')
+        ) {
+          // Withdrawing a card is not a resume receipt. Let the next session event settle it.
+          this.heldAnswers.delete(req.id)
+          req.status = 'approval_timeout'
+          changed = true
+        } else if (
           (req.status === 'waiting_user' || req.status === 'approval_timeout') &&
           !BOT_TERMINAL_STATUSES.has(req.status)
         ) {
@@ -5808,8 +6653,9 @@ export class BotManager {
 
   private async escalateTrackedPermission(
     tracked: TrackedWorkPermission,
-    options?: { title?: string; reason?: string },
+    options?: { title?: string; reason?: string; restoring?: boolean },
   ): Promise<void> {
+    if (!this.currentApproval(tracked)) return
     if (tracked.state === 'escalated' && tracked.escalatedEntryId) return
     const bot = this.bots.get(tracked.botId)
     const req = this.requests.get(tracked.botRequestId)
@@ -5829,6 +6675,7 @@ export class BotManager {
         return
       }
     }
+    if (tracked.coordinated && mainSessionId !== req.source.sessionId) return
     const waitingTitle =
       options?.title?.trim().slice(0, 120) ||
       defaultWorkWaitingTitle(tracked.snapshot, tracked.workSessionTitle)
@@ -5848,6 +6695,19 @@ export class BotManager {
         permissionResult: null,
         ...(options?.reason ? { reason: options.reason } : {}),
       })) ?? null
+    if (!this.currentApproval(tracked)) {
+      this.deps.sessions.settleBotWorkRequestEntry?.(
+        mainSessionId,
+        tracked.snapshot.requestId,
+        'withdrawn',
+      )
+      return
+    }
+    if (req.acceptance)
+      req.approvalWait = {
+        requestId: tracked.snapshot.requestId,
+        revision: req.acceptance.revision,
+      }
     tracked.state = 'escalated'
     tracked.escalatedSessionId = mainSessionId
     tracked.escalatedEntryId = entryId
@@ -5855,7 +6715,7 @@ export class BotManager {
     this.escalatedByRequestId.set(tracked.snapshot.requestId, tracked)
 
     const prevStatus = req.status
-    req.status = 'waiting_user'
+    req.status = options?.restoring && isReleased(req) ? 'approval_timeout' : 'waiting_user'
     req.waitingTitle = waitingTitle
     req.escalatedEntryId = entryId
     req.escalatedSessionId = mainSessionId
@@ -5877,6 +6737,7 @@ export class BotManager {
     answer: BotWorkPermissionAnswer,
     device?: FromDevice,
   ): Promise<NonNullable<ToolEntry['permissionResult']>> {
+    if (!this.currentApproval(tracked)) throw notFound(t('session.waiting.permission.gone'))
     if (tracked.targetHostId === null) {
       if (!this.deps.sessions.respondWorkPermission) {
         throw new HostError('unavailable', 'Work session permission forwarding is unavailable.')
@@ -8421,6 +9282,7 @@ export class BotManager {
       if (empty) this.siblingBriefs.delete(sessionId)
       await this.retireMainSession(sessionId)
       this.deps.sessions.shownChanged?.(sessionId)
+      if (bot.coordination || this.journalService) await this.journals.forgetChat(botId, sessionId)
       await this.moveChatCardsToMain(botId, sessionId)
       await this.dropChannelReplies(botId, sessionId)
     }
@@ -8901,6 +9763,7 @@ export class BotManager {
       'Extra folders listed under a computer are granted non-project directories (never added to the sidebar); pass their path to start_session.',
       'When a target computer is offline, start_session (with the project name or path) saves the work on this computer as waiting for it: it starts by itself once that computer is back, or expires if it is not back within 24 hours, and the user is notified once at each.',
       "To start work only once earlier work is done, such as a review of a change still being made, pass that work's request id as start_session's after: it waits in the queue without taking a slot, and fails if that work is not done.",
+      ...(bot.coordination?.enabled ? [await this.journals.preamble(bot, chatSessionId)] : []),
       bot.description ? `Summary: ${bot.description}` : '',
       role ? `\n## Role instructions (ROLE.md)\n${role}` : '',
       memory ? `\n## Bot memory (layer: bot, priority: project > bot > global)\n${memory}` : '',
@@ -9669,7 +10532,80 @@ export class BotManager {
     if (!title || !prompt) throw invalidParams('Dispatch requires a non-empty title and prompt.')
     const retried =
       params.retryOf !== undefined ? this.retriedRequest(bot.id, params.retryOf) : null
-    const before = params.after !== undefined ? this.awaitedRequest(bot.id, params.after) : null
+    if (retried?.gate) {
+      if (
+        heldOnDisk(retried) ||
+        retried.supersededBy ||
+        !BOT_TERMINAL_STATUSES.has(retried.status) ||
+        (params.after && params.after !== retried.gate.after) ||
+        params.afterRequirement === 'delivered'
+      ) {
+        throw new HostError('conflict', 'Resolve the original gated work before retrying.')
+      }
+      params = { ...params, after: retried.gate.after, afterRequirement: 'accepted' }
+    }
+    if (
+      retried?.acceptance &&
+      (retried.supersededBy ||
+        retried.acceptance.pendingSend ||
+        !BOT_TERMINAL_STATUSES.has(retried.status))
+    )
+      throw new HostError('conflict', 'Review the most recent attempt before retrying.')
+    if (
+      retried &&
+      isCoordinated(retried) &&
+      (retried.reviewOf ||
+        (retried.acceptance && params.acceptance !== undefined) ||
+        (params.itemId !== undefined && retried.itemId !== params.itemId) ||
+        retried.acceptance?.conflict)
+    ) {
+      throw new HostError(
+        'conflict',
+        'Revise the requirements as the owner before retrying. A retry preserves the original work.',
+      )
+    }
+    const enhanced =
+      params.acceptance !== undefined ||
+      params.afterRequirement !== undefined ||
+      params.itemId !== undefined ||
+      retried?.acceptance ||
+      retried?.itemId ||
+      retried?.checkFor ||
+      params.reviewOf
+    if (
+      enhanced &&
+      (!params.source?.sessionId ||
+        !this.coordination(params.source.sessionId) ||
+        this.botIdOfChat(params.source.sessionId) !== bot.id)
+    )
+      throw new HostError(
+        'forbidden',
+        'Enable coordination for this Bot before requesting acceptance.',
+      )
+    if (params.acceptance !== undefined && !parseBotRequirements(params.acceptance))
+      throw invalidParams('Invalid acceptance criteria.')
+    if (enhanced)
+      await this.reviews.requireOriginal(
+        params.source?.sessionId,
+        params.acceptance?.message_id ?? retried?.acceptance?.messageId,
+      )
+    const itemId = params.itemId ?? retried?.itemId ?? retried?.acceptance?.itemId
+    if (itemId) {
+      const itemConstraints = await this.journals.constraints(
+        bot,
+        itemId,
+        params.source?.sessionId,
+        retried,
+      )
+      params = { ...params, itemId, itemConstraints }
+    }
+    if (params.afterRequirement === 'accepted' && params.once)
+      throw invalidParams('A waiting draft needs a durable grant.')
+    const before = enhanced
+      ? this.reviewDependency(bot, params, retried)
+      : params.after !== undefined
+        ? this.awaitedRequest(bot.id, params.after)
+        : null
 
     const parent =
       params.parentSessionId !== undefined
@@ -9706,8 +10642,21 @@ export class BotManager {
         if (
           existing.botId === bot.id &&
           existing.dedupKey === params.dedupKey &&
-          !BOT_TERMINAL_STATUSES.has(existing.status)
+          (!BOT_TERMINAL_STATUSES.has(existing.status) || unconfirmed(existing))
         ) {
+          if (
+            (enhanced ||
+              existing.acceptance ||
+              existing.gate ||
+              existing.itemId ||
+              existing.reviewOf) &&
+            (!this.reviewAccess(bot, existing) ||
+              existing.source.sessionId !== params.source?.sessionId ||
+              (existing.gate?.after ?? null) !==
+                (params.afterRequirement === 'accepted' ? params.after : null))
+          ) {
+            throw new HostError('conflict', 'A different assignment already uses this key.')
+          }
           if (fromMainChat) {
             const linked = this.attachRequestIdToActiveHandoff(bot.id, existing.id)
             if (linked) {
@@ -9848,6 +10797,7 @@ export class BotManager {
     const trail = this.handoffTrailForRequest(activeSlot, parent)
     const request: BotRequest = {
       id: makeId('req'),
+      ...this.reviewFields(bot, params, retried, now),
       botId: bot.id,
       title,
       prompt,
@@ -9889,9 +10839,8 @@ export class BotManager {
       endedAt: null,
       archivedAt: null,
     }
-    this.requests.set(request.id, request)
+    this.admitAttempt(bot, request, retried)
     this.recordBotWork(bot.id, now)
-    if (retried) this.supersede(retried, request)
     const titleSync = await this.syncChatTitleFromTask(bot, request)
     const titledBot = titleSync.bot
     this.syncRemoteEventsNeeded()
@@ -9902,6 +10851,7 @@ export class BotManager {
     // Work that comes after other work waits for it first, wherever it runs.
     if (before) {
       await this.queueBehind(titledBot, request, before, linkedHandoff)
+      if (request.gate) this.scheduleDrainForBots([bot.id])
       return request
     }
 
@@ -10004,6 +10954,17 @@ export class BotManager {
   private awaitedState(
     request: BotRequest,
   ): { kind: 'wait' } | { kind: 'go' } | { kind: 'fail'; before: BotRequest } {
+    if (heldOnDisk(request)) {
+      const owner = this.gateOwner(request)
+      if (!owner || request.gate?.phase !== 'held') return { kind: 'wait' }
+      if (owner.status !== 'delivered') {
+        return BOT_TERMINAL_STATUSES.has(owner.status)
+          ? { kind: 'fail', before: owner }
+          : { kind: 'wait' }
+      }
+      if (!owner.acceptance || !passed(owner.acceptance)) return { kind: 'wait' }
+      if (!request.waitsForWriter) return { kind: 'go' }
+    }
     if (!request.waitsFor) return { kind: 'go' }
     const named = this.requests.get(request.waitsFor)
     if (request.waitsForWriter) {
@@ -10051,6 +11012,74 @@ export class BotManager {
     await this.finishRequest(bot, request, 'queued')
   }
 
+  private admitAttempt(bot: Bot, request: BotRequest, retried: BotRequest | null): void {
+    if (isCoordinated(request)) {
+      const current = this.bots.get(bot.id)
+      if (
+        !current?.coordination?.enabled ||
+        current.paused ||
+        !request.source.sessionId ||
+        !this.coordination(request.source.sessionId) ||
+        (!this.reviewAccess(current, request, true) && !request.once)
+      )
+        throw new HostError(
+          'conflict',
+          'The grant or the originating chat changed before dispatch.',
+        )
+      if (
+        retried &&
+        isCoordinated(retried) &&
+        (this.requests.get(retried.id) !== retried ||
+          retried.supersededBy ||
+          !BOT_TERMINAL_STATUSES.has(retried.status) ||
+          retried.acceptance?.pendingSend ||
+          retried.targetHostId !== request.targetHostId ||
+          retried.projectPath !== request.projectPath ||
+          !!retried.workspace !== !!request.workspace ||
+          !!retried.extraFolder !== !!request.extraFolder ||
+          retried.source.sessionId !== request.source.sessionId ||
+          !this.reviewAccess(current, retried))
+      )
+        throw new HostError(
+          'conflict',
+          'Retry only the latest attempt in the original project on the same computer.',
+        )
+      if (
+        request.dedupKey &&
+        [...this.requests.values()].some(
+          (r) =>
+            r.botId === bot.id &&
+            r.dedupKey === request.dedupKey &&
+            (!BOT_TERMINAL_STATUSES.has(r.status) || unconfirmed(r)),
+        )
+      )
+        throw new HostError('conflict', 'This request is already being dispatched.')
+      if (request.reviewOf) {
+        const basis = request.reviewOf
+        const source = this.requests.get(basis.requestId)
+        const review = source?.acceptance
+        if (
+          !source ||
+          source.status !== 'delivered' ||
+          source.supersededBy ||
+          source.source.sessionId !== request.source.sessionId ||
+          !review ||
+          review.reviewerId ||
+          review.pendingSend ||
+          review.revision !== basis.revision ||
+          review.proof?.version !== basis.version ||
+          !this.reviewAccess(current, source)
+        )
+          throw new HostError('conflict', 'This revision changed before review could start.')
+        if (passed(review)) this.markReviewDependents(source)
+        source.acceptance = { ...review, reviewerId: request.id, state: 'reviewing' }
+      }
+      this.hasCoordinatedWork = true
+    }
+    this.requests.set(request.id, request)
+    if (retried) this.supersede(retried, request)
+  }
+
   /**
    * Makes `next` the latest attempt of the task `retried` belongs to: the attempt that was latest
    * is marked superseded by it, so only `next` counts as the result.
@@ -10065,6 +11094,7 @@ export class BotManager {
     const now = this.now()
     for (const earlier of group) {
       if (earlier.supersededBy) continue
+      if (earlier.acceptance) this.markReviewDependents(earlier)
       earlier.supersededBy = next.id
       earlier.updatedAt = now
       this.emitRequest(earlier)
@@ -10165,6 +11195,7 @@ export class BotManager {
       : this.handoffTrailForRequest(activeSlot, undefined)
     const request: BotRequest = {
       id: makeId('req'),
+      ...this.reviewFields(bot, params, retried, now),
       botId: bot.id,
       title,
       prompt,
@@ -10198,9 +11229,8 @@ export class BotManager {
       endedAt: null,
       archivedAt: null,
     }
-    this.requests.set(request.id, request)
+    this.admitAttempt(bot, request, retried)
     this.recordBotWork(bot.id, now)
-    if (retried) this.supersede(retried, request)
     const titleSync = await this.syncChatTitleFromTask(bot, request)
     const titledBot = titleSync.bot
     const linkedHandoff = served
@@ -10210,6 +11240,7 @@ export class BotManager {
         : null
     if (before) {
       await this.queueBehind(titledBot, request, before, linkedHandoff)
+      if (request.gate) this.scheduleDrainForBots([bot.id])
       return request
     }
     if (!this.hasConcurrencySlot(titledBot)) {
@@ -10367,6 +11398,7 @@ export class BotManager {
    */
   private holdsFolder(request: BotRequest): boolean {
     if (!this.writesFiles(request)) return false
+    if (unconfirmed(request)) return true
     if (
       request.status !== 'received' &&
       request.status !== 'running' &&
@@ -10675,7 +11707,11 @@ export class BotManager {
     let globalRunning = 0
     for (const r of this.requests.values()) {
       if (excludeIds?.has(r.id)) continue
-      if (holdsBotSlot(r)) {
+      if (
+        holdsBotSlot(r) ||
+        r.gate?.phase === 'claiming' ||
+        (unconfirmed(r) && r.status !== 'cancelled')
+      ) {
         globalRunning++
         if (r.botId === bot.id) botRunning++
       }
@@ -10688,6 +11724,7 @@ export class BotManager {
 
   /** 重启或重新发起任务前，清空旧尝试残留的终态、归档与中断字段，避免脏状态污染新会话。 */
   private resetRequestForRestart(request: BotRequest): void {
+    if (BOT_TERMINAL_STATUSES.has(request.status)) request.status = 'received'
     request.archivedAt = null
     request.endedAt = null
     request.error = null
@@ -10714,9 +11751,20 @@ export class BotManager {
     request: BotRequest,
     options?: { fromDispatch?: boolean },
   ): Promise<BotRequest> {
+    if (request.gate && !(await this.claimGate(request))) return request
     if (!options?.fromDispatch) {
       this.resetRequestForRestart(request)
     }
+    const instruction = [
+      request.prompt,
+      request.acceptance
+        ? reviewPrompt(request.acceptance)
+        : request.itemConstraints?.length
+          ? 'Owner constraints: ' + JSON.stringify(request.itemConstraints)
+          : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
     const fromOutside = this.isRequestFromOutside(request)
     const botRef: BotSessionRef = {
       botId: bot.id,
@@ -10741,6 +11789,21 @@ export class BotManager {
       botRef.sourceKind === 'main' ? (request.requestedMode ?? null) : null
     const writer = this.writesFiles(request)
     if (writer) this.launchingWriters.add(request.id)
+    let launched = false
+    const cancelled = () => request.status === 'cancelled'
+    const admitted = () => {
+      if (cancelled() || this.disposed || this.requests.get(request.id) !== request) return false
+      if (!isCoordinated(request)) return true
+      const current = this.bots.get(bot.id)
+      return (
+        !!current &&
+        !current.paused &&
+        !request.supersededBy &&
+        (this.reviewAccess(current, request, true) ||
+          (!!request.once && bot.grants === current.grants)) &&
+        (!request.gate || this.claimStillValid(request))
+      )
+    }
     try {
       if (request.targetHostId === null) {
         const extraOptions: Record<string, string | boolean> = {}
@@ -10756,12 +11819,17 @@ export class BotManager {
             extraOptions.service_tier = request.serviceTier
           }
         }
+        if (request.reviewOf) await this.persistRequests()
+        const reviewFolder = request.reviewOf
+          ? await this.reviews.beforeReviewLaunch(request)
+          : null
+        if (!admitted()) throw new HostError('conflict', 'The assignment changed before launch.')
         const created = await this.deps.sessions.createWorkSession({
-          projectPath: request.projectPath,
+          projectPath: reviewFolder ?? request.projectPath,
           agentId: request.agentId,
           model: request.model,
           ...(request.effort ? { effort: request.effort } : {}),
-          prompt: request.prompt,
+          prompt: instruction,
           title: request.title,
           level,
           ...(launchRequestedMode ? { mode: launchRequestedMode } : {}),
@@ -10770,17 +11838,14 @@ export class BotManager {
           ...(request.repositories && request.repositories.length > 0
             ? { repositories: request.repositories }
             : {}),
-          ...(request.extraFolder || request.workspace ? { registerProject: false } : {}),
+          ...(request.extraFolder || request.workspace || reviewFolder
+            ? { registerProject: false }
+            : {}),
           bot: botRef,
         })
         request.sessionId = created.sessionId
         request.branch = created.branch
-        request.status = 'running'
-        request.startedAt = this.now()
-        request.error = null
-        request.summary = null
-        this.noteWaitOver(bot, request)
-        this.deps.sessions.refreshRelease?.(created.sessionId)
+        launched = true
       } else {
         const remotePermissionMode =
           botRef.sourceKind === 'main' && level !== 'read'
@@ -10788,6 +11853,8 @@ export class BotManager {
             : level === 'full'
               ? ('full-access' as const)
               : undefined
+        const role = useWorktree ? (await this.refreshRole(bot.id)).markdown.trim() : null
+        if (!admitted()) throw new HostError('conflict', 'The assignment changed before launch.')
         const remoteRes = await this.callRemote({
           kind: 'dispatch_session',
           hostId: request.targetHostId,
@@ -10795,7 +11862,7 @@ export class BotManager {
           agentId: request.agentId,
           model: request.model,
           ...(request.effort ? { effort: request.effort } : {}),
-          prompt: request.prompt,
+          prompt: instruction,
           title: request.title,
           scope: launchScope,
           ...(remotePermissionMode ? { permissionMode: remotePermissionMode } : {}),
@@ -10813,12 +11880,14 @@ export class BotManager {
                   botName: bot.name,
                   botHandle: bot.handle,
                   branch: null,
-                  role: (await this.refreshRole(bot.id)).markdown.trim(),
+                  role: role!,
                 }),
               }
             : {}),
         })
         if (!remoteRes.ok) {
+          if (cancelled())
+            throw new HostError('conflict', 'Cancelled while awaiting the dispatch receipt.')
           if (remoteRes.code === 'offline') {
             this.holdForHost(request)
           } else {
@@ -10830,17 +11899,44 @@ export class BotManager {
           const data = remoteRes.data as { sessionId?: string; branch?: string | null }
           request.sessionId = typeof data?.sessionId === 'string' ? data.sessionId : null
           request.branch = typeof data?.branch === 'string' ? data.branch : null
-          request.status = 'running'
-          request.startedAt = this.now()
-          request.error = null
-          request.summary = null
-          this.noteWaitOver(bot, request)
+          if (!request.sessionId)
+            throw new HostError('unavailable', 'The remote computer did not confirm the session.')
+          launched = true
         }
       }
+      if (launched && request.sessionId && !cancelled()) {
+        request.status = 'running'
+        request.startedAt = this.now()
+        request.error = null
+        request.summary = null
+        this.noteWaitOver(bot, request)
+        if (request.targetHostId === null) this.deps.sessions.refreshRelease?.(request.sessionId)
+      }
     } catch (error) {
-      request.status = 'failed'
-      request.error = error instanceof Error ? error.message : String(error)
-      request.endedAt = this.now()
+      if (!cancelled()) {
+        request.status = 'failed'
+        request.error = error instanceof Error ? error.message : String(error)
+        request.endedAt = this.now()
+      }
+    }
+    if (cancelled()) {
+      if (writer) this.launchingWriters.delete(request.id)
+      if (request.gate?.phase === 'claiming')
+        request.gate.phase = request.sessionId ? 'affected' : 'unknown'
+      if (launched && request.sessionId && this.requests.get(request.id) === request)
+        return this.cancelRequest(request.id)
+      await this.persistRequests()
+      return request
+    }
+    if (request.gate?.phase === 'claiming') {
+      if (request.sessionId) {
+        request.gate.phase = this.claimStillValid(request) ? 'started' : 'affected'
+      } else {
+        request.gate.phase = 'unknown'
+        request.status = 'failed'
+        request.error = 'No dispatch receipt. Reconcile the original work before retrying.'
+        request.endedAt = this.now()
+      }
     }
     if (writer) {
       this.launchingWriters.delete(request.id)
@@ -10868,7 +11964,54 @@ export class BotManager {
     if (!request) throw notFound(`Bot request ${requestId} not found`)
     const bot = this.bots.get(request.botId)
     if (!bot) throw notFound(`Bot ${request.botId} not found`)
+    if (request.gate?.phase === 'unknown') {
+      await this.recoverClaim(request)
+      if (request.sessionId) return request
+    }
+    if (heldOnDisk(request)) {
+      if (request.gate?.phase !== 'held' || request.status !== 'queued')
+        throw new HostError('conflict', 'Check the original work before retrying.')
+      await this.drainQueue(bot.id)
+      return request
+    }
+    if (isCoordinated(request) && BOT_TERMINAL_STATUSES.has(request.status)) {
+      if (
+        !bot.coordination?.enabled ||
+        request.status === 'delivered' ||
+        request.supersededBy ||
+        request.acceptance?.pendingSend ||
+        request.reviewOf ||
+        !this.reviewAccess(bot, request, true)
+      )
+        throw new HostError(
+          'conflict',
+          'Check the original work and the latest authorized attempt first.',
+        )
+      return this.dispatch({
+        botId: bot.id,
+        source: request.source,
+        targetHostId: request.targetHostId,
+        projectPath: request.projectPath,
+        title: request.title,
+        prompt: request.prompt,
+        agentId: request.agentId,
+        model: request.model,
+        effort: request.effort ?? undefined,
+        serviceTier: request.serviceTier ?? undefined,
+        level: request.level,
+        mode: request.requestedMode ?? undefined,
+        workspace: request.workspace,
+        visibility: request.visibility,
+        repositories: request.repositories,
+        retryOf: request.id,
+      })
+    }
     if (request.status === 'approval_timeout') {
+      if (
+        request.acceptance &&
+        (!request.approvalWait || !this.reviewAccess(bot, request, true) || request.supersededBy)
+      )
+        throw new HostError('conflict', 'The previous approval could not be confirmed.')
       if (bot.paused) throw new HostError('conflict', `Bot "${bot.name}" is paused.`)
       // 若原工作会话已不存在，则直接清理旧状态并干净重新发起新会话，避免续跑报错死循环。
       const probe = await this.readWorkStateProbe(request)
@@ -11135,6 +12278,7 @@ export class BotManager {
       await this.emitBotChanged(bot)
       await this.reconcileHandoffsForRequest(request, { allowSettle: true })
       if (chatSessionId) this.deps.sessions.refreshRelease?.(chatSessionId)
+      if (request.acceptance && this.pendingReports.has(bot.id)) this.armReportTimer(bot.id)
       this.drainAfter(request)
     } else {
       this.emitRequest(request)
@@ -11192,7 +12336,7 @@ export class BotManager {
       this.pendingReports.delete(botId)
       const timer = this.reportTimers.get(botId)
       if (timer) {
-        clearTimeout(timer)
+        clearTimeout(timer.handle)
         this.reportTimers.delete(botId)
       }
     }
@@ -11283,7 +12427,7 @@ export class BotManager {
     const { requestIds } = this.releaseStopGuard(stopId)
     for (const id of requestIds) this.suppressedDeliveries.delete(id)
     for (const [botId, items] of this.pendingReports) {
-      if (items.length > 0 && !this.reportTimers.has(botId)) {
+      if (items.length > 0) {
         this.armReportTimer(botId)
       }
     }
@@ -11404,7 +12548,7 @@ export class BotManager {
 
     // Re-arm report timers for any unrelated pending reports that were deferred during the stop.
     for (const [botId, items] of this.pendingReports) {
-      if (items.length > 0 && !this.reportTimers.has(botId)) {
+      if (items.length > 0) {
         this.armReportTimer(botId)
       }
     }
@@ -11448,6 +12592,7 @@ export class BotManager {
     this.releaseStartupAutoResumeSlot(request.id)
 
     const snapshot: BotRequestReworkSnapshot = {
+      ...(request.acceptance ? { acceptance: request.acceptance } : {}),
       token,
       status: request.status,
       endedAt: request.endedAt,
@@ -11490,6 +12635,10 @@ export class BotManager {
       request.delivery = delivery
     }
     const rearmedUpdatedAt = this.now()
+    if (request.acceptance) {
+      request.acceptance = revise(request.acceptance, rearmedUpdatedAt)
+      this.markReviewDependents(request)
+    }
     request.updatedAt = rearmedUpdatedAt
     snapshot.rearmedUpdatedAt = rearmedUpdatedAt
     snapshot.rearmedDelivery = request.delivery
@@ -11523,6 +12672,7 @@ export class BotManager {
   private restoreReworkRearm(request: BotRequest, snapshot: BotRequestReworkSnapshot): void {
     this.reworkRearmTokens.delete(request)
     request.status = snapshot.status
+    if (snapshot.acceptance) request.acceptance = snapshot.acceptance
     request.endedAt = snapshot.endedAt
     request.error = snapshot.error
     request.archivedAt = snapshot.archivedAt
@@ -11988,6 +13138,7 @@ export class BotManager {
     this.autoArchivingWork.delete(req.id)
     this.cleanedUndeliveredWorktrees.delete(req.id)
     this.lastWorkTurnEndedAt.delete(req.id)
+    if (this.journalService || req.itemId || req.acceptance?.itemId) this.journals.forgetWork(req)
     this.requests.delete(req.id)
     return releasedStartupSlot
   }
@@ -14100,8 +15251,14 @@ export class BotManager {
           : t,
       )
       this.remoteTargetsCacheAt = 0
+      await this.recoverClaims(event.hostId)
       await this.settleCutWork(event.hostId)
       await this.startWaitingFor(event.hostId)
+      const holders = new Set<string>()
+      for (const r of this.requests.values())
+        if (r.gate?.phase === 'held' && r.targetHostId === event.hostId && r.status === 'queued')
+          holders.add(r.botId)
+      if (holders.size) this.scheduleDrainForBots(holders)
       return
     }
     if (event.kind === 'host_offline') {
@@ -14966,7 +16123,7 @@ export class BotManager {
         continue
       }
       if (bot.paused) continue
-      if (next.waitsFor) {
+      if (next.waitsFor || heldOnDisk(next)) {
         const wait = this.awaitedState(next)
         if (wait.kind === 'wait') continue
         if (wait.kind === 'fail') {
@@ -15083,6 +16240,7 @@ export class BotManager {
    * its slot up waiting for an answer keeps its card's day instead.
    */
   private expiryDue(request: BotRequest): number | null {
+    if (heldOnDisk(request) && !this.bots.get(request.botId)?.coordination?.enabled) return null
     if (request.status === 'waiting_host') {
       return (request.waitingSince ?? request.updatedAt) + this.waitHostMs()
     }
@@ -15304,6 +16462,13 @@ export class BotManager {
     if (request.sessionId && this.isStoppingSession(request.targetHostId, request.sessionId)) {
       return
     }
+    if (
+      request.acceptance &&
+      (update.status === 'ready' || update.status === 'closed' || update.status === 'error') &&
+      update.lastTurnEndedAt != null &&
+      update.lastTurnEndedAt < request.acceptance.since
+    )
+      return
     const cutBefore = request.cutAt
     const prevBranch = request.branch
     const prevArchivedAt = request.archivedAt
@@ -15356,6 +16521,14 @@ export class BotManager {
     }
     if (!wasTerminalOrArchived && isReleased(request)) {
       // Work that gave its slot up stays put while its session still waits on the card.
+      const waitingForEnd =
+        !!request.acceptance && !request.approvalWait && request.releasedAt !== undefined
+      if (waitingForEnd && !update.permissionCount && update.status === 'running') {
+        request.status = 'running'
+        delete request.releasedAt
+        await this.saveReview(request)
+        return
+      }
       const stillWaiting =
         update.status === 'awaiting_permission' ||
         update.status === 'running' ||
@@ -15567,11 +16740,28 @@ export class BotManager {
     try {
       this.releaseStartupAutoResumeSlot(request.id)
       this.recordBotWork(bot.id, request.endedAt ?? this.now())
+      if (
+        request.status === 'delivered' &&
+        request.acceptance &&
+        bot.coordination?.enabled &&
+        !request.supersededBy
+      ) {
+        const prior = request.acceptance
+        const proof = await this.reviews.collectProof(request, prior)
+        if (
+          this.requests.get(request.id) !== request ||
+          request.acceptance !== prior ||
+          request.status !== 'delivered'
+        )
+          return
+        if (this.bots.get(bot.id)?.coordination?.enabled)
+          request.acceptance = withProof(prior, proof)
+      }
       await this.persistRequests()
       this.syncMainDispatchCard(bot, request)
       this.emitRequest(request)
       if (request.delivery) void this.cleanUpDelivery(request)
-      else if (request.worktree) {
+      else if (request.worktree && !this.retainsReview(request)) {
         void this.cleanUpUndelivered(
           request,
           request.status === 'failed' ? 'request-failed' : 'undelivered',
@@ -15802,6 +16992,8 @@ export class BotManager {
    */
   private async pullRemoteDelivery(request: BotRequest): Promise<void> {
     if (!request.sessionId || request.targetHostId === null || !request.worktree) return
+    const round = request.acceptance
+    const sessionId = request.sessionId
     const answer = await this.callRemote({
       kind: 'work_delivery',
       hostId: request.targetHostId,
@@ -15814,6 +17006,15 @@ export class BotManager {
     const latest = this.requests.get(request.id)
     const bot = latest ? this.bots.get(latest.botId) : undefined
     if (!remote || !latest || !bot) return
+    if (
+      round &&
+      (latest.acceptance !== round ||
+        latest.sessionId !== sessionId ||
+        latest.supersededBy ||
+        remote.reportedAt < round.since ||
+        remote.reportedAt <= (latest.delivery?.reportedAt ?? 0))
+    )
+      return
     const previous = latest.delivery
     if (previous?.choice === 'discard' || previous?.cleanedAt !== undefined) return
     const waited = this.deliveryStuckWaits(latest)
@@ -15842,6 +17043,7 @@ export class BotManager {
     request: BotRequest,
     why: 'merged' | 'discarded',
   ): Promise<'removed' | 'merged_kept' | 'kept' | 'gone'> {
+    if (this.retainsReview(request) && why !== 'discarded') return 'kept'
     if (!request.sessionId) return 'gone'
     if (request.targetHostId === null) {
       return (await this.deps.sessions.removeBotWorktree?.(request.sessionId, why)) ?? 'kept'
@@ -16037,6 +17239,7 @@ export class BotManager {
     request: BotRequest,
     options?: { recheckSiblings?: boolean },
   ): Promise<void> {
+    if (this.retainsReview(request)) return
     const delivery = request.delivery
     if (!delivery || delivery.cleanedAt !== undefined || delivery.choice === 'discard') return
     if (!request.sessionId || !request.worktree) return
@@ -16100,7 +17303,8 @@ export class BotManager {
    * keep: no commit outside its base and no uncommitted file. One holding a change stays.
    */
   private async cleanUpUndelivered(request: BotRequest, reason = 'undelivered'): Promise<void> {
-    if (!request.sessionId || this.deliveryCleaning.has(request.id)) return
+    if (!request.sessionId || this.deliveryCleaning.has(request.id) || this.retainsReview(request))
+      return
     const held = this.workSessionCleanupHold(request)
     if (held !== null) {
       this.deps.log(
@@ -16211,6 +17415,7 @@ export class BotManager {
   }
 
   private canAutoArchiveFinishedWork(request: BotRequest): boolean {
+    if (this.retainsReview(request)) return false
     if (this.disposed || this.requests.get(request.id) !== request) return false
     const hasWorktree = this.requestHasWorktree(request)
     const worktreeCleaned =
@@ -16355,15 +17560,19 @@ export class BotManager {
     return true
   }
 
-  private armReportTimer(botId: string): void {
-    if (this.disposed || this.reportTimers.has(botId)) return
-    const delay = this.deps.reportDebounceMs ?? REPORT_DEBOUNCE_MS
-    const timer = setTimeout(() => {
+  private armReportTimer(botId: string, batchWait?: number): void {
+    if (this.disposed) return
+    const previous = this.reportTimers.get(botId)
+    // A peer finishing must preempt a long batch deadline, including for ordinary reports.
+    if (previous && (!previous.batch || batchWait !== undefined)) return
+    if (previous) clearTimeout(previous.handle)
+    const delay = batchWait ?? this.deps.reportDebounceMs ?? REPORT_DEBOUNCE_MS
+    const handle = setTimeout(() => {
       this.reportTimers.delete(botId)
       if (this.disposed) return
       void this.flushMainReports(botId)
     }, delay)
-    this.reportTimers.set(botId, timer)
+    this.reportTimers.set(botId, { handle, batch: batchWait !== undefined })
   }
 
   private async flushMainReports(botId: string): Promise<void> {
@@ -16382,16 +17591,53 @@ export class BotManager {
     }
   }
 
+  private batchWait(r: BotRequest): number {
+    const config = this.bots.get(r.botId)?.coordination
+    if (
+      !config?.enabled ||
+      !config.batchReports ||
+      !r.acceptance ||
+      r.status !== 'delivered' ||
+      r.acceptance.state === 'blocked'
+    )
+      return 0
+    const limit = config.batchMinutes ? config.batchMinutes * 60_000 : Infinity
+    const wait = limit - Math.max(0, this.now() - (r.endedAt ?? r.updatedAt))
+    if (wait <= 0) return 0
+    for (const peer of this.requests.values()) {
+      if (
+        peer === r ||
+        peer.botId !== r.botId ||
+        peer.source.sessionId !== r.source.sessionId ||
+        peer.itemId !== r.itemId ||
+        !peer.acceptance ||
+        peer.supersededBy ||
+        peer.archivedAt !== null
+      )
+        continue
+      if (peer.status === 'running' || peer.status === 'received') return wait
+      if (peer.status === 'queued' && !peer.gate && !peer.waitsFor) return wait
+    }
+    return 0
+  }
+
   private async flushMainReportsInner(botId: string, touched: Set<string>): Promise<void> {
     if (this.disposed) return
     const rawItems = this.pendingReports.get(botId)
     this.pendingReports.delete(botId)
     if (!rawItems || rawItems.length === 0) return
 
+    let nextBatch = Infinity
     const deferred: BotRequest[] = []
     const items: BotRequest[] = []
     for (const item of rawItems) {
       if (item.status === 'cancelled' || item.archivedAt !== null) continue
+      const delay = this.batchWait(item)
+      if (delay > 0) {
+        nextBatch = Math.min(nextBatch, delay)
+        deferred.push(item)
+        continue
+      }
       if (item.sessionId && this.isStoppingSession(item.targetHostId, item.sessionId)) {
         deferred.push(item)
         continue
@@ -16401,6 +17647,7 @@ export class BotManager {
     if (deferred.length > 0) {
       const current = this.pendingReports.get(botId) ?? []
       this.pendingReports.set(botId, [...deferred, ...current])
+      if (Number.isFinite(nextBatch)) this.armReportTimer(botId, nextBatch)
     }
 
     const reportedCandidates = [...items]
@@ -16424,6 +17671,18 @@ export class BotManager {
         await this.maybeAutoArchiveFinishedWork(latest)
       }
     }
+  }
+
+  private mayReport(bot: Bot, sessionId: string, r: BotRequest): boolean {
+    return (
+      !isCoordinated(r) ||
+      (this.requests.get(r.id) === r &&
+        !r.supersededBy &&
+        r.source.sessionId === sessionId &&
+        BOT_TERMINAL_STATUSES.has(r.status) &&
+        r.status !== 'cancelled' &&
+        this.reviewAccess(bot, r))
+    )
   }
 
   private async dispatchFlushedMainReports(
@@ -16464,6 +17723,8 @@ export class BotManager {
       }
     }
     const currentBot = this.bots.get(botId)
+    if (currentBot)
+      items = items.filter((r) => this.mayReport(currentBot, currentBot.mainSessionId ?? '', r))
     if (items.length === 0) {
       if (currentBot?.mainSessionId) touched.add(currentBot.mainSessionId)
       for (const handoff of readyHandoffs) {
@@ -16522,10 +17783,13 @@ export class BotManager {
     const resetGen = this.unattendedRoundsResetGen.get(botId) ?? 0
     this.unattendedRounds.set(botId, rounds + 1)
 
-    const reportText = workReportText(
-      items,
-      this.redirectedReportOptions(currentBot, mainSessionId, items),
-    )
+    const reportText = workReportText(items, {
+      ...this.redirectedReportOptions(currentBot, mainSessionId, items),
+      admitReview: (r) =>
+        !!currentBot.coordination?.enabled &&
+        r.source.sessionId === mainSessionId &&
+        this.reviewAccess(currentBot, r),
+    })
 
     const reportFrom = this.mainReportFrom(currentBot, items)
 
@@ -16539,6 +17803,17 @@ export class BotManager {
       exclusiveHandoff.updatedAt = this.now()
       await this.persistHandoffs()
       if (this.disposed) return
+      if (
+        items.some(
+          (r) =>
+            isCoordinated(r) &&
+            (this.bots.get(botId) !== currentBot || !this.mayReport(currentBot, mainSessionId, r)),
+        )
+      ) {
+        this.rollbackUnattendedRound(currentBot.id, resetGen)
+        await this.settleHandoffFromRequests(exclusiveHandoff)
+        return
+      }
       this.enqueueMainTurn(currentBot.id, mainSessionId, {
         kind: 'handoff_summary',
         handoffId: exclusiveHandoff.id,
@@ -16603,6 +17878,11 @@ export class BotManager {
       this.deps.sessions.refreshRelease?.(chatSessionId)
       return
     }
+    items = items.filter((r) => this.mayReport(currentBot, chatSessionId, r))
+    if (!items.length) {
+      this.deps.sessions.refreshRelease?.(chatSessionId)
+      return
+    }
     if (!this.isChatSessionActive(currentBot, chatSessionId)) {
       const reason = this.unavailableChatReason(currentBot, chatSessionId)
       await this.deliverRedirectedReportToMain(currentBot, chatSessionId, items, reason, touched, {
@@ -16625,7 +17905,17 @@ export class BotManager {
     try {
       await this.deps.sessions.sendMessage(
         chatSessionId,
-        [{ type: 'text', text: workReportText(items) }],
+        [
+          {
+            type: 'text',
+            text: workReportText(items, {
+              admitReview: (r) =>
+                !!currentBot.coordination?.enabled &&
+                r.source.sessionId === chatSessionId &&
+                this.reviewAccess(currentBot, r),
+            }),
+          },
+        ],
         {
           kettu: true,
           from: this.mainReportFrom(currentBot, items),
@@ -16675,6 +17965,11 @@ export class BotManager {
       if (options.roundClaimed) {
         this.rollbackUnattendedRound(bot.id, options.resetGen)
       }
+    }
+    items = items.filter((r) => !isCoordinated(r))
+    if (!items.length) {
+      rollbackIfClaimed()
+      return false
     }
     const fallbackSessionId = bot.mainSessionId
     if (
@@ -16834,7 +18129,12 @@ export class BotManager {
     await this.expireQueued(botId)
     if (this.disposed) return
     const queued = [...this.requests.values()]
-      .filter((r) => r.botId === botId && r.status === 'queued')
+      .filter(
+        (r) =>
+          r.botId === botId &&
+          r.status === 'queued' &&
+          (bot.coordination?.enabled || (!heldOnDisk(r) && !r.reviewOf)),
+      )
       .sort(compareBotQueue)
     if (queued.length === 0) return
     const allTargets = await this.discoverAllTargets()
@@ -16844,7 +18144,7 @@ export class BotManager {
       if (this.disposed) return
       if (next.status !== 'queued') continue
       let waited = false
-      if (next.waitsFor) {
+      if (next.waitsFor || heldOnDisk(next)) {
         const wait = this.awaitedState(next)
         if (wait.kind === 'wait') continue
         if (wait.kind === 'fail') {
@@ -16900,6 +18200,7 @@ export class BotManager {
         await this.reconcileHandoffsForRequest(next, { allowSettle: true })
         continue
       }
+      if (next.gate && next.targetHostId !== null && !verdict.host.online) continue
       if (verdict.source === 'extra_folder') {
         if (next.targetHostId === null) {
           try {
@@ -17610,6 +18911,8 @@ export class BotManager {
 }
 
 interface TrackedWorkPermission {
+  coordinated?: boolean
+  revision?: number
   botId: string
   botRequestId: string
   workSessionId: string
@@ -17664,9 +18967,20 @@ function isArchivedOrMissingChatError(error: unknown): boolean {
   )
 }
 
+function isCoordinated(request: BotRequest): boolean {
+  return !!(
+    request.acceptance ||
+    request.gate ||
+    request.itemId ||
+    request.reviewOf ||
+    request.checkFor
+  )
+}
+
 function workReportText(
   items: readonly BotRequest[],
   options?: {
+    admitReview?: (r: BotRequest) => boolean
     redirected?: RedirectedChatNote
     redirectedByRequestId?: ReadonlyMap<string, RedirectedChatNote>
   },
@@ -17676,10 +18990,18 @@ function workReportText(
   const lines = items.map((r) => {
     const outcome =
       r.status === 'delivered'
-        ? 'completed'
+        ? r.acceptance
+          ? options?.admitReview?.(r)
+            ? 'delivered, check acceptance'
+            : 'delivered, review paused'
+          : 'completed'
         : r.status === 'cancelled'
           ? 'cancelled (stopped — partial/incomplete; do not treat as completed)'
           : `failed (${r.error ?? 'error'})`
+    const guidance =
+      options?.admitReview?.(r) && r.acceptance && r.status === 'delivered'
+        ? '\n' + reviewNotice(r)
+        : ''
     const detail =
       r.status !== 'cancelled' && r.summary ? `\nSummary: ${r.summary.slice(0, 1200)}` : ''
     // The card already says what changed and how it is delivered; the chat need not say it again.
@@ -17688,7 +19010,7 @@ function workReportText(
       : ''
     const itemRedirect = !sharedRedirect ? perItemRedirect?.get(r.id) : undefined
     const redirectLine = itemRedirect ? `\n${formatRedirectedChatNote(itemRedirect)}` : ''
-    return `- [${r.id}] "${r.title}" on ${r.targetHostName} / ${r.projectName} (${outcome})${attemptNote(r)}${redirectLine}${detail}${card}`
+    return `- [${r.id}] "${r.title}" on ${r.targetHostName} / ${r.projectName} (${outcome})${attemptNote(r)}${redirectLine}${detail}${card}${guidance}`
   })
   return [
     `[Bot work report — ${items.length} item${items.length > 1 ? 's' : ''} finished]`,

@@ -44,7 +44,8 @@ import { asksFirst, itemKey, keptItemKey, oauthFlow } from './model'
 import { NativePluginIcon } from './native-plugin-icon'
 import { nativePluginItemKey } from './native-plugin-hooks'
 import { usePluginInstall, usePluginOfListing, useSourceReading } from './plugin-hooks'
-import { communitySubject, serverSubject, skillSubject, workflowSubject } from './tile-art'
+import { CommunityTile } from './community-artwork'
+import { serverSubject, skillSubject, workflowSubject } from './tile-art'
 import { ThemeRowAction, ThemeDiscoverCard, type ThemeCardVariant } from './theme-cards'
 import { ItemTile } from './tiles'
 import { addCommunityWorkflow, useListingWorkflow } from './workflow-actions'
@@ -420,7 +421,7 @@ function CommunityItemCard({
 
   return (
     <MarketCardFrame
-      tile={<ItemTile subject={communitySubject(item)} />}
+      tile={<CommunityTile item={item} />}
       name={name}
       verified={item.official}
       publisher={publisher}

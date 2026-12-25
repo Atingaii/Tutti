@@ -151,6 +151,38 @@ export function commandFacts(
   }
 }
 
+export function botToolExecution(
+  ctx: MapperContext,
+  callId: string,
+  facts: Pick<ToolEntry, 'toolKind' | 'rawInput' | 'locations'>,
+  observed: { cwd: unknown; startedAt?: number; exitCode?: unknown; conflict?: boolean },
+): NonNullable<ToolEntry['execution']> {
+  const entry = ctx.thread.byId[toolEntryId(ctx, callId)]
+  const tool = entry?.kind === 'tool' ? entry : undefined
+  const previous = tool?.execution
+  const cwd = typeof observed.cwd === 'string' ? observed.cwd : ''
+  const code = observed.exitCode
+  const exitCode =
+    previous?.exitCode ??
+    (typeof code === 'number' && Number.isSafeInteger(code) ? code : undefined)
+  const startedAt = previous ? previous.startedAt : observed.startedAt
+  const conflict =
+    observed.conflict ||
+    previous?.conflict ||
+    (code != null && exitCode !== code) ||
+    (previous &&
+      (previous.cwd !== cwd ||
+        tool.toolKind !== facts.toolKind ||
+        tool.rawInput !== facts.rawInput ||
+        tool.locations[0]?.path !== facts.locations[0]?.path))
+  return {
+    cwd: previous?.cwd ?? cwd,
+    ...(startedAt !== undefined ? { startedAt } : {}),
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(conflict ? { conflict: true } : {}),
+  }
+}
+
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 
 export interface ParsedDiffHunk {
@@ -1045,6 +1077,21 @@ export class ThreadMapper {
       ...facts,
       status: done ? toolStatus(item.status) : 'in_progress',
     }
+    if (
+      ctx.thread.session.origin === 'bot_work' &&
+      (facts.toolKind === 'execute' || facts.toolKind === 'read')
+    ) {
+      // A parsed action can describe only part of the shell program that ran.
+      const script = /^(?:\/bin\/)?(?:bash|zsh|sh) -l?c '([^'\r\n]+)'$/.exec(item.command)?.[1]
+      changes.execution = botToolExecution(ctx, item.id, facts, {
+        cwd: item.cwd,
+        startedAt: !done && !ctx.replaying ? ctx.now : undefined,
+        exitCode: item.exitCode,
+        conflict:
+          item.status === 'declined' ||
+          (facts.toolKind === 'execute' && facts.rawInput !== (script ?? item.command)),
+      })
+    }
     if (done) {
       const printed = item.aggregatedOutput ?? this.outputs.get(item.id) ?? ''
       this.outputs.delete(item.id)
@@ -1100,6 +1147,7 @@ export class ThreadMapper {
       permission: null,
       permissionResult: null,
       ...(changes.rawInput !== undefined ? { rawInput: changes.rawInput } : {}),
+      ...(changes.execution ? { execution: changes.execution } : {}),
       ...(changes.description !== undefined ? { description: changes.description } : {}),
       ...(changes.question !== undefined ? { question: changes.question } : {}),
       ...(changes.planVersion !== undefined ? { planVersion: changes.planVersion } : {}),

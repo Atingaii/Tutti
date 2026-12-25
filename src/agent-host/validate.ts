@@ -1,3 +1,5 @@
+import { parseBotItemAction } from '@shared/bot-items'
+import { parseBotCoordination, parseBotReviewAction } from '@shared/bot-review'
 import type { McpImportChoice } from '@shared/mcp-discovery'
 // Hand-written guards for every request on the agent host port. A validator returns a fresh
 // params object with only the known fields, or throws `invalid_params` before anything runs.
@@ -1867,11 +1869,17 @@ function botChanges(value: unknown): BotChanges {
     'notify',
     'collab',
     'showWorkInProjects',
+    'coordination',
   ])
   for (const key of Object.keys(o)) {
     if (!known.has(key)) throw invalidParams(`Unknown Bot change "${key}"`)
   }
   const changes: BotChanges = {}
+  if (o.coordination !== undefined) {
+    const policy = parseBotCoordination(o.coordination)
+    if (o.coordination !== null && !policy) throw invalidParams('Invalid coordination options')
+    changes.coordination = policy
+  }
   if (o.name !== undefined) changes.name = string(o, 'name', BOT_NAME_CHARS)
   if (o.handle !== undefined) {
     const handle = string(o, 'handle', 32).toLowerCase()
@@ -3485,7 +3493,9 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams('runtimeTier must be 1, 2 or 3')
       }
       const refresh = optionalFlag(o, 'refresh')
+      const deferArtwork = optionalFlag(o, 'deferArtwork')
       return {
+        ...(deferArtwork ? { deferArtwork } : {}),
         ...(q ? { q } : {}),
         ...(kind !== undefined ? { kind } : {}),
         ...(category ? { category } : {}),
@@ -3495,6 +3505,12 @@ export function createValidators(platform: Platform): Validators {
         ...(cursor ? { cursor } : {}),
         ...(refresh !== undefined ? { refresh } : {}),
       }
+    },
+    'market.communityArtwork': (params) => {
+      const o = fields(params)
+      const hash = string(o, 'hash', 64)
+      if (!/^[a-f0-9]{64}$/i.test(hash)) throw invalidParams('Invalid artwork reference')
+      return { id: listingId(o), hash }
     },
     'market.communityListing': (params) => ({ id: listingId(fields(params)) }),
     'market.communityWorkflow': (params) => ({ id: listingId(fields(params)) }),
@@ -4640,7 +4656,28 @@ export function createValidators(platform: Platform): Validators {
     'sessions.deleteBotWork': session,
     'sessions.botWorkDelivery': (params) => {
       const o = fields(params)
+      if (o.op === 'receipt') {
+        return {
+          op: 'receipt' as const,
+          requestId: string(o, 'requestId', ID_CHARS),
+          botId: string(o, 'botId', ID_CHARS),
+          project: string(o, 'project', 4096),
+          agentId: agentId(o),
+        }
+      }
       const id = sessionId(o)
+      if (o.op === 'proof') {
+        if (typeof o.since !== 'number' || !Number.isSafeInteger(o.since) || o.since < 0)
+          throw invalidParams('Invalid evidence timestamp')
+        return {
+          sessionId: id,
+          op: 'proof' as const,
+          requestId: string(o, 'requestId', ID_CHARS),
+          botId: string(o, 'botId', ID_CHARS),
+          project: string(o, 'project', 4096),
+          since: o.since,
+        }
+      }
       if (o.op === 'read') return { sessionId: id, op: 'read' as const }
       if (o.op === 'clean') {
         if (o.why !== 'merged' && o.why !== 'discarded') {
@@ -4653,7 +4690,7 @@ export function createValidators(platform: Platform): Validators {
         if (!delivery) throw invalidParams('delivery must be a Bot delivery')
         return { sessionId: id, op: 'sync' as const, delivery }
       }
-      throw invalidParams('op must be read, sync or clean')
+      throw invalidParams('Unknown work delivery operation')
     },
     'sessions.dispatchRemote': (params) => {
       const o = fields(params)
@@ -5004,6 +5041,18 @@ export function createValidators(platform: Platform): Validators {
     'bots.cancelRequest': (params) => ({
       requestId: string(fields(params), 'requestId', ID_CHARS),
     }),
+    'bots.items': (params) => {
+      const o = fields(params)
+      const action = parseBotItemAction(o.action)
+      if (!action) throw invalidParams('Invalid Bot item action.')
+      return { botId: string(o, 'botId', ID_CHARS), action }
+    },
+    'bots.reviewWork': (params) => {
+      const o = fields(params)
+      const action = parseBotReviewAction(o.action)
+      if (!action || action.kind === 'assess') throw invalidParams('Invalid review action')
+      return { botId: string(o, 'botId', ID_CHARS), action }
+    },
     'bots.deliveryAction': (params) => {
       const o = fields(params)
       if (!isBotDeliveryAction(o.action)) throw invalidParams('action is not a delivery action.')

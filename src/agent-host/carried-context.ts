@@ -43,6 +43,7 @@ export interface RenderedTurn {
   number: number
   agentId: AgentId
   user: string
+  userEntryId?: string
   assistant: string
   /** Earlier steps before the turn's final agent reply, when the turn has both. */
   steps?: string
@@ -463,6 +464,7 @@ export function threadTurns(
   agentName: (agentId: AgentId) => string,
   detail: ToolDetail = SWITCH_DETAIL,
   after?: string,
+  includeOriginals = false,
 ): RenderedTurn[] {
   const turns: RenderedTurn[] = []
   let agentId = firstAgent
@@ -502,6 +504,15 @@ export function threadTurns(
         number: turns.length + 1,
         agentId,
         user: contentText(entry.content),
+        ...(includeOriginals &&
+        !entry.from &&
+        !entry.kettu &&
+        !entry.channel &&
+        !entry.approval &&
+        !entry.shown &&
+        entry.content.some((c) => c.type === 'text' && c.text.trim())
+          ? { userEntryId: entry.id }
+          : {}),
         assistant: '',
       })
       continue

@@ -155,9 +155,12 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
     if (document.visibilityState === 'visible') link.wake()
   })
   window.addEventListener('online', () => link.wake())
-  // Another network, as Wi-Fi joined or left: the routes are compared again.
+  // The browser also fires change when its RTT or throughput estimate changes.
+  // A route comparison can itself change those estimates.
   const connection = (navigator as Navigator & { connection?: EventTarget }).connection
-  connection?.addEventListener('change', () => link.wake())
+  connection?.addEventListener('change', () => {
+    if (!document.hidden) link.ping()
+  })
 
   const remember = (next: { name: string; deviceName: string }, welcome: Welcome | null): void => {
     if (!welcome && next.name === known.name && next.deviceName === known.deviceName) return

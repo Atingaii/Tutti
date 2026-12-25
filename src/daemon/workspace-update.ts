@@ -1,6 +1,6 @@
 // Run outside the daemon's systemd unit so replacing it cannot interrupt the installer.
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -88,6 +88,19 @@ async function waitForRestart(directory: string, wait: boolean, resume: boolean)
   }
 }
 
+const INSTALLER_LIMIT = 32 * 1024
+const SIGNATURE_SIZE = 64
+
+async function updateHelper(): Promise<string | null> {
+  if (process.platform !== 'linux' || (process.arch !== 'x64' && process.arch !== 'arm64'))
+    return null
+  const arch = process.arch === 'x64' ? 'amd64' : 'arm64'
+  const helper = path.join(__dirname, `tutti-update-${arch}`)
+  const stat = await lstat(helper).catch(() => null)
+  if (!stat?.isFile() || stat.uid !== process.getuid?.()) return null
+  return [0o700, 0o750, 0o755].includes(stat.mode & 0o7777) ? helper : null
+}
+
 async function download(url: string): Promise<Buffer> {
   const { stdout } = await exec(
     'curl',
@@ -102,9 +115,35 @@ async function download(url: string): Promise<Buffer> {
       '30',
       url,
     ],
-    { encoding: 'buffer', maxBuffer: 32 * 1024 },
+    { encoding: 'buffer', maxBuffer: INSTALLER_LIMIT },
   )
   return stdout
+}
+
+async function downloadRelease(origin: string, key: string) {
+  const helper = await updateHelper()
+  if (helper) {
+    try {
+      const { stdout } = await exec(helper, ['release', origin, key], {
+        encoding: 'buffer',
+        maxBuffer: INSTALLER_LIMIT + SIGNATURE_SIZE,
+        timeout: 35_000,
+      })
+      // Keep the signature attached so the caller authenticates the exact bytes it will run.
+      return {
+        signature: stdout.subarray(0, SIGNATURE_SIZE),
+        installer: stdout.subarray(SIGNATURE_SIZE),
+      }
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error && error.code
+      // Only an unavailable helper or a curl-specific network configuration allows fallback.
+      if (code !== 78 && code !== 'ENOENT' && code !== 'EACCES')
+        throw new Error('Workspace release download or verification failed', { cause: error })
+    }
+  }
+  const url = `${origin}/workspace/install.sh`
+  const [installer, signature] = await Promise.all([download(url), download(url + '.sig')])
+  return { installer, signature }
 }
 
 async function prepareMigration(
@@ -117,8 +156,7 @@ async function prepareMigration(
 ) {
   const binding = await readWorkspaceBinding(directory)
   if (!binding || binding.origin !== from) throw new Error('Workspace binding changed')
-  const url = `${to}/workspace/install.sh`
-  const [installer, signature] = await Promise.all([download(url), download(url + '.sig')])
+  const { installer, signature } = await downloadRelease(to, key)
   verifyMigrationRelease(installer, signature, key, from, to, revision)
   await writeFileAtomic(staged, JSON.stringify({ ...binding, origin: to }), 0o600)
   await writeFileAtomic(
@@ -195,8 +233,7 @@ async function main(): Promise<void> {
     .trim()
     .split('\n')
   if (!key) throw new Error('Missing workspace update key')
-  const url = `${binding.origin}/workspace/install.sh`
-  const [installer, signature] = await Promise.all([download(url), download(url + '.sig')])
+  const { installer, signature } = await downloadRelease(binding.origin, key)
   if (!workspaceRelease(installer, signature, key, binding.origin, Number(installed), confirmed))
     return
   const work =

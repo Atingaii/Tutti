@@ -432,3 +432,29 @@ describe('Channel', () => {
     ])
   })
 })
+
+it('signals progress between authenticated frames without delivering a partial reply', async () => {
+  const [sender, receiver] = await connect()
+  const frames: Uint8Array[] = []
+  const progress = vi.fn()
+  const message = vi.fn()
+  const end = vi.fn()
+  const remote = new Channel(sender, {
+    write: (frame) => frames.push(frame),
+    message: vi.fn(),
+    end,
+  })
+  const client = new Channel(receiver, { write: vi.fn(), message, progress, end })
+  const body = bytes(MAX_PAYLOAD * 3)
+  await remote.send({ kind: 'bytes', stream: 1, data: body })
+  expect(frames.length).toBeGreaterThan(2)
+  for (const [i, frame] of frames.slice(0, -1).entries()) {
+    await client.receive(frame)
+    expect(progress).toHaveBeenCalledTimes(i + 1)
+    expect(message).not.toHaveBeenCalled()
+  }
+  await client.receive(frames.at(-1)!)
+  expect(end).not.toHaveBeenCalled()
+  expect(message).toHaveBeenCalledTimes(1)
+  expect(progress).toHaveBeenCalledTimes(frames.length - 1)
+})

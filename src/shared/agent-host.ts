@@ -102,7 +102,7 @@ import type {
   BotView,
   BotWebhookInput,
   BotWorkDeliveryAnswer,
-  BotWorkDeliveryOp,
+  BotWorkDeliveryParams,
   BotMemoryProposal,
   BotSpaceList,
   BotWorkspaceEntry,
@@ -192,6 +192,7 @@ import type {
   ListingChange,
   MarketAccount,
   MarketDirectorySort,
+  MarketIconType,
   MarketProblem,
   MarketPublished,
   MarketPublisher,
@@ -2243,6 +2244,7 @@ export interface HostContract {
   // of `kind` when given, read again after a few minutes or on `refresh`. Reads no file of any.
   'market.community': {
     params: {
+      deferArtwork?: boolean
       q?: string
       kind?: PublishableKind
       category?: string
@@ -2253,6 +2255,10 @@ export interface HostContract {
       refresh?: boolean
     }
     result: CommunityDirectory
+  }
+  'market.communityArtwork': {
+    params: { id: string; hash: string }
+    result: { type: MarketIconType; bytes: ArrayBuffer } | null
   }
   'market.communityListing': { params: { id: string }; result: CommunityListing }
   // A workflow listing's flow for its page, before it is added: only the current version's
@@ -2556,6 +2562,14 @@ export interface HostContract {
   'bots.retryPending': { params: { requestId: string }; result: BotRequest }
   'bots.cancelRequest': { params: { requestId: string }; result: BotRequest }
   /** The user's answer on a delivery card. */
+  'bots.items': {
+    params: { botId: string; action: import('./bot-items').BotItemAction }
+    result: import('./bot-items').BotItemResult
+  }
+  'bots.reviewWork': {
+    params: { botId: string; action: import('./bot-review').BotReviewAction }
+    result: BotRequest
+  }
   'bots.deliveryAction': {
     params: { requestId: string; action: BotDeliveryAction }
     result: BotRequest
@@ -3426,7 +3440,7 @@ export interface HostContract {
   }
   /** The delivery of a Bot work session another computer started: read, answered or cleaned up there. */
   'sessions.botWorkDelivery': {
-    params: { sessionId: string } & BotWorkDeliveryOp
+    params: BotWorkDeliveryParams
     result: BotWorkDeliveryAnswer
   }
   // 主机侧统一手动跨机委派入口（收编原前端 localStorage 跨机委派逻辑）。
@@ -4523,6 +4537,7 @@ export const HOST_METHODS = [
   'market.publishDrafts',
   'market.discardPublishDraft',
   'market.community',
+  'market.communityArtwork',
   'market.communityListing',
   'market.communityWorkflow',
   'market.communityInstalled',
@@ -4708,6 +4723,8 @@ export const HOST_METHODS = [
   'bots.dispatch',
   'bots.retryPending',
   'bots.cancelRequest',
+  'bots.items',
+  'bots.reviewWork',
   'bots.deliveryAction',
   'bots.moveRequest',
   'bots.moveToFront',

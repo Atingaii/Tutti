@@ -1,0 +1,74 @@
+{
+  "source": "synthetic",
+  "conditions": "Scripted paired event traces. Times are simulated milliseconds. No live agents, models, telemetry, or measured performance. Token usage and model IDs are unavailable.",
+  "tasks": [
+    {
+      "id": "onboarding",
+      "goal": "Check onboarding and the existing pairing on the same version. Do not merge.",
+      "required": ["command", "legacy"],
+      "baseline": [
+        { "at": 0, "type": "call" },
+        { "at": 1, "type": "execute", "intent": "implement" },
+        { "at": 2, "type": "report" },
+        { "at": 3, "type": "check", "version": "A", "passed": ["command"] },
+        { "at": 4, "type": "complete", "version": "A" },
+        { "at": 5, "type": "open", "session": "worker" },
+        { "at": 6, "type": "follow-up" },
+        { "at": 7, "type": "call" },
+        { "at": 8, "type": "execute", "intent": "verify" },
+        { "at": 9, "type": "report" },
+        { "at": 10, "type": "check", "version": "C", "passed": ["command", "legacy"] },
+        { "at": 11, "type": "accept", "version": "C" },
+        { "at": 12, "type": "complete", "version": "C" }
+      ],
+      "enhanced": [
+        { "at": 0, "type": "call" },
+        { "at": 1, "type": "execute", "intent": "implement" },
+        { "at": 2, "type": "report" },
+        { "at": 3, "type": "check", "version": "A", "passed": ["command"] },
+        { "at": 4, "type": "call" },
+        { "at": 5, "type": "execute", "intent": "verify" },
+        { "at": 6, "type": "report" },
+        { "at": 7, "type": "check", "version": "C", "passed": ["command", "legacy"] },
+        { "at": 8, "type": "accept", "version": "C" },
+        { "at": 9, "type": "complete", "version": "C" }
+      ]
+    },
+    {
+      "id": "reconnect",
+      "goal": "Draft one release note after reconnect.",
+      "required": ["draft"],
+      "baseline": [
+        { "at": 0, "type": "call" },
+        { "at": 1, "type": "execute", "intent": "draft" },
+        { "at": 2, "type": "execute", "intent": "draft" },
+        { "at": 3, "type": "report" },
+        { "at": 4, "type": "check", "version": "D", "passed": ["draft"] },
+        { "at": 5, "type": "accept", "version": "D" },
+        { "at": 6, "type": "complete", "version": "D" }
+      ],
+      "enhanced": [
+        { "at": 0, "type": "call" },
+        { "at": 1, "type": "execute", "intent": "draft" },
+        { "at": 2, "type": "report" },
+        { "at": 3, "type": "call" },
+        { "at": 4, "type": "check", "version": "D", "passed": ["draft"] },
+        { "at": 5, "type": "accept", "version": "D" },
+        { "at": 6, "type": "complete", "version": "D" }
+      ]
+    },
+    {
+      "id": "offline",
+      "goal": "Verify the unavailable remote artifact.",
+      "required": ["artifact"],
+      "baseline": [
+        { "at": 0, "type": "call" },
+        { "at": 1, "type": "report" }
+      ],
+      "enhanced": [
+        { "at": 0, "type": "call" },
+        { "at": 1, "type": "report" }
+      ]
+    }
+  ]
+}

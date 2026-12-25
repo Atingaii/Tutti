@@ -2,7 +2,8 @@
 // anti-loop / anti-spam guardrails, brief seeding, work routing isolation, and
 // SessionManager.isUserBotMainTurn gating.
 
-import { mkdtemp, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1542,5 +1543,1256 @@ describe('BotManager auto-archive finished Bot work (#7038)', () => {
       lastTurnReason: 'end_turn',
     })
     expect(archivedIds).not.toContain('routine-sess-1')
+  })
+})
+
+describe('Bot acceptance and execution order', () => {
+  let dir: string
+  let h: ReturnType<typeof createHarness>
+  let manager: BotManager
+  let botId: string
+  let sessionId: string
+  let version: string
+  let checkCount: number
+
+  const requirements = {
+    constraints: ['Do not merge'],
+    done_when: [
+      { text: 'One command enrollment', evidence: 'test-enroll' },
+      { text: 'Existing pairs still work', evidence: 'test-legacy' },
+    ],
+  }
+
+  function job(title = 'Enroll') {
+    return {
+      botId,
+      projectPath: '/Users/dev/app',
+      title,
+      prompt: title,
+      targetHostId: null,
+      source: { kind: 'main' as const, sessionId },
+    }
+  }
+
+  async function finish(id: string) {
+    await manager.onLocalSessionUpdate({
+      sessionId: id,
+      status: 'ready',
+      permissionCount: 0,
+      lastTurnEndedAt: Date.now(),
+      lastTurnReason: 'end_turn',
+    })
+  }
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-review-'))
+    h = createHarness(dir)
+    version = 'A'
+    checkCount = 1
+    h.bridge.readBotProof = async (query) => ({
+      requestId: query.requestId,
+      sessionId: query.sessionId,
+      hostId: query.hostId,
+      project: query.project,
+      version,
+      evidence: requirements.done_when.slice(0, checkCount).map((c, i) => ({
+        id: version + i,
+        entryId: 'entry-' + version + i,
+        method: 'command' as const,
+        outcome: 'passed' as const,
+        label: c.evidence,
+        version,
+        at: Date.now(),
+      })),
+    })
+    manager = h.makeManager()
+    const bot = await manager.create({
+      name: 'Ops',
+      handle: 'ops',
+      agentId: 'claude-code',
+      roleMarkdown: '# Keep me',
+      grants: [
+        { kind: 'project', hostId: null, path: '/Users/dev/app', name: 'app', level: 'commands' },
+      ],
+    })
+    botId = bot.id
+    sessionId = (await manager.sendMain({ botId, text: 'Plan the rollout.' })).sessionId
+  })
+
+  afterEach(async () => {
+    await h.disposeAll()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  it('rejects an attempt to substitute a narrower review or redirect reviewed work during retry', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    await finish(r.sessionId!)
+    await expect(
+      manager.dispatch({
+        ...job('Weaker'),
+        retryOf: r.id,
+        acceptance: { done_when: requirements.done_when.slice(0, 1) },
+      }),
+    ).rejects.toThrow()
+    await expect(
+      manager.dispatch({ ...job('Elsewhere'), retryOf: r.id, workspace: true }),
+    ).rejects.toThrow()
+    const retried = await manager.dispatch({ ...job('Retry'), retryOf: r.id })
+    expect(retried.acceptance?.constraints).toEqual(requirements.constraints)
+    expect(retried.acceptance?.criteria).toHaveLength(2)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([false, true])(
+    'allows one concurrent retry of the current reviewed attempt (workspace %s)',
+    async (workspace) => {
+      await manager.update(botId, { coordination: { enabled: true } })
+      const r = await manager.dispatch({
+        ...job(),
+        workspace: workspace || undefined,
+        acceptance: requirements,
+      })
+      await finish(r.sessionId!)
+      const results = await Promise.allSettled(
+        [1, 2].map((n) =>
+          manager.dispatch({
+            ...job('Retry ' + n),
+            workspace: workspace || undefined,
+            retryOf: r.id,
+          }),
+        ),
+      )
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+      expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+    },
+  )
+
+  it('retains scoped owner corrections on retries and refuses an unrelated successful test or a document', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const item = (await manager.items(botId, { kind: 'create', title: 'Caller support' })).item!
+    const r = await manager.dispatch({ ...job(), itemId: item.id, acceptance: requirements })
+    await finish(r.sessionId!)
+    const result = () =>
+      manager.reviewWork(
+        botId,
+        {
+          kind: 'assess',
+          requestId: r.id,
+          revision: 1,
+          version: 'A',
+          findings: [
+            {
+              criterionId: r.acceptance!.criteria[1]!.id,
+              outcome: 'passed',
+              evidenceRefs: ['A0'],
+              reason: 'OK',
+            },
+          ],
+        },
+        sessionId,
+      )
+    await expect(result()).rejects.toThrow()
+    const original = h.bridge.readBotProof!
+    h.bridge.readBotProof = async (q) => {
+      const proof = await original(q)
+      return (
+        proof && {
+          ...proof,
+          evidence: proof.evidence.map((e) => ({
+            ...e,
+            method: 'document' as const,
+            label: 'Document test-legacy lines 1-20',
+          })),
+        }
+      )
+    }
+    await expect(result()).rejects.toThrow()
+    const linked = (await manager.items(botId, { kind: 'detail', itemId: item.id })).item!
+    await manager.items(botId, {
+      kind: 'decide',
+      itemId: item.id,
+      revision: linked.revision,
+      state: 'constraint',
+      requestId: r.id,
+      text: 'Preserve Linux support',
+    })
+    const newer = await manager.dispatch({ ...job('Retry'), retryOf: r.id })
+    expect(newer.acceptance?.itemConstraints).toEqual(['Preserve Linux support'])
+    expect(vi.mocked(h.bridge.createWorkSession).mock.calls.at(-1)?.[0].prompt).toContain(
+      'Preserve Linux support',
+    )
+  })
+
+  it('drops protected reports when their project grant is revoked during debounce', async () => {
+    await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+    const r = await manager.dispatch({ ...job(), level: 'read', acceptance: requirements })
+    const other = await manager.dispatch({
+      ...job('Other'),
+      level: 'read',
+      workspace: true,
+      acceptance: requirements,
+    })
+    h.bridge.readLatestReply = async (id) =>
+      id === r.sessionId ? 'Private review result' : 'Public completion'
+    await finish(r.sessionId!)
+    await manager.update(botId, { grants: [] })
+    await finish(other.sessionId!)
+    await expect(
+      manager.reviewWork(botId, { kind: 'inspect', requestId: r.id, revision: 1 }),
+    ).rejects.toThrow()
+    await vi.waitFor(() =>
+      expect(h.sentMessages.map((m) => m.text).join(' ')).toContain('Public completion'),
+    )
+    expect(h.sentMessages.map((m) => m.text).join(' ')).not.toContain('Private review result')
+  })
+
+  it('rejects the previous ready update on a rearmed session', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    const previous = {
+      sessionId: r.sessionId!,
+      status: 'ready' as const,
+      permissionCount: 0,
+      lastTurnEndedAt: Date.now(),
+      lastTurnReason: 'end_turn' as const,
+    }
+    await manager.onLocalSessionUpdate(previous)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await manager.reviewWork(botId, { kind: 'supplement', requestId: r.id, revision: 1 })
+    await manager.onLocalSessionUpdate(previous)
+    expect(r.status).toBe('running')
+    await finish(r.sessionId!)
+    expect(r.status).toBe('delivered')
+  })
+
+  it('keeps a cancellation when a gated session returns after its claim was cancelled', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    checkCount = 2
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    const d = await manager.dispatch({
+      ...job('Release draft'),
+      after: r.id,
+      afterRequirement: 'accepted',
+    })
+    await finish(r.sessionId!)
+    const pending = Promise.withResolvers<{ sessionId: string; branch: null }>()
+    const create = vi.mocked(h.bridge.createWorkSession)
+    create.mockImplementationOnce(() => pending.promise)
+    const stop = vi.fn(async () => {})
+    h.bridge.stopSession = stop
+    await approveBoth(r.id)
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2))
+    await manager.cancelRequest(d.id)
+    pending.resolve({ sessionId: 'late', branch: null })
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledWith('late'))
+    expect(d.status).toBe('cancelled')
+    await finish('late')
+    expect(d.status).toBe('cancelled')
+  })
+
+  it('reconciles a lost supplement receipt only with the original completed prompt after restart', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const work = await manager.dispatch({ ...job(), acceptance: requirements })
+    await finish(work.sessionId!)
+    let sent = ''
+    const originalSend = h.bridge.sendMessage
+    h.bridge.sendMessage = async (id, content, options) => {
+      if (id !== work.sessionId) return originalSend(id, content, options)
+      sent = content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('')
+      throw new Error('Lost acknowledgement')
+    }
+    const supplement = { kind: 'supplement' as const, requestId: work.id, revision: 1 }
+    await expect(manager.reviewWork(botId, supplement)).rejects.toThrow()
+    expect(sent).toContain('Supply the missing evidence')
+    await manager.dispose()
+    manager = h.makeManager()
+    const lookup = () => manager.reviewWork(botId, { ...supplement, kind: 'recheck' })
+    await expect(manager.reviewWork(botId, supplement)).rejects.toThrow()
+    await expect(lookup()).rejects.toThrow()
+    const read = h.bridge.readBotProof!
+    let fingerprint = createHash('sha256').update('wrong prompt').digest('hex')
+    h.bridge.readBotProof = async (q) => ({ ...(await read(q))!, followUp: fingerprint })
+    await expect(lookup()).rejects.toThrow()
+    fingerprint = createHash('sha256').update(sent).digest('hex')
+    expect((await lookup()).acceptance).toMatchObject({
+      revision: 2,
+      state: 'reviewing',
+      supplements: 1,
+    })
+    expect(
+      (await manager.workOf(botId)).find((r) => r.id === work.id)?.acceptance?.pendingSend,
+    ).toBeUndefined()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  async function releasedRead(question = false, second = false) {
+    await manager.update(botId, {
+      coordination: { enabled: true, releaseApproval: true },
+      limits: { maxConcurrent: 1 },
+    })
+    const req = await manager.dispatch({
+      ...job('Checked read'),
+      level: 'read',
+      acceptance: requirements,
+    })
+    const peer = second ? await manager.dispatch({ ...job('Other'), level: 'read' }) : null
+    const requestId = 'read-permission'
+    const snapshot: Parameters<BotManager['onWorkPermissionRequested']>[0] = {
+      botId,
+      workSessionId: req.sessionId!,
+      requestId,
+      toolEntryId: 'read-step',
+      toolTitle: 'Inspect current version',
+      toolKind: 'read',
+      agentId: req.agentId,
+      hostId: null,
+      hostName: 'Test Mac',
+      projectPath: req.projectPath,
+      locations: [],
+      requiresUser: !question,
+      reason: question ? 'question' : 'risky',
+      permission: {
+        requestId,
+        risk: 'risky',
+        options: question ? [] : [{ id: 'allow', kind: 'allow_once', name: 'Allow' }],
+        ...(question
+          ? {
+              questions: [
+                {
+                  question: 'Color?',
+                  secret: false,
+                  allowsText: true,
+                  header: 'Color',
+                  options: [],
+                  multiSelect: false,
+                },
+              ],
+            }
+          : {}),
+      },
+    }
+    h.bridge.canYieldApproval = (id, pid) => id === req.sessionId && pid === requestId
+    h.bridge.pendingWorkPermissions = () => [snapshot]
+    h.bridge.workState = () => ({
+      status: 'awaiting_permission',
+      permissionCount: 1,
+      error: null,
+      lastTurnEndedAt: null,
+      workPending: false,
+    })
+    h.bridge.isSessionWaiting = () => true
+    h.bridge.addBotWorkRequestEntry = async () => 'escalation'
+    h.bridge.respondWorkPermission = vi.fn(async () => ({
+      optionId: 'allow',
+      kind: 'allow_once' as const,
+    }))
+    await manager.onWorkPermissionRequested(snapshot)
+    await manager.escalateWorkRequestFromBot({ botId, workSessionId: req.sessionId!, requestId })
+    await vi.waitFor(() => expect(req.status).toBe('approval_timeout'))
+    if (peer) await vi.waitFor(() => expect(peer.status).toBe('running'))
+    return { req, requestId, peer }
+  }
+
+  it('requires the current project grant when answering a released approval', async () => {
+    const { requestId } = await releasedRead()
+    await manager.update(botId, { grants: [] })
+    await expect(
+      manager.answerEscalatedWorkRequest(sessionId, requestId, { optionId: 'allow' }),
+    ).rejects.toThrow()
+    expect(h.bridge.respondWorkPermission).not.toHaveBeenCalled()
+  })
+
+  it('queues an answered question until the released read can reacquire its one slot', async () => {
+    const { req, requestId, peer } = await releasedRead(true, true)
+    const answer = { answers: [{ question: 0, choices: [], text: 'Blue' }] }
+    await manager.answerEscalatedWorkRequest(sessionId, requestId, answer)
+    expect(h.bridge.respondWorkPermission).not.toHaveBeenCalled()
+    expect(req.status).toBe('queued')
+    await expect(
+      manager.answerWorkPermissionFromUser(req.sessionId!, requestId, answer),
+    ).rejects.toThrow()
+    await finish(peer!.sessionId!)
+    await vi.waitFor(() => expect(h.bridge.respondWorkPermission).toHaveBeenCalledTimes(1))
+    expect(req.status).toBe('running')
+  })
+
+  it('does not resume a released permission for a replaced revision', async () => {
+    const { req, requestId } = await releasedRead()
+    await manager.reviewWork(botId, {
+      kind: 'revise',
+      requestId: req.id,
+      revision: 1,
+      acceptance: { ...requirements, constraints: ['No writes'] },
+    })
+    await expect(
+      manager.answerEscalatedWorkRequest(sessionId, requestId, { optionId: 'allow' }),
+    ).rejects.toThrow()
+    expect(h.bridge.respondWorkPermission).not.toHaveBeenCalled()
+  })
+
+  it('keeps old results invalid when the owner retries a cancelled delivery through the card', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    checkCount = 2
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    await finish(r.sessionId!)
+    await approveBoth(r.id)
+    await manager.cancelRequest(r.id)
+    await manager.update(botId, { coordination: { enabled: false } })
+    await expect(manager.retryPending(r.id)).rejects.toThrow()
+    await manager.update(botId, { coordination: { enabled: true } })
+    const next = await manager.retryPending(r.id)
+    expect(next.id).not.toBe(r.id)
+    expect(next.attempt).toBe(2)
+    expect(next.acceptance).toMatchObject({ revision: 2, state: 'pending' })
+    expect(next.acceptance?.proof).toBeUndefined()
+    await expect(manager.retryPending(r.id)).rejects.toThrow()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not let a cancelled unknown receipt occupy the only slot forever', async () => {
+    await manager.update(botId, { coordination: { enabled: true }, limits: { maxConcurrent: 1 } })
+    checkCount = 2
+    const r = await manager.dispatch({ ...job(), level: 'read', acceptance: requirements })
+    const d = await manager.dispatch({
+      ...job('Draft'),
+      level: 'read',
+      after: r.id,
+      afterRequirement: 'accepted',
+    })
+    await finish(r.sessionId!)
+    vi.mocked(h.bridge.createWorkSession).mockRejectedValueOnce(new Error('Lost reply'))
+    await approveBoth(r.id)
+    await vi.waitFor(() => expect(d.gate?.phase).toBe('unknown'))
+    await manager.cancelRequest(d.id)
+    const independent = await manager.dispatch({ ...job('Another check'), level: 'read' })
+    expect(independent.status).toBe('running')
+    expect(d.status).toBe('cancelled')
+    await expect(manager.retryPending(d.id)).rejects.toThrow()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(3)
+  })
+
+  it('rejects a prior success after the latest check of the same target fails', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const read = h.bridge.readBotProof!
+    h.bridge.readBotProof = async (q) => {
+      const proof = await read(q)
+      if (proof)
+        proof.evidence.push({
+          ...proof.evidence[0]!,
+          id: 'latest',
+          entryId: 'later',
+          outcome: 'failed',
+        })
+      return proof
+    }
+    const r = await manager.dispatch({
+      ...job(),
+      acceptance: { done_when: requirements.done_when.slice(0, 1) },
+    })
+    await finish(r.sessionId!)
+    await expect(approveBoth(r.id)).rejects.toThrow()
+    expect(r.acceptance?.state).not.toBe('passed')
+  })
+
+  it('records the independent review before the worker can start', async () => {
+    await manager.update(botId, {
+      coordination: { enabled: true, independentReview: true, reviewer: { agentId: 'codex' } },
+    })
+    checkCount = 2
+    const r = await manager.dispatch({ ...job(), level: 'read', acceptance: requirements })
+    await finish(r.sessionId!)
+    let recorded = false
+    vi.mocked(h.bridge.createWorkSession).mockImplementationOnce(async (p) => {
+      const data = JSON.parse(await readFile(path.join(dir, 'state', 'bots-requests.json'), 'utf8'))
+      recorded = data.requests.some(
+        (row: { id: string; acceptance?: { reviewerId: string } }) =>
+          row.id === r.id && row.acceptance?.reviewerId === p.bot.requestId,
+      )
+      return { sessionId: 'reviewer', branch: null }
+    })
+    await manager.reviewWork(botId, { kind: 'review', requestId: r.id, revision: 1 })
+    expect(recorded).toBe(true)
+  })
+
+  it('keeps legacy after and rejects opt-in parameters without a coordinating Bot', async () => {
+    await expect(manager.dispatch({ ...job(), acceptance: requirements })).rejects.toThrow()
+    const first = await manager.dispatch(job())
+    const second = await manager.dispatch({ ...job('Draft'), after: first.id })
+    await finish(first.sessionId!)
+    await vi.waitFor(() => expect(second.status).toBe('running'))
+    expect(first.acceptance).toBeUndefined()
+  })
+
+  it('keeps a held draft out of old queues and admits it only on a complete revision', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const first = await manager.dispatch({ ...job(), acceptance: requirements })
+    const draft = await manager.dispatch({
+      ...job('Draft'),
+      after: first.id,
+      afterRequirement: 'accepted',
+    })
+    await finish(first.sessionId!)
+    const inspect = () =>
+      manager.reviewWork(botId, { kind: 'inspect', requestId: first.id, revision: 1 })
+    const assess = async (count: number) => {
+      const { acceptance: a } = await inspect()
+      return manager.reviewWork(
+        botId,
+        {
+          kind: 'assess',
+          requestId: first.id,
+          revision: a!.revision,
+          version: a!.proof!.version,
+          findings: a!.criteria.slice(0, count).map((c, i) => ({
+            criterionId: c.id,
+            outcome: 'passed',
+            evidenceRefs: [a!.proof!.evidence[i]!.id],
+            reason: 'Executed ' + c.evidence,
+          })),
+        },
+        sessionId,
+      )
+    }
+    const partial = await assess(1)
+    expect(partial.acceptance!.criteria.map((c) => c.outcome)).toEqual(['passed', 'unverified'])
+    expect(draft.sessionId).toBeNull()
+    const disk = JSON.parse(await readFile(path.join(dir, 'state', 'bots-requests.json'), 'utf8'))
+    expect(disk.requests.map((r: { id: string }) => r.id)).not.toContain(draft.id)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    await h.disposeAll()
+    manager = h.makeManager()
+    await manager.load()
+    expect((await inspect()).acceptance?.state).not.toBe('passed')
+    version = 'C'
+    checkCount = 2
+    await manager.reviewWork(botId, { kind: 'recheck', requestId: first.id, revision: 1 })
+    await expect(
+      manager.reviewWork(
+        botId,
+        { kind: 'assess', requestId: first.id, revision: 1, version: 'A', findings: [] },
+        sessionId,
+      ),
+    ).rejects.toThrow()
+    expect((await assess(2)).acceptance?.state).toBe('passed')
+    await vi.waitFor(() => expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2))
+    expect((await manager.workOf(botId)).find((r) => r.id === draft.id)?.status).toBe('running')
+    await assess(2)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+  })
+
+  it('batches independent delivery reports without waiting for the dependent draft', async () => {
+    await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+    const a = await manager.dispatch({ ...job('A'), acceptance: requirements })
+    const b = await manager.dispatch({ ...job('B'), acceptance: requirements })
+    const draft = await manager.dispatch({
+      ...job('Draft'),
+      after: a.id,
+      afterRequirement: 'accepted',
+    })
+    const count = h.sentMessages.length
+    await finish(a.sessionId!)
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    expect(h.sentMessages).toHaveLength(count)
+    await finish(b.sessionId!)
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+    expect(h.sentMessages.at(-1)?.text).toContain(a.id)
+    expect(h.sentMessages.at(-1)?.text).toContain(b.id)
+    expect(draft.sessionId).toBeNull()
+  })
+
+  it('honors the stored maximum wait for a partial batch without waking for an empty one', async () => {
+    const policy = { enabled: true, batchReports: true, batchMinutes: 15 }
+    await expect(
+      manager.update(botId, { coordination: { ...policy, batchMinutes: -1 } }),
+    ).rejects.toThrow()
+    await manager.update(botId, { coordination: policy })
+    await h.disposeAll()
+    let now = Date.now()
+    manager = h.makeManager({ now: () => now, reportDebounceMs: 20 })
+    await manager.load()
+    const a = await manager.dispatch({ ...job('A'), acceptance: requirements })
+    const b = await manager.dispatch({ ...job('B'), acceptance: requirements })
+    const count = h.sentMessages.length
+    await finish(a.sessionId!)
+    now += 15 * 60_000 - 150
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(h.sentMessages).toHaveLength(count)
+    now += 150
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+    expect(h.sentMessages.at(-1)?.text).toContain(a.id)
+    expect(h.sentMessages.at(-1)?.text).not.toContain(b.id)
+    await finish(b.sessionId!)
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 2))
+    expect(h.sentMessages.at(-1)?.text).toContain(b.id)
+    expect(h.sentMessages.at(-1)?.text).not.toContain(a.id)
+  })
+
+  it('does not turn missing or unrelated execution results into a pass', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    for (const invalid of [
+      [],
+      [{ text: 'a', evidence: 'b', required: false }],
+      [
+        { text: 'A', evidence: '1' },
+        { text: ' a ', evidence: '2' },
+      ],
+    ]) {
+      await expect(
+        manager.dispatch({ ...job(), acceptance: { done_when: invalid } }),
+      ).rejects.toThrow()
+    }
+    const first = await manager.dispatch({ ...job(), acceptance: requirements })
+    await finish(first.sessionId!)
+    const a = first.acceptance!
+    const review = {
+      kind: 'assess' as const,
+      requestId: first.id,
+      revision: a.revision,
+      version: 'A',
+      findings: [
+        {
+          criterionId: a.criteria[1]!.id,
+          outcome: 'passed' as const,
+          evidenceRefs: ['invented'],
+          reason: 'done',
+        },
+      ],
+    }
+    await expect(manager.reviewWork(botId, review, sessionId)).rejects.toThrow()
+    await expect(manager.reviewWork(botId, review, 'unrelated')).rejects.toThrow()
+    await expect(manager.reviewWork(botId, review)).rejects.toThrow()
+    await manager.update(botId, { grants: [] })
+    await expect(
+      manager.reviewWork(botId, { kind: 'inspect', requestId: first.id, revision: 1 }),
+    ).rejects.toThrow()
+    expect(
+      (await manager.list()).requests.find((r) => r.id === first.id)?.acceptance,
+    ).toBeUndefined()
+  })
+
+  it('keeps paused downstream work out of the executable ledger and observes writer contention', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    const d = await manager.dispatch({ ...job('Draft'), after: r.id, afterRequirement: 'accepted' })
+    await expect(
+      manager.dispatch({
+        ...job('Cycle'),
+        retryOf: r.id,
+        after: d.id,
+        afterRequirement: 'accepted',
+      }),
+    ).rejects.toThrow()
+    await manager.update(botId, { coordination: { enabled: false } })
+    await finish(r.sessionId!)
+    await manager.retryPending(d.id)
+    expect(d.sessionId).toBeNull()
+    await manager.update(botId, { coordination: { enabled: true } })
+    await manager.reviewWork(botId, { kind: 'recheck', requestId: r.id, revision: 1 })
+    await manager.cancelRequest(r.id)
+    await vi.waitFor(() => expect(d.status).toBe('failed'))
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('bounds requests for proof and invalidates prior evidence on rework of the original session', async () => {
+    await manager.update(botId, { coordination: { enabled: true, maxSupplements: 1 } })
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    await finish(r.sessionId!)
+    const act = { kind: 'supplement' as const, requestId: r.id, revision: 1 }
+    await manager.reviewWork(botId, act)
+    expect(h.sentMessages.at(-1)?.sessionId).toBe(r.sessionId)
+    expect(r.acceptance).toMatchObject({ revision: 2, supplements: 1 })
+    expect(r.acceptance?.proof).toBeUndefined()
+    await expect(manager.reviewWork(botId, act)).rejects.toThrow()
+    await finish(r.sessionId!)
+    const workerMessages = () => h.sentMessages.filter((m) => m.sessionId === r.sessionId)
+    const sent = workerMessages().length
+    await manager.reviewWork(botId, { ...act, revision: 2 })
+    expect(r.acceptance?.state).toBe('blocked')
+    expect(workerMessages()).toHaveLength(sent)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  async function approveBoth(requestId: string) {
+    const { acceptance: a } = await manager.reviewWork(botId, {
+      kind: 'inspect',
+      requestId,
+      revision: 1,
+    })
+    return manager.reviewWork(
+      botId,
+      {
+        kind: 'assess',
+        requestId,
+        revision: a!.revision,
+        version: a!.proof!.version,
+        findings: a!.criteria.map((c, i) => ({
+          criterionId: c.id,
+          outcome: 'passed',
+          evidenceRefs: [a!.proof!.evidence[i]!.id],
+          reason: 'Executed ' + c.evidence,
+        })),
+      },
+      sessionId,
+    )
+  }
+
+  it('prevents a retry without a gate from launching a held task as ordinary work', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    const d = await manager.dispatch({ ...job('Draft'), after: r.id, afterRequirement: 'accepted' })
+    await finish(r.sessionId!)
+    await expect(manager.dispatch({ ...job('Fallback'), retryOf: d.id })).rejects.toThrow()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    expect(d.supersededBy).toBeUndefined()
+    await manager.update(botId, { coordination: { enabled: false } })
+    await expect(manager.dispatch({ ...job('Fallback'), retryOf: d.id })).rejects.toThrow()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not accept a forged message when revising or release after the original has been deleted', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    let present = true
+    h.bridge.readBotMessages = async () =>
+      present
+        ? [
+            {
+              role: 'user',
+              text: 'Keep old clients working.',
+              at: Date.now(),
+              sessionId,
+              id: 'owner',
+            },
+          ]
+        : []
+    const r = await manager.dispatch({
+      ...job(),
+      acceptance: { ...requirements, message_id: 'owner' },
+    })
+    const d = await manager.dispatch({ ...job('Draft'), after: r.id, afterRequirement: 'accepted' })
+    checkCount = 2
+    await finish(r.sessionId!)
+    await expect(
+      manager.reviewWork(botId, {
+        kind: 'revise',
+        requestId: r.id,
+        revision: 1,
+        acceptance: { ...requirements, message_id: 'made-up' },
+      }),
+    ).rejects.toThrow()
+    present = false
+    await expect(approveBoth(r.id)).rejects.toThrow()
+    await manager.retryPending(d.id)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('resolves one attributable interrupted launch without sending the instruction again', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    checkCount = 2
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    const d = await manager.dispatch({ ...job('Draft'), after: r.id, afterRequirement: 'accepted' })
+    await finish(r.sessionId!)
+    vi.mocked(h.bridge.createWorkSession).mockRejectedValueOnce(new Error('transport lost'))
+    await approveBoth(r.id)
+    await vi.waitFor(() => expect(d.gate?.phase).toBe('unknown'))
+    await expect(manager.retryPending(d.id)).rejects.toThrow()
+    await h.disposeAll()
+    h.bridge.readBotReceipt = async (query) => ({ ...query, sessionId: 'recovered', branch: null })
+    h.bridge.workState = () => ({
+      status: 'running',
+      permissionCount: 0,
+      error: null,
+      lastTurnEndedAt: null,
+      workPending: true,
+    })
+    manager = h.makeManager()
+    await manager.load()
+    await vi.waitFor(async () => {
+      const draft = (await manager.list()).requests.find((q) => q.id === d.id)
+      expect(draft).toMatchObject({
+        sessionId: 'recovered',
+        gate: { phase: 'started' },
+        status: 'running',
+      })
+    })
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+    expect(h.sentMessages.filter((m) => m.sessionId === 'recovered')).toHaveLength(0)
+  })
+
+  it('does not use partial evidence for another criterion with a different explicit test target', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    await finish(r.sessionId!)
+    const a = r.acceptance!
+    await expect(
+      manager.reviewWork(
+        botId,
+        {
+          kind: 'assess',
+          requestId: r.id,
+          revision: a.revision,
+          version: 'A',
+          findings: a.criteria.map((c) => ({
+            criterionId: c.id,
+            outcome: 'passed',
+            evidenceRefs: ['A0'],
+            reason: 'all tests',
+          })),
+        },
+        sessionId,
+      ),
+    ).rejects.toThrow()
+    expect(r.acceptance?.state).not.toBe('passed')
+  })
+
+  it('keeps acceptance instructions and tools out of reports after disabling coordination', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    const before = h.sentMessages.length
+    await manager.update(botId, { coordination: { enabled: false } })
+    await finish(r.sessionId!)
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(before + 1))
+    expect(h.sentMessages.at(-1)?.text).not.toContain('review_bot_work')
+    expect(h.sentMessages.at(-1)?.text).toContain(r.id)
+  })
+
+  it.each(['reuse', 'retry', 'attach'])(
+    'matches both machines to C, ignores B and late reports, and releases the draft once (%s)',
+    async (path) => {
+      const retry = path === 'retry'
+      await h.disposeAll()
+      let remoteVersion = 'B'
+      let remoteAt = Date.now()
+      const calls: string[] = []
+      const extra: Partial<BotManagerDeps> = {
+        settings: () => ({ ...makeHostSettings(), autoArchiveFinishedBotWork: path === 'reuse' }),
+        remote: async (call) => {
+          calls.push(call.kind)
+          if (call.kind === 'list_targets')
+            return {
+              ok: true,
+              data: [
+                {
+                  hostId: 'other',
+                  name: 'Linux',
+                  platform: 'linux',
+                  online: true,
+                  self: false,
+                  projects: [{ path: '/srv/app', name: 'app' }],
+                  agents: [{ id: 'claude-code', name: 'Claude', ready: true, mcp: true }],
+                },
+              ],
+            }
+          if (call.kind === 'dispatch_session')
+            return {
+              ok: true,
+              data: {
+                sessionId:
+                  calls.filter((c) => c === 'dispatch_session').length === 1
+                    ? 'linux-test'
+                    : 'linux-retest',
+                branch: null,
+              },
+            }
+          if (call.kind === 'read_session_reply') return { ok: true, data: 'Test run ended.' }
+          if (call.kind === 'work_delivery' && call.op === 'proof')
+            return {
+              ok: true,
+              data: {
+                proof: {
+                  requestId: call.requestId,
+                  sessionId: call.sessionId,
+                  hostId: null,
+                  project: call.project,
+                  version: remoteVersion,
+                  evidence: requirements.done_when.map((c, i) => ({
+                    id: 'linux-' + remoteVersion + i,
+                    entryId: 'tool-' + i,
+                    method: 'command',
+                    outcome: 'passed',
+                    label: c.evidence,
+                    version: remoteVersion,
+                    at: remoteAt,
+                  })),
+                },
+              },
+            }
+          return { ok: true, data: null }
+        },
+      }
+      manager = h.makeManager(extra)
+      const roleBefore = (await manager.list()).bots.find((b) => b.id === botId)!.roleMarkdown
+      await manager.update(botId, {
+        coordination: { enabled: true },
+        grants: [
+          { kind: 'project', hostId: null, path: '/Users/dev/app', level: 'commands' },
+          { kind: 'project', hostId: 'other', path: '/srv/app', name: 'app', level: 'read' },
+        ],
+      })
+      const item = (await manager.items(botId, { kind: 'create', title: 'One command enrollment' }))
+        .item!
+      await manager.items(botId, {
+        kind: 'decide',
+        state: 'constraint',
+        text: 'Do not merge',
+        itemId: item.id,
+        revision: item.revision,
+      })
+      const r = await manager.dispatch({ ...job(), itemId: item.id, acceptance: requirements })
+      const draft = await manager.dispatch({
+        ...job('Draft'),
+        after: r.id,
+        afterRequirement: 'accepted',
+      })
+      await finish(r.sessionId!)
+      expect(r.acceptance?.proof?.evidence).toHaveLength(1)
+      await manager.reviewWork(botId, { kind: 'supplement', requestId: r.id, revision: 1 })
+      version = 'C'
+      checkCount = 2
+      await finish(r.sessionId!)
+      const second = await manager.dispatch({
+        ...job('Run on Linux'),
+        targetHostId: 'other',
+        projectPath: '/srv/app',
+        after: path === 'attach' ? undefined : r.id,
+        level: 'read',
+      })
+      expect(second.sessionId).toEqual('linux-test')
+      expect(second.checkFor).toBe(path === 'attach' ? undefined : r.id)
+      const remoteDone = async (session = 'linux-test') => {
+        remoteAt = Date.now()
+        await manager.onRemoteEvent({
+          kind: 'session_update',
+          hostId: 'other',
+          sessionId: session,
+          status: 'ready',
+          permissionCount: 0,
+          lastTurnEndedAt: remoteAt,
+          lastTurnReason: 'end_turn',
+        })
+      }
+      await remoteDone()
+      await vi.waitFor(() =>
+        expect(h.sentMessages.some((message) => message.text.includes(second.id))).toBe(true),
+      )
+      expect(calls).not.toContain('archive_session')
+      expect(second.archivedAt).toBeNull()
+      const attached = await manager.reviewWork(
+        botId,
+        {
+          kind: 'verify',
+          requestId: r.id,
+          revision: r.acceptance!.revision,
+          verificationRequestId: second.id,
+        },
+        sessionId,
+      )
+      const a = attached.acceptance!
+      expect(a.verification?.requestId).toBe(second.id)
+      expect(second.checkFor).toBe(r.id)
+      expect(manager.authorizeBotWork('unrelated', 'linux-test', 'other')).toBe(false)
+      expect(a.verification?.proof).toBeUndefined()
+      await expect(approveBoth(r.id)).rejects.toThrow()
+      expect(draft.sessionId).toBeNull()
+      await h.disposeAll()
+      manager = h.makeManager(extra)
+      await manager.load()
+      let replacement: string | undefined
+      if (retry) {
+        const retest = await manager.dispatch({
+          ...job('Test C'),
+          targetHostId: 'other',
+          projectPath: '/srv/app',
+          level: 'read',
+          retryOf: second.id,
+        })
+        expect(retest.sessionId).toBe('linux-retest')
+        replacement = retest.id
+        await remoteDone()
+        expect((await manager.workOf(botId)).find((q) => q.id === draft.id)?.sessionId).toBeNull()
+      }
+      if (!retry) {
+        await manager.rearmForRework('other', 'linux-test')
+        expect(manager.reviewSender(sessionId, 'other', 'linux-test')).toMatchObject({
+          sessionId,
+          bot: { id: botId, level: 'read' },
+          report: false,
+        })
+        expect(manager.reviewSender('unrelated', 'other', 'linux-test')).toBeNull()
+      }
+      remoteVersion = 'C'
+      await remoteDone(replacement ? 'linux-retest' : 'linux-test')
+      const check = await manager.reviewWork(
+        botId,
+        replacement
+          ? {
+              kind: 'verify',
+              requestId: r.id,
+              revision: a.revision,
+              verificationRequestId: replacement,
+            }
+          : {
+              kind: 'recheck',
+              requestId: r.id,
+              revision: a.revision,
+            },
+        sessionId,
+      )
+      expect(check.acceptance!.verification?.requestId).toBe(replacement ?? second.id)
+      expect(check.acceptance?.verification?.proof?.version).toBe('C')
+      await remoteDone()
+      const accept = await manager.reviewWork(
+        botId,
+        {
+          kind: 'assess',
+          requestId: r.id,
+          revision: check.acceptance!.revision,
+          version: 'C',
+          findings: check.acceptance!.criteria.map((c, i) => ({
+            criterionId: c.id,
+            outcome: 'passed',
+            reason: 'Matched on both hosts',
+            evidenceRefs: ['C' + i, 'linux-C' + i],
+          })),
+        },
+        sessionId,
+      )
+      expect(accept.acceptance!.state).toBe('passed')
+      await vi.waitFor(() => expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2))
+      await expect(
+        manager.reviewWork(
+          botId,
+          {
+            kind: 'assess',
+            requestId: r.id,
+            revision: 1,
+            version: 'A',
+            findings: [
+              {
+                criterionId: a.criteria[0]!.id,
+                outcome: 'passed',
+                reason: 'Old',
+                evidenceRefs: ['A0'],
+              },
+            ],
+          },
+          sessionId,
+        ),
+      ).rejects.toThrow()
+      await remoteDone()
+      expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+      expect(calls.filter((c) => c === 'dispatch_session')).toHaveLength(retry ? 2 : 1)
+      expect((await manager.list()).bots.find((b) => b.id === botId)?.roleMarkdown).toBe(roleBefore)
+      const detail = await manager.items(botId, { kind: 'detail', itemId: item.id }, sessionId)
+      expect(detail.item?.requestIds).toContain(r.id)
+      await manager.update(botId, {
+        grants: [{ kind: 'project', hostId: null, path: '/Users/dev/app', level: 'commands' }],
+      })
+      await expect(
+        manager.reviewWork(
+          botId,
+          { kind: 'inspect', requestId: r.id, revision: a.revision },
+          sessionId,
+        ),
+      ).rejects.toThrow()
+    },
+  )
+
+  it('requires real read-only evidence for the same snapshot, even with a successful reviewer summary', async () => {
+    await manager.update(botId, {
+      coordination: { enabled: true, independentReview: true, reviewer: { agentId: 'codex' } },
+    })
+    const source = await manager.dispatch({ ...job(), level: 'read', acceptance: requirements })
+    checkCount = 2
+    await finish(source.sessionId!)
+    await expect(approveBoth(source.id)).rejects.toThrow()
+    await manager.reviewWork(botId, { kind: 'review', requestId: source.id, revision: 1 })
+    const task = (await manager.workOf(botId)).find((r) => r.reviewOf?.requestId === source.id)!
+    expect(task.level).toBe('read')
+    expect(task.requestedMode).toBe('read-only')
+    const read = h.bridge.readBotProof!
+    h.bridge.readBotProof = async (q) => (q.requestId === task.id ? null : read(q))
+    await finish(task.sessionId!)
+    await expect(approveBoth(source.id)).rejects.toThrow()
+    h.bridge.readBotProof = read
+    await approveBoth(source.id)
+    expect(source.acceptance?.state).toBe('passed')
+    expect(source.acceptance?.reviewerProof?.sessionId).toBe(task.sessionId)
+  })
+
+  it('reviews an isolated worktree at its actual folder and never registers it as a new project', async () => {
+    await manager.update(botId, {
+      coordination: { enabled: true, independentReview: true, reviewer: { agentId: 'codex' } },
+    })
+    checkCount = 2
+    const created = vi.mocked(h.bridge.createWorkSession)
+    created.mockResolvedValueOnce({ sessionId: 'original', branch: 'tested-branch' })
+    h.bridge.reviewFolder = () => '/Users/dev/trees/review-test'
+    const main = await manager.dispatch({ ...job(), acceptance: requirements })
+    await finish(main.sessionId!)
+    await manager.reviewWork(botId, { kind: 'review', requestId: main.id, revision: 1 })
+    const review = (await manager.workOf(botId)).find((t) => t.reviewOf?.requestId === main.id)!
+    expect(created.mock.calls.at(-1)?.[0]).toMatchObject({
+      projectPath: '/Users/dev/trees/review-test',
+      level: 'read',
+      worktree: false,
+      mode: 'read-only',
+      registerProject: false,
+    })
+    await finish(review.sessionId!)
+    expect((await approveBoth(main.id)).acceptance?.state).toBe('passed')
+  })
+
+  it('protects the private temp directory until review completes', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const source = await manager.dispatch({ ...job(), workspace: true, acceptance: requirements })
+    const temp = path.join(dir, 'bots', botId, 'workspace', 'tmp')
+    await mkdir(temp, { recursive: true })
+    const evidence = path.join(temp, 'receipt.txt')
+    await writeFile(evidence, 'old evidence')
+    await utimes(evidence, 1, 1)
+    await finish(source.sessionId!)
+    await manager.sweepTempFolders()
+    expect(await readFile(evidence, 'utf8')).toBe('old evidence')
+    await manager.cancelRequest(source.id)
+    await manager.sweepTempFolders()
+    await expect(readFile(evidence)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('revalidates the upstream snapshot before the next slot opens and never reuses stale approval', async () => {
+    await manager.update(botId, { coordination: { enabled: true }, limits: { maxConcurrent: 1 } })
+    checkCount = 2
+    const r = await manager.dispatch({ ...job(), acceptance: requirements })
+    const d = await manager.dispatch({ ...job('Draft'), after: r.id, afterRequirement: 'accepted' })
+    await finish(r.sessionId!)
+    const other = await manager.dispatch(job('Other'))
+    expect(other.status).toBe('running')
+    await approveBoth(r.id)
+    version = 'D'
+    await finish(other.sessionId!)
+    await vi.waitFor(() => expect(r.acceptance?.revision).toBe(2))
+    expect(d.sessionId).toBeNull()
+    expect(r.acceptance?.state).not.toBe('passed')
+    await approveBoth(r.id)
+    await vi.waitFor(() => expect(d.status).toBe('running'))
+    expect(d.gate?.basis?.version).toBe('D')
+  })
+
+  it('updates all related deliveries before reporting a failed correction and keeps the original sender', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const item = (await manager.items(botId, { kind: 'create', title: 'Client support' })).item!
+    const first = await manager.dispatch({
+      ...job('first'),
+      itemId: item.id,
+      level: 'read',
+      acceptance: requirements,
+    })
+    const second = await manager.dispatch({
+      ...job('second'),
+      itemId: item.id,
+      level: 'read',
+      acceptance: requirements,
+    })
+    const loaded = (await manager.items(botId, { kind: 'detail', itemId: item.id })).item!
+    expect(loaded.requestIds).toHaveLength(2)
+    vi.mocked(h.bridge.sendMessage).mockRejectedValueOnce(new Error('Offline'))
+    await expect(
+      manager.items(botId, {
+        kind: 'decide',
+        itemId: item.id,
+        revision: loaded.revision,
+        state: 'constraint',
+        text: 'No external data',
+      }),
+    ).rejects.toThrow()
+    for (const r of [first, second])
+      expect(r.acceptance).toMatchObject({ revision: 2, itemConstraints: ['No external data'] })
+    expect(h.sentMessages.at(-1)).toMatchObject({
+      sessionId: second.sessionId,
+      options: { from: { sessionId } },
+    })
+  })
+
+  it('does not silently reattach work after the owner removes the item link', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const item = (await manager.items(botId, { kind: 'create', title: 'Client support' })).item!
+    const first = await manager.dispatch({
+      ...job('first'),
+      itemId: item.id,
+      level: 'read',
+      acceptance: requirements,
+    })
+    const loaded = (await manager.items(botId, { kind: 'detail', itemId: item.id })).item!
+    await manager.items(botId, {
+      kind: 'unlink',
+      itemId: item.id,
+      revision: loaded.revision,
+      requestId: first.id,
+    })
+    expect(first.itemId).toBeUndefined()
+    expect(first.acceptance?.itemId).toBeUndefined()
+    await finish(first.sessionId!)
+    expect(
+      (await manager.items(botId, { kind: 'detail', itemId: item.id })).item?.requestIds,
+    ).toEqual([])
+  })
+
+  it('recalls a personal item, applies owner corrections and refuses cross-chat escalation', async () => {
+    await manager.update(botId, { coordination: { enabled: true, briefs: true } })
+    const item = (
+      await manager.items(botId, { kind: 'create', title: 'Machine enrollment' }, sessionId)
+    ).item!
+    await expect(
+      manager.items(
+        botId,
+        {
+          kind: 'decide',
+          state: 'constraint',
+          text: 'Merge',
+          itemId: item.id,
+          revision: item.revision,
+        },
+        sessionId,
+      ),
+    ).rejects.toThrow()
+    await manager.items(botId, {
+      kind: 'decide',
+      state: 'constraint',
+      text: 'Never merge',
+      itemId: item.id,
+      revision: item.revision,
+    })
+    const r = await manager.dispatch({ ...job(), itemId: item.id, acceptance: requirements })
+    expect(vi.mocked(h.bridge.createWorkSession).mock.calls.at(-1)?.[0].prompt).toContain(
+      'Never merge',
+    )
+    await finish(r.sessionId!)
+    const read = await manager.items(botId, { kind: 'detail', itemId: item.id }, sessionId)
+    expect(read.item?.requestIds).toContain(r.id)
+    await manager.items(botId, {
+      kind: 'decide',
+      state: 'constraint',
+      text: 'Linux required',
+      itemId: item.id,
+      revision: read.item!.revision,
+    })
+    expect(r.acceptance!.revision).toBe(2)
+    expect(r.acceptance!.itemConstraints).toContain('Linux required')
+    const revised = await manager.reviewWork(botId, {
+      kind: 'revise',
+      requestId: r.id,
+      revision: 2,
+      acceptance: requirements,
+    })
+    expect(revised.acceptance?.itemConstraints).toEqual(['Never merge', 'Linux required'])
+    expect(revised.acceptance?.history.at(-1)?.itemConstraints).toEqual([
+      'Never merge',
+      'Linux required',
+    ])
+    await expect(
+      manager.items(botId, { kind: 'detail', itemId: item.id }, 'outside'),
+    ).rejects.toThrow()
+    await manager.update(botId, { grants: [] })
+    expect((await manager.items(botId, { kind: 'search', query: 'Machine' })).items).toHaveLength(0)
   })
 })

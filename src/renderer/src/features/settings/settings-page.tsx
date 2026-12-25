@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type RefObject,
+  type ReactNode,
 } from 'react'
 import {
   ArrowLeft01Icon,
@@ -15,6 +16,7 @@ import {
   Search01Icon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import { useDraftState, WorkflowModelDraft } from './workflow-model-draft'
 import { popupOpen } from '@renderer/app/shortcuts'
 import { AgentMarkHost } from '@renderer/components/agents/agent-mark-host'
 import { css as shellCss, Icon } from '@renderer/components/affect/app-shell'
@@ -24,6 +26,7 @@ import { css as prefsCss } from '@renderer/components/affect/settings-preference
 import { css as securityCss } from '@renderer/components/affect/settings-security'
 import { usePhoneWindow } from '@renderer/features/shell/narrow'
 import { usePersistentStyles, type PersistentStyleSheet } from '@renderer/lib/persistent-styles'
+import { hostConnections } from '@renderer/lib/host-connections'
 import {
   formatShortcut,
   isMod,
@@ -41,6 +44,7 @@ import {
   type HostScope,
 } from '@renderer/stores/host-scope'
 import { isAway, useOtherHost } from '@renderer/stores/hosts'
+import { SuspendPopups } from '@renderer/stores/overlays'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import {
   closeSettings,
@@ -323,13 +327,19 @@ function SettingsLayout({
   const memory = signedIn && page.id === 'memory' && !item && !searching
   const workspacePage = isWorkspace && hostPage && !searching && !grouped
   const peer = useOtherHost(scope.hostId)
-  const primaryOnline = useWebHostStore((s) => s.host?.connection.state === 'online')
+  const primary = useWebHostStore((s) =>
+    isWorkspace && scope.hostId === null ? s.host?.connection.state : undefined,
+  )
+  const connection = scope.hostId === null ? primary : peer?.connection.state
+  const DraftScope =
+    workspacePage && page.id === 'workflows' && (scope.hostId === null || peer)
+      ? WorkflowDraftScope
+      : Fragment
+  const connecting = workspacePage && connection === 'connecting'
   const unavailable =
-    !searching &&
-    hostPage &&
-    !grouped &&
-    (workspacePage || signedIn) &&
-    (scope.hostId === null ? isWorkspace && !primaryOnline : peer?.connection?.state !== 'online')
+    (workspacePage || (signedIn && hostPage && !searching && !grouped && scope.hostId !== null)) &&
+    !connecting &&
+    connection !== 'online'
   const failed = scope.useSettingsStore((s) => s.readFailed)
   const waiting = scope.useSettingsStore((s) => !s.loaded) && hostPage && scope.hostId !== null
   return (
@@ -446,44 +456,60 @@ function SettingsLayout({
                     </RowGroup>
                   </>
                 )}
-                {workspacePage && (!memory || !syncMemory || unavailable || failed || waiting) && (
-                  <HostPicker hostId={scope.hostId} />
-                )}
-                {grouped ? (
-                  <AccountSections page={page} category={grouped} />
-                ) : unavailable ? (
-                  <PageHeader title={page.title}>
-                    {scope.hostId !== null && !peer
-                      ? t('hostPicker.removed')
-                      : t('hostPicker.unavailable')}
-                  </PageHeader>
-                ) : workspacePage && failed && scope.hostId !== null ? (
-                  <>
-                    <PageHeader title={page.title}>{t('hostPicker.failed')}</PageHeader>
-                    <SetButton onClick={() => hostScopeOpened(scope.hostId!)}>
-                      {t('hostPicker.retry')}
-                    </SetButton>
-                  </>
-                ) : searching ? (
-                  <SearchResults query={needle} hits={hits} count={hitCount} onGo={go} />
-                ) : item && page.itemPage ? (
-                  waiting ? (
-                    <SettingsSkeleton />
+                {workspacePage &&
+                  (!memory || !syncMemory || unavailable || connecting || failed || waiting) && (
+                    <HostPicker hostId={scope.hostId} />
+                  )}
+                <DraftScope>
+                  {grouped ? (
+                    <AccountSections page={page} category={grouped} />
+                  ) : unavailable ? (
+                    <>
+                      <PageHeader title={page.title}>
+                        {scope.hostId !== null && !peer
+                          ? t('hostPicker.removed')
+                          : t('hostPicker.unavailable')}
+                      </PageHeader>
+                      {workspacePage && connection === 'offline' && (
+                        <SetButton onClick={() => void hostConnections().retry()}>
+                          {t('hostPicker.retry')}
+                        </SetButton>
+                      )}
+                    </>
+                  ) : workspacePage && failed && scope.hostId !== null ? (
+                    <>
+                      <PageHeader title={page.title}>{t('hostPicker.failed')}</PageHeader>
+                      <SetButton onClick={() => hostScopeOpened(scope.hostId!)}>
+                        {t('hostPicker.retry')}
+                      </SetButton>
+                    </>
+                  ) : searching ? (
+                    <SearchResults query={needle} hits={hits} count={hitCount} onGo={go} />
+                  ) : item && page.itemPage ? (
+                    waiting || connecting ? (
+                      <SettingsSkeleton />
+                    ) : (
+                      page.itemPage(item)
+                    )
                   ) : (
-                    page.itemPage(item)
-                  )
-                ) : (
-                  <section aria-labelledby={`settings-${page.id}`}>
-                    {!memory &&
-                      (page.hero ?? (
-                        <PageHeader id={`settings-${page.id}`} title={page.title}>
-                          {page.description}
-                        </PageHeader>
-                      ))}
-                    {waiting ? <SettingsSkeleton /> : <SectionBody section={page} />}
-                    {!waiting && page.footer}
-                  </section>
-                )}
+                    <SuspendPopups.Provider value={connecting}>
+                      <section
+                        aria-labelledby={`settings-${page.id}`}
+                        inert={connecting}
+                        aria-busy={connecting}
+                      >
+                        {!memory &&
+                          (page.hero ?? (
+                            <PageHeader id={`settings-${page.id}`} title={page.title}>
+                              {page.description}
+                            </PageHeader>
+                          ))}
+                        {waiting ? <SettingsSkeleton /> : <SectionBody section={page} />}
+                        {!waiting && page.footer}
+                      </section>
+                    </SuspendPopups.Provider>
+                  )}
+                </DraftScope>
               </div>
             </AgentMarkHost.Provider>
           </HostScopeContext.Provider>
@@ -709,4 +735,10 @@ function Marked({ text, query }: { text: string; query: string }) {
       <Fragment key={i}>{part.text}</Fragment>
     ),
   )
+}
+
+// The page is keyed by computer. Its offline notice can replace the form without erasing input.
+function WorkflowDraftScope({ children }: { children: ReactNode }) {
+  const value = useDraftState()
+  return <WorkflowModelDraft.Provider value={value}>{children}</WorkflowModelDraft.Provider>
 }

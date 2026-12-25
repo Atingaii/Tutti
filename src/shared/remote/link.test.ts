@@ -1,8 +1,9 @@
+import { deflateRawSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Channel } from './channel'
+import { Channel, MAX_MESSAGE, type ChannelMessage } from './channel'
 import { generateKeyPair, Handshake } from './noise'
 import { hello, HostLink, type LinkState, type Opened } from './link'
-import type { Welcome } from './protocol'
+import { RESPONSE_STREAM_FEATURE, type Welcome } from './protocol'
 import type { Transport } from './transport'
 
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
@@ -252,6 +253,34 @@ describe('HostLink stop lifecycle (#5987)', () => {
 })
 
 describe('Workspace relay tiers', () => {
+  it('cancels an unfinished dial when its last authorized route disappears', async () => {
+    let authorized = true
+    let cancelled = false
+    const dial = (signal?: AbortSignal) =>
+      new Promise<Transport>((_, reject) => {
+        signal?.addEventListener('abort', () => {
+          cancelled = true
+          reject(new Error('aborted'))
+        })
+      })
+    const link = new HostLink({
+      hostKey: (await generateKeyPair()).publicKey,
+      key: await generateKeyPair(),
+      hello: hello({ kind: 'web', version: '1.0.0-test', platform: 'linux' }),
+      dial,
+      routes: () => (authorized ? [{ key: 'fixed', relay: true, tier: -1, dial }] : []),
+    })
+    try {
+      link.start()
+      authorized = false
+      link.recheckRoutes()
+      await tick()
+      expect(cancelled).toBe(true)
+    } finally {
+      link.stop()
+    }
+  })
+
   it('gives the preferred tier a head start and skips it immediately on refusal', async () => {
     const hostKey = await generateKeyPair()
     const attempts: string[] = []
@@ -291,7 +320,7 @@ describe('Workspace relay tiers', () => {
   })
 })
 
-describe('HostLink typing in a terminal while the host is away', () => {
+describe('HostLink request delivery through a reconnect', () => {
   beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }))
   afterEach(() => void vi.useRealTimers())
 
@@ -299,10 +328,17 @@ describe('HostLink typing in a terminal while the host is away', () => {
   async function connected() {
     const hostKey = await generateKeyPair()
     const key = await generateKeyPair()
-    let requests: { method: string; params: unknown }[] = []
+    let requests: { id: number; method: string; params: unknown }[] = []
+    let reply!: (message: ChannelMessage) => Promise<void>
+    const setReply = (channel: Channel) => {
+      reply = (message) => channel.send(message)
+    }
+    let features: string[] = []
+    const cancelled: number[] = []
     let read = 0
     let drop = (): void => {}
     let open: Promise<void> = Promise.resolve()
+    const retries: number[] = []
     const dial = async (): Promise<Transport> => {
       await open
       const handshake = await Handshake.create({
@@ -328,15 +364,20 @@ describe('HostLink typing in a terminal while the host is away', () => {
                 const value = message.value as {
                   type: string
                   resume?: unknown
+                  features?: string[]
+                  stream: number
                 } & (typeof requests)[0]
                 if (value.type === 'request') requests.push(value)
+                if (value.type === 'stream.cancel') cancelled.push(value.stream)
                 if (value.type !== 'hello') return
+                features = value.features ?? []
                 const resumed = value.resume ? { resumed: { request: read } } : {}
                 const welcome = { ...makeWelcome(), resume: 'token', ...resumed }
                 void channel?.send({ kind: 'json', value: welcome })
               },
               end: () => {},
             })
+            setReply(channel)
             toDevice(reply)
           })()
         },
@@ -354,7 +395,10 @@ describe('HostLink typing in a terminal while the host is away', () => {
       hostKey: hostKey.publicKey,
       key,
       hello: hello({ kind: 'web', version: '1.0.0-test', platform: 'linux' }),
-      retryDelay: () => 0,
+      retryDelay: (failures) => {
+        retries.push(failures)
+        return 0
+      },
     })
     link.start()
     await expect.poll(() => link.state.kind).toBe('connected')
@@ -365,7 +409,14 @@ describe('HostLink typing in a terminal while the host is away', () => {
     }
     return {
       link,
+      retries,
       type,
+      features: () => features,
+      cancelled,
+      requestId: () => requests.at(-1)?.id,
+      json: (value: unknown) => reply({ kind: 'json', value }),
+      bytes: (stream: number, data: Uint8Array) => reply({ kind: 'bytes', stream, data }),
+      methods: () => requests.map(({ method }) => method),
       typed: () => requests.map(({ params }) => (params as { data: string }).data),
       /** The connection goes, the host having read `count` requests; returns what lets it back. */
       away: async (count: number) => {
@@ -385,6 +436,83 @@ describe('HostLink typing in a terminal while the host is away', () => {
     }
   }
 
+  it.each([true, false])(
+    'resumes the same response stream across a drop (deflated: %s)',
+    async (compressed) => {
+      const host = await connected()
+      const { link, bytes, json, away } = host
+      try {
+        expect(host.features()).toContain(RESPONSE_STREAM_FEATURE)
+        const result = { payload: 'reply'.repeat(20000) }
+        const body = new TextEncoder().encode(JSON.stringify(result))
+        const data = compressed ? deflateRawSync(body) : body
+        const answer = link.request('market.community', {})
+        answer.catch(() => {})
+        await expect.poll(host.requestId).toBe(1)
+        await json({
+          type: 'response.stream',
+          id: 1,
+          stream: 2,
+          size: data.length,
+          ...(compressed ? { encoding: 'deflate' } : {}),
+        })
+        await bytes(2, data.subarray(0, 32))
+        let heard = false
+        link.onDeviceEvent(() => {
+          heard = true
+        })
+        await json({ type: 'event', event: { type: 'device.test' } })
+        await expect.poll(() => heard).toBe(true)
+        const back = await away(1)
+        await back()
+        await bytes(2, data.subarray(32))
+        await json({ type: 'stream.end', stream: 2 })
+        await expect(answer).resolves.toEqual(result)
+        expect(host.methods()).not.toContain('market.community')
+      } finally {
+        link.stop()
+      }
+    },
+  )
+
+  it('fails only the invalid streamed answer on malformed headers, cancellation or byte counts', async () => {
+    const { link, json, bytes, requestId, cancelled } = await connected()
+    try {
+      const payload = new TextEncoder().encode('true')
+      let id = 0
+      for (const header of [
+        { size: MAX_MESSAGE + 1 },
+        { size: 4, encoding: 'unknown' },
+        { size: 5 },
+        { size: 3 },
+        { size: 4, encoding: 'deflate' },
+      ]) {
+        const answer = link.request('market.community', {})
+        const failed = expect(answer).rejects.toMatchObject({ code: 'internal' })
+        const stream = 2 * ++id
+        await expect.poll(requestId).toBe(id)
+        await json({ type: 'response.stream', id, stream, ...header })
+        await bytes(stream, payload)
+        await json({ type: 'stream.end', stream })
+        await failed
+      }
+      const controller = new AbortController()
+      const answer = link.request('market.community', {}, controller.signal)
+      const failed = expect(answer).rejects.toBeDefined()
+      await expect.poll(requestId).toBe(++id)
+      await json({ type: 'response.stream', id, stream: 20, size: 4 })
+      controller.abort()
+      await failed
+      await expect.poll(() => cancelled).toContain(20)
+      const last = link.request('settings.get', {})
+      await expect.poll(requestId).toBe(++id)
+      await json({ type: 'response', id, result: 'ok' })
+      await expect(last).resolves.toBe('ok')
+    } finally {
+      link.stop()
+    }
+  })
+
   it('sends it after a short drop', async () => {
     const { link, type, typed, away } = await connected()
     const back = await away(0)
@@ -393,6 +521,56 @@ describe('HostLink typing in a terminal while the host is away', () => {
     await back()
     await expect.poll(typed).toEqual(['ls\r', 'end'])
     link.stop()
+  })
+
+  it('sends input from a connected listener only once when resuming', async () => {
+    const { link, type, typed, away } = await connected()
+    try {
+      const back = await away(0)
+      link.onState((state) => {
+        if (state.kind === 'connected') void type('pwd\r')
+      })
+      await back()
+      await expect.poll(typed).toEqual(['pwd\r', 'end'])
+    } finally {
+      link.stop()
+    }
+  })
+
+  it('backs off across short-lived connections until one stays up', async () => {
+    const { link, away, retries } = await connected()
+    try {
+      const reconnect = async () => {
+        const back = await away(0)
+        await back()
+      }
+      await reconnect()
+      await reconnect()
+      vi.advanceTimersByTime(60_000)
+      await reconnect()
+      expect(retries).toEqual([1, 2, 1])
+    } finally {
+      link.stop()
+    }
+  })
+
+  it('rejects settings edits during a gap before they can reach a resumed session', async () => {
+    const { link, away, methods } = await connected()
+    try {
+      const back = await away(0)
+      const edits = Promise.allSettled([
+        link.request('settings.update', { patch: { remote: { discoverable: true } } }),
+        link.request('workflows.setSettings', { suggest: true }),
+      ])
+      await back()
+      await expect.poll(methods).toEqual(['terminals.input'])
+      expect(await edits).toMatchObject([
+        { status: 'rejected', reason: { code: 'unavailable' } },
+        { status: 'rejected', reason: { code: 'unavailable' } },
+      ])
+    } finally {
+      link.stop()
+    }
   })
 
   it('never sends it late, whether it had gone unread or not at all', async () => {

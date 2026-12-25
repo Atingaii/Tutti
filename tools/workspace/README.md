@@ -12,12 +12,17 @@ opens the database. It never sends usage data to the price provider.
 
 ```sh
 node tools/usage/update-prices.mjs --if-changed
-TUTTI_DAEMON_BUILD_VERSION=0.1.63 pnpm exec vite build -c vite.daemon.config.mts
-pnpm exec vite build -c vite.viewers.config.mts
-TUTTI_DAEMON_BUILD_VERSION=0.1.63 pnpm exec vite build -c vite.web.config.mts --mode workspace
+pnpm build:workspace
 sh tools/workspace/pack.sh https://tutti.example.com /absolute/path/to/web-root
 node tools/workspace/nginx-artifacts.mjs > /absolute/path/to/artifact-locations.conf
 ```
+
+To include the [usage scanner](../../native/usage/README.md) and [update helper](../../native/workspace-update/README.md), install Go 1.23 or later on the build machine.
+Set `TUTTI_WORKSPACE_GO_HELPERS=1` when running `pack.sh` for each origin.
+The build creates static Linux binaries for ARM64 and AMD64 and includes them in the signed archive.
+The target machine needs no Go installation.
+Omit the variable to keep the original JavaScript and curl paths.
+The native helpers leave session pricing, signature verification, and restart decisions with the workspace.
 
 For automatic updates, generate an Ed25519 signing key once on a protected release machine.
 Keep it outside the repository and web root, with a secure backup. Set the following environment

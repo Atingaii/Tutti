@@ -5,6 +5,8 @@ import type { ClientRelayNodes, HostConnection } from '@shared/remote/hosts'
 import type { LinkState } from '@shared/remote/link'
 import type { DirectAddress } from '@shared/remote/protocol'
 
+export const RESUME_GRACE_MS = 5_000
+
 // The host the web client connects to, the one that served its page, as Settings shows it. The web
 // client's entry keeps it up to date; the desktop app has none. Loaded before `window.tutti` is
 // set, so it reads nothing from it as it loads.
@@ -99,12 +101,15 @@ export function reduceWebHost(
         account: account ?? null,
       }
     }
-    case 'reconnecting':
+    case 'reconnecting': {
+      if (previous.connection.state === 'offline') return previous
+      if (state.kept && previous.connection.state === 'connecting') return previous
       return {
         ...previous,
-        connection: { state: 'offline' },
+        connection: state.kept ? { state: 'connecting' } : { state: 'offline' },
         lastOnlineAt: previous.connection.state === 'online' ? now : previous.lastOnlineAt,
       }
+    }
     case 'stopped':
       return { ...previous, connection: { state: 'stopped', reason: state.reason } }
   }

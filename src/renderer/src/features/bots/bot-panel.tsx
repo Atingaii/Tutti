@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -67,6 +69,7 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
 import { toast } from '@renderer/components/ui/toast'
+import { Skeleton } from '@renderer/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { Glyph } from '@renderer/features/shell/glyph'
@@ -119,6 +122,7 @@ import {
   GrantAskRow,
   NeedsYouBadge,
   NeedsYouDismissibleRow,
+  TaskReviewProgress,
   WorkflowRow,
 } from './bot-task-rows'
 import { GroupRow, ReplyRow } from './channel-waits'
@@ -132,6 +136,7 @@ import {
   botTaskLists,
   botWorkedMs,
   canArchiveBotRequest,
+  hasTaskReview,
   expiryHoursLeft,
   hasUndeliveredWorktree,
   isInterruptedWaitingRequest,
@@ -1738,6 +1743,7 @@ function TaskRow({
             {title}
           </span>
           {desc && <span className="kbp-it__d">{desc}</span>}
+          {hasTaskReview(bot, request) && <TaskReviewProgress request={request} />}
           <span className="kbp-it__m">
             <NeedsYouBadge>
               {choosing
@@ -1864,9 +1870,12 @@ function TaskRow({
       )
   } else if (status === 'queued') {
     tile = <Glyph icon={Clock01Icon} size={16} />
-    const waitText = request.waitsFor
-      ? t('tasks.afterPrevious')
-      : t('tasks.queuedAt', { position: position ?? 1 })
+    const waitText =
+      request.gate && request.gate.phase !== 'started'
+        ? t('tasks.groups.queued')
+        : request.waitsFor
+          ? t('tasks.afterPrevious')
+          : t('tasks.queuedAt', { position: position ?? 1 })
     meta = (
       <>
         <TaskOrigin bot={bot} request={request} />
@@ -1877,7 +1886,7 @@ function TaskRow({
     if (!offline) {
       acts = (
         <div className="kbp-ask__acts">
-          {!request.waitsFor && (position ?? 1) > 1 && (
+          {!request.waitsFor && !request.gate && (position ?? 1) > 1 && (
             <TaskButton
               icon={ArrowUpDoubleIcon}
               disabled={busy}
@@ -1970,6 +1979,7 @@ function TaskRow({
           {request.title}
         </span>
         {desc && <span className="kbp-it__d">{desc}</span>}
+        {hasTaskReview(bot, request) && <TaskReviewProgress request={request} />}
         {meta && <span className="kbp-it__m">{meta}</span>}
         {acts}
       </span>
@@ -2175,6 +2185,8 @@ function TaskAlertCard({ request }: { request: BotRequest }) {
   )
 }
 
+const BotTaskReview = lazy(() => import('./bot-task-review'))
+
 function TaskDetail({
   bot,
   request,
@@ -2258,7 +2270,9 @@ function TaskDetail({
             : t('delivery.outcome.waitsMerge')
           : outcome?.kind === 'discarded'
             ? t('delivery.outcome.discarded')
-            : t('tasks.state.done')
+            : hasTaskReview(bot, request)
+              ? t('review.delivered')
+              : t('tasks.state.done')
   } else if (sessionLost) {
     stateTone = 'bad'
     stateText = t('tasks.sessionLost')
@@ -2645,6 +2659,12 @@ function TaskDetail({
           {inlineTools && <div className="kbp-td__inline-tools">{inlineTools}</div>}
 
           <TaskAlertCard request={request} />
+
+          {hasTaskReview(bot, request) && (
+            <Suspense fallback={<Skeleton className="mt-2 h-16" />}>
+              <BotTaskReview key={request.id} bot={bot} request={request} offline={offline} />
+            </Suspense>
+          )}
 
           <div className="kbp-facts-card">
             <div className="kbp-fact-row">

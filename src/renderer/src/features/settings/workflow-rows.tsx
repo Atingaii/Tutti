@@ -84,6 +84,7 @@ import {
 import { BlockLine, ItemLine, PendingItemRow, RowLine, RowText, Thing } from './rows'
 import { decodeProviderModelChoice } from '@shared/agent-providers'
 import { modelGroups, pinnedValue } from './model-picker-options'
+import { useWorkflowModelDraft } from './workflow-model-draft'
 import { useApply } from './use-apply'
 import { changedAgents, changeWorkflowSettings } from './workflow-data'
 
@@ -386,12 +387,8 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
     ),
   )
   const [apply, error] = useApply()
-  const [selectedAgent, setSelectedAgent] = useState<AgentId | ''>('')
+  const { selectedAgent, setSelectedAgent, draft, setDraft } = useWorkflowModelDraft()
   const [openScope, setOpenScope] = useState<string | null>(null)
-  const [draft, setDraft] = useState<{ text: string; pickedScope: string | null }>({
-    text: '',
-    pickedScope: null,
-  })
   const highlightedRef = useRef<{ scope: string; choice: WorkflowCustomModelOption | undefined }>({
     scope: '',
     choice: undefined,

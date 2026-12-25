@@ -23,8 +23,8 @@ step 1 'Checking Linux, CPU and user services...'
 [ "$(uname -s)" = Linux ] || fail 'The workspace daemon supports Linux'
 [ "$(id -u)" -ne 0 ] || fail 'Run this command as your regular Linux user'
 case $(uname -m) in
-  x86_64) arch=x64 ;;
-  aarch64|arm64) arch=arm64 ;;
+  x86_64) arch=x64; goarch=amd64 ;;
+  aarch64|arm64) arch=arm64; goarch=arm64 ;;
   *) fail 'This Linux CPU architecture is unsupported' ;;
 esac
 case $origin in
@@ -141,6 +141,24 @@ get() {
     fail "Download failed for ${1##*/}. Check your network and proxy settings."
 }
 
+get_archive() {
+  helper=$base/current/daemon/tutti-update-$goarch
+  if "$upgrade" && [ ! -t 2 ] && [ -f "$helper" ] && [ ! -L "$helper" ] &&
+     [ -O "$helper" ] && [ -x "$helper" ] &&
+     [ -z "${CURL_HOME:-}" ] && [ ! -f "$HOME/.curlrc" ] && [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/curlrc" ]; then
+    case $(stat -c %a "$helper" 2>/dev/null || true) in
+      700|750|755)
+        "$helper" archive "$1" "$3" "$2" && return 0
+        case $? in
+          78|126|127) ;;
+          *) fail "Download or verification failed for ${1##*/}." ;;
+        esac ;;
+    esac
+  fi
+  get "$1" "$2" archive
+  printf '%s  %s\n' "$3" "$2" | sha256sum -c >/dev/null
+}
+
 verify_release_file() {
   name=$1
   printf '%s\n' "$name" >"$work/message"
@@ -169,10 +187,11 @@ KEY
   runtime_archive=${KETTU_PACKAGE_FILE:-}
   if [ -z "$runtime_archive" ] || [ ! -r "$runtime_archive" ]; then
     runtime_archive=$work/$archive
-    get "$release/$archive" "$runtime_archive" archive
+    get_archive "$release/$archive" "$runtime_archive" "$sum"
+  else
+    printf '%s  %s\n' "$sum" "$runtime_archive" | sha256sum -c >/dev/null
   fi
   printf '      Verifying and unpacking the signed release...\n' >&2
-  printf '%s  %s\n' "$sum" "$runtime_archive" | sha256sum -c >/dev/null
   mkdir "$work/runtime"
   tar -xzf "$runtime_archive" --strip-components=1 -C "$work/runtime"
   [ "$("$work/runtime/bin/kettu" --version)" = "$version" ] || fail 'The official runtime version differs'
@@ -184,9 +203,7 @@ fi
 step 3 'Preparing the workspace package...'
 package=$base/releases/$overlay_hash
 if [ ! -x "$package/bin/kettu" ]; then
-  get "$origin/workspace/daemon-$overlay_hash.tar.gz" "$work/daemon.tar.gz" archive
-  printf '      Checking the package checksum...\n' >&2
-  printf '%s  %s\n' "$overlay_hash" "$work/daemon.tar.gz" | sha256sum -c >/dev/null
+  get_archive "$origin/workspace/daemon-$overlay_hash.tar.gz" "$work/daemon.tar.gz" "$overlay_hash"
   mkdir "$work/package"
   tar -xzf "$work/daemon.tar.gz" -C "$work/package"
   for name in node helpers viewers; do

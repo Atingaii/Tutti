@@ -23,7 +23,7 @@ import { promisify } from 'node:util'
 import { relayPool } from './relay-pool.mjs'
 import { avatars } from './avatars.mjs'
 import { authorization, oauthEnvironment } from './identity.mjs'
-import { management, createMarketMirror, officialItems } from './management.mjs'
+import { management, createMarketMirror } from './management.mjs'
 import { mailbox, challengeFrame, submitMail, verifyChallenge } from './registration.mjs'
 
 const MINUTE = 60_000
@@ -235,7 +235,7 @@ async function parseBody(request, format, timeoutMs) {
 
 function send(response, status, data, headers) {
   if (response.destroyed) return
-  const body = JSON.stringify(data)
+  const body = Buffer.isBuffer(data) ? data : JSON.stringify(data)
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
@@ -413,6 +413,7 @@ export function createAccountService({
   onUpdateStatus,
   bootstrapAdmin,
   marketRequest,
+  marketExecutable,
   warmMarket = false,
   oauth,
   now = Date.now,
@@ -446,6 +447,12 @@ export function createAccountService({
   }
   if (nginxSocket !== undefined && !isAbsolute(nginxSocket)) {
     throw new Error('TUTTI_WORKSPACE_NGINX_SOCKET must be an absolute path')
+  }
+  if (
+    marketExecutable !== undefined &&
+    (!isAbsolute(marketExecutable) || marketRequest !== undefined)
+  ) {
+    throw new Error('Use either an absolute market executable path or a market request function')
   }
   if (
     registration &&
@@ -978,7 +985,12 @@ export function createAccountService({
   // Update requests only ask an enrolled daemon to run its own signed updater. No URLs,
   // arguments or install commands are accepted from browsers or passed to the daemon.
   const reports = new Map()
-  const marketDirectory = createMarketMirror({ now, db, request: marketRequest })
+  const marketDirectory = createMarketMirror({
+    now,
+    db,
+    request: marketRequest,
+    executable: marketExecutable,
+  })
   const members = management({ db, now, transaction, fail, reports, bootstrapAdmin })
   const pool = relayPool({ db, now, transaction, fail, members })
   const updateWindow = 15 * MINUTE
@@ -1314,7 +1326,7 @@ export function createAccountService({
     async 'POST /api/workspace/market-directory'({ request }) {
       const { sessionId } = browser(request)
       if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
-      return marketDirectory.visible()
+      return marketDirectory.body()
     },
 
     async 'POST /api/workspace/manage'(context) {
@@ -1333,10 +1345,7 @@ export function createAccountService({
       }
       if (body.action === 'official' || body.action === 'directory') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
-        const snapshot = await marketDirectory.visible()
-        return body.action === 'official'
-          ? { ...snapshot, items: officialItems(snapshot.items) }
-          : snapshot
+        return marketDirectory.body(body.action === 'official')
       }
       if (body.action === 'reset') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
@@ -1802,6 +1811,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     process.env.TUTTI_WORKSPACE_NGINX_SOCKET ?? process.env.KETTU_WORKSPACE_NGINX_SOCKET
   const server = createAccountService({
     warmMarket: true,
+    marketExecutable: process.env.TUTTI_WORKSPACE_MARKET_EXECUTABLE,
     oauth: oauthEnvironment(process.env),
     origin: process.env.TUTTI_WORKSPACE_ORIGIN ?? process.env.KETTU_WORKSPACE_ORIGIN,
     previousOrigin: process.env.TUTTI_PREVIOUS_ORIGIN,

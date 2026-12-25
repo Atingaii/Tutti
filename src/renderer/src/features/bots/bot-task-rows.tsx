@@ -13,6 +13,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { SessionSummary } from '@shared/agent-host'
+import { botReviewProgress } from '@shared/bot-review'
 import {
   botChats,
   type BotChat,
@@ -40,11 +41,37 @@ import { useBotsStore } from '@renderer/stores/bots'
 import { useResolvedHostLabel } from '@renderer/stores/hosts'
 import { sessionTitle } from '@renderer/stores/sessions'
 import { closeBotManage, openSession } from '@renderer/stores/view'
-import { botErrorOneLine } from './bot-tasks'
+import { usePersonalBotChat } from './bot-page-model'
+import { botErrorOneLine, hasTaskReview } from './bot-tasks'
 import { ChannelMark } from './channel-mark'
 import { useChannelName, useChannelView } from './channel-view'
 
 const Sep = () => <span className="kbp-sep-dot">·</span>
+
+export function TaskReviewProgress({ request, record }: { request: BotRequest; record?: boolean }) {
+  const { t } = useTranslation('bots')
+  const personal = usePersonalBotChat(request.botId)
+  if (!personal) return null
+  const { acceptance, gate } = request
+  const labels: string[] = []
+  if (!record && request.status === 'delivered') labels.push(t('review.delivered'))
+  if (acceptance) {
+    const progress = botReviewProgress(acceptance)
+    labels.push(t('review.progress', progress))
+    if (
+      acceptance.state === 'blocked' ||
+      acceptance.state === 'needs_rework' ||
+      progress.required === progress.passed
+    ) {
+      labels.push(t(`review.states.${acceptance.state}`))
+    }
+  }
+  if (gate && gate.phase !== 'started') labels.push(t(`review.gates.${gate.phase}`))
+  if (!labels.length) return null
+  return (
+    <span className="text-small font-medium text-secondary tabular-nums">{labels.join(' · ')}</span>
+  )
+}
 
 /** Compact source-type pill shown on unified Needs-you rows. */
 export function NeedsYouBadge({
@@ -304,6 +331,7 @@ export function NeedsYouDismissibleRow({
         <span className="kbp-it__d kbp-clamp-2" title={summary}>
           {summary}
         </span>
+        {hasTaskReview(bot, request) && <TaskReviewProgress request={request} />}
         <span className="kbp-it__m">
           <NeedsYouBadge tone={isTimeout ? 'warn' : 'bad'}>
             {isTimeout ? t('needsYou.kinds.timeout') : t('needsYou.kinds.failed')}

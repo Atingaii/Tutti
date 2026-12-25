@@ -499,7 +499,7 @@ async function readRollout(file: Rollout, scan: Scan): Promise<void> {
       const value = wanted(text) ? parseObject(text) : null
       if (value) records.push({ value, end: lineEnd })
     },
-    { signal: ctx.signal },
+    { signal: ctx.signal, codex: { kind: 'codex', terms: RECORD_TERMS } },
   )
   const fallbackAt = Number(log.mtimeNs / 1_000_000n)
   const { tokens, usage } = await readRecords(records, state, file, scan, fallbackAt)
@@ -898,7 +898,10 @@ function before(timeline: Timeline, cutoff: bigint): string[] {
 async function loadTimeline(file: string, signal: AbortSignal): Promise<Timeline> {
   const { source } = await openLog(file)
   const timeline: Timeline = { events: [], maxAt: null, untimed: false, highWater: null }
-  const end = await eachLine(source, 0, (text) => addToTimeline(timeline, text, false), { signal })
+  const end = await eachLine(source, 0, (text) => addToTimeline(timeline, text, false), {
+    signal,
+    codex: { kind: 'timeline', reach: (stamp) => reach(timeline, parseTime(stamp)) },
+  })
   // A complete last record without its newline counts here, as in cc-switch.
   const length = source.length ?? end
   if (end < length) {
@@ -969,6 +972,7 @@ function envelope(text: string): Envelope | null {
 
 const RECORD_TYPES = new Set(['session_meta', 'turn_context', 'token_usage_record'])
 const EVENT_TYPES = new Set(['token_count', 'thread_settings_applied'])
+const RECORD_TERMS = [...RECORD_TYPES, ...EVENT_TYPES].map((type) => `"${type}"`)
 const NEEDED =
   /"(?:session_meta|turn_context|token_usage_record|token_count|thread_settings_applied)"/
 

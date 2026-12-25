@@ -682,6 +682,7 @@ export function createMarketplaceStore(
       })
       try {
         const input = {
+          deferArtwork: true,
           ...(scope.kind ? { kind: scope.kind } : {}),
           ...(scope.q ? { q: scope.q } : {}),
           ...(scope.category ? { category: scope.category } : {}),
@@ -756,6 +757,7 @@ export function createMarketplaceStore(
       update({ loading: true, moreError: null })
       try {
         const page = await request('market.community', {
+          deferArtwork: true,
           ...(scope.kind ? { kind: scope.kind } : {}),
           ...(scope.q ? { q: scope.q } : {}),
           ...(scope.category ? { category: scope.category } : {}),

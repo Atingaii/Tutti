@@ -43,6 +43,12 @@ jobs:
           cache: pnpm
       - run: '[[ "$TUTTI_DAEMON_BUILD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check the Linux workspace helpers
+        run: |
+          for helper in usage workspace-update; do
+            (cd "native/$helper" && go test ./... && go vet ./...)
+            sh "native/$helper/build.sh" "$RUNNER_TEMP/daemon"
+          done
       - name: Verify account and marketplace boundaries
         run: node --test --test-concurrency=1 tools/workspace/account-service.test.mjs
       - name: Check the Web client

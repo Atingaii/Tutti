@@ -16,7 +16,7 @@ import type {
 import { addSpeedSample, latestTime, timeRequest } from '@shared/output-speed'
 import { callsOnlyRowless, listsOnlyRowless } from '../acp/tutti-calls'
 import { replayedBlock } from '../acp/mapper'
-import { diffHunks, fenced } from '../codex/mapper'
+import { botToolExecution, diffHunks, fenced } from '../codex/mapper'
 import { t } from '../i18n'
 import {
   addEntry,
@@ -428,7 +428,7 @@ export class SessionMapper {
       }
       case 'session.tool.called': {
         const { id, input } = data<'session.tool.called'>()
-        this.toolCalled(ctx, out, id, record(input))
+        this.toolCalled(ctx, out, id, record(input), ctx.replaying ? undefined : ctx.now)
         break
       }
       case 'session.tool.success': {
@@ -438,7 +438,7 @@ export class SessionMapper {
       }
       case 'session.tool.failed': {
         const { id, content, metadata, error } = data<'session.tool.failed'>()
-        this.toolEnded(ctx, out, id, content ?? [], record(metadata), error ?? null)
+        this.toolEnded(ctx, out, id, content ?? [], record(metadata), error ?? undefined)
         break
       }
       case 'session.retry.scheduled': {
@@ -718,13 +718,34 @@ export class SessionMapper {
     out: MapperOutput,
     callId: string,
     input: Record<string, unknown>,
+    startedAt?: number,
   ): void {
     const call = this.take(ctx, out, callId, input)
     if (this.rowless(call)) return
+    const facts = toolFacts(call.name, input, this.cwd)
     this.row(ctx, out, callId, {
-      ...toolFacts(call.name, input, this.cwd),
+      ...facts,
+      ...this.execution(ctx, callId, call, facts, { startedAt }),
       status: 'in_progress',
     })
+  }
+
+  private execution(
+    ctx: MapperContext,
+    callId: string,
+    call: Call,
+    facts: ToolFacts,
+    observed: { startedAt?: number; exitCode?: unknown; conflict?: boolean },
+  ): Pick<ToolEntry, 'execution'> {
+    if (ctx.thread.session.origin !== 'bot_work' || (call.name !== SHELL && call.name !== 'read'))
+      return {}
+    const { workdir } = call.input
+    return {
+      execution: botToolExecution(ctx, callId, facts, {
+        cwd: workdir === undefined ? this.cwd : workdir,
+        ...observed,
+      }),
+    }
   }
 
   /** Notes a call's input, and with it whether it shows a row; a list of todos shows as the plan. */
@@ -753,14 +774,14 @@ export class SessionMapper {
     callId: string,
     content: readonly ToolResultContent[],
     metadata: Record<string, unknown>,
-    error: StructuredError | null,
+    error: StructuredError | null | undefined,
   ): void {
     const call = this.calls.get(callId)
     if (!call) return
     const existingId = findActiveToolEntryId(ctx, callId)
     const existing = existingId ? ctx.thread.byId[existingId] : undefined
     // A script that threw ends as a success whose metadata says so.
-    const failed = error !== null || (call.name === EXECUTE && metadata.error === true)
+    const failed = error != null || (call.name === EXECUTE && metadata.error === true)
     if (TODO_TOOLS.has(call.name) && !failed) return
     if (call.held && !failed && listsOnlyRowless(metadata)) return
     // A subagent that started shows as its session; one that did not, as a row with the reason.
@@ -788,7 +809,20 @@ export class SessionMapper {
       : 'completed'
     // A row the stream left without its input takes what the call was from here.
     const known = existing?.kind === 'tool' && existing.status === 'in_progress'
-    this.row(ctx, out, callId, { ...(known ? {} : facts), status, content: result })
+    this.row(ctx, out, callId, {
+      ...(known ? {} : facts),
+      ...this.execution(ctx, callId, call, facts, {
+        exitCode: metadata.exit,
+        conflict:
+          error === undefined ||
+          error?.type === 'permission.rejected' ||
+          metadata.truncated === true ||
+          metadata.error === true ||
+          (metadata.status !== undefined && metadata.status !== status),
+      }),
+      status,
+      content: result,
+    })
   }
 
   /** Adds the call's row, or changes the one the thread has. */

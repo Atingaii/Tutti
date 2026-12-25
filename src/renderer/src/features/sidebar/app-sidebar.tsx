@@ -79,6 +79,7 @@ import {
   shownHosts,
   useOtherHost,
   useOtherHosts,
+  useWorkspaceReadOnly,
 } from '@renderer/stores/hosts'
 import { useInsecureState } from '@renderer/stores/insecure-notice'
 import {
@@ -936,6 +937,7 @@ function SingleHostProjects({
 }) {
   const { t } = useTranslation('sidebar')
   const remoteHost = useOtherHost(hostId)
+  const readOnly = useWorkspaceReadOnly(hostId, remoteHost)
   const away = isAway(remoteHost?.connection ?? null)
   const own = useMemo(
     () => projects.filter((project) => hostOfPath(project.path) === hostId),
@@ -943,7 +945,7 @@ function SingleHostProjects({
   )
   const groups = useProjectsStore((s) => hostProjectGroups(s.projectGroups, hostId))
   const canManageGroups = useProjectsStore(
-    (s) => !away && canManageProjectGroups(s.projectGroups, hostId),
+    (s) => !away && !readOnly && canManageProjectGroups(s.projectGroups, hostId),
   )
   const projectSort = useViewStore((s) => s.projectSort)
   const [sortOpen, setSortOpen] = useState(false)
@@ -996,7 +998,7 @@ function SingleHostProjects({
             />
           )}
           <LocateCurrentSessionButton />
-          {!away && <AddProjectButton hostId={hostId} />}
+          {!away && !readOnly && <AddProjectButton hostId={hostId} />}
         </span>
       )}
     </div>
@@ -1108,14 +1110,16 @@ function HostSection({
   onDissolveGroup: (hostId: string | null, group: ProjectGroup, projectCount: number) => void
 }) {
   const { t } = useTranslation(['sidebar', 'bots', 'settings'])
-  const away = isAway(useOtherHost(hostId)?.connection ?? null)
+  const otherHost = useOtherHost(hostId)
+  const readOnly = useWorkspaceReadOnly(hostId, otherHost)
+  const away = isAway(otherHost?.connection ?? null)
   const own = useMemo(
     () => projects.filter((project) => hostOfPath(project.path) === hostId),
     [projects, hostId],
   )
   const groups = useProjectsStore((s) => hostProjectGroups(s.projectGroups, hostId))
   const canCreateGroup = useProjectsStore(
-    (s) => !away && canManageProjectGroups(s.projectGroups, hostId),
+    (s) => !away && !readOnly && canManageProjectGroups(s.projectGroups, hostId),
   )
   const canSortPinned = useProjectsStore((s) =>
     canSortPinnedSessions(s.noProjects[noProjectKey(null)]),
@@ -1132,7 +1136,6 @@ function HostSection({
     pinnedTasks(s.summaries).some((task) => hostOfPath(task.projectPath) === hostId),
   )
   const botCount = useBotsStore((s) => (s.loaded ? botsOn(s.byId, s.homes, hostId).length : 0))
-  const otherHost = useOtherHost(hostId)
   const wslHost = otherHost?.wsl ? otherHost : null
   const key = hostGroup(hostId)
   const open = useViewStore((s) => !s.collapsedProjects[key])
@@ -1196,7 +1199,9 @@ function HostSection({
         {t('nav.expandAllGroups')}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      {hostId !== null && <RemoteDesktopMenuItem hostId={hostId} hostName={label} online={!away} />}
+      {hostId !== null && (
+        <RemoteDesktopMenuItem hostId={hostId} hostName={label} online={!away && !readOnly} />
+      )}
       {wslHost && wslHost.connection.state !== 'stopped' && (
         <DropdownMenuItem
           onClick={() =>
@@ -1258,7 +1263,7 @@ function HostSection({
             handleRef={handleRef}
             status={!open && <FoldedHostStatus hostId={hostId} projects={own} away={away} />}
             menu={menu}
-            addMenu={away ? undefined : addMenu}
+            addMenu={away || readOnly ? undefined : addMenu}
           />
           {open && (
             <div className="tutti-host-body">
@@ -1633,12 +1638,13 @@ function ProjectGroup({
       folderRow.removeAttribute('data-stuck')
     }
   }, [showingAllRows])
+  const readOnly = useWorkspaceReadOnly(hostId, remoteHost)
   if (!project && tree.length === 0 && !hasNewSessionDraft) return null
   const toggle = () => toggleGroup(key)
   const groupStop = stop?.kind === 'group' && stop.key === key
   const tabStopId = stop?.kind === 'session' ? stop.id : null
   const newLabel = project ? t('project.newSessionIn', { name }) : t('project.newSessionNoProject')
-  const canStart = !project?.missing && !away
+  const canStart = !project?.missing && !away && !readOnly
   const hasEndContent =
     showDraftPill ||
     Boolean(remoteHostPill) ||
@@ -1814,7 +1820,7 @@ function ProjectGroup({
       project ? (
         <ProjectMenuItems
           project={project}
-          away={away}
+          away={away || readOnly}
           finishedCount={finishedIds.length}
           onEdit={() => onEdit(project)}
           onPin={pin}
@@ -1833,7 +1839,7 @@ function ProjectGroup({
           sortMode={sortMode}
           canSort={canSortNoProjectSessions(noProject)}
           finishedCount={finishedIds.length}
-          away={away}
+          away={away || readOnly}
           onPin={pin}
           onSortChange={handleSortChange}
           onArchiveFinished={handleArchiveFinished}

@@ -1,6 +1,7 @@
 // One-page Bot settings with a sticky left table of contents (A3 layout, #4661, #3724).
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -33,6 +34,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { ExtraProps } from 'streamdown'
+import { BOT_UPDATE_MINUTES, type BotCoordination } from '@shared/bot-review'
 import {
   BOT_GRANT_LEVELS,
   BOT_HANDLE_RE,
@@ -103,7 +105,8 @@ import {
   openSession,
   type BotManagePage,
 } from '@renderer/stores/view'
-import { AgentModelPicker } from './agent-model-picker'
+import { AgentModelPicker, type AgentChoice } from './agent-model-picker'
+import { supportsReview } from './bot-tasks'
 import { AvatarPicker, type PendingAvatarUpload } from './avatar-picker'
 import { BotAvatar } from './bot-avatar'
 import {
@@ -111,6 +114,7 @@ import {
   summaryOf,
   useBotChannels,
   useBotTargets,
+  usePersonalBotChat,
   useSshServers,
 } from './bot-page-model'
 import { formatBotCreator } from './bot-provenance'
@@ -162,7 +166,15 @@ function prefersReducedMotion(): boolean {
  * One scrolling Bot settings page with a sticky left table of contents (A3 layout).
  * Maps legacy `openBotManage(botId, page)` tab names cleanly onto their matching section anchor.
  */
-export default function BotSettings({ botId, page }: { botId: string; page: BotManagePage }) {
+export default function BotSettings({
+  botId,
+  page,
+  offline,
+}: {
+  botId: string
+  page: BotManagePage
+  offline: boolean
+}) {
   const { t } = useTranslation('bots')
   const bot = useBotsStore((s) => s.byId[botId])
   const home = useBotsStore((s) => s.homes[botId] ?? null)
@@ -395,6 +407,7 @@ export default function BotSettings({ botId, page }: { botId: string; page: BotM
               subtitle={t('manage.sectionSubs.model')}
             >
               <ModelSection bot={bot} home={home} />
+              <CoordinationSection bot={bot} home={home} offline={offline} />
             </SettingsAnchorSection>
 
             <SettingsAnchorSection
@@ -947,6 +960,208 @@ function ModelSection({ bot, home }: { bot: BotView; home: string | null }) {
         />
       </PlainRow>
     </RowGroup>
+  )
+}
+
+const COORDINATION_OPTIONS = [
+  'independentReview',
+  'batchReports',
+  'releaseApproval',
+  'briefs',
+  'semanticSearch',
+] as const
+
+function CoordinationSection({
+  bot,
+  home,
+  offline,
+}: {
+  bot: BotView
+  home: string | null
+  offline: boolean
+}) {
+  const { t } = useTranslation('bots')
+  const save = useSave(bot.id)
+  const [saving, setSaving] = useState(false)
+  const [choice, setChoice] = useState<{
+    role: 'executor' | 'reviewer'
+    agent: AgentChoice
+  } | null>(null)
+  const settings = bot.coordination ?? { enabled: false }
+  const personal = usePersonalBotChat(bot.id)
+  if (!personal) return null
+  const unavailable = !bot.coordinationSupported || offline
+  async function change(patch: Partial<BotCoordination>) {
+    if (unavailable || saving) return
+    setSaving(true)
+    try {
+      if (await save({ coordination: { ...settings, ...patch } })) setChoice(null)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section aria-busy={saving} data-bot-coordination="">
+      <RowGroup label={t('coordination.title')}>
+        <PlainRow
+          name={t('coordination.title')}
+          line={
+            !bot.coordinationSupported
+              ? t('coordination.unsupported')
+              : offline
+                ? t('coordination.offline')
+                : t('coordination.hint')
+          }
+        >
+          <SettingSwitch
+            label={t('coordination.title')}
+            checked={settings.enabled && !!bot.coordinationSupported}
+            disabled={unavailable || saving}
+            onChange={(enabled) => void change({ enabled })}
+          />
+        </PlainRow>
+        {bot.coordinationSupported && settings.enabled && (
+          <>
+            {(['maxSupplements', 'maxRework'] as const).map((key) => (
+              <PlainRow key={key} name={t(`coordination.${key}`)}>
+                <span inert={unavailable || saving}>
+                  <LevelMenu
+                    label={t(`coordination.${key}`)}
+                    value={String(settings[key] ?? 2)}
+                    levels={Array.from({ length: 11 }, (_, n) => String(n))}
+                    words={(n) => n}
+                    onChange={(n) => void change({ [key]: Number(n) })}
+                  />
+                </span>
+              </PlainRow>
+            ))}
+            {COORDINATION_OPTIONS.map((key) => {
+              const interval =
+                key === 'batchReports' ? 'batchMinutes' : key === 'briefs' ? 'briefMinutes' : null
+              return (
+                <Fragment key={key}>
+                  <PlainRow name={t(`coordination.${key}`)} line={t(`coordination.${key}Hint`)}>
+                    <SettingSwitch
+                      label={t(`coordination.${key}`)}
+                      checked={settings[key] ?? false}
+                      disabled={
+                        unavailable ||
+                        saving ||
+                        (key === 'independentReview' &&
+                          !settings[key] &&
+                          !supportsReview(settings.reviewer))
+                      }
+                      onChange={(on) => void change({ [key]: on })}
+                    />
+                  </PlainRow>
+                  {interval && settings[key] && (
+                    <PlainRow name={t(`coordination.${interval}`)}>
+                      <span inert={unavailable || saving}>
+                        <LevelMenu
+                          label={t(`coordination.${interval}`)}
+                          value={String(settings[interval] ?? 0)}
+                          levels={BOT_UPDATE_MINUTES.map(String)}
+                          words={(n) =>
+                            n === '0'
+                              ? t(`coordination.${interval}Default`)
+                              : t(`coordination.interval.${n}`)
+                          }
+                          onChange={(n) => void change({ [interval]: Number(n) })}
+                        />
+                      </span>
+                    </PlainRow>
+                  )}
+                </Fragment>
+              )
+            })}
+            {(['executor', 'reviewer'] as const).map((role) => {
+              const assignment = settings[role]
+              const name = t(`coordination.${role}`)
+              const draft = choice?.role === role ? choice.agent : null
+              const value = draft ?? assignment
+              return (
+                <PlainRow
+                  key={role}
+                  name={name}
+                  line={role === 'reviewer' ? t('coordination.reviewerHint') : undefined}
+                >
+                  <span
+                    className="flex min-w-0 flex-wrap items-center justify-end gap-1"
+                    inert={unavailable || saving}
+                  >
+                    {value && (
+                      <AgentModelPicker
+                        hostId={home}
+                        owner={name}
+                        value={{
+                          agentId: value.agentId,
+                          model: value.model ?? null,
+                          effort: value.effort ?? null,
+                        }}
+                        onChange={(agent) => setChoice({ role, agent })}
+                        side="bottom"
+                        className="kbs-agent-field"
+                      />
+                    )}
+                    {draft ? (
+                      <>
+                        <SetButton
+                          size="sm"
+                          disabled={role === 'reviewer' && !supportsReview(draft)}
+                          onClick={() =>
+                            void change({
+                              [role]: {
+                                agentId: draft.agentId,
+                                model: draft.model ?? undefined,
+                                effort: draft.effort ?? undefined,
+                              },
+                            })
+                          }
+                        >
+                          {t('items.save')}
+                        </SetButton>
+                        <SetButton size="sm" variant="ghost" onClick={() => setChoice(null)}>
+                          {t('work.cancel')}
+                        </SetButton>
+                      </>
+                    ) : assignment ? (
+                      <SetButton
+                        size="sm"
+                        variant="ghost"
+                        disabled={role === 'reviewer' && settings.independentReview}
+                        onClick={() => void change({ [role]: undefined })}
+                      >
+                        {t('coordination.reset')}
+                      </SetButton>
+                    ) : (
+                      <SetButton
+                        size="sm"
+                        onClick={() =>
+                          setChoice({
+                            role,
+                            agent: {
+                              agentId: bot.agentId,
+                              model: bot.model,
+                              effort: bot.effort ?? null,
+                            },
+                          })
+                        }
+                      >
+                        {t('coordination.choose')}
+                      </SetButton>
+                    )}
+                  </span>
+                </PlainRow>
+              )
+            })}
+          </>
+        )}
+      </RowGroup>
+      {settings.enabled && bot.coordinationSupported && (
+        <GroupNote>{t('coordination.note')}</GroupNote>
+      )}
+    </section>
   )
 }
 

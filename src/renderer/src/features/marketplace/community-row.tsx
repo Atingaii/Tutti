@@ -23,7 +23,7 @@ import {
   StepsLine,
   type ItemKind,
 } from './rows'
-import { communitySubject } from './tile-art'
+import { CommunityTile } from './community-artwork'
 import { ThemeRowAction } from './theme-cards'
 import { addCommunityWorkflow, useListingWorkflow } from './workflow-actions'
 
@@ -55,7 +55,7 @@ export function CommunityRow({
   return (
     <ItemRow
       title={name}
-      subject={communitySubject(item)}
+      icon={<CommunityTile item={item} />}
       meta={
         <>
           <KindTag kind={KIND[item.kind]} />

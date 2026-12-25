@@ -211,6 +211,8 @@ import {
   type BotTargetAccessOutcome,
   type BotWorkDeliveryAnswer,
   type BotWorkDeliveryOp,
+  type BotReceiptQuery,
+  type BotWorkReceipt,
   type BotWorkPermissionAnswer,
   type BotWorkVisibility,
 } from '@shared/bots'
@@ -9017,6 +9019,24 @@ export class SessionManager {
     return asks.sort((a, b) => a.expiresAt - b.expiresAt)
   }
 
+  canYieldBotApproval(sessionId: string, requestId: string): boolean {
+    const live = this.live.get(sessionId)
+    const pending = live?.permissions.get(requestId)
+    return (
+      !!live &&
+      !!pending &&
+      !pending.nonBlocking &&
+      !pending.outsideTurn &&
+      live.record.origin === 'bot_work' &&
+      live.permissions.size === 1 &&
+      live.thread.session.status === 'awaiting_permission' &&
+      !live.scheduled &&
+      !live.deliveringInterSession &&
+      !this.familyBusy(sessionId, false) &&
+      !live.thread.session.background?.some((task) => task.status === 'running')
+    )
+  }
+
   /** Whether a live local session is currently waiting on any user permission or confirmation card. */
   isSessionWaiting(sessionId: string): boolean {
     const live = this.live.get(sessionId)
@@ -10310,6 +10330,121 @@ export class SessionManager {
     return deliveryNextText(delivery)
   }
 
+  botWorkReceipt(query: BotReceiptQuery, homeHostId: string | null): BotWorkReceipt | null {
+    const matches = this.list(query.project).filter(
+      (session) =>
+        session.origin === 'bot_work' &&
+        session.bot?.role === 'work' &&
+        session.bot.sourceKind === 'main' &&
+        (session.bot.homeHostId ?? null) === homeHostId &&
+        session.bot.botId === query.botId &&
+        session.bot.requestId === query.requestId,
+    )
+    const [session] = matches
+    if (
+      !session ||
+      matches.length !== 1 ||
+      session.agentId !== query.agentId ||
+      session.missing ||
+      session.archivedAt != null ||
+      session.projectPath !== query.project
+    )
+      return null
+    return {
+      botId: query.botId,
+      requestId: query.requestId,
+      agentId: query.agentId,
+      project: query.project,
+      sessionId: session.id,
+      branch: session.worktree?.branch ?? null,
+    }
+  }
+
+  botContextBudget(sessionId: string) {
+    const thread = this.live.get(sessionId)?.thread
+    if (!thread) return {}
+    const usage = thread.session.usage
+    let query: string | undefined
+    let toolTokens = 0
+    for (let i = thread.order.length - 1; i >= Math.max(0, thread.order.length - 128); i--) {
+      const entry = thread.byId[thread.order[i]!]
+      if (
+        entry?.kind === 'user' &&
+        !entry.from &&
+        !entry.kettu &&
+        !entry.channel &&
+        !entry.approval &&
+        !entry.shown
+      ) {
+        query = entry.content
+          .flatMap((c) => (c.type === 'text' ? [c.text.slice(0, 512)] : []))
+          .join(' ')
+          .trim()
+          .slice(0, 512)
+        break
+      }
+      if (entry?.kind === 'tool' && usage?.size && toolTokens < usage.size) {
+        for (const part of entry.content) {
+          if (part.type === 'markdown') toolTokens += Buffer.byteLength(part.markdown)
+          if (toolTokens >= usage.size) break
+        }
+      }
+    }
+    return {
+      ...(query ? { query } : {}),
+      ...(usage?.size
+        ? {
+            windowTokens: usage.size,
+            remainingTokens: Math.max(0, usage.size - usage.used),
+            toolTokens,
+          }
+        : {}),
+    }
+  }
+
+  async botMessages(
+    sessionId: string,
+    messageId: string,
+  ): Promise<import('@shared/bot-items').BotItemMessage[]> {
+    const ref = this.botRefOf(sessionId)
+    if (ref?.role !== 'main' || ref.homeHostId) return []
+    const live = this.live.get(sessionId)
+    const target = await this.entry(sessionId, messageId).catch(() => null)
+    if (
+      target?.kind !== 'user' ||
+      target.from ||
+      target.kettu ||
+      target.channel ||
+      target.approval ||
+      target.shown
+    )
+      return []
+    const position = live?.positions.get(messageId)
+    const nearby =
+      position === undefined
+        ? [target]
+        : ((
+            await this.page(
+              sessionId,
+              position + 7,
+              Math.max(0, position - 6),
+              'refs',
+              false,
+              true,
+            ).catch(() => null)
+          )?.entries ?? [target])
+    const entries = nearby.some((e) => e.id === messageId) ? nearby : [target]
+    return entries.flatMap((e): import('@shared/bot-items').BotItemMessage[] => {
+      const at = e.kind === 'user' || e.kind === 'agent' ? e.at : undefined
+      if (at === undefined) return []
+      if (e.kind === 'agent' && !e.streaming)
+        return [{ id: e.id, role: 'assistant', at, sessionId, text: e.markdown.slice(0, 8000) }]
+      if (e.kind !== 'user' || e.from || e.kettu || e.channel || e.approval || e.shown) return []
+      const text = e.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n')
+      return text && text.length <= 8000 ? [{ id: e.id, role: 'user', at, sessionId, text }] : []
+    })
+  }
+
   /**
    * What the Bot's home computer asks of the delivery of work it sent here; only that computer
    * may, and only for its own work.
@@ -10328,6 +10463,23 @@ export class SessionManager {
       record.bot.homeHostId !== callerId
     ) {
       throw new HostError('forbidden', 'Only the Bot’s home computer reaches the work it sent.')
+    }
+    if (op.op === 'proof') {
+      const { readBotProof } = await import('./bots/work-proof')
+      return {
+        proof: await readBotProof(
+          this,
+          {
+            sessionId,
+            requestId: op.requestId,
+            botId: op.botId,
+            since: op.since,
+            project: op.project,
+            hostId: null,
+          },
+          callerId,
+        ),
+      }
     }
     if (op.op === 'read') return { delivery: record.botDelivery ?? null }
     if (op.op === 'sync') {
@@ -25784,21 +25936,44 @@ export class SessionManager {
   }
 
   /** The session's turns as the history tool reads them, numbered over the whole thread. */
-  async historyTurns(sessionId: string): Promise<RenderedTurn[]> {
+  async historyTurns(sessionId: string, includeOriginals = false): Promise<RenderedTurn[]> {
     const name = (id: AgentId): string => this.deps.agents.name(id)
     if (!this.live.has(sessionId)) {
       const record = this.recordOf(sessionId)
       const entries = await this.storedHistory(record)
-      if (entries) return threadTurns(entries, this.firstAgentOf(record), name)
+      if (entries)
+        return threadTurns(
+          entries,
+          this.firstAgentOf(record),
+          name,
+          undefined,
+          undefined,
+          includeOriginals,
+        )
     }
     const live = await this.revive(sessionId)
     if (this.leftOut(live) > 0) {
       await this.flushed(live)
       const entries = await this.storedHistory(live.record)
-      if (entries) return threadTurns(entries, this.firstAgentOf(live.record), name)
+      if (entries)
+        return threadTurns(
+          entries,
+          this.firstAgentOf(live.record),
+          name,
+          undefined,
+          undefined,
+          includeOriginals,
+        )
       await this.ensureWhole(live)
     }
-    return threadTurns(threadEntries(live.thread), this.firstAgentOf(live.record), name)
+    return threadTurns(
+      threadEntries(live.thread),
+      this.firstAgentOf(live.record),
+      name,
+      undefined,
+      undefined,
+      includeOriginals,
+    )
   }
 
   /**
@@ -25809,14 +25984,20 @@ export class SessionManager {
     sessionId: string,
     before: number | undefined,
     limit: number,
+    includeOriginals = false,
   ): Promise<HistoryPage> {
     const live = this.live.get(sessionId)
     if (!live || this.leftOut(live) > 0) {
       if (live) await this.flushed(live)
-      const page = await this.storedHistoryPage(this.recordOf(sessionId), before, limit)
+      const page = await this.storedHistoryPage(
+        this.recordOf(sessionId),
+        before,
+        limit,
+        includeOriginals,
+      )
       if (page) return page
     }
-    const all = await this.historyTurns(sessionId)
+    const all = await this.historyTurns(sessionId, includeOriginals)
     return { turns: historyPage(all, before, limit), total: all.length }
   }
 
@@ -25825,6 +26006,7 @@ export class SessionManager {
     record: SessionRecord,
     before: number | undefined,
     limit: number,
+    includeOriginals = false,
   ): Promise<HistoryPage | null> {
     const store = this.deps.threads
     if (!store || !record.acpSessionId) return null
@@ -25856,7 +26038,14 @@ export class SessionManager {
     const entries = (splitLinks(raw) ?? raw).map((entry) => settled(entry, now))
     const agentId = stored.agentId ?? this.firstAgentOf(record)
     const offset = stored.first - 1
-    const turns = threadTurns(entries, agentId, (id) => this.deps.agents.name(id)).map((turn) => ({
+    const turns = threadTurns(
+      entries,
+      agentId,
+      (id) => this.deps.agents.name(id),
+      undefined,
+      undefined,
+      includeOriginals,
+    ).map((turn) => ({
       ...turn,
       number: turn.number + offset,
     }))
@@ -38723,7 +38912,7 @@ export class SessionManager {
         item.content,
         now,
         item.from,
-        undefined,
+        item.device,
         undefined,
         item.kettu,
       )
@@ -38779,6 +38968,7 @@ export class SessionManager {
         at: now,
         ...(fromWaiting ? {} : { steered: true as const }),
         ...(item.from ? { from: item.from } : {}),
+        ...(item.device ? { device: item.device } : {}),
         ...(item.kettu ? { kettu: item.kettu } : {}),
       }
       this.emit(live, [{ op: 'entry.add', entry }])
@@ -38914,8 +39104,23 @@ export class SessionManager {
     text: string,
     from: FromSession | undefined,
     now: boolean,
+    device?: FromDevice,
   ): Promise<ToolDelivery> {
     const targetRecord = this.recordOf(sessionId)
+    const origin = targetRecord.origin === 'bot_work' && from?.bot && device ? device : undefined
+    const ensureOrigin = (record: SessionRecord) => {
+      if (
+        origin &&
+        (record.origin !== 'bot_work' ||
+          record.bot?.role !== 'work' ||
+          record.bot.homeHostId !== origin.id ||
+          record.bot.botId !== from?.bot?.id ||
+          record.bot.requestId !== targetRecord.bot?.requestId)
+      ) {
+        throw new HostError('forbidden', 'Only the originating computer can send a Bot follow-up.')
+      }
+    }
+    ensureOrigin(targetRecord)
     if (this.isProjectArchived(targetRecord)) {
       throw new HostError('restricted', t('session.projectArchived'))
     }
@@ -38928,6 +39133,7 @@ export class SessionManager {
     if (live.record.worktree?.removed === 'branch') {
       throw new HostError('restricted', t('session.worktreeGone'), { worktreeGone: true })
     }
+    ensureOrigin(live.record)
     const effectiveFrom =
       from ??
       (live.record.origin === 'bot_work' && live.record.bot
@@ -38939,16 +39145,7 @@ export class SessionManager {
       throw busyError(status, this.sessionErrorForTool(live.record, live))
     }
     if (canSend(status) && !this.waitsForWorktree(live) && live.pendingInterSession.length === 0) {
-      this.sendPrompt(
-        live,
-        content,
-        effectiveFrom,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        true,
-      )
+      this.sendPrompt(live, content, effectiveFrom, undefined, origin, undefined, undefined, true)
       return { delivered: 'sent' }
     }
     const item: QueuedPrompt = {
@@ -38956,6 +39153,7 @@ export class SessionManager {
       content,
       at: this.now(),
       ...(effectiveFrom ? { from: effectiveFrom } : {}),
+      ...(origin ? { device: origin } : {}),
     }
     if (canSend(status) && !this.waitsForWorktree(live)) {
       this.enqueueInterSession(live, item, now)
@@ -39202,7 +39400,7 @@ export class SessionManager {
       item.content,
       now,
       item.from,
-      undefined,
+      item.device,
       undefined,
       item.kettu,
     )

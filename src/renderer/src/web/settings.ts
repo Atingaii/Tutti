@@ -77,6 +77,7 @@ export class WebSettings {
   /** This browser's part, over the defaults; the host's keys stay at theirs. */
   private client: SettingsFile
   private host: HostSettingsPart | null = null
+  private hostRevision = 0
   private link: SettingsLink | null = null
   /** Whether a read stops waiting for the host's part: it came, failed, or was waited for. */
   private settled = false
@@ -141,7 +142,11 @@ export class WebSettings {
     const { host, client } = splitSettingsPatch(patch, { webRemoteAdmin })
     if (host) {
       if (!this.link) throw new Error('This page is not connected to the host')
-      this.host = (await this.link.request('settings.update', { patch: host })) as HostSettingsPart
+      const revision = ++this.hostRevision
+      const result = (await this.link.request('settings.update', {
+        patch: host,
+      })) as HostSettingsPart
+      if (revision === this.hostRevision) this.host = result
       this.settle()
     }
     if (client) {
@@ -157,6 +162,7 @@ export class WebSettings {
 
   /** The host's part as a call answered it, such as choosing a program there. */
   takeHost(part: HostSettingsPart): void {
+    this.hostRevision++
     const same = this.host !== null && JSON.stringify(this.host) === JSON.stringify(part)
     this.host = part
     this.settle()
@@ -171,8 +177,11 @@ export class WebSettings {
   }
 
   private async read(link: SettingsLink): Promise<void> {
+    const revision = ++this.hostRevision
     try {
-      this.takeHost((await link.request('settings.get', undefined)) as HostSettingsPart)
+      const part = (await link.request('settings.get', undefined)) as HostSettingsPart
+      // A permission change can arrive while a reconnect read is in flight.
+      if (revision === this.hostRevision) this.takeHost(part)
     } catch (error) {
       console.error("Could not read the host's settings", error)
       this.settle()

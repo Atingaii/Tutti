@@ -355,6 +355,7 @@ describe('SessionManager Bot work session ownership and read-only rules (#3901)'
       platform: 'darwin',
       agents: {
         has: () => true,
+        isDisabled: () => false,
         assertEnabled: () => {},
         runningConfig: () => null,
         sessionsChanged: () => {},
@@ -431,6 +432,65 @@ describe('SessionManager Bot work session ownership and read-only rules (#3901)'
       addedProjects,
     }
   }
+
+  it.each([false, true])(
+    'attributes a remote Bot follow-up to the authenticated sender (queued=%s)',
+    async (queued) => {
+      const h = createSessionHarness()
+      await h.sessions.load()
+      const bot = makeBot()
+      const device = { id: 'owner-device', name: 'Test' }
+      const ref = {
+        botId: bot.id,
+        role: 'work' as const,
+        requestId: 'assignment',
+        sourceKind: 'main' as const,
+        homeHostId: device.id,
+        botName: bot.name,
+      }
+      const { id } = await h.sessions.create({
+        projectPath: projectDir,
+        agentId: 'claude-code',
+        prompt: [{ type: 'text', text: 'Check' }],
+        title: 'Verify',
+        permissionMode: 'auto',
+        scope: { level: 'commands', web: true },
+        device,
+        bot: ref,
+      })
+      await vi.waitFor(() => expect(h.hasPendingPrompt()).toBe(true))
+      const query = {
+        project: projectDir,
+        botId: bot.id,
+        requestId: ref.requestId,
+        agentId: 'claude-code' as const,
+      }
+      expect(h.sessions.botWorkReceipt(query, device.id)?.sessionId).toBe(id)
+      expect(h.sessions.botWorkReceipt(query, 'another')).toBeNull()
+      expect(h.sessions.botWorkReceipt(query, null)).toBeNull()
+      const sender = {
+        sessionId: 'main',
+        title: bot.name,
+        report: false as const,
+        bot: { id: bot.id, name: bot.name, level: 'commands' as const },
+      }
+      await expect(
+        h.sessions.sendFromTool(id, 'Ignored', sender, false, { id: 'forged', name: 'Test' }),
+      ).rejects.toMatchObject({ code: 'forbidden' })
+      if (!queued) {
+        h.finishPrompt()
+        await vi.waitFor(() => expect(h.sessions.summary(id).status).toBe('ready'))
+      }
+      const result = await h.sessions.sendFromTool(id, 'Verify again', sender, false, device)
+      if (queued && result.delivered === 'queued') h.finishPrompt()
+      await vi.waitFor(async () => {
+        const rows = (await h.sessions.snapshot(id)).entries.filter((e) => e.kind === 'user')
+        expect(rows).toHaveLength(2)
+        expect(rows[1]).toMatchObject({ device, from: { bot: { id: bot.id } } })
+      })
+      h.finishPrompt()
+    },
+  )
 
   it('rejects assertUserWritable on bot_work, routes risky work permissions to Bot without user attention, and copies without transferring ownership', async () => {
     const h = createSessionHarness()

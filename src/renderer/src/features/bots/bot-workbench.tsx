@@ -689,7 +689,7 @@ export default function BotWorkbench({ botId }: { botId: string }) {
       <div className="ks-session relative flex h-full min-h-0 flex-col">
         {topBar}
         <Suspense fallback={null}>
-          <BotSettings botId={botId} page={settingsPage} />
+          <BotSettings botId={botId} page={settingsPage} offline={offline} />
         </Suspense>
       </div>
     )

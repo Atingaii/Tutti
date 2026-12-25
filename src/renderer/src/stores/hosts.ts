@@ -375,6 +375,14 @@ export function awayHosts(): string[] {
 
 export { isHostOnline }
 
+export function useWorkspaceReadOnly(hostId: string | null, peer: OtherHost | null): boolean {
+  const primary = useWebHostStore((s) =>
+    isWorkspace && hostId === null ? s.host?.connection.state : undefined,
+  )
+  const state = hostId === null ? primary : peer?.connection.state
+  return isWorkspace && state !== undefined && state !== 'online'
+}
+
 /** Whether a host's sessions show greyed: it is neither connected nor connecting. */
 export function isAway(connection: HostConnection | null): boolean {
   return connection !== null && connection.state !== 'online' && connection.state !== 'connecting'

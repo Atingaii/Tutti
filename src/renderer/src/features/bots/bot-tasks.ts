@@ -1,5 +1,6 @@
 // What a Bot's Tasks view lists, worked out from its stored requests.
 
+import { harnessOf } from '@shared/agents'
 import {
   botDeliveryMerged,
   botDeliveryPr,
@@ -9,6 +10,7 @@ import {
   type BotDeliveryStuck,
 } from '@shared/bot-delivery'
 import {
+  botChatOfSession,
   BOT_APPROVAL_EXPIRE_MS,
   BOT_APPROVAL_RELEASE_MS,
   BOT_TERMINAL_STATUSES,
@@ -16,7 +18,28 @@ import {
   groupBotAttempts,
   type BotChat,
   type BotRequest,
+  type BotView,
 } from '@shared/bots'
+
+export function supportsReview(assignment: Pick<BotView, 'agentId'> | undefined): boolean {
+  return !!assignment && ['codex', 'deepseek'].includes(harnessOf(assignment.agentId))
+}
+
+export function isOwnerTask(bot: BotView, request: BotRequest): boolean {
+  if (
+    request.botId !== bot.id ||
+    request.source.kind !== 'main' ||
+    request.handedOff ||
+    request.parentRequestId
+  )
+    return false
+  const chat = botChatOfSession(bot, request.source.sessionId)
+  return !!chat && chat.kind !== 'channel'
+}
+
+export function hasTaskReview(bot: BotView, request: BotRequest): boolean {
+  return !!(request.acceptance || request.gate || request.itemId) && isOwnerTask(bot, request)
+}
 
 /** How far back the done list reaches. */
 export const BOT_DONE_DAYS = 7

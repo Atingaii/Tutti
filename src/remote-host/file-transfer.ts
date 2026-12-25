@@ -23,6 +23,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { isDirectoryReadError } from '@shared/files'
 import { PortRequestError, type PortError } from '@shared/port-rpc'
+import { BYTES_PER_FRAME } from '@shared/remote/channel'
 import type { LaneTarget } from '@shared/remote/data-lane'
 import { formatCollisionFilename, sanitizeInboxFilename } from '@shared/remote/inbox'
 import type { MuxStream } from '@shared/remote/stream-mux'
@@ -40,7 +41,7 @@ import {
   type ResolvedZipEntry,
 } from './zip-stream'
 
-const CHUNK_BYTES = 64 * 1024
+const HASH_CHUNK_BYTES = 64 * 1024
 const MAX_CONTROL_FRAME_BYTES = 16 * 1024
 const MAX_ARCHIVE_PATHS = 200
 const MAX_COLLISION_ATTEMPTS = 10_000
@@ -381,11 +382,11 @@ export class HostFileTransferService {
       }
       await stream.write(encodeNdjson(ack))
 
-      const buf = Buffer.allocUnsafe(CHUNK_BYTES)
+      const buf = Buffer.allocUnsafe(BYTES_PER_FRAME)
       let remaining = length
       let pos = offset
       while (remaining > 0 && !cancelled && !stream.closed) {
-        const toRead = Math.min(CHUNK_BYTES, remaining)
+        const toRead = Math.min(buf.length, remaining)
         const { bytesRead } = await handle.read(buf, 0, toRead, pos)
         if (cancelled || stream.closed) break
         if (bytesRead === 0) {
@@ -1428,7 +1429,7 @@ export async function pushLocalFileToRemote(
   const hasher = createHash('sha256')
   const hashHandle = await open(params.localPath, 'r')
   try {
-    const buf = Buffer.allocUnsafe(CHUNK_BYTES)
+    const buf = Buffer.allocUnsafe(HASH_CHUNK_BYTES)
     for (;;) {
       throwIfAborted(signal)
       const { bytesRead } = await hashHandle.read(buf, 0, buf.length, null)
@@ -1519,7 +1520,7 @@ export async function pushLocalFileToRemote(
     const readHandle = await open(params.localPath, 'r')
     let bytesSent = 0
     try {
-      const chunkBuf = Buffer.allocUnsafe(CHUNK_BYTES)
+      const chunkBuf = Buffer.allocUnsafe(BYTES_PER_FRAME)
       for (;;) {
         throwIfAborted(signal)
         const { bytesRead } = await readHandle.read(chunkBuf, 0, chunkBuf.length, null)

@@ -1817,6 +1817,68 @@ describe('get_session', () => {
 })
 
 describe('read_session_history', () => {
+  it('shows a message reference only in the calling personal Bot chat with coordination enabled', async () => {
+    const { tools, deps } = reading()
+    const entries: ThreadEntry[] = [
+      {
+        kind: 'user',
+        id: 'original-entry',
+        at: 1,
+        content: [{ type: 'text', text: 'Check pairing' }],
+      },
+      {
+        kind: 'user',
+        id: 'forwarded-entry',
+        at: 2,
+        content: [{ type: 'text', text: 'Forwarded' }],
+        from: { sessionId: 'other', title: 'Other' },
+      },
+    ]
+    deps.history = async (_id, _before, _limit, includeOriginals) => ({
+      turns: threadTurns(entries, 'codex', () => 'Codex', undefined, undefined, includeOriginals),
+      total: 2,
+    })
+    const info = deps.info
+    deps.info = (id) =>
+      id === caller.sessionId
+        ? { ...session(id, null), origin: 'bot_main', botId: 'bot' }
+        : info(id)
+    deps.botIdOfSession = (id) => deps.info(id)?.botId ?? null
+    deps.botUserSessionLevel = () => 'read'
+    deps.isOwnerDirectBot = () => true
+    deps.coordination = () => ({ enabled: true })
+    const history = (source: Caller = caller, id = source.sessionId) =>
+      tools.call(source, 'read_session_history', { id })
+    const own = await history()
+    expect(own.structuredContent).toMatchObject({
+      turns: [{ message_id: 'original-entry' }, { number: 2 }],
+    })
+    expect(text(own)).toContain('original-entry')
+    expect(JSON.stringify(own)).not.toContain('forwarded-entry')
+    const schema = sessionToolsForRole({
+      origin: 'bot_main',
+      isDerived: false,
+      coordination: true,
+    }).find((tool) => tool.name === 'read_session_history')!.outputSchema!
+    expect(new AjvJsonSchemaValidator().getValidator(schema)(own.structuredContent).valid).toBe(
+      true,
+    )
+
+    const hidden = async (out: Promise<CallToolResult>) => {
+      const result = await out
+      expect(text(result)).toContain('Check pairing')
+      expect(JSON.stringify(result)).not.toContain('original-entry')
+    }
+    await hidden(history({ ...caller, subagent: true }))
+    await hidden(history(caller, 'other'))
+    await hidden(history({ ...caller, sessionId: 'other' }))
+    deps.isOwnerDirectBot = () => false
+    await hidden(history())
+    deps.isOwnerDirectBot = () => true
+    deps.coordination = () => ({ enabled: false })
+    await hidden(history())
+  })
+
   it('retains the final agent reply even when tool output in the same turn exceeds 24 KB', async () => {
     const entries: ThreadEntry[] = [
       {
@@ -2401,6 +2463,328 @@ describe('stop_session', () => {
     expect(crossHostUnclassified).toBe(
       'Tutti: the turn (round 1) you asked the Codex session remote-2 on host "Linux Box" (host-linux) for failed. Read its reply with get_session(host: "host-linux", id: "remote-2").',
     )
+  })
+})
+
+describe.each([null, 'paired'])('coordinated work access on %s', (hostId) => {
+  const host = hostId ? { host: 'Workstation' } : {}
+  const target = { ...host, id: 'worker' }
+
+  function setup(check = false) {
+    const sessions = ['worker', 'ordinary'].map((id) => ({
+      ...session(id, null),
+      acpSessionId: 'native-' + id,
+      origin: 'bot_work' as const,
+      botId: 'bot',
+      botVisibility: 'project' as const,
+      bot: { botId: 'bot', visibility: 'project' },
+    }))
+    const access = { read: true, write: true }
+    const sendReviewFollowUp = vi.fn(async () => ({ delivered: 'sent' as const }))
+    const authorizeBotWork = (source: string, id: string, host: string | null, write = false) =>
+      id !== 'worker' ||
+      host !== hostId ||
+      (source === caller.sessionId && access.read && (!write || access.write))
+    const send = vi.fn(async () => ({ delivered: 'sent' as const }))
+    const followUp = vi.fn(async () => null)
+    const rearm = vi.fn(async () => null)
+    const turn = { number: 1, agentId: 'codex', user: 'private request', assistant: '' }
+    const read = vi.fn(async () => 'private reply')
+    const deps = {
+      info: (id: string) => sessions.find((s) => s.id === id) ?? null,
+      list: () => sessions,
+      botIdOfSession: (id: string) => (id === 'user' ? null : 'bot'),
+      isOwnerDirectBot: (id: string) => id === caller.sessionId || id === 'sibling',
+      authorizeBotWork,
+      ...(check ? { sendReviewFollowUp } : {}),
+      name: () => 'Caller',
+      agentName: () => 'Codex',
+      agentLabel: () => 'Codex',
+      lastReply: read,
+      history: async () => ({ turns: [turn], total: 1 }),
+      mode: async () => null,
+      choices: async () => ({ model: null, effort: null }),
+      starterRank: () => 1,
+      handoffFollowUp: followUp,
+      rearmBotWork: rearm,
+      send,
+      dispatcher: {
+        resolveHost: async () => ({ hostId, name: 'Workstation', online: true }),
+        listRemoteSessions: async () => sessions,
+        isRemoteStartedBy: () => false,
+        inspectRemoteSession: async (_host: string, id: string) => {
+          const summary = sessions.find((s) => s.id === id)
+          if (!summary) throw new HostError('not_found', 'No match')
+          return { summary, lastReply: await read(), mode: null, choices: {} }
+        },
+        readRemoteHistory: async () => [{ number: 1, agentName: 'Codex', text: turn.user }],
+        sendRemoteFromTool: send,
+      },
+    } as unknown as SessionToolsDeps
+    return {
+      tools: new SessionTools(deps),
+      access,
+      send,
+      followUp,
+      rearm,
+      read,
+      sendReviewFollowUp,
+    }
+  }
+
+  it('uses the owned-work path for a check rerun in its original session', async () => {
+    const { tools, sendReviewFollowUp, send } = setup(true)
+    const result = await tools.call(caller, 'send_message', {
+      ...target,
+      text: 'Check the latest version',
+    })
+    expect(result.isError).toBeUndefined()
+    expect(sendReviewFollowUp).toHaveBeenCalledWith(
+      caller.sessionId,
+      hostId,
+      'worker',
+      'Check the latest version',
+      false,
+    )
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('keeps the worker prompt out of a channel on the same Bot', async () => {
+    const { tools } = setup()
+    const channel = { ...caller, sessionId: 'channel' }
+    const out = await tools.call(channel, 'read_session_history', target)
+    expect(out.structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(JSON.stringify(out)).not.toContain('private request')
+  })
+
+  it('hides coordinated work from other callers while keeping ordinary work visible', async () => {
+    const { tools, send, followUp, rearm } = setup()
+    for (const source of [
+      { ...caller, sessionId: 'channel' },
+      { ...caller, sessionId: 'sibling' },
+      { ...caller, sessionId: 'user' },
+      { ...caller, subagent: true },
+    ]) {
+      const listed = await tools.call(source, 'list_sessions', host)
+      expect(listed.structuredContent).toMatchObject({ sessions: [{ id: 'ordinary' }] })
+      expect(text(listed)).not.toContain('worker')
+      for (const [name, args] of [
+        ['get_session', target],
+        ['read_session_history', target],
+        ['send_message', { ...target, text: 'follow up' }],
+        ['rename_session', { ...target, title: 'new title' }],
+        ['stop_session', target],
+        ['mark_session_read', target],
+        ['archive_session', target],
+        ['unarchive_session', target],
+        ['set_session_visibility', { ...target, visibility: 'bot_private' }],
+      ] as const) {
+        const out = await tools.call(source, name, args)
+        expect(out.structuredContent, name).toMatchObject({ code: 'not_allowed' })
+        expect(JSON.stringify(out)).not.toContain('private')
+      }
+      const byAlias = await tools.call(source, 'get_session', { ...host, id: 'native-worker' })
+      expect(byAlias.structuredContent).toMatchObject({ code: 'not_found' })
+    }
+    expect(send).not.toHaveBeenCalled()
+    expect(followUp).not.toHaveBeenCalled()
+    expect(rearm).not.toHaveBeenCalled()
+  })
+
+  it('honors the current read and write grants of the originating chat', async () => {
+    const { tools, access, send } = setup()
+    const list = () => tools.call(caller, 'list_sessions', host)
+    const get = () => tools.call(caller, 'get_session', { ...host, id: 'native-worker' })
+    const history = () => tools.call(caller, 'read_session_history', target)
+    const followUp = () => tools.call(caller, 'send_message', { ...target, text: 'continue' })
+    expect(text(await list())).toContain('worker')
+    expect(text(await get())).toContain('private reply')
+    expect((await followUp()).isError).toBeUndefined()
+    access.write = false
+    expect(text(await history())).toContain('private request')
+    expect((await followUp()).structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(send).toHaveBeenCalledTimes(1)
+    access.read = false
+    expect(text(await list())).not.toContain('worker')
+    expect((await get()).isError).toBe(true)
+    expect((await history()).structuredContent).toMatchObject({ code: 'not_allowed' })
+  })
+
+  it('withholds a reply if access ends during the read', async () => {
+    const { tools, access, read } = setup()
+    read.mockImplementationOnce(async () => {
+      access.read = false
+      return 'private reply'
+    })
+    const out = await tools.call(caller, 'get_session', target)
+    expect(out.structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(JSON.stringify(out)).not.toContain('private reply')
+  })
+})
+
+describe('start_session coordination boundary', () => {
+  const criterion = { text: 'Old pairing still works', evidence: 'Pairing integration test' }
+  const acceptance = { done_when: [criterion], constraints: ['Do not merge'] }
+  const prompt = 'Check pairing'
+
+  function setup(origin: ToolSessionOrigin = 'bot_main', startedBy: string | null = null) {
+    const info = { ...session(caller.sessionId, startedBy), origin }
+    const botDispatch = vi.fn<NonNullable<SessionToolsDeps['botDispatch']>>(async () => ({
+      requestId: 'job',
+      sessionId: null,
+      status: 'queued',
+      targetHostName: 'Home',
+      projectName: 'api',
+      branch: null,
+      error: null,
+      waitsFor: 'prior',
+    }))
+    const coordination = vi.fn<NonNullable<SessionToolsDeps['coordination']>>(() => ({
+      enabled: true,
+      executor: { agentId: 'codex', model: 'executor-model', effort: 'high' },
+    }))
+    const listTargets = vi.fn(async () => [{ hostId: null, name: 'Home' }])
+    const tools = new SessionTools({
+      info: () => info,
+      botIdOfSession: () => 'bot',
+      botFolderWork: () => true,
+      coordination,
+      botDispatch,
+      dispatcher: { listTargets, resolveProject: () => ({ path: '/repo/api' }) },
+    } as unknown as SessionToolsDeps)
+    return { tools, botDispatch, coordination, listTargets }
+  }
+
+  it('keeps ordinary starts unchanged and forwards only validated options on a coordinated start', async () => {
+    const { tools, botDispatch } = setup()
+    const start = (fields: object) => tools.call(caller, 'start_session', { prompt, ...fields })
+    expect((await start({ after: 'prior' })).isError).toBeUndefined()
+    const ordinary = botDispatch.mock.calls[0]![0]
+    for (const key of ['acceptance', 'afterRequirement', 'itemId', 'agentId', 'model', 'effort']) {
+      expect(ordinary).not.toHaveProperty(key)
+    }
+    const queued = await start({
+      acceptance,
+      after: 'prior',
+      after_requirement: 'accepted',
+      item_id: 'pairing',
+    })
+    expect(queued.isError).toBeUndefined()
+    expect(text(queued)).toMatch(/accept/i)
+    expect(botDispatch.mock.calls[1]![0]).toMatchObject({
+      botId: 'bot',
+      sourceSessionId: caller.sessionId,
+      agentId: 'codex',
+      model: 'executor-model',
+      effort: 'high',
+      after: 'prior',
+      afterRequirement: 'accepted',
+      itemId: 'pairing',
+      acceptance: { ...acceptance, done_when: [{ ...criterion, required: true }] },
+    })
+    expect((await start({ agent: 'claude-code', acceptance })).isError).toBeUndefined()
+    const explicit = botDispatch.mock.calls[2]![0]
+    expect(explicit.agentId).toBe('claude-code')
+    expect(explicit).not.toHaveProperty('model')
+    expect(explicit).not.toHaveProperty('effort')
+    expect(
+      (
+        await start({
+          model: 'chosen',
+          effort: 'low',
+          after: 'prior',
+          after_requirement: 'delivered',
+        })
+      ).isError,
+    ).toBeUndefined()
+    expect(botDispatch.mock.calls[3]![0]).toMatchObject({
+      afterRequirement: 'delivered',
+      model: 'chosen',
+      effort: 'low',
+    })
+    expect(botDispatch.mock.calls[3]![0]).not.toHaveProperty('agentId')
+  })
+
+  it('rejects malformed or unbound fields before target discovery, without a plain dispatch', async () => {
+    const { tools, botDispatch, listTargets } = setup()
+    for (const fields of [
+      { acceptance: null },
+      { acceptance: { done_when: [] } },
+      { acceptance: { done_when: [{ ...criterion, required: false }] } },
+      { acceptance: { done_when: [criterion, criterion] } },
+      { acceptance: { ...acceptance, state: 'passed' } },
+      { after_requirement: null, after: 'prior' },
+      { after_requirement: 'approved', after: 'prior' },
+      { after_requirement: 'accepted' },
+      { after_requirement: 'delivered', after: ' ' },
+      { item_id: null },
+      { item_id: ' ' },
+      { item_id: 'a\0b' },
+    ]) {
+      const result = await tools.call(caller, 'start_session', { prompt, ...fields })
+      expect(result.structuredContent, JSON.stringify(fields)).toMatchObject({ code: 'invalid' })
+    }
+    expect(listTargets).not.toHaveBeenCalled()
+    expect(botDispatch).not.toHaveBeenCalled()
+  })
+
+  it('blocks forged fields from ordinary, work, derived, external and disabled callers', async () => {
+    for (const [origin, startedBy, context] of [
+      ['user', null, caller],
+      ['bot_work', null, caller],
+      ['bot_main', 'parent', caller],
+      ['bot_main', null, { ...caller, subagent: true }],
+      [
+        'bot_main',
+        null,
+        { ...caller, external: { starterId: 'e', label: 'external', transport: 'http' } },
+      ],
+      ['bot_main', null, caller],
+    ] as const) {
+      const { tools, coordination, botDispatch, listTargets } = setup(origin, startedBy)
+      if (origin === 'bot_main' && !startedBy && context === caller) {
+        coordination.mockReturnValue({ enabled: false })
+      }
+      for (const fields of [
+        { acceptance },
+        { item_id: 'pairing' },
+        { after: 'prior', after_requirement: 'accepted' },
+      ]) {
+        const result = await tools.call(context, 'start_session', {
+          prompt,
+          project: 'api',
+          ...fields,
+        })
+        expect(result.structuredContent).toMatchObject({ code: 'not_allowed' })
+      }
+      expect(listTargets).not.toHaveBeenCalled()
+      expect(botDispatch).not.toHaveBeenCalled()
+    }
+  })
+
+  it('does not dispatch when the owner loses access during target discovery', async () => {
+    const { tools, coordination, listTargets, botDispatch } = setup()
+    listTargets.mockImplementation(async () => {
+      coordination.mockReturnValue(null)
+      return [{ hostId: null, name: 'Home' }]
+    })
+    const result = await tools.call(caller, 'start_session', { prompt, acceptance })
+    expect(listTargets).toHaveBeenCalled()
+    expect(result.structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(botDispatch).not.toHaveBeenCalled()
+  })
+
+  it('returns a host refusal for an unknown prerequisite without retrying a plain start', async () => {
+    const { tools, botDispatch } = setup()
+    botDispatch.mockRejectedValueOnce(invalidParams('Unknown prerequisite'))
+    const result = await tools.call(caller, 'start_session', {
+      prompt,
+      after: 'wrong',
+      after_requirement: 'accepted',
+    })
+    expect(result.structuredContent).toMatchObject({ code: 'invalid' })
+    expect(text(result)).toContain('Unknown prerequisite')
+    expect(botDispatch).toHaveBeenCalledOnce()
   })
 })
 

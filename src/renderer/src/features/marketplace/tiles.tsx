@@ -1,6 +1,6 @@
 // The Marketplace's tiles: an item's, and a plain one for what is no item.
 
-import { useEffect, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, type CSSProperties, type Ref, type ReactNode } from 'react'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { SiteIconImage } from '@renderer/components/site-icon-image'
 import { loadSiteIcons, requestSiteIcon, useSiteIcon } from '@renderer/stores/site-icons'
@@ -36,11 +36,13 @@ export function PlainTile({ children }: { children: ReactNode }) {
  * only shows: its glyph on a plain tile.
  */
 export function ItemTile({
+  ref,
   subject,
   size = 'row',
   quiet = false,
   surface = 'default',
 }: {
+  ref?: Ref<HTMLElement>
   subject: TileSubject
   size?: TileSize
   quiet?: boolean
@@ -57,6 +59,7 @@ export function ItemTile({
   if (art.type === 'image') {
     return (
       <span
+        ref={ref}
         aria-hidden
         className="ui-as-int-logo k-mkt-tile"
         data-size={sized}
@@ -76,6 +79,7 @@ export function ItemTile({
     } as CSSProperties
     return (
       <span
+        ref={ref}
         aria-hidden
         className="ui-as-int-logo k-mkt-tile"
         data-size={sized}
@@ -98,6 +102,7 @@ export function ItemTile({
   if (logo !== null) {
     return (
       <span
+        ref={ref}
         aria-hidden
         className="ui-as-int-logo k-mkt-tile"
         data-size={sized}
@@ -110,6 +115,7 @@ export function ItemTile({
   if (quiet || neutral) {
     return (
       <span
+        ref={ref}
         aria-hidden
         className="ui-as-int-logo k-mkt-tile"
         data-size={sized}
@@ -122,6 +128,7 @@ export function ItemTile({
   }
   return (
     <span
+      ref={ref}
       aria-hidden
       className="ui-as-int-logo k-mkt-tile"
       data-size={sized}

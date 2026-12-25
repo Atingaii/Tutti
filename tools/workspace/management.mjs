@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID, randomBytes } from 'node:crypto'
+import { promisify } from 'node:util'
 
 const hash = (text) => createHash('sha256').update(text).digest()
 const kinds = ['skill', 'mcp', 'workflow', 'agent-plugin', 'theme', 'agent']
@@ -372,6 +374,22 @@ const MAX_DIRECTORY_PAGES = 64
 const REFRESH_MS = 45_000
 const RETRY_MS = 15_000
 const IDLE_REFRESH_MS = 5 * 60_000
+const runFile = promisify(execFile)
+
+async function fetchNativeDirectory(executable, signal) {
+  // Do not pass the service's credentials or a caller-provided URL to the worker.
+  const { stdout } = await runFile(executable, ['refresh'], {
+    env: {},
+    signal,
+    timeout: 20_000,
+    killSignal: 'SIGKILL',
+    // Normalized entries add missing fields even when upstream omits them.
+    maxBuffer: 4 * MAX_DIRECTORY_BYTES,
+  })
+  const items = JSON.parse(stdout)
+  if (!Array.isArray(items)) throw new Error('Invalid directory')
+  return items
+}
 
 // A cursor is opaque data, never a URL. No account or installation credential crosses origins.
 async function fetchDirectory(request, lifetime) {
@@ -484,7 +502,7 @@ async function fetchDirectory(request, lifetime) {
 }
 
 // Coalesce viewers. A failed page must not replace a good catalog with a partial result.
-export function createMarketMirror({ request = fetch, now = Date.now, db } = {}) {
+export function createMarketMirror({ request = fetch, now = Date.now, db, executable } = {}) {
   db?.exec(
     'CREATE TABLE IF NOT EXISTS public_market_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), checked_at INTEGER NOT NULL, items TEXT NOT NULL) STRICT',
   )
@@ -498,7 +516,12 @@ export function createMarketMirror({ request = fetch, now = Date.now, db } = {})
       // A damaged optional cache cannot block account service startup.
     }
   }
+  const bodies = new WeakMap()
+  const officialBodies = new WeakMap()
   const lifetime = new AbortController()
+  const load = executable
+    ? () => fetchNativeDirectory(executable, lifetime.signal)
+    : () => fetchDirectory(request, lifetime.signal)
   let nextRead = 0
   let retry = RETRY_MS
   let pending
@@ -515,15 +538,21 @@ export function createMarketMirror({ request = fetch, now = Date.now, db } = {})
 
   async function refresh() {
     if (lifetime.signal.aborted) return snapshot
-    pending ??= fetchDirectory(request, lifetime.signal)
+    pending ??= load()
       .then((items) => {
         if (lifetime.signal.aborted) return
         const checkedAt = now()
+        const json = JSON.stringify(items)
         db?.prepare('INSERT OR REPLACE INTO public_market_snapshot VALUES (1,?,?)').run(
           checkedAt,
-          JSON.stringify(items),
+          json,
         )
         snapshot = { items, checkedAt, stale: false }
+        // Each browser can reuse the exact item bytes committed to SQLite.
+        bodies.set(
+          snapshot,
+          Buffer.from(`{"items":${json},"checkedAt":${JSON.stringify(checkedAt)},"stale":false}`),
+        )
         nextRead = checkedAt + REFRESH_MS
         retry = RETRY_MS
         schedule(IDLE_REFRESH_MS)
@@ -563,6 +592,16 @@ export function createMarketMirror({ request = fetch, now = Date.now, db } = {})
     } finally {
       clearTimeout(fallback)
     }
+  }
+
+  catalog.body = async (official = false) => {
+    const current = await catalog.visible()
+    const cache = official ? officialBodies : bodies
+    if (!cache.has(current)) {
+      const data = official ? { ...current, items: officialItems(current.items) } : current
+      cache.set(current, Buffer.from(JSON.stringify(data)))
+    }
+    return cache.get(current)
   }
 
   // One cache per service, independent of the number of connected clients.

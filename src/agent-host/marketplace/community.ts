@@ -48,6 +48,13 @@ import { WORKFLOW_FILE, utf8 } from './publish-check'
 import { MarketCallError } from './publish-tools'
 import { catalogServer } from './registry'
 
+type ArtReference = { ref: MarketIcon; theme: boolean }
+type DirectoryRow = readonly [
+  CommunityItem,
+  MarketIcon | null | undefined,
+  MarketIcon | null | undefined,
+]
+
 const DIRECTORY_MS = 45_000
 const STANDING_MS = 10 * 60_000
 const DIRECTORIES = 30
@@ -325,7 +332,10 @@ export function urlBundle(server: Record<string, unknown> | undefined): BundleRe
 }
 
 export class MarketCommunityService {
-  private readonly directories = new Map<string, { at: number; result: CommunityDirectory }>()
+  private readonly directories = new Map<
+    string,
+    { at: number; result: CommunityDirectory; artwork: Map<string, ArtReference> }
+  >()
   private workflowCatalog: {
     email: string
     expires: number
@@ -348,6 +358,7 @@ export class MarketCommunityService {
    */
   async directory(
     query: {
+      deferArtwork?: boolean
       q?: string
       kind?: PublishableKind
       category?: string
@@ -366,6 +377,7 @@ export class MarketCommunityService {
     }
     const group = [
       account?.email ?? '',
+      query.deferArtwork ? 'compact' : 'full',
       query.q ?? '',
       query.kind ?? '',
       query.category ?? '',
@@ -413,9 +425,19 @@ export class MarketCommunityService {
       pageFailure instanceof MarketCallError &&
       (pageFailure.failure.status === 400 || pageFailure.failure.code === 'invalid')
     const reason = unsupportedThemeKind ? mineFailure : (pageFailure ?? mineFailure)
+    const artwork = new Map<string, ArtReference>()
+    const prepare = (rows: readonly DirectoryRow[]) => {
+      if (!query.deferArtwork) return this.withIcons(rows)
+      return rows.map(([row, icon, image]) => {
+        const ref = row.kind === 'theme' ? image : row.kind === 'agent-plugin' ? icon : null
+        if (!ref) return row
+        artwork.set(row.id, { ref, theme: row.kind === 'theme' })
+        return { ...row, artworkHash: ref.sha256 }
+      })
+    }
     const items =
       page.status === 'fulfilled'
-        ? await this.withIcons(
+        ? await prepare(
             page.value.items
               .filter((listing) => listing.visibility === 'public' && listing.kind !== 'plugin')
               .map((listing) => [itemOf(listing), listing.icon, listing.theme?.image] as const),
@@ -423,7 +445,7 @@ export class MarketCommunityService {
         : []
     const yours =
       mine.status === 'fulfilled' && mine.value
-        ? await this.withIcons(
+        ? await prepare(
             mine.value.listings
               .filter(
                 (listing) =>
@@ -446,7 +468,7 @@ export class MarketCommunityService {
     }
     if (!reason) {
       this.directories.delete(key)
-      this.directories.set(key, { at: this.now(), result })
+      this.directories.set(key, { at: this.now(), result, artwork })
       if (this.directories.size > DIRECTORIES) {
         this.directories.delete(this.directories.keys().next().value!)
       }
@@ -454,14 +476,32 @@ export class MarketCommunityService {
     return result
   }
 
+  async artwork(
+    id: string,
+    hash: string,
+  ): Promise<{ type: MarketIcon['type']; bytes: ArrayBuffer } | null> {
+    // The directory is authoritative. A device can never supply a download URL.
+    const account = this.deps.account()?.email ?? ''
+    for (const [key, page] of this.directories) {
+      if (!key.startsWith(account + '\0compact\0')) continue
+      const art = page.artwork.get(id)
+      if (!art || art.ref.sha256 !== hash) continue
+      const value = await (art.theme ? this.themeImageOf(art.ref) : this.iconOf(art.ref))
+      const prefix = 'data:' + art.ref.type + ';base64,'
+      if (
+        !value?.startsWith(prefix) ||
+        this.directories.get(key) !== page ||
+        (this.deps.account()?.email ?? '') !== account
+      )
+        return null
+      const bytes = Uint8Array.from(Buffer.from(value.slice(prefix.length), 'base64')).buffer
+      return { type: art.ref.type, bytes }
+    }
+    return null
+  }
+
   /** The rows, a plugin's with its icon and a theme's with its preview image as data URLs. */
-  private withIcons(
-    rows: readonly (readonly [
-      CommunityItem,
-      MarketIcon | null | undefined,
-      MarketIcon | null | undefined,
-    ])[],
-  ): Promise<CommunityItem[]> {
+  private withIcons(rows: readonly DirectoryRow[]): Promise<CommunityItem[]> {
     return Promise.all(
       rows.map(async ([item, icon, themeImg]) => {
         if (item.kind === 'agent-plugin') return { ...item, icon: await this.iconOf(icon) }

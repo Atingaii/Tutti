@@ -5,9 +5,10 @@
 import type { Dirent, Stats } from 'node:fs'
 import { lstat, open, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { crc32 } from 'node:zlib'
 import { t } from '@shared/hosts-text'
+import { BYTES_PER_FRAME } from '@shared/remote/channel'
 
-const CHUNK_BYTES = 64 * 1024
 const MAX_ARCHIVE_ENTRIES = 100_000
 const MAX_ARCHIVE_DEPTH = 64
 const ZIP_VERSION_CLASSIC = 20
@@ -23,25 +24,8 @@ const UTF8_AND_DATA_DESCRIPTOR_FLAGS = 0x0800 | 0x0008
 const UTF8_ONLY_FLAGS = 0x0800
 const encoder = new TextEncoder()
 
-/** Precomputed IEEE 802.3 CRC-32 lookup table. */
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256)
-  for (let i = 0; i < 256; i++) {
-    let c = i
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-    }
-    table[i] = c >>> 0
-  }
-  return table
-})()
-
 export function crc32Update(crc: number, chunk: Uint8Array): number {
-  let c = crc ^ 0xffffffff
-  for (let i = 0; i < chunk.length; i++) {
-    c = CRC32_TABLE[(c ^ chunk[i]!) & 0xff]! ^ (c >>> 8)
-  }
-  return (c ^ 0xffffffff) >>> 0
+  return crc32(chunk, crc >>> 0)
 }
 
 export interface ZipInputTarget {
@@ -665,7 +649,7 @@ export async function* streamZipEntries(
         offset += header.byteLength
         yield header
 
-        const buffer = Buffer.allocUnsafe(CHUNK_BYTES)
+        const buffer = Buffer.allocUnsafe(BYTES_PER_FRAME)
         for (;;) {
           if (signal?.aborted) throw new Error('Archive cancelled')
           let bytesRead: number

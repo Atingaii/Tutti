@@ -158,11 +158,6 @@ async function changedLogs(
   return pending.filter((item): item is Pending => item !== null)
 }
 
-/** Fast substring filter so huge toolResult and system lines are skipped without JSON.parse. */
-function mayCarryUsageOrMeta(line: string): boolean {
-  return line.includes('"usage"') || line.includes('"model_change"') || line.includes('"session"')
-}
-
 function readRecord(
   record: Rec,
   state: PiCursorState,
@@ -276,7 +271,6 @@ async function readLog(
     log.source,
     start,
     (text, lineEnd) => {
-      if (!mayCarryUsageOrMeta(text)) return
       let record: Rec | null
       try {
         record = asObject(JSON.parse(text))
@@ -287,7 +281,7 @@ async function readLog(
       const row = readRecord(record, state, file, lineEnd, fallbackAt, agentId)
       if (row) rows.push(row)
     },
-    { signal },
+    { signal, contains: ['"usage"', '"model_change"', '"session"'] },
   )
 
   return {

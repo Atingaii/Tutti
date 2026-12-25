@@ -1,5 +1,6 @@
 // Marketplace theme cards: drawn from MarketThemeSummary without downloading the package.
 
+import { useCommunityArtwork } from './use-community-artwork'
 import type { KeyboardEvent } from 'react'
 import { Alert02Icon, CheckmarkBadge01Icon, Tick02Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
@@ -96,6 +97,8 @@ export function ThemeDiscoverCard({
   const open = () => openMarketplace({ item: itemKey({ kind: 'community', id: item.id }), tab })
 
   const action = useMarketplaceThemeAction(item, name)
+  const { ref, url } = useCommunityArtwork(item)
+  const themeImage = item.themeImage ?? url
   const summary = item.theme
   const installed = action.installed
 
@@ -124,6 +127,7 @@ export function ThemeDiscoverCard({
   return (
     <>
       <article
+        ref={ref}
         className={rich ? 'mx-card mx-theme-card' : 'mx-card'}
         tabIndex={0}
         role="link"
@@ -132,8 +136,8 @@ export function ThemeDiscoverCard({
       >
         {rich && (
           <div className="mx-theme-card__stage">
-            {item.themeImage ? (
-              <img src={item.themeImage} alt="" className="mx-theme-card__img" />
+            {themeImage ? (
+              <img src={themeImage} alt="" className="mx-theme-card__img" />
             ) : (
               <ThemePreview
                 light={lightPreview}
@@ -150,8 +154,8 @@ export function ThemeDiscoverCard({
         <div className="mx-card__top">
           {!rich && (
             <span aria-hidden className="mx-theme-tile">
-              {item.themeImage ? (
-                <img src={item.themeImage} alt="" className="mx-theme-tile__img" />
+              {themeImage ? (
+                <img src={themeImage} alt="" className="mx-theme-tile__img" />
               ) : (
                 <ThemePreview
                   light={lightPreview}

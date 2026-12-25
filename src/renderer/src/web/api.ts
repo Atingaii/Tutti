@@ -60,7 +60,12 @@ import { parseDiscoveryEvent } from '@shared/remote/discovery'
 import type { TerminalEvent } from '@shared/terminal-host'
 import { compareReleaseVersions, normalizeReleaseVersion } from '@shared/updates'
 import { copyPath } from '@renderer/lib/copy-path'
-import { reduceWebHost, useWebHostStore, type WebHost } from '@renderer/stores/web-host'
+import {
+  reduceWebHost,
+  RESUME_GRACE_MS,
+  useWebHostStore,
+  type WebHost,
+} from '@renderer/stores/web-host'
 import { devicePlatform, pageAddress } from './browser-env'
 import { exportAs } from './exports'
 import { closeFrame, exportFiles, openFrame } from './frames'
@@ -320,10 +325,23 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
       forget: () => context.forget(),
     },
   })
+  let recovery: ReturnType<typeof setTimeout> | undefined
   link.onState((state) => {
     if (state.kind === 'connected') hostSystem = state.welcome.host.platform
     const { host } = useWebHostStore.getState()
-    if (host) useWebHostStore.setState({ host: webHost(host, state, Date.now()) })
+    if (!host) return
+    const next = webHost(host, state, Date.now())
+    if (next === host) return
+    clearTimeout(recovery)
+    if (next.connection.state === 'connecting') {
+      recovery = setTimeout(() => {
+        const current = useWebHostStore.getState().host
+        if (current?.connection === next.connection) {
+          useWebHostStore.setState({ host: { ...current, connection: { state: 'offline' } } })
+        }
+      }, RESUME_GRACE_MS)
+    }
+    useWebHostStore.setState({ host: next })
     if (state.kind === 'connected') {
       info = null
       hostInfo().catch((error: unknown) => console.error('Could not read the host', error))

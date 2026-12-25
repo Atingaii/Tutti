@@ -56,6 +56,9 @@ function createFakeSettingsLink(initialPart: HostSettingsPart) {
   return {
     link,
     request,
+    emitState: (state: LinkState) => {
+      for (const listener of stateListeners) listener(state)
+    },
     emitAdmin: (event: HostAdminEvent) => {
       for (const listener of adminListeners) listener(event)
     },
@@ -63,6 +66,46 @@ function createFakeSettingsLink(initialPart: HostSettingsPart) {
 }
 
 describe('WebSettings webRemoteAdmin delegation (#4426)', () => {
+  it('does not reinstate a delegated permission from a late edit response', async () => {
+    const revoked = hostSettingsPart(DEFAULT_SETTINGS)
+    const authorized = { ...revoked, remote: { ...revoked.remote, webRemoteAdmin: true } }
+    const { link, emitAdmin } = createFakeSettingsLink(authorized)
+    const settings = new WebSettings(memoryStorage(), 10)
+    settings.attach(link)
+    settings.takeHost(authorized)
+    const edit = settings.update({ remote: { discoverable: true } })
+    emitAdmin({ type: 'settings.changed', settings: revoked })
+    await edit
+    await expect(settings.update({ remote: { relay: true } })).rejects.toThrow('remote.relay')
+  })
+
+  it('keeps a revocation that arrived while reconnecting and reading permissions', async () => {
+    const revoked = hostSettingsPart(DEFAULT_SETTINGS)
+    const authorized = { ...revoked, remote: { ...revoked.remote, webRemoteAdmin: true } }
+    const { link, request, emitAdmin, emitState } = createFakeSettingsLink(authorized)
+    const settings = new WebSettings(memoryStorage(), 10)
+    settings.attach(link)
+    settings.takeHost(authorized)
+    emitState({
+      kind: 'connected',
+      welcome: {
+        type: 'welcome',
+        protocol: 4,
+        host: { name: 'Remote', platform: 'linux', version: '1' },
+        features: [],
+        role: 'owner',
+        device: { id: 'a'.repeat(32), name: 'Browser' },
+        terminal: false,
+        addresses: [],
+      },
+    })
+    emitAdmin({ type: 'settings.changed', settings: revoked })
+    await Promise.resolve()
+    expect(settings.current().remote.webRemoteAdmin).toBe(false)
+    await expect(settings.update({ remote: { relay: true } })).rejects.toThrow('remote.relay')
+    expect(request).toHaveBeenCalledOnce()
+  })
+
   it('blocks relay, ownRelayEnabled, and discoverable writes while webRemoteAdmin is off', async () => {
     const basePart = hostSettingsPart(DEFAULT_SETTINGS)
     const { link, request } = createFakeSettingsLink(basePart)

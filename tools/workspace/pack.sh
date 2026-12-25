@@ -46,6 +46,18 @@ mkdir -p "$work/bin" "$work/daemon" "$target/workspace"
 install -m 755 tools/daemon/kettu.sh "$work/bin/kettu"
 cp -R out/daemon/. "$work/daemon/"
 install -m 644 tools/usage/update-prices.mjs "$work/daemon/update-prices.mjs"
+case "${TUTTI_WORKSPACE_GO_HELPERS:-0}" in
+  1)
+    export CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
+    for helper in usage workspace-update; do
+      sh "native/$helper/build.sh" "$work/daemon"
+    done
+    install -m 644 "$(go env GOROOT)/LICENSE" "$work/daemon/LICENSE-Go"
+    ;;
+  0) ;;
+  *) echo 'Set TUTTI_WORKSPACE_GO_HELPERS to 0 or 1' >&2; exit 2 ;;
+esac
+
 # Put optional native modules beside daemon/, leaving the official node-pty symlink intact.
 set -- bin daemon
 if [ -d "$work/daemon/workspace-runtime" ]; then

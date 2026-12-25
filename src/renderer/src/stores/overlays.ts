@@ -145,6 +145,9 @@ function createEscapeDetails(): {
  */
 export const OverlayHostContext = createContext<((id: string, open: boolean) => void) | null>(null)
 
+// Portals outside an inert section can still select values while the host reconnects.
+export const SuspendPopups = createContext(false)
+
 /** Reports a root's open state to the store, and hands Base UI a change handler of its own. */
 export function useOverlayRoot<Details>(
   open: boolean | undefined,
@@ -170,6 +173,11 @@ export function useOverlayRoot<Details>(
   useEffect(() => {
     changeRef.current = change
   }, [change])
+  const suspended = useContext(SuspendPopups)
+  const dismiss = options?.dismissible === true && !options.modal
+  useLayoutEffect(() => {
+    if (suspended && shown && dismiss) changeRef.current(false, createEscapeDetails() as Details)
+  }, [suspended, shown, dismiss])
   const trackBack = Boolean(options?.dismissible || options?.modal)
   useLayoutEffect(() => {
     if (!shown || !trackBack || !notifyHost) return

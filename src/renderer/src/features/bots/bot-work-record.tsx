@@ -62,12 +62,15 @@ import { openBotTask, setBotRecord } from '@renderer/stores/bot-panel'
 import { requestsOfBot, useBotsStore } from '@renderer/stores/bots'
 import { useSessionsStore } from '@renderer/stores/sessions'
 import { BotAvatar } from './bot-avatar'
+import { BotItemDisclosure } from './bot-item-disclosure'
 import { BotSettingsStyles } from './bot-settings-styles'
+import { TaskReviewProgress } from './bot-task-rows'
 import {
   botDeliveryOutcome,
   botRecordSource,
   botWorkRecord,
   botWorkedMs,
+  hasTaskReview,
   type BotRecordFilter,
   type BotRecordResult,
   type BotRecordSource,
@@ -261,7 +264,10 @@ export function BotWorkRecord({
           <PageHeader title={t('record.title')}>
             {t('record.sub', { name: bot.name, host: homeName })}
           </PageHeader>
-          <div className="kbr-toolbar">
+          {bot.coordinationSupported && bot.coordination && (
+            <BotItemDisclosure key={bot.id} bot={bot} offline={offline} />
+          )}
+          <div className="kbr-toolbar flex-wrap">
             <label className="kbp-search">
               <Glyph icon={Search01Icon} size={13} />
               <input
@@ -451,7 +457,7 @@ function FilterMenu<V extends string>({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="ui-ss-select k-select" aria-label={label}>
+      <DropdownMenuTrigger className="ui-ss-select k-select kbm-select" aria-label={label}>
         <SelectFace value={label} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">
@@ -546,6 +552,12 @@ function RecordRow({
         </span>
         <span className="ui-sg-label k-lines">
           <b className="k-row-title">{request.title}</b>
+          {hasTaskReview(bot, request) &&
+            (request.acceptance || (request.gate && request.gate.phase !== 'started')) && (
+              <ItemLine wrap>
+                <TaskReviewProgress request={request} record />
+              </ItemLine>
+            )}
           <ItemLine>
             {clockTime(request.createdAt)} · <SourceLabel bot={bot} request={request} /> · {where}
           </ItemLine>
@@ -740,7 +752,7 @@ function ResultPill({ request }: { request: BotRequest }) {
       if (outcome?.kind === 'delivering') return pill(t('delivery.outcome.delivering'))
       if (request.source.repliedAt) return pill(t('record.replied'), 'ok')
       if (request.source.kind === 'handoff') return pill(t('record.handedBack'), 'ok')
-      return pill(t('tasks.state.done'), 'ok')
+      return pill(t(request.acceptance ? 'review.delivered' : 'tasks.state.done'), 'ok')
     }
     case 'waiting_user':
       return pill(t('tasks.needsYou'), 'attn')

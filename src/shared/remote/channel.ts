@@ -38,6 +38,7 @@ export interface ChannelHandlers {
   /** Takes each transport message to send, in order. */
   write: (frame: Uint8Array) => void
   message: (message: ChannelMessage) => void
+  progress?(): void
   /** The channel has ended for good, for the caller to close its connection. */
   end: (error: Error) => void
 }
@@ -112,8 +113,12 @@ async function decode(kind: number, body: Uint8Array): Promise<ChannelMessage> {
     const stream = new DataView(body.buffer, body.byteOffset, body.length).getUint32(0)
     return { kind: 'bytes', stream, data: body.subarray(STREAM_ID) }
   }
-  const json = kind === DEFLATED_JSON_KIND ? await inflate(body) : body
-  return { kind: 'json', value: JSON.parse(utf8.decode(json)) }
+  return { kind: 'json', value: await decodeChannelJson(body, kind === DEFLATED_JSON_KIND) }
+}
+
+export async function decodeChannelJson(body: Uint8Array, deflated: boolean): Promise<unknown> {
+  if (body.length > MAX_MESSAGE) throw new Error('Channel message is longer than 32 MiB')
+  return JSON.parse(utf8.decode(deflated ? await inflate(body) : body))
 }
 
 /** Raw deflate (RFC 1951), which JSON messages over 1 KiB travel in. */
@@ -311,6 +316,7 @@ export class Channel {
     partial.parts.push(frame.subarray(HEADER, end))
     if (flags & MORE) {
       this.partial = partial
+      if (end > HEADER) this.handlers.progress?.()
       return
     }
     this.partial = null

@@ -1774,6 +1774,9 @@ export class AgentHost {
         this.sessions.extensionSettled(sessionId, entryId, outcome, restore, install),
     })
     this.botTools = new BotTools({
+      coordination: (sessionId) => this.bots.coordination(sessionId),
+      items: (botId, action, caller) => this.bots.items(botId, action, caller),
+      reviewWork: (botId, action, caller) => this.bots.reviewWork(botId, action, caller),
       list: () => this.bots.list(),
       get: (botId) => this.bots.get(botId),
       findByHandle: async (handle) => {
@@ -2601,8 +2604,8 @@ export class AgentHost {
         defaultAgent: () => this.settings.defaultAgent,
         roles: () => this.roles.list(),
         role: (ref) => this.roles.get(ref),
-        history: (sessionId, before, limit) =>
-          this.sessions.historyTurnPage(sessionId, before, limit),
+        history: (sessionId, before, limit, includeOriginals) =>
+          this.sessions.historyTurnPage(sessionId, before, limit, includeOriginals),
         mode: (sessionId) => this.sessions.toolMode(sessionId),
         starterRank: (sessionId) =>
           this.sessions.has(sessionId) ? this.sessions.starterRank(sessionId) : null,
@@ -2650,6 +2653,33 @@ export class AgentHost {
           this.bots.rearmForRework(targetHostId, sessionId),
         botReportsWorkTo: (targetHostId, sessionId, callerSessionId) =>
           this.bots.reportsWorkSessionTo(targetHostId, sessionId, callerSessionId),
+        coordination: (sessionId) => this.bots.coordination(sessionId),
+        sendReviewFollowUp: (caller, hostId, sessionId, text, now) => {
+          const from = this.bots.reviewSender(caller, hostId, sessionId)
+          if (!from) return null
+          if (hostId === null) return this.sessions.sendFromTool(sessionId, text, from, now)
+          return this.botRemoteCall({
+            kind: 'send_session',
+            hostId,
+            sessionId,
+            text,
+            from,
+            now,
+          }).then((reply) => {
+            if (!reply.ok) throw new HostError('unavailable', reply.message)
+            const delivered = (reply.data as { delivered?: unknown } | null)?.delivered
+            if (
+              delivered === 'sent' ||
+              delivered === 'queued' ||
+              delivered === 'steered' ||
+              delivered === 'interrupted'
+            )
+              return { delivered }
+            throw new HostError('unavailable', 'The remote computer did not confirm the follow-up.')
+          })
+        },
+        authorizeBotWork: (caller, target, host, write) =>
+          this.bots.authorizeBotWork(caller, target, host, write),
         botTargets: (botId, sessionId) => this.bots.listTargets(botId, sessionId),
         botDispatch: async (params) => {
           const started = await this.bots.dispatchAsking(
@@ -2670,6 +2700,9 @@ export class AgentHost {
               ...(params.visibility ? { visibility: params.visibility } : {}),
               ...(params.retryOf ? { retryOf: params.retryOf } : {}),
               ...(params.after ? { after: params.after } : {}),
+              ...(params.afterRequirement ? { afterRequirement: params.afterRequirement } : {}),
+              ...(params.acceptance ? { acceptance: params.acceptance } : {}),
+              ...(params.itemId ? { itemId: params.itemId } : {}),
               ...(params.fromFolderWork
                 ? { parentSessionId: params.sourceSessionId }
                 : { source: { kind: 'main', sessionId: params.sourceSessionId, hostId: null } }),
@@ -3843,6 +3876,35 @@ export class AgentHost {
           )
         },
         markBotContextDirty: (sessionId) => this.sessions.markBotContextDirty(sessionId),
+        coordinationChanged: (sessionId) => {
+          void this.artifactService.notifySessionToolsChanged(sessionId)
+        },
+        botContextBudget: (sessionId) => this.sessions.botContextBudget(sessionId),
+        readBotMessages: (sessionId, messageId) => this.sessions.botMessages(sessionId, messageId),
+        reviewFolder: (request) => {
+          if (!request.sessionId || !this.sessions.has(request.sessionId)) return null
+          const summary = this.sessions.summary(request.sessionId)
+          const ref = summary.bot
+          if (
+            summary.origin !== 'bot_work' ||
+            ref?.role !== 'work' ||
+            ref.sourceKind !== 'main' ||
+            ref.homeHostId ||
+            ref.botId !== request.botId ||
+            ref.requestId !== request.id ||
+            summary.projectPath !== request.projectPath ||
+            summary.archivedAt != null ||
+            summary.missing ||
+            summary.worktree?.state !== 'ready' ||
+            summary.worktree.branch !== request.branch
+          )
+            return null
+          const root = this.sessions.sessionFolder(request.sessionId)
+          return root === summary.worktree.path ? root : null
+        },
+        readBotReceipt: async (query) => this.sessions.botWorkReceipt(query, null),
+        readBotProof: async (query) =>
+          (await import('./bots/work-proof')).readBotProof(this.sessions, query),
         starterRank: (sessionId) =>
           this.sessions.has(sessionId) ? this.sessions.starterRank(sessionId) : null,
         botRefOf: (sessionId) => this.sessions.botRefOf(sessionId),
@@ -3959,6 +4021,7 @@ export class AgentHost {
         isSessionRunning: (sessionId) => this.sessions.isSessionWorking(sessionId),
         sessionHoldReason: (sessionId) => this.sessions.sessionHoldReason(sessionId),
         isSessionWaiting: (sessionId) => this.sessions.isSessionWaiting(sessionId),
+        canYieldApproval: (id, request) => this.sessions.canYieldBotApproval(id, request),
         workState: (sessionId) => {
           if (!this.sessions.has(sessionId)) return null
           const summary = this.sessions.summary(sessionId)
@@ -9445,6 +9508,7 @@ export class AgentHost {
       },
       'market.community': ({ refresh, ...query }) =>
         this.marketCommunity.directory(query, refresh === true),
+      'market.communityArtwork': ({ id, hash }) => this.marketCommunity.artwork(id, hash),
       'market.communityListing': ({ id }) => this.marketCommunity.listing(id),
       'market.communityWorkflow': ({ id }) => this.marketCommunity.workflow(id),
       'market.communityInstalled': ({ refresh }) =>
@@ -9892,8 +9956,8 @@ export class AgentHost {
         })
         return { turns }
       },
-      'sessions.toolSend': ({ sessionId, text, from, now }) =>
-        sessions.sendFromTool(sessionId, text, from, now === true),
+      'sessions.toolSend': ({ sessionId, text, from, now }, { device }) =>
+        sessions.sendFromTool(sessionId, text, from, now === true, fromDevice(device)),
       'sessions.botSend': ({ sessionId, text, from, now }) =>
         sessions.sendFromBot(sessionId, text, from, now !== undefined ? { now } : undefined),
       'sessions.setBotWorkVisibility': ({ sessionId, visibility }) => {
@@ -9946,8 +10010,14 @@ export class AgentHost {
       'sessions.copyBotWork': async ({ sessionId }) => ({
         session: await sessions.copyBotWorkSession(sessionId),
       }),
-      'sessions.botWorkDelivery': ({ sessionId, ...op }, { device }) =>
-        sessions.botWorkDelivery(sessionId, op, device?.id ?? null),
+      'sessions.botWorkDelivery': async (params, { device }) => {
+        if (params.op === 'receipt') {
+          if (!device?.id) throw new HostError('forbidden', 'The originating computer is required.')
+          return { receipt: sessions.botWorkReceipt(params, device.id) }
+        }
+        const { sessionId, ...op } = params
+        return sessions.botWorkDelivery(sessionId, op, device?.id ?? null)
+      },
       'sessions.deleteBotWork': async ({ sessionId }) => {
         await sessions.deleteBotWorkSession(sessionId)
         this.options.send({ type: 'host:media-revoke', sessionId })
@@ -10105,6 +10175,8 @@ export class AgentHost {
         }),
       'bots.retryPending': ({ requestId }) => this.bots.retryPending(requestId),
       'bots.cancelRequest': ({ requestId }) => this.bots.cancelRequest(requestId),
+      'bots.items': ({ botId, action }) => this.bots.items(botId, action),
+      'bots.reviewWork': ({ botId, action }) => this.bots.reviewWork(botId, action),
       'bots.deliveryAction': ({ requestId, action }) => this.bots.deliveryAction(requestId, action),
       'bots.moveRequest': ({ requestId, hostId }) => this.bots.moveRequest(requestId, hostId),
       'bots.moveToFront': ({ requestId }) => this.bots.moveToFront(requestId),

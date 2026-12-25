@@ -253,8 +253,10 @@ describe('Antigravity steps whose usage is written later (#9935)', () => {
   it('never reads more than 500 rows again for a step without usage', async () => {
     const t = setup()
     t.edit(T0, (db) => {
+      db.exec('BEGIN')
       t.put(db, 0, PLANNER, { at: T0 })
       for (let idx = 1; idx < 500; idx++) t.put(db, idx, TOOL)
+      db.exec('COMMIT')
     })
     await t.scan()
     expect(t.state()).toMatchObject({ lastStepIdx: -1, stepCount: 0, totalSteps: 500 })

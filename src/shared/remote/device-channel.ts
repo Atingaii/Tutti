@@ -31,6 +31,7 @@ export interface DeviceChannel {
   onBytes(listener: (stream: number, data: Uint8Array) => void): void
   /** Settles once the connection has ended and every message that came before it is handled. */
   readonly closed: Promise<void>
+  onProgress?(listener: () => void): void
   send(value: unknown): Promise<void>
   sendBytes(stream: number, data: Uint8Array): Promise<void>
   /** What the transport holds that has not left yet, and when it has, as `Transport` says. */
@@ -65,6 +66,7 @@ export async function startDeviceChannel(
   let channel: Channel | null = null
   let listener: ((value: unknown) => void) | null = null
   let bytesListener: ((stream: number, data: Uint8Array) => void) | null = null
+  let progress: (() => void) | null = null
   const waiting: unknown[] = []
   let closedDone = false
   let reading: Promise<void> = Promise.resolve()
@@ -90,6 +92,9 @@ export async function startDeviceChannel(
     },
     get handshakeMs() {
       return handshakeMs
+    },
+    onProgress: (next) => {
+      progress = next
     },
     onMessage: (next) => {
       // 即使连接在注册监听前已关闭，也先交付关闭前已解码缓冲的控制消息（如 closing 原因）。
@@ -119,6 +124,7 @@ export async function startDeviceChannel(
       closedDone = true
       listener = null
       bytesListener = null
+      progress = null
       resolveClosed()
       fail(new HandshakeDropped())
     })
@@ -132,6 +138,7 @@ export async function startDeviceChannel(
         handshakeMs = Date.now() - sentAt
         channel = new Channel(await handshake.split(), {
           write: (frame) => transport.send(frame),
+          progress: () => progress?.(),
           message: (received) => {
             if (received.kind === 'bytes') bytesListener?.(received.stream, received.data)
             else if (listener) listener(received.value)

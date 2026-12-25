@@ -63,6 +63,18 @@ You can draft a task and adjust browser preferences before connecting a computer
 - **External logs** can be imported per computer in **Settings → Usage**. Expand the list to see Claude Code, Codex, OpenCode, Pi, Google Antigravity, Grok, ZCode, CodeBuddy Code, Qoder CLI, MiniMax Code and DeepSeek Harness. Tutti imports usage metadata and skips entries that report only credits. Conversation text stays out of the usage database.
 - **Project settings** can load hooks and MCP servers that run commands as your Linux user. Review project configuration permissions before opening an unfamiliar repository.
 
+## Ask a Bot to check a delivery
+
+Open the Bot’s settings, choose **Model** and turn on **Task coordination**. Each Bot starts with it off. If the setting is unavailable, update the Bot’s home computer first. In a personal chat, try asking for two checks and a follow-up that needs both.
+
+> Keep this work under “Client setup”. Test the new installer and the old pairing flow separately. Keep the test results for this version. Only draft the release notes once both checks pass. Do not merge or publish.
+
+Open **Tasks** to see what the worker delivered and which checks passed. With one check missing, the draft waits. Ask for evidence in the same session or send a failed check back for repair. After a change, check the new version again. A result from another computer counts only for the matching version. The Bot needs a completed check it can verify, such as a single-file Vitest, Node or pytest run, or a numbered document excerpt. Unavailable evidence stays unverified.
+
+Use the work record to link related requests, correct a decision or read the original message. Optional review can start a separate read-only session. Turning coordination off keeps the record and pauses work waiting for acceptance. Turn it back on to continue or cancel the waiting task. Ordinary conversations and tasks without acceptance criteria keep their existing behavior.
+
+When you group routine updates, you can set how long to wait for the rest of a batch. Approvals and blockers stay separate. If you enable return briefs, you can space them out. The next brief includes changes since the last one. No changes means no brief.
+
 ## Marketplace and workflows
 
 In **Settings → Workflows**, choose the computer, set the default step agent and concurrency, and review which models Auto may use. To keep manual workflows without suggestions in chat, turn off suggestions only. New sessions remember the last Chat or Workflow mode for each project. The same page links to the template catalog and installed workflows.

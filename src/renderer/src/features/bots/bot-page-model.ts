@@ -30,6 +30,15 @@ export function platformName(platform: Platform): string {
 
 const NO_CHANNELS: BotChannelView[] = []
 
+export function usePersonalBotChat(botId: string): boolean {
+  return useBotsStore((s) => {
+    const bot = s.byId[botId]
+    if (!bot) return false
+    const shown = bot.chats?.find((chat) => chat.id === s.chatShown?.[botId] && !chat.archived)
+    return (shown ?? bot.chats?.find((chat) => !chat.archived))?.kind !== 'channel'
+  })
+}
+
 /** The chat channels of the host a Bot lives on. */
 export function useBotChannels(botId: string): BotChannelView[] {
   const home = useBotsStore((s) => s.homes?.[botId] ?? null)

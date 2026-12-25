@@ -23,7 +23,7 @@ import {
 import type { PortError, PortErrorCode } from '../port-rpc'
 import { BEFORE_FIRST_CONNECTION, HeldInput, terminalInput } from '../terminal-input'
 import { Acknowledger } from './acks'
-import { BYTES_PER_FRAME, type ChannelMessage } from './channel'
+import { BYTES_PER_FRAME, decodeChannelJson, MAX_MESSAGE, type ChannelMessage } from './channel'
 import { HandshakeDropped, startDeviceChannel, type DeviceChannel } from './device-channel'
 import { isHostAdminEvent, type HostAdminEvent } from './host-admin'
 import {
@@ -51,6 +51,7 @@ import {
   IMAGE_REFS_FEATURE,
   MIN_PROTOCOL_VERSION,
   PROTOCOL_VERSION,
+  RESPONSE_STREAM_FEATURE,
   RESUME_MS,
   RESUME_VERSION,
   STRUCTURED_DIFF_FEATURE,
@@ -128,6 +129,10 @@ function aborted(): DOMException {
   return new DOMException('The request was aborted', 'AbortError')
 }
 
+function settingsEdit(method: string): boolean {
+  return method === 'settings.update' || method === 'workflows.setSettings'
+}
+
 /** The WebSocket address of the channel on this page's own origin. */
 export function channelUrl(location: { protocol: string; host: string }): string {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${CHANNEL_PATH}`
@@ -196,6 +201,8 @@ interface Outgoing {
 }
 
 interface Download {
+  owner: number[]
+  expected?: number
   chunks: Uint8Array[]
   size: number
   resolve(bytes: ArrayBuffer): void
@@ -333,6 +340,7 @@ export function hello(
       TOOL_OUTPUT_APPEND_FEATURE,
       STRUCTURED_DIFF_FEATURE,
       DEVICE_LIST_WATCH_FEATURE,
+      RESPONSE_STREAM_FEATURE,
     ],
     ...(account ? { account } : {}),
   }
@@ -582,7 +590,9 @@ export class HostLink {
     this.routeEpoch++
     if (this.connecting || this.taking) {
       // Never cancel a hello that might already have spent its resume token.
-      if (this.routes().some((r) => r.tier !== undefined)) this.dialing?.controller.abort()
+      const routes = this.routes()
+      if (routes.length === 0 || routes.some((r) => r.tier !== undefined))
+        this.dialing?.controller.abort()
       return
     }
     if (this.session) {
@@ -630,6 +640,11 @@ export class HostLink {
     } else void this.connect()
   }
 
+  /** Check a live connection without interrupting a dial or bypassing retry backoff. */
+  ping(): void {
+    this.session?.keepalive?.pingNow()
+  }
+
   /**
    * Tries at once, as when the page comes to the front or the network changed; connected, it
    * pings the host, so a connection that went is noticed soon, and compares the routes again.
@@ -644,9 +659,8 @@ export class HostLink {
       }
       return
     }
-    const session = this.session
-    if (session) {
-      session.keepalive?.pingNow()
+    if (this.session) {
+      this.ping()
       return this.compareSoon(0)
     }
     if (this.timer) clearTimeout(this.timer)
@@ -755,6 +769,9 @@ export class HostLink {
       )
     }
     if (signal?.aborted) return Promise.reject(aborted())
+    if (settingsEdit(method) && !this.session) {
+      return Promise.reject(linkError('unavailable', 'The host is not connected'))
+    }
     return new Promise((resolve, reject) => {
       const outgoing: Outgoing = {
         method,
@@ -791,13 +808,13 @@ export class HostLink {
     reject(aborted())
     // Not sent, or sent and not answered yet: nothing more goes, and the answer finds it aborted.
     if (outgoing.id === null) this.settle(outgoing)
-    for (const stream of outgoing.streams) this.cancelDownload(stream)
+    for (const stream of outgoing.streams) this.cancelDownload(stream, outgoing.streams)
   }
 
   /** Gives up a download the page no longer wants, so the host stops sending it. */
-  private cancelDownload(stream: number): void {
+  private cancelDownload(stream: number, owner: number[]): void {
     const download = this.downloads.get(stream)
-    if (!download) return
+    if (download?.owner !== owner) return
     this.downloads.delete(stream)
     this.syncKeepaliveWaiting()
     download.reject(linkError('internal', 'The download was cancelled'))
@@ -1007,8 +1024,10 @@ export class HostLink {
       }
     }
     this.resumeToken = welcome.resume ?? null
+    // Replay only requests from before this connection. Event and state listeners
+    // can submit new ones synchronously once the session is installed.
+    const waiting = [...this.outgoing]
     this.session = session
-    this.failures = 0
     this.syncKeepaliveWaiting(session)
     this.routeSince = Date.now()
     this.options.onRoute?.(route)
@@ -1023,6 +1042,10 @@ export class HostLink {
       if (message.kind === 'json') this.receive(session, message.value)
       else this.receiveBytes(session, message.stream, message.data)
     }
+    // A multi-frame response can take longer than a ping timeout. It is not an ACK.
+    opened.channel.onProgress?.(() => {
+      if (this.session === session) session.keepalive?.heard()
+    })
     opened.channel.onMessage((value) => this.receive(session, value))
     opened.channel.onBytes((stream, data) => this.receiveBytes(session, stream, data))
     void opened.channel.closed.then(() => this.ended(session))
@@ -1033,11 +1056,13 @@ export class HostLink {
     // The host read the requests up to the one it names; the rest go again, as new ones.
     const read = resumed ? welcome.resumed!.request : 0
     // What went and was not read is as old as what never went.
-    for (const outgoing of [...this.outgoing]) {
-      if (outgoing.id !== null && outgoing.id > read) this.hold(outgoing)
+    for (const outgoing of waiting) {
+      if (this.outgoing.has(outgoing) && outgoing.id !== null && outgoing.id > read)
+        this.hold(outgoing)
     }
     this.held.release()
-    for (const outgoing of [...this.outgoing]) {
+    for (const outgoing of waiting) {
+      if (!this.outgoing.has(outgoing)) continue
       // Given up while the host was away: its answer is not wanted.
       if (outgoing.aborted) {
         this.settle(outgoing)
@@ -1069,6 +1094,8 @@ export class HostLink {
 
   /** The session's connection went: it is resumed when the host keeps it, or begun anew. */
   private dropped(reason: ClosingReason | null, resumes: boolean): void {
+    // A route that repeatedly welcomes and drops us must not get a fast retry every time.
+    if (Date.now() - this.routeSince >= DEVICE_KEEPALIVE.quietMs) this.failures = 0
     // A host that says why ends the session; one that just went keeps it for a while.
     if (reason !== null || !resumes) this.resumeToken = null
     if (this.resumeToken === null) {
@@ -1515,7 +1542,7 @@ export class HostLink {
     this.closeP2pOffers()
     this.acks.reset()
     for (const outgoing of [...this.outgoing]) {
-      if (outgoing.id !== null) this.settle(outgoing).reject(error)
+      if (outgoing.id !== null || settingsEdit(outgoing.method)) this.settle(outgoing).reject(error)
     }
     const downloads = [...this.downloads.values()]
     this.downloads.clear()
@@ -1604,13 +1631,15 @@ export class HostLink {
     const message = value as Record<string, unknown>
     if (message.type !== 'closing' && resumable(session)) this.acks.counted()
     switch (message.type) {
+      case 'response.stream':
+        return this.streamedResponse(message)
       case 'response': {
         const outgoing = this.takeOutgoing(message.id)
         if (!outgoing) return
         // Registered now, before the bytes that follow the result on the channel.
         const done = this.withDownloads(message.result, 0, outgoing.streams)
         if (outgoing.aborted) {
-          for (const stream of outgoing.streams) this.cancelDownload(stream)
+          for (const stream of outgoing.streams) this.cancelDownload(stream, outgoing.streams)
           done.catch(() => {})
           return
         }
@@ -1648,6 +1677,9 @@ export class HostLink {
         if (!download) return
         this.downloads.delete(stream)
         this.syncKeepaliveWaiting()
+        if (download.expected !== undefined && download.size !== download.expected) {
+          return download.reject(linkError('internal', 'The streamed response was incomplete'))
+        }
         download.resolve(joined(download.chunks, download.size))
         return
       }
@@ -1674,12 +1706,62 @@ export class HostLink {
     for (const listener of this.messageListeners) listener(message)
   }
 
+  private streamedResponse(message: Record<string, unknown>): void {
+    const { stream, size, encoding } = message
+    const outgoing = this.takeOutgoing(message.id)
+    if (
+      typeof stream !== 'number' ||
+      !Number.isSafeInteger(stream) ||
+      stream < 1 ||
+      stream > 0xffffffff ||
+      stream % 2 !== 0 ||
+      this.downloads.has(stream)
+    ) {
+      outgoing?.pending.reject(linkError('internal', 'Invalid response stream'))
+      return
+    }
+    if (
+      !outgoing ||
+      outgoing.aborted ||
+      typeof size !== 'number' ||
+      !Number.isSafeInteger(size) ||
+      size <= 0 ||
+      size > MAX_MESSAGE ||
+      (encoding !== undefined && encoding !== 'deflate')
+    ) {
+      this.send({ type: 'stream.cancel', stream })
+      outgoing?.pending.reject(linkError('internal', 'Invalid response stream header'))
+      return
+    }
+    outgoing.streams.push(stream)
+    this.downloads.set(stream, {
+      owner: outgoing.streams,
+      chunks: [],
+      size: 0,
+      expected: size,
+      resolve: (bytes) => {
+        void decodeChannelJson(new Uint8Array(bytes), encoding === 'deflate').then(
+          (result) => outgoing.pending.resolve(result),
+          () =>
+            outgoing.pending.reject(
+              linkError('internal', 'The streamed response could not be decoded'),
+            ),
+        )
+      },
+      reject: (error) => outgoing.pending.reject(error),
+    })
+    this.syncKeepaliveWaiting()
+  }
+
   private receiveBytes(session: Session, stream: number, data: Uint8Array): void {
     if (this.session !== session) return
     session.keepalive?.heard()
     if (resumable(session)) this.acks.counted(data.length)
     const download = this.downloads.get(stream)
-    if (!download) return
+    if (!download || data.length === 0) return
+    if (download.expected !== undefined && data.length > download.expected - download.size) {
+      return this.cancelDownload(stream, download.owner)
+    }
     download.chunks.push(data.slice())
     download.size += data.length
   }
@@ -1701,9 +1783,12 @@ export class HostLink {
       return Promise.resolve(value)
     }
     if (isStreamRef(value)) {
+      if (this.downloads.has(value.$stream)) {
+        return Promise.reject(linkError('internal', 'Duplicate download stream'))
+      }
       streams.push(value.$stream)
       return new Promise((resolve, reject) => {
-        this.downloads.set(value.$stream, { chunks: [], size: 0, resolve, reject })
+        this.downloads.set(value.$stream, { owner: streams, chunks: [], size: 0, resolve, reject })
         this.syncKeepaliveWaiting()
       })
     }

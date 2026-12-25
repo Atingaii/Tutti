@@ -6,8 +6,10 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { pipeline } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import { createZstdDecompress } from 'node:zlib'
 import type { FileCursor } from './model'
+import { selectLines, type CodexFilter } from './native'
 
 /** The bytes before a cursor's offset that must still match for the file to count as appended. */
 export const TAIL_BYTES = 4096
@@ -19,6 +21,7 @@ const ZSTD_CHUNK = 1 << 18
 
 /** A log's bytes: a plain file read in place, or a compressed one inflated as it is read. */
 export interface ByteSource {
+  readonly file?: string
   /** The byte count; null for a zstd log until it has been inflated to its end. */
   readonly length: number | null
   /** Up to `length` bytes from `position`, fewer past the end. */
@@ -28,6 +31,7 @@ export interface ByteSource {
 
 export function fileSource(path: string, length: number): ByteSource {
   return {
+    file: path,
     length,
     async read(position, size) {
       const handle = await open(path, 'r')
@@ -177,7 +181,8 @@ export async function resumeOffset(
 
 export interface EachLineOptions {
   /** Only lines holding these bytes are decoded and passed on; the rest are skipped unread. */
-  contains?: string
+  contains?: string | readonly string[]
+  codex?: CodexFilter
   signal?: AbortSignal
 }
 
@@ -191,7 +196,22 @@ export async function eachLine(
   line: (text: string, end: number) => void,
   options: EachLineOptions = {},
 ): Promise<number> {
-  const needle = options.contains ? Buffer.from(options.contains) : null
+  // A single Buffer.indexOf already skips the payload without decoding or IPC.
+  const needle = typeof options.contains === 'string' ? Buffer.from(options.contains) : null
+  const terms = typeof options.contains === 'string' ? undefined : options.contains
+  const filter = terms ? { kind: 'contains' as const, terms } : options.codex
+  if (filter && source.file && source.length !== null) {
+    const selected = await selectLines(source.file, start, source.length, filter, options.signal)
+    if (selected) {
+      if (filter.kind === 'timeline' && selected.latest) filter.reach(selected.latest)
+      for (const [index, record] of selected.records.entries()) {
+        if (index && index % 1024 === 0) await setImmediate(undefined, { signal: options.signal })
+        line(record.text, record.end)
+      }
+      return selected.offset
+    }
+  }
+  const needles = terms?.map((term) => Buffer.from(term))
   let carry: Buffer | null = null
   // The file offset of carry's first byte, or of the next chunk when there is no carry.
   let base = start
@@ -205,7 +225,11 @@ export async function eachLine(
       if (newline < 0) break
       const end = base + newline + 1
       const slice = buffer.subarray(from, newline)
-      if (slice.length > 0 && (!needle || slice.indexOf(needle) >= 0)) {
+      if (
+        slice.length > 0 &&
+        (!needle || slice.indexOf(needle) >= 0) &&
+        (!needles || needles.some((term) => slice.includes(term)))
+      ) {
         line(slice.toString('utf8').replace(/\r$/, ''), end)
       }
       offset = end

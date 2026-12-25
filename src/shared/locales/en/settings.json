@@ -55,6 +55,7 @@
     "label": "Settings for",
     "selfUnnamed": "This computer",
     "target": "Settings for {{name}}",
+    "connecting": "Connecting to {{name}}…",
     "removed": "Computer removed",
     "unavailable": "This computer is offline. Select another computer or wait for it to reconnect.",
     "failed": "Could not read settings from this computer.",

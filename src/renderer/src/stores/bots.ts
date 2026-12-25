@@ -52,6 +52,7 @@ import {
   type BotWorkspaceList,
 } from '@shared/bots'
 import type { BotDeliveryAction } from '@shared/bot-delivery'
+import type { BotReviewAction } from '@shared/bot-review'
 import { isPermissionScope } from '@shared/routines'
 import type { UserContent } from '@shared/thread'
 import { botHost, errorMessage, fromHost, host, hostAt, learnBotHost } from '@renderer/lib/host'
@@ -347,6 +348,7 @@ interface BotsStore {
   moveToFront(requestId: string): Promise<BotRequest>
   /** Answers a delivery card: hold or carry on, or discard, push and open a PR, or merge. */
   deliveryAction(requestId: string, action: BotDeliveryAction): Promise<BotRequest>
+  reviewWork(botId: string, action: BotReviewAction): Promise<BotRequest>
   moveRequest(requestId: string, hostId: string | null): Promise<BotRequest>
   moveHome(botId: string, hostId: string): Promise<void>
   archiveDone(botId: string): Promise<number>
@@ -1164,6 +1166,17 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     const req = await host('bots.deliveryAction', { requestId, action })
     get().receiveRequest(req)
     return req
+  },
+
+  async reviewWork(botId, action) {
+    const home = get().homes[botId] ?? botHost(botId)
+    const before = get().requestsById[action.requestId]
+    const request = await hostAt(home, 'bots.reviewWork', { botId, action })
+    // A later update or a deletion may have already arrived while the RPC was in flight.
+    if (action.kind !== 'inspect' && before && get().requestsById[request.id] === before) {
+      get().receiveRequest(request, home)
+    }
+    return request
   },
 
   async moveRequest(requestId, hostId) {

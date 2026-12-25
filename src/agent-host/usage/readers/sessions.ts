@@ -116,15 +116,6 @@ async function readSession(
       source,
       start,
       (line, end) => {
-        // Most lines contain only messages or tool output. DSH headers carry session state.
-        if (
-          format !== 'zcode' &&
-          format !== 'deepseek' &&
-          !line.includes('"usage"') &&
-          !line.includes('"rawUsage"') &&
-          !line.includes('"model.response.completed"')
-        )
-          return
         const row = sessionRow(format, agentId, parseFields(line), state, basename + ':' + end, at)
         if (row) rows.push(row)
         if (rows.length >= 1000) {
@@ -136,7 +127,13 @@ async function readSession(
           rows = []
         }
       },
-      { signal: ctx.signal },
+      {
+        signal: ctx.signal,
+        contains:
+          format === 'zcode' || format === 'deepseek'
+            ? undefined
+            : ['"usage"', '"rawUsage"', '"model.response.completed"'],
+      },
     )
     ctx.commit(rows, {
       id,

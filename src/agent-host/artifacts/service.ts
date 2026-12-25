@@ -134,6 +134,7 @@ import {
   isBotToolName,
   type BotTools,
 } from '../bots/tools'
+import { COORDINATION_TOOLS } from '../bots/coordination-tools'
 import { GENUI_TOOL_NAMES, GENUI_TOOLS, isGenUiToolName, type GenUiTools } from '../genui/tools'
 import {
   DECISION_TOOL_NAMES,
@@ -201,6 +202,7 @@ import {
   isWorkflowToolName,
   REPORT_TOOL as WORKFLOW_REPORT_TOOL,
   REVOKE_WORKFLOW_SUGGESTION_TOOL,
+  SUGGEST_WORKFLOW_TOOL,
   STEP_TOOL_NAMES,
   WORKFLOW_TOOL_NAMES,
   WORKFLOW_TOOLS,
@@ -307,6 +309,7 @@ const TOOL_GROUPS: ReadonlyMap<string, McpToolGroup> = new Map(
       [ROUTINE_TOOLS, 'routines'],
       [MCP_TOOLS, 'mcp'],
       [BOT_TOOLS, 'bots'],
+      [COORDINATION_TOOLS, 'bots'],
       [SSH_TOOLS, 'ssh'],
     ] as const
   )
@@ -659,6 +662,7 @@ function entry(
   tiered = false,
   toolsRevision = 0,
   isDisabled?: (name: string) => boolean,
+  coordination = false,
 ): McpServer[] {
   const keep = (name: string): boolean => !isDisabled?.(name)
   return [
@@ -697,6 +701,7 @@ function entry(
         ...ROUTINE_TOOL_NAMES,
         ...MCP_TOOL_NAMES,
         ...BOT_TOOL_NAMES,
+        ...(coordination ? COORDINATION_TOOLS.map((tool) => tool.name) : []),
         ...GENUI_TOOL_NAMES,
         ...DECISION_TOOL_NAMES,
         ...INBOX_TOOL_NAMES,
@@ -1280,7 +1285,15 @@ export class ArtifactService {
    */
   private listedTools(grant?: Grant): Tool[] {
     const tools = this.allTools(grant)
-    if (grant?.gateway) return gatewayList(tools, grant.gated.size > 0)
+    if (grant?.gateway) {
+      // The larger start_session would exceed the 16,800-byte core budget. Workflow
+      // suggestions stay available through the gateway's full list.
+      const core =
+        'sessionId' in grant && this.toolRole(grant.sessionId).coordination
+          ? tools.filter((tool) => tool.name !== SUGGEST_WORKFLOW_TOOL)
+          : tools
+      return gatewayList(core, grant.gated.size > 0)
+    }
     if (grant?.tiered) return tieredList(tools, (tool) => this.heldBack(grant, tool.name))
     return tools
   }
@@ -1382,24 +1395,26 @@ export class ArtifactService {
     }
   }
 
+  private toolRole(sessionId: string | null, caller?: Caller) {
+    const role = this.sessionRoleOf(sessionId)
+    const coordination =
+      sessionId !== null &&
+      role.origin === 'bot_main' &&
+      !role.isDerived &&
+      !caller?.external &&
+      !caller?.subagent &&
+      this.deps.sessions.coordination?.(sessionId)?.enabled === true
+    return { ...role, coordination }
+  }
+
   /**
    * 返回当前主机与会话角色在应用用户禁用配置前的全量可用工具；
    * `includeGuide` 为 false 时跳过 `guideTool`（避免 `effectiveDisabledGroups` 计算 `guideFlags` 递归）。
    */
-  private availableTools(
-    grant?: Grant,
-    callerSessionId?: string | null,
-    includeGuide = true,
-  ): Tool[] {
-    const sessionId =
-      callerSessionId !== undefined
-        ? callerSessionId
-        : grant && 'sessionId' in grant
-          ? grant.sessionId
-          : null
-    const folderSessions =
-      callerSessionId === undefined && grant && 'sessions' in grant ? grant.sessions : null
-    const role = this.sessionRoleOf(sessionId)
+  private availableTools(grant?: Grant, caller?: Caller, includeGuide = true): Tool[] {
+    const sessionId = caller?.sessionId ?? (grant && 'sessionId' in grant ? grant.sessionId : null)
+    const folderSessions = !caller && grant && 'sessions' in grant ? grant.sessions : null
+    const role = this.toolRole(sessionId, caller)
     // 按名字取该角色的版本：同名工具的声明可能随角色收窄（如非 Bot 会话的 start_session）。
     const roleSessionTools = new Map(sessionToolsForRole(role).map((tool) => [tool.name, tool]))
     // Without a session, as for the Marketplace's page, every tool some agent gets.
@@ -1452,21 +1467,14 @@ export class ArtifactService {
 
   /**
    * Every tool the session may use now; a step's session alone gets the step's tools.
-   * 当已知具体调用方 `callerSessionId`（`tools/call` 阶段）时严格按该会话解析；
-   * 共享目录授权（`FolderGrant`）在 `tools/list` 阶段无调用方会话 ID，则按目录内全部活跃会话汇总工作流工具。
+   * A folder listing has no caller identity. Only individual calls can use a session's private tools.
    */
-  private allTools(grant?: Grant, callerSessionId?: string | null): Tool[] {
-    const sessionId =
-      callerSessionId !== undefined
-        ? callerSessionId
-        : grant && 'sessionId' in grant
-          ? grant.sessionId
-          : null
-    const folderSessions =
-      callerSessionId === undefined && grant && 'sessions' in grant ? grant.sessions : null
+  private allTools(grant?: Grant, caller?: Caller): Tool[] {
+    const sessionId = caller?.sessionId ?? (grant && 'sessionId' in grant ? grant.sessionId : null)
+    const folderSessions = !caller && grant && 'sessions' in grant ? grant.sessions : null
     const flags = this.guideFlags
     const hasGuideTopics = guideTopics(flags).length > 0
-    return this.availableTools(grant, callerSessionId, !grant || hasGuideTopics).filter((tool) => {
+    return this.availableTools(grant, caller, !grant || hasGuideTopics).filter((tool) => {
       if (folderSessions !== null) {
         // 共享目录授权下只要目录内任一活跃会话对该工具受保护（或全局未禁用），就保留在清单中，调用阶段再按具体会话把关。
         if (!this.isToolDisabledForSession(tool.name, null)) return true
@@ -1571,6 +1579,7 @@ export class ArtifactService {
         grantSessionId !== null
           ? this.isToolDisabledForSession(name, grantSessionId)
           : !STEP_TOOL_NAMES.includes(name) && this.isToolDisabledForSession(name, null),
+      this.toolRole(grantSessionId).coordination,
     )
   }
 
@@ -2535,7 +2544,7 @@ export class ArtifactService {
       }
       if (name === FIND_TOOL && grant.gateway && grant.gated.size > 0) {
         const query = (input as { query?: unknown } | undefined)?.query
-        const visible = this.allTools(grant, caller.sessionId)
+        const visible = this.allTools(grant, caller)
         const found = findTools(query, [
           ...visible.map((tool) => ({ server: null, tool })),
           ...(await this.gatedTools(grant)),
@@ -2582,7 +2591,7 @@ export class ArtifactService {
       return { content: [{ type: 'text', text: call.error }], isError: true }
     }
     if (call.server !== undefined) return this.callGated(grant, call)
-    const all = this.allTools(grant, caller.sessionId)
+    const all = this.allTools(grant, caller)
     // 分层列表的网关仅运行其收起的工具（其余工具保留智能体自带权限弹窗），
     // 同时对活跃工作流步骤会话放行已属自动允许的 `report_step` / `pick_step_agents`，
     // 防止客户端工具列表缓存未刷新时步骤无法上报。
@@ -2694,10 +2703,11 @@ export class ArtifactService {
   /** A guide topic; for an agent behind the gateway, with the topic's tools it calls by it. */
   private guideCall(
     grant: Grant | null,
-    callerSessionId: string,
+    caller: Caller,
     input: unknown,
     flags: GuideFlags,
   ): CallToolResult {
+    const callerSessionId = caller.sessionId
     const result = callGuide(input, flags)
     const topic = result.structuredContent?.topic as GuideTopic | undefined
     const group = topic === undefined ? undefined : TOPIC_GROUPS[topic]
@@ -2708,7 +2718,7 @@ export class ArtifactService {
     if (grant && (grant.gateway || grant.tiered) && group !== undefined) {
       const isStepCaller = this.workflowTools?.isStep(callerSessionId) === true
       extra = topicTools(
-        this.allTools(grant, callerSessionId).filter(
+        this.allTools(grant, caller).filter(
           (tool) =>
             tool.name !== GUIDE_TOOL &&
             TOOL_GROUPS.get(tool.name) === group &&
@@ -2735,7 +2745,7 @@ export class ArtifactService {
     signal?: AbortSignal,
   ): Promise<CallToolResult> {
     const { ErrorCode, McpError } = sdk
-    if (name === GUIDE_TOOL) return this.guideCall(grant, caller.sessionId, input, flags)
+    if (name === GUIDE_TOOL) return this.guideCall(grant, caller, input, flags)
     if (this.isToolDisabledForSession(name, caller.sessionId)) {
       return {
         content: [
@@ -2895,7 +2905,7 @@ export class ArtifactService {
     }
     const bots = this.deps.bots
     if (bots && isBotToolName(name)) {
-      const role = this.sessionRoleOf(caller.sessionId)
+      const role = this.toolRole(caller.sessionId, caller)
       if (!isBotToolAllowedForRole(name, role)) {
         return {
           content: [

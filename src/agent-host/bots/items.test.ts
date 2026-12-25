@@ -1,0 +1,633 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { parseBotItemAction, type BotItemMessage } from '@shared/bot-items'
+import type { BotRequest } from '@shared/bots'
+import { BotItems, type BotItemContext } from './items'
+import { BotStorage } from './storage'
+
+const session = 'personal'
+const botId = 'bot-ownertest'
+
+function request(id: string, sessionId = session): BotRequest {
+  return {
+    id,
+    botId,
+    title: 'Machine onboarding',
+    prompt: 'Private worker text',
+    source: { kind: 'main', sessionId },
+    targetHostId: 'linux',
+    targetHostName: 'Office',
+    targetPlatform: 'linux',
+    projectPath: '/repo',
+    projectName: 'app',
+    agentId: 'codex',
+    model: null,
+    scope: { level: 'read', web: false },
+    worktree: false,
+    branch: null,
+    sessionId: 'worker-' + id,
+    status: 'delivered',
+    summary: 'Private report',
+    error: null,
+    dedupKey: null,
+    createdAt: 1,
+    updatedAt: 3,
+    startedAt: 2,
+    endedAt: 3,
+    archivedAt: 4,
+    acceptance: {
+      revision: 2,
+      state: 'passed',
+      constraints: ['No merge'],
+      criteria: [
+        {
+          id: 'a',
+          required: true,
+          text: 'New command',
+          evidence: 'Run',
+          outcome: 'passed',
+          evidenceRefs: ['log'],
+        },
+        {
+          id: 'b',
+          required: true,
+          text: 'Keep old pairing',
+          evidence: 'Test',
+          outcome: 'passed',
+          evidenceRefs: ['legacy'],
+        },
+      ],
+      since: 1,
+      history: [],
+      reworks: 0,
+      supplements: 0,
+      proof: {
+        version: 'version-C',
+        hostId: 'linux',
+        sessionId: 'worker-' + id,
+        requestId: id,
+        project: '/repo',
+        evidence: ['log', 'legacy'].map((key) => ({
+          id: key,
+          entryId: key,
+          method: 'command',
+          outcome: 'passed',
+          label: key,
+          version: 'version-C',
+          at: 3,
+        })),
+      },
+    },
+  }
+}
+
+describe('private Bot item storage', () => {
+  let folder: string
+  let items: BotItems
+  let ctx: BotItemContext
+  beforeEach(async () => {
+    folder = await mkdtemp(path.join(os.tmpdir(), 'tutti-items-'))
+    items = new BotItems(folder)
+    ctx = {
+      botId,
+      sessionId: session,
+      sessionIds: [session, 'sibling'],
+      owner: true,
+      user: true,
+      requests: [request('one'), request('two', 'sibling')],
+    }
+  })
+  afterEach(async () => {
+    await rm(folder, { recursive: true, force: true })
+  })
+
+  it('rejects extra authority, dangerous keys and malformed versions at the wire', () => {
+    const valid = {
+      kind: 'decide',
+      itemId: 'item',
+      revision: 2,
+      state: 'constraint',
+      text: 'No merge',
+    }
+    expect(parseBotItemAction(valid)).toEqual(valid)
+    for (const value of [
+      { ...valid, user: true },
+      { ...valid, revision: 0 },
+      { ...valid, state: 'superseded' },
+      { ...valid, text: ' ' },
+      { ...valid, expiresAt: Infinity },
+      { kind: 'list', botId: 'other' },
+      { kind: 'search', query: 'test', since: 3, until: 2 },
+      { kind: 'edit', itemId: 'item', revision: 1, text: 'bad', section: '__proto__' },
+    ]) {
+      expect(parseBotItemAction(value)).toBeNull()
+    }
+  })
+
+  it('reopens archived work across personal chats and checks every link before searching', async () => {
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    const sibling = { ...ctx, sessionId: 'sibling' }
+    const restored = new BotItems(folder)
+    const found = await restored.apply({ kind: 'search', query: 'pairing' }, sibling)
+    expect(found.items.map((it) => it.id)).toEqual([item.id])
+    const recall = await restored.context({ ...sibling, query: 'pairing' })
+    for (const token of ['version-C', 'linux', 'legacy', 'No merge', 'passed'])
+      expect(recall).toContain(token)
+    expect(recall).not.toContain('Private')
+    for (const hidden of [
+      { requests: [] },
+      { sessionIds: ['sibling'] },
+      { owner: false },
+      { botId: 'other' },
+      {
+        requests: [{ ...request('one'), source: { kind: 'channel' as const, sessionId: session } }],
+      },
+      { requests: [{ ...request('one'), botId: 'other' }] },
+    ]) {
+      const scope = { ...sibling, ...hidden }
+      expect(await restored.context(scope)).toBe('')
+      expect((await restored.apply({ kind: 'list' }, scope)).items).toEqual([])
+      await expect(restored.constraints(item.id, scope)).rejects.toThrow()
+    }
+    await restored.forget(botId, { requestId: 'one' })
+    expect((await items.apply({ kind: 'list' }, ctx)).items).toEqual([])
+  })
+
+  it('keeps one optimistic edit across instances and preserves manual notes through a new report', async () => {
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    const edit = {
+      kind: 'edit',
+      section: 'latest',
+      itemId: item.id,
+      revision: item.revision,
+    } as const
+    const writes = await Promise.allSettled([
+      items.apply({ ...edit, text: 'A' }, ctx),
+      new BotItems(folder).apply({ ...edit, text: 'B' }, ctx),
+    ])
+    expect(writes.filter((it) => it.status === 'fulfilled')).toHaveLength(1)
+    const changed = request('one')
+    changed.acceptance!.state = 'blocked'
+    changed.acceptance!.revision++
+    const fresh = { ...ctx, requests: [changed] }
+    await items.record(changed, fresh)
+    const detail = { kind: 'detail', itemId: item.id } as const
+    const updated = (await items.apply(detail, fresh)).item!
+    expect(['A', 'B']).toContain(updated.manual.latest)
+    expect(updated.automatic.latest).toContain('blocked')
+    await items.record(changed, fresh)
+    expect((await items.apply(detail, fresh)).item!.revision).toBe(updated.revision)
+  })
+
+  it('limits binding decisions to the owner and re-reads original messages after deletion', async () => {
+    const messages: BotItemMessage[] = [
+      { id: 'm', sessionId: session, at: 10, role: 'user', text: 'Private original' },
+    ]
+    ctx.readMessages = async () => messages
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    const action = {
+      kind: 'decide',
+      itemId: item.id,
+      revision: item.revision,
+      state: 'constraint',
+      text: 'Wait to merge',
+      messageId: 'm',
+    } as const
+    await expect(items.apply(action, { ...ctx, user: false })).rejects.toThrow()
+    const confirmation = await items.apply(action, ctx)
+    expect(confirmation.affectedRequestIds).toEqual(['one'])
+    expect(await items.constraints(item.id, ctx)).toEqual(['Wait to merge'])
+    const original = {
+      kind: 'original',
+      itemId: item.id,
+      sessionId: session,
+      messageId: 'm',
+    } as const
+    expect((await items.apply(original, ctx)).messages).toEqual(messages)
+    const corrected = await items.apply(
+      {
+        ...action,
+        revision: confirmation.item!.revision,
+        text: 'Keep it local',
+        replaces: confirmation.item!.decisions[0]!.id,
+      },
+      ctx,
+    )
+    expect(corrected.item!.decisions[0]!.state).toBe('superseded')
+    expect(await items.constraints(item.id, ctx)).toEqual(['Keep it local'])
+    messages.length = 0
+    expect((await items.apply(original, ctx)).unavailable).toBe(true)
+    expect(await items.context(ctx)).toBe('')
+    expect(await readFile(path.join(folder, 'items', 'items.json'), 'utf8')).not.toContain(
+      'Private original',
+    )
+  })
+
+  it('keeps an authorized archived request across ledger trimming without recovering a deletion', async () => {
+    const ledger = new BotStorage(folder, () => {})
+    const rows = [
+      request('one'),
+      ...Array.from({ length: 501 }, (_, i) => ({ ...request('new-' + i), updatedAt: i + 5 })),
+    ]
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    await ledger.saveRequests(rows)
+    expect((await ledger.loadRequests()).some((r) => r.id === 'one')).toBe(false)
+    await ledger.saveRequests(rows, new Set(await items.pinnedIds(botId)))
+    const requests = await ledger.loadRequests()
+    expect(requests).toHaveLength(500)
+    expect(
+      (await items.apply({ kind: 'detail', itemId: item.id }, { ...ctx, requests })).item
+        ?.requestIds,
+    ).toEqual(['one'])
+    await ledger.saveRequests(rows.slice(1), new Set(await items.pinnedIds(botId)))
+    expect(await items.context({ ...ctx, requests: await ledger.loadRequests() })).toBe('')
+  })
+
+  it('persists the scope of decisions, corrections and revocations across linked retries', async () => {
+    const first = request('one')
+    const other = request('unrelated')
+    ctx.requests = [first, other]
+    const created = (
+      await items.apply({ kind: 'create', title: 'Pairing', requestId: first.id }, ctx)
+    ).item!
+    const itemId = created.id
+    const linked = (
+      await items.apply(
+        { kind: 'link', itemId, revision: created.revision, requestId: other.id },
+        ctx,
+      )
+    ).item!
+    const decision = { kind: 'decide', itemId, state: 'constraint', text: 'Keep local' } as const
+    const general = (await items.apply({ ...decision, revision: linked.revision }, ctx)).item!
+    const scoped = (
+      await items.apply(
+        { ...decision, revision: general.revision, requestId: first.id, text: 'Run both checks' },
+        ctx,
+      )
+    ).item!
+    const chain = [first.id, 'retry']
+    const restored = new BotItems(folder)
+    expect(await restored.constraints(itemId, ctx)).toEqual(['Keep local'])
+    expect(await restored.constraints(itemId, ctx, [other.id])).toEqual(['Keep local'])
+    expect(await restored.constraints(itemId, ctx, chain)).toEqual([
+      'Keep local',
+      'Run both checks',
+    ])
+    const retry = { ...request('retry'), itemId, taskId: first.id, attempt: 2 }
+    const sibling = { ...request('also-linked', 'sibling'), itemId, taskId: first.id }
+    first.supersededBy = retry.id
+    ctx.requests = [first, retry, other, sibling]
+    await restored.record(retry, ctx)
+    await restored.record(sibling, ctx)
+    const revision = (await items.apply({ kind: 'detail', itemId }, ctx)).item!.revision
+    const correction = {
+      ...decision,
+      revision,
+      replaces: scoped.decisions.at(-1)!.id,
+      text: 'Check on Linux',
+    }
+    await expect(items.apply({ ...correction, requestId: other.id }, ctx)).rejects.toThrow()
+    await expect(items.apply({ ...correction, requestId: sibling.id }, ctx)).rejects.toThrow()
+    const corrected = await items.apply({ ...correction, requestId: first.id }, ctx)
+    expect(corrected.affectedRequestIds).toEqual(chain)
+    expect(await restored.constraints(itemId, ctx, chain)).toEqual(['Keep local', 'Check on Linux'])
+    const revoked = await restored.apply(
+      {
+        ...decision,
+        revision: corrected.item!.revision,
+        replaces: corrected.item!.decisions.at(-1)!.id,
+        requestId: retry.id,
+        state: 'revoked',
+        text: 'Withdraw Linux requirement',
+      },
+      ctx,
+    )
+    expect(revoked.affectedRequestIds).toEqual(chain)
+    expect(await items.constraints(itemId, ctx, chain)).toEqual(['Keep local'])
+    expect(
+      (await items.apply({ kind: 'detail', itemId }, ctx)).item!.decisions.at(-1)
+        ?.affectedRequestIds,
+    ).toEqual(chain)
+  })
+
+  it('keeps archived proof sources pinned and checks grants for every proof before disclosure', async () => {
+    const work = request('one')
+    const check = { ...request('check'), targetHostId: 'second' }
+    const proof = { ...check.acceptance!.proof!, hostId: check.targetHostId }
+    work.acceptance!.verification = { requestId: check.id, hostId: check.targetHostId, proof }
+    const reviewer = request('review')
+    work.acceptance!.reviewerId = reviewer.id
+    work.acceptance!.reviewerProof = reviewer.acceptance!.proof
+    ctx.requests = [work, check, reviewer]
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: work.id }, ctx))
+      .item!
+    const restored = new BotItems(folder)
+    expect((await restored.pinnedIds(botId)).sort()).toEqual(['check', 'one', 'review'])
+    for (const requests of [
+      [work, reviewer],
+      [work, check],
+      [work, { ...check, botId: 'another' }, reviewer],
+      [work, { ...check, targetHostId: 'moved' }, reviewer],
+      [work, check, { ...reviewer, sessionId: 'other-work' }],
+      [work, check, { ...reviewer, source: { kind: 'main' as const, sessionId: 'sibling' } }],
+    ]) {
+      const scope = { ...ctx, requests }
+      expect(await restored.context(scope)).toBe('')
+      expect((await restored.apply({ kind: 'list' }, scope)).items).toEqual([])
+      await expect(restored.constraints(item.id, scope)).rejects.toThrow()
+    }
+    await restored.forget(botId, { requestId: check.id })
+    expect(await items.context(ctx)).toBe('')
+  })
+
+  it('keeps source references across revisions and checkpoints without retaining deleted text', async () => {
+    const work = request('one')
+    const messages: BotItemMessage[] = ['before', 'after'].map((id) => ({
+      id,
+      sessionId: session,
+      at: 1,
+      role: 'user',
+      text: 'Private words ' + id,
+    }))
+    ctx.requests = [work]
+    ctx.readMessages = async (_, id) => messages.filter((m) => m.id === id)
+    work.acceptance!.messageId = 'before'
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: work.id }, ctx))
+      .item!
+    expect(await items.checkpoint(item.id, ctx)).toBe(true)
+    work.acceptance!.messageId = 'after'
+    work.acceptance!.revision++
+    await items.record(work, ctx)
+    expect(await items.checkpoint(item.id, ctx)).toBe(true)
+    const restored = new BotItems(folder)
+    const original = {
+      kind: 'original',
+      itemId: item.id,
+      sessionId: session,
+      messageId: 'before',
+    } as const
+    expect((await restored.apply(original, ctx)).messages).toEqual([messages[0]])
+    messages.shift()
+    expect((await restored.apply(original, ctx)).unavailable).toBe(true)
+    expect(await restored.context(ctx)).toBe('')
+    expect(await readFile(path.join(folder, 'items', 'items.json'), 'utf8')).not.toContain(
+      'Private words',
+    )
+  })
+
+  it('does not attach a late report whose source is already gone', async () => {
+    const item = (await items.apply({ kind: 'create', title: 'Pairing' }, ctx)).item!
+    const late = request('late')
+    late.itemId = item.id
+    late.acceptance!.messageId = 'deleted'
+    await items.record(late, { ...ctx, requests: [late], readMessages: async () => [] })
+    const restored = new BotItems(folder)
+    expect(await restored.pinnedIds(botId)).toEqual([])
+    expect((await restored.apply({ kind: 'detail', itemId: item.id }, ctx)).item).toEqual(item)
+  })
+
+  it('discards a late checkpoint and combines the last good checkpoint with later events', async () => {
+    const work = request('one')
+    work.acceptance!.messageId = 'm'
+    const message: BotItemMessage = {
+      id: 'm',
+      sessionId: session,
+      role: 'user',
+      at: 1,
+      text: 'One command',
+    }
+    const scope = { ...ctx, requests: [work], readMessages: async () => [message] }
+    const item = (
+      await items.apply({ kind: 'create', title: 'Onboarding', requestId: 'one' }, scope)
+    ).item!
+    expect(item.sources).toEqual([{ sessionId: session, messageId: 'm', requestId: 'one' }])
+    expect(item.automatic.agreements).toContain('No merge')
+    const started = Promise.withResolvers<void>()
+    const delayed = Promise.withResolvers<BotItemMessage[]>()
+    const late = items.checkpoint(item.id, {
+      ...scope,
+      readMessages: async () => {
+        started.resolve()
+        return delayed.promise
+      },
+    })
+    await started.promise
+    await items.apply(
+      {
+        kind: 'edit',
+        itemId: item.id,
+        revision: item.revision,
+        section: 'next',
+        text: 'Another host',
+      },
+      scope,
+    )
+    delayed.resolve([message])
+    expect(await late).toBe(false)
+    expect(await items.checkpoint(item.id, scope)).toBe(true)
+    work.acceptance!.state = 'blocked'
+    work.acceptance!.revision++
+    await items.record(work, scope)
+    const restored = new BotItems(folder)
+    const detail = (await restored.apply({ kind: 'detail', itemId: item.id }, scope)).item!
+    expect(detail.automatic.progress).toContain('passed')
+    expect(detail.automatic.progress).toContain('blocked')
+    expect(detail.manual.next).toBe('Another host')
+    expect(await restored.context({ ...scope, remainingTokens: 0 })).toBe('')
+    await restored.forget(botId, { sessionId: session })
+    expect(await items.context(scope)).toBe('')
+  })
+
+  it('keeps semantic search opt-in and filters its input and output against current grants', async () => {
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    const hidden = (await items.apply({ kind: 'create', title: 'Hidden', requestId: 'two' }, ctx))
+      .item!
+    const documents: string[] = []
+    const localSearch: NonNullable<BotItemContext['localSearch']> = async (_, docs) => {
+      documents.push(...docs.map((d) => d.id))
+      return new Map([
+        [item.id, 0.9],
+        [hidden.id, 1],
+      ])
+    }
+    const query = { kind: 'search', query: 'connection' } as const
+    expect((await items.apply(query, { ...ctx, localSearch })).items).toEqual([])
+    expect(documents).toEqual([])
+    const privateScope = { ...ctx, requests: [request('one')], semanticSearch: true }
+    expect((await items.apply({ ...query, query: 'Pairing' }, privateScope)).semantic).toBe(
+      'unavailable',
+    )
+    expect(
+      (await items.apply(query, { ...privateScope, localSearch })).items.map((i) => i.id),
+    ).toEqual([item.id])
+    expect(documents).toEqual([item.id])
+    await items.forget(botId, { requestId: 'one' })
+    expect((await items.apply(query, { ...privateScope, localSearch })).items).toEqual([])
+  })
+
+  it('retains the delta if the original disappears while a checkpoint is being prepared', async () => {
+    const work = request('one')
+    work.acceptance!.messageId = 'source'
+    ctx.requests = [work]
+    const source: BotItemMessage = {
+      id: 'source',
+      sessionId: session,
+      at: 1,
+      text: 'Owner message',
+      role: 'user',
+    }
+    ctx.readMessages = async () => [source]
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: work.id }, ctx))
+      .item!
+    const started = Promise.withResolvers<void>()
+    const pending = Promise.withResolvers<BotItemMessage[]>()
+    ctx.readMessages = async () => {
+      started.resolve()
+      return pending.promise
+    }
+    const checkpoint = items.checkpoint(item.id, ctx)
+    await started.promise
+    ctx.readMessages = async () => []
+    pending.resolve([source])
+    expect(await checkpoint).toBe(false)
+    ctx.readMessages = async () => [source]
+    expect(await new BotItems(folder).checkpoint(item.id, ctx)).toBe(true)
+  })
+
+  it('drops results deleted while an optional search was in flight', async () => {
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    ctx.semanticSearch = true
+    ctx.localSearch = async () => {
+      await new BotItems(folder).forget(botId, { requestId: 'one' })
+      return new Map([[item.id, 1]])
+    }
+    expect((await items.apply({ kind: 'search', query: 'Pairing' }, ctx)).items).toEqual([])
+  })
+
+  it('remembers a return brief interval without consuming unseen changes', async () => {
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    const visit = { kind: 'return', itemId: item.id } as const
+    const prefs = { ...ctx, briefs: true, briefMinutes: 60 }
+    expect((await items.apply(visit, prefs)).brief).toContain('passed')
+    await items.apply(
+      {
+        kind: 'decide',
+        itemId: item.id,
+        revision: item.revision,
+        state: 'constraint',
+        text: 'Wait for Linux',
+      },
+      ctx,
+    )
+    const restored = new BotItems(folder)
+    expect((await restored.apply(visit, prefs)).brief).toBeUndefined()
+    expect((await restored.apply(visit, { ...prefs, briefMinutes: 0 })).brief).toContain(
+      'Wait for Linux',
+    )
+    expect((await restored.apply(visit, prefs)).brief).toBeUndefined()
+  })
+
+  it('deduplicates optional return briefs and never treats a repeat attempt as a reusable workflow', async () => {
+    const item = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    const visit = { kind: 'return', itemId: item.id } as const
+    expect((await items.apply(visit, ctx)).brief).toBeUndefined()
+    ctx.briefs = true
+    expect((await items.apply(visit, { ...ctx, remainingTokens: 0 })).brief).toBeUndefined()
+    expect((await items.apply(visit, ctx)).brief).toContain('passed')
+    expect((await new BotItems(folder).apply(visit, ctx)).brief).toBeUndefined()
+    const second = request('two', 'sibling')
+    second.itemId = item.id
+    second.taskId = 'one'
+    ctx.requests = [request('one'), second]
+    await items.record(second, ctx)
+    expect((await items.apply(visit, ctx)).item?.suggestions).toEqual([])
+    delete second.taskId
+    const linked = (await items.apply(visit, ctx)).item!
+    expect(linked.suggestions).toHaveLength(1)
+    const suggestion = linked.suggestions[0]!
+    const edit = {
+      kind: 'draft',
+      itemId: item.id,
+      revision: linked.revision,
+      suggestionId: suggestion.id,
+      draft: { ...suggestion.draft, trigger: 'Only on owner request' },
+    } as const
+    await expect(items.apply(edit, { ...ctx, user: false })).rejects.toThrow()
+    const updated = (await items.apply(edit, ctx)).item!
+    expect(updated.suggestions[0]?.draft.trigger).toBe('Only on owner request')
+    await items.apply(
+      { kind: 'ignore', itemId: item.id, revision: updated.revision, suggestionId: suggestion.id },
+      ctx,
+    )
+    expect((await new BotItems(folder).apply(visit, ctx)).item?.suggestions).toEqual([])
+    expect(ctx.requests).toHaveLength(2)
+  })
+
+  it('keeps equal names separate and honors an owner correction after reloading', async () => {
+    const create = { kind: 'create', title: '机器接入' } as const
+    const first = (await items.apply({ ...create, requestId: 'one' }, ctx)).item!
+    await items.apply({ ...create, requestId: 'two' }, ctx)
+    const query = { kind: 'search', query: '昨天那个接入怎么样了' } as const
+    expect((await items.apply(query, ctx)).ambiguous).toBe(true)
+    const corrected = (
+      await items.apply(
+        { kind: 'unlink', itemId: first.id, revision: first.revision, requestId: 'one' },
+        ctx,
+      )
+    ).item!
+    const archived = (
+      await items.apply({ kind: 'archive', itemId: first.id, revision: corrected.revision }, ctx)
+    ).item!
+    const work = request('one')
+    work.itemId = first.id
+    const reopened = new BotItems(folder)
+    await reopened.record(work, { ...ctx, requests: [work] })
+    expect((await reopened.apply(query, ctx)).items).toHaveLength(1)
+    const restored = (
+      await reopened.apply({ kind: 'restore', itemId: first.id, revision: archived.revision }, ctx)
+    ).item!
+    expect(restored.requestIds).toEqual([])
+  })
+
+  it('keeps a request locator when evidence exceeds the context budget', async () => {
+    const work = request('one')
+    work.acceptance!.criteria[0]!.evidenceRefs = Array.from(
+      { length: 16 },
+      (_, i) => String(i) + 'x'.repeat(360),
+    )
+    const scope = { ...ctx, requests: [work] }
+    await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, scope)
+    const recall = await items.context(scope)
+    expect(Buffer.byteLength(recall)).toBeLessThanOrEqual(4096)
+    expect(recall).toContain('worker-one')
+    expect(recall).toContain('No merge')
+    expect(recall).toContain('version-C')
+    expect(recall).not.toContain('xxxxxxxx')
+  })
+
+  it('keeps unreadable storage intact and limits degraded recall to authorized history', async () => {
+    await items.apply(
+      { kind: 'create', title: 'Never replay this cached item', requestId: 'one' },
+      ctx,
+    )
+    const file = path.join(folder, 'items', 'items.json')
+    await writeFile(file, '{"version":42}')
+    const context = await items.context({ ...ctx, requests: [request('one')] })
+    expect(context).toContain('unavailable')
+    expect(context).toContain('worker-one')
+    expect(context).not.toContain('cached item')
+    expect(await items.context({ ...ctx, owner: false })).toBe('')
+    await expect(items.apply({ kind: 'create', title: 'Replacement' }, ctx)).rejects.toThrow()
+    expect(await readFile(file, 'utf8')).toBe('{"version":42}')
+  })
+})

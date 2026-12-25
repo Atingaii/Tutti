@@ -2768,6 +2768,13 @@ export interface ToolEntry {
     | 'withdrawn'
     | null
   rawInput?: string // the command or input as text, when the agent sent one
+  /** Native facts for Bot work checks. A replay must not supply a new start time. */
+  execution?: {
+    readonly cwd: string
+    readonly startedAt?: number
+    readonly exitCode?: number
+    readonly conflict?: true
+  }
   description?: string // what a command does, in the agent's words (Claude Code's Bash)
   /** The agent's own name for the work this call is part of; the work line shows it. */
   label?: string

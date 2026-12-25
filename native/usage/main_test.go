@@ -1,0 +1,90 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestCompleteLines(t *testing.T) {
+	first := strings.Repeat("x", (256<<10)-4) + "\"usage\":123\r\n"
+	last := "\nignore\n\"session\"\n"
+	input := first + last + "\"usage\""
+	const start = 129
+	needles := [][]byte{[]byte(`"usage"`), []byte(`"session"`)}
+	result, err := scan(strings.NewReader(input), start, start+int64(len(input)), "contains", needles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := start + int64(len(first+last))
+	records := []record{
+		{start + int64(len(first)), strings.TrimSuffix(first, "\r\n")},
+		{want, `"session"`},
+	}
+	if result.Offset != want || !slices.Equal(result.Records, records) {
+		t.Fatal("missing or misaligned record across a buffer boundary")
+	}
+}
+
+func TestTimeline(t *testing.T) {
+	header := func(stamp string) string {
+		return `{"timestamp":"2026-01-02T` + stamp + `Z","type":"response_item","payload":`
+	}
+	ignored := header("01:02:03.123456789") + strings.Repeat("x", maxText+1) + "\n"
+	token := `{"timestamp":"2026-01-02T01:02:03.123Z","type":"event_msg","payload":{"type":"token_count"}}`
+	input := ignored + token + "\n" + header("01:02:03.123456788") + "null}\n" + header("03:00:00") + "null}"
+	result, err := scan(strings.NewReader(input), 0, int64(len(input)), "timeline", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []record{{int64(len(ignored+token) + 1), token}}
+	if result.Latest != "2026-01-02T01:02:03.123456789Z" ||
+		!slices.Equal(result.Records, records) || result.Offset != int64(strings.LastIndexByte(input, '\n')+1) {
+		t.Fatal("timeline lost a count or included an incomplete timestamp")
+	}
+}
+
+func TestAmbiguousEnvelopes(t *testing.T) {
+	input := strings.Join([]string{
+		`{"timestamp":"2026-01-02T1:02:03.123Z","type":"response_item","payload":{}}`,
+		`{"timestamp":"2026-01-02T01:02:03.123Z","type":"event_msg","payload":{"type":"thread_settings_applied"}}`,
+		`{"timestamp":"2026-01-02T01:02:03.123Z","type":"event_msg","payload":{"type":"to\u006ben_count"}}`,
+		`{"type":"event_msg","timestamp":"2026-01-02T01:02:03.123Z","payload":{"type":"token_count"}}`,
+		`{"timestamp":"2026-01-02T01:02:03.123Z","type":"event_msg","payload":{"type":"` + strings.Repeat("a", 55) + `","type":"token_count"}}`,
+	}, "\n") + "\n"
+	result, err := scan(strings.NewReader(input), 0, int64(len(input)), "timeline", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Records) != 5 || result.Latest != "" {
+		t.Fatal("unrecognized envelope did not reach the reader")
+	}
+}
+
+func TestRetry(t *testing.T) {
+	dense := strings.Repeat(strings.Repeat("x", 63)+"\n", 32768)
+	for _, input := range []string{"bad\xff\n", strings.Repeat("a", maxText+1) + "\n", dense} {
+		if result, err := scan(strings.NewReader(input), 0, int64(len(input)), "codex", nil); err == nil || result != nil {
+			t.Fatal("accepted a malformed, oversized or dense selection")
+		}
+	}
+	if result, err := scan(strings.NewReader("short\n"), 0, 20, "codex", nil); err == nil || result != nil {
+		t.Fatal("short read accepted")
+	}
+}
+
+func BenchmarkSelection(b *testing.B) {
+	tool := `{"timestamp":"2026-01-02T01:02:03.123Z","type":"message","message":{"role":"toolResult","text":"` +
+		strings.Repeat("synthetic tool response text", 1200) + `"}}`
+	usage := `{"type":"message","message":{"usage":{"input":420,"output":4}}}`
+	log := strings.Repeat(tool+"\n"+usage+"\n", 256)
+	needles := [][]byte{[]byte(`"usage"`), []byte(`"session"`), []byte(`"model_change"`)}
+	b.SetBytes(int64(len(log)))
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r, err := scan(strings.NewReader(log), 0, int64(len(log)), "contains", needles)
+		if err != nil || len(r.Records) != 256 {
+			b.Fatal("incomplete scan")
+		}
+	}
+}

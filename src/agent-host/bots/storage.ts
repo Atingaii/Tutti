@@ -1,6 +1,8 @@
 // Local persistence for Bots: each Bot gets its own folder (bot.json, ROLE.md, avatar and
 // empty isolated workspace); the dispatch ledger lives in <userDataPath>/state/bots-requests.json.
 
+import { heldOnDisk, storedReview, storedGate } from './review'
+import { parseBotCoordination } from '@shared/bot-review'
 import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import {
@@ -456,6 +458,7 @@ function parseMemoryProposal(raw: unknown): BotMemoryProposal | null {
 /** On-disk dispatch ledger envelope. */
 interface RequestsEnvelope {
   version: 1
+  held?: BotRequest[]
   requests: BotRequest[]
 }
 
@@ -1204,6 +1207,9 @@ function parseBotJson(raw: unknown): Bot | null {
     // Kept only once it differs from a new Bot's, so a Bot saved before it loads unchanged.
     ...(isDefaultBotCollab(collab) ? {} : { collab }),
     // Kept only when explicitly turned on so new and legacy Bots default to `bot_private`.
+    ...(parseBotCoordination(o.coordination)
+      ? { coordination: parseBotCoordination(o.coordination)! }
+      : {}),
     ...(o.showWorkInProjects === true ? { showWorkInProjects: true } : {}),
     ...(roleChangedAt !== undefined ? { roleChangedAt } : {}),
     ...(o.unread === true ? { unread: true } : {}),
@@ -1267,7 +1273,30 @@ function parseRequest(raw: unknown): BotRequest | null {
       : 'darwin'
   const scope = isPermissionScope(o.scope) ? o.scope : { level: 'edit' as const, web: true }
   const delivery = parseBotDelivery(o.delivery)
+  const gate = storedGate(o.gate) ? o.gate : null
+  const acceptance = storedReview(o.acceptance) ? o.acceptance : null
+  if ((o.gate !== undefined && !gate) || (o.acceptance !== undefined && !acceptance)) return null
+  const reviewOf = o.reviewOf as BotRequest['reviewOf']
+  if (
+    o.reviewOf !== undefined &&
+    (!reviewOf ||
+      typeof reviewOf.requestId !== 'string' ||
+      !Number.isSafeInteger(reviewOf.revision) ||
+      typeof reviewOf.version !== 'string')
+  )
+    return null
   return {
+    ...(acceptance ? { acceptance } : {}),
+    ...(gate ? { gate } : {}),
+    ...(reviewOf ? { reviewOf } : {}),
+    ...(typeof o.checkFor === 'string' && o.checkFor.length && o.checkFor.length <= 256
+      ? { checkFor: o.checkFor }
+      : {}),
+    ...(typeof o.itemId === 'string' ? { itemId: o.itemId } : {}),
+    ...(Array.isArray(o.itemConstraints) &&
+    o.itemConstraints.every((s) => typeof s === 'string' && s.length <= 2000)
+      ? { itemConstraints: o.itemConstraints }
+      : {}),
     id: o.id,
     botId: o.botId,
     title: o.title,
@@ -1324,6 +1353,14 @@ function parseRequest(raw: unknown): BotRequest | null {
       : {}),
     ...(isTime(o.waitingSince) ? { waitingSince: o.waitingSince } : {}),
     ...(isTime(o.waitingUserSince) ? { waitingUserSince: o.waitingUserSince } : {}),
+    ...(isRecord(o.approvalWait) &&
+    typeof o.approvalWait.requestId === 'string' &&
+    o.approvalWait.requestId.length <= 256 &&
+    typeof o.approvalWait.revision === 'number' &&
+    Number.isSafeInteger(o.approvalWait.revision) &&
+    o.approvalWait.revision > 0
+      ? { approvalWait: { requestId: o.approvalWait.requestId, revision: o.approvalWait.revision } }
+      : {}),
     ...(isTime(o.askedAt) ? { askedAt: o.askedAt } : {}),
     ...(isTime(o.releasedAt) ? { releasedAt: o.releasedAt } : {}),
     ...(isTime(o.cutAt) ? { cutAt: o.cutAt } : {}),
@@ -2349,7 +2386,26 @@ export class BotStorage {
     try {
       const parsed = JSON.parse(text) as Partial<RequestsEnvelope>
       if (!Array.isArray(parsed.requests)) return []
-      return parsed.requests.map(parseRequest).filter((item): item is BotRequest => item !== null)
+      const requests = parsed.requests
+        .map(parseRequest)
+        .filter((item): item is BotRequest => item !== null)
+      if (Array.isArray(parsed.held)) {
+        const known = new Set(requests.map((r) => r.id))
+        for (const raw of parsed.held) {
+          const held = parseRequest(raw)
+          if (!held || !held.gate || !heldOnDisk(held) || known.has(held.id)) continue
+          if (held.gate.phase === 'claiming') {
+            held.gate.phase = 'unknown'
+            if (held.status !== 'cancelled') {
+              held.status = 'failed'
+              held.error = 'Launch interrupted. Check the original session before retrying.'
+            }
+          }
+          known.add(held.id)
+          requests.push(held)
+        }
+      }
+      return requests
     } catch (error) {
       this.log('warn', `Could not read bot requests ledger: ${(error as Error).message}`)
       return []
@@ -2377,7 +2433,13 @@ export class BotStorage {
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, Math.max(0, MAX_STORED_REQUESTS - active.length))
     const kept = [...active, ...rest].sort((a, b) => b.createdAt - a.createdAt)
-    const payload: RequestsEnvelope = { version: 1, requests: kept }
+    // Older hosts only drain requests. Never put unclaimed work in their queue.
+    const held = kept.filter(heldOnDisk)
+    const payload: RequestsEnvelope = {
+      version: 1,
+      requests: held.length ? kept.filter((r) => !heldOnDisk(r)) : kept,
+      ...(held.length ? { held } : {}),
+    }
     await writeFileAtomic(this.requestsFile, `${JSON.stringify(payload, null, 2)}\n`)
   }
 

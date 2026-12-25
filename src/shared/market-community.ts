@@ -280,6 +280,7 @@ export interface CommunityItem {
   waits?: string[]
   /** What a plugin's version holds, as its publisher's check listed it; only for a plugin. */
   adds?: PublishAdds[]
+  artworkHash?: string
   /** A plugin's icon as a data URL, the host's checked copy of the one its version stores. */
   icon?: string | null
   /** Summary for theme listings so cards draw without downloading the package. */

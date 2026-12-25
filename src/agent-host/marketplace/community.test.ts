@@ -104,6 +104,7 @@ function service(
     account?: MarketAccount | null
     workflows?: WorkflowLibrary
     now?: () => number
+    themeImage?: (image: MarketIcon | null | undefined) => Promise<string | null>
     icon?: (icon: MarketIcon | null | undefined) => Promise<string | null>
   } = {},
 ) {
@@ -111,6 +112,7 @@ function service(
     userDataPath: root,
     log,
     now: extra.now,
+    themeImage: extra.themeImage,
     icon: extra.icon,
     account: () => (extra.account === undefined ? ACCOUNT : extra.account),
     kept: () => [],
@@ -290,6 +292,39 @@ describe('MarketCommunityService', () => {
     expect(await page([pkg({ fileSha256: undefined })])).toBeNull()
     expect(await page([pkg({ fileSha256: 'abc' })])).toBeNull()
     expect(await page([pkg({})], { 'echo.mcpb': 'zip' })).toMatchObject({ from: 'upload' })
+  })
+
+  it('keeps preview bytes off the directory connection until a visible listing requests them', async () => {
+    const image: MarketIcon = {
+      url: '/api/v1/marketplace/listings/themeaaa23/versions/1.0.0/preview',
+      sha256: 'a'.repeat(64),
+      type: 'image/png',
+    }
+    const theme = listing({
+      id: 'themeaaa23',
+      kind: 'theme',
+      theme: { image, modes: ['dark'], preview: {}, parts: [], contrast: {}, css: false },
+    })
+    const preview = 'data:image/png;base64,' + 'A'.repeat(550000)
+    let reads = 0
+    const community = service(fake({ directory: [theme], listings: { themeaaa23: theme } }), {
+      themeImage: async () => {
+        reads++
+        return preview
+      },
+    })
+    const compact = await community.directory({ deferArtwork: true })
+    expect(reads).toBe(0)
+    expect(JSON.stringify(compact).length).toBeLessThan(2048)
+    expect(compact.items[0]?.artworkHash).toBe(image.sha256)
+    expect(await community.artwork(theme.id, 'b'.repeat(64))).toBeNull()
+    expect(await community.artwork('unknownabc', image.sha256)).toBeNull()
+    expect(reads).toBe(0)
+    const reply = await community.artwork(theme.id, image.sha256)
+    expect(reply?.type).toBe('image/png')
+    expect(Buffer.from(reply!.bytes).toString('base64')).toEqual(preview.split(',')[1])
+    expect((await community.directory({})).items[0]?.themeImage).toBe(preview)
+    expect((await community.directory({ deferArtwork: true })).items[0]?.themeImage).toBeUndefined()
   })
 
   it('gives a plugin’s row and page its icon, and no other kind’s', async () => {

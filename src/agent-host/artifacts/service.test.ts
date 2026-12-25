@@ -8,6 +8,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import { GUIDE_TOOL, guideText, kettuSkills, serviceInstructions } from '../guide/guide'
 import { answerOf, DeviceBrowserCalls } from '../device-browser'
+import { BotTools, type BotToolsDeps } from '../bots/tools'
 import { isThreadEntry } from '@shared/thread'
 import type { MarketTools } from '../marketplace/publish-tools'
 import type { PluginTools } from '../plugin-runtime/tools'
@@ -799,6 +800,23 @@ describe('an agent given the tiered list', () => {
 
 // agy drops the largest MCP tools past a budget of its own and cannot call a dropped one over ACP.
 describe('an agent that drops tools past a budget of its own', () => {
+  it('keeps coordinated start_session within the core declaration budget', async () => {
+    const service = await everythingOn({
+      info: () => ({ origin: 'bot_main', startedBy: null }),
+      coordination: () => ({ enabled: true }),
+    })
+    service.routerAccess('s1', '/repo', null)!.gate(['srv-1'])
+    const { result } = await answer<{ tools: Tool[] }>(service, 'tools/list', {}, true, true)
+    const tools = result!.tools
+    const start = tools.find((t) => t.name === 'start_session')
+    expect(start?.inputSchema.properties).toHaveProperty('acceptance')
+    expect(
+      tools.reduce((sum, tool) => sum + JSON.stringify(declared(tool)).length, 0),
+    ).toBeLessThanOrEqual(16_800)
+    const suggestion = await viaGateway(service, { tool: 'suggest_workflow' })
+    expect(texts(suggestion)).toContain('workflow_id')
+  })
+
   it('is listed the core tools and the gateway, within 16800 bytes, the gateway the smallest', async () => {
     const service = await everythingOn()
     const { result } = await answer<{ tools: Tool[] }>(service, 'tools/list', {}, true, true)
@@ -1404,6 +1422,150 @@ describe('structuredContent text fallback through call_kettu_tool', () => {
 })
 
 describe('MCP tool exposure by session role', () => {
+  it('scopes coordination schemas, direct calls and gateway calls to the live owner role', async () => {
+    let role = { origin: 'bot_main', startedBy: null as string | null }
+    let enabled = false
+    const coordination = () => ({ enabled })
+    const botIdOfSession = () => 'bot'
+    const items = vi.fn(async () => ({ items: [] }))
+    const reviewWork = vi.fn(async () => ({ id: 'job', botId: 'bot', status: 'delivered' }))
+    const botDispatch = vi.fn(async () => ({
+      requestId: 'job',
+      status: 'queued',
+      targetHostName: 'Home',
+      projectName: 'app',
+    }))
+    const service = new ArtifactService({
+      log: () => {},
+      plan: {},
+      sessions: {
+        info: () => role,
+        coordination,
+        botIdOfSession,
+        botDispatch,
+        dispatcher: { listTargets: async () => [{ hostId: null }] },
+      },
+      bots: new BotTools({
+        coordination,
+        botIdOfSession,
+        items,
+        reviewWork,
+      } as unknown as BotToolsDeps),
+    } as unknown as ArtifactServiceDeps)
+    services.push(service)
+    await service.start()
+    const list = async () => (await rpc<{ tools: Tool[] }>(service, 'tools/list', {})).tools
+    const fields = (tools: Tool[]) =>
+      Object.keys(tools.find((t) => t.name === 'start_session')!.inputSchema.properties ?? {})
+    const actions = [
+      { name: 'review_bot_work', arguments: { kind: 'inspect', requestId: 'job', revision: 1 } },
+      { name: 'bot_items', arguments: { kind: 'list' } },
+      {
+        name: 'start_session',
+        arguments: {
+          prompt: 'Check',
+          acceptance: { done_when: [{ text: 'Pairing', evidence: 'Test' }] },
+        },
+      },
+    ]
+    const before = await list()
+    enabled = true
+    const active = await list()
+    expect(fields(active)).toEqual([
+      ...fields(before),
+      'acceptance',
+      'after_requirement',
+      'item_id',
+    ])
+    expect(active.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['review_bot_work', 'bot_items']),
+    )
+    for (const action of actions) {
+      const result = await rpc<CallToolResult>(service, 'tools/call', action)
+      expect(result.isError).toBeUndefined()
+    }
+    expect(
+      (await viaGateway(service, { tool: 'bot_items', arguments: { kind: 'list' } })).isError,
+    ).toBeUndefined()
+    for (const current of [
+      { origin: 'bot_main', startedBy: 'parent' },
+      { origin: 'bot_work', startedBy: null },
+      { origin: 'user', startedBy: null },
+      { origin: 'bot_main', startedBy: null },
+    ]) {
+      role = current
+      enabled = role.origin !== 'bot_main' || role.startedBy !== null
+      const hidden = await list()
+      for (const key of ['acceptance', 'after_requirement', 'item_id']) {
+        expect(fields(hidden)).not.toContain(key)
+      }
+      for (const action of actions) {
+        if (action.name !== 'start_session')
+          expect(hidden.map((t) => t.name)).not.toContain(action.name)
+        expect((await rpc<CallToolResult>(service, 'tools/call', action)).isError).toBe(true)
+      }
+    }
+    expect(await list()).toEqual(before)
+    expect(
+      (await viaGateway(service, { tool: 'bot_items', arguments: { kind: 'list' } })).isError,
+    ).toBe(true)
+    expect(botDispatch).toHaveBeenCalledOnce()
+    expect(reviewWork).toHaveBeenCalledOnce()
+    expect(items).toHaveBeenCalledTimes(2)
+    const external = service.externalTools()
+    expect(fields(external)).not.toContain('acceptance')
+    expect(external.map((t) => t.name)).not.toContain('review_bot_work')
+    expect(external.map((t) => t.name)).not.toContain('bot_items')
+  })
+
+  it('withholds private schemas from a shared folder token and its subagent gateway calls', async () => {
+    const service = new ArtifactService({
+      log: () => {},
+      appVersion: '1',
+      plan: {},
+      sessions: {
+        info: () => ({ origin: 'bot_main', startedBy: null }),
+        coordination: () => ({ enabled: true }),
+      },
+      bots: { call: async () => ({ content: [{ type: 'text', text: 'Owner only' }] }) },
+      sessionOf: () => 'owner',
+      subagentCall: (_process: AgentProcess, id: string) => id === 'child',
+    } as unknown as ArtifactServiceDeps)
+    services.push(service)
+    await service.start()
+    const process = { closed: new Promise<void>(() => {}) } as AgentProcess
+    const [server] = service.folderServers(process, '/repo', 'owner', 'core')
+    if (server?.type !== 'http') throw new Error('Expected HTTP server')
+    const client = new Client({ name: 'test-client', version: '1' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: Object.fromEntries(server.headers.map((h) => [h.name, h.value])) },
+      }),
+    )
+    try {
+      const start = (await client.listTools()).tools.find((t) => t.name === 'start_session')
+      expect(start?.inputSchema.properties).toHaveProperty('prompt')
+      expect(start?.inputSchema.properties).not.toHaveProperty('acceptance')
+      for (const id of ['owner', 'child']) {
+        const meta = { 'ai.opencode/sessionID': id }
+        const description = await client.callTool({
+          name: GATEWAY_TOOL,
+          arguments: { tool: 'bot_items' },
+          _meta: meta,
+        })
+        const direct = await client.callTool({
+          name: 'bot_items',
+          arguments: { kind: 'list' },
+          _meta: meta,
+        })
+        expect(Boolean(description.isError)).toBe(id === 'child')
+        expect(Boolean(direct.isError)).toBe(id === 'child')
+      }
+    } finally {
+      await client.close()
+    }
+  })
+
   it('crops SESSION_TOOLS and BOT_TOOLS cleanly for normal, bot_main, and derived child sessions', async () => {
     const infoById: Record<
       string,

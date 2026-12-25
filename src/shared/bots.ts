@@ -2,6 +2,7 @@
 // avatars, cross-computer targets, plugin-provided external channels, Routines,
 // 6-step dispatch ledger, confirmation cards and starter templates.
 
+import type { BotAcceptance, BotCoordination, BotGate, BotProof } from './bot-review'
 import { harnessOf, isAgentId, isFullAccessMode, type AgentId } from './agents'
 import type { BotDelivery } from './bot-delivery'
 import type { MediaFile, MediaGrant } from './media'
@@ -1435,6 +1436,7 @@ export function normalizeBotChats(
 
 /** Bot configuration persisted in <userData>/bots/<botId>/bot.json. */
 export interface Bot {
+  coordination?: BotCoordination
   id: string
   name: string
   /** Unique lowercase handle used for @mentions and external channel routing. */
@@ -1488,6 +1490,7 @@ export interface Bot {
 
 /** Full Bot view sent to clients, combining bot.json, ROLE.md and live aggregate counts. */
 export interface BotView extends Bot {
+  coordinationSupported?: true
   roleMarkdown: string
   /** ROLE.md 磁盘内容的 SHA-256 十六进制哈希，供客户端与工具写回时进行冲突保护。 */
   roleHash?: string
@@ -1623,6 +1626,7 @@ export interface BotDraft {
 
 /** Partial update payload for an existing Bot. */
 export interface BotChanges {
+  coordination?: BotCoordination | null
   name?: string
   handle?: string
   description?: string
@@ -1764,6 +1768,13 @@ export interface BotRequestSource {
 
 /** Single work dispatch / offline pending item recorded in the Home Host ledger. */
 export interface BotRequest {
+  acceptance?: BotAcceptance
+  gate?: BotGate
+  itemId?: string
+  itemConstraints?: string[]
+  reviewOf?: { requestId: string; revision: number; version: string }
+  checkFor?: string
+
   id: string
   botId: string
   title: string
@@ -1829,6 +1840,7 @@ export interface BotRequest {
   waitingSince?: number
   /** When it last started waiting for the user's answer; it gives its slot up 30 minutes later. */
   waitingUserSince?: number
+  approvalWait?: { requestId: string; revision: number }
   /** When the card it waits on was raised; the work expires a day later if nobody answers. */
   askedAt?: number
   /** When it gave its slot up waiting for an answer; set until it carries on. */
@@ -2382,6 +2394,7 @@ export type BotRemoteCall =
   | { kind: 'check_folder'; hostId: string; path: string }
   | {
       kind: 'send_session'
+      now?: boolean
       hostId: string
       sessionId: string
       text: string
@@ -2404,19 +2417,37 @@ export type BotRemoteCall =
   | { kind: 'copy_work_session'; hostId: string; sessionId: string }
   | { kind: 'session_state'; hostId: string; sessionId: string }
   | { kind: 'move_bot'; hostId: string; bundle: BotMoveBundle }
-  | ({ kind: 'work_delivery'; hostId: string; sessionId: string } & BotWorkDeliveryOp)
+  | ({ kind: 'work_delivery'; hostId: string } & BotWorkDeliveryParams)
+
+export interface BotReceiptQuery {
+  botId: string
+  requestId: string
+  project: string
+  agentId: AgentId
+}
+
+export interface BotWorkReceipt extends BotReceiptQuery {
+  sessionId: string
+  branch: string | null
+}
+
+export type BotWorkDeliveryParams =
+  ({ sessionId: string } & BotWorkDeliveryOp) | ({ op: 'receipt' } & BotReceiptQuery)
 
 /**
  * What the Bot's home computer asks of a work session's delivery on another computer: the change
  * it reported, the user's answer on its card, or removing its worktree.
  */
 export type BotWorkDeliveryOp =
+  | { op: 'proof'; requestId: string; botId: string; project: string; since: number }
   | { op: 'read' }
   | { op: 'sync'; delivery: BotDelivery }
   | { op: 'clean'; why: 'merged' | 'discarded' }
 
 /** What a work session on another computer answers about its delivery. */
 export type BotWorkDeliveryAnswer =
+  | { receipt: BotWorkReceipt | null }
+  | { proof: BotProof | null }
   | { delivery: BotDelivery | null }
   | { result: 'removed' | 'kept' | 'gone'; merged?: boolean }
   | Record<string, never>

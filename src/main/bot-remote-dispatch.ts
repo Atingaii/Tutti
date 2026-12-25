@@ -374,14 +374,15 @@ export async function sendRemoteBotSession(params: {
 }): Promise<BotRemoteAnswer> {
   const { call, callHost } = params
   try {
-    await callHost(call.hostId, 'sessions.toolSend', {
+    const delivery = await callHost(call.hostId, 'sessions.toolSend', {
       sessionId: call.sessionId,
       text: call.text,
       ...(call.from ? { from: call.from } : {}),
-      now: false,
+      now: call.now ?? false,
     })
+    if (call.now !== undefined) return { ok: true, data: delivery }
   } catch (error) {
-    if (!isUnknownRemoteMethod(error)) throw error
+    if (!isUnknownRemoteMethod(error) || call.now !== undefined) throw error
     await callHost(call.hostId, 'sessions.queue', {
       sessionId: call.sessionId,
       content: [{ type: 'text', text: call.text }],

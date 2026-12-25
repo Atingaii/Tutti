@@ -13,6 +13,7 @@ interface Sample {
   at: number
   rtt: number
 }
+type PolicyListener = (hosts?: ReadonlySet<string>, reset?: boolean) => void
 const MAX_AGE = 90_000
 
 // Never store grants in localStorage. Measurements are shared by the computers in one
@@ -20,7 +21,7 @@ const MAX_AGE = 90_000
 export class WorkspaceRouter {
   readonly network = new RelayNetwork()
   private readonly times = new Map<string, Sample>()
-  private readonly updates = new Set<(host?: string, reset?: boolean) => void>()
+  private readonly updates = new Set<PolicyListener>()
   private readonly listeners = new Set<() => void>()
   private revision = 0
   version = () => this.revision
@@ -99,7 +100,7 @@ export class WorkspaceRouter {
     }
   }
 
-  onPolicyChange(fn: (host?: string, reset?: boolean) => void, signal: AbortSignal) {
+  onPolicyChange(fn: PolicyListener, signal: AbortSignal) {
     if (signal.aborted) return
     this.updates.add(fn)
     signal.addEventListener('abort', () => this.updates.delete(fn), { once: true })
@@ -111,43 +112,46 @@ export class WorkspaceRouter {
   }
   private changed(host?: string, reset = false) {
     this.notify()
-    for (const recheck of this.updates) recheck(host, reset)
+    const targets = host ? new Set([host]) : undefined
+    for (const recheck of this.updates) recheck(targets, reset)
   }
 
   update(routes: WorkspaceRoute[], mainLegs: Record<string, number> = {}) {
     this.mainLegs = mainLegs
-    const previous = this.catalog
-    const changed =
-      routes.length !== previous.length ||
-      routes.some((r, i) => {
-        const old = previous[i]
-        if (
-          !old ||
-          r.id !== old.id ||
-          r.url !== old.url ||
-          r.priority !== old.priority ||
-          r.bulk !== old.bulk ||
-          r.online !== old.online
-        )
-          return true
-        const hosts = Object.keys(r.hosts)
-        return (
-          hosts.length !== Object.keys(old.hosts).length ||
-          hosts.some((host) => old.hosts[host] === undefined)
-        )
-      })
+    const previous = new Map(this.catalog.map((route) => [route.id, route]))
+    const affected = new Set<string>()
+    let endpointsChanged = false
+    for (const route of routes) {
+      const old = previous.get(route.id)
+      previous.delete(route.id)
+      const replaced = old?.url !== route.url
+      endpointsChanged ||= replaced
+      const changed = replaced || old?.priority !== route.priority || old.online !== route.online
+      for (const host of Object.keys(route.hosts)) {
+        if (changed || old.hosts[host] === undefined) affected.add(host)
+      }
+      for (const host of Object.keys(old?.hosts ?? {})) {
+        if (route.hosts[host] === undefined) affected.add(host)
+      }
+    }
+    for (const removed of previous.values()) {
+      endpointsChanged = true
+      for (const host of Object.keys(removed.hosts)) affected.add(host)
+    }
     this.catalog = routes
     this.network.update(routes)
+    if (endpointsChanged) this.lastProbe = -Infinity
     if (!document.hidden) void this.measure()
-    if (!changed) this.notify()
-    if (changed) {
-      this.lastProbe = -Infinity
-      queueMicrotask(() => this.changed())
-    }
-    return changed
+    this.notify()
+    // A presence change on one computer must not cancel another computer's handshake.
+    if (affected.size)
+      queueMicrotask(() => {
+        for (const recheck of this.updates) recheck(affected)
+      })
+    return endpointsChanged
   }
   online(host: string) {
-    return this.catalog.some((r) => r.hosts[host] !== undefined)
+    return this.catalog.some((r) => r.online && r.hosts[host] !== undefined)
   }
   connection(host: string) {
     const relay = this.selected(host)?.url ?? this.primary

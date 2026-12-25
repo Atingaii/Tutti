@@ -304,7 +304,12 @@ function queryOf(o: Args): string[] | null {
 
 /** Lower case without accents, so a query matches whatever case and accents an entry uses. */
 function fold(text: string): string {
-  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+  let normalized = text.normalize('NFKD')
+  // Skip the Unicode mark scan for Latin below U+0300, basic Han and common CJK punctuation.
+  if (/[\u0300-\u2fff\u3003-\u4dff\ua000-\uffff]/.test(normalized)) {
+    normalized = normalized.replace(/\p{M}/gu, '')
+  }
+  return normalized.toLowerCase()
 }
 
 function matches(entry: MemoryEntry, words: string[]): boolean {

@@ -18,6 +18,7 @@ import {
   checkRemoteBotFolder,
   deleteRemoteBotSession,
   dispatchRemoteBotSession,
+  sendRemoteBotSession,
   handleBotRemoteCall,
   listRemoteBotTargets,
   stopRemoteBotSession,
@@ -1049,4 +1050,32 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
       deliveryAt: 6000,
     })
   })
+})
+
+it('forwards a Bot check to toolSend with its sender and returns the real delivery', async () => {
+  const from = {
+    sessionId: 'main',
+    title: 'Owner',
+    report: false as const,
+    bot: { id: 'owner', name: 'Checker', level: 'read' as const },
+  }
+  const callHost = vi.fn(async () => ({ delivered: 'steered' }))
+  const result = await sendRemoteBotSession({
+    call: {
+      kind: 'send_session',
+      sessionId: 'worker',
+      text: 'Recheck',
+      hostId: 'remote',
+      from,
+      now: true,
+    },
+    callHost,
+  })
+  expect(callHost).toHaveBeenCalledWith('remote', 'sessions.toolSend', {
+    sessionId: 'worker',
+    text: 'Recheck',
+    from,
+    now: true,
+  })
+  expect(result).toEqual({ ok: true, data: { delivered: 'steered' } })
 })

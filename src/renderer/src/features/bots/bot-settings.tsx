@@ -963,6 +963,7 @@ function ModelSection({ bot, home }: { bot: BotView; home: string | null }) {
   )
 }
 
+const UPDATE_INTERVALS = BOT_UPDATE_MINUTES.map((minutes) => `${minutes}` as const)
 const COORDINATION_OPTIONS = [
   'independentReview',
   'batchReports',
@@ -1060,8 +1061,10 @@ function CoordinationSection({
                       <span inert={unavailable || saving}>
                         <LevelMenu
                           label={t(`coordination.${interval}`)}
-                          value={String(settings[interval] ?? 0)}
-                          levels={BOT_UPDATE_MINUTES.map(String)}
+                          value={
+                            UPDATE_INTERVALS.find((n) => Number(n) === settings[interval]) ?? '0'
+                          }
+                          levels={UPDATE_INTERVALS}
                           words={(n) =>
                             n === '0'
                               ? t(`coordination.${interval}Default`)

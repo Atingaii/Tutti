@@ -6,7 +6,7 @@ export interface BotAssignment {
   effort?: string
 }
 
-export const BOT_UPDATE_MINUTES: readonly number[] = [0, 15, 30, 60, 240, 1440]
+export const BOT_UPDATE_MINUTES = [0, 15, 30, 60, 240, 1440] as const
 
 export interface BotCoordination {
   enabled: boolean
@@ -164,7 +164,7 @@ export function parseBotCoordination(value: unknown): BotCoordination | null {
     switches.some((key) => value[key] !== undefined && typeof value[key] !== 'boolean') ||
     [value.maxRework, value.maxSupplements].some((n) => n !== undefined && !limit(n)) ||
     [value.batchMinutes, value.briefMinutes].some(
-      (n) => n !== undefined && (typeof n !== 'number' || !BOT_UPDATE_MINUTES.includes(n)),
+      (n) => n !== undefined && !BOT_UPDATE_MINUTES.some((minutes) => minutes === n),
     ) ||
     [value.executor, value.reviewer].some((s) => s !== undefined && !assignment(s))
   )

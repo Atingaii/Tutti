@@ -302,6 +302,7 @@ import {
 } from './marketplace/skills'
 import { CommandsService } from './commands/service'
 import { RolesService } from './roles/service'
+import { isSelfHostRef } from './workflow/remote'
 import { PluginsService } from './plugins/service'
 import { PluginThemeIndex } from './plugins/theme-index'
 import { pluginsFile as kettuPluginsFile } from './plugins/store'
@@ -2246,6 +2247,7 @@ export class AgentHost {
       dir: path.join(options.userDataPath, 'workflows'),
       approvedDir: path.join(options.userDataPath, 'workflow-approved'),
       file: workflowsFile(options.userDataPath, log),
+      localHost: (name) => isSelfHostRef(name, os.hostname(), this.localHostName()),
       knownTools: () => ({
         mcp: new Set(this.settings.marketplace.mcp.flatMap((server) => [server.name, server.id])),
         skills: new Set(
@@ -9379,6 +9381,7 @@ export class AgentHost {
           roles,
           commandsDir: this.commands.userDir,
           rolesDir: this.roles.userDir,
+          roleEditing: true,
         }
       },
       'settings.answerChange': ({ sessionId, entryId, decision }, { device }) =>
@@ -10290,6 +10293,9 @@ export class AgentHost {
       }),
       'commands.list': async () => ({ commands: await this.commands.list() }),
       'roles.list': async () => ({ roles: await this.roles.list() }),
+      'roles.read': ({ name }) => this.roles.read(name),
+      'roles.save': (params) => this.roles.save(params),
+      'roles.delete': ({ slug, version }) => this.roles.delete(slug, version),
       'roles.updateTools': ({ name, version, mcp, skills }) =>
         this.roles.updateTools(name, version, { mcp, skills }),
       'workflows.dependencies': async ({ agentId }) => {

@@ -60,6 +60,7 @@ import { WORKING_STEP_LIMITS } from './workflow'
 export const SETTINGS_SECTIONS = [
   'general',
   'appearance',
+  'layout',
   'conversation',
   'notifications',
   'shortcuts',
@@ -67,6 +68,7 @@ export const SETTINGS_SECTIONS = [
   'browser',
   'remote',
   'agents',
+  'roles',
   'harnesses',
   'providers',
   'memory',
@@ -78,6 +80,7 @@ export const SETTINGS_SECTIONS = [
   'usage',
   'storage',
   'advanced',
+  'updates',
   'about',
 ] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number] | keyof typeof SETTINGS_PARTS
@@ -385,7 +388,7 @@ function userCjkFont(role: UserFontRole): CatalogEntry {
 /** Whether the sidebar lists a page; its place among the others is set in the list only. */
 function sidebarPage(page: SidebarPage): CatalogEntry {
   return {
-    section: 'appearance',
+    section: 'layout',
     row: `sidebar-${page}`,
     group: 'appearance.groups.sidebar',
     name: `appearance.sidebarPages.${page}`,
@@ -423,7 +426,7 @@ function customShortcut(id: CustomizableShortcutId): CatalogEntry {
 /** Whether the title bar toolbar shows a button; order and side are changed in Settings. */
 function toolbarButton(item: ToolbarHideableItem): CatalogEntry {
   return {
-    section: 'appearance',
+    section: 'layout',
     row: `toolbar-${item}`,
     group: 'appearance.groups.toolbar',
     name: `appearance.toolbar.items.${item}`,
@@ -1234,7 +1237,7 @@ const ENTRIES = {
     ...flag('appearance', 'alwaysOnTop', (file) => file.appearance.alwaysOnTop),
   },
   'appearance.toolbar-toggle': {
-    section: 'appearance',
+    section: 'layout',
     row: 'toolbar-toggle',
     group: 'appearance.groups.toolbar',
     name: 'appearance.toolbar.items.toggle',
@@ -1253,7 +1256,7 @@ const ENTRIES = {
   'appearance.toolbar-terminal': toolbarButton('terminal'),
   'appearance.toolbar-settings': toolbarButton('settings'),
   'appearance.sidebar-hover': {
-    section: 'appearance',
+    section: 'layout',
     row: 'sidebar-hover',
     group: 'appearance.groups.sidebar',
     name: 'appearance.sidebarHover.name',
@@ -1264,7 +1267,7 @@ const ENTRIES = {
     ...flag('appearance', 'sidebarHover', (file) => file.appearance.sidebarHover),
   },
   'appearance.sidebar-auto-follow': {
-    section: 'appearance',
+    section: 'layout',
     row: 'sidebar-auto-follow',
     group: 'appearance.groups.sidebar',
     name: 'appearance.sidebarAutoFollow.name',
@@ -1275,7 +1278,7 @@ const ENTRIES = {
     ...flag('appearance', 'sidebarAutoFollow', (file) => file.appearance.sidebarAutoFollow),
   },
   'appearance.sidebar-activity-time': {
-    section: 'appearance',
+    section: 'layout',
     row: 'sidebar-activity-time',
     group: 'appearance.groups.sidebar',
     name: 'appearance.sidebarActivityTime.name',
@@ -1286,7 +1289,7 @@ const ENTRIES = {
     ...flag('appearance', 'sidebarActivityTime', (file) => file.appearance.sidebarActivityTime),
   },
   'appearance.close-side-panel-with-last-tab': {
-    section: 'appearance',
+    section: 'layout',
     row: 'close-side-panel-with-last-tab',
     group: 'appearance.groups.sidebar',
     name: 'appearance.closeSidePanelWithLastTab.name',
@@ -2323,7 +2326,7 @@ const ENTRIES = {
     kind: 'info',
   },
   'agents.user-roles': {
-    section: 'agents',
+    section: 'roles',
     row: 'user-roles',
     group: 'agents.groups.commandsAndRoles',
     name: 'agents.commandsAndRoles.rolesName',
@@ -3510,7 +3513,7 @@ const ENTRIES = {
   // ---- About
   // Browser-only action to pull fresh static web assets without clearing pairing or sign-in state.
   'about.web-cache': {
-    section: 'about',
+    section: 'updates',
     row: 'web-cache',
     group: 'about.groups.web',
     name: 'about.webCache.name',
@@ -3521,7 +3524,7 @@ const ENTRIES = {
     on: () => false,
   },
   'about.update': {
-    section: 'about',
+    section: 'updates',
     row: 'update',
     group: 'about.groups.updates',
     name: 'about.updates.name',
@@ -3530,7 +3533,7 @@ const ENTRIES = {
     kind: 'info',
   },
   'about.automatic': {
-    section: 'about',
+    section: 'updates',
     row: 'automatic',
     group: 'about.groups.updates',
     name: 'about.automatic.name',
@@ -3545,7 +3548,7 @@ const ENTRIES = {
     ),
   },
   'about.source': {
-    section: 'about',
+    section: 'updates',
     row: 'source',
     group: 'about.groups.updates',
     name: 'about.source.name',

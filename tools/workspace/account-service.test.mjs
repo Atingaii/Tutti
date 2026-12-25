@@ -2369,3 +2369,153 @@ test('signed-in workspaces can read the public mirror without access to market a
   )
   assert.equal(calls, 1)
 })
+
+test('a short directory or a changing total cannot replace the saved snapshot', async () => {
+  const { createMarketMirror } = await import('./management.mjs')
+  const db = new DatabaseSync(':memory:')
+  let time = 1_000_000
+  const item = {
+    id: 'one',
+    name: 'One',
+    kind: 'skill',
+    official: true,
+    visibility: 'public',
+    description: 'Safe',
+  }
+  const pages = [
+    { items: [item], total: 1 },
+    { items: [item], total: 2, next: 'next' },
+    { items: [], total: 2 },
+    { items: [item], total: 2, next: 'next' },
+    { items: [], total: 1 },
+    { items: [] },
+    { items: [item], total: 2, next: 'next' },
+    { items: [item], total: 2 },
+  ]
+  const request = async () => Response.json(pages.shift())
+  try {
+    const read = createMarketMirror({ now: () => time, db, request })
+    const initial = await read()
+    assert.equal(initial.stale, false)
+    for (let i = 0; i < 4; i++) {
+      time += 300_000
+      const current = await read()
+      assert.deepEqual(current, { ...initial, stale: true })
+    }
+    const restarted = createMarketMirror({
+      now: () => time,
+      db,
+      request: async () => Response.error(),
+    })
+    assert.deepEqual(await restarted(), { ...initial, stale: true })
+  } finally {
+    db.close()
+  }
+})
+
+test('the market cache refreshes without open pages and stops before closing storage', async (t) => {
+  const { createMarketMirror } = await import('./management.mjs')
+  const db = new DatabaseSync(':memory:')
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 })
+  let calls = 0
+  let lastSignal
+  let complete
+  let skew = 0
+  const read = createMarketMirror({
+    db,
+    now: () => Date.now() - skew,
+    request: async (_url, { signal }) => {
+      lastSignal = signal
+      calls++
+      if (calls === 3)
+        await new Promise((resolve) => {
+          complete = resolve
+        })
+      return Response.json({
+        total: 1,
+        items: [
+          {
+            id: 'item',
+            name: 'Item',
+            description: 'Public',
+            kind: 'workflow',
+            official: false,
+            visibility: 'public',
+            version: 'v' + calls,
+          },
+        ],
+      })
+    },
+  })
+  try {
+    assert.equal(calls, 0)
+    read.start()
+    read.start()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(calls, 1)
+    assert.equal((await read()).items[0].version, 'v1')
+    t.mock.timers.tick(300_000)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(calls, 2)
+    assert.equal((await read()).items[0].version, 'v2')
+    skew = 600_000
+    t.mock.timers.tick(300_000)
+    assert.equal(calls, 3)
+    const current = read()
+    read.stop()
+    assert.equal(lastSignal.aborted, true)
+    complete()
+    assert.equal((await current).items[0].version, 'v2')
+    t.mock.timers.tick(600_000)
+    assert.equal(calls, 3)
+    assert.equal(
+      JSON.parse(db.prepare('SELECT items FROM public_market_snapshot').get().items)[0].version,
+      'v2',
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('the public index remains readable during a stalled background refresh', async (t) => {
+  const { createMarketMirror } = await import('./management.mjs')
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000_000 })
+  let n = 0
+  let finish
+  const read = createMarketMirror({
+    request: async () => {
+      n++
+      if (n === 2)
+        await new Promise((r) => {
+          finish = r
+        })
+      return Response.json({
+        items: [
+          {
+            id: 'a',
+            kind: 'skill',
+            official: false,
+            visibility: 'public',
+            description: 'ok',
+            name: 'A',
+            version: String(n),
+          },
+        ],
+      })
+    },
+  })
+  read.start()
+  try {
+    const first = await read()
+    assert.equal(first.items[0].version, '1')
+    t.mock.timers.tick(300_000)
+    assert.equal(n, 2)
+    const during = await read.visible()
+    assert.deepEqual(during, first)
+    finish()
+    assert.equal((await read()).items[0].version, '2')
+    assert.equal(n, 2)
+  } finally {
+    read.stop()
+  }
+})

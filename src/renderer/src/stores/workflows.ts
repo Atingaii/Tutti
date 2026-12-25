@@ -38,15 +38,24 @@ export const useWorkflowsStore = create<WorkflowsStore>()((set, get) => ({
     const key = workflowsKey(hostId)
     const read = (latest.get(key) ?? 0) + 1
     latest.set(key, read)
+    const before = get().byHost[key]?.settings
     try {
       const [entries, settings] = await Promise.all([
         hostAt(hostId, 'workflows.list', undefined),
         hostAt(hostId, 'workflows.settings', undefined),
       ])
       if (latest.get(key) !== read) return
-      set((state) => ({
-        byHost: { ...state.byHost, [key]: { entries, settings, loaded: true, error: null } },
-      }))
+      set((state) => {
+        // A write can finish while the library request is still in flight.
+        const current = state.byHost[key]?.settings
+        const resolved = current && current !== before ? current : settings
+        return {
+          byHost: {
+            ...state.byHost,
+            [key]: { entries, settings: resolved, loaded: true, error: null },
+          },
+        }
+      })
     } catch (error) {
       if (latest.get(key) !== read) return
       set((state) => ({

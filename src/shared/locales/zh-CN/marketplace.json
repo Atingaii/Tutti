@@ -2797,6 +2797,7 @@
     }
   },
   "multi": {
+    "unavailable": "暂时无法获取上游目录",
     "refresh": "刷新市场",
     "title": "安装到多台电脑",
     "confirm": "将 @{{publisher}} 的 {{name}} {{version}} 安装到所选电脑，供全部智能体使用。请先查看包内容。凭据与授权需在各台电脑上分别配置。",
@@ -2850,6 +2851,7 @@
     "sort": {
       "popular": "热门",
       "official": "官方优先",
+      "recent": "最近更新",
       "az": "名称 A–Z"
     },
     "scenarios": {

@@ -10,6 +10,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -78,6 +79,8 @@ import type { WorkspacePreparation } from './prepare'
 import { ComputerUpdateControl } from './computer-update'
 import { ReleasedDevices } from './released-devices'
 import { WorkspaceWarning } from './warning'
+import { useProjectsStore } from '@renderer/stores/projects'
+import type { WorkspaceStartup } from './startup'
 import { WorkspaceWelcome } from './welcome'
 import { computerPage, expiredSession, workspaceHome, type WorkspaceSession } from './session'
 
@@ -103,6 +106,7 @@ export function WorkspaceWorkbench({
   initial,
   session,
   prepared,
+  startup,
   target,
   preferredKey,
   unavailable,
@@ -113,6 +117,7 @@ export function WorkspaceWorkbench({
   initial: WorkspaceSnapshot
   session: WorkspaceSession
   prepared?: WorkspacePreparation
+  startup?: WorkspaceStartup
   target: string | null
   preferredKey: string
   unavailable: boolean
@@ -368,16 +373,16 @@ export function WorkspaceWorkbench({
     requested !== null
       ? online.find((m) => m.id === requested)
       : (online.find((m) => m.id === preferred) ?? online[0])
-  const canLaunch =
+  const canOpen =
     !desktop &&
-    !!candidate &&
     !active &&
     !dialog &&
     !settingsOpen &&
     !preferencesOpen &&
     !signingOut &&
     (!unavailable || !!joined) &&
-    device === 'ready'
+    !launchFailed
+  const canLaunch = canOpen && !!candidate && device === 'ready'
   useEffect(() => {
     if (!connect || !canLaunch || !candidate || !root.current || launching.current) return
     // The renderer owns its own React root and host link for the rest of this document.
@@ -420,7 +425,14 @@ export function WorkspaceWorkbench({
     return () => useWorkspaceStore.setState({ updateNotice: null })
   }, [notice, settingsOpen, preferencesOpen, dialog, updateComputer])
 
-  const busy = !launchFailed && (canLaunch || (!empty && presence.kind === 'loading'))
+  // A fast presence check can finish before device registration. Do not expose
+  // a temporary composer between those two replies, or during the host handshake.
+  const busy =
+    canOpen &&
+    !empty &&
+    device !== 'failed' &&
+    device !== 'conflict' &&
+    (presence.kind === 'loading' || !!candidate)
   const welcomeMessage = (): string => {
     if (launchFailed) return t('workspace.errors.load')
     if (device === 'conflict') return t('workspace.errors.deviceKeyConflict')
@@ -778,8 +790,9 @@ export function WorkspaceWorkbench({
   return (
     <>
       {managementTarget && createPortal(management, managementTarget)}
+      {startup && <WorkspaceOpening startup={startup} active={!!active} busy={busy} />}
       {!desktop && <div className="h-full" ref={root} hidden={!active} />}
-      {!active && !desktop && (
+      {!active && !busy && !desktop && (
         <WorkspaceWelcome
           email={snapshot.account.email}
           displayName={snapshot.account.name}
@@ -1462,4 +1475,50 @@ function ConnectedRoute({
       )}
     </>
   )
+}
+
+function WorkspaceOpening({
+  startup,
+  busy,
+  active,
+}: {
+  startup: WorkspaceStartup
+  busy: boolean
+  active: boolean
+}) {
+  const launching = useViewStore((s) => s.main.kind === 'launch')
+  const failed = useProjectsStore((s) => s.error !== null)
+  const pending = busy || (active && launching && !failed)
+  useLayoutEffect(() => {
+    if (pending) startup.show()
+    else startup.hide()
+    return startup.hide
+  }, [startup, pending])
+  return pending ? <WorkspaceRecovery startup={startup} /> : null
+}
+
+function WorkspaceRecovery({ startup }: { startup: WorkspaceStartup }) {
+  const { t } = useTranslation('web')
+  const { t: common } = useTranslation('common')
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 8000)
+    return () => window.clearTimeout(timer)
+  }, [])
+  useLayoutEffect(() => {
+    startup.setLabel(slow ? t('connection.stillWaiting') : t('workspace.auth.loading'))
+  }, [startup, slow, t])
+  return slow
+    ? createPortal(
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button variant="outline" onClick={() => location.reload()}>
+            {common('actions.retry')}
+          </Button>
+          <a className={buttonVariants({ variant: 'ghost' })} href="/?manage=1">
+            {t('connection.chooseComputer')}
+          </a>
+        </div>,
+        startup.actions,
+      )
+    : null
 }

@@ -324,6 +324,7 @@ export interface WorkflowLibraryDeps {
   approvedDir?: string
   file: WorkflowsStore
   /** The Marketplace's MCP servers and Skills by the names agents know them by. */
+  localHost?(name: string): boolean
   knownTools(): { mcp: ReadonlySet<string>; skills: ReadonlySet<string> }
   log: LogFn
   fetch?: typeof fetch
@@ -477,11 +478,11 @@ export class WorkflowLibrary {
     return visible.map((read) => this.entryOf(read, this.data.entries[read.id]?.source ?? 'user'))
   }
 
-  async read(workflowId: string): Promise<WorkflowLibraryRead> {
+  async read(workflowId: string, run?: Record<string, StepPick>): Promise<WorkflowLibraryRead> {
     const read = await this.readOne(workflowId)
     const record = this.data.entries[workflowId]
     if (record) await this.ensureApprovedSnapshot(read, record)
-    const entry = this.entryOf(read, record?.source ?? 'user')
+    const entry = this.entryOf(read, record?.source ?? 'user', run)
     const approved =
       entry.approval === 'changed' && record?.approved
         ? await this.readApproved(workflowId, record, entry.changedAt)
@@ -490,8 +491,8 @@ export class WorkflowLibrary {
   }
 
   /** The workflow a new task locks; refused when it does not read, has problems or is not approved. */
-  async resolve(workflowId: string): Promise<ResolvedWorkflow> {
-    const { entry } = await this.read(workflowId)
+  async resolve(workflowId: string, run?: Record<string, StepPick>): Promise<ResolvedWorkflow> {
+    const { entry } = await this.read(workflowId, run)
     if (!entry.workflow || entry.problems.length > 0) {
       const problem = entry.problems[0]
       throw invalidParams(
@@ -573,7 +574,8 @@ export class WorkflowLibrary {
     else this.data.pins[workflowId] = pins
     this.save()
     this.deps.changed?.()
-    return { ...entry, pins }
+    // Changing the destination also changes which computer must provide the tools.
+    return (await this.read(workflowId)).entry
   }
 
   /** 切换单条工作流的启用/隐藏状态（#2853）；停用后新建会话与 Agent 建议自动过滤。 */
@@ -1102,13 +1104,24 @@ export class WorkflowLibrary {
     }
   }
 
-  private entryOf(read: Read, source: WorkflowSource): WorkflowEntry {
+  private entryOf(
+    read: Read,
+    source: WorkflowSource,
+    run?: Record<string, StepPick>,
+  ): WorkflowEntry {
     const record = this.data.entries[read.id]
     const problems = [...read.problems]
     if (read.text === null && problems.length === 0) {
       problems.push(fileProblem('', 'workflowFile.fileGone'))
     }
-    if (read.workflow) problems.push(...toolProblems(read.workflow, this.deps.knownTools()))
+    if (read.workflow)
+      problems.push(
+        ...toolProblems(read.workflow, this.deps.knownTools(), {
+          pins: this.data.pins[read.id],
+          run,
+          localHost: this.deps.localHost,
+        }),
+      )
     const from = record?.origin
     if (from?.kind === 'plugin' && this.pluginOff(read.id)) {
       problems.push(fileProblem('', 'workflowFile.pluginOff', { plugin: from.plugin }))

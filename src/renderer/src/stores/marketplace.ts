@@ -165,6 +165,7 @@ export interface MarketplaceStore {
   skillUpdatesLoading: boolean
   /** Custom commands and roles discovered on the current host. */
   commandsAndRoles: CommandsAndRolesResult | null
+  commandsAndRolesError: string | null
   commandsAndRolesLoading: boolean
   /** Full metadata and content for built-in `kettu-*` skills. */
   builtinSkills: BuiltinSkillInfo[] | null
@@ -486,6 +487,7 @@ export function createMarketplaceStore(
     skillUpdates: {},
     skillUpdatesLoading: false,
     commandsAndRoles: null,
+    commandsAndRolesError: null,
     commandsAndRolesLoading: false,
     builtinSkills: null,
     communityPages: {},
@@ -876,9 +878,9 @@ export function createMarketplaceStore(
       try {
         const commandsAndRoles = await request('market.commandsAndRoles', undefined)
         auxReadAt.commandsAndRoles = Date.now()
-        set({ commandsAndRoles, commandsAndRolesLoading: false })
-      } catch {
-        set({ commandsAndRolesLoading: false })
+        set({ commandsAndRoles, commandsAndRolesLoading: false, commandsAndRolesError: null })
+      } catch (error) {
+        set({ commandsAndRolesLoading: false, commandsAndRolesError: errorMessage(error) })
       } finally {
         auxInFlight.delete('commandsAndRoles')
       }

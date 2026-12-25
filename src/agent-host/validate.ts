@@ -241,12 +241,15 @@ import {
 } from '@shared/thread'
 import { FORM_FIELDS, FORM_KEY_CHARS } from './elicitation'
 import { invalidParams } from './errors'
+import { names as roleToolNames } from './commands/format'
+import { ROLE_FILE_BYTES } from './roles/format'
 import { t } from './i18n'
 import { bundleToken } from './marketplace/bundles'
 import { TASK_ID } from './workflow/model'
 import { isCompletablePath } from './path-completion'
 import { isAbsolutePath } from './paths'
 import {
+  isRoleSlug,
   PLUGIN_ID,
   PLUGIN_SECRET_BYTES,
   PLUGIN_SETTING_CHARS,
@@ -379,6 +382,31 @@ function string(o: Fields, key: string, max: number): string {
   if (value.length === 0) throw invalidParams(t('validate.empty', { key }))
   if (value.length > max) throw invalidParams(t('validate.tooLong', { key, max }))
   return value
+}
+
+function roleSlug(o: Fields): string {
+  const value = string(o, 'slug', 64)
+  if (!isRoleSlug(value)) throw invalidParams('Invalid role file name.')
+  return value
+}
+
+function roleRevision(o: Fields): string {
+  const value = string(o, 'version', 64)
+  if (!HASH.test(value)) throw invalidParams('Invalid role revision.')
+  return value
+}
+
+function roleLine(o: Fields, key: string, max: number): string {
+  const value = o[key]
+  if (value === undefined) return ''
+  if (
+    typeof value !== 'string' ||
+    value.length > max ||
+    /[\r\n]/.test(value) ||
+    value.includes('\0')
+  )
+    throw invalidParams('Invalid role field.')
+  return value.trim()
 }
 
 function optionalString(o: Fields, key: string, max: number): string | undefined {
@@ -5461,6 +5489,43 @@ export function createValidators(platform: Platform): Validators {
     'plugins.templates': none,
     'commands.list': none,
     'roles.list': none,
+    'roles.read': (params) => ({ name: string(fields(params), 'name', 200) }),
+    'roles.delete': (params) => {
+      const o = fields(params)
+      return { slug: roleSlug(o), version: roleRevision(o) }
+    },
+    'roles.save': (params) => {
+      const o = fields(params)
+      const suggests = fields(o.suggests)
+      const needs = fields(o.needs)
+      const mcp = roleToolNames(needs.mcp, 'mcp')
+      const skills = roleToolNames(needs.skills, 'skills')
+      if (
+        !Array.isArray(needs.mcp) ||
+        !Array.isArray(needs.skills) ||
+        typeof mcp === 'string' ||
+        typeof skills === 'string'
+      )
+        throw invalidParams('Invalid role tools.')
+      const body = string(o, 'body', ROLE_FILE_BYTES).trim()
+      if (!body || body.includes('\0')) throw invalidParams('Invalid role instructions.')
+      const title = roleLine(o, 'title', 100)
+      if (!title) throw invalidParams('A role must have a title.')
+      const hints: { agent?: string; model?: string; effort?: string } = {}
+      for (const key of ['agent', 'model', 'effort'] as const) {
+        const value = roleLine(suggests, key, 200)
+        if (value) hints[key] = value
+      }
+      return {
+        slug: roleSlug(o),
+        ...(o.version === undefined ? {} : { version: roleRevision(o) }),
+        title,
+        description: roleLine(o, 'description', 500),
+        body,
+        suggests: hints,
+        needs: { mcp, skills },
+      }
+    },
     'workflows.dependencies': (params) => {
       const o = fields(params)
       return o.agentId === undefined ? {} : { agentId: agentId(o) }

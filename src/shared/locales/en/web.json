@@ -98,7 +98,8 @@
       "hint": "Eligible sessions continue after reconnection and may use additional tokens. Running commands, pending approvals and background jobs delay the update.",
       "bootstrap": "Starts the signed update through the authorized terminal on this computer. Sessions and pairing are preserved.",
       "short": "Update",
-      "legacyError": "Could not start. Check terminal access and the workspace folder."
+      "legacyError": "Could not start. Check terminal access and the workspace folder.",
+      "unreported": "Version unavailable"
     },
     "computers": {
       "actions": "Actions for {{name}}",

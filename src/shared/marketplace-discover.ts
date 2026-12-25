@@ -14,7 +14,7 @@ export const SKILL_SCENARIO_ORDER: readonly SkillScenario[] = [
   'security',
 ]
 
-export type CatalogSort = 'popular' | 'az'
+export type CatalogSort = 'popular' | 'recent' | 'az'
 
 export type SkillSort = CatalogSort
 

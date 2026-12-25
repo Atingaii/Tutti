@@ -1,6 +1,8 @@
-// Settings › Agents › workflow: whether agents may suggest a workflow, how many steps work at once,
+// Workflow settings: whether agents may suggest a workflow, how many steps work at once,
 // and which Claude Code and Codex agents Auto may pick for a step. All are the host's.
 
+import { openMarketplace } from '@renderer/stores/view'
+import { SetButton } from './controls'
 import { ExecutionDefaults } from '../workflows/execution-options'
 import { useTranslation } from 'react-i18next'
 import { useHostScope } from '@renderer/stores/host-scope'
@@ -21,13 +23,35 @@ import {
   WorkflowEnabledSwitch,
 } from './workflow-rows'
 
-/** The workflow group and the agents Auto can pick, for the end of Settings › Agents. */
+/** The workflow group and the agents Auto can pick, for the workflow page. */
 export function useWorkflowRows(): RowDef[] {
   const { t } = useTranslation('settings')
-  const { hostId, useAgentsStore } = useHostScope()
+  const { hostId, useAgentsStore, useSettingsStore } = useHostScope()
+  const enabled = useSettingsStore((s) => s.settings.workflow.enabled !== false)
   const { settings, loaded, error } = useHostWorkflows(hostId)
   const byId = useAgentsStore((s) => s.byId)
-  const workflowGroup: GroupDef = { id: 'workflow', label: t('agents.workflow.group') }
+  const workflowGroup: GroupDef = {
+    id: 'workflow',
+    label: t('agents.workflow.group'),
+    actions: enabled ? (
+      <div className="flex flex-wrap gap-1">
+        <SetButton
+          variant="ghost"
+          size="sm"
+          onClick={() => openMarketplace({ hostId, tab: 'workflow' })}
+        >
+          {t('agents.workflow.browse')}
+        </SetButton>
+        <SetButton
+          variant="ghost"
+          size="sm"
+          onClick={() => openMarketplace({ hostId, tab: 'installed', subtab: 'workflows' })}
+        >
+          {t('agents.workflow.installed')}
+        </SetButton>
+      </div>
+    ) : undefined,
+  }
   const autoGroup: GroupDef = {
     id: 'workflow-auto',
     label: t('agents.workflow.auto.group'),
@@ -46,6 +70,19 @@ export function useWorkflowRows(): RowDef[] {
       group: workflowGroup,
       render: () => <WorkflowEnabledSwitch label={t('agents.workflow.enabled.name')} />,
     },
+  ]
+  if (!enabled) return rows
+  if (!settings && loaded && error) {
+    rows.push({
+      id: 'workflow-auto-state',
+      setting: 'agents.workflow-auto',
+      group: workflowGroup,
+      layout: 'custom',
+      render: () => <ReadFailed error={error} />,
+    })
+    return rows
+  }
+  rows.push(
     {
       id: 'workflow-suggest',
       setting: 'agents.workflow-suggest',
@@ -72,11 +109,15 @@ export function useWorkflowRows(): RowDef[] {
       layout: 'block',
       render: (text) => <CustomModelsManager text={text} />,
     },
-  ]
+  )
   if (settings?.execution)
     rows.push({
       id: 'workflow-execution',
       setting: 'agents.workflow-steps',
+      item: {
+        name: t('agents.workflow.execution.name'),
+        description: t('agents.workflow.execution.description'),
+      },
       group: workflowGroup,
       layout: 'block',
       render: () => <ExecutionDefaults />,
@@ -87,7 +128,7 @@ export function useWorkflowRows(): RowDef[] {
       setting: 'agents.workflow-auto',
       group: autoGroup,
       layout: 'custom',
-      render: () => (loaded && error ? <ReadFailed error={error} /> : <AgentsLoading />),
+      render: () => <AgentsLoading />,
     })
     return rows
   }

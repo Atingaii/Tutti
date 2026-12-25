@@ -1,6 +1,6 @@
 // UI controls for Settings > Agents > Commands & Roles (D4).
 
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { hostAt, errorMessage } from '@renderer/lib/host'
 import type { MarketRoleItem } from '@shared/marketplace'
 import { Folder01Icon } from '@hugeicons/core-free-icons'
@@ -9,6 +9,7 @@ import { Icon } from '@renderer/components/affect/app-shell'
 import { isWeb } from '@renderer/lib/platform'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { SetButton } from './controls'
+import { Skeleton } from '@renderer/components/ui/skeleton'
 import { PlaceAction } from './places'
 import './user-commands-roles.css'
 
@@ -70,18 +71,35 @@ export function CommandsFolderControl() {
   )
 }
 
+const RoleLibrary = lazy(() => import('./role-library'))
+
 export function RolesFolderControl() {
-  const { t } = useTranslation('settings')
+  const { t } = useTranslation(['settings', 'common'])
   const scope = useHostScope()
   const data = scope.useMarketplaceStore((s) => s.commandsAndRoles)
+  const error = scope.useMarketplaceStore((s) => s.commandsAndRolesError)
   const [expanded, setExpanded] = useState(false)
-
   useEffect(() => {
     const store = scope.useMarketplaceStore.getState()
-    if (!store.commandsAndRoles && !store.commandsAndRolesLoading) {
-      store.visitAuxiliary({ installed: true })
-    }
+    if (!store.commandsAndRolesLoading) void store.loadCommandsAndRoles()
   }, [scope.useMarketplaceStore])
+  const pending = <Skeleton className="my-2 h-14" />
+  const retry = error ? (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-small text-danger">
+      <span className="wrap-anywhere">{error}</span>
+      <SetButton onClick={() => void scope.useMarketplaceStore.getState().loadCommandsAndRoles()}>
+        {t('common:actions.retry')}
+      </SetButton>
+    </div>
+  ) : null
+  if (!data) return retry ?? pending
+  if (data.roleEditing)
+    return (
+      <Suspense fallback={pending}>
+        {retry}
+        <RoleLibrary key={scope.hostId ?? ''} data={data} />
+      </Suspense>
+    )
 
   const userRoles = (data?.roles ?? []).filter((item) => item.origin === 'user')
   return (

@@ -28,6 +28,8 @@ import {
   type WorkflowOutcome,
   type WorkflowProblem,
   type WorkflowStep,
+  type StepPick,
+  workflowStepHost,
   type StepBy,
   type TaskEnd,
 } from '@shared/workflow'
@@ -635,11 +637,17 @@ export function parseWorkflow(source: string): WorkflowRead {
 export function toolProblems(
   workflow: Workflow,
   known: { mcp: ReadonlySet<string>; skills: ReadonlySet<string> },
+  targets?: {
+    pins?: Record<string, StepPick>
+    run?: Record<string, StepPick>
+    localHost?: (name: string) => boolean
+  },
 ): WorkflowProblem[] {
   const problems: WorkflowProblem[] = []
   workflow.steps.forEach((step, index) => {
     // 远端步骤运行在另一台主机上，不在本机强校验其所需工具是否安装于本机。
-    if (step.host && !isLocalHostAlias(step.host)) return
+    const target = workflowStepHost(step, targets?.pins, targets?.run)
+    if (target && !isLocalHostAlias(target) && !targets?.localHost?.(target)) return
     for (const kind of ['mcp', 'skills'] as const) {
       step.tools[kind].forEach((name, i) => {
         if (!known[kind].has(name) && !marketToolRef(kind === 'mcp' ? 'mcp' : 'skill', name)) {

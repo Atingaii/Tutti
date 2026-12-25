@@ -8,6 +8,7 @@ import { useCloudOffHere } from '@renderer/features/settings/use-cloud-off-here'
 import { communityMatches, type DiscoverSources } from './discover-model'
 
 type PublicRow = Omit<CommunityItem, 'kind'> & {
+  modes?: ('light' | 'dark')[]
   kind: CommunityItem['kind'] | 'mcp' | 'avatar-pack' | 'agent'
 }
 export interface Directory {
@@ -20,12 +21,12 @@ const interval = 60000
 // This endpoint contains only anonymous metadata. It cannot serve installation files.
 export function useDirectorySnapshot() {
   const [generation, refresh] = useReducer((n) => n + 1, 0)
-  const [snapshot, setSnapshot] = useState<Directory | null>(null)
+  const [saved, setSaved] = useState<{ session: string; snapshot: Directory } | null>(null)
   const session = useProfile((s) => s.profile?.session)
   const cloudOff = useCloudOffHere()
   const active = workspaceMarket && !cloudOff && !!session
   useEffect(() => {
-    if (!active) return
+    if (!active || !session) return
     let disposed = false
     let reading = false
     let checked = 0
@@ -38,13 +39,27 @@ export function useDirectorySnapshot() {
         if (disposed) return
         const response = await workspaceWrite('/market-directory', 'POST', {}, session)
         const current: Directory = await response.json()
-        if (!Array.isArray(current.items)) throw new Error('Invalid public directory')
+        if (!Array.isArray(current.items) || !Number.isSafeInteger(current.checkedAt))
+          throw new Error('Invalid public directory')
         if (!disposed) {
           checked = Date.now()
-          setSnapshot(current)
+          setSaved((prev) =>
+            prev?.session === session &&
+            prev.snapshot.checkedAt === current.checkedAt &&
+            prev.snapshot.stale === current.stale
+              ? prev
+              : { session, snapshot: current },
+          )
         }
       } catch {
-        if (!disposed) setSnapshot((prev) => (prev ? { ...prev, stale: true } : null))
+        if (!disposed)
+          setSaved((prev) => ({
+            session,
+            snapshot:
+              prev?.session === session
+                ? { ...prev.snapshot, stale: true }
+                : { items: [], checkedAt: null, stale: true },
+          }))
       } finally {
         reading = false
       }
@@ -61,7 +76,7 @@ export function useDirectorySnapshot() {
       window.removeEventListener('online', tick)
     }
   }, [session, generation, active])
-  return { snapshot: active ? snapshot : null, refresh }
+  return { snapshot: active && saved?.session === session ? saved.snapshot : null, refresh }
 }
 
 // Prefer host-checked previews and localized copy when they describe the same release.
@@ -77,7 +92,7 @@ export function useDirectorySources(
   return useMemo(() => {
     if (!snapshot?.checkedAt) return src
     const page = src.communityPages[key]
-    if (snapshot.stale && page?.at && !page.error) return src
+    if (snapshot.stale && page?.at && !page.error && !page.next && page.items.length) return src
     const known = new Map(page?.items.map((i) => [i.id, i]))
     const items: CommunityItem[] = []
     for (const row of snapshot.items) {
@@ -113,6 +128,8 @@ export function useDirectorySources(
         installs,
         updatedAt,
         kind: type,
+        ...(row.tags?.length ? { tags: row.tags } : {}),
+        ...(type === 'theme' && row.modes?.length ? { themeModes: row.modes } : {}),
       }
       const same =
         rich &&

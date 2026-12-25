@@ -1853,6 +1853,18 @@ export interface RoleSuggests {
   effort?: string
 }
 
+/** Instructions are read only on opening the editor, never with the session picker. */
+export interface RoleDraft {
+  slug: string
+  /** Omitted on creation and on read-only plugin roles. */
+  version?: string
+  title: string
+  description: string
+  body: string
+  suggests: RoleSuggests
+  needs: { mcp: string[]; skills: string[] }
+}
+
 /** One of Tutti's roles that a file holds, a plugin's or the user's own. */
 export interface TuttiRole {
   /** What names it where a session starts as it: its own name, qualified when two share it. */
@@ -2863,6 +2875,9 @@ export interface HostContract {
   'commands.list': { params: void; result: { commands: TuttiCommand[] } }
   // Tutti's roles that the plugins that are on and the user's own folder hold, for New session.
   'roles.list': { params: void; result: { roles: TuttiRole[] } }
+  'roles.read': { params: { name: string }; result: RoleDraft }
+  'roles.save': { params: RoleDraft; result: void }
+  'roles.delete': { params: { slug: string; version: string }; result: void }
   // Workflows: the user's library. See workflow; an older host also sends the ones it shipped with.
   'workflows.dependencies': {
     params: { agentId?: AgentId }
@@ -4765,6 +4780,9 @@ export const HOST_METHODS = [
   'plugins.templates',
   'commands.list',
   'roles.list',
+  'roles.read',
+  'roles.save',
+  'roles.delete',
   'workflows.dependencies',
   'roles.updateTools',
   'workflows.list',

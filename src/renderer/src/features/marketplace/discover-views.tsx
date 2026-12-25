@@ -1,3 +1,4 @@
+import { useCategorySort } from './category-sort'
 import { isWeb } from '@renderer/lib/platform'
 import { useState, type ReactNode, type CSSProperties, type KeyboardEvent } from 'react'
 import {
@@ -549,7 +550,7 @@ export function DiscoverRowColumns({
   )
 }
 
-/** Shared Popular / A–Z sort menu used in kind page headers. */
+/** Shared category sort menu used in kind page headers. */
 export function SortDropdown({
   sort,
   onChange,
@@ -569,7 +570,7 @@ export function SortDropdown({
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} className="mx-menu">
         <div role="menu" aria-label={t('skillsPage.sortLabel')}>
-          {(['popular', 'az'] as const).map((option) => (
+          {(['popular', 'recent', 'az'] as const).map((option) => (
             <button
               key={option}
               type="button"
@@ -596,7 +597,7 @@ export function McpKindPage({ src }: { src: DiscoverSources }) {
   const { t, i18n } = useTranslation('marketplace')
   const { useMarketplaceStore } = useHostScope()
   const [category, setCategory] = useState<McpCategory | 'all'>('all')
-  const [sort, setSort] = useState<CatalogSort>('popular')
+  const [sort, setSort] = useCategorySort('mcp')
   const [visibleCount, setVisibleCount] = useState(KIND_PAGE_INITIAL)
 
   const model = buildMcpPageModel(src, { category, sort }, i18n.language)
@@ -689,7 +690,7 @@ export function McpKindPage({ src }: { src: DiscoverSources }) {
 export function PluginsKindPage({ src }: { src: DiscoverSources }) {
   const { t, i18n } = useTranslation('marketplace')
   const { useMarketplaceStore } = useHostScope()
-  const [sort, setSort] = useState<CatalogSort>('popular')
+  const [sort, setSort] = useCategorySort('plugins')
   const [visibleCount, setVisibleCount] = useState(KIND_PAGE_INITIAL)
 
   const model = buildPluginsPageModel(src, { sort }, i18n.language)
@@ -747,7 +748,7 @@ export function PluginsKindPage({ src }: { src: DiscoverSources }) {
 export function WorkflowsKindPage({ src }: { src: DiscoverSources }) {
   const { t, i18n } = useTranslation('marketplace')
   const { useMarketplaceStore } = useHostScope()
-  const [sort, setSort] = useState<CatalogSort>('popular')
+  const [sort, setSort] = useCategorySort('workflow')
   const [visibleCount, setVisibleCount] = useState(KIND_PAGE_INITIAL)
 
   const model = buildWorkflowsPageModel(src, { sort }, i18n.language)
@@ -804,7 +805,7 @@ export function SkillsKindPage({ src }: { src: DiscoverSources }) {
   const { useMarketplaceStore } = useHostScope()
   const [scenario, setScenario] = useState<SkillScenario | 'all'>('all')
   const [publisher, setPublisher] = useState<string>('all')
-  const [sort, setSort] = useState<CatalogSort>('popular')
+  const [sort, setSort] = useCategorySort('skills')
   const [visibleCount, setVisibleCount] = useState(KIND_PAGE_INITIAL)
   const [pubOpen, setPubOpen] = useState(false)
 
@@ -978,77 +979,67 @@ export function DiscoverSearchView({
   const countForKind = (id: DiscoverKind): number =>
     buckets.counts[id] > 0 ? buckets.counts[id] : installedMatches.counts[id]
 
-  const effectiveKind: DiscoverKind = kind !== 'all' && countForKind(kind) === 0 ? 'all' : kind
   const kindTitle = (id: Exclude<DiscoverKind, 'all'>): string =>
     id === 'mcp' ? t('sections.mcp') : t(`page.tabs.${id}`)
 
-  const activeEntries = effectiveKind === 'all' ? buckets.all : buckets.byKind[effectiveKind]
+  const activeEntries = kind === 'all' ? buckets.all : buckets.byKind[kind]
   const visibleInstalledCount =
-    effectiveKind === 'all' ? installedMatches.total : installedMatches.counts[effectiveKind]
+    kind === 'all' ? installedMatches.total : installedMatches.counts[kind]
 
   const subtitle = (() => {
-    const total = buckets.counts.all
-    const installed = installedMatches.total
+    const total = activeEntries.length
+    const installed = visibleInstalledCount
     if (total > 0 && installed > 0) {
       return t('search.resultsSubtitleWithInstalled', { total, installed })
     }
     if (total > 0) return t('search.resultsSubtitle', { total })
     if (installed > 0) return t('search.installedOnlySubtitle', { installed })
-    return buckets.pending ? undefined : t('search.noneTitle')
+    return undefined
   })()
-
-  const hasAnyMatches = buckets.counts.all > 0 || installedMatches.total > 0
 
   return (
     <>
       <MarketPageHead title={t('search.resultsTitle', { query })} subtitle={subtitle} />
 
-      {hasAnyMatches && (
-        <div
-          className="mk4-filters"
-          style={{ marginTop: 18 }}
-          role="group"
-          aria-label={t('page.search')}
+      <div className="mx-filters" role="group" aria-label={t('page.search')}>
+        <button
+          type="button"
+          className="mx-fchip"
+          aria-pressed={kind === 'all'}
+          onClick={() => setKind('all')}
         >
-          <button
-            type="button"
-            className="mx-fchip"
-            aria-pressed={effectiveKind === 'all'}
-            onClick={() => setKind('all')}
-          >
-            <span>{t('page.tabs.all')}</span>
-            <small>{countForKind('all')}</small>
-          </button>
-          {SEARCH_GROUP_ORDER.map((id) => {
-            const count = countForKind(id)
-            if (count === 0 && effectiveKind !== id) return null
-            return (
-              <button
-                key={id}
-                type="button"
-                className="mx-fchip"
-                aria-pressed={effectiveKind === id}
-                onClick={() => setKind(id)}
-              >
-                <span>{kindTitle(id)}</span>
-                <small>{count}</small>
-              </button>
-            )
-          })}
-        </div>
-      )}
+          <span>{t('page.tabs.all')}</span>
+          <small>{countForKind('all')}</small>
+        </button>
+        {SEARCH_GROUP_ORDER.map((id) => {
+          const count = countForKind(id)
+          return (
+            <button
+              key={id}
+              type="button"
+              className="mx-fchip"
+              aria-pressed={kind === id}
+              onClick={() => setKind(id)}
+            >
+              <span>{kindTitle(id)}</span>
+              <small>{count}</small>
+            </button>
+          )
+        })}
+      </div>
 
-      <SearchInstalledSection query={query} kind={effectiveKind} matches={installedMatches} />
+      <SearchInstalledSection query={query} kind={kind} matches={installedMatches} />
 
       {activeEntries.length === 0 && buckets.pending ? (
         <section className="mx-dsec">
-          <FeaturedRow entries={[]} pending={3} tab={effectiveKind} />
+          <FeaturedRow entries={[]} pending={3} tab={kind} />
         </section>
       ) : activeEntries.length === 0 && visibleInstalledCount === 0 ? (
-        <div className="ui-as-rise ui-as-int-empty">
-          <EmptyState title={t('search.noneTitle')} text={t('search.none', { query })} />
+        <div role="status" className="my-8 grid justify-items-center gap-2 px-4 py-6 text-center">
+          <p className="text-ui font-medium text-primary">{t('search.noneTitle')}</p>
+          <p className="text-small text-secondary wrap-anywhere">{t('search.none', { query })}</p>
         </div>
-      ) : activeEntries.length === 0 ? null : effectiveKind === 'all' ? (
+      ) : activeEntries.length === 0 ? null : kind === 'all' ? (
         <>
           {buckets.bestMatches.length > 0 && (
             <section className="mx-dsec" style={{ marginTop: 26 }}>
@@ -1098,10 +1089,10 @@ export function DiscoverSearchView({
       ) : (
         <section className="mx-dsec">
           <div className="mx-sechead">
-            <h2>{kindTitle(effectiveKind)}</h2>
+            <h2>{kindTitle(kind)}</h2>
             <span className="mx-sechead__n">{activeEntries.length}</span>
           </div>
-          <DiscoverRowColumns entries={activeEntries} tab={effectiveKind} query={query} />
+          <DiscoverRowColumns entries={activeEntries} tab={kind} query={query} />
         </section>
       )}
 

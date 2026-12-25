@@ -522,6 +522,8 @@ export interface MarketRoleItem {
 
 /** `market.commandsAndRoles` RPC 返回结果。 */
 export interface CommandsAndRolesResult {
+  /** The host accepts revision-checked edits of personal Markdown roles. */
+  roleEditing?: boolean
   commands: MarketCommandItem[]
   roles: MarketRoleItem[]
   commandsDir: string

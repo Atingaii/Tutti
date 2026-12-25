@@ -253,3 +253,35 @@
 }
 
 @source '../../components/ui/switch.tsx';
+
+/* The connection and the renderer use different roots below this one cover. */
+.workspace-startup {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font:
+    0.875rem/1.5 system-ui,
+    sans-serif;
+  text-align: center;
+
+  img {
+    width: 3.5rem;
+    height: 3.5rem;
+    margin-bottom: 1rem;
+  }
+
+  p {
+    max-width: 28rem;
+  }
+
+  > div:not(:empty) {
+    margin-top: 1rem;
+  }
+}

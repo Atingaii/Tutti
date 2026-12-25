@@ -9,15 +9,10 @@ import type { SectionDef } from './model'
  * account.
  */
 const LEFT_OUT: Partial<Record<SectionDef['id'], readonly string[] | 'all'>> = {
-  sync: 'all',
-  devices: 'all',
-  'computer-use': 'all',
+  ...(isWorkspace ? {} : { sync: 'all' as const }),
   browser: ['proxy', 'open-links-in', 'clear-data', 'allowed-sites'],
-  ...(isHosted ? {} : { account: 'all' as const }),
   // The Linux workspace daemon cannot publish or manage artifact shares.
-  ...(isWorkspace
-    ? { remote: 'all' as const, sharing: 'all' as const, hosts: ['device-name', 'forget'] }
-    : {}),
+  ...(isWorkspace ? { sharing: 'all' as const, hosts: ['device-name', 'forget'] } : {}),
   // Tutti's cloud is switched on the computer itself.
   account: [
     ...(isHosted
@@ -36,6 +31,7 @@ const LEFT_OUT: Partial<Record<SectionDef['id'], readonly string[] | 'all'>> = {
     'always-on-top',
     'toolbar-pin',
   ],
+  layout: ['toolbar-pin'],
   notifications: ['badge'],
   permissions: ['allowed-sites'],
   advanced: ['browser-proxy'],

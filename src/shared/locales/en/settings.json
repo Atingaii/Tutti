@@ -33,7 +33,11 @@
     "permissions": "Permissions",
     "storage": "Storage",
     "accountComputers": "Account & computers",
-    "incoming": "Access to this computer"
+    "incoming": "Access to this computer",
+    "workspaceSync": "Sync",
+    "roles": "Roles",
+    "layout": "Layout",
+    "updates": "Updates"
   },
   "page": {
     "title": "Settings",
@@ -1598,7 +1602,7 @@
       "commandsName": "Your commands",
       "commandsDescription": "Markdown slash commands from your Tutti commands folder. Commands provided by plugins appear on each plugin's Marketplace page.",
       "rolesName": "Your roles",
-      "rolesDescription": "Reusable session roles from your Tutti roles folder. Roles provided by plugins appear on each plugin's Marketplace page.",
+      "rolesDescription": "Create and manage roles on the selected computer. Choose a role for a new session, or copy a plugin role to edit it.",
       "keywords": "commands roles slash prompt markdown folder custom",
       "commandsCount_one": "{{count}} command",
       "commandsCount_other": "{{count}} commands",
@@ -2213,19 +2217,25 @@
       }
     },
     "workflow": {
+      "browse": "Marketplace",
+      "installed": "Installed",
+      "execution": {
+        "name": "Execution defaults",
+        "description": "Parallel steps, waiting, routing and usage limits for new runs."
+      },
       "group": "Workflows",
       "keywords": "Workflow suggest auto pick steps tasks flow custom model",
       "enabled": {
         "name": "Enable Workflows",
-        "description": "Show workflow triggers, tools and the built-in kettu-workflows skill in regular sessions. Turning this off keeps existing tasks readable while hiding workflow suggestions."
+        "description": "Show workflows in new sessions and allow agents to use workflow tools. Past tasks remain available when turned off."
       },
       "suggest": {
         "name": "Agents can suggest a workflow",
-        "description": "In a regular session, an agent offers a workflow when it thinks the work needs one, and it starts only when you click Start. Turned off, agents don’t see the feature."
+        "description": "Agents may suggest workflows in chat. You decide whether to start one. Turning suggestions off keeps manual runs available. New sessions remember the last mode for each project."
       },
       "steps": {
         "name": "Steps working at once",
-        "description": "Across every task on this computer. One task runs at most 3 steps at once, and the rest wait their turn. Your own sessions don’t count."
+        "description": "The total number of steps that can run at once on this computer. Each workflow defaults to three. Extra steps wait in the queue."
       },
       "defaultStepAgent": {
         "name": "Default step agent",
@@ -2660,16 +2670,22 @@
     "bots_web": "The Bots on {{host}} and the work sessions they start.",
     "devtools": "The Git, worktrees, terminal and SSH servers agents work with.",
     "devtools_web": "The Git, worktrees, terminal and SSH servers agents work with on {{host}}.",
-    "permissions": "What Kettu and its agents may do on this computer, and what they may use without asking.",
-    "permissions_web": "What Kettu and its agents may do on {{host}}, and what they may use without asking.",
-    "storage": "Archived sessions, where sessions without a project keep their files, and the space Kettu takes on this computer.",
-    "storage_web": "Archived sessions, where sessions without a project keep their files, and the space Kettu takes on {{host}}.",
+    "permissions": "What Tutti and its agents may do on this computer, and what they may use without asking.",
+    "permissions_web": "What Tutti and its agents may do on {{host}}, and what they may use without asking.",
+    "storage": "Archived sessions, where sessions without a project keep their files, and the space Tutti takes on this computer.",
+    "storage_web": "Archived sessions, where sessions without a project keep their files, and the space Tutti takes on {{host}}.",
     "artifactsSection": "Documents agents write into projects, and pages published to links.",
     "incoming": "Let paired devices connect to this computer. You can access other computers on your account with this turned off.",
     "workspaceSync": "Display preferences follow your account. Projects, sessions and agents stay on each computer.",
     "agentsWorkspace": "Agents use the accounts and programs on the selected computer.",
     "harnessesWorkspace": "Install and update programs on the selected computer. Other computers are unaffected.",
-    "hostsWorkspace": "Your account syncs display preferences. Add Linux computers with a one-time command. Projects and sessions stay on their original computer."
+    "hostsWorkspace": "Your account syncs display preferences. Add Linux computers with a one-time command. Projects and sessions stay on their original computer.",
+    "layout": "Arrange the sidebar and toolbar, and choose which buttons to show.",
+    "roles": "Review the roles on this computer and configure the skills and MCP tools they use.",
+    "updates": "Manage updates and automatic checks for this client.",
+    "workspaceUpdates": "Check the Web client and the Linux workspaces on your account. Check active work before restarting a computer’s workspace.",
+    "accountData": "Tutti syncs display preferences across your account. You can also sync global memory. Projects and conversations stay on their original computer.",
+    "workspaceRemote": "Manage port forwarding and incoming files on the selected computer."
   },
   "archived": {
     "description": "{{project}} · archived {{when}}",
@@ -5814,7 +5830,8 @@
     "empty": "No computers available.",
     "pending": "Some changes have not synced. Check your connection.",
     "memory": "Sync global memory across computers",
-    "memoryDetail": "Merge global entries and sync changes and deletions across online computers on this account. Project and bot memories stay local. Turning this off keeps existing copies."
+    "memoryDetail": "Merge global entries and sync changes and deletions across online computers on this account. Project and bot memories stay local. Turning this off keeps existing copies.",
+    "preferences": "Synced preferences"
   },
   "modelSources": {
     "checkApi": "Check Model API settings",
@@ -5827,13 +5844,29 @@
     "edit": "Edit model and pricing for {{model}}"
   },
   "roles": {
+    "library": {
+      "copyHint": "Copies keep only dependencies enabled on this computer. Check the tools and instructions before saving.",
+      "copy": "Duplicate",
+      "saveCopy": "Save copy",
+      "changed": "The role or its source changed. Reopen it to continue.",
+      "discard": "Discard unsaved changes?",
+      "continue": "Keep editing",
+      "abandon": "Discard",
+      "locked": "Workflows refer to this ID. Duplicate the role to use a different ID.",
+      "tools": "Tools",
+      "newHint": "Start with a template or create a role from scratch.",
+      "loading": "Reading role…",
+      "search": "Search roles",
+      "searchTools": "Search enabled tools",
+      "noResult": "No matches"
+    },
     "keywords": "role roles persona prompt instructions template custom",
     "groups": {
       "custom": "Custom roles",
       "plugins": "Roles from plugins"
     },
     "custom": {
-      "description": "Stored as Markdown files in marketplace/roles/*.md on this host and synced with Cloud Sync.",
+      "description": "Saved in marketplace/roles on the selected computer. Choose one when starting a session.",
       "empty": "You haven’t created any custom roles yet. Create one from scratch or start from a template below.",
       "templates": "Starter templates:"
     },

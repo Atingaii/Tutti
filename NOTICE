@@ -70,3 +70,7 @@ Selected agent, chat, remote connection, terminal, workflow, marketplace
 and usage changes adapted for Tutti from Kettu by Amigoer and contributors
 on 2026-12-24.
 https://github.com/KettuAI/Kettu/compare/0be6e83af91f6d8440b74dcf708586ce00fcbe58...bb20e17a94a22d3c680424fa0c9d5ef2e4934824
+
+Selected settings, role management, workflow routing and marketplace changes
+adapted for Tutti on 2026-12-25 from Kettu by Amigoer and contributors.
+https://github.com/KettuAI/Kettu/compare/bb20e17a94a22d3c680424fa0c9d5ef2e4934824...fa9cc1b0ddae67b0c1570882ae911d35f452688f

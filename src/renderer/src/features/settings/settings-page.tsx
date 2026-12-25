@@ -1,4 +1,3 @@
-import { useDevicesSection } from './devices-section'
 import {
   Fragment,
   useEffect,
@@ -24,7 +23,6 @@ import { css as modelsCss } from '@renderer/components/affect/settings-models'
 import { css as prefsCss } from '@renderer/components/affect/settings-preferences'
 import { css as securityCss } from '@renderer/components/affect/settings-security'
 import { usePhoneWindow } from '@renderer/features/shell/narrow'
-import { useCloudOff } from '@renderer/lib/cloud'
 import { usePersistentStyles, type PersistentStyleSheet } from '@renderer/lib/persistent-styles'
 import {
   formatShortcut,
@@ -49,7 +47,6 @@ import {
   openSettings,
   settingsBack,
   useViewStore,
-  type SettingsSection,
   type SettingsPart,
 } from '@renderer/stores/view'
 import { SetButton, Skel } from './controls'
@@ -71,35 +68,16 @@ import { GroupLabel, PageHeader, RowFrame, RowGroup, RowText, SectionBody } from
 import { SettingsDialogFrame } from './settings-dialog'
 import { webClusters } from './web-sections'
 import {
-  useAboutSection,
-  useAccountSection,
-  useArchivedSection,
-  useArtifactsSection,
-  useAgentsSection,
-  useHarnessesSection,
   useAppearanceSection,
   useBrowserSection,
   useConversationSection,
   useGeneralSection,
-  useGitSection,
-  useHostsSection,
-  useNotificationsSection,
   useNotificationPreferences,
   useWebHostsSection,
-  useRemoteSection,
-  useSharingSection,
-  useTerminalSection,
-  useUsageSection,
 } from './section-defs'
-import { useAdvancedSection } from './advanced-section'
-import { useComputerUseSection } from './computer-section'
-import { useSystemPermissionsSection } from './system-permissions-section'
-import { useProjectConfigSection } from './project-config-section'
-import { useMemorySection } from './memory-section'
-import { useProvidersSection } from './providers/providers-section'
 import { useShortcutsSection } from './shortcuts-section'
-import { useSshServersSection } from './ssh-servers/ssh-servers-section'
-import { useSyncSection } from './sync-section-def'
+import { useClientParts, useSettingsSections, type ClientParts } from './pages'
+import { settingsParent } from '@renderer/stores/settings-parent'
 
 const FLASH_MS = 1200
 
@@ -138,30 +116,14 @@ function SettingsStyles() {
  * carries `ui-as tutti-settings`, which give it the box and the shell's variables.
  */
 export function SettingsContent({ titleId }: { titleId?: string }) {
-  const cloudOff = useCloudOff()
-  const account = useAccountSection()
-  const sync = useSyncSection()
-  const client = [
-    useGeneralSection(),
-    useConversationSection(),
-    useAppearanceSection(),
-    useShortcutsSection(),
-    useNotificationsSection(),
-    ...(cloudOff || isWorkspaceDesktop ? [] : [account]),
-    ...(isWorkspaceDesktop ? [] : [sync]),
-    useHostsSection(),
-    useBrowserSection(),
-    useDevicesSection(),
-    useRemoteSection(),
-  ]
-  const about = useAboutSection()
+  const client = useClientParts()
   const hostId = useShownHost()
   const scope = useMemo(() => (hostId === null ? LOCAL_SCOPE : hostScope(hostId)), [hostId])
   return (
     <HostScopeContext.Provider value={scope}>
       <AgentMarkHost.Provider value={scope.hostId}>
         <SettingsStyles />
-        <ConnectedSettings client={client} about={about} scope={scope} titleId={titleId} />
+        <ConnectedSettings client={client} scope={scope} titleId={titleId} />
       </AgentMarkHost.Provider>
     </HostScopeContext.Provider>
   )
@@ -206,41 +168,14 @@ function BrowserPreferences({ titleId }: { titleId: string }) {
 
 function ConnectedSettings({
   client,
-  about,
   scope,
   titleId,
 }: {
-  client: SectionDef[]
-  about: SectionDef
+  client: ClientParts
   scope: HostScope
   titleId?: string
 }) {
-  const systemPermissions = useSystemPermissionsSection()
-  const projectConfig = useProjectConfigSection()
-  // The list in clusters: what belongs to this client first, then the host's, then About.
-  const all: SectionDef[][] = [
-    client,
-    [
-      useAgentsSection(),
-      useHarnessesSection(),
-      useProvidersSection(),
-      useMemorySection(),
-      useUsageSection(),
-      useGitSection(),
-    ],
-    [
-      useArchivedSection(),
-      useArtifactsSection(),
-      useSharingSection(),
-      useTerminalSection(),
-      useSshServersSection(),
-      useComputerUseSection(),
-      ...(systemPermissions ? [systemPermissions] : []),
-      projectConfig,
-    ],
-    [useAdvancedSection()],
-    [about],
-  ]
+  const all = useSettingsSections(client)
   // The list and the page come from the same sections, so the web client lists only its own.
   const clusters = isWeb ? webClusters(all) : all
   return <SettingsLayout clusters={clusters} scope={scope} titleId={titleId} />
@@ -274,18 +209,23 @@ function SettingsLayout({
   const hitCount = searching ? hits.reduce((sum, s) => sum + s.rows.length, 0) : 0
   const shown = useViewStore((s) => s.settings.section)
   const active =
-    (isWorkspaceDesktop || isWorkspace) && (shown === 'sync' || shown === 'account')
+    (isWorkspaceDesktop || isWorkspace) && shown === 'account'
       ? 'hosts'
       : isWorkspace && shown === 'sharing'
         ? 'artifacts'
-        : (shown ?? 'general')
-  const computerDetail = (id: SettingsSection) =>
-    isWorkspaceDesktop && (id === 'remote' || id === 'devices')
+        : shown === 'git'
+          ? 'devtools'
+          : (shown ?? 'general')
+  const parentOf = (id: SettingsPart) => {
+    const parent = settingsParent(id)
+    return parent && sections.some((section) => section.id === parent) ? parent : null
+  }
   const phone = usePhoneWindow()
   // A phone shows one screen at a time: the list, the search over it with its results, or a page.
   const phoneView = searching ? 'results' : shown ? 'page' : 'list'
   const page = sections.find((s) => s.id === active) ?? sections[0]!
-  const item = useViewStore((s) => (s.settings.section === active ? s.settings.item : null))
+  const parent = parentOf(page.id)
+  const item = useViewStore((s) => (s.settings.section === page.id ? s.settings.item : null))
   const scroller = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const [jump, setJump] = useState<string | null>(null)
@@ -421,15 +361,16 @@ function SettingsLayout({
             <div key={i} className="tutti-settings__group">
               {picker && i === 1 && <HostPicker hostId={scope.hostId} />}
               {group.map((section) => {
-                if (computerDetail(section.id)) return null
-                const count = hits.find((h) => h.id === section.id)?.rows.length ?? 0
+                if (parentOf(section.id)) return null
+                const count = hits.reduce(
+                  (sum, h) => sum + ((parentOf(h.id) ?? h.id) === section.id ? h.rows.length : 0),
+                  0,
+                )
                 return (
                   <NavRow
                     key={section.id}
                     section={section}
-                    selected={
-                      !searching && section.id === (computerDetail(page.id) ? 'hosts' : page.id)
-                    }
+                    selected={!searching && section.id === (parent ?? page.id)}
                     dim={searching && count === 0}
                     count={searching && count > 0 ? count : null}
                     onChoose={() => choose(section.id)}
@@ -452,7 +393,9 @@ function SettingsLayout({
                 back above its title the bar takes the place of. */}
             <button type="button" onClick={settingsBack} className="k-back">
               <Icon icon={ArrowLeft01Icon} size={16} />
-              {item ? page.title : t('page.title')}
+              {item
+                ? page.title
+                : (sections.find((s) => s.id === parent)?.title ?? t('page.title'))}
             </button>
             <button
               type="button"
@@ -487,10 +430,10 @@ function SettingsLayout({
                 className="ui-as-page ui-sg ui-ss ui-sm ui-spf tutti-settings__body"
                 data-section={!searching && !item ? page.id : undefined}
               >
-                {!searching && !item && computerDetail(page.id) && (
-                  <button type="button" className="k-back" onClick={() => choose('hosts')}>
+                {!searching && !item && parent && !phone && (
+                  <button type="button" className="k-back" onClick={() => choose(parent)}>
                     <Icon icon={ArrowLeft01Icon} size={16} />
-                    {t('sections.hosts')}
+                    {sections.find((s) => s.id === parent)?.title}
                   </button>
                 )}
                 {memory && (

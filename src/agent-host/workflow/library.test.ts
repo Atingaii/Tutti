@@ -326,3 +326,38 @@ describe('WorkflowLibrary .yml and case-variant workflow filenames (#8312)', () 
     expect(await library.list()).toEqual([])
   })
 })
+
+it('checks tools on the computer selected by the current task or saved workflow pin', async () => {
+  const root = tempDir()
+  const dir = path.join(root, 'workflows')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    path.join(dir, 'tools.yaml'),
+    VALID_WORKFLOW('Tools').replace(
+      '    outcomes:',
+      '    tools:\n      skills: [mac-build]\n    outcomes:',
+    ),
+  )
+  const lib = new WorkflowLibrary({
+    dir,
+    file: workflowsFile(root, () => {}),
+    knownTools: () => ({ mcp: new Set(), skills: new Set() }),
+    localHost: (host) => host === 'this-machine',
+    log: () => {},
+  })
+  await lib.load()
+  const entry = (await lib.list())[0]!
+  expect(entry.problems).toHaveLength(1)
+  await lib.approve(entry.id, entry.hash)
+  const remote = { agentId: 'codex' as const, model: null, effort: null, host: 'mac' }
+  const updated = await lib.setPin(entry.id, 'work', remote)
+  expect(updated.problems).toEqual([])
+  await expect(lib.resolve(entry.id)).resolves.toMatchObject({ id: entry.id })
+  for (const host of [null, 'this', 'this-machine']) {
+    await expect(lib.resolve(entry.id, { work: { ...remote, host } })).rejects.toThrow()
+  }
+  const cleared = await lib.setPin(entry.id, 'work', null)
+  expect(cleared.problems).toHaveLength(1)
+  await expect(lib.resolve(entry.id, { work: remote })).resolves.toMatchObject({ id: entry.id })
+  await expect(lib.resolve(entry.id)).rejects.toThrow()
+})

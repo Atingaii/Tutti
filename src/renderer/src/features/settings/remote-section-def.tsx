@@ -1,7 +1,7 @@
 import { Wifi01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useHostContext, useHostHas } from '@renderer/lib/host-features'
-import { isMac, isWeb, isWindows } from '@renderer/lib/platform'
+import { isMac, isWeb, isWindows, isWorkspace } from '@renderer/lib/platform'
 import { useHostScope } from '@renderer/stores/host-scope'
 import {
   isRemoteDataReadOnly,
@@ -160,7 +160,8 @@ export function useRemoteSection(): SectionDef {
       : []),
   ]
   // Off, the devices are still listed to rename and remove; only adding one waits.
-  if (!enabled) {
+  // Workspace connections are managed by the account, independently of local pairing.
+  if (!enabled && !isWorkspace) {
     const topRows = remoteDesktopRow ? [switchRow, remoteDesktopRow] : [switchRow]
     return { ...base, rows: devices.length > 0 ? [...topRows, ...deviceRows] : topRows }
   }

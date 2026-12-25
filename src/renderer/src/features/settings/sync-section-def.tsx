@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import { CloudUploadIcon } from '@hugeicons/core-free-icons'
 import { AccountRow } from './account-section'
 import { useTranslation } from 'react-i18next'
-import { isWeb } from '@renderer/lib/platform'
+import { isWeb, usesWorkspaceAccount } from '@renderer/lib/platform'
 import {
   resolveSyncPageMode,
   shouldShowOnboardingBackendRow,
@@ -112,7 +112,7 @@ export function useSyncSection(): SectionDef {
   const setDomainEnabled = useConfigSyncStore((s) => s.setDomainEnabled)
 
   useEffect(() => {
-    if (!window.tutti.workspaceRequest) void refresh()
+    if (!usesWorkspaceAccount) void refresh()
   }, [refresh])
 
   const mode = resolveSyncPageMode(state)

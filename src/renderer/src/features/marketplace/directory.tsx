@@ -87,7 +87,8 @@ import {
 } from './discover-views'
 import { ThemesGalleryView } from './theme-gallery'
 import './marketplace-discover.css'
-import type { ThemeModeFilter, CatalogSort } from './discover-model'
+import { useCategorySort } from './category-sort'
+import type { ThemeModeFilter } from './discover-model'
 import { MarketShellHeader, type MarketSpace } from './market-shell'
 import { useNativePlugins } from './native-plugin-hooks'
 import { MarketAway } from './parts'
@@ -783,7 +784,7 @@ function AppearanceKindPage({
   const { t, i18n } = useTranslation('marketplace')
   const scope = useHostScope()
   const [filter, setFilter] = useState<AppearanceFilter>('all')
-  const [sort, setSort] = useState<CatalogSort>('popular')
+  const [sort, setSort] = useCategorySort('themes')
   const [mode, setMode] = useState<ThemeModeFilter>('all')
 
   const themesCount = useMemo(
@@ -907,17 +908,19 @@ function DiscoverBody({
         </Suspense>
       )}
 
-      {origin !== 'tutti' && currentPage?.at ? (
+      {origin !== 'tutti' && (currentPage?.at || snapshot?.stale) ? (
         <div className="mx-sync">
           <span>
-            {currentPage.error || snapshot?.stale
-              ? t('multi.stale')
-              : t('multi.checked', { time: new Date(currentPage.at).toLocaleTimeString() })}
+            {!currentPage?.at
+              ? t('multi.unavailable')
+              : currentPage.error || snapshot?.stale
+                ? t('multi.stale')
+                : t('multi.checked', { time: new Date(currentPage.at).toLocaleTimeString() })}
           </span>
           <button
             type="button"
             className="mx-link"
-            disabled={currentPage.loading}
+            disabled={currentPage?.loading}
             aria-label={t('multi.refresh')}
             title={t('multi.refresh')}
             onClick={() => {

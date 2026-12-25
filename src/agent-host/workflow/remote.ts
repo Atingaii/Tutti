@@ -8,6 +8,7 @@ import type { HostBridgeTarget, RemoteAgentCatalog } from '@shared/host-dispatch
 import { resolveWorkflowStepPermission, type TaskPermissionPolicy } from '@shared/permission-modes'
 import {
   isLocalHostAlias,
+  workflowStepHost,
   type BlockedReason,
   type StepPick,
   type WorkflowStep,
@@ -32,12 +33,7 @@ export function stepTargetSpecs(
 ): { host: string | null; project: string | null } {
   const taskPin = task.pins[step.id]
   const wfPin = workflowPins[step.id]
-  const host =
-    taskPin?.host !== undefined
-      ? taskPin.host
-      : wfPin?.host !== undefined
-        ? wfPin.host
-        : (step.host ?? null)
+  const host = workflowStepHost(step, workflowPins, task.pins)
   const project =
     taskPin?.project !== undefined
       ? taskPin.project

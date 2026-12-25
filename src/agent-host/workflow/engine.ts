@@ -39,6 +39,7 @@ import {
   type WorkflowStep,
   type StepInputAttachment,
   type StepPick,
+  workflowStepHost,
   type StuckReason,
   type TaskEnd,
   type TaskStart,
@@ -1192,24 +1193,26 @@ export class TaskEngine implements TaskSessionHooks {
     from?: { sessionId: string },
     given?: ResolvedWorkflow,
   ): Promise<TaskView> {
-    const resolved = given ?? (await this.deps.library.resolve(params.workflowId))
+    const resolved = given ?? (await this.deps.library.resolve(params.workflowId, params.pins))
     const projectPath = await this.deps.resolveProject(params.projectPath)
     const first = resolved.workflow.steps[0]!
     const workflowPins = this.deps.library.pins(resolved.id)
-    const firstHostSpec =
-      params.pins?.[first.id]?.host ?? workflowPins[first.id]?.host ?? first.host ?? null
-    const firstIsRemote =
-      first.by === 'agent' &&
-      firstHostSpec !== null &&
+    const isRemote = (step: WorkflowStep) =>
+      step.by === 'agent' &&
       !isSelfHostRef(
-        firstHostSpec,
+        workflowStepHost(step, workflowPins, params.pins),
         this.deps.remote?.selfHostId() ?? '',
         this.deps.remote?.selfHostName() ?? '',
       )
+    const firstIsRemote = isRemote(first)
     if (params.attachmentIds?.length && (firstIsRemote || first.by !== 'agent')) {
       throw new HostError('invalid_params', t('tasks.localAttachments'))
     }
-    if (resolved.workflow.steps.some((step) => step.tools.mcp.length || step.tools.skills.length)) {
+    if (
+      resolved.workflow.steps.some(
+        (step) => !isRemote(step) && (step.tools.mcp.length || step.tools.skills.length),
+      )
+    ) {
       await this.deps.prepareTools?.([
         ...new Set([
           params.agentId,
@@ -1443,18 +1446,7 @@ export class TaskEngine implements TaskSessionHooks {
         )
       }
     }
-    const anyRemote = resolved.workflow.steps.some((step) => {
-      if (step.by !== 'agent') return false
-      const spec = params.pins?.[step.id]?.host ?? workflowPins[step.id]?.host ?? step.host ?? null
-      return (
-        spec !== null &&
-        !isSelfHostRef(
-          spec,
-          this.deps.remote?.selfHostId() ?? '',
-          this.deps.remote?.selfHostName() ?? '',
-        )
-      )
-    })
+    const anyRemote = resolved.workflow.steps.some(isRemote)
     if (anyRemote) await this.refreshRemoteTargets(true)
     const explicitTitle = params.title?.trim()
     const worktrees = this.deps.worktrees

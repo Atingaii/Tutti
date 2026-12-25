@@ -317,6 +317,18 @@ export interface StepPick {
   permissionMode?: WorkflowPermissionMode | null
 }
 
+/** Undefined inherits the prior choice. An explicit null resets a remote step to this computer. */
+export function workflowStepHost(
+  step: WorkflowStep,
+  saved?: Record<string, StepPick>,
+  run?: Record<string, StepPick>,
+): string | null {
+  const override = run?.[step.id]?.host
+  if (override !== undefined) return override
+  const pin = saved?.[step.id]?.host
+  return pin === undefined ? (step.host ?? null) : pin
+}
+
 export interface WorkflowEntry {
   id: string
   source: WorkflowSource

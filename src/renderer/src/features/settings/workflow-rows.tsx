@@ -82,7 +82,8 @@ import {
   Skel,
 } from './controls'
 import { BlockLine, ItemLine, PendingItemRow, RowLine, RowText, Thing } from './rows'
-import { modelGroups, modelName, pinnedValue } from './model-picker-options'
+import { decodeProviderModelChoice } from '@shared/agent-providers'
+import { modelGroups, pinnedValue } from './model-picker-options'
 import { useApply } from './use-apply'
 import { changedAgents, changeWorkflowSettings } from './workflow-data'
 
@@ -123,6 +124,7 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
   const [apply, error] = useApply()
   const [customInput, setCustomInput] = useState('')
   const [effortInput, setEffortInput] = useState('')
+  const { catalog, modelLabel } = useAutoPoolCatalog(hostId)
   const options = useAgentOptionsStore((s) => optionsOn(s, hostId))
   const firstReads = useAgentOptionsStore((s) => s.firstReads)
   const agentsLoaded = useAgentsStore((s) => s.loaded || s.order.length > 0)
@@ -141,7 +143,7 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
   const shown = pinned
     ? [
         displayAgentName(pinned.agentId),
-        modelName(options[pinned.agentId], pinned.model) ?? pinned.model,
+        modelLabel(pinned.agentId, pinned.model),
         pinned.effort ? pinned.effort : null,
       ]
         .filter(Boolean)
@@ -203,8 +205,19 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
               </DropdownMenuItem>
             ) : (
               stepAgents.map((agent) => {
+                const models = catalog.find((entry) => entry.agentId === agent.id)?.models ?? []
+                const native = new Set(models.filter((m) => !m.custom).map((m) => m.value))
                 const groups = modelGroups(options[agent.id])
+                  .map((group) => ({
+                    ...group,
+                    models: group.models.filter((model) => native.has(model.value)),
+                  }))
+                  .filter((group) => group.models.length)
+                const sources = models.filter((m) => decodeProviderModelChoice(m.value))
                 const saved = customModels[agent.id] ?? []
+                const manual = saved.filter(
+                  (value) => !native.has(value) && !decodeProviderModelChoice(value),
+                )
                 const mark = <AgentMark agent={agent.id} size={15} hostId={hostId} />
                 return (
                   <DropdownMenuSub key={agent.id}>
@@ -223,12 +236,29 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
                           })
                         }
                       >
-                        {saved.length > 0 && (
+                        {sources.length > 0 && (
+                          <DropdownMenuGroup>
+                            <DropdownMenuLabel>
+                              {t('agents.modelProviders.title')}
+                            </DropdownMenuLabel>
+                            {sources.map((model) => (
+                              <DropdownMenuRadioItem
+                                key={model.value}
+                                value={pinnedValue(agent.id, model.value)}
+                              >
+                                <span className="min-w-0 truncate" title={model.name}>
+                                  {model.name}
+                                </span>
+                              </DropdownMenuRadioItem>
+                            ))}
+                          </DropdownMenuGroup>
+                        )}
+                        {manual.length > 0 && (
                           <DropdownMenuGroup>
                             <DropdownMenuLabel>
                               {t('agents.workflow.defaultStepAgent.customGroup')}
                             </DropdownMenuLabel>
-                            {saved.map((modelId) => (
+                            {manual.map((modelId) => (
                               <DropdownMenuRadioItem
                                 key={modelId}
                                 value={pinnedValue(agent.id, modelId)}
@@ -259,7 +289,7 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
                             ))}
                           </DropdownMenuGroup>
                         ))}
-                        {groups.length === 0 && saved.length === 0 && (
+                        {groups.length === 0 && manual.length === 0 && sources.length === 0 && (
                           <DropdownMenuItem disabled>
                             {t(
                               firstReads[agentKey(hostId, agent.id)]?.reading === true
@@ -298,22 +328,24 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
                               const model = customInput.trim()
                               const effort = effortInput.trim() || null
                               if (!model) return
-                              choose({
-                                mode: 'pinned',
-                                agentId: agent.id,
-                                model,
-                                ...(effort ? { effort } : {}),
-                              })
-                              if (!saved.includes(model)) {
-                                apply({
-                                  workflow: {
-                                    customModels: {
-                                      ...customModels,
-                                      [agent.id]: [...saved, model],
-                                    },
+                              apply({
+                                workflow: {
+                                  defaultStepAgent: {
+                                    mode: 'pinned',
+                                    agentId: agent.id,
+                                    model,
+                                    ...(effort ? { effort } : {}),
                                   },
-                                })
-                              }
+                                  ...(!saved.includes(model)
+                                    ? {
+                                        customModels: {
+                                          ...customModels,
+                                          [agent.id]: [...saved, model],
+                                        },
+                                      }
+                                    : {}),
+                                },
+                              })
                               setCustomInput('')
                               setEffortInput('')
                             }}
@@ -700,7 +732,9 @@ export function SuggestSwitch() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    void useWorkflowsStore.getState().load(hostId)
+    // The first visit already started a read in useHostWorkflows.
+    const store = useWorkflowsStore.getState()
+    if (store.byHost[workflowsKey(hostId)]?.loaded) void store.load(hostId)
   }, [hostId])
   if (suggest === null) return <Skel shape="switch" />
   return (

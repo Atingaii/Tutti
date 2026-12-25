@@ -371,10 +371,13 @@ const MAX_DIRECTORY_BYTES = 8 * 1024 * 1024
 const MAX_DIRECTORY_PAGES = 64
 const REFRESH_MS = 45_000
 const RETRY_MS = 15_000
+const IDLE_REFRESH_MS = 5 * 60_000
 
 // A cursor is opaque data, never a URL. No account or installation credential crosses origins.
-async function fetchDirectory(request) {
-  const signal = AbortSignal.timeout(12_000)
+async function fetchDirectory(request, lifetime) {
+  const signal = AbortSignal.any([lifetime, AbortSignal.timeout(20_000)])
+  const ids = new Set()
+  let total
   const seen = new Set()
   const listings = new Map()
   let cursor
@@ -400,7 +403,17 @@ async function fetchDirectory(request) {
     }
     const page = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     if (!Array.isArray(page?.items)) throw new Error('Invalid directory page')
+    if (page.total != null) {
+      if (
+        !Number.isSafeInteger(page.total) ||
+        page.total < 0 ||
+        (total !== undefined && total !== page.total)
+      )
+        throw new Error('Inconsistent directory total')
+      total = page.total
+    }
     for (const item of page.items) {
+      if (typeof item?.id === 'string') ids.add(item.id)
       if (item?.visibility !== 'public' || typeof item.official !== 'boolean') continue
       const kind = item.kind === 'mcp-server' ? 'mcp' : item.kind
       if (![...kinds, 'avatar-pack'].includes(kind)) continue
@@ -417,7 +430,11 @@ async function fetchDirectory(request) {
         if (!/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(lang) || !entry || typeof entry !== 'object')
           continue
         locales[lang] = {
-          ...(typeof entry.title === 'string' ? { title: entry.title.slice(0, 100) } : {}),
+          ...(typeof entry.title === 'string'
+            ? { title: entry.title.slice(0, 100) }
+            : typeof entry.name === 'string'
+              ? { title: entry.name.slice(0, 100) }
+              : {}),
           ...(typeof entry.description === 'string'
             ? { description: entry.description.slice(0, 480) }
             : {}),
@@ -426,6 +443,16 @@ async function fetchDirectory(request) {
       listings.set(item.id, {
         slug: typeof item.slug === 'string' ? item.slug.slice(0, 100) : '',
         category: typeof item.category === 'string' ? item.category.slice(0, 50) : null,
+        ...(Array.isArray(item.tags)
+          ? {
+              tags: item.tags
+                .filter((tag) => typeof tag === 'string' && tag.length <= 64)
+                .slice(0, 20),
+            }
+          : {}),
+        ...(kind === 'theme' && Array.isArray(item.theme?.modes)
+          ? { modes: ['light', 'dark'].filter((mode) => item.theme.modes.includes(mode)) }
+          : {}),
         installs: Number.isSafeInteger(item.installs) && item.installs >= 0 ? item.installs : null,
         updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt.slice(0, 40) : '',
         ...(Object.keys(locales).length ? { locales } : {}),
@@ -450,6 +477,9 @@ async function fetchDirectory(request) {
       throw new Error('Invalid marketplace cursor')
     seen.add(cursor)
   } while (cursor)
+  // Even a valid final page can be incomplete if a listing moved between pages.
+  if ((total !== undefined && ids.size !== total) || (!listings.size && total !== 0))
+    throw new Error('Incomplete directory')
   return [...listings.values()]
 }
 
@@ -468,12 +498,26 @@ export function createMarketMirror({ request = fetch, now = Date.now, db } = {})
       // A damaged optional cache cannot block account service startup.
     }
   }
+  const lifetime = new AbortController()
   let nextRead = 0
+  let retry = RETRY_MS
   let pending
-  return async function catalog() {
-    if (now() < nextRead) return snapshot
-    pending ??= fetchDirectory(request)
+  let timer
+  let active = false
+
+  function schedule(delay) {
+    if (!active) return
+    clearTimeout(timer)
+    // Elapsed time drives the periodic read, even if the wall clock moves backwards.
+    timer = setTimeout(() => void refresh(), delay)
+    timer.unref()
+  }
+
+  async function refresh() {
+    if (lifetime.signal.aborted) return snapshot
+    pending ??= fetchDirectory(request, lifetime.signal)
       .then((items) => {
+        if (lifetime.signal.aborted) return
         const checkedAt = now()
         db?.prepare('INSERT OR REPLACE INTO public_market_snapshot VALUES (1,?,?)').run(
           checkedAt,
@@ -481,10 +525,15 @@ export function createMarketMirror({ request = fetch, now = Date.now, db } = {})
         )
         snapshot = { items, checkedAt, stale: false }
         nextRead = checkedAt + REFRESH_MS
+        retry = RETRY_MS
+        schedule(IDLE_REFRESH_MS)
       })
       .catch(() => {
+        if (lifetime.signal.aborted) return
         snapshot = { ...snapshot, stale: true }
-        nextRead = now() + RETRY_MS
+        nextRead = now() + retry
+        schedule(retry)
+        retry = Math.min(retry * 2, IDLE_REFRESH_MS)
       })
       .finally(() => {
         pending = undefined
@@ -492,4 +541,41 @@ export function createMarketMirror({ request = fetch, now = Date.now, db } = {})
     await pending
     return snapshot
   }
+
+  async function catalog() {
+    return now() < nextRead ? snapshot : refresh()
+  }
+
+  // A browser has a shorter request timeout than the upstream multi-page fetch.
+  // Serve the last complete result immediately during warm-up or a background read.
+  catalog.visible = async () => {
+    if (snapshot.checkedAt === null) return catalog()
+    if (pending || now() < nextRead) return snapshot
+    let fallback
+    try {
+      return await Promise.race([
+        refresh(),
+        new Promise((resolve) => {
+          fallback = setTimeout(() => resolve(snapshot), 1_500)
+          fallback.unref()
+        }),
+      ])
+    } finally {
+      clearTimeout(fallback)
+    }
+  }
+
+  // One cache per service, independent of the number of connected clients.
+  catalog.start = () => {
+    if (active || lifetime.signal.aborted) return
+    active = true
+    if (now() < nextRead) schedule(nextRead - now())
+    else void catalog()
+  }
+  catalog.stop = () => {
+    active = false
+    clearTimeout(timer)
+    lifetime.abort()
+  }
+  return catalog
 }

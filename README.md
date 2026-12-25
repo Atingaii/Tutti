@@ -65,6 +65,10 @@ You can draft a task and adjust browser preferences before connecting a computer
 
 ## Marketplace and workflows
 
+In **Settings → Workflows**, choose the computer, set the default step agent and concurrency, and review which models Auto may use. To keep manual workflows without suggestions in chat, turn off suggestions only. New sessions remember the last Chat or Workflow mode for each project. The same page links to the template catalog and installed workflows.
+
+In **Settings → Roles**, create a personal role, use a starter template, or copy a read-only plugin role. Roles stay on the computer you select. Refreshing the public marketplace catalog never installs anything.
+
 Open **Marketplace** on the selected computer to browse the public catalog and manage installed extensions. Check what a plugin or MCP server can access before installing it. In the workflow editor, select the step's role and tools under advanced settings. Files attached at launch go to the first agent step on the current computer. To try a failed scheduled task again, expand the failed run and choose **Run again**. This uses the current settings and leaves the schedule unchanged.
 
 ## Client updates

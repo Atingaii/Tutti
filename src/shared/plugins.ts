@@ -25,6 +25,16 @@ export const PLUGIN_SETTING_KEY = /^[a-z][a-zA-Z0-9_]{0,63}$/
 export const PLUGIN_NAME = /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$/
 /** The name of an item in a `sh.kettu/` subfolder, and of an MCP server in `mcp.json`. */
 export const PLUGIN_ITEM_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/
+
+/** A portable file stem, including on Windows hosts. */
+export function isRoleSlug(value: string): boolean {
+  return (
+    PLUGIN_ITEM_NAME.test(value) &&
+    !value.includes('..') &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value)
+  )
+}
+
 /** What names a package held between inspect and install. */
 export const PLUGIN_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 

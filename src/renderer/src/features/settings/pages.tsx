@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react'
 import {
   BotIcon,
-  ComputerPhoneSyncIcon,
+  LayoutLeftIcon,
+  UserGroupIcon,
+  Download04Icon,
   ComputerTerminal01Icon,
   HardDriveIcon,
   SquareLock02Icon,
@@ -12,8 +13,13 @@ import { Icon } from '@renderer/components/affect/app-shell'
 import { FleetUpdateCard } from '@renderer/features/updates/fleet-update-card'
 import { useCloudOff } from '@renderer/lib/cloud'
 import { useHostContext } from '@renderer/lib/host-features'
-import { isWeb } from '@renderer/lib/platform'
-import { openSettingsItem, type SettingsSection } from '@renderer/stores/view'
+import {
+  isWeb,
+  isWorkspace,
+  isWorkspaceDesktop,
+  usesWorkspaceAccount,
+} from '@renderer/lib/platform'
+import { openSettings } from '@renderer/stores/view'
 import { useHostsStore } from '@renderer/stores/hosts'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import type { SettingId } from '@shared/settings-catalog'
@@ -21,10 +27,11 @@ import { useAdvancedSection } from './advanced-section'
 import { useComputerUseSection } from './computer-section'
 import { useDevicesSection } from './devices-section'
 import { useMemorySection } from './memory-section'
-import { entryText, type GroupDef, type RowDef, type SectionDef } from './model'
+import { type GroupDef, type RowDef, type SectionDef } from './model'
 import { useProjectConfigSection } from './project-config-section'
 import { useProvidersSection } from './providers/providers-section'
-import { PartPage } from './part-page'
+import { AccountMemorySwitch } from './account-sections'
+import { WorkspaceUpdates } from './workspace-updates'
 import { ItemLine, ItemRow } from './rows'
 import {
   useAboutSection,
@@ -65,52 +72,6 @@ function under(group: GroupDef, rows: RowDef[]): RowDef[] {
   return rows.map((row) => ({ ...row, group }))
 }
 
-/**
- * A part's rows headed by its name: its first group takes the label, keeping what else it draws,
- * as a part's own page had its title over that group.
- */
-function headed(rows: RowDef[], id: string, label: string, description?: ReactNode): RowDef[] {
-  const first = rows[0]?.group
-  return rows.map((row) =>
-    row.group === undefined || (first !== undefined && row.group.id === first.id)
-      ? {
-          ...row,
-          group: {
-            ...(row.group ?? { id }),
-            label,
-            unlabeled: false,
-            ...(description ? { description } : {}),
-          },
-        }
-      : row,
-  )
-}
-
-/** Rows of this computer's own, gathered into a host's section. */
-function here(rows: RowDef[]): RowDef[] {
-  return rows.map((row) => ({ ...row, here: true }))
-}
-
-/**
- * A part's lead and its state line, as rows: on a page of its own they are its hero and footer,
- * and a section that takes the part in draws them before and after its rows.
- */
-function edge(section: SectionDef | null | undefined, which: 'hero' | 'footer'): RowDef[] {
-  const shown = section?.[which]
-  const setting = section?.rows[0]?.setting
-  if (!section || !shown || !setting) return []
-  const id = `${section.id}-${which}`
-  return [
-    {
-      id,
-      setting,
-      unsearched: true,
-      group: { id, label: section.title, unlabeled: true, plain: true },
-      render: () => shown,
-    },
-  ]
-}
-
 /** The Updates group over the Computers list when paired remote computers exist. */
 function fleetRow(hosts: SectionDef, hasRemoteHosts: boolean, label: string): RowDef[] {
   const setting = hosts.rows[0]?.setting
@@ -130,80 +91,29 @@ function fleetRow(hosts: SectionDef, hasRemoteHosts: boolean, label: string): Ro
   ]
 }
 
-/** A part as a section takes it in: its rows, then its state line. */
-function part(section: SectionDef | null | undefined, rows?: RowDef[]): RowDef[] {
-  if (!section) return []
-  return [...(rows ?? section.rows), ...edge(section, 'footer')]
-}
-
-/** A part that is a page of its own inside a section: search finds its rows and opens it there. */
-function pageRows(page: SettingsSection, section: SectionDef | null | undefined): RowDef[] {
-  if (!section) return []
-  return section.rows.map((row) => ({
-    ...row,
-    searchOnly: true,
-    open: () => openSettingsItem(page, section.id),
-  }))
-}
-
-/** A row that opens a part's own page, with the part's mark. */
-function linkRow(
-  id: string,
-  setting: SettingId,
-  page: SettingsSection,
-  target: SectionDef,
-  group?: GroupDef,
-): RowDef {
+// Keep the original part id while visiting a subpage. Its subscriptions, the
+// account-wide machine list and old deep links all use the same destination.
+function link(part: SectionDef, setting: SettingId, group: GroupDef): RowDef {
+  const open = () => openSettings(part.id)
   return {
-    id,
+    id: part.id,
     setting,
-    ...(group ? { group } : {}),
+    item: { name: part.title, description: part.description },
+    group,
     layout: 'custom',
-    render: () => {
-      const text = entryText(setting)
-      return (
-        <ItemRow
-          item={id}
-          label={text.name}
-          tile={<Icon icon={target.icon} size={20} />}
-          name={text.name}
-          onOpen={() => openSettingsItem(page, target.id)}
-        >
-          {text.description && <ItemLine>{text.description}</ItemLine>}
-        </ItemRow>
-      )
-    },
+    open,
+    render: () => (
+      <ItemRow
+        item={part.id}
+        label={part.title}
+        tile={<Icon icon={part.icon} size={20} />}
+        name={part.title}
+        onOpen={open}
+      >
+        <ItemLine>{part.description}</ItemLine>
+      </ItemRow>
+    ),
   }
-}
-
-/**
- * A section made of parts: its own rows, the item pages of every part (`part:item`, or the part
- * itself for one that is a page of its own), and the update mark of any of them.
- */
-function joined(
-  base: Pick<SectionDef, 'id' | 'title' | 'description' | 'icon'> &
-    Partial<Pick<SectionDef, 'hero' | 'footer'>>,
-  rows: RowDef[],
-  parts: readonly (SectionDef | null | undefined)[],
-  pages: readonly (SectionDef | null | undefined)[] = [],
-): SectionDef {
-  const own = parts.find((p) => p?.id === base.id) ?? null
-  const marks = parts.flatMap((p) => (p?.mark ? [p.mark] : []))
-  const page: SectionDef = {
-    ...base,
-    rows,
-    ...(marks.length > 0 ? { mark: marks.join(' · ') } : {}),
-  }
-  page.itemPage = (item) => {
-    for (const sub of pages) if (sub && item === sub.id) return <PartPage page={page} part={sub} />
-    for (const p of parts) {
-      if (!p || p === own || !p.itemPage) continue
-      const prefix = `${p.id}:`
-      if (item.startsWith(prefix)) return p.itemPage(item.slice(prefix.length))
-    }
-    return own?.itemPage?.(item) ?? null
-  }
-  return page
 }
 
 /**
@@ -302,12 +212,27 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
     ],
   }
 
+  const isLayout = (row: RowDef) => row.group?.id === 'sidebar' || row.group?.id === 'toolbar'
+  const layoutPage: SectionDef = {
+    id: 'layout',
+    title: t('sections.layout'),
+    description: t('pages.layout'),
+    icon: LayoutLeftIcon,
+    rows: [
+      ...appearance.rows.filter((row) => row.group?.id === 'sidebar'),
+      ...appearance.rows.filter((row) => row.group?.id === 'toolbar'),
+    ],
+  }
   const trayRow = take(general, ['tray-icon'])
   const trayStyle = appearance.rows.find((r) => r.id === 'tray-icon-style')
   const appearancePage: SectionDef = {
     ...appearance,
     rows: appearance.rows.flatMap((row) => {
-      if (['conversation-width', 'code-block-wrap', 'code-block-expand'].includes(row.id)) return []
+      if (
+        isLayout(row) ||
+        ['conversation-width', 'code-block-wrap', 'code-block-expand'].includes(row.id)
+      )
+        return []
       if (row.id === 'tray-icon-style' && trayStyle?.group) {
         return [...under(trayStyle.group, trayRow), row]
       }
@@ -351,65 +276,45 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
     ],
   }
 
-  // Pushing sync through the relay to devices online is set with the other ways to reach them.
-  const isRelayPush = (row: RowDef) => row.id === 'relay-push' && row.group?.id === 'backend'
-  const relayPush = sync.rows.filter(isRelayPush)
-  const syncPage: SectionDef = { ...sync, rows: sync.rows.filter((row) => !isRelayPush(row)) }
-
-  const storageGroup = group('cloud-storage', t('account.groups.storage'))
-  const accountPage = joined(
-    {
-      id: 'account',
-      title: account.title,
-      description: account.description,
-      icon: account.icon,
-    },
-    [
-      ...(cloudOff ? [] : without(account, ['storage'])),
-      ...(cloudOff ? [] : under(storageGroup, take(account, ['storage']))),
-      ...(cloudOff ? [] : edge(account, 'footer')),
-      ...take(general, ['cloud', 'other-connections']),
-      ...(showSync
-        ? [
-            linkRow(
-              'sync',
-              'account.sync',
-              'account',
-              sync,
-              group('sync', t('sections.sync'), { unlabeled: true }),
-            ),
-            ...pageRows('account', syncPage),
-          ]
-        : []),
-    ],
-    [account],
-    showSync ? [syncPage] : [],
-  )
-
-  const browserPage: SectionDef = {
-    ...browser,
-    rows: without(browser, ['proxy', 'allowed-sites']),
+  const browserPage: SectionDef = { ...browser, rows: without(browser, ['proxy']) }
+  const hostsPage = {
+    ...hosts,
+    rows: [...fleetRow(hosts, hasRemoteHosts, t('updates:fleet.groupTitle')), ...hosts.rows],
   }
+  const accountPage = {
+    ...account,
+    rows: [...account.rows, ...take(general, ['cloud', 'other-connections'])],
+  }
+  const preferences = group('preferences', t('accountScope.preferences'))
+  const syncPage: SectionDef = usesWorkspaceAccount
+    ? {
+        ...sync,
+        title: t('sections.workspaceSync'),
+        description: t('pages.accountData'),
+        rows: [
+          {
+            id: 'memory-sync',
+            setting: 'sync.domain-memory',
+            item: { name: t('accountScope.memory'), description: t('accountScope.memoryDetail') },
+            layout: 'custom',
+            render: () => <AccountMemorySwitch />,
+          },
+          link(terminal, 'terminal.font-size', preferences),
+          link(usage, 'usage.sidebar', preferences),
+          link(artifacts, 'artifacts.document-project-files', preferences),
+        ],
+      }
+    : sync
 
-  // ---- The host's
-  const remotePage = joined(
-    {
-      id: 'remote',
-      title: remote.title,
-      description: remote.description,
-      icon: ComputerPhoneSyncIcon,
-    },
-    [
-      ...part(remote),
-      // What this client connects to: another host's page leaves it out.
-      ...here([
-        ...(showSync ? under(group('sync-push', t('sections.sync')), relayPush) : []),
-        ...fleetRow(hosts, hasRemoteHosts, t('updates:fleet.groupTitle')),
-        ...part(hosts),
-      ]),
-    ],
-    [remote, hosts],
-  )
+  // The account owns the relay and enrollment in a managed workspace. Keep the
+  // host's transfer controls but never offer an unrelated pairing flow.
+  const remotePage: SectionDef = isWorkspace
+    ? {
+        ...remote,
+        description: t('pages.workspaceRemote'),
+        rows: remote.rows.filter((row) => row.group?.id === 'tunnels' || row.group?.id === 'inbox'),
+      }
+    : remote
 
   const limits = group('limits', t('agents.groups.limits'))
   const started = agents.rows.find((r) => r.id === 'started-working')?.group
@@ -417,19 +322,14 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
     (r) =>
       !r.id.startsWith('workflow-') &&
       !r.id.startsWith('bots-') &&
+      r.id !== 'user-roles' &&
       r.id !== 'strict-permissions' &&
       r.id !== 'agent-passwords' &&
       r.id !== 'continue-after-limit',
   )
-  const agentsPage = joined(
-    {
-      id: 'agents',
-      title: agents.title,
-      description: agents.description,
-      icon: agents.icon,
-      ...(agents.footer ? { footer: agents.footer } : {}),
-    },
-    [
+  const agentsPage: SectionDef = {
+    ...agents,
+    rows: [
       ...agentRows.flatMap((row) =>
         row.id === 'started-unarchived' && started
           ? [row, ...under(started, take(conversation, ['auto-archive-finished-sessions']))]
@@ -440,8 +340,17 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
         ...take(conversation, ['auto-switch-account-on-limit']),
       ]),
     ],
-    [agents],
-  )
+  }
+  const rolesPage: SectionDef = {
+    id: 'roles',
+    title: t('sections.roles'),
+    description: t('pages.roles', onHost),
+    icon: UserGroupIcon,
+    rows: under(
+      group('roles', t('sections.roles'), { unlabeled: true }),
+      take(agents, ['user-roles']),
+    ),
+  }
 
   const workflowsPage: SectionDef = {
     id: 'workflows',
@@ -465,86 +374,43 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
     ],
   }
 
-  const worktrees = group('worktrees', t('git.groups.worktrees'))
-  const devtoolsPage = joined(
-    {
-      id: 'devtools',
-      title: t('sections.devtools'),
-      description: t('pages.devtools', onHost),
-      icon: ComputerTerminal01Icon,
-    },
-    [
-      ...under(
-        group('git', git.title, { description: git.description }),
-        take(git, ['git', 'gh', 'fetch']),
-      ),
-      ...under(
-        worktrees,
-        take(git, ['new-session-workspace', 'worktree-root', 'autofix-max-failures']),
-      ),
-      ...headed(terminal.rows, 'terminal', terminal.title),
-      ...part(sshServers, headed(sshServers.rows, 'ssh-servers', sshServers.title)),
+  const devtoolsPage: SectionDef = {
+    ...git,
+    id: 'devtools',
+    title: t('sections.devtools'),
+    description: t('pages.devtools', onHost),
+    icon: ComputerTerminal01Icon,
+    rows: [
+      ...git.rows,
+      link(terminal, 'terminal.shell', group('terminal', terminal.title, { unlabeled: true })),
     ],
-    [git, terminal, sshServers],
-  )
-
-  const permissionsPage = joined(
-    {
-      id: 'permissions',
-      title: t('sections.permissions'),
-      description: t('pages.permissions', onHost),
-      icon: SquareLock02Icon,
-    },
-    [
-      ...under(
-        group('strict-permissions', t('general.strictPermissions.name'), { unlabeled: true }),
-        take(agents, ['strict-permissions']),
-      ),
+  }
+  const permissionGroup = group('access', t('sections.permissions'), { unlabeled: true })
+  const permissionsPage: SectionDef = {
+    id: 'permissions',
+    title: t('sections.permissions'),
+    description: t('pages.permissions', onHost),
+    icon: SquareLock02Icon,
+    rows: [
+      ...under(permissionGroup, take(agents, ['strict-permissions', 'agent-passwords'])),
+      link(projectConfig, 'project-config.permissions', permissionGroup),
       ...(systemPermissions
-        ? part(systemPermissions, headed(systemPermissions.rows, 'system', systemPermissions.title))
+        ? [link(systemPermissions, 'system-permissions.full-disk-access', permissionGroup)]
         : []),
-      ...part(
-        computerUse,
-        headed(
-          // A Mac lists its permissions once, above.
-          without(computerUse, systemPermissions ? ['accessibility', 'screen-recording'] : []),
-          'computer-use',
-          computerUse.title,
-        ),
-      ),
-      ...under(group('agents', t('permissions.groups.agents')), take(agents, ['agent-passwords'])),
-      ...part(projectConfig),
-      ...here(take(browser, ['allowed-sites'])),
-      ...here(part(devices)),
-      ...part(artifacts, without(artifacts, ['document-project-files'])),
+      link(computerUse, 'computer-use.enabled', permissionGroup),
+      ...(!isWorkspaceDesktop ? [link(devices, 'devices.allowed-devices', permissionGroup)] : []),
     ],
-    [systemPermissions, computerUse, projectConfig, devices, artifacts],
-  )
-
-  const artifactsPage = joined(
-    {
-      id: 'artifacts',
-      title: artifacts.title,
-      description: t('pages.artifactsSection'),
-      icon: artifacts.icon,
-    },
-    [...take(artifacts, ['document-project-files']), ...part(sharing)],
-    [artifacts, sharing],
-  )
+  }
 
   const sessionsGroup = group('sessions', t('storage.groups.sessions'))
-  const storagePage = joined(
-    {
-      id: 'storage',
-      title: t('sections.storage'),
-      description: t('pages.storage', onHost),
-      icon: HardDriveIcon,
-    },
-    [
-      linkRow('archived-sessions', 'storage.archived', 'storage', archived, sessionsGroup),
-      ...pageRows('storage', archived),
+  const storagePage: SectionDef = {
+    id: 'storage',
+    title: t('sections.storage'),
+    description: t('pages.storage', onHost),
+    icon: HardDriveIcon,
+    rows: [
+      link(archived, 'storage.archived', sessionsGroup),
       ...under(sessionsGroup, take(advanced, ['scratch-root'])),
-      // The space Tutti takes heads itself; the data folder sits under it.
       ...take(advanced, ['storage']),
       ...under(
         group('space', t('storage.groups.space'), { unlabeled: true }),
@@ -552,21 +418,45 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
       ),
       ...take(advanced, ['remove-sessions']),
     ],
-    [archived],
-    [archived],
-  )
+  }
+  const updatesPage: SectionDef = {
+    id: 'updates',
+    title: t('sections.updates'),
+    description: t(usesWorkspaceAccount ? 'pages.workspaceUpdates' : 'pages.updates'),
+    icon: Download04Icon,
+    rows: [
+      ...about.rows.filter(
+        (row) => (row.group?.id === 'updates' && !isWorkspace) || row.group?.id === 'web',
+      ),
+      ...(usesWorkspaceAccount
+        ? [
+            {
+              id: 'workspace-updates',
+              setting: 'about.update' as const,
+              item: { name: t('sections.hosts'), description: t('pages.workspaceUpdates') },
+              layout: 'custom' as const,
+              group: group('computers', t('sections.hosts')),
+              render: () => <WorkspaceUpdates />,
+            },
+          ]
+        : []),
+    ],
+  }
+  const aboutPage = {
+    ...about,
+    rows: about.rows.filter((row) => row.group?.id !== 'updates' && row.group?.id !== 'web'),
+  }
 
   const advancedPage: SectionDef = {
     ...advanced,
     rows: [
       ...take(advanced, ['proxy']),
-      ...here(
-        take(browser, ['proxy']).map((row) => ({
-          ...row,
-          id: 'browser-proxy',
-          group: advanced.rows.find((r) => r.id === 'proxy')?.group,
-        })),
-      ),
+      ...take(browser, ['proxy']).map((row) => ({
+        here: true,
+        ...row,
+        id: 'browser-proxy',
+        group: advanced.rows.find((r) => r.id === 'proxy')?.group,
+      })),
       ...without(advanced, ['proxy', 'scratch-root', 'data-folder', 'storage', 'remove-sessions']),
     ],
   }
@@ -575,27 +465,39 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
     [
       generalPage,
       appearancePage,
+      layoutPage,
       conversationPage,
       notifications,
       shortcuts,
-      accountPage,
       browserPage,
+      ...(!usesWorkspaceAccount && !cloudOff ? [accountPage] : []),
+      ...(usesWorkspaceAccount || showSync ? [syncPage] : []),
+      hostsPage,
     ],
     [
-      remotePage,
       agentsPage,
+      rolesPage,
       harnesses,
       providers,
       memory,
       workflowsPage,
       botsPage,
       devtoolsPage,
+      terminal,
+      artifacts,
+      sharing,
+      ...(remotePage.rows.length ? [remotePage] : []),
+      sshServers,
       permissionsPage,
-      artifactsPage,
+      ...(systemPermissions ? [systemPermissions] : []),
+      computerUse,
+      projectConfig,
+      devices,
       usage,
       storagePage,
+      archived,
       advancedPage,
     ],
-    [about],
+    [updatesPage, aboutPage],
   ]
 }

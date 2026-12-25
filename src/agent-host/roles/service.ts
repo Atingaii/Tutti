@@ -3,11 +3,22 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { parseDocument } from 'yaml'
-import { readdir, readFile, stat, lstat, writeFile, rename, unlink } from 'node:fs/promises'
+import {
+  readdir,
+  readFile,
+  stat,
+  mkdir,
+  open,
+  link,
+  lstat,
+  writeFile,
+  rename,
+  unlink,
+} from 'node:fs/promises'
 import path from 'node:path'
-import type { TuttiRole, RoleSuggests } from '@shared/agent-host'
+import type { TuttiRole, RoleSuggests, RoleDraft } from '@shared/agent-host'
 import type { MarketRoleItem } from '@shared/marketplace'
-import { PLUGIN_ITEM_NAME, type PluginResource } from '@shared/plugins'
+import { isRoleSlug, PLUGIN_ITEM_NAME, type PluginResource } from '@shared/plugins'
 import { commandQualifier, type CommandOrigin } from '@shared/thread'
 import { FRONT_MATTER, type CommandNeeds } from '../commands/format'
 import { unmetNeeds, type KeptTool } from '../commands/service'
@@ -63,7 +74,7 @@ export class RolesService {
     return [...user, ...plugins]
   }
 
-  private read(text: string, at: string): RoleDefinition | null {
+  private parse(text: string, at: string): RoleDefinition | null {
     const parsed = parseRole(text)
     if (parsed.ok) return parsed.role
     this.deps.log('warn', `Left out the role ${at}: ${parsed.reason}`)
@@ -73,6 +84,7 @@ export class RolesService {
   private async userEntries(): Promise<Entry[]> {
     let names: string[]
     try {
+      if (!(await this.roleDirectory(false))) return []
       names = await readdir(this.userDir)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -86,8 +98,10 @@ export class RolesService {
       const name = file.slice(0, -'.md'.length)
       if (!PLUGIN_ITEM_NAME.test(name)) continue
       const filePath = path.join(this.userDir, file)
+      const info = await lstat(filePath).catch(() => null)
+      if (!info?.isFile() || info.nlink !== 1 || info.size > ROLE_FILE_BYTES) continue
       const text = await this.readFile(filePath)
-      const definition = text === null ? null : this.read(text, file)
+      const definition = text === null ? null : this.parse(text, file)
       if (definition && text !== null)
         out.push({
           name,
@@ -108,7 +122,7 @@ export class RolesService {
     for (const resource of resources) {
       const text = await this.readFile(resource.file)
       const definition =
-        text === null ? null : this.read(text, `${resource.pluginName}:${resource.name}`)
+        text === null ? null : this.parse(text, `${resource.pluginName}:${resource.name}`)
       if (!definition) continue
       out.push({
         name: resource.name,
@@ -199,67 +213,155 @@ export class RolesService {
     return entry ? { entry, all } : null
   }
 
+  private async roleDirectory(create: boolean): Promise<boolean> {
+    for (const dir of [path.dirname(this.userDir), this.userDir]) {
+      if (create)
+        await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => {
+          if (e.code !== 'EEXIST') throw e
+        })
+      const info = await lstat(dir).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== 'ENOENT') throw e
+        return null
+      })
+      if (!info?.isDirectory()) return false
+    }
+    return true
+  }
+
+  async read(ref: string): Promise<RoleDraft> {
+    const found = await this.lookup(ref)
+    if (!found) throw invalidParams('This role is no longer available.')
+    const { name, definition, version } = found.entry
+    return {
+      slug: name,
+      ...(version ? { version } : {}),
+      ...definition,
+      title: definition.title ?? name,
+    }
+  }
+
   private readonly editing = new Set<string>()
 
-  async updateTools(ref: string, version: string, needs: CommandNeeds): Promise<void> {
-    const found = await this.lookup(ref)
-    if (!found || found.entry.origin.kind !== 'user')
-      throw invalidParams('Select an editable user role.')
-    const file = found.entry.file
-    if (this.editing.has(file)) throw invalidParams('The role is being updated.')
-    this.editing.add(file)
+  private async change(
+    slug: string,
+    version: string | undefined,
+    apply: (before: string) => string | null,
+  ) {
+    if (!isRoleSlug(slug)) throw invalidParams('Invalid role file name.')
+    const key = slug.toLowerCase()
+    if (this.editing.has(key)) throw invalidParams('The role is being updated.')
+    this.editing.add(key)
     try {
-      const info = await lstat(file)
-      if (
-        !info.isFile() ||
-        info.nlink !== 1 ||
-        info.size > ROLE_FILE_BYTES ||
-        !(await lstat(this.userDir)).isDirectory()
-      )
-        throw invalidParams('Select a regular role file.')
-      const current = await readFile(file, 'utf8')
-      if (revision(current) !== version)
-        throw invalidParams('The role changed. Reload it before saving.')
-      const kept = this.deps.kept()
-      for (const key of ['mcp', 'skills'] as const) {
-        if (
-          needs[key].some(
-            (name) =>
-              !found.entry.definition.needs[key].includes(name) &&
-              !kept[key].some((t) => t.on && t.name === name),
-          )
-        )
-          throw invalidParams('Select an enabled tool.')
-      }
-      const front = FRONT_MATTER.exec(current)
-      const doc = parseDocument(front?.[1] ?? '')
-      if (doc.errors.length) throw invalidParams('Invalid role metadata.')
-      for (const key of ['skills', 'mcp'] as const) {
-        if (needs[key].length) doc.set(key, needs[key])
-        else doc.delete(key)
-      }
-      const ending = current.includes('\r\n') ? '\r\n' : '\n'
-      const meta = doc.contents === null ? '' : doc.toString().replace(/\r?\n/g, ending)
-      const next = '---' + ending + meta + '---' + ending + current.slice(front?.[0].length ?? 0)
-      const parsed = parseRole(next)
-      if (
-        !parsed.ok ||
-        parsed.role.body !== found.entry.definition.body ||
-        Buffer.byteLength(next) > ROLE_FILE_BYTES
-      )
-        throw invalidParams('Could not preserve the role instructions.')
-      const temp = path.join(this.userDir, '.' + randomUUID() + '.tmp')
-      await writeFile(temp, next, { flag: 'wx', mode: info.mode & 0o777 })
-      try {
-        if (revision(await readFile(file, 'utf8')) !== version)
+      if (!(await this.roleDirectory(version === undefined)))
+        throw invalidParams('Select a regular role directory.')
+      const file = path.join(this.userDir, slug + '.md')
+      const readCurrent = async () => {
+        const info = await lstat(file)
+        if (!info.isFile() || info.nlink !== 1 || info.size > ROLE_FILE_BYTES)
+          throw invalidParams('Select a regular role file.')
+        const text = await readFile(file, 'utf8')
+        if (revision(text) !== version || !parseRole(text).ok)
           throw invalidParams('The role changed. Reload it before saving.')
-        await rename(temp, file)
+        return { text, mode: info.mode & 0o777 }
+      }
+      const before = version === undefined ? null : await readCurrent()
+      const next = apply(before?.text ?? '')
+      if (next === null) {
+        if (!version) throw invalidParams('A role revision is required.')
+        await unlink(file)
+        return
+      }
+      if (Buffer.byteLength(next) > ROLE_FILE_BYTES || !parseRole(next).ok)
+        throw invalidParams('Invalid or oversized role.')
+      const temp = path.join(this.userDir, '.' + randomUUID() + '.tmp')
+      const handle = await open(temp, 'wx', before?.mode ?? 0o600)
+      try {
+        try {
+          await handle.writeFile(next)
+        } finally {
+          await handle.close()
+        }
+        if (before) {
+          await readCurrent()
+          await rename(temp, file)
+        } else {
+          // Publish complete files without replacing an existing role or following a link.
+          try {
+            await link(temp, file)
+          } catch (e) {
+            const code = (e as NodeJS.ErrnoException).code
+            if (code === 'EEXIST') throw invalidParams('A role with this name already exists.')
+            if (!['EPERM', 'ENOSYS', 'EOPNOTSUPP', 'ENOTSUP'].includes(code ?? '')) throw e
+            await writeFile(file, next, { flag: 'wx', mode: 0o600 })
+          }
+        }
       } finally {
         await unlink(temp).catch(() => {})
       }
     } finally {
-      this.editing.delete(file)
+      this.editing.delete(key)
     }
+  }
+
+  async delete(slug: string, version: string): Promise<void> {
+    if (!version) throw invalidParams('A role revision is required.')
+    await this.change(slug, version, () => null)
+  }
+
+  async save(draft: RoleDraft): Promise<void> {
+    await this.change(draft.slug, draft.version, (current) =>
+      this.compose(current, draft.needs, draft),
+    )
+  }
+
+  async updateTools(ref: string, version: string, needs: CommandNeeds): Promise<void> {
+    const found = await this.lookup(ref)
+    if (!found || found.entry.origin.kind !== 'user' || !version)
+      throw invalidParams('Select an editable user role.')
+    await this.change(found.entry.name, version, (current) => this.compose(current, needs))
+  }
+
+  private compose(current: string, needs: CommandNeeds, draft?: RoleDraft): string {
+    const previous = parseRole(current)
+    const kept = this.deps.kept()
+    const front = FRONT_MATTER.exec(current)
+    const doc = parseDocument(front?.[1] ?? '')
+    if (doc.errors.length) throw invalidParams('Invalid role metadata.')
+    for (const key of ['mcp', 'skills'] as const) {
+      const known = previous.ok ? previous.role.needs[key] : []
+      if (
+        needs[key].some(
+          (name) => !known.includes(name) && !kept[key].some((t) => t.on && t.name === name),
+        )
+      )
+        throw invalidParams('Select an enabled tool.')
+      if (needs[key].length) doc.set(key, needs[key])
+      else if (doc.has(key)) doc.delete(key)
+    }
+    const ending = current.includes('\r\n') ? '\r\n' : '\n'
+    let body = current.slice(front?.[0].length ?? 0)
+    if (draft) {
+      const fields = {
+        name: draft.title,
+        description: draft.description,
+        agent: draft.suggests.agent,
+        model: draft.suggests.model,
+        effort: draft.suggests.effort,
+      }
+      for (const [key, value] of Object.entries(fields)) {
+        if (value) doc.set(key, value)
+        else if (doc.has(key)) doc.delete(key)
+      }
+      if (!previous.ok || previous.role.body !== draft.body)
+        body = draft.body.trim().replace(/\r?\n/g, ending) + ending
+    }
+    const meta = doc.contents === null ? '' : doc.toString().replace(/\r?\n/g, ending)
+    const next = '---' + ending + meta + '---' + ending + body
+    const parsed = parseRole(next)
+    const expected = draft?.body.trim() ?? (previous.ok ? previous.role.body : null)
+    if (!parsed.ok || parsed.role.body !== expected)
+      throw invalidParams('Could not preserve the role instructions.')
+    return next
   }
 
   /** What a reference names, without its instructions; null when no role has it. */

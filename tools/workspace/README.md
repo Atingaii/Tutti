@@ -599,9 +599,12 @@ different person. Never give another account a copy of an existing user's agent 
 
 At `/market`, only administrators can browse listings or submit public GitHub repositories. An
 administrator reviews each version before publishing. Signed-in users can also browse the public Kettu directory in their connected workspace.
-The account service fetches all public pages anonymously from a fixed origin. It keeps the
-last complete snapshot when a refresh fails. The visible catalog checks once a minute and
-on reconnect. Kettu official listings, community publishers and Tutti submissions have
+The account service loads the public directory anonymously from a fixed origin on startup
+and every five minutes while idle. Visible catalogs check once a minute and on reconnect.
+Concurrent reads share one fetch. A refresh validates all pages before replacing the stored
+snapshot. Failed refreshes keep the previous result and retry after 15 seconds, doubling the
+delay up to five minutes. The signed-in workspace can display the stored result during a
+slow refresh. Kettu official listings, community publishers and Tutti submissions have
 separate labels. Refreshing never installs or updates an item. Installation and consent
 remain on the chosen computers. Unsupported package formats are for browsing only.
 

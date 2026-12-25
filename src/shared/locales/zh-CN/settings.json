@@ -33,7 +33,11 @@
     "permissions": "权限",
     "storage": "存储",
     "accountComputers": "账号与电脑",
-    "incoming": "访问本机"
+    "incoming": "访问本机",
+    "workspaceSync": "同步",
+    "roles": "角色",
+    "layout": "布局",
+    "updates": "更新"
   },
   "page": {
     "title": "设置",
@@ -1593,7 +1597,7 @@
       "commandsName": "自定义命令",
       "commandsDescription": "来自本机 Tutti 命令文件夹的 Markdown 斜杠命令。插件提供的命令展示在对应插件的市场详情页中。",
       "rolesName": "自定义角色",
-      "rolesDescription": "来自本机 Tutti 角色文件夹的可复用会话角色。插件提供的角色展示在对应插件的市场详情页中。",
+      "rolesDescription": "在所选电脑上创建和管理角色。新建会话时可选用，插件角色可复制后编辑。",
       "keywords": "命令 角色 斜杠 提示词 markdown 文件夹 自定义 commands roles",
       "commandsCount_one": "{{count}} 条命令",
       "commandsCount_other": "{{count}} 条命令",
@@ -2200,19 +2204,25 @@
       }
     },
     "workflow": {
+      "browse": "模板市场",
+      "installed": "已安装",
+      "execution": {
+        "name": "默认执行方式",
+        "description": "设置新工作流的并行数、等待方式、执行线路和额度用尽后的处理方式。"
+      },
       "group": "工作流",
       "keywords": "工作流 建议 Auto 选人 步骤 需求 流程 自定义模型",
       "enabled": {
         "name": "启用工作流功能",
-        "description": "在普通会话中开放工作流入口、工具与内置 kettu-workflows 技能。关闭后仍可查看历史任务，但不再向智能体暴露工作流。"
+        "description": "在新建会话中显示工作流入口，并允许智能体使用工作流工具。关闭后仍可查看历史任务。"
       },
       "suggest": {
         "name": "智能体能建议工作流",
-        "description": "在普通会话里，智能体觉得这件事需要工作流时会提出来，你确认后才开始。关掉后，智能体看不到这个功能。"
+        "description": "允许智能体在对话中推荐工作流，确认后才启动。关闭推荐仍可手动运行。新建会话会记住该项目上次选择的模式。"
       },
       "steps": {
         "name": "同时进行的步骤",
-        "description": "这台电脑上所有需求合起来算。一条需求最多同时做 3 步，多的排队。你自己的会话不算。"
+        "description": "这台电脑上所有工作流共用的并行上限。单个工作流默认同时运行 3 步，超过上限的步骤会排队。"
       },
       "defaultStepAgent": {
         "name": "步骤默认智能体",
@@ -2644,16 +2654,22 @@
     "bots_web": "{{host}} 上的 Bot，以及它们开的工作会话。",
     "devtools": "智能体用到的 Git、工作树、终端和 SSH 服务器。",
     "devtools_web": "{{host}} 上智能体用到的 Git、工作树、终端和 SSH 服务器。",
-    "permissions": "Kettu 和智能体在这台电脑上能做什么，以及哪些不用先问就能用。",
-    "permissions_web": "Kettu 和智能体在 {{host}} 上能做什么，以及哪些不用先问就能用。",
-    "storage": "已归档会话、没有项目的会话把文件放在哪，以及 Kettu 在这台电脑上占的空间。",
-    "storage_web": "已归档会话、没有项目的会话把文件放在哪，以及 Kettu 在 {{host}} 上占的空间。",
+    "permissions": "Tutti 和智能体在这台电脑上能做什么，以及哪些不用先问就能用。",
+    "permissions_web": "Tutti 和智能体在 {{host}} 上能做什么，以及哪些不用先问就能用。",
+    "storage": "已归档会话、没有项目的会话把文件放在哪，以及 Tutti 在这台电脑上占的空间。",
+    "storage_web": "已归档会话、没有项目的会话把文件放在哪，以及 Tutti 在 {{host}} 上占的空间。",
     "artifactsSection": "智能体写进项目的文档，以及发布成链接的页面。",
     "incoming": "允许已配对的设备连接这台电脑。访问账号下的其他电脑无需开启此开关。",
     "workspaceSync": "账号会同步显示偏好。项目、会话和智能体保留在各自的电脑上。",
     "agentsWorkspace": "智能体使用所选电脑上的程序和账号配置。",
     "harnessesWorkspace": "在所选电脑上安装或更新程序，不影响其他电脑。",
-    "hostsWorkspace": "账号同步显示偏好。用一次性命令添加 Linux 电脑，项目和会话保留在原电脑上。"
+    "hostsWorkspace": "账号同步显示偏好。用一次性命令添加 Linux 电脑，项目和会话保留在原电脑上。",
+    "layout": "调整侧边栏和顶栏，选择显示哪些页面和按钮。",
+    "roles": "查看这台电脑上的角色，配置角色使用的技能和 MCP 工具。",
+    "updates": "管理客户端版本和自动检查更新。",
+    "workspaceUpdates": "查看网页客户端与账号下各台电脑的工作区更新。重启工作区前，请先核对运行中的任务。",
+    "accountData": "显示偏好随账号同步。可单独开启全局记忆同步，项目和会话保留在原电脑上。",
+    "workspaceRemote": "管理所选电脑的端口转发和文件接收。"
   },
   "archived": {
     "description": "{{project}} · {{when}}归档",
@@ -5735,7 +5751,8 @@
     "empty": "暂无可用电脑。",
     "pending": "部分更改尚未同步，请检查连接。",
     "memory": "跨电脑同步全局记忆",
-    "memoryDetail": "开启后，在此账号在线的电脑之间合并全局记忆并同步增删改。项目和 Bot 记忆保留在原电脑。关闭后保留已有副本。"
+    "memoryDetail": "开启后，在此账号在线的电脑之间合并全局记忆并同步增删改。项目和 Bot 记忆保留在原电脑。关闭后保留已有副本。",
+    "preferences": "同步的显示偏好"
   },
   "modelSources": {
     "checkApi": "请检查模型 API 配置",
@@ -5748,13 +5765,29 @@
     "edit": "编辑 {{model}} 的模型和价格"
   },
   "roles": {
+    "library": {
+      "copyHint": "新副本仅保留这台电脑已启用的依赖。请在保存前检查工具和角色说明。",
+      "copy": "复制",
+      "saveCopy": "保存副本",
+      "changed": "角色内容或来源已变化，请重新打开后再试。",
+      "discard": "放弃未保存的修改？",
+      "continue": "继续编辑",
+      "abandon": "放弃修改",
+      "locked": "标识用于在工作流中引用角色。要使用新标识，请复制角色。",
+      "tools": "使用的工具",
+      "newHint": "用模板开始，或从头新建。",
+      "loading": "正在读取角色…",
+      "search": "搜索角色",
+      "searchTools": "搜索已启用的工具",
+      "noResult": "没有匹配的内容"
+    },
     "keywords": "角色 role roles 身份 提示词 模板 自定义",
     "groups": {
       "custom": "自定义角色",
       "plugins": "来自插件的角色"
     },
     "custom": {
-      "description": "以 Markdown 文件保存在本机 marketplace/roles/*.md 中，支持通过云同步在多设备间同步。",
+      "description": "保存在所选电脑的 marketplace/roles 目录。新建会话时可直接选用。",
       "empty": "还没有自定义角色。你可以点击右上角新建，或从下方常用模板快速开始。",
       "templates": "常用模板："
     },

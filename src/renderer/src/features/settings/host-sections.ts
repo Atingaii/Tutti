@@ -1,4 +1,4 @@
-import { isWorkspace, isWorkspaceDesktop } from '@renderer/lib/platform'
+import { isWorkspace } from '@renderer/lib/platform'
 import { useSettingsHostStore } from '@renderer/stores/host-scope'
 import {
   openSettings,
@@ -13,6 +13,7 @@ import { activeHostId, windowHost } from '@renderer/stores/window-host'
 export const HOST_SECTIONS: ReadonlySet<SettingsPart> = new Set<SettingsPart>([
   'remote',
   'agents',
+  'roles',
   'harnesses',
   'providers',
   'memory',
@@ -27,7 +28,7 @@ export const HOST_SECTIONS: ReadonlySet<SettingsPart> = new Set<SettingsPart>([
   'computer-use',
   'system-permissions',
   'project-config',
-  ...(isWorkspaceDesktop ? [] : ['remote' as const]),
+  'storage',
   'advanced',
 ])
 

@@ -11,6 +11,7 @@ import { deviceName } from '../device-name'
 import type { RelayPageBase } from '../relay/start'
 import type { WorkspaceMachine, WorkspaceSnapshot } from './api'
 import { workspaceLinks, workspacePeers } from './peers'
+import type { WorkspaceStartup } from './startup'
 import { WorkspaceWorkbench } from './workbench'
 import {
   type WorkspaceNotice,
@@ -23,6 +24,7 @@ import {
 export async function startWorkspace(
   snapshot: WorkspaceSnapshot,
   prepared: WorkspacePreparation,
+  startup: WorkspaceStartup,
 ): Promise<void> {
   const { session } = prepared
   const base = webBase
@@ -36,6 +38,7 @@ export async function startWorkspace(
   createRoot(base.root).render(
     <WorkspaceWorkbench
       initial={snapshot}
+      startup={startup}
       session={session}
       prepared={prepared}
       target={params.get('computer')}

@@ -283,6 +283,8 @@ export interface CommunityItem {
   /** A plugin's icon as a data URL, the host's checked copy of the one its version stores. */
   icon?: string | null
   /** Summary for theme listings so cards draw without downloading the package. */
+  /** Modes from the public index while a host-verified theme preview is unavailable. */
+  themeModes?: ('light' | 'dark')[]
   theme?: MarketThemeSummary
   /** A theme's preview image as a data URL, checked by the host. */
   themeImage?: string | null

@@ -1,4 +1,5 @@
 import './entry.css'
+import { workspaceStartup } from './startup'
 import { authorizeWorkspaceMarket } from '@renderer/lib/product'
 import { matchLocale } from '@shared/locale'
 import { isWorkspacePair } from '../browser-env'
@@ -45,16 +46,8 @@ async function enter(): Promise<void> {
   // Account chunks are modulepreloaded in <head>, so evaluate them only when signed out or on error.
   let accountPromise: Promise<typeof import('./account-page') | null> | null = null
   const loadAccount = () => (accountPromise ??= import('./account-page').catch(() => null))
-  // Show the existing status even if the React chunks are still in flight on a cold visit.
-  const delayed = window.setTimeout(() => {
-    const main = document.createElement('main')
-    main.className = 'workspace-entry'
-    const message = document.createElement('p')
-    message.setAttribute('role', 'status')
-    message.textContent = loadingText(root)
-    main.append(message)
-    root.replaceChildren(main)
-  }, 180)
+  const startup = workspaceStartup(root, loadingText(root))
+  let handedOff = false
   try {
     const snapshot = await access
     if (snapshot === null) {
@@ -90,7 +83,6 @@ async function enter(): Promise<void> {
         return
       }
       const { showMarket } = await import('./management-page')
-      clearTimeout(delayed)
       showMarket(root, snapshot)
       return
     }
@@ -100,7 +92,6 @@ async function enter(): Promise<void> {
         return
       }
       const { showAdmin } = await import('./management-page')
-      clearTimeout(delayed)
       showAdmin(root, snapshot)
       return
     }
@@ -125,16 +116,14 @@ async function enter(): Promise<void> {
         ),
         ready.then(() => import('./start')),
       ])
-      clearTimeout(delayed)
-      await startWorkspace(snapshot, prepared)
+      await startWorkspace(snapshot, prepared, startup)
+      handedOff = true
     } else {
       await ready
       const { start } = await import('../main')
-      clearTimeout(delayed)
       await start()
     }
   } catch {
-    clearTimeout(delayed)
     const module = await loadAccount()
     if (module) {
       module.showAccount(root, 'error')
@@ -146,7 +135,7 @@ async function enter(): Promise<void> {
       root.replaceChildren(retry)
     }
   } finally {
-    clearTimeout(delayed)
+    if (!handedOff) startup.hide()
   }
 }
 

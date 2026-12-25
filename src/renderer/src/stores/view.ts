@@ -72,6 +72,7 @@ import { readJson, writeRaw } from '@renderer/lib/storage'
 import { resetArtifactsListState, useArtifactsStore } from '@renderer/stores/artifacts'
 import { detachPendingPane, reconcilePendingPanes } from '@renderer/stores/pending-sessions'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { settingsParent } from './settings-parent'
 import { type SettingsPart, type SettingsSection } from '@shared/settings-catalog'
 
 /** Pre-filled New Bot draft opened from "Edit first" on a create_bot proposal card. */
@@ -3071,6 +3072,8 @@ export function openProviderSettings(providerId: string | null): void {
 export function settingsBack(): void {
   const { settings } = useViewStore.getState()
   if (settings.item) openSettingsItem(settings.section ?? 'agents', null)
+  else if (settings.section && settingsParent(settings.section))
+    openSettings(settingsParent(settings.section))
   else if (settings.section && isPhoneWindow()) openSettings()
   else closeSettings()
 }

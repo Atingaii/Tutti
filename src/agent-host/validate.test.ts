@@ -5461,3 +5461,41 @@ describe('static model provider requests', () => {
     }
   })
 })
+
+it('limits editable role requests to valid file names, revisions, fields and dependencies', () => {
+  const save = posix['roles.save']
+  const valid = {
+    slug: 'manual-review',
+    title: 'Manual review',
+    description: '',
+    body: 'Check',
+    suggests: {},
+    needs: { mcp: [], skills: [] },
+  }
+  expect(save(valid)).toMatchObject(valid)
+  for (const slug of [
+    '..',
+    '../file',
+    'x/y',
+    'a\\b',
+    '/root',
+    'A:me',
+    'con',
+    'COM1.txt',
+    'a.',
+    'text\n',
+  ]) {
+    expect(() => save({ ...valid, slug })).toThrow()
+    expect(() => posix['roles.delete']({ slug, version: 'a'.repeat(64) })).toThrow()
+  }
+  for (const change of [
+    { body: ' ' },
+    { title: 'text\n---' },
+    { version: 'bad' },
+    { suggests: { agent: 0 } },
+    { needs: { mcp: [1], skills: [] } },
+  ]) {
+    expect(() => save({ ...valid, ...change })).toThrow()
+  }
+  expect(() => posix['roles.delete']({ slug: 'manual-review' })).toThrow()
+})

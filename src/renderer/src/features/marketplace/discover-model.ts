@@ -643,6 +643,13 @@ export interface McpPageModel {
   communityScope: { kind: 'mcp-server' }
 }
 
+// Undated built-ins and local entries keep their relative order after dated listings.
+function publishedAt(entry: DiscoverEntry | ThemeGalleryEntry): number {
+  if (entry.kind !== 'community' && entry.kind !== 'marketplace') return 0
+  const date = Date.parse(entry.item.updatedAt)
+  return Number.isFinite(date) ? date : 0
+}
+
 /** Builds the MCP servers kind page: one unified list with use-category counts and Sort. */
 export function buildMcpPageModel(
   src: DiscoverSources,
@@ -714,6 +721,7 @@ export function buildMcpPageModel(
     opts.category === 'all' ? all : all.filter((row) => row.category === opts.category)
 
   const sorted = [...filtered].sort((a, b) => {
+    if (opts.sort === 'recent') return publishedAt(b.entry) - publishedAt(a.entry)
     if (opts.sort === 'az') {
       return a.entry.title.localeCompare(b.entry.title)
     }
@@ -762,6 +770,7 @@ export function buildPluginsPageModel(
   }
 
   const sorted = [...all].sort((a, b) => {
+    if (opts.sort === 'recent') return publishedAt(b.entry) - publishedAt(a.entry)
     if (opts.sort === 'az') return a.entry.title.localeCompare(b.entry.title)
     return b.installs - a.installs || a.order - b.order
   })
@@ -809,6 +818,7 @@ export function buildWorkflowsPageModel(
   }
 
   const sorted = [...all].sort((a, b) => {
+    if (opts.sort === 'recent') return publishedAt(b.entry) - publishedAt(a.entry)
     if (opts.sort === 'az') return a.entry.title.localeCompare(b.entry.title)
     return b.installs - a.installs || a.order - b.order
   })
@@ -879,7 +889,7 @@ export function buildThemesGalleryModel(
   }
 
   for (const item of pages?.items ?? []) {
-    const rawModes = item.theme?.modes
+    const rawModes = item.theme?.modes ?? item.themeModes
     const modes: readonly ('light' | 'dark')[] =
       rawModes && rawModes.length > 0 ? rawModes : ['light', 'dark']
     all.push({
@@ -910,6 +920,7 @@ export function buildThemesGalleryModel(
   const filtered = opts.mode === 'all' ? all : all.filter((row) => row.bucket === opts.mode)
 
   const sorted = [...filtered].sort((a, b) => {
+    if (opts.sort === 'recent') return publishedAt(b.entry) - publishedAt(a.entry)
     if (opts.sort === 'az') {
       return a.entry.name.localeCompare(b.entry.name)
     }
@@ -1015,6 +1026,7 @@ export function buildSkillsPageModel(
       : byPublisher.filter((row) => row.scenario === opts.scenario)
 
   const sorted = [...filtered].sort((a, b) => {
+    if (opts.sort === 'recent') return publishedAt(b.entry) - publishedAt(a.entry)
     if (opts.sort === 'az') {
       return a.entry.title.localeCompare(b.entry.title)
     }

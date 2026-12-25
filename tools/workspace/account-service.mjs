@@ -413,6 +413,7 @@ export function createAccountService({
   onUpdateStatus,
   bootstrapAdmin,
   marketRequest,
+  warmMarket = false,
   oauth,
   now = Date.now,
   bodyTimeoutMs = 5000,
@@ -1313,7 +1314,7 @@ export function createAccountService({
     async 'POST /api/workspace/market-directory'({ request }) {
       const { sessionId } = browser(request)
       if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
-      return marketDirectory()
+      return marketDirectory.visible()
     },
 
     async 'POST /api/workspace/manage'(context) {
@@ -1332,7 +1333,7 @@ export function createAccountService({
       }
       if (body.action === 'official' || body.action === 'directory') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
-        const snapshot = await marketDirectory()
+        const snapshot = await marketDirectory.visible()
         return body.action === 'official'
           ? { ...snapshot, items: officialItems(snapshot.items) }
           : snapshot
@@ -1782,7 +1783,11 @@ export function createAccountService({
     },
   )
   server.maxConnections = 256
-  server.once('close', () => db.close())
+  if (warmMarket) server.once('listening', marketDirectory.start)
+  server.once('close', () => {
+    marketDirectory.stop()
+    db.close()
+  })
   return server
 }
 
@@ -1796,6 +1801,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const nginxSocket =
     process.env.TUTTI_WORKSPACE_NGINX_SOCKET ?? process.env.KETTU_WORKSPACE_NGINX_SOCKET
   const server = createAccountService({
+    warmMarket: true,
     oauth: oauthEnvironment(process.env),
     origin: process.env.TUTTI_WORKSPACE_ORIGIN ?? process.env.KETTU_WORKSPACE_ORIGIN,
     previousOrigin: process.env.TUTTI_PREVIOUS_ORIGIN,

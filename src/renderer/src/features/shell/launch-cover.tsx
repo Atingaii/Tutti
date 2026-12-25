@@ -14,6 +14,7 @@ import { isWorkspacePair } from '@renderer/web/browser-env'
 const SLOW = 0.3
 const EASE = [0.165, 0.84, 0.44, 1] as const
 const WEB_RECOVERY_DELAY_MS = 8_000
+const workspaceOpening = isWorkspace && !isWorkspacePair
 
 /**
  * Hides the whole window until launch knows what to show: the fox breathing on the window's
@@ -29,11 +30,13 @@ export function LaunchCover() {
   const shown = launching && !failed
   const [recovery, setRecovery] = useState(false)
   useEffect(() => {
-    if (!isWeb || !shown) return
+    if (!isWeb || workspaceOpening || !shown) return
     const timer = window.setTimeout(() => setRecovery(true), WEB_RECOVERY_DELAY_MS)
     return () => window.clearTimeout(timer)
   }, [shown])
   useLifted(shown)
+  // The signed-in workspace owns one continuous cover starting before authentication.
+  if (workspaceOpening) return null
   return (
     <AnimatePresence>
       {shown && (
@@ -60,12 +63,9 @@ export function LaunchCover() {
                     {web('connection.chooseComputer')}
                   </a>
                 )}
-                {(isWorkspace || isWorkspacePair) && (
-                  <a
-                    className={buttonVariants({ variant: 'ghost' })}
-                    href={isWorkspace ? '/?manage=1' : '/'}
-                  >
-                    {web(isWorkspace ? 'connection.chooseComputer' : 'workspace.title')}
+                {isWorkspacePair && (
+                  <a className={buttonVariants({ variant: 'ghost' })} href="/">
+                    {web('workspace.title')}
                   </a>
                 )}
               </div>

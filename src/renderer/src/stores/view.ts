@@ -3071,9 +3071,9 @@ export function openProviderSettings(providerId: string | null): void {
 /** What Esc does in Settings: from an item's page to its list, else out of Settings. */
 export function settingsBack(): void {
   const { settings } = useViewStore.getState()
+  const parent = settings.section && settingsParent(settings.section)
   if (settings.item) openSettingsItem(settings.section ?? 'agents', null)
-  else if (settings.section && settingsParent(settings.section))
-    openSettings(settingsParent(settings.section))
+  else if (parent) openSettings(parent)
   else if (settings.section && isPhoneWindow()) openSettings()
   else closeSettings()
 }

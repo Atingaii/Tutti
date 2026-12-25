@@ -476,8 +476,8 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
     ],
     [
       agentsPage,
-      rolesPage,
       harnesses,
+      rolesPage,
       providers,
       memory,
       workflowsPage,

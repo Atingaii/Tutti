@@ -414,6 +414,7 @@ describe('Account refresh locking, retry, persistence, and error handling', () =
   })
 
   it('does not overwrite a newly rotated refresh token when a profile update persists concurrently', async () => {
+    const meStarted = deferred<void>()
     const meGate = deferred<Response>()
     let refreshCount = 0
 
@@ -428,6 +429,7 @@ describe('Account refresh locking, retry, persistence, and error handling', () =
         })
       }
       if (path === '/api/v1/me') {
+        meStarted.resolve()
         return meGate.promise
       }
       return new Response(null, { status: 200 })
@@ -436,9 +438,8 @@ describe('Account refresh locking, retry, persistence, and error handling', () =
     const account = await loadAccount(fetchMock)
     // Start check() which refreshes to access-2 / refresh-2 and then waits on /api/v1/me.
     const checkPromise = account.check()
-    await vi.waitFor(() => {
-      expect(refreshCount).toBe(1)
-    })
+    await meStarted.promise
+    expect(refreshCount).toBe(1)
 
     // Expire access-2 and force another refresh to refresh-3 while /api/v1/me is still in flight.
     now += 3_700_000

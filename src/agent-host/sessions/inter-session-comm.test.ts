@@ -147,7 +147,10 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  for (const mgr of managers.splice(0)) mgr.shutdown()
+  for (const mgr of managers.splice(0)) {
+    mgr.shutdown()
+    await mgr.flush()
+  }
   await rm(dir, { recursive: true, force: true })
 })
 

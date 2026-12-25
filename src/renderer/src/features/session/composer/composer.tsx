@@ -12,8 +12,6 @@ import {
   type PendingProviderSwitch,
   type ProviderDownNoticeState,
 } from '@shared/agent-providers'
-import { serializeSessionMentionsPrompt } from '@shared/bot-session-mentions'
-import { serializeModelMentionsPrompt } from '@shared/model-mentions'
 import {
   botChatCeiling,
   botChatOfSession,
@@ -113,6 +111,7 @@ import {
   pairedHostTargets,
 } from './cross-host-delegation'
 import { canOfferDelegation, isDelegatableAgentStatus, setDraftDelegateTarget } from './delegation'
+import { formatPromptReferences, formatPromptMentions } from './prompt-references'
 import { draftQuotes, serializeComposerQuotes } from './draft-quotes'
 import { mentionSurfacesOf } from './mention-surfaces'
 import { OptionMenu } from './control-row'
@@ -481,7 +480,7 @@ export const Composer = memo(function Composer({
   const openCrossHostDialog = () => {
     if (starting) return
     const raw = box.editor.current?.text() ?? box.source.text
-    setCrossHostInitialTask(serializeComposerQuotes(raw, draftQuotes(sessionId)))
+    setCrossHostInitialTask(formatPromptReferences(raw, sessionId, !isBotMain))
     setCrossHostOpen(true)
   }
   /** Whether a message can go now, as it is or into the queue. */
@@ -614,7 +613,7 @@ export const Composer = memo(function Composer({
       }
       askSide(
         sessionId,
-        question,
+        formatPromptMentions(question, taken, !isBotMain),
         null,
         override.agentId ?? undefined,
         undefined,
@@ -827,7 +826,10 @@ export const Composer = memo(function Composer({
           : rawFilePath || item.name
       return [{ path: displayPath, folder: att.type === 'folder' }]
     })
-    const withResources = formatBotHandoffResources(parsed.body, resources)
+    const withResources = formatBotHandoffResources(
+      formatPromptMentions(parsed.body, taken, false),
+      resources,
+    )
     const withBrowser = formatBrowserAnnotationsPrompt(withResources, taken.browserAnnotations)
     const handoffText = formatAttachedArtifactsPrompt(withBrowser, taken.artifacts)
     useBotsStore
@@ -905,10 +907,7 @@ export const Composer = memo(function Composer({
   const takeContent = () => {
     const taken = box.take()
     const expandedPrompt = serializeComposerQuotes(taken.prompt, taken.quotes)
-    const withModels = serializeModelMentionsPrompt(expandedPrompt, taken.modelMentions, {
-      includeMode: !isBotMain,
-    })
-    const withSessions = serializeSessionMentionsPrompt(withModels, taken.sessionMentions)
+    const withSessions = formatPromptMentions(expandedPrompt, taken, !isBotMain)
     const comments = commentsOf(sessionId)
     keepComments(sessionId)
     const withBrowser = formatBrowserAnnotationsPrompt(withSessions, taken.browserAnnotations)

@@ -2,7 +2,7 @@
 // is doing, and how pasting a pairing link into Add host goes. The remote host owns the list.
 
 import type { Platform } from '../platform'
-import { parseDirectAddress } from './address'
+import { isDirectHost, parseDirectAddress } from './address'
 import { DEVICE_ID, isDeviceName, normalizeDeviceName } from './device'
 import { isAccountId, isClientId, type DirectAddress } from './protocol'
 import { parseHostRelay, relayOrigin, type HostRelay } from './relay'
@@ -768,6 +768,11 @@ export function parseSshTarget(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const target = value.trim()
   if (!target || target.length > MAX_SSH_TARGET || target.startsWith('-')) return null
+  // An SSH target and its port are separate fields. Keep aliases and scoped IPv6 literals.
+  const at = target.lastIndexOf('@')
+  const host = target.slice(at + 1)
+  if (at === 0 || !host || host.startsWith('-') || /[/?#]/.test(target)) return null
+  if (host.includes(':') && !isDirectHost(host.replace(/%[a-zA-Z0-9_.-]+$/, ''))) return null
   // eslint-disable-next-line no-control-regex
   return /[\s\u0000-\u001f\u007f]/.test(target) ? null : target
 }

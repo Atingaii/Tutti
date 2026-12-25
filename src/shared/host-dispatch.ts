@@ -3,6 +3,7 @@
 
 import type { SessionAttention, SessionSummary } from './agent-host'
 import type { AgentId, HarnessId } from './agents'
+import type { StepTools } from './workflow'
 import type { BotWorkVisibility } from './bots'
 import type { Platform } from './platform'
 import type { WorkflowPermissionMode } from './permission-modes'
@@ -10,6 +11,8 @@ import type { FromSession, SessionStatus, UserContent } from './thread'
 
 /** The session on another host that started this one, so the target allows no further hop. */
 export interface RemoteStarterRef {
+  /** Workflow tool references only. The receiving computer supplies its own configuration. */
+  tools?: StepTools
   hostId: string
   hostName?: string
   sessionId: string
@@ -99,7 +102,8 @@ export interface RemoteToolOption {
 
 /** One session's details and full latest reply, from `sessions.toolInspect`. */
 export interface RemoteSessionInspect {
-  summary: SessionSummary
+  remoteStartedBy?: RemoteStarterRef | null
+  summary: SessionSummary & { userTurnAt?: number | null }
   lastReply: string | null
   mode: RemoteToolOption | null
   choices: {
@@ -222,7 +226,12 @@ export type HostBridgeCall =
 /** The answer to a cross-host bridge call. */
 export type HostBridgeAnswer =
   | { ok: true; data: unknown }
-  | { ok: false; code: 'offline' | 'not_found' | 'conflict' | 'failed'; message: string }
+  | {
+      ok: false
+      code: 'offline' | 'not_found' | 'conflict' | 'failed'
+      message: string
+      remoteCode?: string
+    }
 
 /** Remote host lifecycle and session events pushed to the agent host. */
 export type HostBridgeEvent =

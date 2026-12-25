@@ -14,6 +14,7 @@ import {
   isWorkflowExecution,
   isAutoModelPool,
   isPace,
+  isPendingRemoteStop,
   isPickedBy,
   isStepPick,
   isStepInputAttachment,
@@ -25,6 +26,7 @@ import {
   type BlockedReason,
   type LegacyOfficial,
   type Pace,
+  type PendingRemoteStop,
   type PickedBy,
   type PoolCandidateDiagnostic,
   type PoolCandidateIssue,
@@ -66,6 +68,9 @@ export interface HeldPick {
 }
 
 export interface RoundRecord {
+  missingTools?: string[]
+  /** Last observed timestamps on the worker clock, never compared to the coordinator clock. */
+  remoteTurn?: { startedAt?: number | null; userTurnAt?: number | null }
   id: string
   stepId: string
   n: number
@@ -172,6 +177,8 @@ export interface TaskRecord {
   ignorePlanLimits?: boolean
   /** Optional global circuit breaker config and pause state; absent on older records. */
   circuitBreaker?: TaskCircuitBreaker | null
+  /** Remote step sessions whose stop failed while offline and wait to retry on reconnect. */
+  pendingRemoteStops?: PendingRemoteStop[]
   pins: Record<string, StepPick>
   status: TaskStatus
   end: TaskEnd | null
@@ -413,6 +420,12 @@ function isRound(value: unknown): value is RoundRecord {
         Number.isSafeInteger(picks.refusals))) &&
     typeof value.reviewShared === 'boolean' &&
     (value.structuredReport === undefined || typeof value.structuredReport === 'boolean') &&
+    (value.missingTools === undefined || isStringList(value.missingTools)) &&
+    (value.remoteTurn === undefined ||
+      (isRecord(value.remoteTurn) &&
+        (value.remoteTurn.startedAt === undefined || isNullableTime(value.remoteTurn.startedAt)) &&
+        (value.remoteTurn.userTurnAt === undefined ||
+          isNullableTime(value.remoteTurn.userTurnAt)))) &&
     (value.limited === undefined ||
       value.limited === null ||
       (isBlocked(value.limited) && value.limited.kind === 'limit'))
@@ -530,6 +543,9 @@ export function taskRecordOf(value: unknown): TaskRecord | null {
     (value.circuitBreaker === undefined ||
       value.circuitBreaker === null ||
       isTaskCircuitBreaker(value.circuitBreaker)) &&
+    (value.pendingRemoteStops === undefined ||
+      (Array.isArray(value.pendingRemoteStops) &&
+        value.pendingRemoteStops.every(isPendingRemoteStop))) &&
     isRecord(value.pins) &&
     Object.values(value.pins).every(isStepPick) &&
     STATUSES.has(value.status) &&

@@ -729,6 +729,21 @@ describe('the host files', () => {
     })
   })
 
+  it('keeps resolved remote workflow tool IDs with their origin and ignores malformed lists', () => {
+    const owner = { hostId: 'another-host', sessionId: 'coordinator' }
+    const tools = { skills: ['local:skill'], mcp: ['local:mcp'] }
+    const read = (value: unknown) => {
+      const file = parseSessionsFile({
+        sessions: [{ ...session, remoteStartedBy: { ...owner, tools: value } }],
+      })
+      if (typeof file === 'string') throw new Error(file)
+      return file.sessions[0]?.remoteStartedBy
+    }
+    expect(read(tools)).toEqual({ ...owner, tools })
+    expect(read({ skills: 42, mcp: [{ name: 'not-an-id' }] })).toEqual(owner)
+    expect(read({ skills: [], mcp: Array(30).fill('x') })).toEqual(owner)
+  })
+
   it('keeps the sub-sessions a session archived alone left in the list', () => {
     const archived: SessionRecord = { ...session, archivedAt: 3, leftSubSessions: ['c1', 'c2'] }
     expect(parseSessionsFile({ sessions: [archived] })).toEqual({

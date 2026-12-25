@@ -302,7 +302,7 @@ import {
 } from './marketplace/skills'
 import { CommandsService } from './commands/service'
 import { RolesService } from './roles/service'
-import { isSelfHostRef } from './workflow/remote'
+import { isSelfHostRef, resolveRemoteStepTools } from './workflow/remote'
 import { PluginsService } from './plugins/service'
 import { PluginThemeIndex } from './plugins/theme-index'
 import { pluginsFile as kettuPluginsFile } from './plugins/store'
@@ -498,6 +498,7 @@ import {
   type JsonFile,
   type RegistryListingFile,
   type HarnessManifestFile,
+  type SessionRecord,
 } from './storage'
 import { GitHubStar, gitHubStarFile } from './github-star'
 import { digestEntries } from './threads/digest'
@@ -2524,7 +2525,9 @@ export class AgentHost {
           const agentId = this.sessions.sessionAgent(sessionId)
           if (!agentId) return null
           const task = this.sessions.sessionTask(sessionId)
-          const step = task ? (this.tasks.toolsOf(task)?.skills ?? []) : []
+          const step =
+            (task ? this.tasks.toolsOf(task) : this.sessions.sessionRemoteStepTools(sessionId))
+              ?.skills ?? []
           const added = this.sessions.sessionCommandTools(sessionId)?.skills ?? []
           return this.marketSkills.sessionSkills(
             agentId,
@@ -2933,6 +2936,8 @@ export class AgentHost {
       onTerminalConfigChanged: (agentId, cleared) =>
         this.agents.terminalConfigChanged(agentId, cleared).catch(() => {}),
     })
+    const stepTools = (record: SessionRecord) =>
+      record.task ? this.tasks.toolsOf(record.task) : record.remoteStartedBy?.tools
     this.sessions = new SessionManager({
       platform,
       appVersion: options.appVersion,
@@ -3232,10 +3237,7 @@ export class AgentHost {
               ),
             env: this.env.agentEnv(),
             node: options.nodeRuntime,
-            also: [
-              ...(record.task ? (this.tasks.toolsOf(record.task)?.mcp ?? []) : []),
-              ...(record.commandTools?.mcp ?? []),
-            ],
+            also: [...(stepTools(record)?.mcp ?? []), ...(record.commandTools?.mcp ?? [])],
             oauth: { access: (server) => this.marketConnections.access(server) },
             router: this.artifactService.routerAccess(
               sessionId,
@@ -3258,10 +3260,7 @@ export class AgentHost {
           ]
         },
         libraryPrint: (record) => {
-          const also = [
-            ...(record.task ? (this.tasks.toolsOf(record.task)?.mcp ?? []) : []),
-            ...(record.commandTools?.mcp ?? []),
-          ]
+          const also = [...(stepTools(record)?.mcp ?? []), ...(record.commandTools?.mcp ?? [])]
           const handed = this.settings.marketplace.mcp.filter((server) => {
             const named = server.on && (also.includes(server.name) || also.includes(server.id))
             return (
@@ -3345,10 +3344,7 @@ export class AgentHost {
         return this.marketSkills.sessionOptions(
           record.agentId,
           kettu,
-          [
-            ...(record.task ? (this.tasks.toolsOf(record.task)?.skills ?? []) : []),
-            ...(record.commandTools?.skills ?? []),
-          ],
+          [...(stepTools(record)?.skills ?? []), ...(record.commandTools?.skills ?? [])],
           extra,
         )
       },
@@ -3357,10 +3353,7 @@ export class AgentHost {
           ? null
           : this.marketSkills.sessionSkills(
               record.agentId,
-              [
-                ...(record.task ? (this.tasks.toolsOf(record.task)?.skills ?? []) : []),
-                ...(record.commandTools?.skills ?? []),
-              ],
+              [...(stepTools(record)?.skills ?? []), ...(record.commandTools?.skills ?? [])],
               this.inheritedSkills.get(record.id),
             ),
       roles: { resolve: (ref) => this.roles.resolve(ref) },
@@ -9583,10 +9576,18 @@ export class AgentHost {
         // Work a Bot sends from another computer records that computer as its home.
         const bot = params.bot && device ? { ...params.bot, homeHostId: device.id } : params.bot
         const withHome = bot ? { ...params, bot } : params
-        return sessions.create(
-          device ? { ...withHome, device: fromDevice(device) } : withHome,
+        const create = device ? { ...withHome, device: fromDevice(device) } : withHome
+        const origin = create.remoteStartedBy
+        if (!origin?.tools) return sessions.create(create, portId)
+        const { tools, missing } = resolveRemoteStepTools(origin.tools, {
+          skills: this.marketSkills.availableForStep(),
+          mcp: this.settings.marketplace.mcp,
+        })
+        const summary = await sessions.create(
+          { ...create, remoteStartedBy: { ...origin, tools } },
           portId,
         )
+        return { ...summary, remoteStepMissingTools: missing }
       },
       'sessions.prepare': (params, { portId }) => sessions.prepare(params, portId),
       'sessions.discard': ({ sessionId }) => sessions.discard(sessionId),

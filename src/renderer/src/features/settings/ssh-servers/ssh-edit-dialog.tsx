@@ -51,6 +51,8 @@ import {
   formatHostKeyTrustHint,
   formatServerAddress,
   shortHostKeyAlgo,
+  manualAddressErrors,
+  sshRequestError,
 } from './ssh-format'
 import './ssh-servers.css'
 
@@ -172,13 +174,14 @@ function SshEditDialogBody({
     try {
       await api.sshVault.openConfig(server.id)
     } catch (error) {
-      toast(error instanceof Error ? error.message : String(error))
+      toast(sshRequestError(error, t))
     }
   }
 
+  const invalid = manualAddressErrors(host, port)
   const handleSubmit = async (event?: FormEvent): Promise<void> => {
     event?.preventDefault()
-    if (saving) return
+    if (saving || (!fromConfig && (invalid.host || invalid.port))) return
 
     const finalAlias = fromConfig ? server.alias : alias.trim()
     if (!fromConfig) {
@@ -205,7 +208,7 @@ function SshEditDialogBody({
       return [trimmed, ...rest]
     })()
 
-    const nextPort = fromConfig ? server.port : Number.isInteger(parsedPort) ? parsedPort : 22
+    const nextPort = fromConfig ? server.port : parsedPort
     const nextHost = fromConfig ? server.host : host.trim()
     const nextUser = fromConfig ? server.username : username.trim()
     const nextCredId = signIn === 'ssh_config' ? null : credentialId || null
@@ -240,7 +243,7 @@ function SshEditDialogBody({
       onOpenChange(false)
       onSaved(saved, connectionChanged)
     } catch (error) {
-      toast(error instanceof Error ? error.message : String(error))
+      toast(sshRequestError(error, t))
     } finally {
       setSaving(false)
     }
@@ -249,7 +252,11 @@ function SshEditDialogBody({
   const canSubmit =
     !saving &&
     (fromConfig ||
-      (alias.trim().length > 0 && host.trim().length > 0 && username.trim().length > 0))
+      (!invalid.host &&
+        !invalid.port &&
+        alias.trim().length > 0 &&
+        host.trim().length > 0 &&
+        username.trim().length > 0))
 
   const inputClass =
     'h-(--button-height) w-full min-w-0 rounded-lg border border-input bg-card px-2.75 py-1 text-control shadow-field outline-none focus:border-(--control-on) focus:shadow-[0_0_0_3px_var(--control-on-tint)]'
@@ -371,7 +378,7 @@ function SshEditDialogBody({
               <small className="ss-field__hint">{t('sshServers.edit.addressConfigHint')}</small>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 items-start gap-3">
               <label className="ss-field">
                 <span>{t('sshServers.fields.alias')}</span>
                 <input
@@ -386,11 +393,17 @@ function SshEditDialogBody({
                 <span>{t('sshServers.fields.host')}</span>
                 <input
                   type="text"
+                  aria-invalid={invalid.host || undefined}
                   value={host}
                   onChange={(e) => setHost(e.target.value)}
                   className={`${inputClass} font-mono`}
                   disabled={saving}
                 />
+                {invalid.host && (
+                  <small className="text-danger text-hint" role="alert">
+                    {t('sshServers.hostInvalid')}
+                  </small>
+                )}
               </label>
               <label className="ss-field">
                 <span>{t('sshServers.fields.username')}</span>
@@ -408,11 +421,17 @@ function SshEditDialogBody({
                   type="number"
                   min={1}
                   max={65535}
+                  aria-invalid={invalid.port || undefined}
                   value={port}
                   onChange={(e) => setPort(e.target.value)}
                   className={`${inputClass} font-mono tabular-nums`}
                   disabled={saving}
                 />
+                {invalid.port && (
+                  <small className="text-danger text-hint" role="alert">
+                    {t('hosts.add.ssh.manual.portInvalid')}
+                  </small>
+                )}
               </label>
               {jumpOptions.length > 0 && (
                 <div className="ss-field col-span-2">

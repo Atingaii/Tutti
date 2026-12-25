@@ -46,7 +46,13 @@ import { toast } from '@renderer/components/ui/toast'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { SetButton } from '../controls'
-import { displayConfigPath, formatCredentialType, formatServerAddress } from './ssh-format'
+import {
+  displayConfigPath,
+  formatCredentialType,
+  formatServerAddress,
+  manualAddressErrors,
+  sshRequestError,
+} from './ssh-format'
 import './ssh-servers.css'
 
 type AddTab = 'ssh-config' | 'manual' | 'csv'
@@ -160,14 +166,14 @@ function SshImportDialogBody({
         if (cancelled) return
         setDiscoverState({
           done: true,
-          error: error instanceof Error ? error.message : String(error),
+          error: sshRequestError(error, t),
           candidates: [],
         })
       })
     return () => {
       cancelled = true
     }
-  }, [api])
+  }, [api, t])
 
   const segments = useMemo<Segment<AddTab>[]>(
     () => [
@@ -225,8 +231,10 @@ function SshImportDialogBody({
     return displayConfigPath(firstFile)
   }, [discoverState.candidates])
 
+  const invalid = manualAddressErrors(host, port)
   const handleSubmit = async (): Promise<void> => {
     if (tab === 'manual') {
+      if (invalid.host || invalid.port) return
       const trimmedAlias = alias.trim()
       const aliasError = validateSshAlias(trimmedAlias)
       if (aliasError) {
@@ -259,7 +267,7 @@ function SshImportDialogBody({
         const input: SshServerUpsertInput = {
           alias: alias.trim(),
           host: host.trim(),
-          port: Number.isInteger(parsedPort) ? parsedPort : 22,
+          port: parsedPort,
           username: username.trim(),
           groups,
           tier: manualProduction ? 'production' : 'standard',
@@ -283,7 +291,7 @@ function SshImportDialogBody({
       onOpenChange(false)
       onImported(imported.map((s) => s.id))
     } catch (error) {
-      toast(error instanceof Error ? error.message : String(error))
+      toast(sshRequestError(error, t))
     } finally {
       setSaving(false)
     }
@@ -294,7 +302,11 @@ function SshImportDialogBody({
     (tab === 'ssh-config'
       ? configSelectedCount > 0
       : tab === 'manual'
-        ? alias.trim().length > 0 && host.trim().length > 0 && username.trim().length > 0
+        ? !invalid.host &&
+          !invalid.port &&
+          alias.trim().length > 0 &&
+          host.trim().length > 0 &&
+          username.trim().length > 0
         : csvParsed.candidates.length > 0)
 
   const submitLabel =
@@ -491,7 +503,7 @@ function SshImportDialogBody({
 
         {tab === 'manual' && (
           <div className="ss-fields">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 items-start gap-3">
               <label className="ss-field">
                 <span>{t('sshServers.fields.alias')}</span>
                 <input
@@ -507,12 +519,18 @@ function SshImportDialogBody({
                 <span>{t('sshServers.fields.host')}</span>
                 <input
                   type="text"
+                  aria-invalid={invalid.host || undefined}
                   value={host}
                   onChange={(e) => setHost(e.target.value)}
                   placeholder="10.0.1.11 or host.example.com"
                   className={`${inputClass} font-mono`}
                   disabled={saving}
                 />
+                {invalid.host && (
+                  <small className="text-danger text-hint" role="alert">
+                    {t('sshServers.hostInvalid')}
+                  </small>
+                )}
               </label>
               <label className="ss-field">
                 <span>{t('sshServers.fields.username')}</span>
@@ -531,11 +549,17 @@ function SshImportDialogBody({
                   type="number"
                   min={1}
                   max={65535}
+                  aria-invalid={invalid.port || undefined}
                   value={port}
                   onChange={(e) => setPort(e.target.value)}
                   className={`${inputClass} font-mono tabular-nums`}
                   disabled={saving}
                 />
+                {invalid.port && (
+                  <small className="text-danger text-hint" role="alert">
+                    {t('hosts.add.ssh.manual.portInvalid')}
+                  </small>
+                )}
               </label>
             </div>
 

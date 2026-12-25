@@ -209,6 +209,8 @@ export interface WorkflowOutcome {
 }
 
 /** The MCP servers and Skills a step's session is handed, by the names Tutti knows them by. */
+export const WORKFLOW_TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
+
 export interface StepTools {
   mcp: string[]
   skills: string[]
@@ -541,6 +543,7 @@ export type TaskDeliverable =
   | StepDeliverable
 
 export interface RoundView {
+  missingTools?: string[]
   id: string
   stepId: string
   n: number // the step's round, from 1
@@ -753,7 +756,54 @@ export interface TaskSummary {
   from?: { sessionId: string } | null
 }
 
+/** Why a remote workflow step stop could not complete yet. */
+export type PendingRemoteStopReason = 'offline' | 'failed'
+
+/** A remote step session whose stop failed and waits to be retried. */
+export interface PendingRemoteStop {
+  hostId: string
+  hostName: string | null
+  sessionId: string
+  roundId: string
+  stepId: string
+  since: number
+  /** Why the stop failed; omitted on records stored before this field (treated as `'offline'`). */
+  reason?: PendingRemoteStopReason
+  /** Remote `turnStartedAt` (remote host clock) of the step's active turn when known. */
+  turnStartedAt?: number | null
+  /** Latest remote `userTurnAt` (remote host clock) observed while this step ran. */
+  userTurnAt?: number | null
+}
+
+function isOptionalNullableFinite(value: unknown): boolean {
+  return (
+    value === undefined || value === null || (typeof value === 'number' && Number.isFinite(value))
+  )
+}
+
+export function isPendingRemoteStop(value: unknown): value is PendingRemoteStop {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const o = value as Record<string, unknown>
+  return (
+    typeof o.hostId === 'string' &&
+    o.hostId.length > 0 &&
+    (o.hostName === null || typeof o.hostName === 'string') &&
+    typeof o.sessionId === 'string' &&
+    o.sessionId.length > 0 &&
+    typeof o.roundId === 'string' &&
+    o.roundId.length > 0 &&
+    typeof o.stepId === 'string' &&
+    o.stepId.length > 0 &&
+    typeof o.since === 'number' &&
+    Number.isFinite(o.since) &&
+    (o.reason === undefined || o.reason === 'offline' || o.reason === 'failed') &&
+    isOptionalNullableFinite(o.turnStartedAt) &&
+    isOptionalNullableFinite(o.userTurnAt)
+  )
+}
+
 export interface TaskView extends TaskSummary {
+  pendingRemoteStops?: PendingRemoteStop[]
   text: string
   pace: Pace
   paceReason: string | null

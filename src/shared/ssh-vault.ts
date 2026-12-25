@@ -1,6 +1,8 @@
 // Shared types, validation rules, batch CSV parsing, and command safety helpers for Managed SSH
 // Servers. Servers and credentials stay local to each host; secrets never cross to clients.
 
+import { isDirectHost } from './remote/address'
+
 export type SshServerTier = 'standard' | 'production'
 export type SshSignInMode = 'ssh_config' | 'credential'
 export type SshServerSource = 'ssh_config' | 'manual'
@@ -431,7 +433,7 @@ export function isValidSshAlias(alias: string): boolean {
 }
 
 export function isValidSshHost(host: string): boolean {
-  return HOST_RE.test(host) && !host.startsWith('-')
+  return HOST_RE.test(host) && !host.startsWith('-') && (!host.includes(':') || isDirectHost(host))
 }
 
 export function isValidSshUsername(username: string): boolean {

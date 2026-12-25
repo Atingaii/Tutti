@@ -46,6 +46,7 @@ import {
   type TaskSummary,
   type TaskView,
 } from '@shared/workflow'
+import { noteRemoteTurn, RemoteStopManager, resetRemoteTurnForSend } from './remote-stops'
 import type { SessionSummary } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
 import { carriedEffort } from '@shared/effort'
@@ -247,6 +248,7 @@ export interface TaskRemoteBridge {
   onEventsNeeded?(needed: boolean): void
   /** Optional timeout override (ms) for `list_targets` refreshes. */
   targetsTimeoutMs?: number
+  stopRetryDelaysMs?: readonly number[]
   /** Optional timeout override (ms) for other remote step bridge calls. */
   callTimeoutMs?: number
 }
@@ -905,7 +907,23 @@ export class TaskEngine implements TaskSessionHooks {
   private readonly random: () => string
   private readonly exists: (path: string) => Promise<boolean>
 
+  private readonly remoteStops: RemoteStopManager
+
   constructor(private readonly deps: TaskEngineDeps) {
+    this.remoteStops = new RemoteStopManager({
+      tasks: this.tasks,
+      isClosed: () => this.closed,
+      hasRemote: () => Boolean(this.deps.remote),
+      selfHostId: () => this.deps.remote?.selfHostId() ?? '',
+      now: () => this.now(),
+      locked: (run) => this.locked(run),
+      save: (task) => this.save(task),
+      syncRemoteEvents: () => this.syncRemoteEvents(),
+      callRemote: (call, ms) => this.callRemote(call, ms),
+      timeoutMs: () => this.remoteCallTimeoutMs(),
+      ...(deps.remote?.stopRetryDelaysMs ? { retryDelaysMs: deps.remote.stopRetryDelaysMs } : {}),
+      log: (level, message) => deps.log(level, message),
+    })
     this.now = deps.now ?? Date.now
     this.random = deps.random ?? (() => randomBytes(6).toString('hex'))
     this.exists = deps.exists ?? pathExists
@@ -1028,6 +1046,7 @@ export class TaskEngine implements TaskSessionHooks {
     const wasDeferred = this.remoteDeferred
     this.remoteDeferred = false
     if (this.closed) return
+    if (this.remoteStops.hasPending()) void this.remoteStops.flush()
     const needsRefresh = this.pendingBootRemoteRefresh
     this.pendingBootRemoteRefresh = false
     const toReconcile = this.pendingBootReconcile.splice(0)
@@ -1046,6 +1065,7 @@ export class TaskEngine implements TaskSessionHooks {
 
   close(): void {
     this.closed = true
+    this.remoteStops.close()
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     if (this.breakerTimer) clearTimeout(this.breakerTimer)
@@ -3509,7 +3529,7 @@ export class TaskEngine implements TaskSessionHooks {
       )
     )
       return
-    this.stopRound(round)
+    this.stopRound(task, round)
     task.rounds.push({
       ...round,
       id: this.roundId(task),
@@ -3719,6 +3739,7 @@ export class TaskEngine implements TaskSessionHooks {
         finish({
           ok: false,
           code: 'offline',
+          remoteCode: 'timeout',
           message: `Remote bridge call "${call.kind}" timed out after ${timeoutMs} ms.`,
         })
       }, timeoutMs)
@@ -3784,8 +3805,8 @@ export class TaskEngine implements TaskSessionHooks {
   private syncRemoteEvents(): void {
     const remote = this.deps.remote
     if (!remote) return
-    let needed = false
-    if (!this.closed) {
+    let needed = !this.closed && this.remoteStops.hasPending()
+    if (!this.closed && !needed) {
       for (const task of this.tasks.values()) {
         if (task.status !== 'running') continue
         if (task.rounds.some((r) => Boolean(r.hostId) && LIVE.has(r.state))) {
@@ -3819,6 +3840,7 @@ export class TaskEngine implements TaskSessionHooks {
   onRemoteEvent(event: HostBridgeEvent): void {
     if (this.closed) return
     if (event.kind === 'host_online') {
+      void this.remoteStops.flush(event.hostId)
       const existing = this.remoteTargets.find((t) => t.hostId === event.hostId)
       if (existing) {
         existing.online = true
@@ -3856,6 +3878,7 @@ export class TaskEngine implements TaskSessionHooks {
     if (event.kind === 'session_removed') {
       const key = remoteSessionKey(event.hostId, event.sessionId)
       void this.locked(() => {
+        this.remoteStops.clearAcrossTasks(event.hostId, event.sessionId)
         const found = this.roundOfRemoteSession(event.hostId, event.sessionId)
         this.byRemoteSession.delete(key)
         if (!found) return
@@ -3906,6 +3929,7 @@ export class TaskEngine implements TaskSessionHooks {
         this.remoteRuntime.set(round.id, rt)
         const active = ACTIVE_DISPATCH_STATUSES.has(summary.status)
         if (active) {
+          if (noteRemoteTurn(round, summary)) this.save(task)
           rt.sawActive = true
           if (round.awaitingUser) {
             delete round.awaitingUser
@@ -3981,6 +4005,20 @@ export class TaskEngine implements TaskSessionHooks {
         if (inspect.ok && inspect.data) {
           const data = inspect.data as RemoteSessionInspect
           baseLastTurnAt = data.summary.lastTurn?.endedAt ?? null
+          const canSend = await this.locked(() => {
+            if (
+              this.closed ||
+              task.status !== 'running' ||
+              round.state !== 'starting' ||
+              task.circuitBreaker?.tripped ||
+              round.pausedByCircuitBreaker
+            )
+              return false
+            this.remoteStops.clear(task, hostId, data.summary.id)
+            noteRemoteTurn(round, data.summary, { resetTurn: true })
+            return true
+          })
+          if (!canSend) return
           const own = !task.rounds.some(
             (r) => r !== round && r.hostId === hostId && r.sessionId === sessionId,
           )
@@ -4051,6 +4089,7 @@ export class TaskEngine implements TaskSessionHooks {
               title: `${task.title} · ${step.name}`,
               ...(step.role === undefined ? {} : { role: step.role }),
               remoteStartedBy: {
+                ...(step.tools.skills.length || step.tools.mcp.length ? { tools: step.tools } : {}),
                 hostId: remote.selfHostId(),
                 hostName: coordinatorName,
                 sessionId: task.from?.sessionId ?? task.id,
@@ -4079,7 +4118,14 @@ export class TaskEngine implements TaskSessionHooks {
           task.circuitBreaker?.tripped ||
           round.pausedByCircuitBreaker
         ) {
-          if (sessionId) void this.stopRemoteSession(hostId, sessionId)
+          if (sessionId) {
+            if (round.sessionId === null && round.state === 'stopped') {
+              round.sessionId = sessionId
+              this.save(task)
+            }
+            noteRemoteTurn(round, createdSummary)
+            void this.remoteStops.stopNow(task, round, hostId, sessionId)
+          }
           if (task.circuitBreaker?.tripped && round.state === 'starting') {
             round.sessionId = sessionId
             round.state = 'working'
@@ -4089,6 +4135,16 @@ export class TaskEngine implements TaskSessionHooks {
           return
         }
         round.sessionId = sessionId
+        noteRemoteTurn(round, createdSummary)
+        if (createdSummary && (step.tools.skills.length || step.tools.mcp.length)) {
+          // An older worker may ignore tool references. Never claim it loaded them.
+          const missing = createdSummary.remoteStepMissingTools ?? [
+            ...step.tools.skills,
+            ...step.tools.mcp,
+          ]
+          if (missing.length) round.missingTools = [...missing]
+          else delete round.missingTools
+        }
         if (createdSummary?.projectPath) {
           round.projectPath = createdSummary.projectPath
         }
@@ -4285,7 +4341,7 @@ export class TaskEngine implements TaskSessionHooks {
           rt.sawActive = true
         }
         if (!found || found.task.status !== 'running') return
-        let changed = false
+        let changed = noteRemoteTurn(found.round, summary)
         if (found.round.state === 'stuck' && this.interruptedRemoteOnBoot.delete(found.round.id)) {
           found.round.state = 'working'
           found.round.stuck = null
@@ -4454,14 +4510,6 @@ export class TaskEngine implements TaskSessionHooks {
     if (!answer.ok) {
       this.deps.log('warn', `Could not message remote step session ${sessionId}: ${answer.message}`)
     }
-  }
-
-  private async stopRemoteSession(hostId: string, sessionId: string): Promise<void> {
-    if (!this.deps.remote || this.closed) return
-    await this.callRemote(
-      { kind: 'stop_session', hostId, sessionId, cascade: true },
-      this.remoteCallTimeoutMs(),
-    )
   }
 
   // The step's tools.
@@ -5322,7 +5370,7 @@ export class TaskEngine implements TaskSessionHooks {
     reached.add(target)
     for (const round of task.rounds) {
       if (round.id === except || !LIVE.has(round.state) || !reached.has(round.stepId)) continue
-      this.stopRound(round)
+      this.stopRound(task, round)
     }
     const keep = new Set<string>(keepLanes)
     const exceptLane = task.rounds.find((r) => r.id === except)?.lane
@@ -5406,7 +5454,7 @@ export class TaskEngine implements TaskSessionHooks {
     if (round.sessionId && !round.hostId) this.deps.sessions.withdrawPending(round.sessionId)
   }
 
-  private stopRound(round: RoundRecord): void {
+  private stopRound(task: TaskRecord, round: RoundRecord): void {
     round.state = 'stopped'
     round.endedAt ??= this.now()
     round.stuck = null
@@ -5417,7 +5465,7 @@ export class TaskEngine implements TaskSessionHooks {
     if (round.sessionId) {
       const sessionId = round.sessionId
       if (round.hostId) {
-        void this.stopRemoteSession(round.hostId, sessionId)
+        void this.remoteStops.stopNow(task, round, round.hostId, sessionId)
       } else {
         void this.deps.sessions.cancel(sessionId).catch(() => {})
       }
@@ -5433,7 +5481,7 @@ export class TaskEngine implements TaskSessionHooks {
   /** Ends the task; any non-main or pending join branches merge into the task's own first on done. */
   private async end(task: TaskRecord, round: RoundRecord, end: TaskEnd): Promise<void> {
     for (const other of task.rounds)
-      if (other.id !== round.id && LIVE.has(other.state)) this.stopRound(other)
+      if (other.id !== round.id && LIVE.has(other.state)) this.stopRound(task, other)
     task.waiting = []
     task.ahead = {}
     const main = task.lanes.find((l) => l.id === MAIN)!
@@ -6056,7 +6104,7 @@ export class TaskEngine implements TaskSessionHooks {
     return this.locked(() => {
       const task = this.task(taskId)
       if (task.status !== 'running') return this.view(task)
-      for (const round of task.rounds) if (LIVE.has(round.state)) this.stopRound(round)
+      for (const round of task.rounds) if (LIVE.has(round.state)) this.stopRound(task, round)
       task.waiting = []
       task.ending = null
       if (task.circuitBreaker) task.circuitBreaker.tripped = null
@@ -6169,7 +6217,7 @@ export class TaskEngine implements TaskSessionHooks {
             ? interrupted
             : undefined
         if (takeover) {
-          this.stopRound(takeover)
+          this.stopRound(task, takeover)
           // 清理旧轮次曾为下游写入的预选与 picker 绑定，避免孤儿引用残留在任务状态中。
           for (const [aheadStepId, ahead] of Object.entries(task.ahead)) {
             if (ahead.roundId === takeover.id) delete task.ahead[aheadStepId]
@@ -6333,7 +6381,7 @@ export class TaskEngine implements TaskSessionHooks {
       }
       const stuck = task.rounds.findLast((r) => r.stepId === stepId && r.state === 'stuck')
       if (stuck) {
-        this.stopRound(stuck)
+        this.stopRound(task, stuck)
         task.waiting.push({
           stepId,
           since: this.now(),
@@ -6421,6 +6469,8 @@ export class TaskEngine implements TaskSessionHooks {
               .filter(Boolean)
               .join('\n\n')
             if (round.hostId) {
+              this.remoteStops.clear(task, round.hostId, round.sessionId)
+              resetRemoteTurnForSend(round)
               const rt = this.remoteRuntime.get(round.id)
               this.remoteRuntime.set(round.id, {
                 sawActive: false,
@@ -6841,7 +6891,7 @@ export class TaskEngine implements TaskSessionHooks {
         this.leaveWorking(round)
         if (round.sessionId) {
           if (round.hostId) {
-            void this.stopRemoteSession(round.hostId, round.sessionId)
+            void this.remoteStops.stopNow(task, round, round.hostId, round.sessionId)
           } else {
             void this.deps.sessions.cancel(round.sessionId).catch(() => {})
           }

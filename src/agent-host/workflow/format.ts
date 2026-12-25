@@ -11,6 +11,7 @@ import {
   MAX_WORKFLOW_ROUNDS,
   MAX_WORKFLOW_STEPS,
   MAX_TOOLS,
+  WORKFLOW_TOOL_NAME as TOOL_NAME,
   WORKFLOW_DESCRIPTION_CHARS,
   WORKFLOW_FILE_BYTES,
   WORKFLOW_FORMAT,
@@ -58,7 +59,6 @@ export function problemText(problem: WorkflowProblem): string {
 const ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 const ID_CHARS = 40
 const OUTCOME_CHARS = 60
-const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
 const LOCALE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/
 const MAX_LOCALES = 20
 const HAND_INS: readonly HandIn[] = ['document', 'outcome', 'note']

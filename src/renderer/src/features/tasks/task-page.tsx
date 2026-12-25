@@ -66,7 +66,7 @@ import { useSessionsStore } from '@renderer/stores/sessions'
 import { useTasksStore } from '@renderer/stores/tasks'
 import { openNewSession, setTaskFlow } from '@renderer/stores/view'
 import { Flowchart } from './flowchart'
-import { progressText, workflowTitle } from './model'
+import { progressText, stepTitle, workflowTitle } from './model'
 import { CancelTaskDialog, DeleteTaskDialog, TaskMenuItems, TaskTitleField } from './task-menu'
 import { updateTask } from './actions'
 import { TaskInspector, type TaskInspectorTab } from './task-inspector'
@@ -234,6 +234,7 @@ export default function TaskPage({ taskId, flow }: { taskId: string; flow: boole
         inspectorOpen={inspectorOpen}
         onToggleInspector={toggleInspector}
       />
+      {view && <PendingRemoteStopsBar view={view} />}
       {flow ? (
         // The vertical flowchart's canvas fills the sheet and pans/zooms smoothly.
         <div className="flex min-h-0 flex-1 flex-col gap-2 px-5 pt-3 pb-3">
@@ -719,6 +720,42 @@ function NotesComposer({
           }
         />
       </div>
+    </div>
+  )
+}
+
+function PendingRemoteStopsBar({ view }: { view: TaskView }) {
+  const { t, i18n } = useTranslation('tasks')
+  const pending = view.pendingRemoteStops
+  if (!pending?.length) return null
+  const fmt = new Intl.ListFormat(i18n.language, { type: 'conjunction' })
+  return (
+    <div
+      role="status"
+      className="mx-4 my-1 max-h-28 shrink-0 overflow-y-auto rounded-lg bg-warning-tint px-3 py-2 text-small text-warning"
+    >
+      {(['offline', 'failed'] as const).map((reason) => {
+        const entries = pending.filter((item) => (item.reason ?? 'offline') === reason)
+        if (!entries.length) return null
+        return (
+          <p key={reason}>
+            {t(
+              reason === 'offline'
+                ? 'inspector.pendingRemoteStop'
+                : 'inspector.pendingRemoteStopRetry',
+              {
+                hosts: fmt.format([
+                  ...new Set(entries.map((item) => item.hostName ?? item.hostId)),
+                ]),
+                steps: fmt.format([
+                  ...new Set(entries.map((item) => stepTitle(view.workflow, item.stepId))),
+                ]),
+                count: entries.length,
+              },
+            )}
+          </p>
+        )
+      })}
     </div>
   )
 }

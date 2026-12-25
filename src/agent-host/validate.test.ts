@@ -1248,6 +1248,28 @@ describe('createValidators', () => {
     rejects(() => windows['projects.addRepository']({ path: 'C:\\a', repositoryPath: '/posix' }))
   })
 
+  it('accepts only bounded workflow tool names on a remote session', () => {
+    const create = (tools: unknown) =>
+      posix['sessions.create']({
+        agentId: 'codex',
+        projectPath: '/p',
+        remoteStartedBy: { hostId: 'owner', sessionId: 'task', tools },
+      })
+    const tools = { mcp: ['local:docs'], skills: ['writer'] }
+    expect(create(tools).remoteStartedBy?.tools).toEqual(tools)
+    for (const bad of [
+      null,
+      {},
+      { ...tools, mcp: [''] },
+      { ...tools, mcp: ['foo\nbar'] },
+      { ...tools, skills: [{ name: 'doc', command: 'not-a-name' }] },
+      { ...tools, skills: ['../bad'] },
+      { ...tools, mcp: Array(21).fill('tool') },
+      { ...tools, mcp: ['a'.repeat(129)] },
+    ])
+      rejects(() => create(bad))
+  })
+
   it('keeps optional fields out when absent', () => {
     expect(
       posix['sessions.create']({ agentId: 'codex', projectPath: '/p', parentId: undefined }),

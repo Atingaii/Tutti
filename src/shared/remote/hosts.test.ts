@@ -60,6 +60,9 @@ describe('parseIdentityFile', () => {
 
 describe('parseSshAddress', () => {
   it('takes a target with each option absent or valid', () => {
+    for (const target of ['me@::1', 'dev_lab', 'user@2001:db8::1', 'admin@fe80::1%eth0']) {
+      expect(parseSshAddress({ target })).toEqual({ target })
+    }
     expect(parseSshAddress({ target: ' lin@dev-box ' })).toEqual({ target: 'lin@dev-box' })
     expect(
       parseSshAddress({ target: 'lin@10.0.0.12', sshPort: 2222, identityFile: '/k/id' }),
@@ -72,6 +75,11 @@ describe('parseSshAddress', () => {
       'lin@dev-box',
       { target: '-oProxyCommand=x' },
       { target: 'dev box' },
+      { target: 'ssh://example.invalid' },
+      { target: 'user@server:99999' },
+      { target: 'example.invalid:22:33' },
+      { target: 'user@' },
+      { target: '@example' },
       { target: 'dev', sshPort: 0 },
       { target: 'dev', sshPort: '22' },
       { target: 'dev', sshPort: null },

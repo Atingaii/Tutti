@@ -182,6 +182,8 @@ import {
   MAX_WORKFLOW_ROUNDS,
   MAX_WORKFLOW_STEPS,
   PICK_REASON_CHARS,
+  MAX_TOOLS,
+  WORKFLOW_TOOL_NAME,
   WORKFLOW_FILE_BYTES,
   WORKFLOW_ID_CHARS,
   TASK_NOTE_CHARS,
@@ -4051,7 +4053,21 @@ export function createValidators(platform: Platform): Validators {
         const refHostId = string(ref, 'hostId', ID_CHARS)
         const refSessionId = string(ref, 'sessionId', ID_CHARS)
         const refHostName = optionalString(ref, 'hostName', 256)
+        const tools = ref.tools === undefined ? undefined : fields(ref.tools)
+        const toolNames = (value: unknown) => {
+          if (
+            !Array.isArray(value) ||
+            value.length > MAX_TOOLS ||
+            !value.every((v): v is string => typeof v === 'string' && WORKFLOW_TOOL_NAME.test(v))
+          ) {
+            throw invalidParams('Invalid remote workflow tool names')
+          }
+          return [...new Set(value)]
+        }
         remoteStartedBy = {
+          ...(tools
+            ? { tools: { skills: toolNames(tools.skills), mcp: toolNames(tools.mcp) } }
+            : {}),
           hostId: refHostId,
           sessionId: refSessionId,
           ...(refHostName !== undefined ? { hostName: refHostName } : {}),

@@ -17276,7 +17276,9 @@ export class SessionManager {
     // has answered the window, adopt the matching in-flight prepared session for this port instead
     // of launching a duplicate cold session concurrently.
     const preparedCandidate =
-      !commandTools && !role ? this.preparedCandidateForCreate(params, portId) : null
+      !commandTools && !role && !params.remoteStartedBy
+        ? this.preparedCandidateForCreate(params, portId)
+        : null
     if (preparedCandidate) {
       const adopted = await this.adopt({
         agentId: params.agentId,
@@ -37225,7 +37227,7 @@ export class SessionManager {
 
   /** 一次性返回单会话摘要、最新回复、权限模式与模型选项（供跨机 sessions.toolInspect 使用）。 */
   async toolInspectSession(sessionId: string): Promise<RemoteSessionInspect> {
-    this.recordOf(sessionId)
+    const record = this.recordOf(sessionId)
     const live = this.live.get(sessionId)
     if (live?.prepared) throw notFound(t('session.notFound'))
     const [lastReply, mode, choices] = await Promise.all([
@@ -37240,6 +37242,9 @@ export class SessionManager {
       mode,
       choices,
       held: this.firstHeld(sessionId),
+      remoteStartedBy: record.remoteStartedBy
+        ? { hostId: record.remoteStartedBy.hostId, sessionId: record.remoteStartedBy.sessionId }
+        : null,
     }
   }
 
@@ -37627,6 +37632,12 @@ export class SessionManager {
   /** The workflow task whose step the session does; null for any other session. */
   sessionTask(sessionId: string): SessionRecord['task'] | null {
     return (this.live.get(sessionId)?.record ?? this.records.get(sessionId))?.task ?? null
+  }
+
+  /** Step-only tools disappear when the session is detached or forked. */
+  sessionRemoteStepTools(sessionId: string) {
+    const record = this.live.get(sessionId)?.record ?? this.records.get(sessionId)
+    return record?.remoteStartedBy?.tools
   }
 
   /** Whether `sessionId` is a workflow step session carrying persisted task metadata. */

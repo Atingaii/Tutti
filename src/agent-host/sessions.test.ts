@@ -18547,7 +18547,21 @@ describe('workflow step permissions and session-scoped always-allow (#3312)', ()
       projectPath: repo,
       options: { mode: 'agent-full-access' },
       permissionMode: 'full-access',
-      remoteStartedBy: { hostId: 'host-other', hostName: 'Studio', sessionId: 'parent-1' },
+      remoteStartedBy: {
+        hostId: 'host-other',
+        hostName: 'Studio',
+        sessionId: 'parent-1',
+        tools: { mcp: ['worker'], skills: ['check'] },
+      },
+    })
+    expect(sessions.sessionRemoteStepTools(remoteStep.id)).toEqual({
+      mcp: ['worker'],
+      skills: ['check'],
+    })
+    expect(sessions.sessionCommandTools(remoteStep.id)).toBeNull()
+    expect((await sessions.toolInspectSession(remoteStep.id)).remoteStartedBy).toEqual({
+      hostId: 'host-other',
+      sessionId: 'parent-1',
     })
     expect((await sessions.toolMode(remoteStep.id))?.id).toBe('agent-full-access')
     expect(optionsStore.rememberedOf('codex')).toEqual(rememberedBefore)
@@ -22147,6 +22161,11 @@ describe('Antigravity duplicated/forked session approval & config mutations (#42
         projectPath: fx.repo,
         parentId: parent.id,
         startedBy: parent.id,
+        remoteStartedBy: {
+          hostId: 'another-host',
+          sessionId: 'task-1',
+          tools: { mcp: ['step-only'], skills: [] },
+        },
         title: 'Derived Worker',
         prompt: [{ type: 'text', text: 'child turn' }],
       })
@@ -22159,6 +22178,8 @@ describe('Antigravity duplicated/forked session approval & config mutations (#42
       const forked = await fx.sessions.fork(derived.id)
       const forkedInfo = fx.sessions.sessionInfo(forked.id)
       expect(forkedInfo?.origin).toBe('user')
+      expect(fx.sessions.sessionRemoteStepTools(derived.id)?.mcp).toEqual(['step-only'])
+      expect(fx.sessions.sessionRemoteStepTools(forked.id)).toBeUndefined()
       expect(forkedInfo?.startedBy).toBeNull()
 
       // Fork sets customTitle from source, yet rename_session on the forked own session still updates it.

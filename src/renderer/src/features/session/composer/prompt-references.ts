@@ -1,0 +1,33 @@
+import { serializeSessionMentionsPrompt } from '@shared/bot-session-mentions'
+import { serializeModelMentionsPrompt } from '@shared/model-mentions'
+import { draftQuotes, serializeComposerQuotes } from './draft-quotes'
+import { draftModelMentions } from './model-mentions'
+import { draftSessionMentions } from './session-mentions'
+import type { Taken } from './use-prompt-box'
+
+/** A send takes its own snapshot. A preview reads the live draft without consuming it. */
+export function formatPromptReferences(
+  text: string,
+  source: string | Pick<Taken, 'quotes' | 'modelMentions' | 'sessionMentions'>,
+  includeMode = true,
+): string {
+  const refs =
+    typeof source === 'string'
+      ? {
+          quotes: draftQuotes(source),
+          modelMentions: draftModelMentions(source),
+          sessionMentions: draftSessionMentions(source),
+        }
+      : source
+  const expanded = serializeComposerQuotes(text, refs.quotes)
+  return formatPromptMentions(expanded, refs, includeMode)
+}
+
+export function formatPromptMentions(
+  expanded: string,
+  refs: Pick<Taken, 'modelMentions' | 'sessionMentions'>,
+  includeMode: boolean,
+): string {
+  const withModels = serializeModelMentionsPrompt(expanded, refs.modelMentions, { includeMode })
+  return serializeSessionMentionsPrompt(withModels, refs.sessionMentions)
+}

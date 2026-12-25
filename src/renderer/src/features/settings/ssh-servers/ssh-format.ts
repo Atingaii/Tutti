@@ -1,5 +1,8 @@
 // Pure formatting and classification helpers for Managed SSH Servers UI.
 
+import { errorMessage } from '@renderer/lib/host'
+import { isValidSshHost } from '@shared/ssh-vault'
+import { isPort } from '@shared/remote/address'
 import type { TFunction } from 'i18next'
 import {
   isConfigSshServer,
@@ -159,4 +162,21 @@ export function formatSignInFailureReason(
 /** True when a server can offer "SSH config" as a sign-in option. */
 export function canUseSshConfigSignIn(server: ManagedSshServer): boolean {
   return isConfigSshServer(server)
+}
+
+export function manualAddressErrors(host: string, port: string) {
+  return {
+    host: host.trim() !== '' && !isValidSshHost(host.trim()),
+    port: !/^\d+$/.test(port) || !isPort(Number(port)),
+  }
+}
+
+export function sshRequestError(error: unknown, t: TFunction<'settings'>): string {
+  const message = errorMessage(error).trim()
+  return !message ||
+    message.includes('[object Object]') ||
+    message === 'undefined' ||
+    message === 'null'
+    ? t('sshServers.requestFailed')
+    : message
 }

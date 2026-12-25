@@ -1489,6 +1489,8 @@ export interface SessionPullRequest {
 }
 
 export interface SessionSummary {
+  /** Only on the initial create response for a remote workflow step. */
+  remoteStepMissingTools?: string[]
   id: string
   agentId: AgentId
   projectPath: string

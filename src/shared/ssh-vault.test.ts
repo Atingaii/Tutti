@@ -5,6 +5,7 @@ import {
   isValidSshAgentProvider,
   isValidSshAlias,
   isValidSshUsername,
+  isValidSshHost,
   MAX_SSH_ALIAS_CHARS,
   MIN_SSH_LOCAL_FORWARD_PORT,
   normalizeSshAgentSocketPath,
@@ -318,5 +319,23 @@ describe('ssh-vault shared helpers', () => {
     expect(validateSshForwardLocalPort(-1)).toMatch(/1024/)
     expect(validateSshForwardLocalPort(65536)).toMatch(/65535/)
     expect(validateSshForwardLocalPort(3000.5)).toMatch(/integer/i)
+  })
+})
+
+describe('managed SSH host field', () => {
+  it('keeps hosts and aliases separate from connection URLs and port numbers', () => {
+    for (const host of [
+      'ssh://server',
+      'a/b',
+      'user@server',
+      'server:22',
+      'example.invalid:22:33',
+      '01:01:',
+      '-oSomething',
+      '[::1]:80',
+    ])
+      expect(isValidSshHost(host)).toBe(false)
+    for (const host of ['127.0.0.1', 'db_1', 'example.org', '2001:db8::1', '::ffff:127.0.0.1'])
+      expect(isValidSshHost(host)).toBe(true)
   })
 })

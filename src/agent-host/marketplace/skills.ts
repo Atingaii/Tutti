@@ -1205,16 +1205,19 @@ export class MarketSkillsService {
     return [...assigned, ...inherited.filter((skill) => !names.has(skill.name))]
   }
 
-  /** 返回所有已启用且已落盘的用户安装技能，供外部 MCP 客户端读取。 */
-  externalSkills(): SessionSkill[] {
+  availableForStep(): MarketSkill[] {
     return this.deps
       .settings()
       .filter((skill) => skill.on && this.present.has(skillFolder(skill.id)))
-      .map((skill) => ({
-        name: skill.name,
-        description: skill.description,
-        dir: path.join(this.store, skillFolder(skill.id), skill.name),
-      }))
+  }
+
+  /** 返回所有已启用且已落盘的用户安装技能，供外部 MCP 客户端读取。 */
+  externalSkills(): SessionSkill[] {
+    return this.availableForStep().map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      dir: path.join(this.store, skillFolder(skill.id), skill.name),
+    }))
   }
 
   /**

@@ -11,6 +11,7 @@ import {
   workflowStepHost,
   type BlockedReason,
   type StepPick,
+  type StepTools,
   type WorkflowStep,
 } from '@shared/workflow'
 import { fallbackOptionIds } from './host-agents'
@@ -205,4 +206,27 @@ export function remoteSessionOptions(
   }
 
   return options
+}
+
+type WorkerTool = { id: string; name: string; on: boolean }
+
+/** Resolve untrusted names to enabled local IDs. No paths, commands or credentials cross hosts. */
+export function resolveRemoteStepTools(
+  requested: StepTools,
+  available: { skills: readonly WorkerTool[]; mcp: readonly WorkerTool[] },
+): { tools: StepTools; missing: string[] } {
+  const missing: string[] = []
+  const select = (kind: keyof StepTools) => {
+    const found = new Set<string>()
+    const enabled = available[kind].filter((item) => item.on)
+    for (const name of requested[kind]) {
+      const byId = enabled.find((item) => item.id === name)
+      const byName = byId ? [] : enabled.filter((item) => item.name === name)
+      const match = byId ?? (byName.length === 1 ? byName[0] : undefined)
+      if (match) found.add(match.id)
+      else missing.push(name)
+    }
+    return [...found]
+  }
+  return { tools: { skills: select('skills'), mcp: select('mcp') }, missing }
 }

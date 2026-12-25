@@ -45,7 +45,7 @@ import {
 import { parseProjectIcon, type ProjectIcon } from '@shared/project-icon'
 import { parseProjectScripts, type ProjectScript } from '@shared/project-scripts'
 import { isSessionFailureReason, sanitizeRetryAt } from '@shared/session-failure'
-import type { SessionTaskRef } from '@shared/workflow'
+import { MAX_TOOLS, type SessionTaskRef } from '@shared/workflow'
 import {
   isAgentId,
   isQueuedComments,
@@ -1751,7 +1751,18 @@ function parseRemoteStarter(value: unknown): RemoteStarterRef | null {
   if (!isString(value.hostId) || value.hostId === '') return null
   if (!isString(value.sessionId) || value.sessionId === '') return null
   const hostName = isString(value.hostName) && value.hostName !== '' ? value.hostName : undefined
+  // These are resolved local catalog IDs, not the coordinator's names.
+  const ids = (v: unknown): v is string[] =>
+    Array.isArray(v) &&
+    v.length <= MAX_TOOLS &&
+    v.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 1024)
+  const selected = value.tools
+  const tools =
+    isRecord(selected) && ids(selected.skills) && ids(selected.mcp)
+      ? { skills: selected.skills, mcp: selected.mcp }
+      : undefined
   return {
+    ...(tools ? { tools } : {}),
     hostId: value.hostId,
     sessionId: value.sessionId,
     ...(hostName !== undefined ? { hostName } : {}),

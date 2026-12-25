@@ -3106,6 +3106,7 @@
           "address": "地址",
           "port": "端口",
           "optional": "选填",
+          "targetInvalid": "请输入主机名、SSH 别名或“用户名@主机名”，省略 ssh://，端口请单独填写。",
           "portInvalid": "端口是 1 到 65535 之间的整数。",
           "signIn": "登录方式",
           "agent": "ssh-agent 和 SSH 配置",
@@ -4456,6 +4457,8 @@
     "unavailable": "这个浏览器列不出字体，输入字体名即可使用。"
   },
   "sshServers": {
+    "hostInvalid": "只填写主机名或 IP 地址，用户名和端口请单独填写。",
+    "requestFailed": "SSH 请求失败，请检查服务器设置后重试。",
     "groups": {
       "general": "托管 SSH",
       "servers": "服务器",
@@ -4493,7 +4496,7 @@
       "readyPart": "{{count}} 台可用",
       "needYouPart": "{{count}} 台需要你处理",
       "unreachablePart": "{{count}} 台连不上",
-      "configHint": "从 SSH 配置加入的服务器照终端里 <code>ssh</code> 的方式登录：沿用你的密钥、Agent、跳板机和 known_hosts，Kettu 不会复制密钥。"
+      "configHint": "从 SSH 配置加入的服务器照终端里 <code>ssh</code> 的方式登录：沿用你的密钥、Agent、跳板机和 known_hosts，Tutti 不会复制密钥。"
     },
     "checking": {
       "title_other": "正在检测 {{count}} 台服务器",
@@ -4562,15 +4565,15 @@
       "saveAndCheck": "保存并检测",
       "keepMacKeychain": "保存在这台 Mac 的钥匙串中，智能体看不到。",
       "keepKeychain": "保存在这台电脑的系统钥匙串中，智能体看不到。",
-      "keepFile": "以 0600 权限保存在 Kettu 数据目录中，智能体看不到。"
+      "keepFile": "以 0600 权限保存在 Tutti 数据目录中，智能体看不到。"
     },
     "edit": {
       "title": "编辑 {{alias}}",
       "checkedAgo": "{{ago}}检测",
       "signInWith": "登录方式",
       "signInConfigHint": "由你的 SSH 配置决定密钥、Agent 和跳板机，与终端一致。",
-      "signInOverrideHint": "Kettu 会用这份已保存的凭据登录，不再走 SSH 配置。",
-      "signInCredentialHint": "Kettu 会用这份已保存的凭据登录。",
+      "signInOverrideHint": "Tutti 会用这份已保存的凭据登录，不再走 SSH 配置。",
+      "signInCredentialHint": "Tutti 会用这份已保存的凭据登录。",
       "signInUnboundHint": "选择已保存的凭据，或直接新建密码或密钥。",
       "address": "地址",
       "inFile": "位于 {{path}}",
@@ -4583,13 +4586,13 @@
       "hostKey": "主机密钥",
       "hostKeyUnchecked": "尚未检测。",
       "trustedInKnownHosts": "已在 {{path}} 中信任。",
-      "trustedInKettuKnownHosts": "已在 Kettu 的 known_hosts 中信任。",
-      "trustedInKettu": "已在 Kettu 中固定。"
+      "trustedInKettuKnownHosts": "已在 Tutti 的 known_hosts 中信任。",
+      "trustedInKettu": "已在 Tutti 中固定。"
     },
     "add": {
       "title": "添加服务器",
-      "descConfig": "Kettu 会像终端里的 <code>ssh</code> 一样登录这些服务器，无需额外配置。",
-      "descManual": "手动填写一台服务器，添加后 Kettu 会立刻检测。",
+      "descConfig": "Tutti 会像终端里的 <code>ssh</code> 一样登录这些服务器，无需额外配置。",
+      "descManual": "手动填写一台服务器，添加后 Tutti 会立刻检测。",
       "descCsv": "每行粘贴一台服务器，添加后每台都会检测。",
       "tabs": {
         "sshConfig": "SSH 配置",

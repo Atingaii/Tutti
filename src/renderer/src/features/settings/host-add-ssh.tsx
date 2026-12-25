@@ -355,6 +355,7 @@ export function SshAddressFields({
             readOnly={working}
             autoFocus
             aria-invalid={problems.address || undefined}
+            aria-describedby={problems.address ? `${errorId}-address` : undefined}
             placeholder={t('hosts.add.ssh.placeholder')}
             spellCheck={false}
             autoComplete="off"
@@ -381,6 +382,11 @@ export function SshAddressFields({
           />
         </SettingsField>
       </div>
+      {problems.address && (
+        <p id={`${errorId}-address`} role="alert" className="tutti-sd__error">
+          {t('hosts.add.ssh.manual.targetInvalid')}
+        </p>
+      )}
       {problems.port && (
         <p id={errorId} role="alert" className="tutti-sd__error">
           {t('hosts.add.ssh.manual.portInvalid')}

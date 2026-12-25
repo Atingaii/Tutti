@@ -29,7 +29,14 @@ export function isPort(value: unknown): value is number {
 export function isDirectHost(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > MAX_HOST_NAME) return false
   if (IPV4.test(value)) return true
-  if (value.includes(':')) return IPV6_CHARS.test(value) && URL.parse(`http://[${value}]/`) !== null
+  if (value.includes(':')) {
+    if (!IPV6_CHARS.test(value)) return false
+    try {
+      return new URL(`http://[${value}]/`).hostname.length > 0
+    } catch {
+      return false
+    }
+  }
   const labels = value.split('.')
   // A name ending in a number would be read as an IPv4 address, as 10.1 is.
   return labels.every((label) => LABEL.test(label)) && !/^\d+$/.test(labels.at(-1)!)

@@ -180,9 +180,8 @@ import {
 import { useAddMenu } from './composer/add-menu'
 import { StartStyles, TrayStyles } from './composer/affect-styles'
 import { COMPOSER_EDITOR_SIZE } from './composer/box-height'
-import { serializeModelMentionsPrompt } from '@shared/model-mentions'
 import { PromptBox, type SlashNote } from './composer/prompt-box'
-import { draftModelMentions } from './composer/model-mentions'
+import { formatPromptReferences } from './composer/prompt-references'
 import { usePromptStash } from './composer/use-prompt-stash'
 import { useBlockedEnter } from './composer/use-blocked-enter'
 import { useSlashCommands } from './composer/use-slash-commands'
@@ -1040,7 +1039,10 @@ function DraftComposer({
             : {}),
           text:
             formatAttachedArtifactsPrompt(
-              formatBrowserAnnotationsPrompt(taken.prompt, taken.browserAnnotations),
+              formatBrowserAnnotationsPrompt(
+                formatPromptReferences(taken.prompt, taken),
+                taken.browserAnnotations,
+              ),
               taken.artifacts,
             ) || attachments.map((a) => a.name).join(', '),
           agentId,
@@ -1154,10 +1156,8 @@ function DraftComposer({
       }
       const preparedId = prepared?.summary?.id ?? null
       const rawText = editor.current?.text() ?? box.source.text
-      const withModels = serializeModelMentionsPrompt(rawText, draftModelMentions(draftKey), {
-        includeMode: true,
-      })
-      const withBrowser = formatBrowserAnnotationsPrompt(withModels, browserAnnotations)
+      const expanded = formatPromptReferences(rawText, draftKey)
+      const withBrowser = formatBrowserAnnotationsPrompt(expanded, browserAnnotations)
       const baseText = formatAttachedArtifactsPrompt(withBrowser, artifacts)
       const text = aiGenerateMode
         ? [

@@ -321,6 +321,7 @@ export async function handleHostBridgeCall(params: {
           if (
             isPortError(error) &&
             error.code === 'invalid_params' &&
+            !call.params.remoteStartedBy?.tools &&
             (call.params.from !== undefined ||
               call.params.remoteStartedBy !== undefined ||
               call.params.permissionMode !== undefined)

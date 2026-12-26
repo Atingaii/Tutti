@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { accountFile, openToken, readAccount, sealToken, writeAccount } from '../main/account/store'
-import { createDaemonAccountAttacher } from './account'
+import { AccountApi } from '../main/account/service'
+import { createDaemonAccountAttacher, login } from './account'
 import { NO_SYSTEM_ENCRYPTION } from './key'
 
 const dirs: string[] = []
@@ -30,6 +31,66 @@ const PARAMS_A = {
   subscription: 'active',
   refreshToken: 'rt_daemon_a',
 }
+
+describe('account storage on cancelled login', () => {
+  it.each(['poll', 'profile'])(
+    'revokes a late sign-in during %s and stores nothing',
+    async (at) => {
+      const controller = new AbortController()
+      const file = tempAccountFile()
+      const api = new AccountApi('https://example.test', async () => {
+        throw new Error('Unexpected network call')
+      })
+      vi.spyOn(api, 'startDevice').mockResolvedValue({
+        deviceCode: 'device',
+        userCode: 'code',
+        verificationUri: 'https://example.test',
+        verificationUriComplete: null,
+        expiresIn: 60,
+        interval: 1,
+      })
+      vi.spyOn(api, 'pollDevice').mockImplementation(async () => {
+        if (at === 'poll') controller.abort()
+        return {
+          accessToken: 'fixture',
+          refreshToken: PARAMS_A.refreshToken,
+          accessExpiresAt: 60000,
+        }
+      })
+      const profile = vi.spyOn(api, 'me').mockImplementation(async () => {
+        controller.abort()
+        return {
+          account: PARAMS_A.account,
+          subscription: 'active',
+          points: null,
+          usage: null,
+          plan: null,
+        }
+      })
+      const revoke = vi.spyOn(api, 'revoke').mockResolvedValue(undefined)
+      const result = await login({
+        api,
+        file,
+        signal: controller.signal,
+        cipher: NO_SYSTEM_ENCRYPTION,
+        clientInfo: async () => ({
+          kind: 'daemon',
+          name: 'test',
+          os: 'linux',
+          arch: 'arm64',
+          version: null,
+        }),
+        wait: async () => {},
+        write: () => {},
+        error: () => {},
+      })
+      expect(result).toBe(130)
+      expect(profile).toHaveBeenCalledTimes(at === 'poll' ? 0 : 1)
+      expect(revoke).toHaveBeenCalledTimes(1)
+      expect(await readAccount(file, () => {})).toBeNull()
+    },
+  )
+})
 
 describe('daemon account.attach 处理器', () => {
   it('未登录时以 0600 权限写入账号文件并触发 account.reload', async () => {

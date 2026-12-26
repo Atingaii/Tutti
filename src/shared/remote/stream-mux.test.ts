@@ -38,6 +38,7 @@ function createLinkedMuxes(
     initiatorOnIncoming?: (request: MuxIncomingRequest) => void | Promise<void>
     responderOnIncoming?: (request: MuxIncomingRequest) => void | Promise<void>
     initiatorWindow?: number
+    initiatorBackpressure?: Pick<StreamMuxTransport, 'buffered' | 'drained'>
     responderWindow?: number
     creditThreshold?: number
     maxStreams?: number
@@ -58,6 +59,7 @@ function createLinkedMuxes(
   }
 
   const initiatorTransport: StreamMuxTransport = {
+    ...options.initiatorBackpressure,
     sendJson: async (message) => {
       wire.push({ from: 'initiator', kind: 'json', message })
       deliver(() => peer.responder?.handleJson(structuredClone(message)))
@@ -598,6 +600,52 @@ describe('StreamMux 单流信用流控与多路复用', () => {
     expect(initiator.activeCount).toBe(0)
     expect(responder.activeCount).toBe(0)
   })
+
+  it.each(['abort', 'cancel'] as const)(
+    'settles a write on %s while the transport is still draining',
+    async (action) => {
+      const draining = Promise.withResolvers<void>()
+      const started = Promise.withResolvers<void>()
+      const { initiator, responder, wire } = createLinkedMuxes({
+        initiatorBackpressure: {
+          buffered: () => 1024 * 1024,
+          drained: () => {
+            started.resolve()
+            return draining.promise
+          },
+        },
+        responderOnIncoming: (request) => {
+          request.accept()
+        },
+      })
+      const stream = await initiator.openStream({ kind: 'core', service: 'sync' })
+      const controller = new AbortController()
+      const write = stream.write(new Uint8Array([1]), { signal: controller.signal })
+      let failure: unknown
+      void write.catch((error: unknown) => {
+        failure = error
+      })
+      try {
+        await started.promise
+        const ended = stream.end()
+        if (action === 'abort') controller.abort()
+        else await stream.cancel({ code: 'forbidden', message: 'Transfer cancelled' })
+        await new Promise<void>((resolve) => setImmediate(resolve))
+
+        expect(failure).toMatchObject(
+          action === 'abort' ? { name: 'AbortError' } : { code: 'forbidden' },
+        )
+        await ended
+        expect(stream.localEnded).toBe(action === 'abort')
+        expect(wire.some(({ message }) => message?.type === 'stream.end')).toBe(action === 'abort')
+        expect(wire.some(({ kind }) => kind === 'bytes')).toBe(false)
+      } finally {
+        draining.resolve()
+        initiator.close()
+        responder.close()
+      }
+    },
+  )
 
   it('拒绝非法帧、超额字节、错误流 ID 奇偶性及超过并发上限的开流请求', async () => {
     const { initiator, responder, invalidResponder } = createLinkedMuxes({

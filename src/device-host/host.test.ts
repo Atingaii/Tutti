@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DeviceCall, DeviceCallAnswer } from '@shared/device-agent'
-import type { DeviceEvent, DeviceInput } from '@shared/device-host'
+import { DEVICE_FLOW, type DeviceEvent, type DeviceInput } from '@shared/device-host'
 import type { DeviceHostToMain, MainToDeviceHost } from '@shared/host-control'
 import type { FromPort } from '@shared/port-rpc'
 import type { PortDevice } from '@shared/remote/device'
@@ -446,6 +446,29 @@ describe('device access by session', () => {
     await devices.list()
     await refused(devices.watch('port', EMULATOR.id, 's1'))
     await refused(devices.screenshot(EMULATOR.id, 's1'))
+  })
+
+  it('keeps stream setup frames within the watch window and resumes with current metadata', async () => {
+    const devices = manager()
+    await devices.open(EMULATOR.id, 's1')
+    await devices.watch('own', EMULATOR.id, 's1')
+    const driver = fake.drivers[0]!.events!
+    const sent = () =>
+      events.flatMap(({ port, event }) =>
+        port === 'own' && event.type === 'device.frame' ? [event.seq] : [],
+      )
+    const payload = new Uint8Array([1])
+    const size = DEVICE_FLOW.window
+    for (let i = 0; i < size; i++) driver.frame('key', payload)
+    driver.frame('description', payload)
+    driver.frame('description', payload)
+    driver.frame('seed', payload)
+    expect(sent()).toHaveLength(size)
+    devices.ack('own', EMULATOR.id, 1, 's1')
+    expect(sent().slice(size)).toEqual([size + 2])
+    devices.ack('own', EMULATOR.id, size, 's1')
+    driver.frame('key', payload)
+    expect(sent().slice(size)).toEqual([size + 2, size + 3, size + 4])
   })
 
   it('stops sending frames to a session once it lets go of the device', async () => {

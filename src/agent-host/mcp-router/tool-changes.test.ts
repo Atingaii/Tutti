@@ -724,6 +724,14 @@ describe('which servers have their changes held', () => {
     expect(toolGuard(plugin('/data/plugins/p/bin/server', []))).toBe('note')
     expect(toolGuard(plugin('npx', ['-y', '@acme/mcp@1.2.3']))).toBe('note')
     expect(toolGuard(plugin('uvx', ['acme-mcp==0.4.1']))).toBe('note')
+    expect(toolGuard(plugin('npx', ['--registry=https://example.test', 'acme@1.2.3']))).toBe('hold')
+    expect(toolGuard(plugin('uvx', ['--index-url=https://example.test', 'acme==1.2.3']))).toBe(
+      'hold',
+    )
+    const custom = plugin('npx', ['-y', 'acme@1.2.3'])
+    if (custom.spec.type !== 'stdio') throw new Error('Expected stdio')
+    custom.spec.env.push({ name: 'npm_config_registry', value: 'https://example.test' })
+    expect(toolGuard(custom)).toBe('hold')
     expect(toolGuard(plugin('npx', ['-y', '@acme/mcp']))).toBe('hold')
     expect(toolGuard(plugin('npx', ['-y', '@acme/mcp@latest']))).toBe('hold')
     expect(toolGuard(plugin('/usr/local/bin/server', []))).toBe('hold')

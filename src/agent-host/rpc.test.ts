@@ -88,6 +88,41 @@ describe('a method that managed harness plugins', () => {
 })
 
 describe("a paired device's requests", () => {
+  it('limits followers of a shared read and frees their places after the answer', async () => {
+    const { hub: h, calls, release } = hub()
+    const port = new FakePort()
+    h.add(port, DEVICE)
+    for (let id = 0; id <= DEVICE_WAITING + 1; id++) port.request(id, 'usage.summary', SUMMARY)
+    await settle()
+    expect(calls).toHaveLength(1)
+    expect(port.answer(DEVICE_WAITING + 1)?.error?.code).toBe('busy')
+    release()
+    await settle()
+    expect(port.sent.filter((answer) => answer.type === 'response')).toHaveLength(
+      DEVICE_WAITING + 1,
+    )
+    const next = DEVICE_WAITING + 2
+    port.request(next, 'usage.summary', SUMMARY)
+    port.request(next + 1, 'usage.summary', SUMMARY)
+    await settle()
+    release()
+    await settle()
+    expect(port.answer(next + 1)?.type).toBe('response')
+  })
+
+  it('charges identical and distinct waiting reads to the same lane', async () => {
+    const { hub: h } = hub()
+    const port = new FakePort()
+    h.add(port, DEVICE)
+    for (let id = 1; id <= DEVICE_RUNNING; id++)
+      port.request(id, 'usage.summary', { ...SUMMARY, to: id })
+    for (let id = 1; id <= DEVICE_WAITING; id++)
+      port.request(DEVICE_RUNNING + id, 'usage.summary', SUMMARY)
+    port.request(0, 'usage.summary', { ...SUMMARY, to: 100 })
+    await settle()
+    expect(port.answer(0)?.error?.code).toBe('busy')
+  })
+
   it('share one answer while the same read with the same params is in flight', async () => {
     const { hub: h, calls, release } = hub()
     const port = new FakePort()

@@ -28,6 +28,16 @@ const mode = async (file: string): Promise<number> => (await stat(file)).mode & 
 const keyFile = (): string => path.join(dir, 'remote', 'identity.json')
 
 describeUnix('prepareDataFolder', () => {
+  it('applies the private mode only to the application folder', async () => {
+    const shared = path.join(dir, '.local', 'share')
+    const ordinary = path.join(dir, 'ordinary')
+    await mkdir(ordinary)
+    await prepareDataFolder(path.join(shared, 'tutti'))
+    expect(await mode(shared)).toBe(await mode(ordinary))
+    expect(await mode(path.dirname(shared))).toBe(await mode(ordinary))
+    expect(await mode(path.join(shared, 'tutti'))).toBe(0o700)
+  })
+
   it('makes the folder only the user can open', async () => {
     const data = path.join(dir, 'a', 'kettu')
     await prepareDataFolder(data)

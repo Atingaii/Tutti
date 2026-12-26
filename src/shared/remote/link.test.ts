@@ -4,6 +4,7 @@ import { Channel, MAX_MESSAGE, type ChannelMessage } from './channel'
 import { HandshakeDropped } from './device-channel'
 import { generateKeyPair, Handshake } from './noise'
 import { hello, HostLink, type LinkState, type Opened } from './link'
+import { PROBE_TIMEOUT_MS } from './paths'
 import { RESPONSE_STREAM_FEATURE, type Welcome } from './protocol'
 import type { Transport } from './transport'
 
@@ -268,6 +269,103 @@ describe('HostLink stop lifecycle (#5987)', () => {
     expect(channelClosed).toBe(1)
     expect(link.state.kind).toBe('connecting')
     expect(link.currentRoute).toBeNull()
+  })
+})
+
+describe('HostLink dial deadlines', () => {
+  const stalledTransport = (): Transport => ({
+    send: vi.fn(),
+    buffered: () => 0,
+    drained: async () => {},
+    pause: () => {},
+    resume: () => {},
+    onMessage: () => {},
+    onClose: () => {},
+    close: vi.fn(),
+  })
+
+  it('retries after a stalled dial and closes its late transport', async () => {
+    const stalled = Promise.withResolvers<Transport>()
+    const dial = vi
+      .fn<(signal?: AbortSignal) => Promise<Transport>>()
+      .mockImplementationOnce(() => stalled.promise)
+      .mockRejectedValue(new Error('Offline'))
+    const link = new HostLink({
+      hostKey: (await generateKeyPair()).publicKey,
+      key: await generateKeyPair(),
+      hello: hello({ kind: 'web', version: '1', platform: 'linux' }),
+      retryDelay: () => 20,
+      dial,
+    })
+
+    vi.useFakeTimers()
+    try {
+      link.start()
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(dial).toHaveBeenCalledTimes(1)
+      expect(dial.mock.calls[0]?.[0]?.aborted).toBe(true)
+      await vi.advanceTimersByTimeAsync(20)
+      expect(dial).toHaveBeenCalledTimes(2)
+      const transport = stalledTransport()
+      stalled.resolve(transport)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(transport.close).toHaveBeenCalledOnce()
+      expect(transport.send).not.toHaveBeenCalled()
+    } finally {
+      link.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('finishes a route comparison within the probe deadline when a dial stalls', async () => {
+    const stalled = Promise.withResolvers<Transport>()
+    const dial = vi.fn(() => stalled.promise)
+    const leave = vi.fn()
+    const current = { key: 'current', relay: true, dial: async () => stalledTransport() }
+    const link = new HostLink({
+      hostKey: (await generateKeyPair()).publicKey,
+      key: await generateKeyPair(),
+      hello: hello({ kind: 'web', version: '1', platform: 'linux' }),
+      dial: current.dial,
+      routes: () => [current, { key: 'candidate', relay: true, dial }],
+      adopt: {
+        opened: {
+          transport: stalledTransport(),
+          channel: {
+            handshakeHash: new Uint8Array(32),
+            handshakeMs: 1,
+            onMessage: () => {},
+            onBytes: () => {},
+            closed: new Promise<void>(() => {}),
+            send: async () => {},
+            sendBytes: async () => {},
+            buffered: () => 0,
+            drained: async () => {},
+            close: () => {},
+          },
+        },
+        welcome: { ...makeWelcome(), resume: 'fixture' },
+        later: [],
+        route: current,
+      },
+    })
+
+    vi.useFakeTimers()
+    try {
+      link.start()
+      link.drained(current.key, leave)
+      expect(dial).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS)
+      expect(leave).toHaveBeenCalledOnce()
+      const transport = stalledTransport()
+      stalled.resolve(transport)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(transport.close).toHaveBeenCalledOnce()
+      expect(transport.send).not.toHaveBeenCalled()
+    } finally {
+      link.stop()
+      vi.useRealTimers()
+    }
   })
 })
 

@@ -190,9 +190,107 @@ describe('ACP v2 terminals and metadata patches', () => {
     expect(tail?.truncated).toBe(true)
     expect(Buffer.byteLength(tail!.output, 'utf8')).toBe(TASK_OUTPUT_BYTES)
   })
+
+  it('reads the exact retained window across an output wrap, including split UTF-16 pairs', () => {
+    const tracker = new V2TerminalTracker()
+    const terminalId = 't1'
+    const limit = 256 * 1024
+    tracker.applyUpdate(
+      's1',
+      { terminalId, output: { data: Buffer.from('x'.repeat(limit - 1)).toString('base64') } },
+      1,
+    )
+    for (const text of ['😀', ' done']) {
+      tracker.applyChunk('s1', { terminalId, data: Buffer.from(text).toString('base64') }, 2)
+    }
+
+    const suffix = '😀 done'
+    const prefix = 'x'.repeat(limit - suffix.length)
+    const bytes = Buffer.byteLength(prefix + suffix)
+    expect(tracker.readLogSlice('s1', terminalId, { maxBytes: 512 * 1024 })).toEqual({
+      output: prefix + suffix,
+      startOffset: 0,
+      endOffset: bytes,
+      totalBytes: bytes,
+      hasEarlier: true,
+    })
+    expect(tracker.readTail('s1', terminalId)).toEqual({
+      output: 'x'.repeat(TASK_OUTPUT_BYTES - Buffer.byteLength(suffix)) + suffix,
+      truncated: true,
+    })
+  })
+
+  it('evicts the least recently used exited terminal without dropping active terminal output', () => {
+    const tracker = new V2TerminalTracker()
+    const active = { terminalId: 'active', data: Buffer.from('still running').toString('base64') }
+    const exit = (terminalId: string) =>
+      tracker.applyUpdate('s1', { terminalId, exitStatus: { exitCode: 0 } }, 2)
+
+    tracker.applyChunk('s1', active, 1)
+    tracker.applyChunk('s2', { ...active, terminalId: 'exited-1' }, 1)
+    exit('active')
+    tracker.applyUpdate('s1', { terminalId: 'active', exitStatus: null }, 3)
+    for (let i = 0; i < 32; i++) exit(`exited-${i}`)
+    expect(tracker.readTail('s1', 'exited-0')).toEqual({ output: '', truncated: false })
+    exit('newest')
+
+    expect(tracker.readLogSlice('s1', 'exited-1')).toBeNull()
+    expect(tracker.readTail('s1', 'exited-0')).toEqual({ output: '', truncated: false })
+    expect(tracker.readTail('s1', 'newest')).toEqual({ output: '', truncated: false })
+    tracker.applyChunk('s1', { ...active, data: Buffer.from('!').toString('base64') }, 4)
+    expect(tracker.readTail('s1', 'active')).toEqual({ output: 'still running!', truncated: false })
+    expect(tracker.readTail('s2', 'exited-1')).toEqual({
+      output: 'still running',
+      truncated: false,
+    })
+  })
 })
 
 describe('ACP v2 mapper', () => {
+  it('renders existing terminal output when linked, then replaces snapshots and emits chunk deltas', () => {
+    const state = makeTarget()
+    const terminals = new V2TerminalTracker()
+    const terminalId = 'terminal'
+    const apply = (update: Parameters<typeof mapV2SessionUpdate>[0]) => {
+      const output = mapV2SessionUpdate(update, state.context(), { sessionId: 's1', terminals })
+      state.target.apply(output)
+      return output.patches
+    }
+    const chunk = (text: string) =>
+      apply({
+        sessionUpdate: 'terminal_output_chunk',
+        terminalId,
+        data: Buffer.from(text).toString('base64'),
+      })
+    const snapshot = (text: string | null) =>
+      apply({
+        sessionUpdate: 'terminal_update',
+        terminalId,
+        output: text === null ? null : { data: Buffer.from(text).toString('base64') },
+      })
+
+    expect(chunk('before link')).toEqual([])
+    apply({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'run',
+      title: 'Run command',
+      status: 'in_progress',
+      content: [{ type: 'terminal', terminalId }],
+    })
+    expect(state.entries()).toMatchObject([{ content: [{ markdown: '```\nbefore link\n```' }] }])
+
+    snapshot('replacement')
+    expect(chunk(' and delta')).toEqual([
+      { op: 'entry.appendOutput', id: 't:run', text: ' and delta' },
+    ])
+    expect(state.entries()).toMatchObject([
+      { content: [{ markdown: '```\nreplacement and delta\n```' }] },
+    ])
+    snapshot(null)
+    expect(state.entries()).toMatchObject([{ content: [] }])
+    expect(terminals.readTail('s1', terminalId)).toEqual({ output: '', truncated: false })
+  })
+
   it('supports whole-message upsert, chunk append, null clear, and omitted-content no-op', () => {
     const state = makeTarget()
     state.target.apply(

@@ -103,6 +103,22 @@ describe('settings persistence', () => {
     await store.flush({ throwOnError: true })
     expect(JSON.parse(await readFile(file, 'utf8')).proxy).toEqual({ mode: 'off' })
   })
+
+  it('preserves an external edit made while a settings write is pending', async () => {
+    const store = await SettingsStore.load(dir)
+    store.update({ proxy: { mode: 'off' } })
+    await store.flush({ throwOnError: true })
+
+    store.update({ appearance: { codeSize: 'large' } })
+    const external = '{ "version": 99999 }'
+    await save(external)
+
+    await expect(store.flush({ throwOnError: true })).rejects.toThrow(
+      /settings\.json changed outside Tutti/,
+    )
+    expect(await readFile(join(dir, 'settings.json'), 'utf8')).toBe(external)
+    expect(store.get().appearance.codeSize).toBe('large')
+  })
 })
 
 describe('desktop update consent on load', () => {

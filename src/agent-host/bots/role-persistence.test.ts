@@ -365,7 +365,8 @@ describe('Bot ROLE.md 解耦落盘与外部编辑冲突保护 (#4639)', () => {
 
     const asks: BotAsk[] = []
     const settled: BotChangeOutcome[] = []
-    let resolveAnswer!: (answer: BotAnswer) => void
+    const requested = Promise.withResolvers<void>()
+    const answer = Promise.withResolvers<BotAnswer>()
 
     const tools = new BotTools({
       list: () => manager.list(),
@@ -388,12 +389,8 @@ describe('Bot ROLE.md 解耦落盘与外部编辑冲突保护 (#4639)', () => {
       agents: () => [claudeCode()],
       ask: (_sessionId, ask) => {
         asks.push(ask)
-        return {
-          entryId: 'entry-role-1',
-          answer: new Promise<BotAnswer>((resolve) => {
-            resolveAnswer = resolve
-          }),
-        }
+        requested.resolve()
+        return { entryId: 'entry-role-1', answer: answer.promise }
       },
       settle: (_sessionId, _entryId, outcome) => {
         settled.push(outcome)
@@ -405,7 +402,7 @@ describe('Bot ROLE.md 解耦落盘与外部编辑冲突保护 (#4639)', () => {
       roleMarkdown: '# V2 Bot 提议的新职责',
     })
 
-    await new Promise((r) => setTimeout(r, 10))
+    await Promise.race([requested.promise, callPromise])
     expect(asks).toHaveLength(1)
     // 附带 expectedRoleHash 后仍应识别为纯角色修改卡片（role_edit）
     expect(asks[0]?.action).toBe('role_edit')
@@ -416,9 +413,10 @@ describe('Bot ROLE.md 解耦落盘与外部编辑冲突保护 (#4639)', () => {
     await manager.get(bot.id)
 
     // 用户点击同意审批卡
-    resolveAnswer({ decision: 'confirm' })
+    answer.resolve({ decision: 'confirm' })
     const result = await callPromise
 
+    expect(asks).toHaveLength(1)
     expect(result.isError).toBe(true)
     expect(settled).toHaveLength(1)
     expect(settled[0]).toMatchObject({ kind: 'failed', reason: 'role_conflict' })

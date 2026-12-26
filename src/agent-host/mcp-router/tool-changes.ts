@@ -44,6 +44,10 @@ export const MAX_TOOLS_BYTES = 8 * 1024 * 1024
 
 const REGISTRY_ID = /^[A-Za-z0-9.-]+\/[A-Za-z0-9._-]+$/
 const PACKAGE_RUNNERS = new Set(['npx', 'bunx', 'uvx', 'pnpx'])
+const RUNNER_SWITCHES = new Set(['-y', '--yes', '-q', '--quiet', '--silent', '--offline'])
+const PACKAGE_ENV = /^(?:npm_config_|pnpm_|yarn_|bun_|uv_|pip_)/i
+const PACKAGE_SOURCE =
+  /^--(?:registry|index|default-index|index-url|extra-index-url|find-links|from|package|userconfig|globalconfig)(?:=|$)/i
 const EXACT_NPM = /^(@[a-z0-9._~-]+\/)?[a-z0-9._~-]+@\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/i
 const EXACT_PYPI = /^[A-Za-z0-9._-]+==\d+(?:\.\d+)*(?:[-+.][0-9A-Za-z.-]+)?$/
 
@@ -61,8 +65,15 @@ export function pinnedPluginServer(server: MarketServer): boolean {
   }
   const runner = path.basename(command).replace(/\.(cmd|exe)$/i, '')
   if (!PACKAGE_RUNNERS.has(runner)) return false
-  const target = args.find((arg) => !arg.startsWith('-'))
-  return target !== undefined && (EXACT_NPM.test(target) || EXACT_PYPI.test(target))
+  // A version is meaningful only for the expected package source.
+  if (
+    env.some(({ name }) => PACKAGE_ENV.test(name)) ||
+    args.some((arg) => PACKAGE_SOURCE.test(arg))
+  ) {
+    return false
+  }
+  const target = args.find((arg) => !RUNNER_SWITCHES.has(arg))
+  return target !== undefined && (runner === 'uvx' ? EXACT_PYPI : EXACT_NPM).test(target)
 }
 
 /**

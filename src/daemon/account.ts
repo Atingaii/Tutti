@@ -63,7 +63,13 @@ export async function login(deps: AccountCommandDeps): Promise<number> {
   const { api, write } = deps
   const wait = deps.wait ?? ((ms, signal) => sleep(ms, undefined, { signal }))
   const now = deps.now ?? Date.now
+  const stopped = (): number => {
+    write('\nStopped; nothing was signed in.\n')
+    return 130
+  }
+  if (deps.signal.aborted) return stopped()
   const existing = await readAccount(deps.file, deps.error)
+  if (deps.signal.aborted) return stopped()
   if (existing) {
     const logout = deps.marketplace ? 'kettu-workspace marketplace-logout' : 'kettu logout'
     write(
@@ -73,8 +79,12 @@ export async function login(deps: AccountCommandDeps): Promise<number> {
   }
   let code
   try {
-    code = await api.startDevice(await deps.clientInfo())
+    const client = await deps.clientInfo()
+    deps.signal.throwIfAborted()
+    code = await api.startDevice(client)
+    deps.signal.throwIfAborted()
   } catch (error) {
+    if (deps.signal.aborted) return stopped()
     deps.error(`Could not start signing in: ${message(error)}`)
     return 1
   }
@@ -95,9 +105,9 @@ export async function login(deps: AccountCommandDeps): Promise<number> {
   for (;;) {
     try {
       await wait(Math.max(0, Math.min(interval * 1000, deadline - now())), deps.signal)
+      deps.signal.throwIfAborted()
     } catch {
-      write('\nStopped; nothing was signed in.\n')
-      return 130
+      return stopped()
     }
     if (now() >= deadline) {
       deps.error('The code expired before the sign-in was confirmed. Run kettu login again.')
@@ -107,6 +117,7 @@ export async function login(deps: AccountCommandDeps): Promise<number> {
     try {
       tokens = await api.pollDevice(code.deviceCode)
     } catch (error) {
+      if (deps.signal.aborted) return stopped()
       if (error instanceof AccountNetworkError) {
         if (!unreachable) deps.error(`Could not reach the account service; still trying`)
         unreachable = true
@@ -139,15 +150,20 @@ export async function login(deps: AccountCommandDeps): Promise<number> {
     }
     let me: Me
     try {
+      deps.signal.throwIfAborted()
       me = await api.me(tokens.accessToken)
+      deps.signal.throwIfAborted()
+      const sealed = await sealToken(tokens.refreshToken, deps.cipher)
+      deps.signal.throwIfAborted()
       await writeAccount(deps.file, {
         profile: me.account,
         subscription: me.subscription,
-        ...(await sealToken(tokens.refreshToken, deps.cipher)),
+        ...sealed,
       })
     } catch (error) {
       // Not kept here, so the sign-in the service just made is ended there too.
       await api.revoke(DAEMON_CLIENT, tokens.refreshToken).catch(() => undefined)
+      if (deps.signal.aborted) return stopped()
       deps.error(`Could not finish signing in: ${message(error)}`)
       return 1
     }

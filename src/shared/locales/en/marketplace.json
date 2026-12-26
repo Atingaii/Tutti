@@ -988,7 +988,7 @@
   "community": {
     "skillNote": "Tutti downloads it from the Tutti Marketplace, checks every file, keeps it on this computer and hands it to these agents when a session starts.",
     "signedOut": "Sign in to Tutti to see what the community published.",
-    "servicesOff": "Turn on Tutti’s services to see what the community published.",
+    "servicesOff": "Tutti’s community catalog is off. You can still browse the MCP Registry and connect to individual servers.",
     "signIn": "Sign in",
     "openAgain": "Open again",
     "openAccount": "Account settings",

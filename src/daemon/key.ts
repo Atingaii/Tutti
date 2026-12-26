@@ -26,8 +26,10 @@ export async function privateFolder(folder: string): Promise<void> {
 }
 
 /** Creates the data folder, or narrows an existing one, so only the user can open it. */
-export function prepareDataFolder(data: string): Promise<void> {
-  return privateFolder(data)
+export async function prepareDataFolder(data: string): Promise<void> {
+  // A shared parent such as ~/.local/share should follow the user's umask.
+  await mkdir(path.dirname(path.resolve(data)), { recursive: true })
+  await privateFolder(data)
 }
 
 export const NO_SYSTEM_ENCRYPTION: IdentityCipher = {

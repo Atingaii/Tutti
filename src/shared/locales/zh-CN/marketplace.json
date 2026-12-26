@@ -963,7 +963,7 @@
   "community": {
     "skillNote": "Tutti 从 Tutti 市场下载它、逐个核对文件，存在这台电脑上，开会话时交给这些智能体。",
     "signedOut": "登录 Tutti 后能看到社区发布的。",
-    "servicesOff": "打开 Tutti 的服务后能看到社区发布的。",
+    "servicesOff": "Tutti 社区目录已关闭。你仍可浏览 MCP 注册表并自行连接服务器。",
     "signIn": "登录",
     "openAgain": "再次打开",
     "openAccount": "账号设置",

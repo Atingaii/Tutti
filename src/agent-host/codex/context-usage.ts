@@ -7,6 +7,7 @@
 //    `last_usage_includes_reasoning` is not true.
 // 2. Unreported history items appended after the last model-generated output covered by server
 //    usage (especially large tool call outputs before the next model request completes).
+// A `token_usage_record` can bill remote compaction while `token_count` reports no active usage.
 
 import { stat } from 'node:fs/promises'
 import { findCodexRollout } from '../model-requests/codex'
@@ -342,7 +343,6 @@ export class CodexContextAccumulator {
     const relevant =
       head.includes('"response_item"') ||
       head.includes('"token_count"') ||
-      head.includes('"token_usage_record"') ||
       head.includes('"compacted"') ||
       head.includes('"event_msg"')
     if (!relevant) return
@@ -392,19 +392,6 @@ export class CodexContextAccumulator {
       this.lastTokens = null
       this.compactedPending = true
       this.lastTotalSignature = null
-      return
-    }
-
-    if (type === 'token_usage_record') {
-      const usage = asRecord(payload.usage)
-      if (!usage) return
-      const inputTokens = asNumber(usage.input_tokens) ?? 0
-      const outputTokens = asNumber(usage.output_tokens) ?? 0
-      const totalTokens = asNumber(usage.total_tokens)
-      if (totalTokens === null || (inputTokens === 0 && outputTokens === 0)) return
-      this.lastTokens = totalTokens
-      this.lastServerReportedUsageItemCount = this.lastModelOutputItemCount
-      this.compactedPending = false
       return
     }
 

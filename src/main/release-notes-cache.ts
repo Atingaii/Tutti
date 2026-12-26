@@ -125,7 +125,7 @@ export class ReleaseNotesCache {
   private readonly entries = new Map<string, CachedReleaseNotesEntry>()
   /** Versions written in this process so a slower initial disk load never overwrites newer data. */
   private readonly writtenVersions = new Set<string>()
-  private loadPromise: Promise<void> | null = null
+  private loadPromise: Promise<boolean> | null = null
   private persistLoop: Promise<void> | null = null
   private persistRequested = false
 
@@ -140,8 +140,17 @@ export class ReleaseNotesCache {
   }
 
   /** Loads persisted entries from disk once, merging cleanly behind any in-memory writes. */
-  load(): Promise<void> {
-    this.loadPromise ??= this.readFromDisk()
+  async load(): Promise<void> {
+    if ((await this.loaded()) && this.persistRequested && !this.persistLoop) {
+      await this.schedulePersist()
+    }
+  }
+
+  private loaded(): Promise<boolean> {
+    this.loadPromise ??= this.readFromDisk().then((ready) => {
+      if (!ready) this.loadPromise = null
+      return ready
+    })
     return this.loadPromise
   }
 
@@ -222,6 +231,7 @@ export class ReleaseNotesCache {
   /** Resolves once any pending atomic write has completed. */
   async flush(): Promise<void> {
     if (this.persistLoop) await this.persistLoop
+    else if (this.persistRequested) await this.schedulePersist()
   }
 
   private putLru(entry: CachedReleaseNotesEntry): void {
@@ -238,12 +248,13 @@ export class ReleaseNotesCache {
     }
   }
 
-  private async readFromDisk(): Promise<void> {
+  private async readFromDisk(): Promise<boolean> {
     const read = await readJsonFile(this.filePath)
-    if (read.kind === 'missing') return
+    if (read.kind === 'missing') return true
     if (read.kind === 'unreadable') {
-      this.log.warn(`Ignoring unreadable release notes cache: ${read.reason}`)
-      return
+      this.log.warn(`Could not read release notes cache: ${read.reason}`)
+      // Recover malformed JSON as before. A temporary read error must not erase the disk entries.
+      return read.invalidJson === true
     }
     const raw = read.value
     if (
@@ -254,7 +265,7 @@ export class ReleaseNotesCache {
       !Array.isArray((raw as { entries?: unknown }).entries)
     ) {
       this.log.warn('Ignoring invalid release notes cache format')
-      return
+      return true
     }
 
     const diskEntries: CachedReleaseNotesEntry[] = []
@@ -291,6 +302,7 @@ export class ReleaseNotesCache {
       this.entries.set(merged.version, merged)
     }
     this.trim()
+    return true
   }
 
   private schedulePersist(): Promise<void> {
@@ -304,7 +316,7 @@ export class ReleaseNotesCache {
   }
 
   private async runPersistLoop(): Promise<void> {
-    await this.load()
+    if (!(await this.loaded())) return
     while (this.persistRequested) {
       this.persistRequested = false
       const payload: ReleaseNotesCacheFile = {

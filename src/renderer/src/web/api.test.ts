@@ -597,6 +597,94 @@ describe('webApi avatars and resync recovery', () => {
   })
 })
 
+describe('workspace navigation request boundary', () => {
+  const origin = 'https://workspace.test'
+
+  async function install(workspace = true) {
+    const worker = Object.assign(new EventTarget(), { location: { origin } })
+    const read = vi.fn<typeof fetch>()
+    vi.stubGlobal('self', worker)
+    vi.stubGlobal('__KETTU_WORKSPACE__', workspace)
+    vi.stubGlobal('navigator', { onLine: true })
+    vi.stubGlobal('fetch', read)
+    await import('./media-worker')
+
+    function send(overrides: Partial<Request> = {}) {
+      const request = {
+        url: origin + '/',
+        method: 'GET',
+        mode: 'navigate',
+        destination: 'document',
+        signal: new AbortController().signal,
+        headers: new Headers(),
+        ...overrides,
+      }
+      let response: Promise<Response> | undefined
+      worker.dispatchEvent(
+        Object.assign(new Event('fetch'), {
+          request,
+          respondWith(value: Promise<Response>) {
+            response = value
+          },
+        }),
+      )
+      return { request, response }
+    }
+    return { read, send }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it('retries only the unchanged top-level workspace read after a transport failure', async () => {
+    const { read, send } = await install()
+    for (const options of [
+      { url: origin + '/login' },
+      { url: origin + '/?notice=example' },
+      { url: origin + '/api/workspace' },
+      { url: 'https://other.test/' },
+      { method: 'POST' },
+      { method: 'HEAD' },
+      { destination: 'iframe' },
+      { mode: 'cors' },
+      { headers: new Headers({ Range: 'bytes=0-1' }) },
+      { headers: new Headers({ Authorization: 'fixture' }) },
+    ] satisfies Partial<Request>[]) {
+      expect(send(options).response).toBeUndefined()
+    }
+    expect(read).not.toHaveBeenCalled()
+    vi.useFakeTimers()
+    const result = new Response('ok')
+    read.mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce(result)
+    const { request, response } = send()
+    await vi.runAllTimersAsync()
+    expect(await response).toBe(result)
+    expect(read.mock.calls.map(([argument]) => argument === request)).toEqual([true, true])
+  })
+
+  it('leaves other web clients alone', async () => {
+    const { read, send } = await install(false)
+    expect(send().response).toBeUndefined()
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('honors HTTP failures and cancellation without replaying the navigation', async () => {
+    const { read, send } = await install()
+    const denied = new Response(null, { status: 403 })
+    read.mockResolvedValueOnce(denied)
+    expect(await send().response).toBe(denied)
+    const controller = new AbortController()
+    read.mockRejectedValueOnce(new TypeError('network'))
+    const { response } = send({ signal: controller.signal })
+    controller.abort()
+    await expect(response).rejects.toThrow()
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('browser remote desktop isolation', () => {
   afterEach(() => {
     vi.clearAllMocks()

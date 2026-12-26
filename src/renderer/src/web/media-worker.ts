@@ -1,6 +1,4 @@
-// The web client's service worker: it answers the page's media URLs, every part read by the page
-// that holds the channel, and lets every other request through untouched; and it shows the hosts'
-// Web Push.
+// Serve authorized media ranges, handle Web Push and recover interrupted workspace visits.
 
 import { mediaToken, respondMedia, type Part, type PartAsk } from './media-ranges'
 import { handlePush, type PushWorkerScope } from './push-worker'
@@ -45,12 +43,45 @@ worker.addEventListener('activate', (event) => event.waitUntil(worker.clients.cl
 worker.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
   if (url.origin !== worker.location.origin) return
+  const { request } = event
+  if (
+    __KETTU_WORKSPACE__ &&
+    request.mode === 'navigate' &&
+    request.destination === 'document' &&
+    request.method === 'GET' &&
+    request.url === worker.location.origin + '/' &&
+    !request.headers.has('range') &&
+    !request.headers.has('authorization')
+  ) {
+    event.respondWith(openWorkspace(request))
+    return
+  }
   const token = mediaToken(url.pathname)
   if (!token) return
   const answer = answerFor(event, token, url.searchParams.has('save'))
   event.respondWith(answer.then(({ response }) => response))
   event.waitUntil(answer.then(({ done }) => done))
 })
+
+// A returning browser can lose its first connection before the page can run.
+// Retry a quick transport failure once, never an HTTP response or a long timeout.
+async function openWorkspace(request: Request): Promise<Response> {
+  const start = performance.now()
+  try {
+    return await fetch(request)
+  } catch (error) {
+    if (
+      !(error instanceof TypeError) ||
+      request.signal.aborted ||
+      !navigator.onLine ||
+      performance.now() - start > 2_500
+    )
+      throw error
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    if (request.signal.aborted || !navigator.onLine) throw error
+    return fetch(request)
+  }
+}
 
 async function answerFor(event: FetchEvent, token: string, save: boolean) {
   const client = await pageOf(event.clientId, token)

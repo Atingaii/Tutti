@@ -1,34 +1,18 @@
 import { toNumber, unitOf, type ReplyCard } from '@shared/reply-cards'
 import { CardText, WaitRows } from './parts'
+import { comparableValues } from './quantities'
 
 const LIMIT = /^(?:上限|总量|总共|额度|限额|容量|limit|total|max|quota|capacity|of\b)/i
-const SCALE: Readonly<Record<string, number>> = {
-  B: 1,
-  KB: 1e3,
-  MB: 1e6,
-  GB: 1e9,
-  TB: 1e12,
-  KIB: 1024,
-  MIB: 1024 ** 2,
-  GIB: 1024 ** 3,
-  TIB: 1024 ** 4,
-  K: 1e3,
-  M: 1e6,
-  万: 1e4,
-  亿: 1e8,
-}
 const FULL = { bad: 90, warn: 75 }
 
 /** How many percent of `limit` are used, across units such as MB of GB. */
 function percentOf(used: string, limit: string): number {
-  const [a, b] = [toNumber(used), toNumber(limit)]
-  if (!Number.isFinite(b) || b === 0) return /%\s*$/.test(used) ? a : Number.NaN
-  const [from, to] = [unitOf(used).toUpperCase(), unitOf(limit).toUpperCase()]
-  const factor =
-    from !== '' && to !== '' && from !== to && SCALE[from] && SCALE[to]
-      ? SCALE[from] / SCALE[to]
-      : 1
-  return ((a * factor) / b) * 100
+  const maximum = toNumber(limit)
+  if (!Number.isFinite(maximum) || maximum === 0) {
+    return /%\s*$/.test(used) ? toNumber(used) : Number.NaN
+  }
+  const values = comparableValues([used, limit])
+  return values ? (values[0]! / values[1]!) * 100 : Number.NaN
 }
 
 /** How much of each limit is gone; only what is nearly full has a color of its own. */

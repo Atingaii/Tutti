@@ -23,7 +23,6 @@ import {
   parseReplyCard,
   replyCardMarkdown,
   toNumber,
-  unitOf,
   type ReplyCard,
 } from '@shared/reply-cards'
 import {
@@ -40,6 +39,7 @@ import { EntryIdContext } from '../media/grants'
 import { answerOf, useSaidAfter, WAITS } from './answers'
 import { AppCard } from './app'
 import { Ask } from './ask'
+import { Bars } from './bars'
 import { CardContext, useCard, type CardPlace } from './card-context'
 import { Chart } from './chart'
 import { Checks } from './checks'
@@ -58,6 +58,7 @@ import { useCardSize, useMeasure } from './measure'
 import { CardText, Icon, StateIcon, Wait } from './parts'
 import { CardOrigin, SaveAsCard } from './own-card'
 import { Points } from './points'
+import { comparableValues } from './quantities'
 import { columnKinds, draftBody, hasNumbers, readFiles, stepStates } from './readers'
 import { sendFromCard } from './send'
 import { showNumber } from './series'
@@ -360,18 +361,13 @@ function TodoCount({ card }: { card: ReplyCard }) {
   return `${ticked.length} / ${card.rows.length}`
 }
 
-/** The table of a chart as a chart, or null when it holds no column of numbers. */
-function chartOf(card: ReplyCard): ReplyCard | null {
+function chartOf(card: ReplyCard) {
   if (!card.head || card.rows.length < 2) return null
   const column = columnKinds(card).findIndex((kind) => kind === 'number' || kind === 'bar')
   if (column < 0) return null
-  return {
-    ...card,
-    type: 'chart',
-    head: [card.head[0]!, card.head[column]!],
-    rows: card.rows.map((row) => [row[0] ?? '', row[column] ?? '']),
-    set: { unit: unitOf(card.rows[0]![column]) },
-  }
+  const labels = card.rows.map((row) => row[column] ?? '')
+  const values = comparableValues(labels)
+  return values && { name: card.head[column]!, values, labels }
 }
 
 /** The card with its bare numbers as its chart writes them. */
@@ -475,7 +471,7 @@ function Body({ card, plain }: { card: ReplyCard; plain: boolean }) {
       return memory.view === 'table' ? <DataTable card={card} plain /> : <Stats card={card} />
     case 'table': {
       const chart = memory.view === 'chart' ? chartOf(card) : null
-      return chart ? <Chart card={chart} /> : <DataTable card={card} />
+      return chart ? <Bars card={card} table={chart} /> : <DataTable card={card} />
     }
     case 'checks':
       return <Checks card={card} />

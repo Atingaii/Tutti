@@ -3,6 +3,8 @@ import { REPLY_CARD_LANGUAGE } from './types'
 
 // Finds the cards' fences in a reply's Markdown.
 
+const FENCE = /^ {0,3}(`{3,}|~{3,})/
+const TABLE_ROW = /^ {0,3}\|/
 const OPENS = new RegExp(`^ {0,3}(\`{3,}|~{3,})[ \\t]*${REPLY_CARD_LANGUAGE}(?:[ \\t]+(.*))?$`, 'i')
 /** A quick no for the replies without any card. */
 const MAY_HOLD = new RegExp(`(?:\`{3}|~{3})[ \\t]*${REPLY_CARD_LANGUAGE}(?:[ \\t]|$)`, 'im')
@@ -19,13 +21,39 @@ export interface ReplyCardFence {
   /** The lines the fence takes, its marks included: from `start` up to `end`. */
   start: number
   end: number
+  /** A longer outer fence when the example inside uses the same marks. */
+  outerMark?: string
+}
+
+function nestedCodeEnd(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  mark: string,
+  closes: RegExp,
+): number {
+  let next = end + 1
+  if (codeNotesAt(lines.slice(next, next + 2)) === 0) {
+    while (TABLE_ROW.test(lines[next] ?? '')) next++
+  }
+  if (!closes.test(lines[next] ?? '')) return end
+
+  // A language-tagged inner opening and two closes disambiguate a nested code example.
+  for (let i = start + 1; i < end; i++) {
+    const line = lines[i]!
+    const inner = FENCE.exec(line)
+    if (inner?.[1] !== mark) continue
+    const info = line.slice(inner[0].length).trim()
+    if (info && (mark[0] !== '`' || !info.includes('`'))) return next
+  }
+  return end
 }
 
 /** The cards' fences in order; other fences are passed over, so a card shown as code stays code. */
 export function replyCardFences(lines: readonly string[]): ReplyCardFence[] {
   const fences: ReplyCardFence[] = []
   for (let i = 0; i < lines.length; i++) {
-    const other = /^ {0,3}(`{3,}|~{3,})/.exec(lines[i]!)
+    const other = FENCE.exec(lines[i]!)
     if (!other) continue
     const mark = other[1]!
     // Backticks in the info string make this an inline example, not a fenced block.
@@ -35,12 +63,22 @@ export function replyCardFences(lines: readonly string[]): ReplyCardFence[] {
     while (end < lines.length && !closes.test(lines[end]!)) end++
     const card = OPENS.exec(lines[i]!)
     if (card) {
+      const meta = card[2]?.trim() ?? ''
+      let outerMark: string | undefined
+      if (end < lines.length && replyCardName(meta) === 'code') {
+        const nested = nestedCodeEnd(lines, i, end, mark, closes)
+        if (nested > end) {
+          outerMark = mark[0]!.repeat(FENCE.exec(lines[end]!)![1]!.length + 1)
+          end = nested
+        }
+      }
       fences.push({
-        meta: card[2]?.trim() ?? '',
+        meta,
         source: lines.slice(i + 1, end).join('\n'),
         closed: end < lines.length,
         start: i,
         end: Math.min(lines.length, end + 1),
+        ...(outerMark && { outerMark }),
       })
     }
     i = end
@@ -48,16 +86,21 @@ export function replyCardFences(lines: readonly string[]): ReplyCardFence[] {
   return fences
 }
 
-const TABLE_ROW = /^ {0,3}\|/
 const ROW_WITHOUT_OUTER_PIPE = /^ {0,3}[^\s|>].*(?<!\\)\|/
 
-/** A model may close a card after its settings or code and write the table just below it. */
+/** Repairs a code card's nested fence and joins a table written just below a card. */
 export function joinCodeNotes(markdown: string, live = false): string {
-  if (!markdown.includes('|')) return markdown
   const newline = markdown.includes('\r\n') ? '\r\n' : '\n'
   const lines = markdown.split(/\r?\n/)
+  let changed = false
   for (const fence of replyCardFences(lines).reverse()) {
     if (!fence.closed) continue
+    if (fence.outerMark) {
+      changed = true
+      for (const at of [fence.start, fence.end - 1]) {
+        lines[at] = lines[at]!.replace(/`{3,}|~{3,}/, fence.outerMark)
+      }
+    }
     let from = fence.end
     while (from < lines.length && lines[from]!.trim() === '') from++
     const head = lines[from]
@@ -79,13 +122,17 @@ export function joinCodeNotes(markdown: string, live = false): string {
     // A moved closing fence would make an unfinished row look complete.
     const end = live && to === lines.length ? to - 1 : to
     if (!code && end < from + 3) {
-      if (live && to === lines.length) lines.splice(from)
+      if (live && to === lines.length) {
+        changed = true
+        lines.splice(from)
+      }
       continue
     }
     const table = lines.slice(from, end)
     const rows = row === TABLE_ROW ? table : table.map((line) => `| ${line}`)
     const close = fence.end - 1
+    changed = true
     lines.splice(close, to - close, rows.join(newline), lines[close]!)
   }
-  return lines.join(newline)
+  return changed ? lines.join(newline) : markdown
 }

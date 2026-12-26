@@ -32,6 +32,9 @@ export const useReplyRunsStore = create<ReplyRunsStore>()(() => ({
 const TAIL_LINES = 3
 const RAW_CHARS = 4096
 const TAIL_EVERY_MS = 150
+// Keys include the exact command. Bound the history copied by each tail update, keeping
+// live runs even when a long session has completed hundreds of commands.
+const HISTORY_LIMIT = 96
 // A command quicker than the host's look at the foreground never shows as busy; once this long
 // has passed without it, it has ended. Windows tells no foreground, so there it never ends early.
 const QUICK_END_MS = 1500
@@ -49,7 +52,17 @@ export function replyRunKey(sessionId: string, command: string): string {
 function update(key: string, change: Partial<ReplyRun>): void {
   useReplyRunsStore.setState((s) => {
     const run = s.byKey[key]
-    return run ? { byKey: { ...s.byKey, [key]: { ...run, ...change } } } : s
+    if (!run || (change.tail !== undefined && change.tail === run.tail)) return s
+    const byKey = { ...s.byKey, [key]: { ...run, ...change } }
+    if (change.endedAt != null) {
+      const finished = Object.keys(byKey).filter((id) => byKey[id]!.endedAt !== null)
+      for (const id of finished.slice(0, -HISTORY_LIMIT)) {
+        const { terminalId } = byKey[id]!
+        if (keyOf.get(terminalId) === id) forget(terminalId)
+        delete byKey[id]
+      }
+    }
+    return { byKey }
   })
 }
 
@@ -58,8 +71,11 @@ export function replyRunProblem(key: string, problem: string | null): void {
   useReplyRunsStore.setState((s) => {
     if ((s.problems[key] ?? null) === problem) return s
     const problems = { ...s.problems }
-    if (problem === null) delete problems[key]
-    else problems[key] = problem
+    delete problems[key]
+    if (problem !== null) {
+      problems[key] = problem
+      for (const id of Object.keys(problems).slice(0, -HISTORY_LIMIT)) delete problems[id]
+    }
     return { problems }
   })
 }
@@ -94,12 +110,12 @@ export function replyRunStarted(
   keyOf.set(terminalId, key)
   const tail = plainTail(raw.get(terminalId) ?? '', TAIL_LINES)
   if (!raw.has(terminalId)) raw.set(terminalId, '')
-  useReplyRunsStore.setState((s) => ({
-    byKey: {
-      ...s.byKey,
-      [key]: { terminalId, notify, startedAt: Date.now(), endedAt: null, tail },
-    },
-  }))
+  useReplyRunsStore.setState((s) => {
+    const byKey = { ...s.byKey }
+    delete byKey[key]
+    byKey[key] = { terminalId, notify, startedAt: Date.now(), endedAt: null, tail }
+    return { byKey }
+  })
   // A quick command can be over before the run's answer.
   if (sawBusy.has(terminalId) && !busyNow.has(terminalId)) {
     update(key, { endedAt: Date.now() })

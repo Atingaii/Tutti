@@ -68,35 +68,41 @@ export interface ChangedFile {
 }
 
 const COUNTS = /[+−–-]\s*\d/
-const ONLY_KIND =
-  /^(?:新增|新建|修改|改动|删除|重命名|added|new|modified|changed|updated|deleted|removed)$/i
+const CHANGE_COLUMN = /^(?:change|status|action|kind|type|状态|变更(?:类型)?|操作|类型)$/i
+const NOTE_COLUMN = /^(?:notes?|description|details?|备注|注释|说明|描述|详情)$/i
 const count = (text: string, sign: RegExp): number =>
   Number((sign.exec(text)?.[1] ?? '0').replaceAll(',', ''))
 
+function fileChange(text: string): FileChange | null {
+  if (/^(?:新增|新建|added|new)$/i.test(text)) return 'added'
+  if (/^(?:删除|删掉|移除|deleted|removed)$/i.test(text)) return 'deleted'
+  if (/^(?:修改|改动|重命名|modified|changed|updated|renamed)$/i.test(text)) return 'modified'
+  return null
+}
+
 export function readFiles(card: ReplyCard): ChangedFile[] {
-  const found = (card.head ?? []).findIndex(
-    (_, i) => i > 0 && card.rows.some((row) => COUNTS.test(row[i] ?? '')),
+  const headers = card.head ?? []
+  const status = headers.findIndex((name, i) => i > 0 && CHANGE_COLUMN.test(name))
+  const counted = headers.findIndex(
+    (name, i) =>
+      i > 0 && !NOTE_COLUMN.test(name) && card.rows.some((row) => COUNTS.test(row[i] ?? '')),
   )
-  const column = Math.max(1, found)
+  const column = counted >= 0 ? counted : NOTE_COLUMN.test(headers[1] ?? '') ? -1 : 1
   return card.rows.map((row) => {
     const counts = row[column] ?? ''
-    const said = row.slice(1).join(' ')
     const added = count(counts, /\+\s*([\d,]+)/)
     const removed = count(counts, /[−–-]\s*([\d,]+)/)
-    const notes = row.filter(
-      (cell, i) => i > 0 && i !== column && cell !== '' && !ONLY_KIND.test(cell),
-    )
     const beside = counts.replace(/[+−–-]\s*[\d,]+|[,/，]/g, '').trim()
+    const change = fileChange(row[status] ?? '') ?? fileChange(beside) ?? 'modified'
+    const notes = row.filter(
+      (cell, i) => i > 0 && i !== column && cell !== '' && (i !== status || !fileChange(cell)),
+    )
     return {
       path: (row[0] ?? '').replace(/^\[([^\]]+)\]\([^)]*\)$/, '$1').replaceAll('`', ''),
-      change: /新增|新建|\badded\b|\bnew\b/i.test(said)
-        ? 'added'
-        : /删除|删掉|移除|\bdeleted\b|\bremoved\b/i.test(said) && added === 0
-          ? 'deleted'
-          : 'modified',
+      change: change === 'deleted' && added > 0 ? 'modified' : change,
       added,
       removed,
-      note: notes.join(' · ') || (ONLY_KIND.test(beside) ? '' : beside),
+      note: notes.join(' · ') || (fileChange(beside) ? '' : beside),
     }
   })
 }

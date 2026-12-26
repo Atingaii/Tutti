@@ -20,12 +20,14 @@ export const useAutoFixStore = create<AutoFixStore>(() => ({
   pending: {},
 }))
 
-const hostRevisions = new Map<string, number>()
+// The set is also the identity of the current read. Only events during that read can
+// restore a watch omitted by its snapshot.
+const snapshotChanges = new Map<string, Set<string>>()
 const closedRevisions = new Map<string, number>()
 
 export function receiveAutoFixWatch(hostId: string | null, watch: AutoFixWatch): void {
   const key = autoFixHostKey(hostId)
-  hostRevisions.set(key, (hostRevisions.get(key) ?? 0) + 1)
+  snapshotChanges.get(key)?.add(watch.prUrl)
   useAutoFixStore.setState((state) => {
     const prevHost = state.byHost[key] ?? {}
     return {
@@ -41,42 +43,41 @@ export function receiveAutoFixWatch(hostId: string | null, watch: AutoFixWatch):
 }
 
 export async function loadAutoFixSnapshot(hostId: string | null): Promise<void> {
+  const key = autoFixHostKey(hostId)
+  const changes = new Set<string>()
+  snapshotChanges.set(key, changes)
   try {
-    const key = autoFixHostKey(hostId)
-    const startRevision = hostRevisions.get(key) ?? 0
-    const startClosedRevision = closedRevisions.get(key) ?? 0
     const watches = await hostAt(hostId, 'autofix.snapshot', undefined)
-    if ((closedRevisions.get(key) ?? 0) !== startClosedRevision) return
+    if (snapshotChanges.get(key) !== changes) return
     const next: Record<string, AutoFixWatch> = {}
     for (const watch of watches) {
       next[watch.prUrl] = watch
     }
     useAutoFixStore.setState((state) => {
-      const merged: Record<string, AutoFixWatch> = { ...next }
-      if ((hostRevisions.get(key) ?? 0) !== startRevision) {
-        const current = state.byHost[key] ?? {}
-        for (const [url, existing] of Object.entries(current)) {
-          const fromSnapshot = merged[url]
-          if (!fromSnapshot || existing.updatedAt >= fromSnapshot.updatedAt) {
-            merged[url] = existing
-          }
+      for (const url of changes) {
+        const existing = state.byHost[key]?.[url]
+        const fromSnapshot = next[url]
+        if (existing && (!fromSnapshot || existing.updatedAt >= fromSnapshot.updatedAt)) {
+          next[url] = existing
         }
       }
       return {
         byHost: {
           ...state.byHost,
-          [key]: merged,
+          [key]: next,
         },
       }
     })
   } catch (error) {
     console.warn('Could not load AutoFix snapshot', error)
+  } finally {
+    if (snapshotChanges.get(key) === changes) snapshotChanges.delete(key)
   }
 }
 
 export function autoFixHostClosed(hostId: string | null): void {
   const key = autoFixHostKey(hostId)
-  hostRevisions.set(key, (hostRevisions.get(key) ?? 0) + 1)
+  snapshotChanges.delete(key)
   closedRevisions.set(key, (closedRevisions.get(key) ?? 0) + 1)
   const prefix = `${key}\0`
   useAutoFixStore.setState((state) => {
@@ -97,18 +98,23 @@ async function runAutoFixAction(
 ): Promise<AutoFixWatch | null> {
   const pKey = autoFixPendingKey(hostId, prUrl)
   if (useAutoFixStore.getState().pending[pKey]) return null
+  const key = autoFixHostKey(hostId)
+  const generation = closedRevisions.get(key)
   useAutoFixStore.setState((state) => ({
     pending: { ...state.pending, [pKey]: true },
   }))
   try {
     const watch = await action()
+    if (generation !== closedRevisions.get(key)) return null
     receiveAutoFixWatch(hostId, watch)
     return watch
   } catch (error) {
-    toast(errorMessage(error), undefined, { tone: 'warning' })
+    if (generation === closedRevisions.get(key))
+      toast(errorMessage(error), undefined, { tone: 'warning' })
     return null
   } finally {
     useAutoFixStore.setState((state) => {
+      if (generation !== closedRevisions.get(key)) return state
       const nextPending = { ...state.pending }
       delete nextPending[pKey]
       return { pending: nextPending }

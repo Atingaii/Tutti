@@ -81,11 +81,13 @@ function Tile({
 function Trend({ values, loud }: { values: readonly number[]; loud: boolean }) {
   if (values.length === 0) return null
   const [low, high] = [Math.min(...values), Math.max(...values)]
+  const range = high - low
+  const magnitude = Math.max(Math.abs(low), Math.abs(high))
   // Small changes stay small: only a real one fills the height.
-  const flat = high - low < Math.abs(high) * 0.2
+  const flat = range === 0 || range < magnitude * 0.2
   const points: Point[] = values.map((value, i) => [
     (i * 200) / (values.length - 1),
-    flat ? 20 - ((value - low) / (high || 1)) * 24 : 34 - ((value - low) / (high - low)) * 28,
+    flat ? 20 - ((value - low) / (magnitude || 1)) * 24 : 34 - ((value - low) / range) * 28,
   ])
   const line = curve(points)
   return (

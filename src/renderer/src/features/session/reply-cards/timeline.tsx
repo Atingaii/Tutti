@@ -53,13 +53,20 @@ function toneOf(cell: string): Tone {
   return null
 }
 const PLAIN_STATE = /^(?:正常|普通|已?完成|done|normal|ok|—|–|-)?$/i
-const RECOVERS = /恢复|復旧|recovered|restored|back to normal|resolved/i
+// Infer a recovery only from an affirmative status. A substring can mean "still unresolved".
+const RECOVERS =
+  /^(?:(?:service|system|api|incident|issue|problem)\s+(?:(?:is|has been|has)\s+)?)?(?:recovered|restored|back to normal|resolved)\b|^(?:服务|系统|问题|接口)?(?:已经|已)?(?:恢复正常|恢复|解决|修复|復旧)(?:$|[，。！\s])/i
 
 function readMoments(card: ReplyCard): Moment[] {
-  const moments = card.rows.map(([time = '', what = '', detail = '', state]): Moment => {
+  let down = false
+  return card.rows.map(([time = '', what = '', detail = '', state]): Moment => {
     const said = (state ?? detail).trim()
-    const tone = toneOf(said)
+    let tone = toneOf(said)
     const says = tone !== null || PLAIN_STATE.test(said) ? '' : said
+    if (down && !tone && (RECOVERS.test(what.trim()) || RECOVERS.test(detail.trim()))) {
+      tone = 'ok'
+    }
+    if (tone === 'bad' || tone === 'ok') down = tone === 'bad'
     return {
       time,
       what,
@@ -67,14 +74,6 @@ function readMoments(card: ReplyCard): Moment[] {
       tone,
     }
   })
-  const bad = moments.find(({ tone }) => tone === 'bad')
-  if (bad && !moments.some(({ tone }) => tone === 'ok')) {
-    const over = moments.findLast(
-      (moment) => moment.tone !== 'bad' && RECOVERS.test(moment.what + moment.detail),
-    )
-    if (over) over.tone = 'ok'
-  }
-  return moments
 }
 
 const isAgenda = (card: ReplyCard): boolean =>
@@ -91,9 +90,18 @@ export function TimelineTotal({ card }: { card: ReplyCard }) {
     return t('cards.time.agenda', { count: slots.length, span: span(busy) })
   }
   const moments = readMoments(card)
-  const bad = moments.findIndex(({ tone }) => tone === 'bad')
-  const over = moments.findLast(({ tone }, i) => tone === 'ok' && i > bad)
-  const lost = bad >= 0 && over ? minutesOf(over.time) - minutesOf(moments[bad]!.time) : 0
+  let start: number | undefined
+  let lost = 0
+  for (const { time, tone } of moments) {
+    if (tone === 'bad') start ??= minutesOf(time)
+    if (tone === 'ok' && start !== undefined) {
+      const elapsed = minutesOf(time) - start
+      if (!(elapsed >= 0)) return null
+      lost += elapsed
+      start = undefined
+    }
+  }
+  if (start !== undefined) return null
   if (lost > 0) return t('cards.time.down', { span: span(lost) })
   const clocks = moments.every(({ time }) => /^\d{1,2}:\d{2}$/.test(time.trim()))
   const took = minutesOf(moments.at(-1)?.time) - minutesOf(moments[0]?.time)
@@ -146,6 +154,7 @@ export function Timeline({ card }: { card: ReplyCard }) {
 interface Slot {
   from: number
   to: number
+  endClock: number
   what: string
   detail: string
   state: string
@@ -163,10 +172,12 @@ function readSlots(card: ReplyCard): Slot[] {
     const range = RANGE.exec(time)
     const from = minutesOf(range?.[1] ?? time)
     if (Number.isNaN(from)) return []
+    const endClock = range ? minutesOf(range[2]) : from
     return [
       {
         from,
-        to: Math.max(from, minutesOf(range?.[2] ?? time)),
+        to: endClock < from ? endClock + 24 * 60 : endClock,
+        endClock,
         what,
         detail,
         state: state.trim(),
@@ -234,7 +245,7 @@ function Agenda({ card }: { card: ReplyCard }) {
       <li key={i} data-when={on ? 'now' : now >= slot.to ? 'past' : undefined}>
         <time>
           {clockOf(slot.from)}
-          {slot.to > slot.from && <small>{clockOf(slot.to)}</small>}
+          {slot.to > slot.from && <small>{clockOf(slot.endClock)}</small>}
         </time>
         <div
           className="rc-slot"

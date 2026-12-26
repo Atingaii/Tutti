@@ -32,8 +32,10 @@ const ALIASES: Readonly<Record<string, readonly [type: string, kind?: string]>> 
 
 const SETTING = /^([a-z]+):\s*(.*)$/i
 /** The settings of the cards that carry text as it is, which ends them at the first other line. */
-const RAW_SETTING =
-  /^(title|file|lang|language|note|to|cc|subject|kind|submit|tone|height|src):\s*(.*)$/i
+const RAW_KEYS = 'title file lang language note to cc subject kind submit tone height src'.split(
+  ' ',
+)
+const RAW_SETTING = new RegExp(`^(${RAW_KEYS.join('|')}):\\s*(.*)$`, 'i')
 const RULE_ROW = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/
 
 const unquoted = (value: string): string => /^"([^"]*)"$/.exec(value.trim())?.[1] ?? value.trim()
@@ -63,15 +65,29 @@ function cellsOf(line: string): string[] {
   return cells
 }
 
-const NOTES_HEAD = /^\|\s*(?:mark|line|标记|标号|行|印)[^|]*\|/i
+const NOTES_HEAD = /^(?:marks?|lines?(?:\s+numbers?)?|标记|标号|行号?|印)$/i
+const NOTES_ROW = /^ {0,3}\|/
+const NOTES_NUMBER = /^[(（]?\d+[)）]?$/
 
 /** A union or pipeline beginning with a pipe is code unless a notes table actually starts. */
 export function codeNotesAt(lines: readonly string[], start = 0): number {
-  return lines.findIndex((line, i) => {
-    if (i < start || !NOTES_HEAD.test(line)) return false
-    const next = lines[i + 1] ?? ''
-    return (next.includes('|') && RULE_ROW.test(next)) || /^\|\s*\(?\d+\)?\s*\|/.test(next)
-  })
+  let end = lines.length - 1
+  while (end >= start && !lines[end]!.trim()) end--
+  let from = end
+  for (; from >= start; from--) {
+    const line = lines[from]!
+    if (!(NOTES_ROW.test(line) || (line.includes('|') && RULE_ROW.test(line)))) break
+  }
+  for (let i = from + 1; i < end; i++) {
+    const head = cellsOf(lines[i]!)
+    if (head.length < 2 || !NOTES_HEAD.test(head[0]!)) continue
+    const next = lines[i + 1]!
+    const cells = cellsOf(next)
+    if (cells.length === head.length && (RULE_ROW.test(next) || NOTES_NUMBER.test(cells[0]!))) {
+      return i
+    }
+  }
+  return -1
 }
 
 /** Outside the fence, only a Markdown table can complete a settings-only block. */
@@ -145,16 +161,21 @@ function readRaw(card: Draft, all: string[]): string[] {
       card.set[key!.toLowerCase()] = unquoted(value!)
     }
   }
-  if (/^(?:-{3,})?\s*$/.test(lines[at] ?? 'x')) at++
+  const code = card.type === 'code'
+  const first = lines[at] ?? ''
+  if ((at > 0 || !code) && at < lines.length && /^(?:-{3,})?\s*$/.test(first)) at++
   // The line being written may still turn out to be a setting.
-  else if (!card.done && at >= lines.length - 1) at = lines.length
+  else if (
+    !card.done &&
+    at >= lines.length - 1 &&
+    (!code || RAW_KEYS.some((key) => key.startsWith(first.toLowerCase())))
+  ) {
+    at = lines.length
+  }
   if (!card.done && /^`+$/.test(lines.at(-1) ?? '')) lines = lines.slice(0, -1)
-  const notes = card.type === 'code' ? codeNotesAt(lines, at) : -1
-  card.raw = lines
-    .slice(at, notes < 0 ? undefined : notes)
-    .join('\n')
-    .replace(/^(?:-{3,}|\s*```\w*)\s*\n/, '')
-    .replace(/\n\s*```\s*$/, '')
+  const notes = code ? codeNotesAt(lines, at) : -1
+  const raw = lines.slice(at, notes < 0 ? undefined : notes).join('\n')
+  card.raw = code ? raw : raw.replace(/^(?:-{3,}|\s*```\w*)\s*\n/, '').replace(/\n\s*```\s*$/, '')
   return notes < 0 ? [] : lines.slice(notes)
 }
 
@@ -247,7 +268,7 @@ function settle(card: Draft): void {
     }
   }
   // One point of a line with a note in brackets is the point to mark.
-  if (card.type === 'chart' && /line|area|column/.test(set.kind ?? '') && set.mark === undefined) {
+  if (card.type === 'chart' && /^(?:line|area)$/.test(set.kind ?? '') && set.mark === undefined) {
     const noted = rows.flatMap((row) => {
       const match = /^(.+?)\s*[（(](.+?)[)）]$/.exec(row[0] ?? '')
       return match ? [{ row, at: match[1]!, note: match[2]! }] : []

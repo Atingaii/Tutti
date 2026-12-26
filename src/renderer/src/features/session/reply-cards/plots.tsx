@@ -190,7 +190,7 @@ export function Lines({ card }: { card: ReplyCard }) {
   const plotHeight = height - top - 24
   const bottom = top + plotHeight
   const end = left + plotWidth
-  const y = (value: number) => top + plotHeight - ((value - low) / (high - low)) * plotHeight
+  const y = (value: number) => top + plotHeight - ((value - low) / (high - low || 1)) * plotHeight
   const x = (i: number) => left + (n > 1 ? (plotWidth * i) / (n - 1) : plotWidth / 2)
   const points = (values: readonly number[]): Point[] =>
     values.flatMap((value, i) => (Number.isFinite(value) ? [[x(i), y(value)] as const] : []))
@@ -390,17 +390,20 @@ export function Columns({ card }: { card: ReplyCard }) {
     return Number.isFinite(number) ? number : 0
   }
   const few = n <= 12 && (stacked || series.length === 1)
-  const sums = names.map((_, i) =>
-    stacked
-      ? series.reduce((sum, _s, s) => sum + Math.max(0, value(s, i)), 0)
-      : Math.max(...series.map((_s, s) => value(s, i))),
-  )
-  const lowest = stacked
-    ? 0
-    : Math.min(0, ...series.flatMap((_s, s) => names.map((_, i) => value(s, i))))
-  const marks = ticks(lowest, Math.max(0, ...sums), 3.6)
+  const bounds = names.map((_, i) => {
+    const values = series.map((_, s) => value(s, i))
+    return stacked
+      ? {
+          low: values.reduce((sum, v) => sum + Math.min(0, v), 0),
+          high: values.reduce((sum, v) => sum + Math.max(0, v), 0),
+        }
+      : { low: Math.min(0, ...values), high: Math.max(0, ...values) }
+  })
+  const lowest = Math.min(...bounds.map(({ low }) => low))
+  const highest = Math.max(...bounds.map(({ high }) => high))
+  const marks = ticks(lowest, highest, 3.6)
   const [low, high] = few
-    ? [lowest, Math.max(...sums, lowest === 0 ? 1e-9 : 0)]
+    ? [lowest, Math.max(highest, lowest === 0 ? 1e-9 : 0)]
     : [marks[0]!, marks.at(-1)!]
   const focus = focusOf(card, series.length === 1 ? names : series.map(({ name }) => name))
   // The part the card is about, else the one that ends largest, lies at the bottom of the ramp.
@@ -463,8 +466,13 @@ export function Columns({ card }: { card: ReplyCard }) {
           <Grid marks={marks} y={y} width={width} show={show} />
         )}
         {names.map((name, i) => {
-          let below = 0
-          const topmost = series.findLastIndex((_, s) => value(s, i) > 0)
+          const { low, high } = bounds[i]!
+          const labels = low < 0 ? (high > 0 ? [high, low] : [low]) : [high]
+          const totals = { negative: 0, positive: 0 }
+          const outer = {
+            negative: series.findLastIndex((_, s) => value(s, i) < 0),
+            positive: series.findLastIndex((_, s) => value(s, i) > 0),
+          }
           return (
             <g
               key={i}
@@ -474,17 +482,23 @@ export function Columns({ card }: { card: ReplyCard }) {
             >
               {series.map((_, s) => {
                 if (stacked) {
-                  const base = y(below)
-                  below += Math.max(0, value(s, i))
+                  const amount = value(s, i)
+                  if (amount === 0) return null
+                  const side = amount < 0 ? 'negative' : 'positive'
+                  const from = totals[side]
+                  totals[side] += amount
+                  const base = y(from)
+                  const end = y(totals[side])
+                  const gap = from === 0 ? 0 : Math.min(2, Math.abs(base - end) / 2)
                   return (
                     <path
                       key={s}
                       d={column(
                         x(i) - bar / 2,
-                        base - (s > 0 ? 2 : 0),
-                        y(below),
+                        base + (amount < 0 ? gap : -gap),
+                        end,
                         bar,
-                        s === topmost ? COLUMN.radius : 0,
+                        s === outer[side] ? COLUMN.radius : 0,
                       )}
                       fill={color(s)}
                     />
@@ -507,16 +521,18 @@ export function Columns({ card }: { card: ReplyCard }) {
                   />
                 )
               })}
-              {few && (
-                <text
-                  x={one(x(i))}
-                  y={one(sums[i]! < 0 ? y(sums[i]!) + 15 : y(sums[i]!) - 8)}
-                  textAnchor="middle"
-                  className="rc-column-value"
-                >
-                  {show(sums[i]!).replace(/\s.*$/, '')}
-                </text>
-              )}
+              {few &&
+                labels.map((label) => (
+                  <text
+                    key={label}
+                    x={one(x(i))}
+                    y={one(label < 0 ? y(label) + 15 : y(label) - 8)}
+                    textAnchor="middle"
+                    className="rc-column-value"
+                  >
+                    {show(label).replace(/\s.*$/, '')}
+                  </text>
+                ))}
             </g>
           )
         })}

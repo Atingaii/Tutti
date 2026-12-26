@@ -4,7 +4,7 @@ import { toNumber, type ReplyCard } from '@shared/reply-cards'
 const MARK =
   /\s*(?:\/\/|#|--|\/\*|<!--|;)\s*[(（]?(\d{1,2})[)）]?\s*(?:\*\/|-->)?\s*$|\s*[(（](\d{1,2})[)）]\s*$/
 /** The start of such a mark at the end of what has arrived. */
-const HALF_MARK = /\s+(?:\/\/?|#|--?)?\s*[(（]?\d{0,2}$/
+const HALF_MARK = /\s+(?:\/\/|#|--|\/\*|<!--|;)\s*(?:[(（]\d{0,2}|\d{1,2})\s*$/
 
 interface CodeLine {
   text: string
@@ -16,7 +16,7 @@ interface CodeNote {
 }
 
 export function readCode(card: ReplyCard): { lines: CodeLine[]; notes: CodeNote[] } {
-  const raw = (card.raw ?? '').replace(/^\n+|\s+$/g, '').split('\n')
+  const raw = (card.raw ?? '').split('\n')
   const lines = raw.map((line, i): CodeLine => {
     const text = !card.done && i === raw.length - 1 ? line.replace(HALF_MARK, '') : line
     const match = MARK.exec(text)

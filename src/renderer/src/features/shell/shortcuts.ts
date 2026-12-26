@@ -2,12 +2,13 @@
 
 import type { RunningSend } from '@shared/settings'
 import {
+  builtinReservedShortcuts,
   resolveShortcut,
   type CustomizableShortcutId,
   type CustomShortcutOverrides,
 } from '@shared/shortcuts'
 import { HISTORY_SHORTCUTS } from '@renderer/app/history'
-import { formatShortcut, shortcutKeys } from '@renderer/lib/platform'
+import { formatShortcut, platform, shortcutKeys } from '@renderer/lib/platform'
 import { PROMPT_STASH_PANEL_SHORTCUT, PROMPT_STASH_SHORTCUT } from '@renderer/stores/prompt-stash'
 
 export type ShortcutGroupName = 'general' | 'sessions' | 'composer' | 'terminal'
@@ -24,6 +25,9 @@ export type ShortcutAction =
   | 'back'
   | 'forward'
   | 'history'
+  | 'filesSearch'
+  | 'newBrowserTab'
+  | 'devTools'
   | 'zoomIn'
   | 'zoomOut'
   | 'resetZoom'
@@ -96,6 +100,11 @@ export function shortcutList(
     { group: 'general', action: 'back', keys: HISTORY_SHORTCUTS.back },
     { group: 'general', action: 'forward', keys: HISTORY_SHORTCUTS.forward },
     { group: 'general', action: 'history', keys: HISTORY_SHORTCUTS.all },
+    ...builtinReservedShortcuts(platform, desktop).flatMap<Shortcut>(({ id, keys }) =>
+      id === 'filesSearch' || id === 'newBrowserTab' || id === 'devTools'
+        ? [{ group: 'general', action: id, keys }]
+        : [],
+    ),
     { group: 'general', action: 'zoomIn', keys: 'Mod+=' },
     { group: 'general', action: 'zoomOut', keys: 'Mod+-' },
     { group: 'general', action: 'resetZoom', keys: 'Mod+0' },

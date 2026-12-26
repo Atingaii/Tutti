@@ -29,20 +29,26 @@ export function Legend({ items }: { items: readonly { name: string; color: strin
 }
 
 /** Values side by side as bars that lie, so long names have room. */
-export function Bars({ card }: { card: ReplyCard }) {
+export function Bars({
+  card,
+  table,
+}: {
+  card: ReplyCard
+  table?: Series & { labels: readonly string[] }
+}) {
   const { measure } = useCard()
-  const series = seriesOf(card)
+  const series = table ? [table] : seriesOf(card)
   const names = namesOfRows(card)
   const show = showNumber(card)
   const all = series.flatMap(({ values }) => values.filter(Number.isFinite).map(Math.abs))
   const top = Math.max(1e-9, ...all)
   const part = (value: number) => (Number.isFinite(value) ? Math.abs(value) / top : 0)
   const width = (value: number) => `${(part(value) * 100).toFixed(2)}%`
-  const widest = (values: readonly number[], weight = 500) =>
-    Math.ceil(Math.max(0, ...values.map((value) => measure(show(value), 13, weight)))) + 2
+  const widest = (labels: readonly string[], weight = 500) =>
+    Math.ceil(Math.max(0, ...labels.map((label) => measure(label, 13, weight)))) + 2
   const nameWidth =
     Math.ceil(Math.min(180, Math.max(48, ...names.map((name) => measure(name, 13, 500))))) + 18
-  const focus = focusOf(card, names)
+  const focus = table ? null : focusOf(card, names)
   const before = series.find(({ name }) => name === card.set.base)
   const waiting = (height: number) =>
     card.done ? null : <WaitRows count={Math.max(0, 3 - card.rows.length)} height={height} />
@@ -60,8 +66,8 @@ export function Bars({ card }: { card: ReplyCard }) {
         style={
           {
             '--rc-name': px(nameWidth),
-            '--rc-was': px(widest(before.values, 400)),
-            '--rc-now': px(widest(series.find((one) => one !== before)!.values)),
+            '--rc-was': px(widest(before.values.map(show), 400)),
+            '--rc-now': px(widest(series.find((one) => one !== before)!.values.map(show))),
           } as CSSProperties
         }
         waiting={waiting(36)}
@@ -71,8 +77,9 @@ export function Bars({ card }: { card: ReplyCard }) {
 
   if (series.length < 2) {
     const values = series[0]?.values ?? []
+    const labels = table?.labels ?? values.map(show)
     return (
-      <div className="rc-bars-in" style={{ '--rc-now': px(widest(values)) } as CSSProperties}>
+      <div className="rc-bars-in" style={{ '--rc-now': px(widest(labels)) } as CSSProperties}>
         {names.map((name, i) => (
           <div
             key={i}
@@ -84,7 +91,7 @@ export function Bars({ card }: { card: ReplyCard }) {
               <i style={{ width: width(values[i]!) }} />
               <span className="rc-bar-name">{name}</span>
             </span>
-            <b>{show(values[i]!)}</b>
+            <b>{labels[i] || '—'}</b>
           </div>
         ))}
         {waiting(36)}
@@ -98,7 +105,9 @@ export function Bars({ card }: { card: ReplyCard }) {
       <GlideList
         rows=".rc-row"
         className="rc-bars-many"
-        style={{ '--rc-name': px(nameWidth), '--rc-now': px(widest(all)) } as CSSProperties}
+        style={
+          { '--rc-name': px(nameWidth), '--rc-now': px(widest(all.map(show))) } as CSSProperties
+        }
       >
         {names.map((name, i) => (
           <div key={i} className="rc-row rc-bar-many">

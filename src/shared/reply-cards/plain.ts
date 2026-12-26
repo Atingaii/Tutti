@@ -36,7 +36,7 @@ export function replyCardMarkdown(card: ReplyCard): string {
   if (card.type === 'code' && raw?.trim()) {
     const file = set.file ? `${set.file}\n\n` : ''
     const mark = '`'.repeat(Math.max(3, ...[...raw.matchAll(/`+/g)].map((m) => m[0].length + 1)))
-    parts.push(`${file}${mark}${set.lang ?? ''}\n${raw.replace(/^\n+|\s+$/g, '')}\n${mark}`)
+    parts.push(`${file}${mark}${set.lang ?? ''}\n${raw}\n${mark}`)
     parts.push(
       card.rows.map((note) => `${note[0]}. ${note.slice(1).filter(Boolean).join(' ')}`).join('\n'),
     )
@@ -59,7 +59,8 @@ export function withoutReplyCards(markdown: string, visualNotice?: string): stri
   const lines = joinCodeNotes(markdown).split(/\r?\n/)
   for (const fence of replyCardFences(lines).reverse()) {
     if (!fence.closed) continue
-    const card = parseReplyCard(replyCardName(fence.meta), fence.source, true)
+    const name = replyCardName(fence.meta)
+    const card = parseReplyCard(name, name === 'code' ? `${fence.source}\n` : fence.source, true)
     const visual = card.type === 'app' || card.type === 'gallery' || !!card.set.images
     const plain =
       visual && visualNotice

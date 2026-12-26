@@ -706,7 +706,6 @@ function NewRoutine({
   const away = useWindowHostAway() !== null
   const draftKey = newRoutineDraftKey({
     fixedHost,
-    example,
     duplicateSourceId: duplicate?.sourceId,
     botId: bot,
   })

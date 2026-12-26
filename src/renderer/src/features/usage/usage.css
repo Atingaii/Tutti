@@ -701,6 +701,19 @@
   gap: var(--space-3);
   padding: 4px var(--k-u-side) 44px;
 }
+.k-u__content > .k-alert > div {
+  max-width: 50%;
+}
+.k-u__content > .k-alert > div > button:first-child {
+  flex-shrink: 1;
+  min-height: var(--control-height);
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.k-u__content > .k-alert > div > button:last-child {
+  flex: none;
+}
 .k-u__body {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -1569,6 +1582,20 @@ button.k-u-fig:focus-visible {
   height: 100%;
 }
 @container k-fig (max-width: 179px) {
+  .k-u-fig__top {
+    flex-direction: column;
+    align-items: flex-start;
+    height: auto;
+    gap: 0;
+  }
+  .k-u-fig__name,
+  .k-u-fig__cap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .k-u-fig__cap {
+    margin-left: 0;
+  }
   .k-u-fig__mid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2352,6 +2379,16 @@ button.k-u-legend__item:hover {
   }
 }
 @container k-usage (width < 600px) {
+  .k-u__content > .k-alert:has(> div) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+  .k-u__content > .k-alert > div {
+    grid-column: 2;
+    justify-content: flex-end;
+    max-width: none;
+  }
   .k-u-tiles {
     grid-template-columns: minmax(0, 1fr);
   }

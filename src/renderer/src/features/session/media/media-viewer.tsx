@@ -19,6 +19,7 @@ import { PaneIcon, PanelButton } from '@renderer/features/shell/panel-button'
 import { bytes as formatBytes, fileUrlPath, relativePath } from '@renderer/lib/format'
 import { errorMessage, host } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
+import { copyWebImage, drawnAsPng } from '@renderer/lib/image-clipboard'
 import {
   fileManagerName,
   formatShortcut,
@@ -115,29 +116,6 @@ export function MediaViewer() {
 function base64Size(data: string): number {
   const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0
   return Math.floor((data.length * 3) / 4) - padding
-}
-
-/**
- * A picture drawn again as PNG, at `size` or its own pixels: a file by its media URL, which answers
- * CORS so the canvas stays readable, or carried bytes. A new image that never showed draws its
- * first frame, so an animation copies as it starts.
- */
-async function drawnAsPng(source: string | Blob, size: Size | null): Promise<Uint8Array> {
-  const src = typeof source === 'string' ? source : URL.createObjectURL(source)
-  try {
-    const image = new Image()
-    image.crossOrigin = 'anonymous'
-    image.src = src
-    await image.decode()
-    const width = Math.max(1, Math.round(size?.width ?? image.naturalWidth))
-    const height = Math.max(1, Math.round(size?.height ?? image.naturalHeight))
-    const canvas = new OffscreenCanvas(width, height)
-    canvas.getContext('2d')!.drawImage(image, 0, 0, width, height)
-    const blob = await canvas.convertToBlob({ type: 'image/png' })
-    return new Uint8Array(await blob.arrayBuffer())
-  } finally {
-    if (typeof source !== 'string') URL.revokeObjectURL(src)
-  }
 }
 
 function sourceFromResult(result: Awaited<ReturnType<typeof openMedia>>): Source {
@@ -515,15 +493,20 @@ function ViewerLayer({ request, closing }: { request: ViewerRequest; closing: bo
                   height: view.pixels.height * view.zoom.fit,
                 }
               : null
-          const source =
-            typeof media === 'string'
-              ? media
-              : new Blob([new Uint8Array(media.bytes)], { type: media.mimeType })
-          await window.tutti.media.copyImage({
-            bytes: await drawnAsPng(source, fitted),
-            mimeType: 'image/png',
-            name,
-          })
+          if (isWeb) {
+            await copyWebImage(media, fitted)
+          } else {
+            const source =
+              typeof media === 'string'
+                ? media
+                : new Blob([new Uint8Array(media.bytes)], { type: media.mimeType })
+            const png = await drawnAsPng(source, fitted)
+            await window.tutti.media.copyImage({
+              bytes: new Uint8Array(await png.arrayBuffer()),
+              mimeType: 'image/png',
+              name,
+            })
+          }
         }
         if (!mounted.current || copySeq.current !== seq || viewing.current !== key) return
         setCopyFeedback('done')

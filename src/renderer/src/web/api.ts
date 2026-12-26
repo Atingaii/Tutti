@@ -60,6 +60,7 @@ import { parseDiscoveryEvent } from '@shared/remote/discovery'
 import type { TerminalEvent } from '@shared/terminal-host'
 import { compareReleaseVersions, normalizeReleaseVersion } from '@shared/updates'
 import { copyPath } from '@renderer/lib/copy-path'
+import { copyWebImage } from '@renderer/lib/image-clipboard'
 import {
   reduceWebHost,
   RESUME_GRACE_MS,
@@ -891,13 +892,7 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
       choose: () => unsupported('open files in another app'),
     },
     media: {
-      copyImage: async (source) => {
-        const blob =
-          typeof source === 'string'
-            ? await (await fetch(source)).blob()
-            : new Blob([source.bytes as Uint8Array<ArrayBuffer>], { type: source.mimeType })
-        await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
-      },
+      copyImage: copyWebImage,
       saveAs: async (source) => {
         if (typeof source === 'string') {
           const saved = await saveMedia(source, saveProgress)

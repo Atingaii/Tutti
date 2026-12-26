@@ -23,6 +23,7 @@ import {
   Clock01Icon,
   Copy01Icon,
   MoreHorizontalIcon,
+  PencilEdit02Icon,
   PlayIcon,
   PlusSignIcon,
   StopCircleIcon,
@@ -51,7 +52,7 @@ import { useNow } from '@renderer/lib/use-now'
 import { agentName } from '@renderer/stores/agents'
 import { useBotsStore } from '@renderer/stores/bots'
 import { useProjectsStore } from '@renderer/stores/projects'
-import { clearNewRoutineDraft, useRoutinesStore } from '@renderer/stores/routines'
+import { useRoutinesStore } from '@renderer/stores/routines'
 import { ONLINE_HOSTS, openRoutine, returnedTo, useViewStore } from '@renderer/stores/view'
 import { useHostName, useNamesHosts } from '@renderer/stores/window-host'
 import { duplicateRoutine, openActiveRun, openLastRun } from './actions'
@@ -91,6 +92,8 @@ function ownerKey(routine: { id: string; botId?: string | null }): string {
 export default function RoutinesPage() {
   const { t } = useTranslation('routines')
   const { routines: unfiltered, read, hostId, away } = useWindowRoutines()
+  const draftKey = newRoutineDraftKey({ fixedHost: hostId })
+  const hasDraft = useRoutinesStore((s) => s.newDrafts[draftKey] !== undefined)
   const [owner, setOwner] = useState('')
   const bots = useBotsStore((s) => s.byId)
   const owners = useMemo(
@@ -250,7 +253,7 @@ export default function RoutinesPage() {
   if (!loaded) {
     body = <LoadingGroup />
   } else if (empty) {
-    body = <Examples />
+    body = <Examples hasDraft={hasDraft} />
   } else if (all.length > 0) {
     body = (
       <div onKeyDown={moveRowFocus}>
@@ -321,16 +324,7 @@ export default function RoutinesPage() {
                   {t('page.markAllRead')}
                 </Button>
               )}
-              <Button
-                size="md"
-                icon={<Icon icon={PlusSignIcon} size={15} />}
-                onClick={() => {
-                  clearNewRoutineDraft(newRoutineDraftKey({ fixedHost: hostId }))
-                  openRoutine(null)
-                }}
-              >
-                {t('page.new')}
-              </Button>
+              <NewRoutineButton hasDraft={hasDraft} />
             </span>
           )}
         </header>
@@ -891,8 +885,21 @@ function WeekDots() {
   )
 }
 
+function NewRoutineButton({ hasDraft }: { hasDraft: boolean }) {
+  const { t } = useTranslation('routines')
+  return (
+    <Button
+      size="md"
+      icon={<Icon icon={hasDraft ? PencilEdit02Icon : PlusSignIcon} size={15} />}
+      onClick={() => openRoutine(null)}
+    >
+      {t(hasDraft ? 'page.resumeDraft' : 'page.new')}
+    </Button>
+  )
+}
+
 /** With no routines: what a routine is and New routine, then examples to start from. */
-function Examples() {
+function Examples({ hasDraft }: { hasDraft: boolean }) {
   const { t } = useTranslation('routines')
   return (
     <>
@@ -900,21 +907,19 @@ function Examples() {
         <WeekDots />
         <b>{t('page.emptyTitle')}</b>
         <p>{t('page.emptyDescription')}</p>
-        <Button
-          size="md"
-          icon={<Icon icon={PlusSignIcon} size={15} />}
-          onClick={() => openRoutine(null)}
-        >
-          {t('page.new')}
-        </Button>
+        <NewRoutineButton hasDraft={hasDraft} />
       </div>
-      <SectionHead title={t('examples.heading')} />
-      <p className="ui-sg-hint k-rex__hint">{t('examples.hint')}</p>
-      <div className="k-rex">
-        {ROUTINE_EXAMPLES.map((id, i) => (
-          <ExampleCard key={id} id={id} index={i} />
-        ))}
-      </div>
+      {!hasDraft && (
+        <>
+          <SectionHead title={t('examples.heading')} />
+          <p className="ui-sg-hint k-rex__hint">{t('examples.hint')}</p>
+          <div className="k-rex">
+            {ROUTINE_EXAMPLES.map((id, i) => (
+              <ExampleCard key={id} id={id} index={i} />
+            ))}
+          </div>
+        </>
+      )}
     </>
   )
 }

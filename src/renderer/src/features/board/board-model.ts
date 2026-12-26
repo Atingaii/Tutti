@@ -1,8 +1,8 @@
 import type { TFunction } from 'i18next'
-import type { SessionSummary } from '@shared/agent-host'
+import type { SessionOutputs, SessionSummary } from '@shared/agent-host'
 import { githubReferenceFromLink, schemelessGitHubLinks } from '@shared/git'
 import { subagentRunning } from '@shared/session-groups'
-import type { BackgroundTaskView, ThreadState } from '@shared/thread'
+import type { ArtifactEntry, BackgroundTaskView, ThreadState } from '@shared/thread'
 import { labelText, toolLabel } from '@renderer/features/session/entries/helpers'
 import { ansiRuns } from '@renderer/features/session/entries/shell'
 import type { SubagentDigest, SubagentStep } from '@renderer/features/session/subagent/progress'
@@ -147,36 +147,27 @@ export function askedStep(digest: SubagentDigest | null, projectPath: string): s
   return step ? stepText(step, projectPath) : null
 }
 
-/** An artifact the thread wrote, by the thread's last entry about it. */
-export interface BoardArtifact {
-  entryId: string
-  artifactId: string
-}
+export type BoardArtifact = Pick<ArtifactEntry, 'artifactId' | 'title' | 'version'>
 
-// Read once per order: an entry's kind, action and artifact never change after it is added.
-const written = new WeakMap<readonly string[], BoardArtifact[]>()
-
-/** The artifacts the thread wrote and did not delete, the latest written first. */
-export function threadArtifacts({
-  order,
-  byId,
-}: Pick<ThreadState, 'order' | 'byId'>): BoardArtifact[] {
-  const cached = written.get(order)
-  if (cached) return cached
-  const last = new Map<string, { entryId: string; deleted: boolean }>()
-  for (const id of order) {
-    const entry = byId[id]
-    if (entry?.kind !== 'artifact') continue
-    // Deleting first moves the artifact to the end of the map's order.
-    last.delete(entry.artifactId)
-    last.set(entry.artifactId, { entryId: entry.id, deleted: entry.action === 'delete' })
+/** Loaded writes supersede the last saved outputs, including a deletion still in flight. */
+export function sessionArtifacts(
+  writes: readonly ArtifactEntry[],
+  saved: SessionOutputs['artifacts'] = [],
+): BoardArtifact[] {
+  const seen = new Set<string>()
+  const result: BoardArtifact[] = []
+  for (let i = writes.length - 1; i >= 0; i--) {
+    const entry = writes[i]!
+    if (seen.has(entry.artifactId)) continue
+    seen.add(entry.artifactId)
+    if (entry.action !== 'delete') result.push(entry)
   }
-  const artifacts = [...last]
-    .filter(([, entry]) => !entry.deleted)
-    .map(([artifactId, entry]) => ({ entryId: entry.entryId, artifactId }))
-    .reverse()
-  written.set(order, artifacts)
-  return artifacts
+  for (const { id, title } of saved) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    result.push({ artifactId: id, title, version: null })
+  }
+  return result
 }
 
 const HTTPS_GITHUB_URL =

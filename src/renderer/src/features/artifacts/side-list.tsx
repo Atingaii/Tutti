@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent, type KeyboardEvent } from 'react'
+import { useMemo, useState, type DragEvent, type KeyboardEvent } from 'react'
 import {
   Attachment01Icon,
   Cancel01Icon,
@@ -14,7 +14,7 @@ import { Checkbox } from '@renderer/components/ui/checkbox'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { toast } from '@renderer/components/ui/toast'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
-import { threadArtifacts, type BoardArtifact } from '@renderer/features/board/board-model'
+import { useSessionArtifacts } from '@renderer/features/board/use-session-artifacts'
 import {
   ARTIFACT_DRAG_TYPE,
   attachArtifactToDraft,
@@ -32,10 +32,9 @@ import { isMac } from '@renderer/lib/platform'
 import { shortAgo } from '@renderer/lib/format'
 import { useNow } from '@renderer/lib/use-now'
 import { endArtifactPick, useArtifactPickStore } from '@renderer/stores/artifact-pick'
-import { artifactListShown, useArtifactsStore } from '@renderer/stores/artifacts'
+import { useArtifactsStore } from '@renderer/stores/artifacts'
 import { isAway, useHostsStore, useOtherHosts } from '@renderer/stores/hosts'
 import { hostOfSession, useSessionsStore } from '@renderer/stores/sessions'
-import { useThreadsStore } from '@renderer/stores/threads'
 import {
   isNewSessionNoProjectPanel,
   isNewSessionPanel,
@@ -60,7 +59,6 @@ import {
 } from './side-list-model'
 import './side-list.css'
 
-const NO_WRITTEN: BoardArtifact[] = []
 const NOTHING: ArtifactSummary[] = []
 /** From this many rows on, a scope gets a search field. */
 const SEARCH_FROM = 9
@@ -111,15 +109,7 @@ export default function ArtifactsListPane({
   const [dragging, setDragging] = useState<string | null>(null)
   const now = useNow()
 
-  useEffect(() => {
-    artifactListShown(true)
-    return () => artifactListShown(false)
-  }, [])
-
-  const written = useThreadsStore((s) => {
-    const state = sessionId ? s.replicas[sessionId]?.state : undefined
-    return state ? threadArtifacts(state) : NO_WRITTEN
-  })
+  const { artifacts: written } = useSessionArtifacts(sessionId, summary)
   const writtenIds = useMemo(() => new Set(written.map((a) => a.artifactId)), [written])
   const context = useMemo(
     () => ({ sessionId, written: writtenIds, projectPath: project, hostId, hostOf: artifactHost }),

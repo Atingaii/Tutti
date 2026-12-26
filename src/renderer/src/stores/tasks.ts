@@ -1,7 +1,10 @@
 // The tasks that run through workflows, as each host reports them: their sidebar summaries, and the
 // full view of each task a page or card has read. The host sends the full view on every change.
 
+import { TASK_START_SCOPE } from '@shared/pending-send'
+import { sendOnce } from '@renderer/lib/send-once'
 import { create } from 'zustand'
+import { PendingSnapshots } from '@renderer/lib/pending-snapshots'
 import type { HostParams, SessionSummary } from '@shared/agent-host'
 import type { TaskSummary, TaskView } from '@shared/workflow'
 import { buildWorkflowStepRows, type WorkflowStepRow } from '@shared/workflow-step-rows'
@@ -24,7 +27,7 @@ interface TasksStore {
   /** Reads one task in full, for its page. */
   read(taskId: string): Promise<TaskView>
   receive(view: TaskView, hostId: string | null): void
-  removed(taskId: string): void
+  removed(taskId: string, hostId?: string | null): void
   /** Starts a task on the host of its project. */
   start(params: HostParams<'tasks.start'>, hostId: string | null): Promise<TaskView>
 }
@@ -86,6 +89,9 @@ function sameTaskSummary(a: TaskSummary | undefined, b: TaskSummary): boolean {
   return true
 }
 
+const lists = new PendingSnapshots<string | null>()
+const reads = new Map<string, { hostId: string | null }>()
+
 export const useTasksStore = create<TasksStore>()((set, get) => ({
   summaries: {},
   views: {},
@@ -93,36 +99,64 @@ export const useTasksStore = create<TasksStore>()((set, get) => ({
   loaded: false,
   error: null,
   async load(hostId = null) {
+    const changed = lists.begin(hostId)
     try {
       const list = await hostAt(hostId, 'tasks.list', undefined)
+      if (!lists.finish(hostId, changed)) return
       set((state) => {
         const summaries = { ...state.summaries }
         const hosts = { ...state.hosts }
+        const present = new Set(list.map((task) => task.id))
+        let views = state.views
         for (const [id, on] of Object.entries(hosts)) {
-          if (on === hostId) {
-            delete summaries[id]
-            delete hosts[id]
+          if (on !== hostId || present.has(id) || changed.has(id)) continue
+          delete summaries[id]
+          delete hosts[id]
+          reads.delete(id)
+          if (views[id]) {
+            if (views === state.views) views = { ...state.views }
+            delete views[id]
           }
         }
         for (const summary of list) {
-          summaries[summary.id] = summary
-          hosts[summary.id] = hostId
-          learnTaskHost(summary.id, hostId)
+          const id = summary.id
+          const before = summaries[id]
+          if (
+            changed.has(id) ||
+            (before && (hosts[id] !== hostId || before.updatedAt > summary.updatedAt))
+          )
+            continue
+          if (!sameTaskSummary(before, summary)) summaries[id] = summary
+          hosts[id] = hostId
+          learnTaskHost(id, hostId)
         }
         return hostId === null
-          ? { summaries, hosts, loaded: true, error: null }
-          : { summaries, hosts }
+          ? { summaries, views, hosts, loaded: true, error: null }
+          : { summaries, views, hosts }
       })
     } catch (error) {
-      if (hostId === null) set({ loaded: true, error: errorMessage(error) })
+      if (lists.finish(hostId, changed) && hostId === null)
+        set({ loaded: true, error: errorMessage(error) })
     }
   },
   async read(taskId) {
-    const view = await hostAt(taskHost(taskId), 'tasks.get', { taskId })
-    get().receive(view, taskHost(taskId))
-    return view
+    const read = { hostId: taskHost(taskId) }
+    reads.set(taskId, read)
+    try {
+      const view = await hostAt(read.hostId, 'tasks.get', { taskId })
+      if (reads.get(taskId) === read && read.hostId === taskHost(taskId)) {
+        get().receive(view, read.hostId)
+      }
+      return get().views[taskId] ?? view
+    } finally {
+      if (reads.get(taskId) === read) reads.delete(taskId)
+    }
   },
   receive(view, hostId) {
+    const current = get().summaries[view.id]
+    if (current && (get().hosts[view.id] !== hostId || current.updatedAt > view.updatedAt)) return
+    lists.changed(hostId, view.id)
+    reads.delete(view.id)
     learnTaskHost(view.id, hostId)
     set((state) => {
       const summaryUnchanged = sameTaskSummary(state.summaries[view.id], view)
@@ -134,7 +168,10 @@ export const useTasksStore = create<TasksStore>()((set, get) => ({
       }
     })
   },
-  removed(taskId) {
+  removed(taskId, hostId = taskHost(taskId)) {
+    lists.changed(hostId, taskId)
+    if (reads.get(taskId)?.hostId === hostId) reads.delete(taskId)
+    if (get().hosts[taskId] !== hostId) return
     set((state) => {
       const summaries = { ...state.summaries }
       const views = { ...state.views }
@@ -161,7 +198,14 @@ export const useTasksStore = create<TasksStore>()((set, get) => ({
       }
     }
     const language = params.language ?? (i18n.language || undefined)
-    const view = await hostAt(hostId, 'tasks.start', language ? { ...params, language } : params)
+    const sent = language ? { ...params, language } : params
+    const view = await sendOnce({
+      place: 'workflow',
+      hostId,
+      scope: TASK_START_SCOPE,
+      sent,
+      send: (requestId) => hostAt(hostId, 'tasks.start', { ...sent, requestId }),
+    })
     get().receive(view, hostId)
     return view
   },
@@ -174,6 +218,8 @@ export function tasksHostOpened(hostId: string): void {
 
 /** The connection to another host ended: its tasks leave the sidebar. */
 export function tasksHostClosed(hostId: string): void {
+  lists.close(hostId)
+  for (const [id, read] of reads) if (read.hostId === hostId) reads.delete(id)
   useTasksStore.setState((state) => {
     const summaries = { ...state.summaries }
     const views = { ...state.views }

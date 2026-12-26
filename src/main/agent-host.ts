@@ -626,6 +626,7 @@ export class AgentHost {
       },
       shutdownMessage: { type: 'host:shutdown' },
       readyType: 'host:ready',
+      progressType: 'host:startup-progress',
       stoppedType: 'host:stopped',
       onMessage: (message) => this.receive(message),
       onReady: () => this.deps.onReady?.(),

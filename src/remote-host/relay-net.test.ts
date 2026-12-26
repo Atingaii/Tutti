@@ -1,8 +1,9 @@
 import { X509Certificate, createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import tls from 'node:tls'
 import { afterEach, describe, expect, it } from 'vitest'
-import { encodeRelayBytes } from '@shared/remote/relay'
+import { encodeRelayBytes, MAX_RELAY_MESSAGE } from '@shared/remote/relay'
 import { PinMismatch, certificatePin, openRelaySocket, relayRequest } from './relay-net'
 
 // A self-signed P-256 certificate, made here so the test holds no key: DER by hand.
@@ -82,6 +83,23 @@ async function server(credentials: { key: string; cert: string }): Promise<Serve
   await new Promise<void>((done) => s.listen(0, '127.0.0.1', done))
   return { port: (s.address() as AddressInfo).port, received }
 }
+
+it('bounds unpinned relay responses by bytes across chunk boundaries', async () => {
+  const server = createServer((request, response) => {
+    response.write('a'.repeat(MAX_RELAY_MESSAGE - 3))
+    response.end(request.url === '/exact' ? '\u754c' : '\u754c!')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const url = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+    const options = { timeoutMs: 5000 }
+    expect((await relayRequest(url + '/exact', options)).text.endsWith('\u754c')).toBe(true)
+    await expect(relayRequest(url + '/large', options)).rejects.toThrow('too long')
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
 
 describe('a relay at an IP address, reached by its pin', () => {
   const credentials = selfSigned()

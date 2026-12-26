@@ -17,6 +17,7 @@ import { ToolCallGroup } from '@renderer/components/affect/tool-call-card'
 import { cn } from '@renderer/lib/utils'
 import { useFindRevealGroupNonce } from '@renderer/stores/find'
 import { useThreadsStore } from '@renderer/stores/threads'
+import { coveredMs } from '../tool-times'
 import { useEntryAnimation } from '../use-thread'
 import { GeneratedImageGallery } from './generated-images'
 import { runLabels, runSummary, type RunStep, type SummaryPart } from './helpers'
@@ -277,6 +278,7 @@ export const RunGroup = memo(function RunGroup({
         : summary.parts
 
     // The time the run took, when this window saw each of its steps start and end.
+    const drawings: { startedAt: number; durationMs: number }[] = []
     let total = 0
     let known = true
     for (const item of snapshot.items) {
@@ -289,7 +291,14 @@ export const RunGroup = memo(function RunGroup({
       } else if (item.kind === 'tool') {
         const duration = item.facts?.duration
         const startedAt = item.facts?.startedAt
-        if (duration !== undefined) total += duration
+        if (
+          duration !== undefined &&
+          startedAt !== undefined &&
+          item.step?.kind === 'tool' &&
+          item.step.drawn !== undefined
+        ) {
+          drawings.push({ startedAt, durationMs: duration })
+        } else if (duration !== undefined) total += duration
         else if (!summary.running || startedAt === undefined) known = false
       } else if (item.kind !== 'memory') {
         known = false
@@ -307,7 +316,7 @@ export const RunGroup = memo(function RunGroup({
       }
     }
 
-    return { summary, parts, total, known, icons }
+    return { summary, parts, total: total + coveredMs(drawings), known, icons }
   }, [snapshot, grouped])
 
   const trail = useMemo(

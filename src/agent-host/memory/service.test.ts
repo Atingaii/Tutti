@@ -147,6 +147,36 @@ describe('MemoryService store', () => {
     expect(Number.isFinite(odd.createdAt)).toBe(true)
   })
 
+  it('merges independent editor changes against the latest file under the write lock', async () => {
+    const memory = service()
+    const scope = scopeOf()
+    const original = draft('Deploy')
+    const { entry } = await memory.save(scope, null, original, USER)
+    const first = memory.save(scope, entry.id, { ...original, body: 'New instructions.' }, BY)
+    const second = memory.save(scope, entry.id, { ...original, title: 'Deploy steps' }, USER, entry)
+    await first
+    expect((await second).entry).toMatchObject({ title: 'Deploy steps', body: 'New instructions.' })
+    expect(
+      await code(memory.save(scope, entry.id, { ...original, body: 'Conflicting.' }, USER, entry)),
+    ).toBe('conflict')
+    expect(await memory.list(scope)).toMatchObject([
+      { title: 'Deploy steps', body: 'New instructions.' },
+    ])
+  })
+
+  it('does not apply an edit to a different entry that reused a removed id', async () => {
+    const memory = service()
+    const original = draft('Deploy')
+    const { entry } = await memory.save(GLOBAL, null, original, USER)
+    await memory.remove(GLOBAL, entry.id, USER)
+    now += 1000
+    const replacement = await memory.save(GLOBAL, null, original, BY)
+    expect(replacement.entry.id).toBe(entry.id)
+    expect(
+      await code(memory.save(GLOBAL, entry.id, { ...original, title: 'Old edit' }, USER, entry)),
+    ).toBe('conflict')
+  })
+
   it('updates an entry in place, keeping its id and creation time', async () => {
     const memory = service()
     const { entry } = await memory.save(scopeOf(), null, draft('Deploy'), BY)

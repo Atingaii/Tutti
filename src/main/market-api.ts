@@ -2,7 +2,12 @@
 // account's access token. Main and the daemon make the calls the agent host asks for, so the token
 // never leaves them.
 
+import { AVATAR_PACK_MAX_IMAGE_BYTES, readMarketAvatarPack } from '@shared/avatar-packs'
+import { readCardSummary } from '@shared/market-cards'
 import {
+  PUBLISHABLE_KINDS,
+  PUBLISH_LIMITS,
+  confirmsWithdrawal,
   DIRECTORY_CURSOR,
   HANDLE,
   LISTING_ID,
@@ -105,14 +110,7 @@ function unexpected(what: Answered): MarketApiError {
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null)
-const KINDS: readonly PublishKind[] = [
-  'skill',
-  'workflow',
-  'plugin',
-  'mcp-server',
-  'agent-plugin',
-  'theme',
-]
+const KINDS: readonly PublishKind[] = [...PUBLISHABLE_KINDS, 'plugin']
 const THEME_PARTS: ReadonlySet<string> = new Set(MARKET_THEME_PARTS)
 const MAX_PREVIEW_COLOR = 100
 const MAX_PREVIEW_GRADIENT = 512
@@ -451,6 +449,11 @@ function parseListing(value: unknown): MarketListing {
   const { fields, base } = listingBase(value, 'listing')
   const version = text(fields.version)
   if (version === null) throw unexpected('listing')
+  const avatarPack =
+    base.kind === 'avatar-pack' && VERSION.test(version)
+      ? readMarketAvatarPack(fields.avatarPack, base.id, version)
+      : null
+  const card = base.kind === 'card' ? readCardSummary(fields.card) : null
   return {
     ...base,
     ...parseCategory(fields.category),
@@ -463,6 +466,8 @@ function parseListing(value: unknown): MarketListing {
       : [version],
     icon: parseIcon(fields.icon),
     ...(base.kind === 'theme' ? parseThemeSummary(fields.theme) : {}),
+    ...(avatarPack && { avatarPack }),
+    ...(card && { card }),
     ...parseAdds(fields.adds),
     ...parseServer(fields.server),
     installs: isCount(fields.installs) ? fields.installs : 0,
@@ -691,7 +696,15 @@ export class MarketApi {
     const body = await this.json(`/listings/${listing(id)}/versions/${version(at)}/withdraw`, {
       method: 'POST',
     })
-    return parseMineListing(body?.listing)
+    const updated = parseMineListing(body?.listing)
+    if (!confirmsWithdrawal(updated, id, at)) {
+      throw new MarketApiError({
+        code: 'unexpected',
+        status: null,
+        message: t('market.failure.withdrawalUnconfirmed', { version: at }),
+      })
+    }
+    return updated
   }
 
   async remove(id: string): Promise<void> {
@@ -794,7 +807,13 @@ export class MarketApi {
       { method: 'GET' },
     )
     if (!response.ok) await this.refused(response)
-    const bytes = new Uint8Array(await response.arrayBuffer())
+    const bytes = await readBody(response, PUBLISH_LIMITS.bytes)
+    if (bytes === null)
+      throw new MarketApiError({
+        code: 'too_large',
+        status: null,
+        message: 'The file is too large.',
+      })
     return { bytes, sha256: response.headers.get('x-content-sha256') }
   }
 
@@ -805,6 +824,7 @@ export class MarketApi {
   async icon(
     url: string,
     maxBytes: number = MARKET_ICON_LIMITS.bytes,
+    avatar = false,
   ): Promise<{ bytes: Uint8Array; sha256: string | null }> {
     const path = iconPath(url)
     if (path === null) {
@@ -812,7 +832,12 @@ export class MarketApi {
     }
     const response = await this.send(
       path,
-      { method: 'GET', headers: { accept: MARKET_ICON_TYPES.join(', ') } },
+      {
+        method: 'GET',
+        headers: {
+          accept: avatar ? 'image/png, image/webp, image/svg+xml' : MARKET_ICON_TYPES.join(', '),
+        },
+      },
       ICON_TIMEOUT_MS,
     )
     if (!response.ok) await this.refused(response)
@@ -996,7 +1021,8 @@ export function marketCallOf(value: unknown): MarketCall | null {
       return id() && at() && isText(call.path, 1024) ? (call as MarketCall) : null
     case 'icon':
       return isText(call.url, 1024) &&
-        (call.preview === undefined || typeof call.preview === 'boolean')
+        (call.preview === undefined || typeof call.preview === 'boolean') &&
+        (call.avatar === undefined || (call.avatar === true && !call.preview))
         ? (call as MarketCall)
         : null
     case 'install':
@@ -1101,7 +1127,12 @@ async function perform(api: MarketApi, call: MarketCall): Promise<unknown> {
     case 'icon': {
       const { bytes, sha256 } = await api.icon(
         call.url,
-        call.preview ? MARKET_PREVIEW_LIMITS.bytes : MARKET_ICON_LIMITS.bytes,
+        call.avatar
+          ? AVATAR_PACK_MAX_IMAGE_BYTES
+          : call.preview
+            ? MARKET_PREVIEW_LIMITS.bytes
+            : MARKET_ICON_LIMITS.bytes,
+        call.avatar,
       )
       return { data: Buffer.from(bytes).toString('base64'), sha256 }
     }

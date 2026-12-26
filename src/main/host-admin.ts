@@ -31,6 +31,8 @@ import {
   isHostAdminMethod,
   readOnlyHostKeys,
   splitSettingsPatch,
+  workspaceHostSettings,
+  workspacePortAnswer,
   type AccountAttachParams,
   type AccountAttachResult,
   type DeviceReport,
@@ -333,6 +335,7 @@ export interface AdminStorage {
 }
 
 export interface HostAdminDeps {
+  workspace?: boolean
   settings: SettingsStore
   agentFolders: AgentFolders
   platform: Platform
@@ -448,7 +451,26 @@ export class HostAdmin {
       if (typeof method !== 'string' || !isHostAdminMethod(method)) {
         throw new AdminError('unknown_method', `Unknown method "${String(method)}"`)
       }
-      return { result: await this.run(deviceId, method, params) }
+      if (this.deps.workspace) {
+        const answer = workspacePortAnswer(method, params)
+        if (answer) return answer
+      }
+      const writesSettings =
+        (method.startsWith('settings.') && method !== 'settings.get') ||
+        method === 'remote.useOwnRelay'
+      const { settings } = this.deps
+      if (writesSettings && settings.cannotSaveReason) {
+        throw new AdminError('unavailable', settings.cannotSaveReason)
+      }
+      const result = await this.run(deviceId, method, params)
+      if (writesSettings && this.deps.remoteAlwaysOn) {
+        try {
+          await settings.flush({ throwOnError: true })
+        } catch {
+          throw new AdminError('unavailable', 'Could not save settings.json')
+        }
+      }
+      return { result }
     } catch (error) {
       if (error instanceof AdminError) {
         return { error: { code: error.code, message: error.message } }
@@ -483,6 +505,7 @@ export class HostAdmin {
 
   /** Pushes updated port-forward status to all connected owner devices. */
   forwardsChanged(status: UserForwardsStatus): void {
+    if (this.deps.workspace) return
     this.deps.send({ type: 'forwards.changed', status }, null)
   }
 
@@ -625,7 +648,7 @@ export class HostAdmin {
   }
 
   private part(file: SettingsFile): HostAdminResult<'settings.get'> {
-    const part = hostSettingsPart(file)
+    const part = hostSettingsPart(this.deps.workspace ? workspaceHostSettings(file) : file)
     // The file keeps the desktop app's default, which a host that always serves never reads.
     if (this.deps.remoteAlwaysOn) part.remote.enabled = true
     if (!this.deps.allowWebRemoteAdmin) part.remote.webRemoteAdmin = false

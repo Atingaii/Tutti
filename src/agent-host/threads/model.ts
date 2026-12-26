@@ -1,10 +1,10 @@
 // The stored form of a session's thread: what is kept beside the entries, where turns start,
 // and the content refs that large images are moved out of.
 
-import type { SessionOutputs } from '@shared/agent-host'
+import type { SessionCommandPage, SessionCommandSummary, SessionOutputs } from '@shared/agent-host'
 import { collectDecisionBlobHashes } from '@shared/decision'
 import { isSwarmMemberInfo, isSwarmSnapshot, type SwarmSnapshot } from '@shared/swarm'
-import { parseSideChat, type StoredSideChat } from './side-chat'
+import { parseSideChat, storeSide, type SideArchive, type StoredSideChat } from './side-chat'
 import type { ContextBreakdown } from '@shared/context'
 import type { LastRequest } from '@shared/model-requests'
 import type { OutputSpeed, SpeedReading, SpeedSample, SpeedTotals } from '@shared/output-speed'
@@ -70,6 +70,7 @@ export const EMPTY_SESSION: StoredSession = {
 export function storedSession(
   view: SessionView,
   fallbackLastRequest: LastRequest | null = null,
+  sideArchive?: SideArchive,
 ): StoredSession {
   const { title, config, commands, usage, subagent, sideChat } = view
   // Never persist an in-flight request (`output === null`); keep the previous completed one instead.
@@ -94,10 +95,7 @@ export function storedSession(
     usage,
     subagent,
     context: view.context?.breakdown ?? null,
-    sideChat:
-      sideChat && (sideChat.entries.length > 0 || sideChat.answerAgent !== null)
-        ? { answerAgent: sideChat.answerAgent, entries: sideChat.entries }
-        : null,
+    sideChat: storeSide(sideChat, sideArchive),
     speed: view.speed ?? null,
     lastRequest,
     turnCache: view.turnCache ?? null,
@@ -327,6 +325,7 @@ export interface StoredEntry {
 
 export interface OutlineRow {
   pos: number
+  steered?: boolean
   entryId: string
   /** As `outlineText` reads it. */
   text: string
@@ -344,6 +343,41 @@ export interface StoredOutline {
 export interface StoredOutputs {
   head: ThreadHead
   outputs: SessionOutputs
+}
+
+export interface StoredCommandPage {
+  head: ThreadHead
+  page: SessionCommandPage
+}
+
+/** Bound work even when every tool is a read or an edit with a compressed body. */
+export const COMMAND_PAGE_TOOLS = 128
+const COMMAND_PREVIEW_CHARS = 160
+
+function commandPreview(text: string): string {
+  return text
+    .trimStart()
+    .slice(0, COMMAND_PREVIEW_CHARS)
+    .split(/[\r\n]/, 1)[0]!
+    .trimEnd()
+    .toWellFormed()
+}
+
+export function commandSummary(entry: ThreadEntry, pos: number): SessionCommandSummary | null {
+  if (entry.kind !== 'tool' || entry.toolKind !== 'execute') return null
+  const input = entry.rawInput ?? entry.title.replace(/^run\s+/i, '')
+  const command = typeof input === 'string' ? commandPreview(input) : ''
+  if (!command) return null
+  const exitCode = entry.execution?.exitCode
+  return {
+    id: entry.id,
+    pos,
+    status: entry.status,
+    command,
+    title: commandPreview(entry.title),
+    ...(entry.description && { description: commandPreview(entry.description) }),
+    ...(typeof exitCode === 'number' && { exitCode }),
+  }
 }
 
 export interface StoredThread {
@@ -474,9 +508,11 @@ export function settled(entry: ThreadEntry, now?: number): ThreadEntry {
         : entry
     case 'tool': {
       const open = entry.status === 'pending' || entry.status === 'in_progress'
-      if (!open && entry.permission === null) return entry
+      const drawing = entry.drawing?.state === 'drawing' ? entry.drawing : null
+      if (!open && entry.permission === null && !drawing) return entry
       return {
         ...entry,
+        ...(drawing ? { drawing: { ...drawing, state: 'left' as const } } : {}),
         ...(open ? { status: 'cancelled' as const } : {}),
         ...(entry.permission ? { permission: null, permissionResult: 'withdrawn' as const } : {}),
       }

@@ -1,6 +1,9 @@
 // A Bot's chats that hold a channel conversation: which turn a reply goes back for, what goes
 // back, and how someone else's quoted message reaches the agent as data.
 
+import { t } from '../i18n'
+import { withoutReplyCards } from '@shared/reply-cards'
+import { cutText } from '@shared/whole-text'
 import {
   parseFromChannel,
   sessionReportFrom,
@@ -83,11 +86,11 @@ export function channelReplyText(
   length: BotChannelReplyLength,
   more: string,
 ): string {
-  const clean = text.trim()
+  const clean = withoutReplyCards(text, t('bot.channel.reply.openCard')).trim()
   const limit = CHANNEL_REPLY_LIMITS[length]
   if (clean.length <= limit) return clean
   const room = Math.max(0, limit - more.length - 3)
-  return `${clean.slice(0, room).trimEnd()}…\n\n${more}`
+  return `${cutText(clean, room).trimEnd()}…\n\n${more}`
 }
 
 function attribute(value: string): string {

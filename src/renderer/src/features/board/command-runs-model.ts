@@ -1,14 +1,15 @@
 // 聚合当前会话的全部命令运行记录（合并 Board 后台/监控/守护/定时任务与主对话流内所有 shell 命令调用），
 // 并提供日志分级（正常/警告/错误）与体积格式化工具，供居中完整运行记录弹窗与 Board 卡片共用。
 
+import type { SessionCommandSummary } from '@shared/agent-host'
 import type { HarnessId } from '@shared/agents'
 import {
   backgroundTaskOutputReadable,
   backgroundTaskStopCapability,
+  hasToolDigest,
   type BackgroundTaskSchedule,
   type BackgroundTaskStopCapability,
   type BackgroundTaskView,
-  type ThreadState,
   type ToolEntry,
 } from '@shared/thread'
 import { toolLabel } from '@renderer/features/session/entries/helpers'
@@ -27,6 +28,10 @@ export interface SessionCommandRun {
   taskId?: string
   /** 关联的主对话流条目 ID（存在时可点击「定位到对话」滚动高亮）。 */
   entryId?: string
+  entryPos?: number
+  needsEntry?: boolean
+  /** A linked tool supplies the fallback output only when the task has its own command. */
+  taskCommand?: string
   title: string
   command: string
   kind: CommandRunKind
@@ -155,7 +160,7 @@ interface ToolExtractionCacheEntry {
 
 const toolExtractionCache = new WeakMap<ToolEntry, ToolExtractionCacheEntry>()
 
-function extractToolRun(
+export function extractToolRun(
   entry: ToolEntry,
   projectPath: string,
   harness: HarnessId | null,
@@ -209,39 +214,53 @@ function extractToolRun(
 export function collectSessionCommandRuns(options: {
   sessionId: string
   backgroundTasks: readonly BackgroundTaskView[]
-  thread: Pick<ThreadState, 'order' | 'byId'> | null | undefined
+  tools: readonly ToolEntry[]
+  history: readonly SessionCommandSummary[]
   projectPath: string
   harness: HarnessId | null
 }): SessionCommandRun[] {
-  const { sessionId, backgroundTasks, thread, projectPath, harness } = options
+  const { sessionId, backgroundTasks, tools, history, projectPath, harness } = options
 
   // 先为对话流中的每个 ToolEntry 建索引，供后台任务按 entryId 合并静态输出与退出码。
   const entryMap = new Map<
     string,
     {
-      entry: ToolEntry
+      entry: Pick<ToolEntry, 'id' | 'title' | 'status' | 'description'>
+      pos?: number
+      needsEntry: boolean
       command: string
       output: string | null
       exitCode: number | null
       seq: number
     }
   >()
-  if (thread) {
-    let seq = 0
-    for (const id of thread.order) {
-      const entry = thread.byId[id]
-      if (!entry || entry.kind !== 'tool') continue
-      const extracted = extractToolRun(entry, projectPath, harness)
-      if (!extracted) continue
-      entryMap.set(entry.id, {
-        entry,
-        command: extracted.command,
-        output: extracted.output,
-        exitCode: extracted.exitCode,
-        seq: ++seq,
-      })
+  // A loaded entry replaces its preview, keeping the original position across a search gap.
+  history.forEach((entry, index) => {
+    entryMap.set(entry.id, {
+      entry,
+      command: entry.command,
+      output: null,
+      exitCode: entry.exitCode ?? null,
+      seq: -index - 1,
+      pos: entry.pos,
+      needsEntry: true,
+    })
+  })
+  tools.forEach((entry, index) => {
+    const extracted = extractToolRun(entry, projectPath, harness)
+    if (!extracted) {
+      entryMap.delete(entry.id)
+      return
     }
-  }
+    const earlier = entryMap.get(entry.id)
+    entryMap.set(entry.id, {
+      entry,
+      ...extracted,
+      seq: earlier?.seq ?? index,
+      pos: earlier?.pos,
+      needsEntry: hasToolDigest(entry),
+    })
+  })
 
   const runs: SessionCommandRun[] = []
   const claimedEntryIds = new Set<string>()
@@ -261,6 +280,9 @@ export function collectSessionCommandRuns(options: {
       id: task.id,
       taskId: task.id,
       ...(task.entryId ? { entryId: task.entryId } : {}),
+      entryPos: linked?.pos,
+      needsEntry: !isSchedule && linked?.needsEntry,
+      taskCommand: task.command,
       title: task.title,
       command: task.command ?? linked?.command ?? task.title,
       kind,
@@ -292,6 +314,8 @@ export function collectSessionCommandRuns(options: {
     runs.push({
       id: item.entry.id,
       entryId: item.entry.id,
+      entryPos: item.pos,
+      needsEntry: item.needsEntry,
       title: titleForCommand(item.command, item.entry.description, item.entry.title),
       command: item.command,
       kind: 'shell',

@@ -4,7 +4,7 @@
 
 import { useSyncExternalStore } from 'react'
 import type { LanguageSetting } from '@shared/locale'
-import type { SettingsFile } from '@shared/settings'
+import { shownReduceMotion, type SettingsFile } from '@shared/settings'
 import type { ThemeTweak } from '@shared/theme-tweaks'
 import {
   BUILTIN_THEME_ID,
@@ -40,6 +40,7 @@ type OverlayAppearance = Pick<
   | 'codeSize'
   | 'conversationWidth'
   | 'reduceMotion'
+  | 'powerSaving'
   | 'zoom'
   | 'fonts'
 >
@@ -57,6 +58,7 @@ const FALLBACK_APPEARANCE: OverlayAppearance = {
   codeSize: 'default',
   conversationWidth: 'standard',
   reduceMotion: 'system',
+  powerSaving: false,
   zoom: 1,
   fonts: {},
 }
@@ -91,13 +93,13 @@ export function useOverlaySettings<T>(selector: (settings: OverlaySettings) => T
 
 function applyOverlayAppearance(appearance: OverlayAppearance, fade = false): void {
   const root = document.documentElement
-  const { theme, textSize, codeSize, conversationWidth, reduceMotion, zoom, fonts } = appearance
+  const { theme, textSize, codeSize, conversationWidth, zoom, fonts } = appearance
   const dark = theme === 'dark' || (theme === 'system' && (darkQuery?.matches ?? false))
   showColorMode(dark ? 'dark' : 'light', fade)
   root.dataset.textSize = textSize
   root.dataset.codeSize = codeSize
   root.dataset.conversationWidth = conversationWidth
-  root.dataset.reduceMotion = reduceMotion
+  root.dataset.reduceMotion = shownReduceMotion(appearance)
   root.style.setProperty('--zoom', String(zoom))
   applyUserFonts(root, fonts)
 }

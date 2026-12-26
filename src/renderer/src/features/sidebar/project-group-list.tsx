@@ -66,7 +66,7 @@ import { errorMessage } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { shownProjectBotIdsKey, parseShownProjectBotIds, useBotsStore } from '@renderer/stores/bots'
 import { isProjectRepository } from '@renderer/stores/project-repos'
-import { projectFolders, useProjectsStore } from '@renderer/stores/projects'
+import { ownedProjectFolders, useProjectsStore } from '@renderer/stores/projects'
 import {
   groupSessionTree,
   projectGroupSummaries,
@@ -1106,7 +1106,7 @@ function CollapsedGroupStatus({
       const perProject: (ProjectGroupStatusCounts | null)[] = projects.map((project) => {
         const summaries = projectGroupSummaries(s.byId, project, hostId, allProjects)
         const tree = groupSessionTree(summaries, project, hostId, allProjects, shownBotIds)
-        const tasks = listedTasks(tasksById, projectFolders(project))
+        const tasks = listedTasks(tasksById, ownedProjectFolders(project, allProjects))
         return folderStatusCounts(tree, { away: false, tasks })
       })
       const aggregated = aggregateProjectGroupStatus(perProject)

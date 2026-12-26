@@ -15,6 +15,7 @@ import {
 } from './notification-sounds'
 import type { Platform } from './platform'
 import { PLUGIN_SETTING_CHARS } from './plugins'
+import { replyCardEntries } from './settings-catalog-reply-cards'
 import {
   APP_ICONS,
   AUTO_EXPAND_DEPTHS,
@@ -39,6 +40,7 @@ import {
   THIS_COMPUTER_NAMES,
   THOUGHT_EXPAND_MODES,
   TOKEN_UNITS,
+  TURN_USAGE_DISPLAYS,
   TRAY_ICON_STYLES,
   ZOOM_LEVELS,
   type AgentProxySettings,
@@ -827,6 +829,7 @@ const ENTRIES = {
     access: 'change',
     ...flag('thread', 'webLinkPreviews', (file) => file.thread.webLinkPreviews),
   },
+  ...replyCardEntries,
   'general.open-at-login': {
     section: 'general',
     row: 'open-at-login',
@@ -1309,6 +1312,17 @@ const ENTRIES = {
   'appearance.sidebar-marketplace': sidebarPage('marketplace'),
   'appearance.sidebar-usage': sidebarPage('usage'),
   'appearance.sidebar-remoteDesktop': sidebarPage('remoteDesktop'),
+  'appearance.power-saving': {
+    section: 'appearance',
+    row: 'power-saving',
+    group: 'appearance.groups.motion',
+    name: 'appearance.powerSaving.name',
+    description: 'appearance.powerSaving.description',
+    keywords: 'appearance.powerSaving.keywords',
+    part: 'desktop',
+    access: 'change',
+    ...flag('appearance', 'powerSaving', (file) => file.appearance.powerSaving),
+  },
   'appearance.reduce-motion': {
     section: 'appearance',
     row: 'reduce-motion',
@@ -2846,6 +2860,22 @@ const ENTRIES = {
       'tokenUnit',
       (file) => file.usage.tokenUnit,
       choices(TOKEN_UNITS, (unit) => `usage:settings.tokenUnit.${unit}`),
+    ),
+  },
+  'usage.turn-display': {
+    section: 'usage',
+    row: 'turn-display',
+    group: 'usage:settings.groups.display',
+    name: 'usage:settings.turnDisplay.name',
+    description: 'usage:settings.turnDisplay.description',
+    keywords: 'usage:settings.turnDisplay.keywords',
+    part: 'desktop',
+    access: 'change',
+    ...pick(
+      'usage',
+      'turnDisplay',
+      (file) => file.usage.turnDisplay,
+      choices(TURN_USAGE_DISPLAYS, (mode) => `usage:settings.turnDisplay.${mode}`),
     ),
   },
   'usage.clear-record': {

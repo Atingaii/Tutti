@@ -48,6 +48,7 @@ import {
 } from '@renderer/stores/terminals'
 import { useTerminalAllowed } from '@renderer/stores/hosts'
 import { prefersReducedMotion } from '@renderer/stores/settings'
+import { panelProjectOwner } from '@renderer/stores/panel-owner'
 import {
   botOfPanel,
   isNewSessionPanel,
@@ -55,11 +56,11 @@ import {
   panelBrowserSession,
   panelSession,
   shownDoc,
+  type SidePane,
+  type TerminalPlacement,
   toggleTerminal,
   useViewStore,
   visibleSidePane,
-  type SidePane,
-  type TerminalPlacement,
 } from '@renderer/stores/view'
 import { artifactKind, type ArtifactKind } from '@renderer/features/artifacts/model'
 import { useArtifactsStore } from '@renderer/stores/artifacts'
@@ -687,7 +688,11 @@ export function SidePanelArea({
     const extraRoots = sessionId
       ? [
           ...new Set(
-            terminalFolderOptions(terminalProjectPath, useProjectsStore.getState().projects)
+            terminalFolderOptions(
+              terminalProjectPath,
+              useProjectsStore.getState().projects,
+              panelProjectOwner(terminalPanel),
+            )
               .map((option) => option.targetProjectPath)
               .filter((target) => target !== terminalProjectPath),
           ),
@@ -717,7 +722,11 @@ export function SidePanelArea({
     if (panelSession(panel)) {
       const extraRoots = [
         ...new Set(
-          terminalFolderOptions(projectPath, useProjectsStore.getState().projects)
+          terminalFolderOptions(
+            projectPath,
+            useProjectsStore.getState().projects,
+            panelProjectOwner(panel),
+          )
             .map((option) => option.targetProjectPath)
             .filter((target) => target !== projectPath),
         ),

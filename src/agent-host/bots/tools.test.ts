@@ -341,6 +341,114 @@ describe('owner-only Bot coordination', () => {
   })
 })
 
+describe('installed avatar pack access', () => {
+  const selection = { avatarPackId: 'shapes', avatarId: 'star' }
+  const avatar = {
+    kind: 'pack',
+    packId: 'shapes',
+    avatarId: 'star',
+    mode: 'tinted',
+    palette: 'indigo',
+    file: 'avatar-idle.svg',
+    stateFiles: { idle: 'avatar-idle.svg', working: 'avatar-working.svg' },
+  } as const
+
+  it('lists only pack and character metadata without reading a Bot or exposing paths or previews', async () => {
+    const h = createHarness()
+    h.deps.listAvatarPacks = async () => [
+      {
+        id: 'shapes',
+        name: 'Shapes',
+        description: 'Private description',
+        source: { kind: 'local', path: '/private/folder' },
+        version: '1.0.0',
+        installedAt: 1,
+        previews: { star: 'data:image/svg+xml;base64,private' },
+        states: ['idle', 'working'],
+        modes: ['tinted'],
+        avatars: [
+          {
+            id: 'star',
+            name: 'Star',
+            mode: 'tinted',
+            states: { idle: 'assets/idle.svg', working: 'assets/working.svg' },
+          },
+        ],
+      },
+    ]
+    const args = { avatarPacksOnly: true }
+    const res = await h.tools.call(h.caller, GET_BOT, args)
+    expect(res.structuredContent).toEqual({
+      avatarPacks: [
+        {
+          id: 'shapes',
+          name: 'Shapes',
+          avatars: [{ id: 'star', name: 'Star', mode: 'tinted', states: ['idle', 'working'] }],
+        },
+      ],
+    })
+    expect(resultText(res)).toContain('Star')
+    expect(JSON.stringify(res)).not.toMatch(/private|assets|base64|Dev Bot/i)
+    expect((await h.tools.call({ ...h.caller, subagent: true }, GET_BOT, args)).isError).toBe(true)
+    expect((await h.tools.call(h.caller, GET_BOT, { ...args, bot: '@dev' })).isError).toBe(true)
+    expect((await h.tools.call(h.caller, LIST_BOTS, args)).isError).toBe(true)
+  })
+
+  it('rejects ambiguous or unavailable pack selections before approval or mutation', async () => {
+    const h = createHarness()
+    h.deps.preparePackAvatar = async () => {
+      throw new Error('/private/folder')
+    }
+    for (const args of [
+      { avatarPackId: 'shapes' },
+      { avatarId: 'star' },
+      { ...selection, avatarPreset: 'fox' },
+      { ...selection, avatarId: '../star' },
+      { ...selection, avatarPackId: 1 },
+      { ...selection, file: 'avatar-idle.svg' },
+      selection,
+    ]) {
+      const res = await h.tools.call(h.caller, UPDATE_BOT, { bot: '@dev', name: 'New', ...args })
+      expect(res.isError).toBe(true)
+      expect(JSON.stringify(res)).not.toContain('/private')
+    }
+    expect(h.asks).toHaveLength(0)
+    expect(h.getBot().name).toBe('Dev Bot')
+  })
+
+  it('keeps the complete approved avatar on the card and the copied states on palette edits', async () => {
+    const h = createHarness()
+    h.deps.preparePackAvatar = async () => avatar
+    const mixed = await h.tools.call(h.caller, UPDATE_BOT, {
+      bot: '@dev',
+      ...selection,
+      roleMarkdown: 'New role',
+    })
+    expect(mixed.isError).toBe(true)
+    expect(h.asks).toHaveLength(0)
+    const pending = h.tools.call(h.caller, CREATE_BOT, { name: 'Ops', ...selection })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.asks[0]?.bot.avatar).toEqual(avatar)
+    expect(h.createSpy).not.toHaveBeenCalled()
+    h.resolveCard({ decision: 'confirm' })
+    const result = await pending
+    expect(result.isError).toBeUndefined()
+    expect(h.getBot().avatar).toEqual(avatar)
+    expect(JSON.stringify(result)).not.toMatch(/avatar-idle|avatar-working/)
+    const recolor = h.tools.call(h.caller, UPDATE_BOT, { bot: '@ops', avatarPalette: 'amber' })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.asks[1]?.before?.avatar).toEqual(avatar)
+    h.resolveCard({ decision: 'confirm' })
+    expect((await recolor).isError).toBeUndefined()
+    expect(h.getBot().avatar).toEqual({ ...avatar, palette: 'amber' })
+    const inspected = await h.tools.call(h.caller, GET_BOT, { bot: '@ops' })
+    expect(inspected.structuredContent?.bot).toMatchObject({
+      avatar: { packId: 'shapes', avatarId: 'star', states: ['idle', 'working'] },
+    })
+    expect(JSON.stringify(inspected)).not.toMatch(/avatar-idle|avatar-working/)
+  })
+})
+
 describe('BotTools argument validation and no-op refusal (#3628)', () => {
   it('keeps ownerPermissionMode out of MCP schemas and documents flat argument shapes and grants', () => {
     const createTool = BOT_TOOLS.find((t) => t.name === CREATE_BOT)!

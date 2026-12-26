@@ -162,20 +162,31 @@ function BringAll({ onClose }: { onClose: () => void }) {
   const source = sources?.find((s) => s.browser === choice?.browser) ?? null
   const listed = sites && same(sites.choice, choice) ? sites.list : null
 
+  useEffect(() => {
+    if (step !== 'sites' || !choice || listed) return
+    let cancelled = false
+    window.tutti.signIns.sites(choice).then(
+      (list) => {
+        if (cancelled) return
+        setSites({ choice, list })
+        setPicked(new Set(list.filter((site) => site.group === 'recent').map((site) => site.site)))
+      },
+      (error: unknown) => {
+        if (!cancelled) setSitesError(errorMessage(error))
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [step, choice, listed])
+
   const toSites = () => {
     if (!choice) return
     setStep('sites')
     if (listed) return
     setSites(null)
     setSitesError(null)
-    const asked = choice
-    window.tutti.signIns.sites(asked).then(
-      (list) => {
-        setSites({ choice: asked, list })
-        setPicked(new Set(list.filter((site) => site.group === 'recent').map((site) => site.site)))
-      },
-      (error: unknown) => setSitesError(errorMessage(error)),
-    )
+    setPicked(new Set())
   }
 
   const bring = () => {

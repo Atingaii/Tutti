@@ -12,8 +12,22 @@ host control path on a TLS origin, disables redirects and emits no request
 logs. Never supply a relay token on its command line. Connections with pinned
 certificates, custom Node trust, a custom certificate directory or a configured
 proxy use the original transport. The service enables proxy discovery by default.
-Discovery alone leaves the worker enabled. Device data and terminal traffic
-never enter this worker.
+Discovery alone leaves the worker enabled.
+
+Control sockets carry text by default. For the primary workspace connection,
+the host can request `workspaceBridge: true` in the pipe's `open` command.
+The worker confirms support in its `open` event. Older workers and the
+fallback transport keep the text protocol. The host still negotiates the
+bridge with the service and authorizes device connections.
+
+The bridge carries opaque encrypted frames of 5 to 65,541 bytes on the
+same WSS connection. Text messages retain the 65,536-byte limit.
+
+On the local pipe, a `binary` command ends with a newline followed by
+exactly `size` raw bytes. The worker returns incoming frames as base64
+in the `frame` field of a `binary` event. The host sends one frame at a
+time per socket. The worker replies with `written` after the WebSocket
+write succeeds.
 
 A failed worker can fall back before opening a socket. After opening it
 reports disconnection and leaves reconnection to the host. It does not resend

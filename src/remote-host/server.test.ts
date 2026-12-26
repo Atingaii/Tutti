@@ -8,6 +8,7 @@ import JSZip from 'jszip'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HostMethod } from '@shared/agent-host'
 import type { PortChannel } from '@shared/port-channel'
+import { DEFAULT_STREAM_WINDOW_BYTES } from '@shared/remote/data-lane'
 import { deviceId } from '@shared/remote/device'
 import { startDeviceChannel, type DeviceChannel } from '@shared/remote/device-channel'
 import {
@@ -331,6 +332,65 @@ async function setup(
 }
 
 describe('workspace admission', () => {
+  it('refuses port services on an authenticated relay lane even after a new registration', async () => {
+    const t = await setup()
+    t.server.options.workspaceAccess = () => true
+    const [transport, hostEnd] = memoryTransports()
+    t.server.accept(hostEnd, 'main-relay')
+    const device = await connectDevice({
+      transport,
+      hostKey: t.hostKey.publicKey,
+      key: t.phoneKey,
+      hello: { role: 'data' },
+    })
+    expect(await device.first).toMatchObject({ type: 'welcome' })
+    for (const [stream, service] of [
+      [1, 'forward'],
+      [3, 'ports'],
+    ] as const) {
+      t.server.dataLaneRouter.registerCore(service, (request) => {
+        request.accept()
+      })
+      await device.send({
+        type: 'lane.open',
+        stream,
+        target: { kind: 'core', service },
+        initWindow: DEFAULT_STREAM_WINDOW_BYTES,
+      })
+      await expect
+        .poll(() => device.messages.at(-1))
+        .toMatchObject({
+          type: 'lane.ack',
+          stream,
+          ok: false,
+          error: { code: 'forbidden' },
+        })
+    }
+    device.close()
+  })
+
+  it('keeps a trusted device on the relay even when a peer backend is available', async () => {
+    const t = await setup()
+    t.server.options.workspaceAccess = () => true
+    t.server.options.peers = () => ({ stun: () => [], create: vi.fn() })
+    t.server.setAddresses([{ host: '192.0.2.1', port: 47821 }])
+    const [transport, hostEnd] = memoryTransports()
+    t.server.accept(hostEnd, 'relay')
+    const device = await connectDevice({ transport, hostKey: t.hostKey.publicKey, key: t.phoneKey })
+    const welcome = await device.first
+    expect(welcome).toMatchObject({ type: 'welcome', addresses: [] })
+    expect(welcome).not.toMatchObject({ features: expect.arrayContaining(['p2p']) })
+    expect(welcome).not.toMatchObject({ features: expect.arrayContaining(['p2p-data']) })
+    for (const via of ['direct', 'p2p', 'own-relay', 'data-peer'] as const) {
+      const [, incoming] = memoryTransports()
+      const closed = vi.spyOn(incoming, 'close')
+      if (via === 'data-peer') t.server.acceptDataPeer(incoming, t.phone.id)
+      else t.server.accept(incoming, via)
+      expect(closed).toHaveBeenCalledOnce()
+    }
+    expect(t.agentPorts).toHaveLength(1)
+  })
+
   it('refreshes a missing browser key on the first relay handshake and refuses an unlisted key', async () => {
     const t = await setup()
     const browser = await generateKeyPair()
@@ -377,6 +437,7 @@ describe('a paired device', () => {
         'workflow-step-attachments',
         'device-list-watch',
         'session-scope',
+        'bot-move-avatar-files',
         'response-stream',
         'data-lane',
         'file-transfer',
@@ -635,6 +696,7 @@ describe("a device's notifications", () => {
         'workflow-step-attachments',
         'device-list-watch',
         'session-scope',
+        'bot-move-avatar-files',
         'response-stream',
         'data-lane',
         'file-transfer',
@@ -682,6 +744,7 @@ describe("a device's notifications", () => {
         'workflow-step-attachments',
         'device-list-watch',
         'session-scope',
+        'bot-move-avatar-files',
         'response-stream',
         'data-lane',
         'file-transfer',
@@ -706,6 +769,7 @@ describe("a device's notifications", () => {
         'workflow-step-attachments',
         'device-list-watch',
         'session-scope',
+        'bot-move-avatar-files',
         'response-stream',
         'data-lane',
         'file-transfer',

@@ -109,6 +109,17 @@ describe('Anthropic model lists', () => {
     expect(result.modelsComplete).toBe(false)
   })
 
+  it.each([400, 403, 451])('stops after one regional refusal (%i)', async (status) => {
+    const { urls, fetch } = service(() => json({ error: 'region_unavailable' }, status))
+    const endpoints = { ...ANTHROPIC, chat: 'https://models.example.com/other' }
+    expect(await list(endpoints, fetch)).toMatchObject({
+      outcome: 'error',
+      errorKind: 'region_unavailable',
+      httpStatus: status,
+    })
+    expect(urls).toHaveLength(1)
+  })
+
   it('asks a service that refuses the limit again without it, as incomplete', async () => {
     const { urls, fetch } = service((query) =>
       query.has('limit') ? json({ error: 'unknown parameter: limit' }, 400) : page(ids(0, 3)),
@@ -207,6 +218,89 @@ describe('OpenAI model lists', () => {
   })
 })
 
+describe('a model list that Anthropic shares with another protocol', () => {
+  const SHARED: ProviderEndpoints = {
+    anthropic: 'https://models.example.com',
+    chat: 'https://models.example.com/v1',
+  }
+
+  it('keeps the combined list partial in both connection tests', async () => {
+    const { fetch } = service((query) =>
+      query.has('limit') ? page(ids(0, 25)) : page(ids(0, 20), true),
+    )
+    for (const target of [{ endpoints: SHARED }, { baseUrl: SHARED.anthropic }]) {
+      const test = await testProviderConnection({
+        ...target,
+        authKind: 'none',
+        apiKey: null,
+        fetch,
+      })
+      expect(test.models.map((model) => model.id)).toEqual(ids(0, 25))
+      expect(test.modelsComplete).toBe(false)
+    }
+  })
+
+  it('is asked as Anthropic only when the other one fails', async () => {
+    const { urls, fetch } = service((query) =>
+      query.has('limit') ? page(ids(0, 2)) : json({ error: 'version required' }, 400),
+    )
+    const result = await list(SHARED, fetch)
+    expect(result.models.map((model) => model.id)).toEqual(ids(0, 2))
+    expect(result.modelsComplete).toBe(true)
+    expect(urls).toEqual([
+      'https://models.example.com/v1/models',
+      'https://models.example.com/v1/models?limit=1000',
+    ])
+  })
+
+  it('stays partial when only the Anthropic list reached its end', async () => {
+    const { fetch } = service((query) =>
+      query.has('limit') ? page(ids(0, 25)) : page(ids(0, 20), true),
+    )
+    const result = await list(SHARED, fetch)
+    expect(result.models.map((model) => model.id)).toEqual(ids(0, 25))
+    expect(result.modelsComplete).toBe(false)
+  })
+})
+
+describe('gateway model ids', () => {
+  const alias = 'claude-fable-5-dd-o4-tpg'
+  const real = 'gpt-4o'
+
+  it('confirms ids on the same Anthropic address and keeps its model metadata', async () => {
+    const urls: string[] = []
+    const fetch = (async (url: string, init?: RequestInit) => {
+      urls.push(url)
+      return new Headers(init?.headers).has('anthropic-version')
+        ? json({
+            data: [{ id: alias, display_name: alias, context_window: 8192 }, { id: 'other' }],
+          })
+        : page([real, 'unrelated'])
+    }) as never
+    const result = await list({ anthropic: 'http://127.0.0.1:1234/v1?team=a' }, fetch)
+    expect(result.models).toEqual([
+      { id: real, contextWindow: 8192 },
+      { id: 'other', contextWindow: null },
+    ])
+    expect(urls).toEqual([
+      'http://127.0.0.1:1234/v1/models?team=a&limit=1000',
+      'http://127.0.0.1:1234/v1/models?team=a',
+    ])
+  })
+
+  it('keeps the listed id if confirmation is absent or refused', async () => {
+    for (const plain of [
+      page([alias]),
+      page(['other']),
+      json({ error: 'region_unavailable' }, 403),
+    ]) {
+      const { fetch, urls } = service((query) => (query.has('limit') ? page([alias]) : plain))
+      expect((await list(ANTHROPIC, fetch)).models.map((model) => model.id)).toEqual([alias])
+      expect(urls).toHaveLength(2)
+    }
+  })
+})
+
 describe('stored models', () => {
   let dir: string | null = null
   afterEach(async () => {
@@ -251,5 +345,118 @@ describe('stored models', () => {
     // Tutti prunes synced models on a complete refresh. A partial page must never trigger it.
     expect(library.get(id)!.models.map((model) => model.id)).toEqual([...ids(1, 25), 'claude-new'])
     expect(missing()).toEqual([])
+  })
+
+  it('moves a saved choice from a disguised id only when its real id is listed', async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-model-pages-'))
+    let listed = ['other', 'claude-fable-5-dd-o4-tpg']
+    const { fetch } = service(() => page(listed))
+    const library = new ProviderLibrary({ userDataPath: dir, saveSecretKey: async () => {}, fetch })
+    await library.load()
+    const { id } = await library.create({
+      name: 'Gateway',
+      endpoints: { anthropic: 'http://127.0.0.1:5555' },
+      models: [
+        {
+          id: 'claude-fable-5-dd-o4-tpg',
+          source: 'synced',
+          enabled: false,
+          userModified: true,
+          contextWindow: null,
+          price: null,
+        },
+      ],
+    })
+    await library.refreshModels({ force: true })
+    expect(library.get(id)?.models[0]?.id).toBe('claude-fable-5-dd-o4-tpg')
+    listed = [...listed, 'gpt-4o']
+    await library.refreshModels({ force: true })
+    expect(library.get(id)?.models.map((model) => [model.id, model.enabled])).toEqual([
+      ['gpt-4o', false],
+      ['other', true],
+    ])
+  })
+
+  it.each(['test', 'refresh', 'sync'])(
+    'preserves edited models and real prices on %s',
+    async (action) => {
+      dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-model-ids-'))
+      const alias = 'claude-fable-5-dd-o4-tpg'
+      const real = 'gpt-4o'
+      const price = { currency: 'USD', input: 2, output: 4, cacheRead: 1 }
+      const { fetch } = service(() => page([real, alias, 'glm-5']))
+      const deps = {
+        userDataPath: dir,
+        saveSecretKey: async () => {},
+        modelsInUse: () => new Set([alias]),
+        fetch,
+      }
+      const library = new ProviderLibrary(deps)
+      await library.load()
+      const edited = {
+        id: 'claude-fable-5-dd-5-mlg',
+        source: 'synced' as const,
+        enabled: false,
+        name: 'Edited',
+        contextWindow: 5000,
+        userModified: true,
+        reasoningLevels: ['low', 'high'] as const,
+        price,
+      }
+      const { id } = await library.create({
+        name: 'Gateway',
+        endpoints: { chat: 'http://127.0.0.1:1234/v1' },
+        models: [
+          { ...edited, id: alias, enabled: true, price: null },
+          { ...edited, id: real, name: 'Real', contextWindow: 10000 },
+          edited,
+        ],
+      })
+      if (action === 'refresh') await library.refreshModels({ force: true })
+      else if (action === 'sync')
+        expect(await library.syncModels(id)).toMatchObject({ added: [], missing: [] })
+      else
+        expect((await library.test({ providerId: id })).models.map((m) => m.id)).toEqual([
+          real,
+          'glm-5',
+        ])
+      const reloaded = new ProviderLibrary(deps)
+      await reloaded.load()
+      expect(reloaded.get(id)?.models).toMatchObject([
+        { ...edited, id: real, name: 'Real', contextWindow: 10000 },
+        { ...edited, id: 'glm-5' },
+      ])
+    },
+  )
+
+  it('are the same after a refresh and a connection test of a gateway that disguises ids', async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-model-pages-'))
+    const fetch = (async (_input: unknown, init?: RequestInit) => {
+      if (init?.method !== 'GET') return json({ error: { message: 'messages: required' } }, 400)
+      const asAnthropic = new Headers(init.headers).has('anthropic-version')
+      return page(['claude-opus-5-6', asAnthropic ? 'claude-fable-5-dd-o4-tpg' : 'gpt-4o'])
+    }) as never
+    const library = new ProviderLibrary({ userDataPath: dir, saveSecretKey: async () => {}, fetch })
+    await library.load()
+    const { id } = await library.create({
+      name: 'Made-up gateway',
+      endpoints: { anthropic: 'http://127.0.0.1:8317', chat: 'http://127.0.0.1:8317/v1' },
+      apiKey: 'made-up-key',
+      models: [],
+    })
+    const models = () =>
+      library.get(id)!.models.map((model) => [model.id, model.missingUpstream === true])
+    const all = [
+      ['claude-opus-5-6', false],
+      ['gpt-4o', false],
+    ]
+
+    await library.test({ providerId: id })
+    expect(models()).toEqual(all)
+    await library.refreshModels({ providerIds: [id], force: true })
+    expect(models()).toEqual(all)
+    expect((await library.syncModels(id)).missing).toEqual([])
+    await library.test({ providerId: id })
+    expect(models()).toEqual(all)
   })
 })

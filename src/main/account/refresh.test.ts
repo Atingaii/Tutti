@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,13 @@ import { detectUnsupportedSocksProxyAuth } from '../proxy'
 import type { IdentityCipher } from '../remote-identity'
 import { Account, NotSignedIn } from './index'
 import { AccountApi, type AccountFetch } from './service'
-import { accountFile, readAccount, writeAccount, type StoredAccount } from './store'
+import {
+  accountFile,
+  readAccount,
+  withAccountRefreshLock,
+  writeAccount,
+  type StoredAccount,
+} from './store'
 
 let writeHook: ((path: string, stored: StoredAccount) => Promise<void>) | null = null
 
@@ -679,6 +685,51 @@ describe('Account refresh locking, retry, persistence, and error handling', () =
     expect(result?.token).toBe('access-3')
     expect(sentTokens).toEqual(['refresh-1', 'refresh-2'])
     expect((await readAccount(file, () => {}))?.token).toBe('refresh-3')
+  })
+
+  it('does not run a refresh without the file lock on storage failure', async () => {
+    const exchange = vi.fn(async () => null)
+    await expect(withAccountRefreshLock(join(file, 'account.json'), exchange)).rejects.toThrow()
+    expect(exchange).not.toHaveBeenCalled()
+    await withAccountRefreshLock(file, exchange)
+    expect(exchange).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not steal a live refresh lock or refresh unprotected when waiting expires', async () => {
+    const lock = file + '.refresh.lock'
+    const record = JSON.stringify({
+      pid: process.pid,
+      owner: 'peer',
+      createdAt: Date.now() - 300_000,
+    })
+    await writeFile(lock, record)
+    const exchange = vi.fn(async () => null)
+    const now = Date.now()
+    let elapsed = 0
+    const wall = vi.spyOn(Date, 'now').mockImplementation(() => now + (elapsed += 240_000))
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (elapsed += 240_000))
+    try {
+      await expect(withAccountRefreshLock(file, exchange)).rejects.toThrow()
+      expect(exchange).not.toHaveBeenCalled()
+      expect(await readFile(lock, 'utf8')).toBe(record)
+    } finally {
+      wall.mockRestore()
+      clock.mockRestore()
+    }
+    await rm(lock)
+    await withAccountRefreshLock(file, exchange)
+    expect(exchange).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers a refresh lock left by an exited process', async () => {
+    const lock = file + '.refresh.lock'
+    await writeFile(lock, JSON.stringify({ pid: 2147483647, owner: 'gone', createdAt: Date.now() }))
+    await withAccountRefreshLock(file, async () => {
+      const holder = JSON.parse(await readFile(lock, 'utf8'))
+      expect(holder.pid).toBe(process.pid)
+      expect(holder.owner).not.toBe('gone')
+    })
+    await expect(readFile(lock)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('serializes concurrent refreshes across two Account instances sharing the same file without reusing a token (#6041)', async () => {

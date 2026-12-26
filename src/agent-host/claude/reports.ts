@@ -166,6 +166,25 @@ export function configuredClaudeAccount(
   return mapAccount(info)
 }
 
+/** A custom URL on its own can be a relay for a subscription. */
+export function claudeGatewayAddress(
+  env: Readonly<Env>,
+  settings: Record<string, unknown>,
+  platform: Platform,
+): string | null {
+  if (!hasCustomClaudeBaseUrl(env, settings, platform)) return null
+  const kind = configuredClaudeAccount(env, settings, platform)?.kind
+  if (kind !== 'gateway' && kind !== 'api_key') return null
+  const flag = effectiveClaudeEnv(
+    env,
+    settings,
+    'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY',
+    platform,
+  )
+  if (/^(0|false)$/i.test(flag ?? '')) return null
+  return effectiveClaudeEnv(env, settings, 'ANTHROPIC_BASE_URL', platform)
+}
+
 /** The plan with exactly one "Claude": an older CLI reports `max`, a newer one `Claude Max`. */
 function planLabel(plan: string): string {
   const titled = plan.replace(/\S+/g, (word) => word.charAt(0).toUpperCase() + word.slice(1))

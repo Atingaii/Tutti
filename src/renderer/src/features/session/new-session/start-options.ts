@@ -2,7 +2,13 @@ import type { ModelProvider } from '@shared/providers'
 import type { SessionProviderView } from '@shared/thread'
 import type { AgentOptions, AgentStatus, HarnessReason } from '@shared/agent-host'
 import { isStartMode } from '@shared/agents'
-import { carriedLevel, modelHasNoLevels } from '@shared/effort'
+import {
+  applyRememberedEffort,
+  carriedLevel,
+  modelHasNoLevels,
+  rememberedEffortForModel,
+  supportedRememberedEffort,
+} from '@shared/effort'
 import { isSpeedOption, modelHasNoSpeeds, speedValueForOption } from '@shared/speed-option'
 import { isConfigValue, type AgentId, type ConfigOption, type HarnessId } from '@shared/thread'
 import { harnessReason, programHere, sharedReason } from '@renderer/features/agents/harness-problem'
@@ -201,6 +207,13 @@ export function startConfig(
   }
   const model = entry.config.find((o) => o.category === 'model' && o.type === 'select')
   const modelValue = model ? valueOf(model) : null
+  const effortValueOf = (option: ConfigOption): string | boolean => {
+    if (!entry.rememberedEfforts || typeof modelValue !== 'string') return valueOf(option)
+    const pick = heldBy(option, picks[option.id])
+    if (pick !== null) return pick
+    const saved = rememberedEffortForModel(entry.rememberedEfforts, modelValue, model)
+    return supportedRememberedEffort(option, saved) ?? option.value
+  }
   const noLevel = typeof modelValue === 'string' && modelHasNoLevels(entry.noLevels, modelValue)
   const hasLevel = entry.config.some((o) => o.category === 'thought_level')
   const addedLevel =
@@ -214,7 +227,7 @@ export function startConfig(
       // 目标模型已观测为不提供思考等级时直接隐藏，避免错误回退到默认模型的思考等级。
       if (noLevel) return []
       const base = entry.levels[modelValue] ?? option
-      return [{ ...base, value: valueOf(base) }]
+      return [{ ...base, value: effortValueOf(base) }]
     }
     if (isSpeedOption(option) && typeof modelValue === 'string') {
       // 目标模型已观测为不提供速度档位时直接隐藏，避免错误回退到默认模型的速度选项。
@@ -228,7 +241,7 @@ export function startConfig(
     // 默认模型无思考等级但切换到的模型已知支持时，补回对应思考等级选项。
     const modelIndex = resolved.findIndex((o) => o.category === 'model')
     const insertAt = modelIndex >= 0 ? modelIndex + 1 : resolved.length
-    resolved.splice(insertAt, 0, { ...addedLevel, value: valueOf(addedLevel) })
+    resolved.splice(insertAt, 0, { ...addedLevel, value: effortValueOf(addedLevel) })
   }
   if (addedSpeed) {
     // 默认模型无速度档位但切换到的模型已知支持时，补回对应速度选项。
@@ -253,6 +266,7 @@ export function preparedConfig(
   noLevels?: readonly string[],
   speeds?: Readonly<Record<string, ConfigOption>>,
   noSpeeds?: readonly string[],
+  rememberedEfforts?: Readonly<Record<string, string>>,
 ): ConfigOption[] {
   const model = config.find((o) => o.category === 'model' && o.type === 'select')
   const modelPick = model ? picks[model.id] : undefined
@@ -276,7 +290,11 @@ export function preparedConfig(
       if (noLevel) return []
       const base = levels[pickedModel] ?? option
       const pick = heldBy(base, picks[base.id])
-      return [pick !== null ? { ...base, value: pick } : base]
+      return [
+        pick !== null
+          ? { ...base, value: pick }
+          : applyRememberedEffort(base, rememberedEfforts, pickedModel, model)!,
+      ]
     }
     if (isSpeedOption(option) && typeof pickedModel === 'string') {
       // 目标模型已知不支持速度档位时，在等待上游返回前立即隐藏旧速度选项。
@@ -288,9 +306,12 @@ export function preparedConfig(
     const pick = heldBy(option, picks[option.id], true)
     return [pick !== null ? { ...option, value: pick } : option]
   })
-  if (addedLevel) {
+  if (addedLevel && typeof pickedModel === 'string') {
     const pick = heldBy(addedLevel, picks[addedLevel.id])
-    const option = pick !== null ? { ...addedLevel, value: pick } : addedLevel
+    const option =
+      pick !== null
+        ? { ...addedLevel, value: pick }
+        : applyRememberedEffort(addedLevel, rememberedEfforts, pickedModel, model)!
     const modelIndex = resolved.findIndex((o) => o.category === 'model')
     const insertAt = modelIndex >= 0 ? modelIndex + 1 : resolved.length
     resolved.splice(insertAt, 0, option)
@@ -318,6 +339,7 @@ export function carryEffortPicks(
   picks: OptionValues,
   model: string,
   noLevels?: readonly string[],
+  clearEffort = false,
 ): OptionValues {
   const own = config.find((o) => o.category === 'model' && o.type === 'select')
   const level = modelHasNoLevels(noLevels, model)
@@ -334,7 +356,9 @@ export function carryEffortPicks(
     const value = next[id]
     if (value === undefined) continue
     const carried =
-      level?.id === id && typeof value === 'string' ? carriedLevel(level, value) : null
+      !clearEffort && level?.id === id && typeof value === 'string'
+        ? carriedLevel(level, value)
+        : null
     if (carried === null) delete next[id]
     else next[id] = carried
   }
@@ -399,10 +423,12 @@ export function startValues(
         entry?.noLevels,
         entry?.speeds,
         entry?.noSpeeds,
+        entry?.rememberedEfforts,
       )
     : startConfig(entry!, picks, flags)
   const model = entry?.config.find((o) => o.category === 'model' && o.type === 'select')
-  const ownModel = !model || config.find((o) => o.id === model.id)?.value === model.value
+  const selectedModel = model ? config.find((o) => o.id === model.id)?.value : undefined
+  const ownModel = !model || selectedModel === model.value
   const values: OptionValues = {}
   for (const option of config) {
     // For a sub-session without a prepared session, leave an unpicked inherited mode to the host
@@ -412,6 +438,20 @@ export function startValues(
       inherited?.optionId === option.id &&
       picks[option.id] === undefined
     ) {
+      continue
+    }
+    if (
+      option.category === 'thought_level' &&
+      typeof selectedModel === 'string' &&
+      entry?.rememberedEfforts
+    ) {
+      const saved = rememberedEffortForModel(entry.rememberedEfforts, selectedModel, model)
+      const expected =
+        supportedRememberedEffort(option, saved) ??
+        entry.levels[selectedModel]?.value ??
+        defaults.get(option.id)
+      if (picks[option.id] !== undefined || option.value !== expected)
+        values[option.id] = option.value
       continue
     }
     const picked =
@@ -437,6 +477,16 @@ export function startValues(
     }
   }
   return values
+}
+
+// Sending a derived fallback as a pick would overwrite a temporarily unsupported preference.
+export function providerStartEffort(
+  effort: ConfigOption | undefined,
+  picked: string | undefined,
+  implicit: boolean,
+): string | undefined {
+  if (!effort || typeof effort.value !== 'string') return undefined
+  return implicit || picked === effort.value ? effort.value : undefined
 }
 
 // An item of the agent menu's list: an agent's model, or the agent with its default model when

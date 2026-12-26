@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -26,6 +26,7 @@ import {
   resolveEffectiveAgentProxy,
   stepZoom,
   TOKEN_UNITS,
+  TURN_USAGE_DISPLAYS,
 } from '@shared/settings'
 import { asksAlways, CATALOG, coerce, lockedNow, mergePatches } from '@shared/settings-catalog'
 import { readThemeMix } from '@shared/theme-mix'
@@ -63,6 +64,46 @@ afterEach(async () => {
 
 const save = (value: unknown): Promise<void> =>
   writeFile(join(dir, 'settings.json'), typeof value === 'string' ? value : JSON.stringify(value))
+
+describe('settings persistence', () => {
+  it('leaves a file that could not be read in place and refuses a strict flush', async () => {
+    const folder = join(dir, 'settings.json')
+    await mkdir(folder)
+    await writeFile(join(folder, 'marker'), 'kept')
+    const store = await SettingsStore.load(dir)
+    expect(store.cannotSaveReason).toMatch(/read settings.json/)
+    store.update({ proxy: { mode: 'off' } })
+    await expect(store.flush({ throwOnError: true })).rejects.toThrow(/read settings.json/)
+    expect(await readFile(join(folder, 'marker'), 'utf8')).toBe('kept')
+  })
+
+  it('keeps startup overrides out of unrelated writes and honors later explicit changes', async () => {
+    const store = await SettingsStore.load(dir)
+    store.update({ remote: { direct: { port: 4100 }, webRemoteAdmin: false } })
+    store.setStartupRemote(4200, true)
+    store.update({ proxy: { mode: 'off' } })
+    await store.flush()
+    expect(store.get().remote).toMatchObject({ direct: { port: 4200 }, webRemoteAdmin: true })
+    const saved = JSON.parse(await readFile(join(dir, 'settings.json'), 'utf8'))
+    expect(saved.remote).toMatchObject({ direct: { port: 4100 }, webRemoteAdmin: false })
+    expect(saved.proxy.mode).toBe('off')
+    store.update({ remote: { direct: { port: 4300 }, webRemoteAdmin: false } })
+    await store.flush()
+    expect(store.get().remote).toMatchObject({ direct: { port: 4300 }, webRemoteAdmin: false })
+    expect((await SettingsStore.load(dir)).get().remote.direct.port).toBe(4300)
+  })
+
+  it('reports an unsuccessful save and retries the pending change', async () => {
+    const store = await SettingsStore.load(dir)
+    const file = join(dir, 'settings.json')
+    await mkdir(file)
+    store.update({ proxy: { mode: 'off' } })
+    await expect(store.flush({ throwOnError: true })).rejects.toThrow()
+    await rm(file, { recursive: true })
+    await store.flush({ throwOnError: true })
+    expect(JSON.parse(await readFile(file, 'utf8')).proxy).toEqual({ mode: 'off' })
+  })
+})
 
 describe('desktop update consent on load', () => {
   it.each(['download', 'restart', 'notify', 'off', undefined])(
@@ -1153,6 +1194,23 @@ describe('removing what a plugin brought', () => {
     expect(() => mergeSettings(base, whole)).toThrow(/review/)
   })
 
+  it('keeps the project choice when a plugin updates its skill', () => {
+    const projects = { mode: 'only', paths: [resolve('/work/app')] }
+    const edit = validateSettingsPatch({
+      marketplace: { skillsEdit: { put: [{ ...skill, projects, version: '2.0.0' }] } },
+    })
+    const scoped = mergeSettings(base, edit)
+    expect(scoped.marketplace.skills[0]).toEqual({ ...skill, projects })
+    const update = validateSettingsPatch({
+      marketplace: { skillsEdit: { put: [{ ...skill, version: '2.0.0' }] } },
+    })
+    expect(mergeSettings(scoped, update, { plugins: true }).marketplace.skills[0]).toEqual({
+      ...skill,
+      projects,
+      version: '2.0.0',
+    })
+  })
+
   it('lets the plugin service remove it', () => {
     const remove = validateSettingsPatch({ marketplace: { skillsEdit: { remove: [skill.id] } } })
     const next = mergeSettings(base, remove, { plugins: true })
@@ -1371,6 +1429,29 @@ describe('edits to the servers and skills Tutti keeps', () => {
     store.update({ marketplace: { mcpEdit: { put: [server('second')] } } })
     store.update({ marketplace: { mcpEdit: { put: [server('third')] } } })
     expect(names(store.get().marketplace.mcp)).toEqual(['first', 'second', 'third'])
+  })
+
+  it('stores managed skill projects locally across reloads and older client updates', async () => {
+    const store = await SettingsStore.load(dir)
+    const item = skill('one')
+    const folder = resolve('/work/app')
+    const projects = { mode: 'only', paths: [folder] }
+    const put = (value: unknown) =>
+      store.update({ marketplace: { skillsEdit: { put: [{ ...item, projects: value }] } } })
+    put({ mode: 'only', paths: [folder, folder] })
+    expect(() => put({ mode: 'only', paths: ['relative'] })).toThrow()
+    expect(() => put({ mode: 'some', paths: [] })).toThrow()
+    expect(() => put({ mode: 'except', paths: [], unknown: 1 })).toThrow()
+    expect(() => put({ mode: 'only', paths: Array(201).fill(folder) })).toThrow()
+    store.update({ marketplace: { skills: [{ ...item, version: '2' }] } })
+    await store.flush()
+    const reloaded = await SettingsStore.load(dir)
+    expect(reloaded.get().marketplace.skills).toEqual([{ ...item, version: '2', projects }])
+    put({ mode: 'only', paths: [] })
+    expect(store.get().marketplace.skills[0]?.projects).toEqual({ mode: 'only', paths: [] })
+    put({ mode: 'except', paths: [] })
+    expect(store.get().marketplace.skills[0]).not.toHaveProperty('projects')
+    await store.flush()
   })
 
   it('adds each skill to the list the host holds', async () => {
@@ -2568,6 +2649,24 @@ describe('code font size setting', () => {
   })
 })
 
+describe('power saving', () => {
+  it('keeps the opt-in on this device and preserves the saved motion preference', async () => {
+    await save({ version: 1, appearance: { reduceMotion: 'system' } })
+    const store = await SettingsStore.load(dir)
+    expect(store.get().appearance.powerSaving).toBe(false)
+    const patch = validateSettingsPatch({ appearance: { powerSaving: true } })
+    expect(splitSettingsPatch(patch)).toEqual({ host: null, client: patch })
+    store.update(patch)
+    await store.flush()
+    const saved = (await SettingsStore.load(dir)).get()
+    expect(saved.appearance).toMatchObject({ powerSaving: true, reduceMotion: 'system' })
+    const portable = extractPortableSettings(saved)
+    expect(portable['appearance.reduceMotion']).toBe('system')
+    expect('appearance.powerSaving' in portable).toBe(false)
+    expect(() => validateSettingsPatch({ appearance: { powerSaving: 'true' } })).toThrow()
+  })
+})
+
 describe('code block appearance defaults', () => {
   it('defaults codeBlockWrap and codeBlockExpand to false for fresh and legacy files, accepts booleans, and sanitizes invalid values', async () => {
     const fresh = (await SettingsStore.load(dir)).get()
@@ -3173,6 +3272,7 @@ describe('legacy Antigravity plan limits off-list setting', () => {
       sidebar: 'today',
       limits: 'used',
       tokenUnit: 'locale',
+      turnDisplay: 'cost',
       indicators: ['context', 'quota', 'reset'],
     })
     expect('antigravityLimitsOff' in loaded.get().usage).toBe(false)
@@ -3198,6 +3298,7 @@ describe('legacy Antigravity plan limits off-list setting', () => {
       sidebar: 'today',
       limits: 'used',
       tokenUnit: 'locale',
+      turnDisplay: 'cost',
       indicators: ['context', 'quota', 'reset'],
     })
     expect('antigravityLimitsOff' in merged.usage).toBe(false)
@@ -3703,6 +3804,7 @@ describe('usage.tokenUnit setting (#3482)', () => {
       sidebar: 'cost',
       limits: 'used',
       tokenUnit: 'locale',
+      turnDisplay: 'cost',
       indicators: ['context', 'quota', 'reset'],
     })
 
@@ -3741,12 +3843,31 @@ describe('usage.tokenUnit setting (#3482)', () => {
       sidebar: 'today',
       limits: 'used',
       tokenUnit: 'kmb',
+      turnDisplay: 'cost',
       indicators: ['context', 'quota', 'reset'],
     })
 
     for (const bad of ['auto', 'metric', '', 1, null, []]) {
       expect(() => validateSettingsPatch({ usage: { tokenUnit: bad } })).toThrow()
     }
+  })
+})
+
+describe('usage.turnDisplay', () => {
+  it('persists valid choices locally and ignores invalid stored values', async () => {
+    for (const turnDisplay of TURN_USAGE_DISPLAYS) {
+      const store = await SettingsStore.load(dir)
+      store.update(validateSettingsPatch({ usage: { turnDisplay } }))
+      await store.flush()
+      expect((await SettingsStore.load(dir)).get().usage.turnDisplay).toBe(turnDisplay)
+      expect('turnDisplay' in hostSettingsPart(store.get()).usage).toBe(false)
+      expect(splitSettingsPatch({ usage: { turnDisplay } }).client).toEqual({
+        usage: { turnDisplay },
+      })
+    }
+    await save({ version: 1, usage: { turnDisplay: 'invalid' } })
+    expect((await SettingsStore.load(dir)).get().usage.turnDisplay).toBe('cost')
+    expect(() => validateSettingsPatch({ usage: { turnDisplay: 'invalid' } })).toThrow()
   })
 })
 

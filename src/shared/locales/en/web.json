@@ -238,6 +238,7 @@
       "submitOk": "Submitted. Your listing will appear after approval.",
       "reviewHint": "Only submit public GitHub repositories you have permission to publish.",
       "upstreamCommunity": "Kettu community",
+      "card": "Reply card",
       "avatar-pack": "Avatar pack",
       "marketSynced": "Synced",
       "marketStale": "Showing the last complete catalog. Refresh failed.",

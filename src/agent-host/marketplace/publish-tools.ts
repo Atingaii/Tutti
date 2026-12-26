@@ -541,6 +541,7 @@ const KIND_NAMES: Record<PublishableKind, string> = {
   'agent-plugin': 'plugin',
   theme: 'theme',
   'avatar-pack': 'Bot avatar pack',
+  card: 'Reply card',
 }
 
 /** A skill and a workflow have no version of their own: Tutti numbers them. */

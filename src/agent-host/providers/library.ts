@@ -1,9 +1,10 @@
 // Host-local model provider library: persistence (without secrets), signed preset manifest
 // refresh, balance lookup, `/v1/models` sync, and loopback local gateway handling.
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { addLogSecret, removeLogSecret } from '@shared/log/process-log'
+import type { ProviderModelsRenamed } from '@shared/agent-providers'
 import type { HostSyncModelProviderItem } from '@shared/config-sync-bridge'
 import {
   PROVIDER_ID_RE,
@@ -45,6 +46,7 @@ import {
 import { HostError } from '../errors'
 import type { Fetch } from '../proxy-fetch'
 import { detectProviderBalance, readProviderBalance } from './balance'
+import { reconcileStoredIds } from './disguised-ids'
 import type { ProviderLibraryService } from './index'
 import {
   PROVIDERS_MANIFEST_KEYS,
@@ -144,6 +146,8 @@ interface StoredManifestCache {
 export interface ProviderLibraryDeps {
   userDataPath: string
   saveSecretKey(providerId: string, apiKey: string | null): Promise<void>
+  modelsInUse?(providerId: string): ReadonlySet<string>
+  modelsRenamed?(change: ProviderModelsRenamed): Promise<void>
   fetch?: Fetch
   userAgent?: string
   manifestUrl?: string
@@ -162,8 +166,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 async function writeAtomicJson(file: string, data: unknown, mode = 0o600): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true })
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`
-  await writeFile(temp, `${JSON.stringify(data, null, 2)}\n`, { mode })
-  await rename(temp, file)
+  try {
+    await writeFile(temp, `${JSON.stringify(data, null, 2)}\n`, { mode })
+    await rename(temp, file)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {})
+    throw error
+  }
 }
 
 function slugifyProviderId(raw: string): string {
@@ -178,6 +187,7 @@ function slugifyProviderId(raw: string): string {
 const VALID_ERROR_KINDS = new Set<ProviderErrorKind>([
   'auth_invalid',
   'auth_forbidden',
+  'region_unavailable',
   'insufficient_balance',
   'rate_limited',
   'invalid_address',
@@ -278,42 +288,33 @@ function cloneProvider(provider: StoredProvider): StoredProvider {
   return structuredClone(provider)
 }
 
-/**
- * Reconciles a provider's cached models against a fresh upstream `/v1/models` listing:
- * - Removes `synced` models that disappeared upstream and flags `preset`/`custom` models as
- *   `missingUpstream` (clearing the flag if they reappear).
- * - Refreshes metadata on unchanged models unless the user edited them (`userModified`).
- * - Appends newly discovered models, auto-enabling them for local/curated catalogs while
- *   keeping explicit user toggles untouched.
- */
+function keepModel(model: ProviderModel, inUse?: ReadonlySet<string>): boolean {
+  return model.source === 'custom' || model.userModified === true || !!inUse?.has(model.id)
+}
+
+/** A complete, nonempty listing can retire only models the user has not chosen or edited. */
 export function mergeUpstreamModels(
-  currentModels: readonly ProviderModel[],
+  stored: readonly ProviderModel[],
   upstream: readonly ProviderDiscoveredModel[],
   options: {
     isLocal: boolean
     isLocalPreset?: boolean
     partial?: boolean
+    inUse?: ReadonlySet<string>
     presetId: string | null
   },
-): { changed: boolean; models: ProviderModel[] } {
-  if (upstream.length === 0) {
-    if (options.partial || !options.isLocal || currentModels.length === 0) {
-      return { changed: false, models: [...currentModels] }
-    }
-    let changed = false
-    const nextModels = currentModels.map((model) => {
-      if (model.missingUpstream) return model
-      changed = true
-      return { ...model, missingUpstream: true }
-    })
-    return { changed, models: nextModels }
-  }
+): { changed: boolean; models: ProviderModel[]; renamed: Record<string, string> } {
+  if (upstream.length === 0) return { changed: false, models: [...stored], renamed: {} }
 
   const upstreamById = new Map<string, ProviderDiscoveredModel>()
   for (const item of upstream) {
     if (!upstreamById.has(item.id)) upstreamById.set(item.id, item)
   }
 
+  const { models: currentModels, renamed } = reconcileStoredIds(
+    stored,
+    new Set(upstreamById.keys()),
+  )
   const existingIds = new Set(currentModels.map((m) => m.id))
   let addedCount = 0
   for (const id of upstreamById.keys()) {
@@ -335,6 +336,12 @@ export function mergeUpstreamModels(
   for (const model of currentModels) {
     const match = upstreamById.get(model.id)
     if (!match) {
+      if (keepModel(model, options.inUse)) {
+        const retained = { ...model }
+        delete retained.missingUpstream
+        nextModels.push(retained)
+        continue
+      }
       if (options.partial) {
         nextModels.push(model)
         continue
@@ -347,7 +354,7 @@ export function mergeUpstreamModels(
     }
     const base: ProviderModel = { ...model }
     if (base.missingUpstream !== undefined) delete base.missingUpstream
-    if (!model.userModified) {
+    if (!model.userModified && model.source !== 'custom') {
       if (match.name !== undefined) base.name = match.name
       if (match.contextWindow !== null) base.contextWindow = match.contextWindow
       if (match.maxOutputTokens !== undefined) base.maxOutputTokens = match.maxOutputTokens
@@ -380,8 +387,8 @@ export function mergeUpstreamModels(
     })
   }
 
-  const changed = JSON.stringify(nextModels) !== JSON.stringify(currentModels)
-  return { changed, models: changed ? nextModels : [...currentModels] }
+  const changed = JSON.stringify(nextModels) !== JSON.stringify(stored)
+  return { changed, models: changed ? nextModels : [...stored], renamed }
 }
 
 export class ProviderLibrary implements ProviderLibraryService {
@@ -399,12 +406,13 @@ export class ProviderLibrary implements ProviderLibraryService {
   private inFlightRefresh: Promise<boolean> | null = null
   private refreshTimer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
+  private readOnly = false
   private readonly entries = new Map<string, StoredProvider>()
   private readonly secretKeys = new Map<string, string>()
   private readonly modelsCheckedAt = new Map<string, number>()
   private readonly inFlightModelRefresh = new Map<string, Promise<boolean>>()
   private keysPlainText = false
-  private readonly listeners = new Set<() => void>()
+  private readonly listeners = new Set<(change?: ProviderModelsRenamed) => void>()
   private writeQueue: Promise<void> = Promise.resolve()
 
   constructor(private readonly deps: ProviderLibraryDeps) {
@@ -420,7 +428,7 @@ export class ProviderLibrary implements ProviderLibraryService {
 
   async load(): Promise<void> {
     await Promise.all([this.loadManifestCache(), this.loadProvidersFile()])
-    await this.reconcileLoadedProviders()
+    if (!this.readOnly) await this.reconcileLoadedProviders()
   }
 
   /**
@@ -481,7 +489,17 @@ export class ProviderLibrary implements ProviderLibraryService {
     }
   }
 
+  private assertWritable(): void {
+    if (this.readOnly) {
+      throw new HostError(
+        'unavailable',
+        'The saved provider library could not be read. Its contents were left unchanged.',
+      )
+    }
+  }
+
   private async loadProvidersFile(): Promise<void> {
+    this.readOnly = false
     try {
       const raw = await readFile(this.providersFile, 'utf8')
       const parsed = JSON.parse(raw) as unknown
@@ -490,17 +508,23 @@ export class ProviderLibrary implements ProviderLibraryService {
         parsed.version !== STORE_VERSION ||
         !Array.isArray(parsed.providers)
       ) {
+        this.readOnly = true
         return
       }
       this.entries.clear()
       for (const item of parsed.providers) {
         const sanitized = this.sanitizeStored(item)
         if (sanitized && !this.entries.has(sanitized.id)) {
+          for (const model of sanitized.models) {
+            if (model?.missingUpstream && keepModel(model)) delete model.missingUpstream
+          }
           this.entries.set(sanitized.id, sanitized)
+        } else {
+          this.readOnly = true
         }
       }
-    } catch {
-      // First start without providers.json starts empty.
+    } catch (error) {
+      this.readOnly = (error as NodeJS.ErrnoException).code !== 'ENOENT'
     }
   }
 
@@ -613,7 +637,11 @@ export class ProviderLibrary implements ProviderLibraryService {
       }
     }
     this.keysPlainText = nextPlainText
-    if (changed) this.notify()
+    if (changed) {
+      this.inFlightModelRefresh.clear()
+      this.modelsCheckedAt.clear()
+      this.notify()
+    }
   }
 
   private activeManifest(): { manifest: ProviderPresetManifest; source: 'bundled' | 'cached' } {
@@ -793,6 +821,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     manifest: ProviderPresetManifest,
     options?: { notify?: boolean },
   ): Promise<boolean> {
+    if (this.readOnly) return false
     const byId = new Map(manifest.presets.map((preset) => [preset.id, preset]))
     let anyChanged = false
     for (const [id, stored] of this.entries) {
@@ -843,6 +872,7 @@ export class ProviderLibrary implements ProviderLibraryService {
   }
 
   async create(input: ProviderCreateInput): Promise<ModelProvider> {
+    this.assertWritable()
     if (this.entries.size >= PROVIDER_MAX_COUNT) {
       throw new HostError(
         'invalid_params',
@@ -920,6 +950,7 @@ export class ProviderLibrary implements ProviderLibraryService {
   }
 
   async update(providerId: string, patch: ProviderUpdatePatch): Promise<ModelProvider> {
+    this.assertWritable()
     const current = this.entries.get(providerId)
     if (!current) throw new HostError('not_found', `Provider "${providerId}" was not found.`)
 
@@ -1009,6 +1040,7 @@ export class ProviderLibrary implements ProviderLibraryService {
   }
 
   async setKey(providerId: string, apiKey: string): Promise<ModelProvider> {
+    this.assertWritable()
     const current = this.entries.get(providerId)
     if (!current) throw new HostError('not_found', `Provider "${providerId}" was not found.`)
 
@@ -1034,6 +1066,7 @@ export class ProviderLibrary implements ProviderLibraryService {
   }
 
   async clearKey(providerId: string): Promise<ModelProvider> {
+    this.assertWritable()
     const current = this.entries.get(providerId)
     if (!current) throw new HostError('not_found', `Provider "${providerId}" was not found.`)
 
@@ -1051,6 +1084,7 @@ export class ProviderLibrary implements ProviderLibraryService {
   }
 
   async remove(providerId: string): Promise<void> {
+    this.assertWritable()
     const existed = this.entries.delete(providerId)
     const prevSecret = this.secretKeys.get(providerId)
     this.secretKeys.delete(providerId)
@@ -1072,6 +1106,7 @@ export class ProviderLibrary implements ProviderLibraryService {
   async syncUpsertStructure(
     item: HostSyncModelProviderItem,
   ): Promise<{ status: 'created' | 'updated' | 'skipped'; warning?: string }> {
+    this.assertWritable()
     if (
       typeof item.id !== 'string' ||
       !PROVIDER_ID_RE.test(item.id) ||
@@ -1225,33 +1260,34 @@ export class ProviderLibrary implements ProviderLibraryService {
 
   /** 移除远端同步删除的模型服务商结构，并按安全规范清理对应孤儿密钥与广播刷新。 */
   async syncRemoveStructure(providerId: string): Promise<boolean> {
+    this.assertWritable()
     if (!this.entries.has(providerId)) return false
     await this.remove(providerId)
     return true
   }
 
   async test(input: ProviderTestInput): Promise<ProviderTestResult> {
+    if (input.providerId) this.assertWritable()
     const existing = input.providerId ? this.entries.get(input.providerId) : undefined
     if (input.providerId && !existing) {
       throw new HostError('not_found', `Provider "${input.providerId}" was not found.`)
     }
-    const endpoints = input.endpoints ?? existing?.endpoints ?? {}
+    const endpoints = input.endpoints ?? (input.baseUrl ? {} : existing?.endpoints) ?? {}
     const isLocal = input.baseUrl ? isLoopbackUrl(input.baseUrl) : isLocalEndpoints(endpoints)
-    const apiKey =
-      input.apiKey !== undefined
-        ? input.apiKey
-        : input.providerId
-          ? (this.secretKeys.get(input.providerId) ?? null)
-          : null
-    const authKind =
-      input.authKind ?? existing?.authKind ?? (isLocal && !apiKey ? 'none' : 'bearer')
-    const headers = input.headers ?? existing?.headers ?? {}
-
     const sameEndpointTarget = Boolean(
       existing &&
       input.baseUrl === undefined &&
       (input.endpoints === undefined || sameEndpoints(input.endpoints, existing.endpoints)),
     )
+    const saved = sameEndpointTarget ? existing : undefined
+    const apiKey =
+      input.apiKey !== undefined
+        ? input.apiKey
+        : saved
+          ? (this.secretKeys.get(saved.id) ?? null)
+          : null
+    const authKind = input.authKind ?? saved?.authKind ?? (isLocal && !apiKey ? 'none' : 'bearer')
+    const headers = input.headers ?? saved?.headers ?? {}
 
     if (apiKey) addLogSecret(apiKey)
     const result = await testProviderConnection({
@@ -1269,21 +1305,21 @@ export class ProviderLibrary implements ProviderLibraryService {
     // Optionally read balance on a passing non-local connection test so Add dialog / Detail view show it immediately.
     const preset = input.presetId
       ? this.findPreset(input.presetId)
-      : existing?.presetId
-        ? this.findPreset(existing.presetId)
+      : saved?.presetId
+        ? this.findPreset(saved.presetId)
         : null
     const balanceSpec =
       input.balanceSpec !== undefined
         ? input.balanceSpec
-        : existing
-          ? existing.balanceSpec
+        : saved
+          ? saved.balanceSpec
           : (preset?.balance ?? null)
     const hasNonGeminiEndpoint = Boolean(
       endpoints.anthropic || endpoints.chat || endpoints.responses || input.baseUrl,
     )
     const shouldAutoDetectBalance =
       balanceSpec?.reader === 'auto' ||
-      (Boolean(existing) &&
+      (Boolean(saved) &&
         balanceSpec === null &&
         input.balanceSpec === undefined &&
         !preset?.noBalanceApi &&
@@ -1292,6 +1328,9 @@ export class ProviderLibrary implements ProviderLibraryService {
     let detectedBalanceSpec: ProviderBalanceSpec | null = null
     if (
       (result.outcome === 'ok' || result.outcome === 'no_models_endpoint') &&
+      (!saved ||
+        input.balanceSpec === undefined ||
+        sameBalanceSpec(balanceSpec, saved.balanceSpec)) &&
       !result.isLocal &&
       (balanceSpec || shouldAutoDetectBalance) &&
       (apiKey || authKind === 'none')
@@ -1308,7 +1347,7 @@ export class ProviderLibrary implements ProviderLibraryService {
               endpoints: balanceEndpoints,
               authKind,
               balanceSpec,
-              currency: existing?.currency ?? preset?.currency ?? null,
+              currency: saved?.currency ?? preset?.currency ?? null,
               headers,
             },
             apiKey,
@@ -1328,7 +1367,7 @@ export class ProviderLibrary implements ProviderLibraryService {
               endpoints: balanceEndpoints,
               authKind,
               balanceSpec,
-              currency: existing?.currency ?? preset?.currency ?? null,
+              currency: saved?.currency ?? preset?.currency ?? null,
               headers,
             },
             apiKey,
@@ -1345,7 +1384,9 @@ export class ProviderLibrary implements ProviderLibraryService {
     }
 
     if (
+      sameEndpointTarget &&
       existing &&
+      !this.stopped &&
       this.entries.get(existing.id) === existing &&
       apiKey === (this.secretKeys.get(existing.id) ?? null) &&
       authKind === existing.authKind &&
@@ -1360,7 +1401,8 @@ export class ProviderLibrary implements ProviderLibraryService {
             : result.outcome === 'unreachable'
               ? 'unreachable'
               : 'error'
-      existing.status = {
+      const next = cloneProvider(existing)
+      next.status = {
         state,
         checkedAt,
         latencyMs: result.latencyMs,
@@ -1369,49 +1411,49 @@ export class ProviderLibrary implements ProviderLibraryService {
         httpStatus: result.httpStatus ?? null,
         ...(result.protocols ? { protocols: result.protocols } : {}),
       }
-      if (
-        detectedBalanceSpec &&
-        (!existing.balanceSpec || existing.balanceSpec.reader === 'auto')
-      ) {
-        existing.balanceSpec = cloneBalanceSpec(detectedBalanceSpec)
+      if (detectedBalanceSpec && (!next.balanceSpec || next.balanceSpec.reader === 'auto')) {
+        next.balanceSpec = cloneBalanceSpec(detectedBalanceSpec)
       } else if (
         shouldAutoDetectBalance &&
         !detectedBalanceSpec &&
         (result.outcome === 'ok' || result.outcome === 'no_models_endpoint') &&
-        existing.balanceSpec?.reader === 'auto'
+        next.balanceSpec?.reader === 'auto'
       ) {
-        existing.balanceSpec = null
+        next.balanceSpec = null
       }
-      if (balance && (balance.total !== null || balance.unlimited || existing.balance === null)) {
-        existing.balance = balance
+      if (balance && (balance.total !== null || balance.unlimited || next.balance === null)) {
+        next.balance = balance
       }
+      let renamed: Record<string, string> = {}
       if (
         result.outcome === 'ok' &&
         input.probeMode !== 'minimal_request' &&
         input.endpoints === undefined &&
         input.baseUrl === undefined
       ) {
-        this.modelsCheckedAt.set(existing.id, checkedAt)
-        const merged = mergeUpstreamModels(existing.models, result.models, {
+        this.modelsCheckedAt.set(next.id, checkedAt)
+        const merged = mergeUpstreamModels(next.models, result.models, {
+          inUse: this.deps.modelsInUse?.(next.id),
           partial:
             result.modelsComplete === false ||
             Object.values(result.protocols ?? {}).some((p) => p.status !== 'ok'),
-          isLocal: isLocalEndpoints(existing.endpoints),
+          isLocal: isLocalEndpoints(next.endpoints),
           isLocalPreset: preset?.category === 'local',
-          presetId: existing.presetId,
+          presetId: next.presetId,
         })
         if (merged.changed) {
-          existing.models = merged.models
-          existing.updatedAt = checkedAt
+          next.models = merged.models
+          next.updatedAt = checkedAt
+          renamed = merged.renamed
         }
       }
-      await this.persist()
-      this.notify()
+      await this.saveListing(existing, next, renamed)
     }
     return result
   }
 
   async refreshBalance(providerId: string): Promise<ProviderBalance | null> {
+    this.assertWritable()
     const current = this.entries.get(providerId)
     if (!current) throw new HostError('not_found', `Provider "${providerId}" was not found.`)
     const view = this.toPublicView(current)
@@ -1419,12 +1461,13 @@ export class ProviderLibrary implements ProviderLibraryService {
 
     const apiKey = this.secretKeys.get(providerId) ?? null
     const now = this.now()
+    const next = cloneProvider(current)
     let balance: ProviderBalance | null
     if (view.balanceSpec.reader === 'auto') {
       const detected = await detectProviderBalance(view, apiKey, this.fetchFn, now)
       if (detected) {
         if (this.entries.get(providerId) !== current) return null
-        current.balanceSpec = cloneBalanceSpec(detected.spec)
+        next.balanceSpec = cloneBalanceSpec(detected.spec)
         balance = detected.balance
       } else {
         balance = {
@@ -1437,14 +1480,20 @@ export class ProviderLibrary implements ProviderLibraryService {
     } else {
       balance = await readProviderBalance(view, apiKey, this.fetchFn, now)
     }
-    if (this.entries.get(providerId) !== current) return null
-    current.balance = balance
-    await this.persist()
+    if (
+      this.stopped ||
+      this.entries.get(providerId) !== current ||
+      apiKey !== (this.secretKeys.get(providerId) ?? null)
+    )
+      return null
+    next.balance = balance
+    await this.replaceProvider(current, next)
     this.notify()
     return balance
   }
 
   async syncModels(providerId: string): Promise<ProviderSyncModelsResult> {
+    this.assertWritable()
     const current = this.entries.get(providerId)
     if (!current) throw new HostError('not_found', `Provider "${providerId}" was not found.`)
     const apiKey = this.secretKeys.get(providerId) ?? null
@@ -1456,8 +1505,13 @@ export class ProviderLibrary implements ProviderLibraryService {
       fetch: this.fetchFn,
     })
 
-    if (this.entries.get(providerId) !== current)
+    if (
+      this.stopped ||
+      this.entries.get(providerId) !== current ||
+      apiKey !== (this.secretKeys.get(providerId) ?? null)
+    ) {
       throw new HostError('conflict', 'Provider configuration changed. Retry the sync.')
+    }
     if (probe.outcome !== 'ok') {
       throw new HostError(
         'unavailable',
@@ -1468,34 +1522,38 @@ export class ProviderLibrary implements ProviderLibraryService {
     const checkedAt = this.now()
     this.modelsCheckedAt.set(providerId, checkedAt)
 
+    const inUse = this.deps.modelsInUse?.(providerId)
     const partial =
+      probe.models.length === 0 ||
       probe.modelsComplete === false ||
       Object.values(probe.protocols ?? {}).some((p) => p.status !== 'ok')
     const upstreamIds = new Set(probe.models.map((model) => model.id))
-    const currentIds = new Set(current.models.map((model) => model.id))
+    const { models, renamed } = reconcileStoredIds(current.models, upstreamIds)
+    const currentIds = new Set(models.map((model) => model.id))
 
     const added = probe.models.filter((model) => !currentIds.has(model.id))
     const missing: string[] = []
     const unchanged: string[] = []
-    for (const model of current.models) {
+    for (const model of models) {
       if (upstreamIds.has(model.id)) {
         unchanged.push(model.id)
-      } else if (!partial) {
+      } else if (!partial && !keepModel(model, inUse)) {
         missing.push(model.id)
       }
     }
 
+    const next = cloneProvider({ ...current, models: [...models] })
     // Flag missing models in state so UI reflects them immediately even before removal.
-    let flaggedChanged = false
-    for (const model of current.models) {
-      const isMissing = !upstreamIds.has(model.id)
+    let flaggedChanged = models !== current.models
+    for (const model of next.models) {
+      const isMissing = !upstreamIds.has(model.id) && !keepModel(model, inUse)
       if (partial && isMissing) continue
       if (Boolean(model.missingUpstream) !== isMissing) {
         model.missingUpstream = isMissing || undefined
         flaggedChanged = true
       }
     }
-    current.status = {
+    next.status = {
       state: 'connected',
       checkedAt,
       latencyMs: probe.latencyMs,
@@ -1505,19 +1563,18 @@ export class ProviderLibrary implements ProviderLibraryService {
       ...(probe.protocols
         ? {
             protocols: {
-              ...(current.status.protocols ?? {}),
+              ...(next.status.protocols ?? {}),
               ...probe.protocols,
             },
           }
-        : current.status.protocols
-          ? { protocols: current.status.protocols }
+        : next.status.protocols
+          ? { protocols: next.status.protocols }
           : {}),
     }
     if (flaggedChanged) {
-      current.updatedAt = checkedAt
+      next.updatedAt = checkedAt
     }
-    await this.persist()
-    this.notify()
+    await this.saveListing(current, next, renamed)
 
     return {
       providerId,
@@ -1538,6 +1595,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     return change
   }
   async applyModelSync(input: ProviderSyncApplyInput): Promise<ModelProvider> {
+    this.assertWritable()
     const updated = await this.runSerializedWrite(async () => {
       const current = this.entries.get(input.providerId)
       if (!current)
@@ -1559,14 +1617,7 @@ export class ProviderLibrary implements ProviderLibraryService {
         models: nextModels,
         updatedAt: this.now(),
       }
-      this.entries.set(input.providerId, nextEntry)
-      try {
-        await this.persist()
-      } catch (error) {
-        if (this.entries.get(input.providerId) === nextEntry)
-          this.entries.set(input.providerId, current)
-        throw error
-      }
+      await this.replaceProvider(current, nextEntry)
       return nextEntry
     })
     this.notify()
@@ -1579,7 +1630,7 @@ export class ProviderLibrary implements ProviderLibraryService {
    * actually changed.
    */
   async refreshModels(input?: ProviderRefreshModelsInput): Promise<ProviderRefreshModelsResult> {
-    if (this.stopped) return { updatedIds: [] }
+    if (this.stopped || this.readOnly) return { updatedIds: [] }
     const force = input?.force === true
     const targetIds = input?.providerIds
       ? [...new Set(input.providerIds)].filter((id) => this.entries.has(id))
@@ -1643,6 +1694,7 @@ export class ProviderLibrary implements ProviderLibraryService {
 
     const current = this.entries.get(providerId)
     if (!current || this.stopped || current !== snapshot) return false
+    if (apiKey !== (this.secretKeys.get(providerId) ?? null)) return false
     // Skip applying stale probe results if the provider's endpoints changed while in flight.
     if (JSON.stringify(current.endpoints) !== JSON.stringify(endpointsSnapshot)) {
       return false
@@ -1654,6 +1706,7 @@ export class ProviderLibrary implements ProviderLibraryService {
     if (probe.outcome === 'ok') {
       const preset = current.presetId ? this.findPreset(current.presetId) : null
       const merged = mergeUpstreamModels(current.models, probe.models, {
+        inUse: this.deps.modelsInUse?.(providerId),
         partial:
           probe.modelsComplete === false ||
           Object.values(probe.protocols ?? {}).some((p) => p.status !== 'ok'),
@@ -1665,12 +1718,13 @@ export class ProviderLibrary implements ProviderLibraryService {
       if (!merged.changed && !statusChanged) {
         return false
       }
+      const next = cloneProvider(current)
       if (merged.changed) {
-        current.models = merged.models
-        current.updatedAt = checkedAt
+        next.models = merged.models
+        next.updatedAt = checkedAt
       }
       if (statusChanged) {
-        current.status = {
+        next.status = {
           state: 'connected',
           checkedAt,
           latencyMs: probe.latencyMs,
@@ -1680,28 +1734,32 @@ export class ProviderLibrary implements ProviderLibraryService {
           ...(probe.protocols
             ? {
                 protocols: {
-                  ...(current.status.protocols ?? {}),
+                  ...(next.status.protocols ?? {}),
                   ...probe.protocols,
                 },
               }
-            : current.status.protocols
-              ? { protocols: current.status.protocols }
+            : next.status.protocols
+              ? { protocols: next.status.protocols }
               : {}),
         }
       }
-      await this.persist()
-      this.notify()
+      await this.saveListing(current, next, merged.renamed)
       return true
     }
 
-    if (probe.outcome === 'unreachable' && isLocal && current.status.state !== 'unreachable') {
-      current.status = {
-        state: 'unreachable',
+    const region = probe.errorKind === 'region_unavailable'
+    if (
+      (region && current.status.errorKind !== 'region_unavailable') ||
+      (probe.outcome === 'unreachable' && isLocal && current.status.state !== 'unreachable')
+    ) {
+      const next = cloneProvider(current)
+      next.status = {
+        state: region ? 'error' : 'unreachable',
         checkedAt,
         latencyMs: probe.latencyMs,
         error: probe.message,
         errorKind: probe.errorKind ?? 'not_running',
-        httpStatus: null,
+        httpStatus: probe.httpStatus ?? null,
         ...(probe.protocols
           ? {
               protocols: {
@@ -1713,7 +1771,7 @@ export class ProviderLibrary implements ProviderLibraryService {
             ? { protocols: current.status.protocols }
             : {}),
       }
-      await this.persist()
+      await this.replaceProvider(current, next)
       this.notify()
       return true
     }
@@ -1721,15 +1779,42 @@ export class ProviderLibrary implements ProviderLibraryService {
     return false
   }
 
-  onChange(listener: () => void): () => void {
+  private async saveListing(
+    previous: StoredProvider,
+    next: StoredProvider,
+    renamed: Record<string, string>,
+  ): Promise<void> {
+    await this.replaceProvider(previous, next)
+    if (this.entries.get(next.id) !== next || this.stopped) return
+    if (Object.keys(renamed).length === 0) return this.notify()
+    const change = { providerId: next.id, models: renamed }
+    await this.deps.modelsRenamed?.(change)
+    this.notify(change)
+  }
+
+  onChange(listener: (change?: ProviderModelsRenamed) => void): () => void {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
     }
   }
 
-  private notify(): void {
-    for (const listener of this.listeners) listener()
+  private notify(change?: ProviderModelsRenamed): void {
+    for (const listener of this.listeners) listener(change)
+  }
+
+  private async replaceProvider(previous: StoredProvider, next: StoredProvider): Promise<void> {
+    this.assertWritable()
+    this.entries.set(next.id, next)
+    try {
+      await this.persist()
+    } catch (error) {
+      if (this.entries.get(next.id) === next) {
+        this.entries.set(next.id, previous)
+        this.modelsCheckedAt.delete(next.id)
+      }
+      throw error
+    }
   }
 
   private async persist(): Promise<void> {

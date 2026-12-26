@@ -2,6 +2,7 @@
 // calls the agent host makes through main or the daemon, which alone hold the access token, and
 // the drafts a host keeps of what was not published.
 
+import type { MarketCardSummary } from './market-cards'
 import type { MarketAvatarPackSummary } from './avatar-packs'
 
 /** Listing kinds that can be published or installed in Tutti. */
@@ -12,6 +13,7 @@ export const PUBLISHABLE_KINDS = [
   'agent-plugin',
   'theme',
   'avatar-pack',
+  'card',
 ] as const
 export type PublishableKind = (typeof PUBLISHABLE_KINDS)[number]
 
@@ -185,6 +187,13 @@ export interface MineListing {
   updatedAt: string
 }
 
+/** A successful HTTP response may still show the requested version as held for review. */
+export function confirmsWithdrawal(listing: MineListing, id: string, version: string): boolean {
+  if (listing.id !== id || listing.current === version) return false
+  const matching = listing.versions.filter((item) => item.version === version)
+  return matching.length === 1 && matching[0]?.status === 'withdrawn'
+}
+
 /** What a publish answers: the listing, and the version held for review when it is not listed yet. */
 export type PublishResult = MineListing & { held?: string; holdReason?: VersionHoldReason }
 
@@ -285,6 +294,7 @@ export interface MarketListing {
   theme?: MarketThemeSummary
   /** Summary for Bot avatar pack listings so cards preview sample characters before install. */
   avatarPack?: MarketAvatarPackSummary
+  card?: MarketCardSummary
   adds?: PublishAdds[]
   server?: Record<string, unknown>
   installs: number
@@ -366,7 +376,7 @@ export type MarketCall =
   | { kind: 'standings'; ids: string[] }
   | { kind: 'version'; id: string; version: string }
   | { kind: 'file'; id: string; version: string; path: string }
-  | { kind: 'icon'; url: string; preview?: boolean }
+  | { kind: 'icon'; url: string; preview?: boolean; avatar?: true }
   | { kind: 'install'; id: string; version: string; reason: 'install' | 'update' }
   | { kind: 'report'; id: string; message: string }
 

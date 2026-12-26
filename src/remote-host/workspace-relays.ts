@@ -217,6 +217,11 @@ export class WorkspaceRelays {
         id: relayId,
         relays: endpoints.map((endpoint) => ({
           url: endpoint.url,
+          workspaceBridge:
+            !dial.data &&
+            endpoint.id === 'main' &&
+            endpoint.url === this.options.binding.origin &&
+            process.env.TUTTI_WORKSPACE_BRIDGE !== '0',
           credential: () => {
             const token = this.credential(dial, endpoint)
             if (endpoint.id === 'main') primaryToken = token

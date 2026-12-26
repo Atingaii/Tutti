@@ -17,6 +17,7 @@ import {
   UserMultiple02Icon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import type { McpProjects } from '@shared/mcp-insight'
 import { BUILTIN_SKILL_GROUP, type TuttiBuiltinGroup } from '@shared/tutti-builtin'
 import type {
   BuiltinSkill,
@@ -50,6 +51,7 @@ import {
 } from './actions'
 import { ConfirmDialog, SkillAgentsDialog } from './dialogs'
 import { useAgentName, useBusy, useChoosableAgents, useKeptSkill } from './hooks'
+import { SkillProjectsField } from './projects-choice'
 import { AgentPicker } from './install'
 import { backLabelForTab, skillExamplePrompts, type NeedItem } from './item-page-model'
 import {
@@ -138,13 +140,14 @@ function SkillInstallForm({ skill, onDone }: { skill: CatalogSkill; onDone: () =
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
   const [agents, setAgents] = useState<AgentChoice>('all')
+  const [projects, setProjects] = useState<McpProjects>()
   const taken = useSameName(skill)
   const tools = skill.allowedTools ?? []
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (taken) return
     onDone()
-    void installSkill(scope, { kind: 'catalog', id: skill.id }, agents, skill.id)
+    void installSkill(scope, { kind: 'catalog', id: skill.id }, agents, skill.id, { projects })
   }
   return (
     <form className="k-mkt-install" onSubmit={submit}>
@@ -170,6 +173,7 @@ function SkillInstallForm({ skill, onDone }: { skill: CatalogSkill; onDone: () =
         <div className="k-mkt-install__field">
           <small>{t('install.useIn')}</small>
           <AgentPicker value={agents} onChange={setAgents} label={t('install.useIn')} forSkills />
+          <SkillProjectsField value={projects} onChange={setProjects} />
         </div>
       )}
       <Button size="sm" type="submit" disabled={!!taken}>
@@ -669,7 +673,7 @@ function ManagedSkillListing({
   )
 }
 
-/** A kept skill's controls: Installed, its switch, and Choose agents and Remove in a menu. */
+/** A kept skill's switch, access settings and removal menu. */
 export function KeptSkillControls({
   skill,
   onRemoved,
@@ -705,7 +709,7 @@ export function KeptSkillControls({
         align="end"
         items={[
           {
-            label: t('listing.chooseAgents'),
+            label: t('listing.chooseSkillAccess'),
             icon: UserMultiple02Icon,
             onSelect: () => setDialog('agents'),
           },

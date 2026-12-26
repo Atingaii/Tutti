@@ -56,12 +56,12 @@ import { DecisionFullCard } from '@renderer/features/session/decision/decision-c
 import { answeredBy, respondToPermission } from '@renderer/features/session/entries/helpers'
 import { TaskRing } from '@renderer/features/tasks/task-ring'
 import { longAgo, shortAgo } from '@renderer/lib/format'
-import { errorMessage, host, routineHost } from '@renderer/lib/host'
+import { errorMessage, host, hostAt, routineHost, sessionHost } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { isMod } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
 import { useAgentInboxStore } from '@renderer/stores/agent-inbox'
-import { agentName } from '@renderer/stores/agents'
+import { agentName, agentsOn, useAgentsStore } from '@renderer/stores/agents'
 import { useBotsStore } from '@renderer/stores/bots'
 import { useRoutinesStore } from '@renderer/stores/routines'
 import {
@@ -246,12 +246,15 @@ export default function OverviewPage() {
     const el = rootRef.current
     if (!el) return
     let lastWide = typeof window !== 'undefined' ? window.innerWidth >= AUTO_FOLD_VIEWPORT_PX : true
+    let lastNarrow = false
     const measure = () => {
       const isNarrow = el.offsetWidth < NARROW_WIDTH_PX
-      setNarrow((prev) => {
-        if (prev !== isNarrow) setNarrowView('list')
-        return isNarrow
-      })
+      if (isNarrow !== lastNarrow) {
+        lastNarrow = isNarrow
+        setNarrow(isNarrow)
+        const comparing = useOverviewUiStore.getState().enlargedKey
+        setNarrowView(isNarrow && comparing ? 'detail' : 'list')
+      }
       if (typeof window !== 'undefined') {
         const wide = window.innerWidth >= AUTO_FOLD_VIEWPORT_PX
         if (wide !== lastWide) {
@@ -957,15 +960,34 @@ export default function OverviewPage() {
       const uniqueSessions = [...new Set(hold.sessionIds)]
       const prompt = t('inbox.answered.undoPrompt')
       const results = await Promise.allSettled(
-        uniqueSessions.map((sessionId) =>
-          host('sessions.prompt', {
+        uniqueSessions.map(async (sessionId) => {
+          const hostId = sessionHost(sessionId)
+          const { itemId } = await hostAt(hostId, 'sessions.queue', {
             sessionId,
             content: [{ type: 'text', text: prompt }],
-          }),
-        ),
+          })
+          if (itemId === null) return 'sent'
+          const session = useSessionsStore.getState().byId[sessionId]
+          const agent = session && agentsOn(useAgentsStore.getState(), hostId).byId[session.agentId]
+          if (!agent?.capabilities.steering) return 'queued'
+          try {
+            await hostAt(hostId, 'sessions.steer', { sessionId, itemId })
+            return 'sent'
+          } catch {
+            // A failed steer leaves the same notice in the queue.
+            return 'queued'
+          }
+        }),
       )
-      const anyOk = results.some((r) => r.status === 'fulfilled')
-      toast(t(anyOk ? 'inbox.answered.undoneToast' : 'inbox.answered.undoFailed'))
+      const failed = results.filter((r) => r.status === 'rejected').length
+      const queued = results.filter((r) => r.status === 'fulfilled' && r.value === 'queued').length
+      if (failed === results.length) toast(t('inbox.answered.undoFailed'))
+      else if (results.length > 1) {
+        const sent = results.length - failed - queued
+        toast(t('inbox.answered.undoSummary', { sent, queued, failed }))
+      } else {
+        toast(t(queued ? 'inbox.answered.undoQueued' : 'inbox.answered.undoneToast'))
+      }
       if (hold.nextKey) setPicked('open', hold.nextKey)
     } finally {
       setUndoing(false)

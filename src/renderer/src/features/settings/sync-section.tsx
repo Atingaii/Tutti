@@ -67,7 +67,7 @@ export function SyncMasterStatusRow() {
             ? t('sync.age.daysAgo', { count: bucket.count })
             : t('sync.status.neverSynced')
 
-  const isSyncing = state.status === 'syncing' || busy === 'sync-now'
+  const isSyncing = state.status === 'syncing' || busy.includes('sync-now')
   const isError = state.status === 'error'
   const dotTone = isError ? 'danger' : isSyncing ? 'info' : state.enabled ? 'ok' : undefined
   const statusHeadline = isError
@@ -98,6 +98,7 @@ export function SyncMasterStatusRow() {
           <SetButton
             variant="secondary"
             size="sm"
+            disabled={busy.length > 0}
             loading={isSyncing}
             icon={<Icon icon={RefreshIcon} size={14} />}
             onClick={() => void syncNow()}
@@ -107,7 +108,7 @@ export function SyncMasterStatusRow() {
           <SettingSwitch
             label={t('sync.status.masterName')}
             checked={state.enabled}
-            disabled={busy === 'set-enabled'}
+            disabled={busy.includes('set-enabled')}
             onChange={(next) => void setEnabled(next)}
           />
         </span>
@@ -326,7 +327,7 @@ export function SyncAutoTrustHandoffRow() {
         <SettingSwitch
           label={t('sync.crypto.autoTrustHandoffName')}
           checked={state.autoTrustPairedKeyHandoff}
-          disabled={busy === 'auto-trust-handoff'}
+          disabled={busy.includes('auto-trust-handoff')}
           onChange={(next) => void setAutoTrustKeyHandoff(next)}
         />
       </span>
@@ -352,7 +353,7 @@ export function SyncExecutableGateRow() {
         <SettingSwitch
           label={t('sync.crypto.executableGateName')}
           checked={state.requireExecutableGate}
-          disabled={busy === 'require-executable-gate'}
+          disabled={busy.includes('require-executable-gate')}
           onChange={(next) => void setRequireExecutableGate(next)}
         />
       </span>
@@ -440,7 +441,7 @@ export function SyncBackendRow() {
             label={t('sync.backend.storageName')}
             value={activeValue}
             placeholder={t('sync.free.selectPluginBackend')}
-            disabled={busy === 'set-backend'}
+            disabled={busy.includes('set-backend')}
             options={options}
             onChange={(next) => void setBackend(next)}
           />
@@ -471,7 +472,7 @@ export function SyncRelayPushRow() {
         <SettingSwitch
           label={t('sync.backend.relayPushName')}
           checked={state.relayPushEnabled}
-          disabled={busy === 'relay-push'}
+          disabled={busy.includes('relay-push')}
           onChange={(next) => void setRelayPushEnabled(next)}
         />
       </span>
@@ -531,7 +532,7 @@ export function SyncOnboardingHeroCard() {
             <SetButton
               variant="primary"
               size="md"
-              loading={busy === 'enable-fresh'}
+              loading={busy.includes('enable-fresh')}
               icon={<Icon icon={Key01Icon} size={14} />}
               onClick={() => void handleEnableFresh()}
             >
@@ -614,7 +615,7 @@ export function SyncFreeHeroCard() {
               variant="secondary"
               size="md"
               disabled={ownRelayBackend.disabled}
-              loading={busy === 'set-backend'}
+              loading={busy.includes('set-backend')}
               onClick={() => void setBackend(OWN_RELAY_SYNC_BACKEND_ID)}
             >
               {t('sync.free.useOwnRelay')}
@@ -654,7 +655,7 @@ export function SyncFreeRelayRow() {
         <SettingSwitch
           label={t('sync.free.relaySyncName')}
           checked={state?.relayPushEnabled ?? true}
-          disabled={busy === 'relay-push'}
+          disabled={busy.includes('relay-push')}
           onChange={(next) => void setRelayPushEnabled(next)}
         />
       </span>
@@ -708,7 +709,7 @@ export function SyncFreePluginBackendRow() {
             label={t('sync.free.pluginBackendName')}
             value={selectedBackendId}
             placeholder={t('sync.free.selectPluginBackend')}
-            disabled={busy === 'set-backend'}
+            disabled={busy.includes('set-backend')}
             options={pluginOptions}
             onChange={(next) => void setBackend(next)}
           />

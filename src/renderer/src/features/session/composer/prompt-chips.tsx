@@ -26,6 +26,7 @@ import {
   findProjectForRepoPath,
   resolveActiveRepository,
 } from '@renderer/stores/project-repos'
+import { usePanelProjectOwner } from '@renderer/stores/panel-owner'
 import { useProjectsStore } from '@renderer/stores/projects'
 import { useSessionsStore } from '@renderer/stores/sessions'
 import { useOverlayPresence } from '@renderer/stores/overlays'
@@ -154,9 +155,11 @@ export function usePromptChips({
   const paneId = usePane()?.paneId ?? null
   const files = useFilesStore((s) => (projectPath ? s.byProject[projectPath] : undefined))
   const projects = useProjectsStore((s) => s.projects)
+  const panel = sidePanel !== undefined ? sidePanel : sessionId
+  const projectOwner = usePanelProjectOwner(panel)
   const ownerProject = useMemo(
-    () => (projectPath ? findProjectForRepoPath(projects, projectPath) : undefined),
-    [projectPath, projects],
+    () => (projectPath ? findProjectForRepoPath(projects, projectPath, projectOwner) : undefined),
+    [projectPath, projects, projectOwner],
   )
   const ownerPath = ownerProject?.path ?? null
   // Select only the serialized GitHub repo slugs so unrelated git status updates never re-render or reconfigure CodeMirror.
@@ -201,7 +204,6 @@ export function usePromptChips({
     if (projectPath && mentions) ensureFiles(projectPath)
   }, [projectPath, mentions])
   const project = files ? projectOf(files.paths, files.known, files.folders) : null
-  const panel = sidePanel !== undefined ? sidePanel : sessionId
   const surfaces = useMentionSurfaces(panel)
   const plugins = useDraftMentions(draft)
   const quotes = useDraftQuotes(draft)

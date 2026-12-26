@@ -1,12 +1,19 @@
 // Tutti's own record: a turn's rows, one per model, from what its agent reported.
 
+import { harnessOf, type HarnessId } from '@shared/agents'
 import type { AgentId, TokenTotals, TurnModelUsage, TurnUsage } from '@shared/thread'
 import { turnModelTotalTokens } from '@shared/turn-usage'
 import type { ModelTokens } from '../connection'
 import { canonicalModel, estimateRowCost, normalizeModel, PRICES, type UsageRow } from './model'
 
-/** Agents whose output leaves the reasoning out, so the total adds it (OpenCode's own does). */
-const REASONING_APART: ReadonlySet<AgentId> = new Set(['opencode'])
+/** Qwen providers differ on whether output already includes reasoning. The total settles it. */
+function separateReasoning(harness: HarnessId, tokens: TokenTotals): number | null {
+  const thought = tokens.thought ?? 0
+  if (harness === 'opencode') return thought
+  if (harness !== 'qwen' || thought <= 0) return null
+  const base = tokens.input + tokens.output + (tokens.cacheRead ?? 0) + (tokens.cacheWrite ?? 0)
+  return tokens.total === base + thought ? thought : null
+}
 
 export interface RecordedTurn {
   /** Tutti's session id. */
@@ -31,7 +38,7 @@ export function recordRows(turn: RecordedTurn): UsageRow[] {
       : turn.tokens
         ? [{ model: turn.model ?? '', tokens: turn.tokens }]
         : []
-  const apart = REASONING_APART.has(turn.agentId)
+  const harness = harnessOf(turn.agentId)
   const rows = new Map<string, UsageRow>()
   for (const { model: name, tokens } of reported) {
     const model = normalizeModel(name)
@@ -46,7 +53,7 @@ export function recordRows(turn: RecordedTurn): UsageRow[] {
       at: turn.at,
       input: 0,
       output: 0,
-      reasoning: apart ? 0 : null,
+      reasoning: null,
       cacheRead: 0,
       cacheWrite: 0,
       cacheWrite1h: 0,
@@ -54,7 +61,8 @@ export function recordRows(turn: RecordedTurn): UsageRow[] {
     }
     row.input += tokens.input
     row.output += tokens.output
-    if (row.reasoning !== null) row.reasoning += tokens.thought ?? 0
+    const reasoning = separateReasoning(harness, tokens)
+    if (reasoning !== null) row.reasoning = (row.reasoning ?? 0) + reasoning
     row.cacheRead += tokens.cacheRead ?? 0
     row.cacheWrite += tokens.cacheWrite ?? 0
     rows.set(key, row)

@@ -251,11 +251,45 @@ guide subsequent comparisons. Primary and regional relay connections can coexist
 The selected endpoint is specific to a client and computer pair. Preferences, explicit
 ordering and fixed choices are stored locally per account. Fixed choices disable relay
 fallback. The **Bulk** setting gives separate file downloads a preferred route in
-automatic mode. A compatible pair first tries a WebRTC file channel, including an independent Noise
-handshake. The signed Linux overlay ships the native x64 and ARM64 bindings pinned
-in the lockfile. A missing binding, closed channel or connection timeout falls back
-to the authenticated relay data lane. The control connection remains on its relay.
-If a separate data connection fails, normal transfer requests remain available.
+automatic mode. Managed file transfers use authenticated relay connections.
+If the bulk connection fails, the transfer can use the current application connection.
+
+### Enable shared connections on the primary relay
+
+A bound computer initiates outbound HTTPS and WSS connections. A compatible primary
+can carry several authenticated clients over its signed-in WSS connection. Each
+client authenticates the computer separately. Messages stay encrypted end to end.
+The workspace keeps separate connections to eligible regional relays. Closing one
+browser leaves other clients connected. Losing the primary connection can interrupt
+all clients that share it.
+
+Managed workspaces disable peer discovery, direct listeners, WebRTC negotiation,
+and general port forwarding. These restrictions also apply during fallback.
+The remote terminal and coding agents still run commands with the user's local
+permissions. Confirm your organization's remote access and data policies before
+enrolling a computer.
+
+Use Go 1.27.5, Python 3, and GNU tar to build the standalone service. Run the commands
+from the Tutti checkout. The build verifies the [original dual-origin source](https://tutti.sparkon.cn/workspace/relay-source-0.1.8.tar.gz)
+against its pinned SHA-256 digest and applies the primary relay changes to a temporary copy.
+
+```sh
+mkdir -p out
+curl -fsSLo out/relay-source-0.1.8.tar.gz https://tutti.sparkon.cn/workspace/relay-source-0.1.8.tar.gz
+sh tools/workspace/relay-bridge/build.sh out/relay-source-0.1.8.tar.gz out/primary-relay
+```
+
+1. Publish both source archives from `out/primary-relay/` under `/workspace/`.
+2. Retain the previous service binary. Replace only the primary workspace relay
+   with `out/primary-relay/tutti-workspace-relay`. Restart the service.
+3. Check that `/workspace/relay/v1` reports protocol 1 and version `0.1.8-tutti.1`.
+   Verify that the ping endpoint returns HTTP 204 and a previously enrolled computer reconnects.
+4. Publish the Web client and signed workspace. Older versions continue to use
+   separate outbound accept sockets.
+
+For compatibility or rollback, see the [connection protocol and switches](relay-bridge/PROTOCOL.md).
+The previous version accepts new clients. Keep the
+[deployed relay source](https://tutti.sparkon.cn/workspace/relay-source.tar.gz) available to users.
 
 ### Publish the relay installer
 
@@ -269,8 +303,8 @@ Older clients continue on the primary until updated.
 Domain mode uses the unmodified [0.1.8 release](https://github.com/KettuAI/relay/releases/tag/v0.1.8).
 Mirror its two `kettu-relay-0.1.8-linux-{amd64,arm64}.tar.gz` archives in `/workspace/`.
 Build the IP distribution separately from the standalone relay source. The primary's
-[dual-origin source](https://tutti.sparkon.cn/workspace/relay-source.tar.gz) includes the
-pinned Go modules and origin migration changes. With Go 1.27.5, run from the Tutti checkout
+[original dual-origin source](https://tutti.sparkon.cn/workspace/relay-source-0.1.8.tar.gz)
+includes the pinned Go modules and origin migration changes. With Go 1.27.5, run from the Tutti checkout
 
 ```sh
 sh tools/workspace/relay-ip/build.sh /path/to/relay-src /path/to/payloads

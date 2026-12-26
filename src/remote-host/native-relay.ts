@@ -6,19 +6,36 @@ import type { RelayControlSocket } from '@shared/remote/relay-host'
 import { MAX_RELAY_MESSAGE } from '@shared/remote/relay'
 
 const MAX_PIPE_BYTES = MAX_RELAY_MESSAGE * 8
+const MIN_FRAME = 5
+const MAX_FRAME = MIN_FRAME + MAX_RELAY_MESSAGE
+const MAX_ENCODED_FRAME = Math.ceil(MAX_FRAME / 3) * 4
 const BACKOFF_MS = 60_000
 type Worker = ChildProcessByStdio<Writable, Readable, null>
 type SocketEvents = { open: []; message: [{ data: unknown }]; close: [{ code: number }] }
+type SocketCommand =
+  { kind: 'send'; data: string } | { kind: 'close' } | { kind: 'binary'; frame: Uint8Array }
+type Command = SocketCommand | { kind: 'open'; data: string; workspaceBridge?: boolean }
+
+function decodeFrame(value: unknown): Uint8Array | null {
+  if (typeof value !== 'string' || value.length > MAX_ENCODED_FRAME) return null
+  const bytes = Buffer.from(value, 'base64')
+  if (bytes.length < MIN_FRAME || bytes.length > MAX_FRAME || bytes.toString('base64') !== value)
+    return null
+  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length)
+}
 
 class Control extends EventEmitter<SocketEvents> implements RelayControlSocket {
   readonly OPEN = 1
   readyState = 0
   readonly addEventListener = this.on
+  declare workspaceBridge?: RelayControlSocket['workspaceBridge']
+  private pending?: { resolve: () => void; reject: (error: Error) => void }
   private socket?: WebSocket
   private deadline?: ReturnType<typeof setTimeout>
   constructor(
     readonly url: string,
-    private readonly sendCommand: (kind: 'send' | 'close', data?: string) => void,
+    private readonly enableBridge: boolean,
+    private readonly sendCommand: (command: SocketCommand) => void,
   ) {
     super()
   }
@@ -26,22 +43,49 @@ class Control extends EventEmitter<SocketEvents> implements RelayControlSocket {
   send(text: string) {
     if (this.readyState !== 1) return
     if (this.socket) this.socket.send(text)
-    else this.sendCommand('send', text)
+    else this.sendCommand({ kind: 'send', data: text })
+  }
+  private sendFrame(frame: Uint8Array): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (this.readyState !== this.OPEN) throw new Error('Relay socket closed')
+      if (this.pending) throw new Error('Relay write already pending')
+      if (
+        !(frame instanceof Uint8Array) ||
+        frame.byteLength < MIN_FRAME ||
+        frame.byteLength > MAX_FRAME
+      )
+        throw new RangeError('Invalid relay frame')
+      this.pending = { resolve, reject }
+      this.sendCommand({ kind: 'binary', frame })
+    })
+  }
+  written() {
+    if (!this.pending) return false
+    this.pending.resolve()
+    this.pending = undefined
+    return true
+  }
+  private rejectWrite() {
+    this.pending?.reject(new Error('Relay socket closed'))
+    this.pending = undefined
   }
   close() {
     if (this.readyState > 1) return
     this.readyState = 2
+    this.rejectWrite()
     if (this.socket) this.socket.close(1000)
-    else this.sendCommand('close')
+    else this.sendCommand({ kind: 'close' })
   }
   expectReply(timeout: number, fail: () => void) {
     clearTimeout(this.deadline)
     this.deadline = setTimeout(fail, timeout)
   }
-  opened() {
+  opened(workspaceBridge = false) {
     if (this.readyState !== 0) return
     clearTimeout(this.deadline)
     this.readyState = this.OPEN
+    if (this.enableBridge && workspaceBridge)
+      this.workspaceBridge = { send: (frame) => this.sendFrame(frame) }
     this.emit('open')
   }
   message(data: unknown) {
@@ -51,6 +95,7 @@ class Control extends EventEmitter<SocketEvents> implements RelayControlSocket {
     if (this.readyState === 3) return
     clearTimeout(this.deadline)
     this.readyState = 3
+    this.rejectWrite()
     this.emit('close', { code })
     this.removeAllListeners()
   }
@@ -78,7 +123,7 @@ export class ControlPool {
   private idle?: ReturnType<typeof setTimeout>
   constructor(private readonly program: string) {}
 
-  open(url: string): RelayControlSocket {
+  open(url: string, enableBridge = false): RelayControlSocket {
     if (Date.now() < this.retryAt || this.sockets.size >= 10) return new WebSocket(url)
     clearTimeout(this.idle)
     let worker: Worker
@@ -89,19 +134,29 @@ export class ControlPool {
       return new WebSocket(url)
     }
     const id = ++this.serial
-    const control = new Control(url, (kind, data) => this.write(worker, id, kind, data))
+    const workspaceBridge = enableBridge === true && url.startsWith('wss://')
+    const control = new Control(url, workspaceBridge, (command) => this.write(worker, id, command))
     this.sockets.set(id, control)
     control.expectReply(11_000, () => this.fail(worker))
-    this.write(worker, id, 'open', url)
+    this.write(worker, id, {
+      kind: 'open',
+      data: url,
+      workspaceBridge: workspaceBridge || undefined,
+    })
     return control
   }
 
-  private write(worker: Worker, id: number, kind: string, data?: string) {
+  private write(worker: Worker, id: number, command: Command) {
     if (worker !== this.worker || !this.sockets.has(id)) return
     if (worker.stdin.writableLength > MAX_PIPE_BYTES || worker.stdin.destroyed)
       return this.fail(worker)
-    if (kind === 'close') this.sockets.get(id)?.expectReply(2000, () => this.fail(worker))
-    worker.stdin.write(JSON.stringify({ id, kind, data }) + '\n')
+    if (command.kind === 'close') this.sockets.get(id)?.expectReply(2000, () => this.fail(worker))
+    if (command.kind === 'binary') {
+      const header = JSON.stringify({ id, kind: command.kind, size: command.frame.byteLength })
+      worker.stdin.write(Buffer.concat([Buffer.from(header + '\n'), command.frame]))
+      return
+    }
+    worker.stdin.write(JSON.stringify({ id, ...command }) + '\n')
   }
 
   private start(): Worker {
@@ -139,8 +194,15 @@ export class ControlPool {
         if (!item || !Number.isSafeInteger(item.id)) return fail()
         const socket = this.sockets.get(item.id)
         if (!socket) continue
-        if (item.kind === 'open') socket.opened()
-        else if (
+        if (socket.readyState === 2 && item.kind !== 'closed') continue
+        if (item.kind === 'open') socket.opened(item.workspaceBridge === true)
+        else if (item.kind === 'written') {
+          if (!socket.written()) return fail()
+        } else if (item.kind === 'binary') {
+          const frame = decodeFrame(item.frame)
+          if (!socket.workspaceBridge || !frame) return fail()
+          socket.message(frame)
+        } else if (
           item.kind === 'message' &&
           typeof item.data === 'string' &&
           Buffer.byteLength(item.data) <= MAX_RELAY_MESSAGE
@@ -213,8 +275,8 @@ export function requiresNodeTransport(env: NodeJS.ProcessEnv): boolean {
 }
 
 const pool = nativeControl()
-export function workspaceControl(url: string): RelayControlSocket {
+export function workspaceControl(url: string, enableBridge = false): RelayControlSocket {
   if (!pool || !url.startsWith('wss://') || requiresNodeTransport(process.env))
     return new WebSocket(url)
-  return pool.open(url)
+  return pool.open(url, enableBridge)
 }

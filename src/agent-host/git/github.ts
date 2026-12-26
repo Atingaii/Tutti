@@ -854,7 +854,7 @@ export function parseFailedRunLog(
   return { name, url, runId, kind, summary, logExcerpt }
 }
 
-const REVIEW_CONTEXT_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
+const REVIEW_CONTEXT_QUERY = `query($owner: String!, $repo: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       isCrossRepository
@@ -869,7 +869,8 @@ const REVIEW_CONTEXT_QUERY = `query($owner: String!, $repo: String!, $number: In
           author { login }
         }
       }
-      reviewThreads(first: 50) {
+      reviewThreads(first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           id
           isResolved
@@ -909,7 +910,12 @@ function isTrustedAuthorAssociation(node: Json): boolean {
 }
 
 /** Arguments of `gh api graphql` to fetch PR head OID, reviews, unresolved threads, and comments. */
-export function reviewContextArgs(owner: string, repo: string, number: number): string[] {
+export function reviewContextArgs(
+  owner: string,
+  repo: string,
+  number: number,
+  after?: string,
+): string[] {
   assertRepo(owner, repo)
   if (!Number.isSafeInteger(number) || number <= 0) {
     throw new LocalizedError({ key: 'git.unexpected.pullRequestUrl' })
@@ -927,7 +933,28 @@ export function reviewContextArgs(owner: string, repo: string, number: number): 
     `repo=${repo}`,
     '-F',
     `number=${number}`,
+    ...(after ? ['-f', `after=${after}`] : []),
   ]
+}
+
+/** Absence of pageInfo is compatible with a reply to the original single-page query. */
+export function reviewThreadCursor(raw: unknown): string | null {
+  const repository = isObject(raw) && !raw.errors && isObject(raw.data) ? raw.data.repository : null
+  const pr = isObject(repository) ? repository.pullRequest : null
+  const threads = isObject(pr) ? pr.reviewThreads : null
+  if (!isObject(threads) || !Array.isArray(threads.nodes)) throw new Error('Missing review threads')
+  const page = threads.pageInfo
+  if (page === undefined || (isObject(page) && page.hasNextPage === false)) return null
+  if (
+    isObject(page) &&
+    page.hasNextPage === true &&
+    typeof page.endCursor === 'string' &&
+    page.endCursor &&
+    page.endCursor.length <= 4096
+  ) {
+    return page.endCursor
+  }
+  throw new Error('Invalid review thread cursor')
 }
 
 function clipBody(raw: unknown): string {

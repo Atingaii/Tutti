@@ -14,9 +14,10 @@ import { DecisionFullCard } from '@renderer/features/session/decision/decision-c
 import { Entry } from '@renderer/features/session/entries/entry'
 import { WorkflowSuggestionCard } from '@renderer/features/session/entries/suggestion-card'
 import { basename } from '@renderer/lib/format'
-import { errorMessage, host } from '@renderer/lib/host'
+import { hostAt, sessionHost } from '@renderer/lib/host'
 import { hostPath } from '@renderer/lib/host-paths'
 import { formatShortcut } from '@renderer/lib/platform'
+import { sendErrorMessage, sendOnce } from '@renderer/lib/send-once'
 import { agentName } from '@renderer/stores/agents'
 import { focusSession, reloadSession, useThreadsStore } from '@renderer/stores/threads'
 import { openTask } from '@renderer/stores/view'
@@ -115,14 +116,25 @@ export function HomeBlockingEntryBody({
     if (!trimmed || sendingReply) return
     setSendingReply(true)
     try {
-      await host('sessions.prompt', {
-        sessionId: item.sessionId,
-        content: [{ type: 'text', text: trimmed }],
+      const { sessionId } = item
+      const hostId = sessionHost(sessionId)
+      const { itemId } = await sendOnce({
+        place: 'overview',
+        hostId,
+        scope: sessionId,
+        sent: [item.entryId, trimmed],
+        send: (requestId) =>
+          hostAt(hostId, 'sessions.queue', {
+            sessionId,
+            content: [{ type: 'text', text: trimmed }],
+            requestId,
+          }),
+        onArrived: () => setReplyText((text) => (text === replyText ? '' : text)),
       })
       setReplyText('')
-      toast(t('home.replySentToast'))
+      toast(t(itemId === null ? 'home.replySentToast' : 'home.replyQueuedToast'))
     } catch (caught) {
-      toast(errorMessage(caught))
+      toast(sendErrorMessage(caught))
     } finally {
       setSendingReply(false)
     }

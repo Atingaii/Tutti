@@ -107,6 +107,7 @@ export interface UtilityHostConfig<ToChild, FromChild extends { type: string }> 
   connectMessage?(windowId: number, webContents: WebContents): ToChild
   shutdownMessage: ToChild
   readyType: FromChild['type']
+  progressType?: FromChild['type']
   stoppedType: FromChild['type']
   onMessage(message: FromChild): void
   /** Called each time a process reports ready, after the pages waiting for it got their ports. */
@@ -118,6 +119,7 @@ export interface UtilityHostConfig<ToChild, FromChild extends { type: string }> 
 }
 
 const READY_TIMEOUT_MS = 20_000
+const MAX_START_MS = 120_000
 const STOP_TIMEOUT_MS = 6000
 const KILL_GRACE_MS = 2000
 const HISTORY_LIMIT = 100
@@ -139,6 +141,7 @@ export class UtilityHostCore<ToChild, FromChild extends { type: string }> {
   private readonly now: () => number
   private restartTimer: NodeJS.Timeout | null = null
   private readyTimer: NodeJS.Timeout | null = null
+  private startDeadline = 0
   private idleTimer: NodeJS.Timeout | null = null
   private exited: Promise<void> | null = null
   private cleanStop = false
@@ -433,12 +436,28 @@ export class UtilityHostCore<ToChild, FromChild extends { type: string }> {
         resolve()
       })
     })
+    this.startDeadline = this.now() + MAX_START_MS
+    this.awaitReady(child)
     child.postMessage(this.config.initMessage())
     for (const message of this.config.startMessages?.() ?? []) child.postMessage(message)
+  }
+
+  // A slow disk can make each stage of opening a large workspace take seconds.
+  // Progress renews only the inactivity timeout, never the absolute deadline.
+  private awaitReady(child: UtilityProcess): void {
+    if (this.readyTimer) clearTimeout(this.readyTimer)
+    const remaining = this.startDeadline - this.now()
+    const wait = Math.max(0, Math.min(remaining, READY_TIMEOUT_MS))
     this.readyTimer = setTimeout(() => {
-      this.log.error(`No ready message within ${READY_TIMEOUT_MS} ms; killing it`)
+      this.readyTimer = null
+      if (this.child !== child || this.status !== 'starting') return
+      this.log.error(
+        remaining <= READY_TIMEOUT_MS
+          ? `Startup exceeded ${MAX_START_MS} ms; killing it`
+          : `No startup progress within ${READY_TIMEOUT_MS} ms; killing it`,
+      )
       child.kill()
-    }, READY_TIMEOUT_MS)
+    }, wait)
   }
 
   private receive(child: UtilityProcess, message: unknown): void {
@@ -450,6 +469,11 @@ export class UtilityHostCore<ToChild, FromChild extends { type: string }> {
     }
     const typed = message as FromChild
     if (typeof typed.type !== 'string') return
+    if (typed.type === this.config.progressType) {
+      if (this.status === 'starting' && this.readyTimer && this.now() < this.startDeadline)
+        this.awaitReady(child)
+      return
+    }
     if (typed.type === this.config.readyType) {
       if (this.readyTimer) clearTimeout(this.readyTimer)
       this.readyTimer = null

@@ -55,7 +55,7 @@ import {
 } from './delegation'
 import {
   attachBrowserPage,
-  attachFiles,
+  attachDroppedFiles,
   attachImages,
   attachPastedFiles,
   attachPastedText,
@@ -410,8 +410,12 @@ export function usePromptBox({
     if (event.kind === 'open-add-menu' && focused.current) setAddRequest((n) => n + 1)
     if (event.kind === 'drop-attachments' && event.draft === draft && !disabled) {
       onActivity?.()
-      attachFiles(draft, event.files, hostId).then(limitError, (e: unknown) =>
-        setError(errorMessage(e)),
+      attachDroppedFiles(draft, event.items, hostId).then(
+        ({ left, rejectedFolders }) => {
+          if (rejectedFolders > 0) setError(t('attachments.folderWeb'))
+          else limitError(left)
+        },
+        (e: unknown) => setError(errorMessage(e)),
       )
     }
   })

@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next'
 import { reviewVersions } from '@shared/market-publish'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { identityOf } from '@renderer/features/account/model'
+import { useCornered } from '@renderer/features/shell/corner'
 import { workspaceMarket, workspaceMarketAdmin } from '@renderer/lib/product'
 import { useAccountStore } from '@renderer/stores/account'
 import { useHostScope } from '@renderer/stores/host-scope'
@@ -425,6 +426,7 @@ export function MarketShellHeader({
   onPrefetchYou?: () => void
 }) {
   const { t } = useTranslation('marketplace')
+  const cornered = useCornered()
   const attention = useAttentionSummary()
   const count = attention.needsAttention
   const endRef = useRef<HTMLDivElement>(null)
@@ -448,7 +450,7 @@ export function MarketShellHeader({
         <h1 className="ui-as-page-title">{t('page.title')}</h1>
         <AccountChip active={space === 'you'} onPrefetch={onPrefetchYou} />
       </div>
-      <div className="mx-bar">
+      <div className="mx-bar" data-cornered={cornered || undefined}>
         <MarketSpaceSwitcher
           space={space}
           count={count}

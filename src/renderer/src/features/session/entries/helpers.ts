@@ -1,4 +1,8 @@
 import { ALREADY_ANSWERED } from '@shared/agent-host'
+import {
+  KETTU_ALLOW_BOT_MCP_OPTION_ID,
+  KETTU_ALLOW_SESSION_OPTION_ID,
+} from '@shared/permission-modes'
 import { singleLineCommandPreview } from '@shared/command-preview'
 import {
   entryMessageId,
@@ -22,6 +26,7 @@ import { useTerminalsStore } from '@renderer/stores/terminals'
 import { nameHints } from '../project-names'
 import { agyLabel, type AgentSessionName } from './agy-tools'
 import { mcpLabel, type CallNames } from './mcp-tools'
+import { drawingOfEntry, drawingStatus, entryPictures } from './row-pictures'
 import { commandOutput, extractCommandContent } from './shell'
 import { stopReasonText } from './turn-end'
 
@@ -166,6 +171,21 @@ export function answeredBy(error: unknown): FromDevice | null | undefined {
     : null
 }
 
+const ANSWER_KEY = {
+  allow_once: 'allowOnce',
+  allow_always: 'allowAlways',
+  reject_once: 'rejectOnce',
+  reject_always: 'rejectAlways',
+} as const satisfies Record<PermissionKind, string>
+
+export function permissionAnswerKey(
+  result: Extract<ToolEntry['permissionResult'], { kind: PermissionKind }>,
+) {
+  if (result.optionId === KETTU_ALLOW_SESSION_OPTION_ID) return 'allowSession'
+  if (result.optionId === KETTU_ALLOW_BOT_MCP_OPTION_ID) return 'allowBotMcp'
+  return ANSWER_KEY[result.kind]
+}
+
 /** The usual answer to a request: allowing it once, else the agent's first option. */
 export function primaryOption(options: readonly { kind: PermissionKind }[]): number {
   return Math.max(
@@ -206,11 +226,18 @@ export type RunStep =
       description?: string
       /** The agent's own name for the work this call is part of. */
       label?: string
+      drawn?: number
     }
 
 /** A tool call as a step of a folded run. */
 export function toolStep(entry: ToolEntry): RunStep {
-  const base = { kind: 'tool' as const, toolKind: entry.toolKind, status: entry.status }
+  const drawing = drawingOfEntry(entry)
+  const base = {
+    kind: 'tool' as const,
+    toolKind: entry.toolKind,
+    status: drawingStatus(entry),
+    ...(drawing ? { drawn: drawing.state === 'done' ? entryPictures(entry).length : 0 } : {}),
+  }
   const description = {
     ...(entry.description !== undefined ? { description: entry.description } : {}),
     ...(entry.label !== undefined ? { label: entry.label } : {}),
@@ -237,7 +264,8 @@ export interface SummaryPart {
 
 type FilePart = 'read' | 'create' | 'edit' | 'delete' | 'move'
 
-type RunPart = FilePart | 'thought' | 'plan' | 'memory' | 'execute' | 'search' | 'fetch' | 'other'
+type RunPart =
+  FilePart | 'thought' | 'plan' | 'memory' | 'execute' | 'search' | 'fetch' | 'drawing' | 'other'
 
 /** What a step adds to a part: an edit adds one unit per file it touched. */
 interface Unit {
@@ -249,6 +277,7 @@ interface Unit {
 
 function unitsOf(step: RunStep, created: Set<string>): Unit[] {
   if (step.kind !== 'tool') return [{ part: step.kind, step }]
+  if (step.drawn !== undefined) return [{ part: 'drawing', step }]
   switch (step.toolKind) {
     case 'edit':
       if (step.paths.length === 0) return [{ part: 'edit', step, diffs: step.diffs }]
@@ -326,6 +355,24 @@ function partsOf(part: RunPart, units: Unit[]): Omit<SummaryPart, 'kind'>[] {
       return [{ text: i18n.t('session:summary.search', { count: n }) }]
     case 'fetch':
       return [{ text: i18n.t('session:summary.fetch', { count: n }) }]
+    case 'drawing': {
+      const count = units.reduce(
+        (sum, { step }) => sum + (step.kind === 'tool' ? (step.drawn ?? 0) : 0),
+        0,
+      )
+      const waiting = units.some(
+        ({ step }) => step.kind === 'tool' && step.status === 'in_progress',
+      )
+      return [
+        {
+          text: waiting
+            ? i18n.t('session:drawing.making')
+            : count > 0
+              ? i18n.t('session:drawing.made', { count })
+              : i18n.t('session:drawing.make'),
+        },
+      ]
+    }
     case 'other':
       return [{ text: i18n.t('session:summary.tool', { count: n }) }]
     default: {

@@ -11,6 +11,15 @@
     "failed": "Failed",
     "cancelled": "Cancelled"
   },
+  "drawing": {
+    "make": "Generate image",
+    "making": "Generating image",
+    "made_one": "Generated {{count}} image",
+    "made_other": "Generated {{count}} images",
+    "makingMany_one": "Generating {{count}} image",
+    "makingMany_other": "Generating {{count}} images",
+    "failed": "This image was not made"
+  },
   "summary": {
     "separator": " · ",
     "nameSeparator": ", ",
@@ -1056,6 +1065,7 @@
     "editShort": "Edit"
   },
   "editFrom": {
+    "partial": "This message and everything after it will be removed, including unloaded history. The number of turns and files affected is unknown. The message will return to the composer.",
     "title": "Edit from here?",
     "body_one": "This message and everything after it leave the conversation, {{count}} turn in all. The message goes back to the composer.",
     "body_other": "This message and everything after it leave the conversation, {{count}} turns in all. The message goes back to the composer.",
@@ -1881,6 +1891,8 @@
       "copyPrompt": "Copy prompt",
       "copiedPrompt": "Prompt copied",
       "filter": "Filter messages",
+      "totalTurns_one": "{{count}} turn",
+      "totalTurns_other": "{{count}} turns",
       "filterCount": "{{matched}}/{{total}}",
       "noMatch": "No messages match “{{query}}”",
       "running": "Running",
@@ -2595,6 +2607,7 @@
       "agent-plugin": "Plugin",
       "workflow": "Workflow",
       "theme": "Theme",
+      "card": "Reply card",
       "avatar-pack": "Bot avatar pack"
     },
     "visibility": {
@@ -2752,6 +2765,19 @@
     "reviewNoticePrivate": "Only me listings go live for your own computers right away after basic format, secret and hard-malicious checks; switching to public later triggers review."
   },
   "sideChat": {
+    "unsavedImages": "These images will be lost if you reload this tab.",
+    "new": "New side chat",
+    "history": "Previous side chats",
+    "export": "Export side chat as Markdown",
+    "exportTitle": "Side chat · {{title}}",
+    "changed": "The side chat changed. Reopen it and try again.",
+    "older": "Older",
+    "newer": "Newer",
+    "latest": "Latest",
+    "float": "Open in a floating window",
+    "dock": "Move to side panel",
+    "reset": "Reset size and position",
+    "close": "Close side chat",
     "title": "Side chat",
     "note": {
       "claude": "Not in the conversation · no tools",
@@ -2884,6 +2910,161 @@
       "fastOffTip": "Fast mode: Off",
       "fastFollowOnTip": "Fast mode: On (following current session)",
       "fastFollowOffTip": "Fast mode: Off (following current session)"
+    }
+  },
+  "cards": {
+    "sortColumn": "Sort by column {{column}}",
+    "less": "Show less",
+    "expand": "Show",
+    "same": "no change",
+    "moreRows_one": "{{count}} more row",
+    "moreRows_other": "{{count}} more rows",
+    "moreItems_one": "{{count}} more",
+    "moreItems_other": "{{count}} more",
+    "copyValue": "Copy {{name}}",
+    "copy": "Copy",
+    "copied": "Copied",
+    "enlarge": "Enlarge",
+    "enlarged": "Enlarged",
+    "showTable": "Show the numbers",
+    "showChart": "Show the chart",
+    "suggested": "Suggested",
+    "before": "Before",
+    "after": "After",
+    "swipe": "Drag to compare",
+    "listSeparator": ", ",
+    "passed": "Not answered",
+    "checks": {
+      "bad": "Failed",
+      "warn": "Check",
+      "ok": "Passed",
+      "wait": "Not run",
+      "count_one": "{{count}} check",
+      "count_other": "{{count}} checks",
+      "more_one": "{{count}} more passed",
+      "more_other": "{{count}} more passed"
+    },
+    "choice": {
+      "hint": "Or reply below in your own words",
+      "pickOne": "Pick one",
+      "pickSome": "Pick some",
+      "useOne": "Use \"{{option}}\"",
+      "useMany_one": "Do this {{count}}",
+      "useMany_other": "Do these {{count}}"
+    },
+    "ask": {
+      "many": "Pick any",
+      "write": "Your answer",
+      "other": "Other…",
+      "open_one": "{{count}} is still open; I will decide it",
+      "open_other": "{{count}} are still open; I will decide them",
+      "suggested": "My suggestions are picked; change any",
+      "submit": "Go with these",
+      "youDecide": "You decide"
+    },
+    "files": {
+      "title_one": "{{count}} file changed",
+      "title_other": "{{count}} files changed",
+      "more_one": "{{count}} more file",
+      "more_other": "{{count}} more files"
+    },
+    "gallery": {
+      "count_one": "{{count}} picture",
+      "count_other": "{{count}} pictures"
+    },
+    "time": {
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min",
+      "hours_one": "{{count}} h",
+      "hours_other": "{{count}} h",
+      "both": "{{hours}} h {{minutes}} min",
+      "agenda_one": "{{count}} entry, {{span}}",
+      "agenda_other": "{{count}} entries, {{span}}",
+      "down": "Down for {{span}}",
+      "total": "{{span}} in total",
+      "free": "{{span}} free",
+      "left": "{{span}} left",
+      "clash": "Overlaps the one before"
+    },
+    "todo": {
+      "title_one": "{{count}} thing for you to do",
+      "title_other": "{{count}} things for you to do",
+      "hint": "Tick what is done and I will go on",
+      "submit": "All done",
+      "goOn_one": "{{count}} done",
+      "goOn_other": "{{count}} done",
+      "said": "Done: {{items}}",
+      "all_one": "{{count}} done",
+      "all_other": "All {{count}} done",
+      "some_one": "{{count}} done",
+      "some_other": "{{count}} done"
+    },
+    "draft": {
+      "to": "To",
+      "cc": "Cc",
+      "subject": "Subject",
+      "body": "Text",
+      "edit": "Edit the text",
+      "tones": "Shorter, More formal, Say it another way",
+      "send": "Send",
+      "use": "Use this",
+      "saySend": "Send it",
+      "sayUse": "Use this draft",
+      "sayEdited": "Use my edited version:",
+      "sayChange": "Change the draft: {{how}}",
+      "sent": "Sent",
+      "used": "Used"
+    },
+    "form": {
+      "on": "On",
+      "off": "Off",
+      "submit": "Work it out with these",
+      "reset": "Reset",
+      "said": "Work it out with these values:",
+      "more": "{{by}} more than before",
+      "less": "{{by}} less than before",
+      "same": "Same as before",
+      "decrease": "Decrease {{name}}",
+      "increase": "Increase {{name}}"
+    },
+    "app": {
+      "name": "App",
+      "drawing": "Drawing…",
+      "failed": "This app cannot be shown"
+    },
+    "own": {
+      "save": "Save as a card",
+      "saveText": "Agents draw it by themselves when something like this comes up, each time with new contents.",
+      "waits": "Keep it, and agents draw it when something like this comes up.",
+      "failed": "This card could not be drawn.",
+      "keep": "Keep",
+      "drop": "Not now",
+      "fix": "Have it fixed",
+      "name": "Name",
+      "when": "When it helps",
+      "told": "What agents read: {{use}}",
+      "columns": "Columns of its table",
+      "here": "Kept on this computer only. You can publish it later.",
+      "where": "Kept on {{host}} only. You can publish it later.",
+      "kept": "Kept {{name}}",
+      "yours": "Your card",
+      "change": "Change it",
+      "publish": "Publish to the Marketplace",
+      "turnOff": "Turn off",
+      "turnOn": "Turn on",
+      "turnedOff": "{{name}} is off",
+      "saySave": "Save “{{title}}” as a card, so that the next one like it is drawn from a table.",
+      "sayChange": "Change my card {{name}} ({{card}}): ",
+      "sayFix": "The card {{name}} could not be drawn. {{reason}} Please fix it.",
+      "manage": "Manage cards"
+    },
+    "market": {
+      "said": "From the card {{card}}: {{text}}",
+      "missing": "This is meant for the card {{card}}, which this computer does not have.",
+      "install": "Install",
+      "installing": "Installing…",
+      "gone": "The Marketplace has no card {{card}}",
+      "show": "Show the card"
     }
   },
   "genui": {

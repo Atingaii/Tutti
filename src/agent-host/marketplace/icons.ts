@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { MarketCall, MarketIcon, MarketResults } from '@shared/market-publish'
+import { validateAvatarAssetBytes, type MarketAvatarPackAsset } from '@shared/avatar-packs'
 import type { LogFn } from '../storage'
-import { checkIcon, checkPreviewImage, iconDataUrl } from '../plugins/icon'
+import { checkIcon, checkPreviewImage } from '../plugins/icon'
 
 const SHA256 = /^[0-9a-f]{64}$/
 /** The most data URLs held in memory; the folder keeps the rest. */
@@ -31,6 +32,18 @@ export interface MarketIconsDeps {
 
 const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex')
 
+type Artwork =
+  { mode: 'icon' | 'preview'; icon: MarketIcon } | { mode: 'avatar'; icon: MarketAvatarPackAsset }
+
+function checkArtwork(data: Uint8Array, image: Artwork): string | null {
+  if (image.mode === 'avatar') {
+    const result = validateAvatarAssetBytes(data, image.icon.type)
+    return result.ok ? null : result.message
+  }
+  const checked = (image.mode === 'preview' ? checkPreviewImage : checkIcon)(data, image.icon.type)
+  return checked.ok ? null : checked.reason
+}
+
 export class MarketIcons {
   private readonly kept = new Map<string, string>()
   private readonly loading = new Map<string, Promise<string | null>>()
@@ -46,10 +59,18 @@ export class MarketIcons {
     icon: MarketIcon | null | undefined,
     mode: 'icon' | 'preview' = 'icon',
   ): Promise<string | null> {
-    if (!icon) return null
+    return icon ? this.read({ mode, icon }) : null
+  }
+
+  avatar(icon: MarketAvatarPackAsset): Promise<string | null> {
+    return this.read({ mode: 'avatar', icon })
+  }
+
+  private async read(image: Artwork): Promise<string | null> {
+    const { icon, mode } = image
     const hash = icon.sha256.toLowerCase()
     if (!SHA256.test(hash)) return null
-    const key = mode === 'preview' ? `preview:${hash}` : hash
+    const key = `${mode}:${icon.type}:${hash}`
     const hit = this.kept.get(key)
     if (hit) {
       this.kept.delete(key)
@@ -59,7 +80,7 @@ export class MarketIcons {
     if ((this.retryAt.get(key) ?? 0) > this.now()) return null
     let loading = this.loading.get(key)
     if (!loading) {
-      loading = this.load(icon, hash, key, mode).finally(() => this.loading.delete(key))
+      loading = this.load(image, hash, key).finally(() => this.loading.delete(key))
       this.loading.set(key, loading)
     }
     return loading
@@ -83,17 +104,13 @@ export class MarketIcons {
     return this.waited(image, 'preview')
   }
 
-  private async load(
-    icon: MarketIcon,
-    hash: string,
-    key: string,
-    mode: 'icon' | 'preview',
-  ): Promise<string | null> {
-    const check = mode === 'preview' ? checkPreviewImage : checkIcon
+  private async load(image: Artwork, hash: string, key: string): Promise<string | null> {
+    const { icon, mode } = image
+    const url = (bytes: Buffer) => 'data:' + icon.type + ';base64,' + bytes.toString('base64')
     const file = path.join(this.deps.dir, hash)
     const stored = await readFile(file).catch(() => null)
-    if (stored && sha256(stored) === hash && check(stored, icon.type).ok) {
-      return this.keep(key, iconDataUrl(stored, icon.type))
+    if (stored && sha256(stored) === hash && !checkArtwork(stored, image)) {
+      return this.keep(key, url(stored))
     }
     let answer: MarketResults['icon']
     try {
@@ -101,29 +118,27 @@ export class MarketIcons {
         kind: 'icon',
         url: icon.url,
         ...(mode === 'preview' ? { preview: true } : {}),
+        ...(mode === 'avatar' ? { avatar: true as const } : {}),
       })
     } catch (error) {
-      this.retryAt.set(key, this.now() + RETRY_MS)
+      this.retryAt.set(key, this.now() + (mode === 'avatar' ? 1_000 : RETRY_MS))
       this.deps.log('warn', `Could not fetch a Marketplace image: ${(error as Error).message}`)
       return null
     }
     const data = Buffer.from(answer.data, 'base64')
     const actual = sha256(data)
     const sent = answer.sha256?.toLowerCase() ?? null
-    const checked = check(data, icon.type)
     const problem =
       actual !== hash || (sent !== null && sent !== hash)
         ? 'does not have the SHA-256 its listing gives'
-        : checked.ok
-          ? null
-          : checked.reason
+        : checkArtwork(data, image)
     if (problem) {
       this.retryAt.set(key, this.now() + REFUSED_MS)
       this.deps.log('warn', `A Marketplace image was not shown: it ${problem}.`)
       return null
     }
     await this.store(file, data)
-    return this.keep(key, iconDataUrl(data, icon.type))
+    return this.keep(key, url(data))
   }
 
   private keep(hash: string, url: string): string {

@@ -29,7 +29,11 @@ describe('host-admin-cloud', () => {
 
   function createAdmin(
     settings: SettingsStore,
-    options: { cloudAlwaysOn?: boolean; measureRelays?: () => Promise<void> } = {},
+    options: {
+      cloudAlwaysOn?: boolean
+      measureRelays?: () => Promise<void>
+      workspace?: boolean
+    } = {},
   ) {
     const events: { event: HostAdminEvent; deviceId: string | null }[] = []
     const admin = new HostAdmin({
@@ -72,12 +76,43 @@ describe('host-admin-cloud', () => {
       thumbnail: null,
       png: null,
       cloudAlwaysOn: options.cloudAlwaysOn,
+      workspace: options.workspace,
       send: (event, deviceId) => {
         events.push({ event, deviceId })
       },
     })
     return { admin, events }
   }
+
+  it('keeps workspace forwarding disabled for paired devices after a settings change', async () => {
+    const settings = await SettingsStore.load(dir)
+    const { admin, events } = createAdmin(settings, { workspace: true })
+    const disabled = { allowUserForwards: false, allowLanForwards: false }
+    expect(await admin.answer(DEVICE_ID, 'settings.get', undefined)).toMatchObject({
+      result: {
+        remote: {
+          ...disabled,
+          discoverable: false,
+          direct: { enabled: false, addresses: [] },
+          ownRelayEnabled: false,
+        },
+      },
+    })
+    for (const key of Object.keys(disabled)) {
+      expect(
+        await admin.answer(DEVICE_ID, 'settings.update', { patch: { remote: { [key]: true } } }),
+      ).toMatchObject({ error: { code: 'forbidden' } })
+    }
+    settings.update({ remote: { allowUserForwards: true, allowLanForwards: true } })
+    await settings.flush()
+    admin.settingsChanged(settings.get())
+    admin.forwardsChanged({ enabled: true, activeTunnels: [] })
+    expect(events).toEqual([])
+    expect(await admin.answer(DEVICE_ID, 'forwards.status', undefined)).toEqual({
+      result: { enabled: false, activeTunnels: [] },
+    })
+    expect(await admin.answer(DEVICE_ID, 'forwards.listPorts', undefined)).toEqual({ result: [] })
+  })
 
   describe('HostAdmin cloud.enabled exposure', () => {
     it('exposes cloud.enabled in settings.get for both on and off states', async () => {

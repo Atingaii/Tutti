@@ -42,13 +42,15 @@ function parentSegment(folderPath: string): string | null {
 export function resolveWorkspaceRoots(
   projectPath: string,
   projects: readonly Project[],
+  projectOwner?: string,
 ): WorkspaceRoot[] {
-  const owner = findProjectForPath(projects, projectPath)
+  const owner = findProjectForPath(projects, projectPath, projectOwner)
   const fallbackName = repoPathBasename(projectPath)
   const single: WorkspaceRoot[] = [
     { path: projectPath, name: fallbackName, hint: null, label: fallbackName, isPrimary: true },
   ]
-  if (!owner) return single
+  // Removing a link must not import the other project's folders into an open session.
+  if (!owner || (projectOwner && owner.path !== projectOwner)) return single
   const available = projectFolders(owner).filter((folder) => !isFolderMissing(owner, folder))
   if (available.length <= 1) return single
 

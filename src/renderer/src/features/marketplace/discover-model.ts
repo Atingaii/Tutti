@@ -137,7 +137,7 @@ export interface DiscoverSectionModel {
   /** Whether the community backing this section has more pages on the server. */
   hasMorePages?: boolean
   communityScope?: {
-    kind?: 'agent-plugin' | 'skill' | 'mcp-server' | 'workflow' | 'theme' | 'avatar-pack'
+    kind?: 'agent-plugin' | 'skill' | 'mcp-server' | 'workflow' | 'theme' | 'avatar-pack' | 'card'
     q?: string
   }
 }
@@ -328,7 +328,8 @@ export function entryFeaturedWhy(entry: DiscoverEntry): FeaturedWhy {
           : { kind: 'plugin-local' }
       }
       if (item.kind === 'skill') return { kind: 'skill' }
-      if (item.kind === 'theme' || item.kind === 'avatar-pack') return { kind: 'theme' }
+      if (item.kind === 'theme' || item.kind === 'avatar-pack' || item.kind === 'card')
+        return { kind: 'theme' }
       return { kind: 'mcp-remote' }
     }
   }
@@ -373,7 +374,7 @@ function skillUseGroup(skill: CatalogSkill): DiscoverUseGroup {
 
 /** Maps any Marketplace listing to one of the Discover use groups (official and community mixed). */
 function communityUseGroup(item: CommunityItem): DiscoverUseGroup {
-  if (item.kind === 'theme' || item.kind === 'avatar-pack') return 'design'
+  if (item.kind === 'theme' || item.kind === 'avatar-pack' || item.kind === 'card') return 'design'
   const cat = (item.category ?? '').toLowerCase()
   const text =
     `${item.slug} ${item.name} ${item.description} ${(item.tags ?? []).join(' ')}`.toLowerCase()
@@ -431,7 +432,7 @@ function buildFeatured(
   }
 
   const allCommunity = (src.communityPages[communityScopeKey({})]?.items ?? [])
-    .filter((item) => item.kind !== 'plugin' && item.kind !== 'avatar-pack')
+    .filter((item) => item.kind !== 'plugin' && item.kind !== 'avatar-pack' && item.kind !== 'card')
     .map((item) => withInstalledWorkflowLocales(item, installedWorkflows.get(item.id)))
 
   const featuredMcp: DiscoverEntry[] = [
@@ -519,7 +520,7 @@ export function buildDiscoverAllSections(
   const installedWorkflows = installedWorkflowByListing(src.workflows)
   const allCommunityPage = src.communityPages[communityScopeKey({})]
   const allCommunityItems = (allCommunityPage?.items ?? [])
-    .filter((item) => item.kind !== 'plugin' && item.kind !== 'avatar-pack')
+    .filter((item) => item.kind !== 'plugin' && item.kind !== 'avatar-pack' && item.kind !== 'card')
     .map((item) => withInstalledWorkflowLocales(item, installedWorkflows.get(item.id)))
   const communityPending =
     !allCommunityPage || (allCommunityPage.at === 0 && allCommunityPage.loading)

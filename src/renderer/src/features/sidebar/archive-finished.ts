@@ -29,7 +29,7 @@ export function archiveFinishedSessions(ids: readonly string[], t: TFunction<'si
       {
         label: t('project.archivedFinishedUndo'),
         onClick: () => {
-          void Promise.allSettled(done.map((id) => unarchiveSession(id))).then((undoRes) => {
+          void Promise.allSettled(done.map((id) => unarchiveSession(id, true))).then((undoRes) => {
             const failed = undoRes.find(
               (item): item is PromiseRejectedResult => item.status === 'rejected',
             )

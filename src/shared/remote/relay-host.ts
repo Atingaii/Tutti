@@ -1,6 +1,6 @@
 // The host's side of the relay: a control socket on every relay while it has a token, each signed
-// in with the host's key, and one more socket for every device the relay announces, handed on as
-// a device connection like a direct one. The relays are the regions of `GET /v1`, or those the
+// in with the host's key. Joined devices use separate sockets unless both sides agree to share
+// the managed control connection. The relays are the regions of `GET /v1`, or those the
 // region rules picked from the signed list; each control socket times its pings for the host's
 // leg, and a region that drains is left once no device is joined through it. Runs on the
 // standard WebSocket API alone, so the remote host runs it under Electron and Node.js alike.
@@ -37,6 +37,8 @@ import {
   sameRegionNames,
 } from './relay-regions'
 import { localDay } from './relay-report'
+import type { Transport } from './transport'
+import { WorkspaceBridge } from './workspace-bridge'
 
 /** Why the last try on a relay ended. */
 export type RelayHostError =
@@ -110,8 +112,9 @@ export const RELAY_HOST_TIMINGS: RelayHostTimings = {
   rttSamples: 5,
 }
 
-/** Only the text control socket may run outside the process. Device sockets stay binary. */
+/** Binary writes are available only on a compatible workspace control worker. */
 export interface RelayControlSocket {
+  readonly workspaceBridge?: { send(frame: Uint8Array): Promise<void> } | undefined
   readonly readyState: number
   readonly OPEN: number
   addEventListener(type: 'open', listener: () => void): void
@@ -129,7 +132,8 @@ export interface RelayHostOptions {
   key: RelayKey
   /** Opens a socket to a relay, checking its certificate by `pin` when it has one. */
   openSocket(url: string, pin?: string): WebSocket
-  openControlSocket?(url: string): RelayControlSocket
+  openControlSocket?(url: string, enableBridge?: boolean): RelayControlSocket
+  acceptWorkspace?(transport: Transport): void
   /** Reads JSON from a relay's URL, through its pin when it has one; rejects when it cannot. */
   fetchInfo(url: string, pin?: string): Promise<unknown>
   /** A device's socket, open and joined by the relay, to become a device connection. */
@@ -169,6 +173,9 @@ export interface RelayHostOptions {
 class Control {
   connection: RelayConnection = { state: 'connecting' }
   private socket: RelayControlSocket | null = null
+  private bridge: WorkspaceBridge | null = null
+  private offered = false
+  private bridgeRetryAt = 0
   private timer: ReturnType<typeof setTimeout> | null = null
   private pingTimer: ReturnType<typeof setTimeout> | null = null
   private failures = 0
@@ -290,7 +297,7 @@ class Control {
 
   /** Devices joined through this relay now. */
   get devices(): number {
-    return this.accepted.size
+    return this.accepted.size + (this.bridge?.size ?? 0)
   }
 
   /**
@@ -300,7 +307,7 @@ class Control {
   leave(ms: number): void {
     if (this.leaving) return
     this.leaving = true
-    if (this.accepted.size === 0 || !this.socket) return this.host.left(this)
+    if (this.devices === 0 || !this.socket) return this.host.left(this)
     this.leaveTimer = setTimeout(() => this.host.left(this), ms)
   }
 
@@ -330,11 +337,19 @@ class Control {
     this.set({ state: 'connecting' })
   }
 
+  private detach(): void {
+    this.socket = null
+    this.offered = false
+    const bridge = this.bridge
+    this.bridge = null
+    bridge?.stop()
+  }
+
   private end(): void {
     this.clearTimer()
     this.stopPings()
     const socket = this.socket
-    this.socket = null
+    this.detach()
     this.listsHosts = null
     this.sentProfile = null
     this.sentToken = null
@@ -348,10 +363,17 @@ class Control {
     this.ready = false
     this.sentToken = null
     this.openedAt = this.host.now()
+    const enableBridge =
+      !!this.options.acceptWorkspace &&
+      this.openedAt >= this.bridgeRetryAt &&
+      !this.options.own &&
+      !this.region.pin &&
+      this.region.url === relayOrigin(this.options.main) &&
+      url.startsWith('wss://')
     try {
       socket =
         !this.region.pin && this.options.openControlSocket
-          ? this.options.openControlSocket(url)
+          ? this.options.openControlSocket(url, enableBridge)
           : this.options.openSocket(url, this.region.pin)
     } catch (error) {
       this.options.log('warn', `Cannot open the relay socket: ${(error as Error).message}`)
@@ -365,11 +387,17 @@ class Control {
       if (this.socket === socket && !this.ready) this.dropped(socket, 'no_answer')
     }, SIGN_IN_TIMEOUT_MS * 2)
     socket.addEventListener('open', () => {
+      if (this.socket !== socket) return
       opened = true
+      this.offered = enableBridge && !!socket.workspaceBridge
     })
     socket.addEventListener('message', (event) => {
       if (this.socket !== socket) return
       const data: unknown = event.data
+      if (data instanceof Uint8Array) {
+        if (!this.bridge?.receive(data)) this.bridgeFailed(socket)
+        return
+      }
       if (data === PONG) {
         this.timed()
         return this.heard()
@@ -382,12 +410,30 @@ class Control {
           return void this.signIn(socket, message.nonce)
         case 'ready':
           if (this.ready) return
+          if (message.tuttiBridge && this.offered && this.sentToken && socket.workspaceBridge) {
+            const writer = socket.workspaceBridge
+            this.bridge = new WorkspaceBridge({
+              send: (frame) => writer.send(frame),
+              accept: (device) => {
+                if (this.leaving || !this.options.acceptWorkspace) device.close()
+                else this.options.acceptWorkspace(device)
+              },
+              removed: () => {
+                if (this.socket === socket && this.leaving && !this.devices) this.host.left(this)
+              },
+              failed: () => this.bridgeFailed(socket),
+            })
+          }
           this.ready = true
           this.clearTimer()
           this.failures = 0
           this.failureReportedDay = null
           this.options.connected?.(this.region, true)
           this.set({ state: 'connected' })
+          if (this.socket !== socket) return
+          // The credential can change after sign-in was sent but before the relay acknowledged it.
+          if (!this.leaving && this.host.token && this.host.token !== this.sentToken)
+            this.renewed(this.host.token)
           // The first round trip at once, for the host's leg; then as the keepalive goes.
           this.sendPing()
           this.schedulePing()
@@ -405,7 +451,7 @@ class Control {
     socket.addEventListener('close', (event) => {
       if (this.socket !== socket) return
       const refusedToken = this.sentToken ?? this.host.token
-      this.socket = null
+      this.detach()
       this.listsHosts = null
       this.sentProfile = null
       this.sentToken = null
@@ -481,12 +527,19 @@ class Control {
       )
       if (this.socket === socket) {
         this.sentToken = token
-        this.sendJson(message)
+        this.sendJson(this.offered ? { ...message, tuttiBridge: 'v1' } : message)
       }
     } catch (error) {
       this.options.log('error', `Cannot sign in to the relay: ${(error as Error).message}`)
       this.dropped(socket, 'closed')
     }
+  }
+
+  private bridgeFailed(socket: RelayControlSocket): void {
+    if (this.socket !== socket) return
+    // Restore service with a regular control connection after a protocol or writer failure.
+    this.bridgeRetryAt = this.host.now() + 60_000
+    this.dropped(socket, 'closed')
   }
 
   private acceptDevice(token: string): void {
@@ -509,7 +562,7 @@ class Control {
       this.accepted.add(socket)
       socket.addEventListener('close', () => {
         this.accepted.delete(socket)
-        if (this.leaving && this.accepted.size === 0) this.host.left(this)
+        if (this.leaving && this.devices === 0) this.host.left(this)
       })
       this.options.accepted(socket, this.region.url)
     }
@@ -580,7 +633,7 @@ class Control {
   private dropped(socket: RelayControlSocket, error: RelayHostError): void {
     if (this.socket !== socket) return
     const wasReady = this.ready
-    this.socket = null
+    this.detach()
     this.listsHosts = null
     this.sentProfile = null
     this.sentToken = null

@@ -13,7 +13,9 @@ import {
   MEMORY_ENTRIES_PER_LAYER,
   MEMORY_ID,
   MEMORY_TITLE_CHARS,
+  mergeMemoryEdit,
   type MemoryDraft,
+  type MemoryEditBase,
   type MemoryEntry,
   type MemoryImportResult,
   type MemoryImportScan,
@@ -380,7 +382,8 @@ export class MemoryService {
     layer: Layer,
     id: string | null,
     draft: MemoryDraft,
-  ): Promise<{ entries: MemoryEntry[]; existing: MemoryEntry | null }> {
+    base?: MemoryEditBase,
+  ): Promise<{ entries: MemoryEntry[]; existing: MemoryEntry | null; clean: MemoryDraft }> {
     const entries = await this.readLayer(layer)
     let existing: MemoryEntry | null = null
     if (id === null) {
@@ -394,6 +397,11 @@ export class MemoryService {
       existing = MEMORY_ID.test(id) ? await this.readEntry(layer, id) : null
       if (!existing) throw this.missing(id)
     }
+    if (base) {
+      const merged = existing && mergeMemoryEdit(base, draft, existing)
+      if (!merged) throw new MemoryError('conflict', { key: 'memory.editConflict' })
+      draft = this.clean(merged)
+    }
     const twin = entries.find(
       (entry) => entry.id !== id && entry.title.toLowerCase() === draft.title.toLowerCase(),
     )
@@ -403,7 +411,7 @@ export class MemoryService {
         params: { id: twin.id },
       })
     }
-    return { entries, existing }
+    return { entries, existing, clean: draft }
   }
 
   private missing(id: string): MemoryError {
@@ -479,11 +487,12 @@ export class MemoryService {
     id: string | null,
     draft: MemoryDraft,
     by: MemorySource,
+    base?: MemoryEditBase,
   ): Promise<{ entry: MemoryEntry; undo: string }> {
     const layer = this.layer(scope)
-    const clean = this.clean(draft)
+    const proposed = this.clean(draft)
     return this.exclusive(async () => {
-      const { entries, existing } = await this.checked(layer, id, clean)
+      const { entries, existing, clean } = await this.checked(layer, id, proposed, base)
       const now = this.now()
       const entry: MemoryEntry = {
         id: existing?.id ?? newId(clean.title, new Set(entries.map((other) => other.id))),

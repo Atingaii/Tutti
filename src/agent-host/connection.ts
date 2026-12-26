@@ -29,6 +29,7 @@ import type { Shell } from './command-safety'
 import type { AgySuggestMode, CodexSuggestMode } from './next-message'
 import type { MarkerSuggestStatus } from './next-message-marker'
 import type { SessionProviderLaunchSpec } from './providers/adapters'
+import type { GatewayList } from './providers/gateway'
 import type { MapperContext, MapperOutput } from './session-updates'
 
 export interface PermissionRequest {
@@ -146,6 +147,8 @@ export interface ConnectionHooks {
   signInEnds?(at: number): void
   /** The providers an agent that signs in to each one itself lists models from (Pi). */
   modelProviders?(providers: ModelProvider[]): void
+  /** The agent's configured gateway, only when its address or provider id matches the session. */
+  gatewayModels?(target: string): Promise<GatewayList | null>
   /**
    * The sign-in method an answer shows, for an agent that names it only that way, such as Google
    * Antigravity by its plan; null when the answer shows none.
@@ -587,6 +590,7 @@ export type HiddenPurpose =
 
 /** How a session is opened, loaded, resumed or forked. */
 export interface SessionOptions {
+  resolveClaudeCwd?(canonical: string): Promise<string>
   mcpServers?: readonly McpServer[]
   /** Folders whose subfolders are skills Tutti adds, for an agent that takes extra skill roots. */
   skillRoots?: readonly string[]

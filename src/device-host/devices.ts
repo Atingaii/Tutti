@@ -605,8 +605,14 @@ export class DeviceManager {
     const live = this.live.get(id)
     if (!live) throw new DeviceError('unavailable', t('devices.notStreaming'))
     if (this.controls.holdsInput(id)) return false
-    live.driver.send(input)
-    return true
+    try {
+      live.driver.send(input)
+      return true
+    } catch (error) {
+      if (error instanceof DriverError && error.code === 'busy')
+        throw new DeviceError('busy', error.message)
+      throw error
+    }
   }
 
   async screenshot(id: DeviceId, sessionId: string): Promise<Uint8Array> {

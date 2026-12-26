@@ -2,11 +2,21 @@
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW, else the model's entry in `modelSettings`, else the top-level
 // setting, and never wider than the model's own window.
 
-import { canonicalClaudeModel } from '@shared/agents'
+import { AUTO_COMPACT_MIN, AUTO_COMPACT_MAX, canonicalClaudeModel } from '@shared/agents'
 import type { Env } from '../find-command'
 
 const ENV = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
 const MAX_CONTEXT_ENV = 'CLAUDE_CODE_MAX_CONTEXT_TOKENS'
+
+/** Claude Code ignores a smaller MAX_CONTEXT_TOKENS for recognized models and [1m] aliases. */
+export function claudeProviderAutoCompactWindow(
+  model: string,
+  contextWindow: number | null,
+): number | null {
+  if (contextWindow === null || contextWindow >= AUTO_COMPACT_MAX) return null
+  if (!/claude-|\[1m\]$/i.test(model.trim())) return null
+  return Math.max(contextWindow, AUTO_COMPACT_MIN)
+}
 
 /** What the settings and the environment set; `auto` keeps the model's own window. */
 export interface CompactWindows {

@@ -22,6 +22,7 @@ export function reportsFolder(dataPath: string): string {
 export function daemonPart(
   version: string,
   hosts: Record<HostName | 'remote', HostStatus> | null,
+  settingsWarning?: string | null,
 ): Record<string, unknown> {
   return {
     daemon: { version, running: hosts !== null },
@@ -31,6 +32,7 @@ export function daemonPart(
     osVersion: os.release(),
     environment: { PATH: process.env.PATH ?? null, SHELL: process.env.SHELL ?? null },
     hosts,
+    ...(settingsWarning ? { settingsWarning } : {}),
   }
 }
 
@@ -61,12 +63,17 @@ export function logsOnlyReport(
 /** The running daemon's bundle, built by the agent host while it runs. */
 export async function daemonReport(
   hosts: Pick<Hosts, 'status' | 'agentReady' | 'report'>,
-  options: { version: string; dataPath: string; settings: SettingsFile },
+  options: {
+    version: string
+    dataPath: string
+    settings: SettingsFile
+    settingsWarning?: string | null
+  },
   request: ReportRequest,
 ): Promise<ReportBuildResult> {
   // No window to capture.
   const asked = { ...request, extras: request.extras.filter((extra) => extra !== 'screenshot') }
-  const parent = daemonPart(options.version, hosts.status())
+  const parent = daemonPart(options.version, hosts.status(), options.settingsWarning)
   await flushLog()
   if (hosts.agentReady()) {
     return hosts.report({

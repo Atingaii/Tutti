@@ -2,6 +2,7 @@
 // Supports both the local host and paired remote hosts that advertise `remoteDataControl`.
 
 import { create } from 'zustand'
+import { PendingSnapshots } from '@renderer/lib/pending-snapshots'
 import type { HostInboxStatus } from '@shared/remote/inbox'
 import type { ClientForwardTunnel } from '@shared/remote/transfers'
 import type {
@@ -63,7 +64,11 @@ export function remoteDataScopeKey(isWebClient: boolean, hostId: string | null):
   return isWebClient ? 'web' : 'local'
 }
 
+type ScopeField = keyof ScopedRemoteDataState
+const refreshes = new PendingSnapshots<string, ScopeField>()
+
 function patchScope(key: string, patch: Partial<ScopedRemoteDataState>): void {
+  for (const field of Object.keys(patch) as ScopeField[]) refreshes.changed(key, field)
   useRemoteDataServicesStore.setState((state) => {
     const prev = state.byScope[key] ?? EMPTY_SCOPED
     const next = { ...prev, ...patch }
@@ -211,16 +216,34 @@ export async function initRemoteDataServices(): Promise<void> {
 
 /** Refreshes local host port tunnel, discovered ports, and file inbox status. */
 export async function refreshRemoteDataServices(): Promise<void> {
+  return refreshStatus(window.tutti.remote, 'local', null)
+}
+
+async function refreshStatus(
+  remote: HostScope['api']['remote'],
+  key: string,
+  hostId: string | null,
+): Promise<void> {
+  const changed = refreshes.begin(key)
   try {
-    const [userForwards, inbox, ports] = await Promise.all([
-      window.tutti.remote.userForwardsStatus(),
-      window.tutti.remote.inboxStatus(),
-      window.tutti.remote.listHostPorts().catch(() => [] as DiscoveredLoopbackPort[]),
+    const [userForwards, inbox, ports, clientTunnels] = await Promise.all([
+      remote.userForwardsStatus(),
+      remote.inboxStatus(),
+      remote.listHostPorts().catch(() => undefined),
+      hostId !== null ? remote.listTunnels(hostId).catch(() => undefined) : undefined,
     ])
-    patchScope('local', { userForwards, inbox, ports, loaded: true })
+    if (!refreshes.finish(key, changed)) return
+    patchScope(key, {
+      ...(!changed.has('userForwards') && { userForwards }),
+      ...(!changed.has('inbox') && { inbox }),
+      ...(ports && !changed.has('ports') && { ports }),
+      ...(clientTunnels && !changed.has('clientTunnels') && { clientTunnels }),
+      loaded: true,
+    })
   } catch (error) {
-    console.warn('读取端口隧道与文件收件箱状态失败', error)
-    patchScope('local', { loaded: true })
+    if (!refreshes.finish(key, changed)) return
+    console.warn('Could not refresh remote ports and inbox', error)
+    patchScope(key, { loaded: true })
   }
 }
 
@@ -240,20 +263,7 @@ export function subscribeScopedRemoteData(scope: HostScope, key: string): () => 
 
 /** Fetches live port tunnel, discovered ports, client tunnels, and inbox status for `scope`. */
 export async function refreshScopedRemoteData(scope: HostScope, key: string): Promise<void> {
-  try {
-    const [userForwards, inbox, ports, clientTunnels] = await Promise.all([
-      scope.api.remote.userForwardsStatus(),
-      scope.api.remote.inboxStatus(),
-      scope.api.remote.listHostPorts().catch(() => [] as DiscoveredLoopbackPort[]),
-      scope.hostId !== null
-        ? scope.api.remote.listTunnels(scope.hostId).catch(() => [] as ClientForwardTunnel[])
-        : Promise.resolve([] as ClientForwardTunnel[]),
-    ])
-    patchScope(key, { userForwards, inbox, ports, clientTunnels, loaded: true })
-  } catch (error) {
-    console.warn('读取主机端口隧道与文件收件箱状态失败', error)
-    patchScope(key, { loaded: true })
-  }
+  return refreshStatus(scope.api.remote, key, scope.hostId)
 }
 
 /** Disconnects all active inbound port tunnels on the scoped host. */

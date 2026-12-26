@@ -1,12 +1,11 @@
 // Run outside the daemon's systemd unit so replacing it cannot interrupt the installer.
 import { execFile } from 'node:child_process'
 import { lstat, readFile } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { callControl } from './control'
-import { controlSocketPath, DATA_ENV } from './paths'
+import { controlSocketPath, daemonHome, DATA_ENV } from './paths'
 import { readWorkspaceBinding } from './workspace'
 import {
   previousWorkspaceRevision,
@@ -21,8 +20,6 @@ import { writeFileAtomic } from '../main/json-file'
 import { verifyMigrationRelease, workspaceRelease } from './workspace-release'
 
 const exec = promisify(execFile)
-const base = path.join(os.homedir(), '.local', 'share', 'tutti')
-const data = path.join(base, 'data')
 
 // Bound the local checks so systemd still has time for a failed launch and rollback.
 async function waitForRestart(directory: string, wait: boolean, resume: boolean): Promise<boolean> {
@@ -167,6 +164,8 @@ async function prepareMigration(
 }
 
 async function main(): Promise<void> {
+  const base = path.join(daemonHome(), '.local', 'share', 'tutti')
+  const data = path.join(base, 'data')
   if (process.getuid?.() === 0) throw new Error('Run as the workspace user')
   if (process.argv[2] === '--prepare-migration') {
     const [, , , from, to, revision, key, staged] = process.argv

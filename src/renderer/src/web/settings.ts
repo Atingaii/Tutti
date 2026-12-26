@@ -18,6 +18,7 @@ import {
   isConversationWidth,
   isEffortStyle,
   isTokenUnit,
+  isTurnUsageDisplay,
   normalizeAppIcon,
   normalizeTrayIconColor,
   normalizeTrayIconStyle,
@@ -76,6 +77,7 @@ const CLIENT_KEYS: Partial<Record<Section, readonly string[]>> = Object.fromEntr
 export class WebSettings {
   /** This browser's part, over the defaults; the host's keys stay at theirs. */
   private client: SettingsFile
+  private pending: SettingsPatch = {}
   private host: HostSettingsPart | null = null
   private hostRevision = 0
   private link: SettingsLink | null = null
@@ -88,7 +90,7 @@ export class WebSettings {
     private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null,
     private readonly wait = HOST_WAIT_MS,
   ) {
-    this.client = merge(DEFAULT_SETTINGS, read(storage))
+    this.client = merge(DEFAULT_SETTINGS, read(storage) ?? {})
   }
 
   /**
@@ -150,14 +152,45 @@ export class WebSettings {
       this.settle()
     }
     if (client) {
-      this.client = merge(this.client, client)
-      try {
-        this.storage?.setItem(KEY, JSON.stringify(clientPart(this.client)))
-      } catch {
-        // Private browsing or a full quota: the change holds until the page closes.
-      }
+      const write = () => this.writeClient(client)
+      // Serialize just the read/modify/write, never a remote call.
+      const locks = globalThis.navigator?.locks
+      if (locks && this.storage) await locks.request(KEY, write)
+      else write()
     }
     return this.changed()
+  }
+
+  // A second tab may have committed a different key while this tab was waiting for the host.
+  private latestClient(): SettingsFile {
+    const saved = read(this.storage)
+    return saved ? merge(merge(DEFAULT_SETTINGS, saved), this.pending) : this.client
+  }
+
+  private writeClient(patch: SettingsPatch): void {
+    this.client = merge(this.latestClient(), patch)
+    if (!this.storage) return
+    try {
+      this.storage.setItem(KEY, JSON.stringify(clientPart(this.client)))
+      this.pending = {}
+    } catch {
+      // Keep only the unsaved keys. A later successful write can still include other tabs' changes.
+      for (const [section, fields] of Object.entries(patch)) {
+        const pending = this.pending as Record<string, Record<string, unknown>>
+        pending[section] = { ...pending[section], ...fields }
+      }
+    }
+  }
+
+  storageChanged(event: StorageEvent): void {
+    if (
+      !this.storage ||
+      event.storageArea !== this.storage ||
+      (event.key !== null && event.key !== KEY)
+    )
+      return
+    this.client = this.latestClient()
+    this.changed()
   }
 
   /** The host's part as a call answered it, such as choosing a program there. */
@@ -200,12 +233,13 @@ export class WebSettings {
   }
 }
 
-function read(storage: Pick<Storage, 'getItem'> | null): SettingsPatch {
+function read(storage: Pick<Storage, 'getItem'> | null): SettingsPatch | null {
+  if (!storage) return null
   try {
-    const value: unknown = JSON.parse(storage?.getItem(KEY) ?? 'null')
+    const value: unknown = JSON.parse(storage.getItem(KEY) ?? 'null')
     return typeof value === 'object' && value !== null ? (value as SettingsPatch) : {}
   } catch {
-    return {}
+    return null
   }
 }
 
@@ -297,6 +331,9 @@ function merge(settings: SettingsFile, patch: SettingsPatch): SettingsFile {
     tokenUnit: isTokenUnit(next.usage.tokenUnit)
       ? next.usage.tokenUnit
       : DEFAULT_SETTINGS.usage.tokenUnit,
+    turnDisplay: isTurnUsageDisplay(next.usage.turnDisplay)
+      ? next.usage.turnDisplay
+      : DEFAULT_SETTINGS.usage.turnDisplay,
     indicators: readUsageIndicators(next.usage.indicators),
   }
   const givenSounds =

@@ -65,6 +65,74 @@ function createFakeSettingsLink(initialPart: HostSettingsPart) {
   }
 }
 
+describe('shared browser storage', () => {
+  it('keeps power saving in this browser across host changes and reloads', async () => {
+    const host = hostSettingsPart(DEFAULT_SETTINGS)
+    const { link, request, emitAdmin } = createFakeSettingsLink(host)
+    const storage = memoryStorage()
+    const settings = new WebSettings(storage)
+    settings.attach(link)
+    settings.takeHost(host)
+    expect(settings.current().appearance.powerSaving).toBe(false)
+    await settings.update({ appearance: { powerSaving: true } })
+    emitAdmin({ type: 'settings.changed', settings: host })
+    expect(request).not.toHaveBeenCalled()
+    expect(settings.current().appearance.powerSaving).toBe(true)
+    expect(new WebSettings(storage).current().appearance.powerSaving).toBe(true)
+    expect(new WebSettings(memoryStorage()).current().appearance.powerSaving).toBe(false)
+  })
+
+  it('keeps reply usage display local across host refreshes and reloads', async () => {
+    const host = hostSettingsPart(DEFAULT_SETTINGS)
+    const { link, request, emitAdmin } = createFakeSettingsLink(host)
+    const storage = memoryStorage()
+    const settings = new WebSettings(storage, 10)
+    settings.attach(link)
+    settings.takeHost(host)
+    expect(settings.current().usage.turnDisplay).toBe('cost')
+    await settings.update({ usage: { turnDisplay: 'tokens' } })
+    emitAdmin({ type: 'settings.changed', settings: host })
+    expect(settings.current().usage.turnDisplay).toBe('tokens')
+    await settings.update({ usage: { turnDisplay: 'both' } })
+    expect(request).not.toHaveBeenCalled()
+    expect(new WebSettings(storage).current().usage.turnDisplay).toBe('both')
+    storage.setItem('kettu.settings', JSON.stringify({ usage: { turnDisplay: 'invalid' } }))
+    expect(new WebSettings(storage).current().usage.turnDisplay).toBe('cost')
+  })
+
+  it('keeps unrelated changes made by another tab while ignoring stored host keys', async () => {
+    const storage = memoryStorage()
+    const first = new WebSettings(storage)
+    const second = new WebSettings(storage)
+    await first.update({ appearance: { textSize: 'large' } })
+    const local = JSON.parse(storage.getItem('kettu.settings')!)
+    storage.setItem(
+      'kettu.settings',
+      JSON.stringify({ ...local, remote: { webRemoteAdmin: true } }),
+    )
+    await second.update({ appearance: { theme: 'dark' } })
+    const after = new WebSettings(storage).current()
+    expect(after.appearance).toMatchObject({ textSize: 'large', theme: 'dark' })
+    expect(after.remote.webRemoteAdmin).toBe(DEFAULT_SETTINGS.remote.webRemoteAdmin)
+  })
+
+  it('retains unsaved local changes if storage is temporarily full', async () => {
+    const storage = memoryStorage()
+    const write = storage.setItem
+    const settings = new WebSettings(storage)
+    storage.setItem = () => {
+      throw new Error('full')
+    }
+    await settings.update({ appearance: { textSize: 'large' } })
+    storage.setItem = write
+    await settings.update({ appearance: { theme: 'dark' } })
+    expect(new WebSettings(storage).current().appearance).toMatchObject({
+      textSize: 'large',
+      theme: 'dark',
+    })
+  })
+})
+
 describe('WebSettings webRemoteAdmin delegation (#4426)', () => {
   it('does not reinstate a delegated permission from a late edit response', async () => {
     const revoked = hostSettingsPart(DEFAULT_SETTINGS)

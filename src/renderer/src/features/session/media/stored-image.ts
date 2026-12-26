@@ -2,11 +2,10 @@
 // once one comes near the view, and kept, by hash, while something shows them.
 
 import { useEffect, useState } from 'react'
-import { errorMessage, host } from '@renderer/lib/host'
+import { errorMessage, hostAt, sessionHost } from '@renderer/lib/host'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
 
-const isWebClient = (): boolean =>
-  typeof window !== 'undefined' &&
-  (window as { kettu?: { client?: string } }).kettu?.client === 'web'
+const isWebClient = (): boolean => typeof window !== 'undefined' && window.tutti?.client === 'web'
 
 /** How long bytes no picture shows are kept, for one scrolled back to. */
 const KEEP_MS_DESKTOP = 60_000
@@ -51,14 +50,19 @@ function trimIdle(): void {
   }
 }
 
-function acquire(sessionId: string, hash: string): Promise<string> {
-  let entry = held.get(hash)
+function acquire(
+  key: string,
+  hostId: string | null,
+  sessionId: string,
+  hash: string,
+): Promise<string> {
+  let entry = held.get(key)
   if (!entry) {
     const added: Held = { url: Promise.resolve(''), users: 0, bytes: 0, timer: null }
-    const url = host('sessions.blob', { sessionId, hash }).then(({ mimeType, bytes }) => {
+    const url = hostAt(hostId, 'sessions.blob', { sessionId, hash }).then(({ mimeType, bytes }) => {
       const blob = new Blob([bytes], { type: mimeType })
       added.bytes = blob.size
-      if (idleOrder.has(hash)) {
+      if (idleOrder.has(key)) {
         idleBytes += blob.size
         trimIdle()
       }
@@ -67,30 +71,30 @@ function acquire(sessionId: string, hash: string): Promise<string> {
     added.url = url
     // A read that failed is asked again the next time.
     url.catch(() => {
-      if (held.get(hash) === added) {
-        if (idleOrder.delete(hash)) idleBytes -= added.bytes
-        held.delete(hash)
+      if (held.get(key) === added) {
+        if (idleOrder.delete(key)) idleBytes -= added.bytes
+        held.delete(key)
       }
     })
-    held.set(hash, added)
+    held.set(key, added)
     entry = added
   }
   if (entry.timer) clearTimeout(entry.timer)
   entry.timer = null
-  if (idleOrder.delete(hash)) idleBytes -= entry.bytes
+  if (idleOrder.delete(key)) idleBytes -= entry.bytes
   entry.users++
   return entry.url
 }
 
-function release(hash: string): void {
-  const entry = held.get(hash)
+function release(key: string): void {
+  const entry = held.get(key)
   if (!entry || --entry.users > 0) return
-  if (!idleOrder.has(hash)) {
-    idleOrder.add(hash)
+  if (!idleOrder.has(key)) {
+    idleOrder.add(key)
     idleBytes += entry.bytes
   }
   const keepMs = isWebClient() ? KEEP_MS_WEB : KEEP_MS_DESKTOP
-  entry.timer = setTimeout(() => dropHeld(hash, entry), keepMs)
+  entry.timer = setTimeout(() => dropHeld(key, entry), keepMs)
   trimIdle()
 }
 
@@ -108,19 +112,22 @@ export function useStoredImage(
   attempt = 0,
 ): StoredImage {
   const [shown, setShown] = useState<{ key: string; image: StoredImage } | null>(null)
-  const key = `${hash}:${attempt}`
+  const scope = useWorkspaceStore.getState().historyScope
+  const hostId = sessionHost(sessionId)
+  const source = JSON.stringify([scope?.browser, scope?.primary, hostId, sessionId, hash])
+  const key = `${source}:${attempt}`
   useEffect(() => {
     if (!hash || !near) return
     let current = true
-    acquire(sessionId, hash).then(
+    acquire(source, hostId, sessionId, hash).then(
       (url) => current && setShown({ key, image: { state: 'ready', url } }),
       (error: unknown) =>
         current && setShown({ key, image: { state: 'failed', message: errorMessage(error) } }),
     )
     return () => {
       current = false
-      release(hash)
+      release(source)
     }
-  }, [sessionId, hash, near, key])
+  }, [source, hostId, sessionId, hash, near, key])
   return shown?.key === key ? shown.image : { state: 'loading' }
 }

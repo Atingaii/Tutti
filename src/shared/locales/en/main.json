@@ -188,6 +188,7 @@
       "versionExists": "Version {{version}} was already published.",
       "versionExistsAny": "This version was already published.",
       "withdrawn": "This version was withdrawn.",
+      "withdrawalUnconfirmed": "The Marketplace did not confirm withdrawal of {{version}}. Refresh to check its status.",
       "handleTaken": "Another publisher has this handle.",
       "noPublisher": "Set a publisher handle before publishing.",
       "tooManyListings": "An account has a limit on its listings, and this one has reached it.",

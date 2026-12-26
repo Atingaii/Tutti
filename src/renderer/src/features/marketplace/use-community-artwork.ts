@@ -1,14 +1,55 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useReducer } from 'react'
 import { MARKET_PREVIEW_LIMITS, MARKET_ICON_TYPES } from '@shared/market-publish'
 import type { CommunityItem } from '@shared/market-community'
+import {
+  AVATAR_PACK_MAX_IMAGE_BYTES,
+  validateAvatarAssetBytes,
+  type AvatarPackImageMime,
+} from '@shared/avatar-packs'
 import { useCloudOffHere } from '@renderer/features/settings/use-cloud-off-here'
 import { type HostScope, useHostScope } from '@renderer/stores/host-scope'
+import { useProfile } from '@renderer/stores/account-preferences'
 import { useOtherHost, useWorkspaceReadOnly } from '@renderer/stores/hosts'
+
+interface PublicSample {
+  session: string
+  version: string
+}
+
+async function publicSample(
+  sample: PublicSample,
+  id: string,
+  hash: string,
+  avatar: AvatarPackImageMime,
+) {
+  const { workspaceWrite } = await import('@renderer/web/workspace/api')
+  if (useProfile.getState().profile?.session !== sample.session) return null
+  const response = await workspaceWrite(
+    '/market-avatar',
+    'POST',
+    { id, version: sample.version, hash },
+    sample.session,
+  )
+  const result = await response.json()
+  if (
+    useProfile.getState().profile?.session !== sample.session ||
+    result?.type !== avatar ||
+    typeof result.data !== 'string' ||
+    result.data.length > 4 * Math.ceil(AVATAR_PACK_MAX_IMAGE_BYTES / 3)
+  )
+    return null
+  const bytes = Uint8Array.from(atob(result.data), (char) => char.charCodeAt(0))
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  const actual = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+  return actual === hash ? { type: avatar, bytes: bytes.buffer } : null
+}
 
 interface Artwork {
   id: string
   hash: string
-  listeners: Set<(url: string) => void>
+  source?: PublicSample
+  avatar?: AvatarPackImageMime
+  listeners: Set<(url: string | null) => void>
 }
 
 const MAX_CACHE = 16 * 1024 * 1024
@@ -22,8 +63,14 @@ class ArtworkQueue {
 
   constructor(private readonly scope: HostScope) {}
 
-  subscribe(id: string, hash: string, listener: (url: string) => void): () => void {
-    const key = id + '@' + hash
+  subscribe(
+    id: string,
+    hash: string,
+    listener: (url: string | null) => void,
+    avatar?: AvatarPackImageMime,
+    source?: PublicSample,
+  ): () => void {
+    const key = JSON.stringify([id, hash, avatar, source?.session, source?.version])
     const hit = this.cache.get(key)
     if (hit) {
       this.cache.delete(key)
@@ -31,7 +78,13 @@ class ArtworkQueue {
       listener(hit)
       return () => {}
     }
-    const job = this.work.get(key) ?? { id, hash, listeners: new Set<(url: string) => void>() }
+    const job = this.work.get(key) ?? {
+      id,
+      hash,
+      source,
+      avatar,
+      listeners: new Set<(url: string | null) => void>(),
+    }
     job.listeners.add(listener)
     this.work.set(key, job)
     this.drain()
@@ -57,7 +110,11 @@ class ArtworkQueue {
     const url = await this.read(job).catch(() => null)
     if (this.work.get(key) !== job) return
     this.work.delete(key)
-    if (!url || !job.listeners.size) return
+    if (!url) {
+      for (const fn of job.listeners) fn(null)
+      return
+    }
+    if (!job.listeners.size) return
     this.cache.set(key, url)
     this.bytes += url.length
     for (const [old, value] of this.cache) {
@@ -68,19 +125,29 @@ class ArtworkQueue {
     for (const fn of job.listeners) fn(url)
   }
 
-  private async read({ id, hash, listeners }: Artwork) {
+  private async read({ id, hash, avatar, source, listeners }: Artwork) {
     if (!listeners.size || document.hidden) return null
-    const image = await this.scope.request('market.communityArtwork', { id, hash })
+    const image =
+      source && avatar
+        ? await publicSample(source, id, hash, avatar)
+        : await this.scope.request('market.communityArtwork', { id, hash })
     if (
       !listeners.size ||
       !image ||
-      !MARKET_ICON_TYPES.includes(image.type) ||
       !(image.bytes instanceof ArrayBuffer) ||
       !image.bytes.byteLength ||
       image.bytes.byteLength > MARKET_PREVIEW_LIMITS.bytes
     )
       return null
     const { bytes, type } = image
+    if (avatar) {
+      if (
+        type !== avatar ||
+        bytes.byteLength > AVATAR_PACK_MAX_IMAGE_BYTES ||
+        !validateAvatarAssetBytes(new Uint8Array(bytes), avatar).ok
+      )
+        return null
+    } else if (type === 'image/svg+xml' || !MARKET_ICON_TYPES.includes(type)) return null
     return new Promise<string | null>((resolve) => {
       const reader = new FileReader()
       reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null)
@@ -89,7 +156,13 @@ class ArtworkQueue {
   }
 }
 
-export function useCommunityArtwork(item: CommunityItem) {
+export function useCommunityArtwork(
+  item: Pick<CommunityItem, 'id' | 'artworkHash'>,
+  avatar?: AvatarPackImageMime,
+  publicVersion?: string,
+) {
+  const session = useProfile((s) => (publicVersion ? s.profile?.session : undefined))
+  const [attempt, retry] = useReducer((n: number) => n + 1, 0)
   const scope = useHostScope()
   const disabled = useCloudOffHere()
   const away = useWorkspaceReadOnly(scope.hostId, useOtherHost(scope.hostId))
@@ -99,10 +172,14 @@ export function useCommunityArtwork(item: CommunityItem) {
     scope: HostScope
     id: string
     hash: string
-    url: string
+    avatar?: AvatarPackImageMime
+    session?: string
+    publicVersion?: string
+    attempt: number
+    url: string | null
   } | null>(null)
   useEffect(() => {
-    if (!hash || disabled || away || !ref.current) return
+    if (!hash || disabled || away || !ref.current || (publicVersion && !session)) return
     let stop: (() => void) | undefined
     let visible = false
     const refresh = () => {
@@ -116,7 +193,13 @@ export function useCommunityArtwork(item: CommunityItem) {
           queue = new ArtworkQueue(scope)
           queues.set(scope, queue)
         }
-        stop = queue.subscribe(id, hash, (url) => setLoaded({ scope, id, hash, url }))
+        stop = queue.subscribe(
+          id,
+          hash,
+          (url) => setLoaded({ scope, id, hash, avatar, session, publicVersion, attempt, url }),
+          avatar,
+          publicVersion && session ? { session, version: publicVersion } : undefined,
+        )
       }
     }
     const observer = new IntersectionObserver(([entry]) => {
@@ -130,10 +213,17 @@ export function useCommunityArtwork(item: CommunityItem) {
       document.removeEventListener('visibilitychange', refresh)
       stop?.()
     }
-  }, [disabled, away, hash, id, scope])
-  const url =
-    !disabled && loaded?.scope === scope && loaded.id === id && loaded.hash === hash
-      ? loaded.url
+  }, [disabled, away, hash, id, scope, avatar, attempt, publicVersion, session])
+  const current =
+    !disabled &&
+    loaded?.scope === scope &&
+    loaded.id === id &&
+    loaded.hash === hash &&
+    loaded.avatar === avatar &&
+    loaded.session === session &&
+    loaded.publicVersion === publicVersion &&
+    loaded.attempt === attempt
+      ? loaded
       : null
-  return { ref, url }
+  return { ref, url: current?.url ?? null, failed: current?.url === null, retry }
 }

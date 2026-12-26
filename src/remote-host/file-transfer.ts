@@ -534,6 +534,7 @@ export class HostFileTransferService {
     }
   }
 
+  // Adapted from https://github.com/KettuAI/Kettu/blob/v0.1.109/src/remote-host/file-transfer.ts
   private async handlePushFile(
     request: IncomingLaneRequest,
     meta: Record<string, unknown>,
@@ -591,9 +592,14 @@ export class HostFileTransferService {
     const stream = request.accept()
     let handle: TransferWriteHandle | null = null
     const hasher = createHash('sha256')
+    let bytesReceived = 0
     let bytesWritten = 0
-    let writeError: Error | null = null
-    let aborted = false
+    const cancellation = new AbortController()
+    const { signal } = cancellation
+    const finished = Promise.withResolvers<void>()
+    const upload: {
+      failure?: { code: 'size_overflow' | 'disk_full' | 'io_error'; message: string }
+    } = {}
     let writeChain: Promise<void> = Promise.resolve()
 
     const closeHandle = async (): Promise<void> => {
@@ -609,53 +615,67 @@ export class HostFileTransferService {
         UPLOAD_FILE_MODE,
         this.options.wrapPartHandle,
       )
-      await stream.write(encodeNdjson({ ok: true, resumeOffset: 0 } satisfies PushFileAck))
-
-      await new Promise<void>((resolve) => {
-        stream.onData((chunk) => {
-          if (writeError || aborted) {
-            stream.consume(chunk.byteLength)
-            return
+      // The sender may start writing as soon as it receives our acknowledgement.
+      stream.onData((chunk) => {
+        if (upload.failure || signal.aborted || chunk.byteLength === 0) return
+        bytesReceived += chunk.byteLength
+        if (bytesReceived > sizeBytes) {
+          upload.failure = {
+            code: 'size_overflow',
+            message: 'Received more bytes than declared sizeBytes',
           }
-          writeChain = writeChain.then(async () => {
-            try {
-              if (writeError || aborted || !handle) return
-              if (bytesWritten + chunk.byteLength > sizeBytes) {
-                writeError = new Error('Received more bytes than declared sizeBytes')
-                return
-              }
-              const written = await writeAll(handle, chunk, bytesWritten)
-              hasher.update(chunk)
-              bytesWritten += written
-            } catch (err) {
-              writeError = err instanceof Error ? err : new Error(String(err))
-            } finally {
-              stream.consume(chunk.byteLength)
+          finished.resolve()
+          return
+        }
+        const copy = new Uint8Array(chunk)
+        writeChain = writeChain.then(async () => {
+          if (upload.failure || signal.aborted || !handle) return
+          try {
+            const written = await writeAll(handle, copy, bytesWritten, signal)
+            if (upload.failure || signal.aborted) return
+            hasher.update(copy)
+            bytesWritten += written
+            stream.consume(written)
+          } catch (err) {
+            upload.failure = {
+              code:
+                (err as NodeJS.ErrnoException | null)?.code === 'ENOSPC' ? 'disk_full' : 'io_error',
+              message: err instanceof Error ? err.message : String(err),
             }
-          })
-        })
-        stream.onEnd(() => resolve())
-        stream.onClose((err) => {
-          if (err || !stream.remoteEnded) aborted = true
-          resolve()
+            finished.resolve()
+          }
         })
       })
+      stream.onEnd(finished.resolve)
+      stream.onClose((err) => {
+        // A sender can cancel after EOF while the file is still being persisted.
+        if (err || !stream.localEnded) cancellation.abort()
+        finished.resolve()
+      })
 
+      await stream.write(encodeNdjson({ ok: true, resumeOffset: 0 } satisfies PushFileAck))
+      await finished.promise
       await writeChain
 
-      if (aborted) {
+      if (signal.aborted || upload.failure) {
         await closeHandle()
-        await rm(partPath, { force: true }).catch(() => {})
-        return
-      }
-      const failedWrite = writeError as Error | null
-      if (failedWrite) {
-        await closeHandle()
-        await rm(partPath, { force: true }).catch(() => {})
-        await stream.write(
-          encodeNdjson({ done: false, error: 'io_error', message: failedWrite.message }),
-        )
-        await stream.end()
+        await rm(partPath, UPLOAD_RM_RETRY_OPTIONS).catch(() => {})
+        if (stream.closed || !upload.failure) return
+        const { code, message } = upload.failure
+        const frame = encodeNdjson({ done: false, error: code, message })
+        // A sender blocked on our credit may never read another frame or send EOF.
+        if (!stream.localEnded && stream.sendCredit >= frame.byteLength) {
+          await stream
+            .write(frame)
+            .then(() => stream.end())
+            .catch(() => {})
+        }
+        if (!stream.closed) {
+          await stream.cancel({
+            code: code === 'size_overflow' ? 'invalid_params' : 'internal',
+            message,
+          })
+        }
         return
       }
       if (bytesWritten !== sizeBytes) {
@@ -681,9 +701,10 @@ export class HostFileTransferService {
       try {
         const activeHandle = handle
         handle = null
-        await finalizePartHandle(activeHandle, sizeBytes)
+        await finalizePartHandle(activeHandle, sizeBytes, signal)
       } catch (err) {
         await rm(partPath, { force: true }).catch(() => {})
+        if (stream.closed) return
         await stream.write(
           encodeNdjson({
             done: false,
@@ -697,9 +718,10 @@ export class HostFileTransferService {
 
       let final: { savedName: string; savedPath: string }
       try {
-        final = await this.finalizeUpload(partPath, targetRoot, rawName, overwrite)
+        final = await this.finalizeUpload(partPath, targetRoot, rawName, overwrite, signal)
       } catch (err) {
         await rm(partPath, UPLOAD_RM_RETRY_OPTIONS).catch(() => {})
+        if (stream.closed) return
         await stream.write(
           encodeNdjson({
             done: false,
@@ -721,6 +743,8 @@ export class HostFileTransferService {
       )
       await stream.end()
     } catch (error) {
+      cancellation.abort()
+      await writeChain
       await closeHandle()
       await rm(partPath, { force: true }).catch(() => {})
       if (!stream.closed) {
@@ -758,8 +782,10 @@ export class HostFileTransferService {
     root: string,
     safeName: string,
     overwrite: 'rename' | 'replace',
+    signal: AbortSignal,
   ): Promise<{ savedName: string; savedPath: string }> {
     return this.withDirectoryFinalizeLock(root, async () => {
+      throwIfAborted(signal)
       if (overwrite === 'replace') {
         const dest = path.join(root, safeName)
         if (path.dirname(dest) !== root || path.basename(dest) !== safeName) {
@@ -768,7 +794,7 @@ export class HostFileTransferService {
         await this.finalizeFs.rename(partPath, dest)
         return { savedName: safeName, savedPath: dest }
       }
-      return commitUploadWithoutOverwrite(partPath, root, safeName, this.finalizeFs)
+      return commitUploadWithoutOverwrite(partPath, root, safeName, this.finalizeFs, signal)
     })
   }
 }
@@ -778,9 +804,11 @@ async function commitUploadWithoutOverwrite(
   root: string,
   safeName: string,
   fsOps: UploadFinalizeFs,
+  signal: AbortSignal,
 ): Promise<{ savedName: string; savedPath: string }> {
   let hardLinkUnsupported = false
   for (let i = 0; i < MAX_COLLISION_ATTEMPTS; i++) {
+    throwIfAborted(signal)
     const candidate = formatCollisionFilename(safeName, i)
     const dest = path.join(root, candidate)
     if (path.dirname(dest) !== root || path.basename(dest) !== candidate) {
@@ -811,6 +839,7 @@ async function commitUploadWithoutOverwrite(
     // file, directory, or symlink.
     let placeholder: FileHandle
     try {
+      throwIfAborted(signal)
       placeholder = await fsOps.open(
         dest,
         fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW,
@@ -834,6 +863,7 @@ async function commitUploadWithoutOverwrite(
       throw closeErr
     }
     try {
+      throwIfAborted(signal)
       await fsOps.rename(partPath, dest)
       return { savedName: candidate, savedPath: dest }
     } catch (renameErr) {

@@ -20,7 +20,7 @@ import {
 import { emitAppEvent } from '@renderer/app/events'
 import { dismissToast, showToast, toast } from '@renderer/components/ui/toast'
 import { addDraftBrowserAnnotation } from '@renderer/features/session/composer/browser-annotations'
-import { newSessionDraftId } from '@renderer/features/session/composer/drafts'
+import { newSessionPaneDraft } from '@renderer/features/split/new-session-project'
 import { allPanes, focusedPane } from '@renderer/features/split/layout'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { i18n } from '@renderer/lib/i18n'
@@ -43,7 +43,6 @@ import {
   newSessionNoProjectPanel,
   newSessionPanel,
   newSessionPanelHost,
-  newSessionPanelPath,
   panelOf,
   panelSession,
   sessionsShown,
@@ -397,21 +396,10 @@ function resolveDraftComposerForBrowser(
   })
   if (!pane || pane.view.kind !== 'new') return null
   if (pane.id in pendingByPane) return { status: 'starting' }
-  const parent = pane.view.parentId
-    ? useSessionsStore.getState().byId[pane.view.parentId]
-    : undefined
-  const startPath = parent?.projectPath ?? newSessionPanelPath(panel)
-  const hostId =
-    startPath === null ? (pane.view.hostId ?? newSessionPanelHost(panel)) : hostOfPath(startPath)
   return {
     status: 'ready',
     paneId: pane.id,
-    draft: newSessionDraftId({
-      projectPath: startPath,
-      noProject: pane.view.noProject || !!parent?.scratch,
-      hostId,
-      parentId: pane.view.parentId ?? null,
-    }),
+    draft: newSessionPaneDraft(pane.view, view.projectPath, projectsState.projects),
   }
 }
 

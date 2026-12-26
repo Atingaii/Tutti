@@ -119,7 +119,7 @@ function SyncGateDialogBody({
   const [selected, setSelected] = useState<Set<string>>(() => createInitialGateSelection(items))
 
   const selectedCount = items.filter((item) => selected.has(item.id)).length
-  const submitting = busy === 'resolve-gate'
+  const submitting = busy.includes('resolve-gate')
 
   const submit = async (action: 'approve' | 'reject') => {
     const input = buildGateSubmitInput(items, selected, action)
@@ -377,7 +377,7 @@ function SyncKeyDialogBody({
               <SetButton
                 variant="primary"
                 size="sm"
-                loading={busy === 'restore-code'}
+                loading={busy.includes('restore-code')}
                 disabled={restoreInput.trim().length < 16}
                 onClick={() => void handleRestoreSubmit()}
               >
@@ -412,7 +412,7 @@ function SyncKeyDialogBody({
               <SetButton
                 variant="ghost"
                 size="sm"
-                loading={busy === 'reject-handoff'}
+                loading={busy.includes('reject-handoff')}
                 onClick={() => void rejectKeyHandoff(handoff.requestId)}
               >
                 {t('sync.dialogs.key.rejectHandoff')}
@@ -420,7 +420,7 @@ function SyncKeyDialogBody({
               <SetButton
                 variant="primary"
                 size="sm"
-                loading={busy === 'approve-handoff'}
+                loading={busy.includes('approve-handoff')}
                 onClick={() => void approveKeyHandoff(handoff.requestId)}
               >
                 {t('sync.dialogs.key.approveHandoff')}
@@ -479,7 +479,7 @@ function SyncKeyDialogBody({
                       <SetButton
                         variant="secondary"
                         size="sm"
-                        loading={busy === 'request-handoff'}
+                        loading={busy.includes('request-handoff')}
                         onClick={() => void requestKeyHandoff(peer.hostId)}
                       >
                         {t('sync.dialogs.key.requestFromPeer')}
@@ -578,7 +578,7 @@ function SyncConflictSnapshotDialog({ open, onClose }: { open: boolean; onClose:
             ) : (
               <div className="ks-dialog-list">
                 {conflicts.map((conflict) => {
-                  const resolving = busy === `conflict:${conflict.id}`
+                  const resolving = busy.includes(`conflict:${conflict.id}`)
                   const ageText = formatAge(conflict.detectedAt)
                   return (
                     <div key={conflict.id} className="ks-gate-card ks-gate-card--single">
@@ -683,7 +683,7 @@ function SyncConflictSnapshotDialog({ open, onClose }: { open: boolean; onClose:
                     <SetButton
                       variant={index === 0 ? 'secondary' : 'ghost'}
                       size="sm"
-                      loading={busy === `snapshot:${snap.id}`}
+                      loading={busy.includes(`snapshot:${snap.id}`)}
                       onClick={() => setConfirmSnapshot(snap)}
                     >
                       {t('sync.dialogs.conflict.restoreSnapshot')}
@@ -761,7 +761,7 @@ function SyncResetVaultDialog({ open, onClose }: { open: boolean; onClose: () =>
           <AlertDialogCancel>{t('sync.dialogs.cancel')}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            disabled={busy === 'reset-vault'}
+            disabled={busy.includes('reset-vault')}
             onClick={() => {
               void resetCloudVault().finally(() => onClose())
             }}

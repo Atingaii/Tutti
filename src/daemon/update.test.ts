@@ -109,6 +109,17 @@ describe('kettu update', () => {
     expect(t.installs).toHaveLength(0)
   })
 
+  it.each([
+    [DOWNLOADS, RELEASES],
+    [RELEASES, DOWNLOADS],
+  ])('reports a missing signature when %s has the current version', async (current, newer) => {
+    const files = signed()
+    delete files[`0.2.0/${CHECKSUMS}.sig`]
+    const t = run({ [current]: place({}, '0.1.0'), [newer]: place(files) }, [DOWNLOADS, RELEASES])
+    await expect(t.done).rejects.toThrow(`${CHECKSUMS}.sig: it answered 404`)
+    expect(t.installs).toHaveLength(0)
+  })
+
   it('downloads and verifies nothing when no place has a newer release', async () => {
     const t = run({ [DOWNLOADS]: place(signed(), '0.1.0') }, [DOWNLOADS])
     await expect(t.done).resolves.toBe(0)

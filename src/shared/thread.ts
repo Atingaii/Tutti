@@ -24,6 +24,7 @@ import {
   type BotTargetAccessOutcome,
 } from './bots'
 import { parseBotDelivery, type BotDelivery } from './bot-delivery'
+import { isToolDrawing, type ToolDrawing } from './drawing'
 import type { Platform } from './platform'
 import type { WorkflowPermissionMode } from './permission-modes'
 import type { LastRequest } from './model-requests'
@@ -339,6 +340,12 @@ export interface RewoundView {
 export type SideChatRoute = 'claude' | 'codex' | 'fork' | 'hidden' | 'none'
 
 export interface SideChatView {
+  /** Hosts without separate, paged side conversations omit this. IDs belong to this session. */
+  chat?: {
+    id: string
+    older: boolean
+    others: { id: string; title: string }[]
+  }
   route: SideChatRoute
   /** The agent the user picked to answer for a session whose route is `none`. */
   answerAgent: AgentId | null
@@ -404,6 +411,7 @@ export interface SideChatEntry {
   agentId: AgentId
   /** Optional model override requested for this side question. */
   model?: string | null
+  answeredModel?: string
   /** Optional reasoning effort override requested for this side question. */
   effort?: string | null
   /** Optional fast-mode override requested for this side question. */
@@ -2793,6 +2801,10 @@ export interface ToolEntry {
   undone?: boolean
   /** Upstream auto-review decision metadata (e.g. Antigravity CLI 1.5.25+ `autoReview`). */
   autoReview?: ToolAutoReview
+  /** The host tracks a generated image even when the tool returns before its result is ready. */
+  drawing?: ToolDrawing
+  /** The original image request when this call only polls for its result. */
+  drawingOf?: string
 }
 
 /** Structured trigger reported by an agent's automatic permission review (e.g. agy 1.5.25+). */
@@ -4003,6 +4015,8 @@ export function isThreadEntry(value: unknown): value is ThreadEntry {
         (value.description === undefined || typeof value.description === 'string') &&
         (value.undone === undefined || typeof value.undone === 'boolean') &&
         (value.autoReview === undefined || isToolAutoReview(value.autoReview)) &&
+        (value.drawing === undefined || isToolDrawing(value.drawing)) &&
+        (value.drawingOf === undefined || typeof value.drawingOf === 'string') &&
         (value.permission == null ||
           (isRecord(value.permission) &&
             isListOf(value.permission.options, isRecord) &&

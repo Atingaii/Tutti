@@ -1,6 +1,3 @@
-/* The side chat: questions asked beside a session, as a tab of its side panel. Colors and motion
-   come from the theme's tokens. */
-
 .kc-rail {
   position: relative;
 }
@@ -13,6 +10,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: var(--scrollbar-width);
+}
+.kc-pages {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
 }
 .kc-list {
   display: flex;

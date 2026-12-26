@@ -7,6 +7,9 @@
 
 use crate::params::Codec;
 
+const MAX_ACCESS_UNIT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ACCESS_UNIT_NALS: usize = 4096;
+
 /// The fixed footer the display service appends to each coded-slice NAL unit, which Apple's own
 /// receiver strips before decoding (as observed by pymobiledevice3).
 const DISPLAY_SERVICE_TRAILER: [u8; 14] = [
@@ -29,10 +32,20 @@ pub enum Assembled {
 pub struct Depacketizer {
     codec: Codec,
     next_seq: Option<u16>,
-    timestamp: Option<u32>,
+    current: Option<Assembly>,
+}
+
+struct Assembly {
+    timestamp: u32,
+    /// After reporting a loss, ignore the rest of the access unit.
+    pending: Option<PendingUnit>,
+}
+
+struct PendingUnit {
+    codec: Codec,
+    payload_bytes: usize,
     nals: Vec<Vec<u8>>,
     fragment: Option<Vec<u8>>,
-    corrupt: bool,
 }
 
 /// True if `a` comes before `b` in RTP sequence order (RFC 1982 serial arithmetic).
@@ -46,10 +59,7 @@ impl Depacketizer {
         Self {
             codec,
             next_seq: None,
-            timestamp: None,
-            nals: Vec::new(),
-            fragment: None,
-            corrupt: false,
+            current: None,
         }
     }
 
@@ -57,8 +67,7 @@ impl Depacketizer {
         self.codec
     }
 
-    /// Feeds one RTP packet; returns at most two results, as a timestamp change can close one
-    /// access unit before the packet's own marker closes the next.
+    /// Feeds one RTP packet. A timestamp change can finish one unit before the packet is handled.
     pub fn push(
         &mut self,
         seq: u16,
@@ -67,162 +76,179 @@ impl Depacketizer {
         payload: &[u8],
     ) -> Vec<Assembled> {
         let mut out = Vec::new();
-        let mut gap = false;
-        if let Some(next) = self.next_seq {
+        let gap = if let Some(next) = self.next_seq {
             if seq_before(seq, next) {
                 return out;
             }
-            gap = seq != next;
-        }
+            seq != next
+        } else {
+            false
+        };
         self.next_seq = Some(seq.wrapping_add(1));
-        if gap {
-            self.fragment = None;
-            self.corrupt = true;
+
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|unit| unit.timestamp != timestamp)
+        {
+            out.extend(self.current.take().and_then(|unit| unit.finish(gap)));
         }
 
-        if self.timestamp.is_some_and(|current| current != timestamp) {
-            out.extend(self.finish());
-            // The lost packets may have opened this access unit as well as closed the last.
-            self.corrupt = gap;
-        }
-        if self.timestamp.is_none() {
-            self.timestamp = Some(timestamp);
-        }
-
-        match self.codec {
-            Codec::H264 => self.push_h264(payload),
-            Codec::Hevc => self.push_hevc(payload),
+        let current = self.current.get_or_insert_with(|| Assembly {
+            timestamp,
+            pending: Some(PendingUnit {
+                codec: self.codec,
+                payload_bytes: 0,
+                nals: Vec::new(),
+                fragment: None,
+            }),
+        });
+        // A gap on a timestamp change can have taken part of both access units.
+        if let Some(unit) = current.pending.as_mut()
+            && (gap || unit.push(payload).is_err())
+        {
+            current.pending = None;
+            out.push(Assembled::Lost);
         }
 
         if marker {
-            out.extend(self.finish());
+            out.extend(self.current.take().and_then(|unit| unit.finish(false)));
         }
         out
     }
+}
 
-    fn finish(&mut self) -> Option<Assembled> {
-        let timestamp = self.timestamp.take()?;
-        if self.fragment.take().is_some() {
-            self.corrupt = true;
-        }
-        let nals = std::mem::take(&mut self.nals);
-        let corrupt = std::mem::replace(&mut self.corrupt, false);
-        if corrupt {
+impl Assembly {
+    fn finish(self, gap: bool) -> Option<Assembled> {
+        let PendingUnit { nals, fragment, .. } = self.pending?;
+        if gap || fragment.is_some() {
             Some(Assembled::Lost)
         } else if nals.is_empty() {
             None
         } else {
-            Some(Assembled::Unit(AccessUnit { nals, timestamp }))
+            Some(Assembled::Unit(AccessUnit {
+                nals,
+                timestamp: self.timestamp,
+            }))
+        }
+    }
+}
+
+impl PendingUnit {
+    fn push(&mut self, payload: &[u8]) -> Result<(), ()> {
+        // Counting payload bytes also covers open fragments and their reconstructed NAL headers.
+        if payload.len() > MAX_ACCESS_UNIT_BYTES - self.payload_bytes {
+            return Err(());
+        }
+        self.payload_bytes += payload.len();
+        match self.codec {
+            Codec::H264 => self.push_h264(payload),
+            Codec::Hevc => self.push_hevc(payload),
         }
     }
 
-    fn emit(&mut self, nal: &[u8]) {
-        if nal.is_empty() {
-            return;
+    fn emit(&mut self, nal: impl Into<Vec<u8>>) -> Result<(), ()> {
+        let mut nal = nal.into();
+        if self.codec == Codec::Hevc
+            && nal.first().is_some_and(|header| (header >> 1) & 0x3F <= 31)
+            && nal.ends_with(&DISPLAY_SERVICE_TRAILER)
+        {
+            nal.truncate(nal.len() - DISPLAY_SERVICE_TRAILER.len());
         }
-        let nal = match self.codec {
-            Codec::Hevc if (nal[0] >> 1) & 0x3F <= 31 => {
-                nal.strip_suffix(&DISPLAY_SERVICE_TRAILER).unwrap_or(nal)
+        if !nal.is_empty() {
+            if self.nals.len() == MAX_ACCESS_UNIT_NALS {
+                return Err(());
             }
-            _ => nal,
-        };
-        self.nals.push(nal.to_vec());
-    }
-
-    /// A whole NAL unit or aggregation packet arrived while a fragment was open: its end was lost.
-    fn close_fragment(&mut self) {
-        if self.fragment.take().is_some() {
-            self.corrupt = true;
+            self.nals.push(nal);
         }
+        Ok(())
     }
 
-    fn aggregation(&mut self, payload: &[u8], header_len: usize) {
+    /// A whole NAL or a new fragment means the previous fragment's end was lost.
+    fn require_no_fragment(&self) -> Result<(), ()> {
+        self.fragment.is_none().then_some(()).ok_or(())
+    }
+
+    fn aggregation(&mut self, payload: &[u8], header_len: usize) -> Result<(), ()> {
         let mut offset = header_len;
         while offset + 2 <= payload.len() {
             let size = u16::from_be_bytes([payload[offset], payload[offset + 1]]) as usize;
             offset += 2;
-            let Some(nal) = payload.get(offset..offset + size) else {
-                self.corrupt = true;
-                return;
-            };
-            self.emit(nal);
+            let nal = payload.get(offset..offset + size).ok_or(())?;
+            self.emit(nal)?;
             offset += size;
         }
+        Ok(())
     }
 
-    fn fragment_piece(&mut self, start: bool, end: bool, header: &[u8], piece: &[u8]) {
+    fn fragment_piece(
+        &mut self,
+        start: bool,
+        end: bool,
+        header: &[u8],
+        piece: &[u8],
+    ) -> Result<(), ()> {
         if start {
-            self.close_fragment();
-            let mut nal = header.to_vec();
-            nal.extend_from_slice(piece);
-            self.fragment = Some(nal);
-        } else if let Some(nal) = self.fragment.as_mut() {
-            nal.extend_from_slice(piece);
-        } else {
-            self.corrupt = true;
-            return;
+            self.require_no_fragment()?;
+            self.fragment = Some(header.to_vec());
         }
+        self.fragment.as_mut().ok_or(())?.extend_from_slice(piece);
         if end && let Some(nal) = self.fragment.take() {
-            self.emit(&nal);
+            self.emit(nal)?;
         }
+        Ok(())
     }
 
-    fn push_h264(&mut self, payload: &[u8]) {
+    fn push_h264(&mut self, payload: &[u8]) -> Result<(), ()> {
         let Some(&indicator) = payload.first() else {
-            return;
+            return Ok(());
         };
         match indicator & 0x1F {
             1..=23 => {
-                self.close_fragment();
-                self.emit(payload);
+                self.require_no_fragment()?;
+                self.emit(payload)
             }
             24 => {
-                self.close_fragment();
-                self.aggregation(payload, 1);
+                self.require_no_fragment()?;
+                self.aggregation(payload, 1)
             }
             28 => {
-                let Some(&header) = payload.get(1) else {
-                    self.corrupt = true;
-                    return;
-                };
+                let &header = payload.get(1).ok_or(())?;
                 let nal_header = [(indicator & 0xE0) | (header & 0x1F)];
                 self.fragment_piece(
                     header & 0x80 != 0,
                     header & 0x40 != 0,
                     &nal_header,
                     &payload[2..],
-                );
+                )
             }
-            _ => self.corrupt = true,
+            _ => Err(()),
         }
     }
 
-    fn push_hevc(&mut self, payload: &[u8]) {
+    fn push_hevc(&mut self, payload: &[u8]) -> Result<(), ()> {
         if payload.len() < 2 {
-            return;
+            return Ok(());
         }
         match (payload[0] >> 1) & 0x3F {
             48 => {
-                self.close_fragment();
-                self.aggregation(payload, 2);
+                self.require_no_fragment()?;
+                self.aggregation(payload, 2)
             }
             49 => {
-                let Some(&header) = payload.get(2) else {
-                    self.corrupt = true;
-                    return;
-                };
+                let &header = payload.get(2).ok_or(())?;
                 let nal_header = [(payload[0] & 0x81) | ((header & 0x3F) << 1), payload[1]];
                 self.fragment_piece(
                     header & 0x80 != 0,
                     header & 0x40 != 0,
                     &nal_header,
                     &payload[3..],
-                );
+                )
             }
-            50..=63 => self.corrupt = true,
+            50..=63 => Err(()),
             _ => {
-                self.close_fragment();
-                self.emit(payload);
+                self.require_no_fragment()?;
+                self.emit(payload)
             }
         }
     }

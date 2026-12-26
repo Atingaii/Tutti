@@ -10,12 +10,14 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   rename,
   rm,
   stat,
   writeFile,
+  type FileHandle,
 } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -344,21 +346,44 @@ async function moveFileIntoDirectory(sourcePath: string, destDir: string): Promi
   return targetPath
 }
 
+function utf8LogTail(bytes: Buffer): Buffer {
+  let start = Math.max(0, bytes.length - MAX_LOG_TAIL_BYTES)
+  // The byte window may start in the middle of a UTF-8 character.
+  while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++
+  return bytes.subarray(start)
+}
+
 /** 读取安装日志文件尾部用于日志记录与失败摘要。 */
 async function readLogTail(logFile: string | undefined): Promise<string> {
   if (!logFile) return ''
+  let handle: FileHandle | undefined
   try {
-    const raw = await readFile(logFile, 'utf8')
-    const trimmed = raw.trim()
-    if (!trimmed) return ''
-    const tail = trimmed.length > MAX_LOG_TAIL_BYTES ? trimmed.slice(-MAX_LOG_TAIL_BYTES) : trimmed
-    const lines = tail
+    handle = await open(logFile, 'r')
+    const { size } = await handle.stat()
+    const length = Math.min(size, MAX_LOG_TAIL_BYTES)
+    const buffer = Buffer.alloc(length)
+    const start = size - length
+    let filled = 0
+    while (filled < length) {
+      const { bytesRead } = await handle.read(buffer, filled, length - filled, start + filled)
+      if (!bytesRead) break
+      filled += bytesRead
+    }
+    // A restart timeout can catch the installer partway through its last character.
+    const tail = utf8LogTail(buffer.subarray(0, filled))
+    const lines = new TextDecoder()
+      .decode(tail, { stream: true })
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean)
-    return lines.slice(-8).join('\n')
+    const summary = lines.slice(-8).join('\n')
+    // Replacement characters for invalid bytes can expand the decoded text.
+    if (Buffer.byteLength(summary) <= MAX_LOG_TAIL_BYTES) return summary
+    return utf8LogTail(Buffer.from(summary)).toString('utf8')
   } catch {
     return ''
+  } finally {
+    await handle?.close().catch(() => {})
   }
 }
 
@@ -970,9 +995,8 @@ export class DaemonUpdater implements AdminUpdates {
           userAgent: ua,
           fetch: this.deps.fetch,
         })
-        if (isNewer(this.deps.version, version)) continue
-        foundVersion = version
-        break
+        if (!foundVersion || isNewer(version, foundVersion)) foundVersion = version
+        if (isNewer(version, this.deps.version)) break
       } catch (error) {
         lastError = error
       }

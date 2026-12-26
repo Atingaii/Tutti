@@ -47,6 +47,41 @@ describe('RelayHost auth refusal and resume recovery', () => {
     expect(relays.relay(MAIN).hosts.has(id)).toBe(true)
   })
 
+  it('sends the latest renewal once when sign-in succeeded with an older token', async () => {
+    const relays = new FakeRelays()
+    for (const token of ['initial', 'intermediate', 'latest'])
+      relays.accounts.set(token, 'account-1')
+    const key = await importRelayKey(await newRelaySeed())
+    const id = await relayHostId(key.publicKey)
+    const host = new RelayHost({
+      main: MAIN,
+      key,
+      id,
+      openSocket: (url, pin) => {
+        const socket = relays.openSocket(url, pin)
+        const send = socket.send.bind(socket)
+        socket.send = (data) => {
+          if (typeof data === 'string' && data.includes('"sign-in"')) {
+            host.setToken('intermediate')
+            host.setToken('latest')
+          }
+          send(data)
+        }
+        return socket
+      },
+      fetchInfo: relays.fetchInfo,
+      accepted: () => {},
+      changed: () => {},
+      log,
+    })
+    cleanups.push(() => host.stop())
+    host.start()
+    host.setToken('initial')
+    await expect.poll(() => relays.relay(MAIN).renewed).toEqual(['latest'])
+    expect(host.status[0]?.connection.state).toBe('connected')
+    expect(relays.relay(MAIN).sockets).toHaveLength(1)
+  })
+
   it('immediately retries without reporting unauthorized when a newer token arrived while 4401 was in flight', async () => {
     const relays = new FakeRelays()
     relays.accounts.set('fresh-token', 'account-1')

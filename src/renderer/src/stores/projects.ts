@@ -12,9 +12,11 @@ import {
   type SessionSortMode,
   type SessionSummary,
 } from '@shared/agent-host'
+import { findProjectForSession } from '@shared/project-ownership'
 import { dissolveProjectGroup, normalizeReorderedGroups } from '@shared/project-groups'
 import { errorMessage, host, hostAt } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
+import { migrateLinkedDrafts } from '@renderer/features/session/composer/drafts'
 import { mergeStructural } from './settings-store'
 
 export interface ProjectUpdatePatch {
@@ -26,18 +28,13 @@ export interface ProjectUpdatePatch {
   groupId?: string | null
 }
 
-/** All source folders associated with a project, primary folder first. */
-export function projectFolders(project: Pick<Project, 'path' | 'folders'>): string[] {
-  return project.folders && project.folders.length > 0 ? project.folders : [project.path]
-}
-
-/** Whether `folderPath` is the project's primary path or one of its additional source folders. */
-export function projectOwnsPath(
-  project: Pick<Project, 'path' | 'folders'>,
-  folderPath: string,
-): boolean {
-  return project.path === folderPath || (project.folders?.includes(folderPath) ?? false)
-}
+export {
+  findProjectForPath,
+  findProjectForSession,
+  ownedProjectFolders,
+  projectFolders,
+  projectOwnsPath,
+} from '@shared/project-ownership'
 
 /** Whether a specific source folder of `project` is currently missing on disk. */
 export function isFolderMissing(
@@ -46,55 +43,6 @@ export function isFolderMissing(
 ): boolean {
   if (folderPath === project.path) return project.missing
   return project.missingFolders?.includes(folderPath) ?? false
-}
-
-interface ProjectPathIndex {
-  byPrimary: Map<string, Project>
-  byFolder: Map<string, Project>
-}
-
-const projectPathIndexes = new WeakMap<readonly Project[], ProjectPathIndex>()
-
-function projectPathIndexOf(projects: readonly Project[]): ProjectPathIndex {
-  let index = projectPathIndexes.get(projects)
-  if (index) return index
-  const byPrimary = new Map<string, Project>()
-  const byFolder = new Map<string, Project>()
-  for (const p of projects) {
-    if (!byPrimary.has(p.path)) byPrimary.set(p.path, p)
-    if (p.folders) {
-      for (const folder of p.folders) {
-        if (!byFolder.has(folder)) byFolder.set(folder, p)
-      }
-    }
-  }
-  index = { byPrimary, byFolder }
-  projectPathIndexes.set(projects, index)
-  return index
-}
-
-/** Finds the project that directly owns `folderPath` (primary path preferred, then additional). */
-export function findProjectForPath(
-  projects: readonly Project[],
-  folderPath: string,
-): Project | undefined {
-  if (projects.length === 0) return undefined
-  const { byPrimary, byFolder } = projectPathIndexOf(projects)
-  return byPrimary.get(folderPath) ?? byFolder.get(folderPath)
-}
-
-/** Finds the project a session belongs to, preserving association after secondary folder removal. */
-export function findProjectForSession(
-  projects: readonly Project[],
-  session: Pick<SessionSummary, 'projectPath' | 'projectOwner'>,
-): Project | undefined {
-  if (projects.length === 0) return undefined
-  const { byPrimary, byFolder } = projectPathIndexOf(projects)
-  return (
-    byPrimary.get(session.projectPath) ??
-    byFolder.get(session.projectPath) ??
-    (session.projectOwner ? byPrimary.get(session.projectOwner) : undefined)
-  )
 }
 
 /** Whether a project is currently archived (hidden from the sidebar, history kept). */
@@ -149,7 +97,7 @@ interface ProjectsStore {
   /** Why this computer's list could not be read, until a later read succeeds. */
   error: string | null
   /** Replaces the projects of one host, null being this computer, and leaves the others'. */
-  setAll(projects: Project[], hostId?: string | null): void
+  setAll(projects: Project[], hostId?: string | null, options?: { cached: boolean }): void
   /** Sets one host's No project group, or forgets it with `undefined`. */
   setNoProject(hostId: string | null, noProject: NoProject | undefined): void
   /** Sets one host's named project groups, or forgets them with `undefined`. */
@@ -461,7 +409,9 @@ export const useProjectsStore = create<ProjectsStore>()((set) => ({
   projectGroups: {},
   loaded: false,
   error: null,
-  setAll(projects, hostId = null) {
+  setAll(projects, hostId = null, options) {
+    // The offline list can predate a folder being linked to a second owner.
+    if (!options?.cached) migrateLinkedDrafts(projects, hostId)
     set((state) => {
       const nextProjects = withHostProjects(state.projects, hostId, projects)
       const localUpdate = hostId === null && (!state.loaded || state.error !== null)

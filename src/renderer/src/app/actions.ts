@@ -1,3 +1,5 @@
+import { SESSION_CREATE_SCOPE } from '@shared/pending-send'
+import { sendOnce } from '@renderer/lib/send-once'
 import {
   REMOVED_WHILE_STARTING,
   type RetrySwitchAgentParams,
@@ -121,7 +123,7 @@ import {
 import {
   activeProjects,
   findProjectForSession,
-  projectOwnsPath,
+  findProjectForPath,
   useProjectsStore,
 } from '@renderer/stores/projects'
 import {
@@ -231,8 +233,9 @@ export function newSession(
   projectPath: string | null = null,
   noProject = false,
   hostId?: string | null,
+  projectOwner?: string,
 ): void {
-  openNewSession(...newSessionStart(projectPath, noProject, hostId))
+  openNewSession(...newSessionStart(projectPath, noProject, hostId), projectOwner)
 }
 
 /**
@@ -484,6 +487,9 @@ export async function createSession(
     const createParams = {
       agentId,
       projectPath,
+      ...(!parentId && submittedDraft?.projectOwner
+        ? { projectOwner: submittedDraft.projectOwner }
+        : {}),
       ...(parentId ? { parentId } : {}),
       ...(options && Object.keys(options).length > 0 ? { options } : {}),
       ...(provider !== undefined ? { provider } : {}),
@@ -492,9 +498,14 @@ export async function createSession(
       ...(requestedWorktree ? { worktree: requestedWorktree } : {}),
       ...(role ? { role } : {}),
     }
-    const summary = await (projectPath === null && !parentId && hostId !== null
-      ? hostAt(hostId, 'sessions.create', createParams)
-      : host('sessions.create', createParams))
+    // A newly prepared handle on retry describes the same draft.
+    const summary = await sendOnce({
+      place: 'new-session',
+      hostId,
+      scope: SESSION_CREATE_SCOPE,
+      sent: { ...createParams, preparedId: undefined },
+      send: (requestId) => hostAt(hostId, 'sessions.create', { ...createParams, requestId }),
+    })
     // 仅清理仍属于本次启动请求的预热会话与临时草稿选项，避免误伤并发新建会话的配置。
     sessionStarted(hostId, agentId, summary.id, effectivePreparedId)
     if (role && useRoleChoice.getState().ref === role) roleStarted()
@@ -555,6 +566,7 @@ export async function createSession(
       if (!parentId) {
         clearSubmittedNewSessionDraft({
           projectPath,
+          projectOwner: submittedDraft?.projectOwner,
           noProject: projectPath === null,
           hostId,
         })
@@ -1126,9 +1138,9 @@ export async function archiveMany(
   return results
 }
 
-export async function unarchiveSession(sessionId: string): Promise<void> {
+export async function unarchiveSession(sessionId: string, undo = false): Promise<void> {
   const targetHost = sessionHost(sessionId)
-  await host('sessions.unarchive', { sessionId })
+  await hostAt(targetHost, 'sessions.unarchive', { sessionId, ...(undo && { undo: true }) })
   scheduleArchivedStatsRefresh(targetHost)
 }
 
@@ -1167,7 +1179,6 @@ export async function archiveCompletedSubsessions(ids: readonly string[]) {
  */
 export async function archiveProject(path: string): Promise<void> {
   const before = useProjectsStore.getState().projects
-  const target = before.find((p) => p.path === path)
   const { byId } = useSessionsStore.getState()
   const ownIds = Object.values(byId)
     .filter((summary) => !summary.scratch && findProjectForSession(before, summary)?.path === path)
@@ -1181,16 +1192,30 @@ export async function archiveProject(path: string): Promise<void> {
   const hostId = hostOfPath(path)
   const fallbackProject =
     remaining.find((p) => hostOfPath(p.path) === hostId)?.path ?? remaining[0]?.path ?? null
-  const ownsPath = (candidate: string | null | undefined): boolean =>
-    !!candidate && (candidate === path || (!!target && projectOwnsPath(target, candidate)))
+  const ownsPath = (candidate: string | null, owner?: string): boolean =>
+    !!candidate && findProjectForPath(before, candidate, owner)?.path === path
   useViewStore.setState((s) => {
-    const selectedOwns = ownsPath(s.projectPath)
-    const draftOwns = s.newSessionDraft !== null && ownsPath(s.newSessionDraft.projectPath)
+    const selectedOwner =
+      s.main.kind === 'new'
+        ? s.main.projectOwner
+        : s.main.kind === 'session'
+          ? byId[s.main.sessionId]?.projectOwner
+          : undefined
+    const selectedOwns = ownsPath(s.projectPath, selectedOwner)
+    const draftOwns =
+      s.newSessionDraft !== null &&
+      ownsPath(s.newSessionDraft.projectPath, s.newSessionDraft.projectOwner)
     if (!selectedOwns && !draftOwns) return s
     return {
       ...(selectedOwns ? { projectPath: fallbackProject } : {}),
       ...(draftOwns
-        ? { newSessionDraft: { ...s.newSessionDraft!, projectPath: fallbackProject } }
+        ? {
+            newSessionDraft: {
+              ...s.newSessionDraft!,
+              projectPath: fallbackProject,
+              projectOwner: undefined,
+            },
+          }
         : {}),
     }
   })

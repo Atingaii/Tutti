@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { agent, methods, RequestError } from '@agentclientprotocol/sdk/unstable'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentStatus, PlanLimit, SessionSummary } from '@shared/agent-host'
+import { EXTERNAL_MCP_STARTER } from '@shared/external-mcp'
 import { KETTU_ALLOW_SESSION_OPTION_ID } from '@shared/permission-modes'
 import type { Platform } from '@shared/platform'
 import { needsYou } from '@shared/session-groups'
@@ -894,7 +895,7 @@ describe('archiving a project while preserving session history', () => {
     await sessions.load()
 
     const projectRecord = registry.matchPrimary('/work/repo')
-    await sessions.archiveProject(projectRecord.path, projectRecord.folders)
+    await sessions.archiveProject(projectRecord.path)
     registry.archive(projectRecord)
 
     // All historical sessions stay in the index with their original per-session archive states.
@@ -1058,6 +1059,27 @@ describe('archiving a session without its sub-sessions', () => {
     expect(() => sessions.assertUserArchivable('tk')).toThrowError(HostError)
     expect(() => sessions.assertUserArchivable('bw-child')).toThrowError(HostError)
     expect(() => sessions.pin('c1', true)).toThrowError(HostError)
+  })
+
+  it('only archive undo returns a pin to its previous position and scope after restart', async () => {
+    const sessions = await loaded([
+      record('a', null, { pinnedAt: 11 }),
+      record('b', null, { pinnedAt: 22, pinScope: 'project' }),
+      record('c', null, { pinnedAt: 33 }),
+    ])
+    for (const id of ['a', 'b', 'c']) await sessions.archive(id)
+    await sessions.flush()
+    const { sessions: again } = manager()
+    await again.load()
+    await again.unarchive('a', true)
+    await again.unarchive('b', true)
+    await again.unarchive('c')
+    expect(again.summary('a')).toMatchObject({ pinnedAt: 11, pinScope: 'global' })
+    expect(again.summary('b')).toMatchObject({ pinnedAt: 22, pinScope: 'project' })
+    expect(again.summary('c').pinnedAt).toBeNull()
+    await again.archive('c')
+    await again.unarchive('c', true)
+    expect(again.summary('c').pinnedAt).toBeNull()
   })
 
   it('supports project-level and global session pinning, scope switching, scratch fallback, and persistence', async () => {
@@ -4904,13 +4926,18 @@ describe('agent-given session titles', () => {
 })
 
 describe('agent-started turns and empty turn_end deduplication', () => {
-  async function claudeSetup(options?: { wakeupHandoffMs?: number }) {
+  async function claudeSetup(
+    options?: { wakeupHandoffMs?: number },
+    host?: { platform: Platform; projects: Projects },
+  ) {
     const sdkDir = await mkdtemp(path.join(dir, 'claude-sdk-turn-end-'))
     const entry = path.join(sdkDir, 'sdk.mjs')
     await writeFile(path.join(sdkDir, 'package.json'), JSON.stringify({ version: '0.3.314' }))
     const sdk = new FakeClaudeSdk()
+    const spawned: (string | undefined)[] = []
     const connection = claudeSdkDriver(async () => sdk, options).connect({
       def: CLAUDE_CODE,
+      platform: host?.platform,
       hooks: {
         traffic: () => {},
         account: () => {},
@@ -4926,7 +4953,10 @@ describe('agent-started turns and empty turn_end deduplication', () => {
       },
       env: { PATH: '/usr/bin', HOME: dir },
       claudeSettingsDir: path.join(sdkDir, 'settings'),
-      spawn: () => new FakeChild() as never,
+      spawn: ({ cwd }) => {
+        spawned.push(cwd)
+        return new FakeChild() as never
+      },
     })
     const init = await connection.initialize('1.0.0')
     const runtime = { agentId: 'claude-code' as const, kettu: false, init, connection }
@@ -4940,10 +4970,135 @@ describe('agent-started turns and empty turn_end deduplication', () => {
       runtime: () => runtime,
       ensureReady: async () => runtime,
     }
-    const { sessions } = manager({}, { agents })
+    const { sessions } = manager(host?.projects, { agents, platform: host?.platform })
     await sessions.load()
-    return { sdk, connection, sessions }
+    return { sdk, connection, sessions, spawned }
   }
+
+  const unc = '\\\\server\\share\\repo'
+  async function mappedClaude(share = 'share') {
+    const projects = new Projects({
+      file: projectsFile(dir, log),
+      platform: 'win32',
+      realpath: async (folder) =>
+        folder.replace(/^[YZ]:\\/i, '\\\\?\\UNC\\server\\' + share + '\\'),
+      isDirectory: async () => true,
+    })
+    await projects.load()
+    const host = await claudeSetup(undefined, { platform: 'win32', projects })
+    onTestFinished(() => {
+      host.connection.close()
+      projects.dispose()
+    })
+    return { ...host, projects }
+  }
+
+  it('starts Claude Code on the mapped drive while keeping the UNC project identity (#11463)', async () => {
+    const { sdk, sessions, spawned, projects } = await mappedClaude()
+    const id = await sessions.startFromTool(EXTERNAL_MCP_STARTER, {
+      agentId: 'claude-code',
+      projectPath: 'Z:/work/../repo/',
+      prompt: 'Read your project instructions',
+      options: {},
+      report: false,
+    })
+    await vi.waitFor(() => expect(sessions.summary(id).status).toBe('ready'))
+    expect(sessions.summary(id).projectPath).toBe(unc)
+    await projects.add(unc)
+    expect(projects.list().map((project) => project.path)).toEqual([unc])
+    expect(spawned[0]).toBe('Z:\\repo')
+    expect(sdk.queries[0]?.options.cwd).toBe('Z:\\repo')
+    await sessions.flush()
+    await projects.flush()
+    expect((await sessionsFile(dir, log).load()).sessions[0]).toMatchObject({
+      projectPath: unc,
+      drivePath: 'Z:\\repo',
+    })
+    expect((await projectsFile(dir, log).load()).projects[0]).toMatchObject({
+      path: unc,
+      drivePath: 'Z:\\repo',
+    })
+  })
+
+  it('keeps the mapped drive for routines and workflow steps in the project folder', async () => {
+    const { sessions, spawned, projects } = await mappedClaude()
+    const { path: projectPath } = await projects.add('Z:\\repo')
+    const start = { agentId: 'claude-code' as const, projectPath, options: {}, prompt: 'Read' }
+    await sessions.createRun({
+      ...start,
+      routine: { routineId: 'r-1', runId: 'run-1', trigger: 'manual', scheduledFor: null },
+      scope: { level: 'read', web: false },
+      mode: null,
+    })
+    await sessions.createStep({
+      ...start,
+      worktree: null,
+      prepare: false,
+      title: 'Build',
+      task: { taskId: 'task-1', stepId: 'build', roundId: 'round-1' },
+    })
+    await vi.waitFor(() => expect(spawned).toEqual(['Z:\\repo', 'Z:\\repo']))
+  })
+
+  it('keeps the mapped drive of a prepared session and its children after reopening the share', async () => {
+    const { sessions, spawned, projects } = await mappedClaude()
+    const { path: projectPath } = await projects.add('Z:\\repo')
+    await projects.flush()
+    await projects.load()
+    const params = { projectPath, agentId: 'claude-code' as const }
+    const prepared = await sessions.prepare(params, 'window')
+    const parent = await sessions.create({ ...params, preparedId: prepared.id }, 'window')
+    expect(parent.id).toBe(prepared.id)
+    expect(spawned[0]).toBe('Z:\\repo')
+    await projects.add('Y:\\repo')
+    const child = await sessions.startFromTool(parent.id, {
+      prompt: 'Check the project',
+      options: {},
+      report: false,
+    })
+    await vi.waitFor(() => expect(sessions.summary(child).status).toBe('ready'))
+    expect(spawned[1]).toBe('Z:\\repo')
+    await sessions.create(params)
+    expect(spawned[2]).toBe('Y:\\repo')
+    expect(projects.list()).toHaveLength(1)
+    await sessions.create({
+      ...params,
+      existingWorktree: { path: dir, branch: 'feature', base: 'main', baseOid: 'a'.repeat(40) },
+    })
+    expect(spawned[3]).toBe(dir)
+  })
+
+  it.each([
+    ['share', 'Z:\\repo'],
+    ['other', unc],
+  ])('rechecks the mapped drive when resuming with Z: mapped to %s', async (share, expected) => {
+    const first = await mappedClaude()
+    const parent = await first.sessions.create({ agentId: 'claude-code', projectPath: 'C:\\local' })
+    const id = await first.sessions.startFromTool(parent.id, {
+      projectPath: 'Z:\\repo',
+      prompt: 'Check the project',
+      options: {},
+      report: false,
+    })
+    await vi.waitFor(() => expect(first.sessions.summary(id).status).toBe('ready'))
+    expect(first.spawned.slice(0, 2)).toEqual(['C:\\local', 'Z:\\repo'])
+    const sessionId = first.sessions.summary(id).acpSessionId!
+    await first.sessions.flush()
+    first.connection.close()
+    const next = await mappedClaude(share)
+    next.sdk.history.set(sessionId, [
+      {
+        type: 'user',
+        uuid: 'u1',
+        session_id: sessionId,
+        parent_tool_use_id: null,
+        message: { content: 'Check the project' },
+      },
+    ])
+    await next.sessions.open(id)
+    expect(next.spawned[0]).toBe(expected)
+    expect(next.sdk.last.options.resume).toBe(sessionId)
+  })
 
   function fakeAgentHarness() {
     const targets = new Map<string, SessionTarget>()

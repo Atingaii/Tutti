@@ -27,6 +27,34 @@ describe('AccountApi refresh timeout and error classification', () => {
     vi.useRealTimers()
   })
 
+  it('normalizes device grant pacing and ignores unusable slowdown hints', async () => {
+    const info = {
+      kind: 'daemon',
+      name: 'Test',
+      os: 'linux',
+      arch: 'arm64',
+      version: null,
+    } as const
+    for (const interval of [undefined, 0, -1, 0.1, Number.MAX_VALUE, 10]) {
+      const api = new AccountApi('https://service.example', async (url) =>
+        String(url).endsWith('/device')
+          ? json({
+              device_code: 'device',
+              user_code: 'user',
+              verification_uri: 'https://service.example',
+              expires_in: 600,
+              interval,
+            })
+          : json({ error: 'slow_down', interval }, 400),
+      )
+      expect((await api.startDevice(info)).interval).toBe(interval === 10 ? 10 : 5)
+      await expect(api.pollDevice('device')).rejects.toMatchObject({
+        code: 'slow_down',
+        interval: interval === 10 ? 10 : null,
+      })
+    }
+  })
+
   it('uses a generous refresh timeout (>= 30s) for refresh_token grants and default timeout for other calls', async () => {
     const timeouts: number[] = []
     const origTimeout = AbortSignal.timeout.bind(AbortSignal)

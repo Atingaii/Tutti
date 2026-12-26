@@ -142,6 +142,7 @@ export const SHEET_LIMITS = {
   fontSize: 200,
   charts: 20,
   chartTitle: 120,
+  chartMinSize: 120,
   chartSize: 2_000,
   filterValues: 1_000,
   filterValue: 255,
@@ -608,6 +609,12 @@ function checkFilter(check: Check, filter: unknown, at: string): void {
   }
 }
 
+export function isSheetChart(value: unknown): value is SheetChart {
+  const check = new Check()
+  checkChart(check, value, 'chart')
+  return check.problems.length === 0
+}
+
 function checkChart(check: Check, chart: unknown, at: string): void {
   if (!isObject(chart)) return void check.add(`${at} must be {type, data, at}.`)
   check.fields(chart, at, ['type', 'data', 'by', 'title', 'at', 'width', 'height', 'legend'])
@@ -643,8 +650,13 @@ function checkChart(check: Check, chart: unknown, at: string): void {
   }
   for (const key of ['width', 'height'] as const) {
     const n = chart[key]
-    if (n !== undefined && (typeof n !== 'number' || !(n >= 120 && n <= SHEET_LIMITS.chartSize))) {
-      check.add(`${at}.${key} must be from 120 to ${SHEET_LIMITS.chartSize} pixels.`)
+    if (
+      n !== undefined &&
+      (typeof n !== 'number' || !(n >= SHEET_LIMITS.chartMinSize && n <= SHEET_LIMITS.chartSize))
+    ) {
+      check.add(
+        `${at}.${key} must be from ${SHEET_LIMITS.chartMinSize} to ${SHEET_LIMITS.chartSize} pixels.`,
+      )
     }
   }
   if (chart.legend !== undefined && typeof chart.legend !== 'boolean') {
@@ -1037,6 +1049,10 @@ export function withExcelNames(book: Workbook): Workbook {
   }
 }
 
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.1.109/src/shared/sheet-csv.ts
+const PURE_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/
+const FORMULA_PREFIX = /^[=+\-@\t\r]/
+
 function csvField(value: string): string {
   return /[",\n\r]/.test(value) || value !== value.trim() ? `"${value.replace(/"/g, '""')}"` : value
 }
@@ -1045,7 +1061,11 @@ function csvField(value: string): string {
  * A sheet as CSV: each cell's value, a formula's last value where the workbook has one, else the
  * formula itself, which a spreadsheet reads back as the formula.
  */
-export function sheetCsv(book: Workbook, sheet: WorkbookSheet): string {
+export function sheetCsv(
+  book: Workbook,
+  sheet: WorkbookSheet,
+  destination: 'export' | 'project' = 'export',
+): string {
   const cells = resolveCells(book, sheet)
   const used = usedRange(cells)
   if (!used) return ''
@@ -1054,9 +1074,17 @@ export function sheetCsv(book: Workbook, sheet: WorkbookSheet): string {
   )
   for (const cell of cells) {
     if (cell.row > used.r2 || cell.col > used.c2) continue
-    const value = cell.value !== null ? cell.value : cell.formula
+    const { value, formula } = cell
+    // Keep literal text, including a formula's cached string result, from becoming a formula.
     grid[cell.row]![cell.col] =
-      value === null ? '' : value === true ? 'TRUE' : value === false ? 'FALSE' : String(value)
+      destination === 'export' &&
+      typeof value === 'string' &&
+      FORMULA_PREFIX.test(value) &&
+      !PURE_NUMBER.test(value)
+        ? `'${value}`
+        : typeof value === 'boolean'
+          ? String(value).toUpperCase()
+          : String(value ?? formula ?? '')
   }
   return `${grid.map((row) => row.map(csvField).join(',')).join('\r\n')}\r\n`
 }

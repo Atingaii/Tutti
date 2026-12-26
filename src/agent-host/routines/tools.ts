@@ -231,7 +231,13 @@ export const ROUTINE_TOOLS: Tool[] = [
       `regularly or later: a prompt Tutti sends on a schedule, each run a session of its own. ${WAITS}`,
     inputSchema: {
       type: 'object',
-      properties: SETTINGS,
+      properties: {
+        ...SETTINGS,
+        enabled: {
+          type: 'boolean',
+          description: 'Use false to create the Routine paused. Defaults to true.',
+        },
+      },
       required: ['prompt', 'schedule'],
       additionalProperties: false,
     },
@@ -952,7 +958,10 @@ export class RoutineTools {
     caller: Caller,
     input: unknown,
   ): Promise<Plan | { result: CallToolResult }> {
-    const o = fields(input, Object.keys(SETTINGS))
+    const o = fields(input, [...Object.keys(SETTINGS), 'enabled'])
+    if (o.enabled !== undefined && typeof o.enabled !== 'boolean')
+      throw new Refusal('enabled must be true or false.')
+    const enabled = o.enabled !== false
     const now = this.now()
     const prompt = promptOf(o.prompt)
     if (o.schedule === undefined) throw new Refusal('schedule is missing: say when it runs.')
@@ -991,6 +1000,7 @@ export class RoutineTools {
     const permissionMode = permissionModeOf(o.permissionMode)
     const allowSubsessions = allowSubsessionsOf(o.allowSubsessions)
     const draft: RoutineDraft = {
+      ...(o.enabled !== undefined && { enabled }),
       name,
       prompt,
       agentId,
@@ -1008,7 +1018,7 @@ export class RoutineTools {
       ...(o.reportMode != null ? { reportMode: reportOf(o.reportMode) } : {}),
       keptRunSessions: DEFAULT_KEPT_RUN_SESSIONS,
     }
-    const routine = this.cardOf({ ...draft, name: routineName(name, prompt), enabled: true })
+    const routine = this.cardOf({ ...draft, name: routineName(name, prompt), enabled })
     return {
       ask: { action: 'create', routineId: null, routine, before: null, sessions: null },
       apply: async () => {
@@ -1017,10 +1027,11 @@ export class RoutineTools {
           view.nextRunAt === null ? '' : ` Its first run is at ${localTime(view.nextRunAt)}.`
         return {
           routineId: view.id,
-          text: `The user pressed Create. Routine ${view.id} "${view.name}" is created and on: ${scheduleText(view.trigger.schedule)}.${next}`,
+          text: `Routine ${view.id} "${view.name}" was created ${view.enabled ? 'and enabled' : 'and paused'}. ${scheduleText(view.trigger.schedule)}.${next}`,
           data: {
             routine: view.id,
             name: view.name,
+            enabled: view.enabled,
             nextRun: view.nextRunAt === null ? null : localTime(view.nextRunAt),
           },
         }

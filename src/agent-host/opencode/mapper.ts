@@ -4,6 +4,7 @@
 // Tutti does not have and for what a dropped event stream missed.
 
 import path from 'node:path'
+import { EMBED_BYTES, isTextType } from '@shared/attachments'
 import type {
   ContentRef,
   EntryChanges,
@@ -16,8 +17,10 @@ import type {
 import { addSpeedSample, latestTime, timeRequest } from '@shared/output-speed'
 import { callsOnlyRowless, listsOnlyRowless } from '../acp/tutti-calls'
 import { replayedBlock } from '../acp/mapper'
+import { textOf } from '../attachments'
 import { botToolExecution, diffHunks, fenced } from '../codex/mapper'
 import { t } from '../i18n'
+import { attachmentCount, base64Size, replayedAttachment } from '../replayed-content'
 import {
   addEntry,
   commandDescription,
@@ -88,6 +91,14 @@ function record(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
+}
+
+function inlineTextSize(data: string): number | null {
+  if (typeof data !== 'string' || base64Size(data) > EMBED_BYTES) return null
+  const bytes = Buffer.from(data, 'base64')
+  // Buffer silently skips invalid base64, which could restore a different file.
+  if (bytes.toString('base64') !== data || textOf(bytes) === null) return null
+  return bytes.byteLength
 }
 
 function absolute(cwd: string, file: string): string {
@@ -962,11 +973,38 @@ export class SessionMapper {
   ): void {
     const id = messageEntryId(ctx, 'user', messageId, { preferSuffix: true })!
     if (ctx.thread.byId[id]) return
-    let content: UserContent[] = []
+    const content: UserContent[] = []
     const said = withoutAhead(text)
     if (said !== '') content.push({ type: 'text', text: said })
     for (const file of files) {
       const name = file.name ?? file.mime
+      if (file.source?.type !== 'uri' && isTextType(file.mime)) {
+        const size = inlineTextSize(file.data)
+        if (size === null) {
+          content.push({
+            type: 'ref',
+            ref: { kind: 'unsupported', label: t('session.attachmentUnreadable', { name }) },
+          })
+          continue
+        }
+        const attachment = replayedAttachment(id, attachmentCount(content) + 1, {
+          type: 'text',
+          name,
+          uri: null,
+          mimeType: file.mime,
+          size,
+          sent: 'inline',
+        })
+        content.push({ type: 'ref', ref: { kind: 'attachment', attachment } })
+        out.effects.push({
+          kind: 'replayText',
+          entryId: id,
+          attachmentId: attachment.id,
+          mimeType: file.mime,
+          data: file.data,
+        })
+        continue
+      }
       const block =
         file.source?.type === 'uri'
           ? { type: 'resource_link' as const, uri: file.source.uri, name, mimeType: file.mime }
@@ -976,7 +1014,7 @@ export class SessionMapper {
       const refs: UserContent[] = (block ? replayedBlock(block, id, content, out) : null) ?? [
         { type: 'ref', ref: { kind: 'unsupported', label: name } },
       ]
-      content = [...content, ...refs]
+      content.push(...refs)
     }
     if (content.length === 0) return
     addEntry(ctx, out, { kind: 'user', id, content })

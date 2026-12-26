@@ -1,28 +1,22 @@
 // `kettu proxy` CLI execution and formatting: talks to the running daemon over the control socket
 // so changes apply live, and falls back cleanly to settings.json when the daemon is stopped.
 
-import path from 'node:path'
-import type { Platform } from '@shared/platform'
 import type { ProxySettings } from '@shared/settings'
 import { redactProxyCredentials } from '@shared/settings-catalog'
-import { applyProxy, extractNoProxyHost } from '../agent-host/shell-env'
-import { readJsonFile } from '../main/json-file'
-import { SettingsStore } from '../main/settings'
-import { parseSettingsFile } from '../main/settings-schema'
+import { extractNoProxyHost } from '../agent-host/shell-env'
+import { inspectSettingsFile, SettingsStore } from '../main/settings'
+import { saveDaemonSettings } from './settings-guard'
+import { escapeControlChars } from './terminal-text'
 import type { Command } from './args'
 import { callControl, NotRunning, type ProxyReport } from './control'
+import { whileStopped } from './control-socket'
 import { prepareDataFolder } from './key'
-import { ownRelayBypassUrl } from './proxy'
+import { daemonProxyEnv, daemonProxyWarning, ownRelayBypassUrl } from './proxy'
 
 export type ProxyCliCommand = Extract<
   Command,
   { kind: 'proxy-status' | 'proxy-set' | 'proxy-clear' | 'proxy-off' }
 >
-
-function toPlatform(platform: NodeJS.Platform): Platform {
-  if (platform === 'darwin' || platform === 'win32') return platform
-  return 'linux'
-}
 
 /**
  * Builds a credential-safe status snapshot for the daemon's proxy configuration, including the
@@ -35,12 +29,8 @@ export function buildProxyReport(
   live: boolean,
   platform: NodeJS.Platform = process.platform,
 ): ProxyReport {
-  const effectiveEnv = applyProxy(
-    env,
-    proxy,
-    toPlatform(platform),
-    ownRelayUrl ? { ownRelayUrl } : undefined,
-  )
+  const { variables: effectiveEnv, warning } = daemonProxyEnv(proxy, env, ownRelayUrl, platform)
+  const inactive = live ? daemonProxyWarning() : undefined
   const rawEffectiveUrl =
     effectiveEnv.HTTPS_PROXY?.trim() ||
     effectiveEnv.https_proxy?.trim() ||
@@ -53,9 +43,10 @@ export function buildProxyReport(
 
   return {
     mode: proxy.mode,
-    url: proxy.mode === 'custom' ? redactProxyCredentials(proxy.url) : null,
+    url: proxy.mode === 'custom' && !warning ? redactProxyCredentials(proxy.url) : null,
     noProxy: proxy.mode === 'custom' ? proxy.noProxy : '',
-    effectiveUrl: rawEffectiveUrl ? redactProxyCredentials(rawEffectiveUrl) : null,
+    ...(inactive || warning ? { warning: inactive ?? warning } : {}),
+    effectiveUrl: rawEffectiveUrl && !inactive ? redactProxyCredentials(rawEffectiveUrl) : null,
     effectiveNoProxy,
     ownRelayHost: extractNoProxyHost(ownRelayUrl),
     live,
@@ -68,6 +59,7 @@ export function formatProxyReport(
   action: 'status' | 'set' | 'clear' | 'off' = 'status',
 ): string {
   const lines: string[] = []
+  if (report.warning) lines.push(`Warning: ${report.warning}`)
   if (action !== 'status') {
     const suffix = report.live
       ? 'applied live to the running daemon'
@@ -105,7 +97,7 @@ export function formatProxyReport(
         : `Own relay bypass: ${report.ownRelayHost} (auto-bypassed when proxy is active)`,
     )
   }
-  return `${lines.join('\n')}\n`
+  return `${lines.map((line) => escapeControlChars(line)).join('\n')}\n`
 }
 
 export interface RunProxyCommandOptions {
@@ -139,8 +131,10 @@ export async function runProxyCommand(
       return { report, text: formatProxyReport(report, 'status') }
     } catch (error) {
       if (!(error instanceof NotRunning)) throw error
-      const read = await readJsonFile(path.join(dataPath, 'settings.json'))
-      const settings = parseSettingsFile(read.kind === 'ok' ? read.value : { version: 1 }).settings
+      const {
+        loaded: { settings },
+        warning,
+      } = await inspectSettingsFile(dataPath)
       const report = buildProxyReport(
         settings.proxy,
         env,
@@ -148,6 +142,7 @@ export async function runProxyCommand(
         false,
         platform,
       )
+      if (warning) report.warning = [warning, report.warning].filter(Boolean).join(' ')
       return { report, text: formatProxyReport(report, 'status') }
     }
   }
@@ -167,11 +162,18 @@ export async function runProxyCommand(
   } catch (error) {
     if (!(error instanceof NotRunning)) throw error
     await prepareDataFolder(dataPath)
-    const store = await SettingsStore.load(dataPath)
-    store.update({ proxy: nextProxy })
-    await store.flush()
-    const current = store.get()
-    const report = buildProxyReport(current.proxy, env, ownRelayBypassUrl(current), false, platform)
-    return { report, text: formatProxyReport(report, action) }
+    return whileStopped(socketPath, async () => {
+      const store = await SettingsStore.load(dataPath, { preserveInvalid: true })
+      await saveDaemonSettings(store, { proxy: nextProxy })
+      const current = store.get()
+      const report = buildProxyReport(
+        current.proxy,
+        env,
+        ownRelayBypassUrl(current),
+        false,
+        platform,
+      )
+      return { report, text: formatProxyReport(report, action) }
+    })
   }
 }

@@ -3,6 +3,7 @@
 
 import { useId, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { McpProjects } from '@shared/mcp-insight'
 import { displayTitle, specInputs, type MarketServer, type MarketSkill } from '@shared/marketplace'
 import type { InstalledTuttiPlugin } from '@shared/plugins'
 import { TextField } from '@renderer/components/affect/text-field'
@@ -33,10 +34,11 @@ import { useHostScope } from '@renderer/stores/host-scope'
 import {
   installSkill,
   setServerAgents,
-  setSkillAgents,
+  setSkillAccess,
   uninstallServer,
   type AgentChoice,
 } from './actions'
+import { SkillProjectsField } from './projects-choice'
 import { AgentPicker, InputLabel } from './install'
 import { setPluginToolAgents } from './plugin-actions'
 
@@ -189,7 +191,8 @@ export function SkillAgentsDialog({
       value={skill.agents}
       open={open}
       onOpenChange={onOpenChange}
-      save={(agents) => setSkillAgents(scope, skill.id, agents)}
+      projects={skill.projects}
+      save={(agents, projects) => setSkillAccess(scope, skill.id, agents, projects)}
       forSkills
     />
   )
@@ -223,6 +226,7 @@ export function PluginToolAgentsDialog({
 function ChooseAgentsDialog({
   name,
   value,
+  projects,
   open,
   onOpenChange,
   save,
@@ -233,7 +237,8 @@ function ChooseAgentsDialog({
   value: AgentChoice
   open: boolean
   onOpenChange: (open: boolean) => void
-  save: (agents: AgentChoice) => Promise<void>
+  projects?: McpProjects
+  save: (agents: AgentChoice, projects?: McpProjects | null) => Promise<void | boolean>
   forSkills?: boolean
   forTools?: boolean
 }) {
@@ -244,6 +249,7 @@ function ChooseAgentsDialog({
           <AgentsForm
             name={name}
             value={value}
+            projects={projects}
             save={save}
             onDone={() => onOpenChange(false)}
             forSkills={forSkills}
@@ -258,6 +264,7 @@ function ChooseAgentsDialog({
 function AgentsForm({
   name,
   value,
+  projects: initialProjects,
   save,
   onDone,
   forSkills,
@@ -265,27 +272,31 @@ function AgentsForm({
 }: {
   name: string
   value: AgentChoice
-  save: (agents: AgentChoice) => Promise<void>
+  projects?: McpProjects
+  save: (agents: AgentChoice, projects?: McpProjects | null) => Promise<void | boolean>
   onDone: () => void
   forSkills: boolean
   forTools: boolean
 }) {
   const { t } = useTranslation(['marketplace', 'common'])
   const [agents, setAgents] = useState<AgentChoice>(value)
+  const [projects, setProjects] = useState<McpProjects | null>()
   const [busy, setBusy] = useState(false)
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault()
         setBusy(true)
-        // A failure shows as a toast, so the dialog closes either way.
-        void save(agents).finally(() => {
-          setBusy(false)
-          onDone()
-        })
+        void save(agents, projects)
+          .then((saved) => {
+            if (saved !== false) onDone()
+          })
+          .finally(() => setBusy(false))
       }}
     >
-      <SettingsDialogHeader title={t('dialogs.agents.title', { name })}>
+      <SettingsDialogHeader
+        title={t(forSkills ? 'dialogs.agents.skillTitle' : 'dialogs.agents.title', { name })}
+      >
         {t(
           forTools
             ? 'dialogs.agents.descriptionTools'
@@ -301,6 +312,12 @@ function AgentsForm({
           label={t('install.useIn')}
           forSkills={forSkills}
         />
+        {forSkills && (
+          <SkillProjectsField
+            value={projects === undefined ? initialProjects : (projects ?? undefined)}
+            onChange={(next) => setProjects(next ?? null)}
+          />
+        )}
       </SettingsDialogBody>
       <SettingsDialogFooter>
         <DialogClose render={<SetButton size="md" variant="ghost" />}>
@@ -435,6 +452,7 @@ function AddSkillForm({ initialUrl = '', onDone }: { initialUrl?: string; onDone
   const id = useId()
   const [url, setUrl] = useState(initialUrl)
   const [agents, setAgents] = useState<AgentChoice>('all')
+  const [projects, setProjects] = useState<McpProjects>()
   const [busy, setBusy] = useState(false)
   const ready = isGithubUrl(url.trim())
   const submit = async (event: FormEvent) => {
@@ -447,6 +465,7 @@ function AddSkillForm({ initialUrl = '', onDone }: { initialUrl?: string; onDone
       { kind: 'github', url: url.trim() },
       agents,
       `github:${url}`,
+      { projects },
     )
     setBusy(false)
     if (added) onDone()
@@ -480,6 +499,7 @@ function AddSkillForm({ initialUrl = '', onDone }: { initialUrl?: string; onDone
           <span className="k-mkt-values__label">{t('install.useIn')}</span>
           <AgentPicker value={agents} onChange={setAgents} label={t('install.useIn')} forSkills />
         </div>
+        <SkillProjectsField value={projects} onChange={setProjects} />
       </SettingsDialogBody>
       <SettingsDialogFooter>
         <DialogClose render={<SetButton size="md" variant="ghost" />}>

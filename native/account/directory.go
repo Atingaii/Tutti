@@ -23,6 +23,7 @@ type directory struct {
 }
 
 type listing struct {
+	AvatarPack  json.RawMessage    `json:"avatarPack,omitempty"`
 	Slug        json.RawMessage    `json:"slug"`
 	Category    json.RawMessage    `json:"category"`
 	Tags        *[]json.RawMessage `json:"tags,omitempty"`
@@ -185,7 +186,7 @@ func (dir *directory) add(item fields) error {
 	switch kind {
 	case "mcp-server":
 		kind = "mcp"
-	case "skill", "mcp", "workflow", "agent-plugin", "theme", "agent", "avatar-pack":
+	case "skill", "mcp", "workflow", "agent-plugin", "theme", "agent", "avatar-pack", "card":
 	default:
 		return nil
 	}
@@ -212,6 +213,11 @@ func (dir *directory) add(item fields) error {
 	}
 	if kind == "theme" {
 		row.Modes = modes(item["theme"])
+	}
+	// Both directory readers pass small public descriptors to the account
+	// service. It checks every asset path before exposing or fetching it.
+	if raw := item["avatarPack"]; kind == "avatar-pack" && len(raw) > 0 && len(raw) <= 32*1024 && raw[0] == '{' {
+		row.AvatarPack = raw
 	}
 	if i, ok := dir.positions[id]; ok {
 		dir.items[i] = row

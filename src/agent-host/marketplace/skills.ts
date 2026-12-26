@@ -48,6 +48,7 @@ import {
   type SkillUpdateInfo,
   type SkillUpdatesResult,
 } from '@shared/marketplace'
+import { servedInProject } from '@shared/mcp-insight'
 import type { Platform } from '@shared/platform'
 import { harnessOf, type AgentId } from '@shared/thread'
 import type { SkillsListResponse } from '../codex/protocol'
@@ -292,9 +293,30 @@ export function skillFolder(id: string): string {
   return `${slug}-${createHash('sha256').update(id).digest('hex').slice(0, 12)}`
 }
 
-/** Whether a kept skill goes to an agent. */
-export function skillFor(skill: MarketSkill, agentId: AgentId): boolean {
-  return skill.on && (skill.agents === 'all' || skill.agents.includes(agentId))
+export interface SkillSelection {
+  /** Absent for scratch sessions and process-wide installations. */
+  project?: string
+  /** Additional skills explicitly requested by the workflow or command. */
+  step?: readonly string[]
+}
+
+function inSkillProject(skill: MarketSkill, project?: string): boolean {
+  return !skill.projects || (!!project && servedInProject(skill.projects, project))
+}
+
+/** Only unscoped skills can be added to another agent by a step or command. */
+export function skillFor(
+  skill: MarketSkill,
+  agentId: AgentId,
+  { project, step }: SkillSelection = {},
+): boolean {
+  return (
+    skill.on &&
+    inSkillProject(skill, project) &&
+    (skill.agents === 'all' ||
+      skill.agents.includes(agentId) ||
+      (!skill.projects && !!step && (step.includes(skill.name) || step.includes(skill.id))))
+  )
 }
 
 /**
@@ -1154,12 +1176,19 @@ export class MarketSkillsService {
     await this.keep(id, name, files)
   }
 
-  /** The skill folders the agent gets, each holding one skill, in the settings' order. */
-  roots(agentId: AgentId): string[] {
+  private selected(agentId: AgentId, selection: SkillSelection): MarketSkill[] {
     return this.deps
       .settings()
-      .filter((skill) => skillFor(skill, agentId) && this.present.has(skillFolder(skill.id)))
-      .map((skill) => path.join(this.store, skillFolder(skill.id)))
+      .filter(
+        (skill) => skillFor(skill, agentId, selection) && this.present.has(skillFolder(skill.id)),
+      )
+  }
+
+  /** The skill folders the agent gets, each holding one skill, in the settings' order. */
+  roots(agentId: AgentId, selection: SkillSelection = {}): string[] {
+    return this.selected(agentId, selection).map((skill) =>
+      path.join(this.store, skillFolder(skill.id)),
+    )
   }
 
   /** Tutti's own skill roots, for an agent that reaches Tutti's server. */
@@ -1182,74 +1211,75 @@ export class MarketSkillsService {
     return skillRoute(agentId) === 'folder'
   }
 
-  /**
-   * The skills a session of the agent reads with Tutti's skill tools, those a workflow step names
-   * in `step` with them; null for an agent that loads skill folders itself.
-   */
+  /** OpenCode shares a process across projects, so only its unscoped skills load natively. */
   sessionSkills(
     agentId: AgentId,
-    step: readonly string[] = [],
+    selection: SkillSelection = {},
     inherited: readonly SessionSkill[] = [],
   ): SessionSkill[] | null {
-    if (skillRoute(agentId) === 'folder') return null
-    const given = this.deps
-      .settings()
-      .filter((skill) => skillFor(skill, agentId) && this.present.has(skillFolder(skill.id)))
-    const assigned = [...given, ...this.stepSkills(agentId, step)].map((skill) => ({
-      name: skill.name,
-      description: skill.description,
-      dir: path.join(this.store, skillFolder(skill.id), skill.name),
-    }))
+    const openCode = harnessOf(agentId) === 'opencode'
+    if (!openCode && this.loadsSkills(agentId)) return null
+    const assigned = this.selected(agentId, selection)
+      .filter((skill) => !openCode || !skillFor(skill, agentId))
+      .map((skill) => ({
+        name: skill.name,
+        description: skill.description,
+        dir: this.managedSkillDir(skill),
+      }))
+    if (openCode && assigned.length === 0) return null
     if (inherited.length === 0) return assigned
     const names = new Set(assigned.map((skill) => skill.name))
     return [...assigned, ...inherited.filter((skill) => !names.has(skill.name))]
   }
 
-  availableForStep(): MarketSkill[] {
+  availableForStep(agentId?: AgentId, selection: SkillSelection = {}): MarketSkill[] {
     return this.deps
       .settings()
-      .filter((skill) => skill.on && this.present.has(skillFolder(skill.id)))
+      .filter(
+        (skill) =>
+          skill.on &&
+          (!skill.projects || (!!agentId && skillFor(skill, agentId, selection))) &&
+          this.present.has(skillFolder(skill.id)),
+      )
   }
 
-  /** 返回所有已启用且已落盘的用户安装技能，供外部 MCP 客户端读取。 */
+  /** External MCP clients have no project. */
   externalSkills(): SessionSkill[] {
     return this.availableForStep().map((skill) => ({
       name: skill.name,
       description: skill.description,
-      dir: path.join(this.store, skillFolder(skill.id), skill.name),
+      dir: this.managedSkillDir(skill),
     }))
   }
 
   /**
    * What an attach of the agent's session gets: skill folders for Codex and Pi, a plugin for
    * Claude Code; with Tutti's own skills when `kettu`, the session reaching Tutti's server, and the skills a
-   * workflow step names in `step`, which its session gets whatever agent does it. Waits for a
-   * sync under way, so the first sessions after a start get what it writes.
+   * workflow step names in this project. Waits for a sync under way before the first session.
    */
   async sessionOptions(
     agentId: AgentId,
     kettu: boolean,
-    step: readonly string[] = [],
+    selection: SkillSelection = {},
     primary: [string, string][] = [],
   ): Promise<Pick<SessionOptions, 'skillRoots' | 'localPlugins'>> {
     await this.syncing
     const harness = harnessOf(agentId)
-    const added = this.stepSkills(agentId, step)
     if (harness === 'codex' || harness === 'pi') {
       return {
         skillRoots: [
           ...(kettu ? this.kettuRoots() : []),
-          ...this.roots(agentId),
+          ...this.roots(agentId, selection),
           ...primary.map(([, dir]) => dir),
-          ...added.map((skill) => path.join(this.store, skillFolder(skill.id))),
         ],
       }
     }
     if (harness === 'claude-code') {
       // An agent added since the last sync, as one found on a first start is.
       if (!this.written.has(agentId)) await this.queued(() => this.writePlugins(agentId))
-      if (added.length > 0 || primary.length > 0) {
-        const plugin = await this.stepPlugin(agentId, kettu, added, primary)
+      const selected = this.selected(agentId, selection)
+      if (primary.length > 0 || selected.some((skill) => !skillFor(skill, agentId))) {
+        const plugin = await this.sessionPlugin(agentId, kettu, selected, primary)
         if (plugin) return { localPlugins: [plugin] }
       }
       const plugin = (kettu ? this.kettuPlugins : this.plugins).get(agentId)
@@ -1258,44 +1288,24 @@ export class MarketSkillsService {
     return {}
   }
 
-  /** The skills a step names that are on and on disk, and that the agent does not get anyway. */
-  private stepSkills(agentId: AgentId, names: readonly string[]): MarketSkill[] {
-    if (names.length === 0) return []
-    return this.deps
-      .settings()
-      .filter(
-        (skill) =>
-          skill.on &&
-          (names.includes(skill.name) || names.includes(skill.id)) &&
-          !skillFor(skill, agentId) &&
-          this.present.has(skillFolder(skill.id)),
-      )
-  }
-
-  /**
-   * Claude Code's plugin for a step's session: the agent's own skills, Tutti's first when `kettu`,
-   * and the step's. Its folder is named by what it adds, so the step's sessions share it.
-   */
-  private async stepPlugin(
+  /** Different selections must never rewrite the links of another session's plugin. */
+  private async sessionPlugin(
     agentId: AgentId,
     kettu: boolean,
-    added: readonly MarketSkill[],
+    selected: readonly MarketSkill[],
     primary: [string, string][],
   ): Promise<string | null> {
-    const ids = new Set(added.map((skill) => skill.id))
+    const market: [string, string][] = selected.map((skill) => [
+      skill.name,
+      this.managedSkillDir(skill),
+    ])
     const key = createHash('sha256')
-      .update(JSON.stringify([kettu, [...ids].sort(), primary]))
+      .update(JSON.stringify([kettu, market, primary]))
       .digest('hex')
       .slice(0, 12)
     const folder = path.join(this.root, 'claude', `${skillFolder(agentId)}-step-${key}`)
     const made = new Map<AgentId, string>()
     await this.queued(async () => {
-      const market: [string, string][] = []
-      for (const skill of this.deps.settings()) {
-        const dir = skillFolder(skill.id)
-        if (!this.present.has(dir) || (!skillFor(skill, agentId) && !ids.has(skill.id))) continue
-        market.push([skill.name, path.join(this.store, dir, skill.name)])
-      }
       const own = kettu ? this.deps.ownSkills?.() : undefined
       const first = own ? this.kettuDirs(own) : []
       try {
@@ -1303,7 +1313,7 @@ export class MarketSkillsService {
         for (const [name, dir] of primary) if (!links.has(name)) links.set(name, dir)
         await this.writeClaudePlugin(made, agentId, folder, links)
       } catch (error) {
-        this.deps.log('warn', `Could not write a step's skills: ${(error as Error).message}`)
+        this.deps.log('warn', `Could not write a session's skills: ${(error as Error).message}`)
       }
     })
     return made.get(agentId) ?? null
@@ -1335,6 +1345,10 @@ export class MarketSkillsService {
   }
 
   private async syncNow(): Promise<void> {
+    // Disabled agents may be re-enabled after the project choice changed.
+    this.written.clear()
+    this.plugins.clear()
+    this.kettuPlugins.clear()
     const flags = this.deps.ownSkills?.()
     if (flags) {
       try {
@@ -1388,12 +1402,10 @@ export class MarketSkillsService {
    * skills first, for a session that reaches Tutti's server. Both are named `kettu`.
    */
   private async writeClaudePlugins(agentId: AgentId): Promise<void> {
-    const market: [string, string][] = []
-    for (const skill of this.deps.settings()) {
-      const dir = skillFolder(skill.id)
-      if (!skillFor(skill, agentId) || !this.present.has(dir)) continue
-      market.push([skill.name, path.join(this.store, dir, skill.name)])
-    }
+    const market: [string, string][] = this.selected(agentId, {}).map((skill) => [
+      skill.name,
+      this.managedSkillDir(skill),
+    ])
     const folder = path.join(this.root, 'claude', skillFolder(agentId))
     await this.writeClaudePlugin(this.plugins, agentId, folder, linkNames([], market))
     const own = this.deps.ownSkills?.()

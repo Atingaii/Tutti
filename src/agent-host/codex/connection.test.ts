@@ -573,6 +573,39 @@ describe('sessions', () => {
       vi.useRealTimers()
     })
 
+    it('offers only the selected gateway catalog and keeps its active model', async () => {
+      const { connection, server, value } = await connect()
+      const calls: string[] = []
+      value.gatewayModels = async (target) => {
+        calls.push(target)
+        return {
+          configured: [{ id: 'manual', name: 'My model' }],
+          discovered: [{ id: 'new', name: 'New', contextWindow: null }],
+          complete: true,
+        }
+      }
+      server.on('thread/start', () =>
+        threadResponse('gateway', { modelProvider: 'work', model: 'current' }),
+      )
+      const read = await connection.newSession('/project', { hidden: 'options' })
+      expect(valuesOf(read.config)).toEqual(['current', 'manual', 'new'])
+      expect(modelOption(read.config)?.choices?.[1]?.name).toBe('My model')
+      const picked = await connection.setConfigOption(read.sessionId, 'model', 'new')
+      expect(modelOption(picked)?.value).toBe('new')
+      server.on('thread/start', () => threadResponse('official'))
+      const official = await connection.newSession('/project', { officialProviderIsolation: true })
+      expect(valuesOf(official.config)).not.toContain('new')
+      server.on('thread/start', () => threadResponse('other', { modelProvider: 'work' }))
+      const managed = await connection.newSession('/project', {
+        providerLaunch: {
+          env: {},
+          codexThreadConfig: { modelProvider: 'kettu_test', model: 'other', config: {} },
+        },
+      })
+      expect(valuesOf(managed.config)).not.toContain('new')
+      expect(calls).toEqual(['work'])
+    })
+
     it('lists a model added since in a read of the options, and takes a pick of it', async () => {
       const { server, connection } = await connect()
       const listed = [...FAKE_MODELS]
@@ -718,6 +751,87 @@ describe('sessions', () => {
     ])
     const methods = server.requests.map((request) => request.method)
     expect(methods.indexOf('skills/extraRoots/set')).toBeLessThan(methods.indexOf('thread/start'))
+  })
+
+  it('selects each thread’s skill roots again for skill reads and turns', async () => {
+    const { server, connection } = await connect()
+    let roots: unknown
+    server.on('skills/extraRoots/set', (params) => {
+      roots = params.extraRoots
+      return {}
+    })
+    const a = await connection.newSession('/a', { skillRoots: [] })
+    const b = await connection.newSession('/b', { skillRoots: ['/skills/review'] })
+    await connection.readContextEstimates(a.sessionId, '/a')
+    expect(roots).toEqual([])
+    await connection.readContextEstimates(b.sessionId, '/b')
+    expect(roots).toEqual(['/skills/review'])
+    const prompt = connection.prompt(a.sessionId, [{ type: 'text', text: 'hello' }])
+    await until(() => server.sent('turn/start').length === 1)
+    server.notify('turn/completed', { threadId: a.sessionId, turn: turn('turn-1', 'completed') })
+    await prompt
+    expect(roots).toEqual([])
+  })
+
+  it('opens concurrent projects with their own roots and refuses a failed switch', async () => {
+    const { server, connection } = await connect()
+    let roots: unknown
+    server.on('skills/extraRoots/set', (params) => {
+      roots = params.extraRoots
+      return {}
+    })
+    const opened = new Map<unknown, unknown>()
+    server.on('thread/start', ({ cwd }) => {
+      opened.set(cwd, roots)
+      return threadResponse(String(cwd))
+    })
+    await Promise.all([
+      connection.newSession('/a', { skillRoots: ['/skills/a'] }),
+      connection.newSession('/b', { skillRoots: ['/skills/b'] }),
+    ])
+    expect(opened.get('/a')).toEqual(['/skills/a'])
+    expect(opened.get('/b')).toEqual(['/skills/b'])
+    server.on('skills/extraRoots/set', () => {
+      throw new FakeRpcError(-32000, 'switch failed')
+    })
+    await expect(connection.newSession('/c', { skillRoots: [] })).rejects.toThrow(/switch failed/)
+    expect(opened.has('/c')).toBe(false)
+  })
+
+  it('can still start on Codex versions without extra skill roots', async () => {
+    const { server, connection } = await connect()
+    server.on('skills/extraRoots/set', () => {
+      throw new FakeRpcError(-32601, 'method not found')
+    })
+    await connection.newSession('/project', { skillRoots: ['/skills/a'] })
+    await connection.newSession('/other', { skillRoots: [] })
+    expect(server.sent('thread/start')).toHaveLength(2)
+  })
+
+  it('keeps each project’s commands when root switches notify other threads', async () => {
+    const { server, connection } = await connect()
+    let changes = 0
+    server.on('skills/extraRoots/set', ({ extraRoots }) => {
+      const name = (extraRoots as string[])[0]!.slice(1)
+      server.skills = [{ name, description: name, path: `/${name}/SKILL.md`, enabled: true }]
+      if (++changes < 20) server.notify('skills/changed', {})
+      return {}
+    })
+    const a = await connection.newSession('/a', { skillRoots: ['/review'] })
+    const b = await connection.newSession('/b', { skillRoots: ['/deploy'] })
+    const first = threadTarget()
+    const second = threadTarget()
+    connection.register(a.sessionId, first.target)
+    connection.register(b.sessionId, second.target)
+    const skills = (target: typeof first) =>
+      target
+        .thread()
+        .session.commands.map((c) => c.name)
+        .filter((name) => name.startsWith('$'))
+    await until(() => skills(first).length > 0 && skills(second).length > 0)
+    expect(skills(first)).toEqual(['$review'])
+    expect(skills(second)).toEqual(['$deploy'])
+    expect(changes).toBeLessThan(20)
   })
 
   it('passes the Marketplace’s servers in the thread config, leaving out SSE, which Codex lacks', async () => {
@@ -2752,6 +2866,47 @@ describe('forks', () => {
 })
 
 describe('a replay', () => {
+  it('keeps nested parentheses in embedded paths and brackets in linked names', async () => {
+    const { server, connection } = await connect()
+    const embedded = 'file:///project/(drafts)/guide%20(2).txt'
+    const linked = 'file:///project/%5Bslug%5D.tsx'
+    const content = userInputs([
+      { type: 'text', text: 'Review' },
+      {
+        type: 'resource',
+        resource: { uri: embedded, mimeType: 'text/plain', text: 'sample content' },
+      },
+      { type: 'resource_link', name: '[slug].tsx', uri: linked },
+    ])
+    server.history.set('thread-old', [
+      { turnId: 'turn-1', item: { type: 'userMessage', id: 'u1', content } },
+    ])
+    const t = threadTarget()
+    t.state.replaying = true
+    connection.register('thread-old', t.target)
+    await connection.loadSession('thread-old', '/project')
+    expect(t.entries()).toMatchObject([
+      {
+        kind: 'user',
+        content: [
+          { type: 'text', text: 'Review' },
+          {
+            ref: {
+              kind: 'attachment',
+              attachment: { uri: embedded, name: 'guide (2).txt', sent: 'embedded' },
+            },
+          },
+          {
+            ref: {
+              kind: 'attachment',
+              attachment: { uri: linked, name: '[slug].tsx', sent: 'linked' },
+            },
+          },
+        ],
+      },
+    ])
+  })
+
   it('replays the history with attachments back as Tutti sent them', async () => {
     const { server, connection } = await connect()
     const png = 'iVBORw0KGgo='
@@ -2908,9 +3063,140 @@ describe('hidden sessions', () => {
 })
 
 describe('side questions', () => {
-  it('forks the thread as it stands, read only, with its tools but none auto-allowed', async () => {
+  it('keeps side turns read-only across parent permission changes and denies tool grants', async () => {
+    const { server, connection } = await connect()
+    const parent = await connection.newSession('/project', { fullAccess: true })
+    for (const [index, mode] of ['agent-full-access', 'workspace-write'].entries()) {
+      await connection.setConfigOption(parent.sessionId, 'mode', mode)
+      const asking = connection.sideQuestion(
+        parent.sessionId,
+        { question: 'Why?', history: [], ...(index === 1 ? { effort: 'low' } : {}) },
+        { text: () => {}, step: () => {} },
+        new AbortController().signal,
+      )
+      const n = 2 * index + 1
+      await until(() => server.sent('turn/start').length === n)
+      const side = server.sent('turn/start')[n - 1] as { threadId: string }
+      expect(side.threadId).not.toBe(parent.sessionId)
+      expect(side).toMatchObject({
+        approvalPolicy: 'never',
+        sandboxPolicy: { type: 'readOnly', networkAccess: false },
+        approvalsReviewer: 'user',
+        collaborationMode: { mode: 'default' },
+      })
+      const { answer } = server.request('item/fileChange/requestApproval', {
+        threadId: side.threadId,
+        turnId: `turn-${n}`,
+        itemId: 'change',
+      })
+      expect(await answer).toEqual({ decision: 'decline' })
+      server.notify('turn/completed', {
+        threadId: side.threadId,
+        turn: turn(`turn-${n}`, 'completed'),
+      })
+      await asking
+      const main = connection.prompt(parent.sessionId, [{ type: 'text', text: 'Continue' }])
+      await until(() => server.sent('turn/start').length === n + 1)
+      expect(server.sent('turn/start')[n]).toMatchObject({
+        threadId: parent.sessionId,
+        sandboxPolicy: { type: index === 0 ? 'dangerFullAccess' : 'workspaceWrite' },
+        approvalPolicy: index === 0 ? 'never' : 'on-request',
+      })
+      server.notify('turn/completed', {
+        threadId: parent.sessionId,
+        turn: turn(`turn-${n + 1}`, 'completed'),
+      })
+      await main
+    }
+  })
+
+  it('rejects a side fork that points back at the parent without prompting or removing it', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/project', { fullAccess: true })
+    server.on('thread/fork', () => threadResponse(opened.sessionId))
+    await expect(
+      connection.sideQuestion(
+        opened.sessionId,
+        { question: 'Where?', history: [] },
+        { text: () => {}, step: () => {} },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow()
+    expect(server.sent('turn/start')).toHaveLength(0)
+    expect(server.sent('thread/unsubscribe')).toHaveLength(0)
+    const main = connection.prompt(opened.sessionId, [{ type: 'text', text: 'Continue' }])
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({
+      threadId: opened.sessionId,
+      sandboxPolicy: { type: 'dangerFullAccess' },
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await main
+  })
+
+  it('also isolates a carried side question opened in a new hidden session', async () => {
+    const { server, connection } = await connect()
+    const opened = await connection.newSession('/reports', { hidden: 'side', fullAccess: true })
+    expect(server.sent('thread/start')[0]).toMatchObject({
+      ephemeral: true,
+      sandbox: 'read-only',
+      config: { features: { multi_agent: false } },
+    })
+    const response = connection.collect(opened.sessionId, 'Question with carried context')
+    await until(() => server.sent('turn/start').length === 1)
+    expect(server.sent('turn/start')[0]).toMatchObject({
+      approvalPolicy: 'never',
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    })
+    server.notify('turn/completed', {
+      threadId: opened.sessionId,
+      turn: turn('turn-1', 'completed'),
+    })
+    await response
+  })
+
+  it('does not forward parent grants or approvals through a side fork to descendants', async () => {
+    const { server, connection } = await connect()
+    const parent = await connection.newSession('/project')
+    const result = connection.sideQuestion(
+      parent.sessionId,
+      { question: 'Why?', history: [] },
+      { text: () => {}, step: () => {} },
+      new AbortController().signal,
+    )
+    await until(() => server.sent('turn/start').length === 1)
+    const side = server.sent('turn/start')[0] as { threadId: string }
+    server.notify('thread/started', {
+      thread: { ...threadResponse(side.threadId).thread, parentThreadId: parent.sessionId },
+    })
+    server.notify('thread/started', {
+      thread: { ...threadResponse('descendant').thread, parentThreadId: side.threadId },
+    })
+    const recipient = threadTarget(() => ({ optionId: 'allow_once' }))
+    connection.register('descendant', recipient.target)
+    await connection.setConfigOption(parent.sessionId, 'mode', 'agent-full-access')
+    const updates = server.sent('thread/settings/update')
+    expect(updates.map((params) => params.threadId)).toEqual([parent.sessionId])
+    const change = server.request('item/fileChange/requestApproval', {
+      threadId: 'descendant',
+      turnId: 'child-turn',
+      itemId: 'edit',
+    })
+    expect(await change.answer).toEqual({ decision: 'decline' })
+    expect(recipient.requests).toHaveLength(0)
+    server.notify('turn/completed', { threadId: side.threadId, turn: turn('turn-1', 'completed') })
+    await result
+  })
+
+  it('forks read-only with MCP and delegation disabled even for servers outside Tutti', async () => {
     const { server, connection } = await connect()
     const opened = await connection.newSession('/project')
+    server.on('config/read', () => ({
+      config: { mcp_servers: { local: { command: 'example' } } },
+    }))
     const texts: string[] = []
     const steps: SideChatStep[] = []
     const asking = connection.sideQuestion!(
@@ -2948,7 +3234,11 @@ describe('side questions', () => {
     // Without a last turn Codex forks the history as it stands, a running turn's done parts too.
     expect(fork).not.toHaveProperty('lastTurnId')
     expect(server.sent('thread/turns/list')).toEqual([])
-    expect(fork.config.mcp_servers.kettu).not.toHaveProperty('tools')
+    expect(fork.config.mcp_servers).toEqual({
+      kettu: { enabled: false, url: 'http://127.0.0.1:1/mcp' },
+      local: { enabled: false, command: 'example' },
+    })
+    expect(fork.config).toMatchObject({ features: { multi_agent: false } })
     // Keep parent `developerInstructions` intact for prompt caching; place `SIDE_INSTRUCTIONS` in
     // the forked user turn instead.
     expect(fork.developerInstructions).toBe('Tutti tools.')

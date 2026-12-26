@@ -2,9 +2,10 @@
 // the host's key and the settings, starts the hosts and stops them in order. It alone writes the
 // settings, so a change from the CLI comes through the control socket and applies at once.
 
+import { resolveExternalMcpSettings } from '@shared/external-mcp'
 import { OWN_RELAY_SYNC_BACKEND_ID, type ConfigSyncBackendOption } from '@shared/config-sync'
 import { bundleForDevice, ReportShelf } from '@shared/log/report-bundle'
-import { chmod, readdir, rm } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DEBUG_OFF, DEBUG_PORTS_FILE, type DebugStatus } from '@shared/debug'
@@ -85,18 +86,19 @@ import type { RemoteIdentity } from '../main/remote-identity'
 import { SettingsStore } from '../main/settings'
 import { answerSettingsCall } from '../main/settings-call'
 import { answerThemeCall } from '../main/theme-call'
-import { SettingsError } from '../main/settings-schema'
+import {
+  flushDaemonSettings,
+  requireWritableDaemonSettings,
+  saveDaemonSettings,
+} from './settings-guard'
 import { createDaemonAccountAttacher } from './account'
 import { startupWorkspaceBinding, workspaceAccountFile } from './workspace'
 import { startDaemonAdmin } from './admin'
 import {
-  callControl,
   ControlError,
-  NotRunning,
   serveControl,
   type ControlConnection,
   type ControlHandlers,
-  type ControlServer,
   type DaemonBusyWorkReport,
   type DaemonStatus,
   type DirectReport,
@@ -107,6 +109,9 @@ import {
 import { detectServiceCgroupProcesses, mergeBusyTerminals } from './cgroup-processes'
 import { isUnavailable, type HostTimings } from './forked-host'
 import { Hosts } from './hosts'
+import { claimControlSocket } from './control-socket'
+import { DaemonLifetime } from './lifecycle'
+import { pendingExternalMcpStatus, shouldRetryExternalMcpBind } from './mcp-cli'
 import { takeDebugRun } from './debug'
 import {
   keyIsPrivate,
@@ -126,6 +131,8 @@ import { clearReports, daemonReport, reportsFolder, submitBundle } from './probl
 import { DaemonUpdater } from './remote-updater'
 import { readSshPort, writeSshPort } from './ssh-port'
 import { createStorageCleanupService } from '../main/storage-cleanup'
+
+export { AlreadyRunning } from './control-socket'
 
 const log = createLogger('daemon')
 
@@ -156,6 +163,21 @@ export function parseWebAdminEnv(raw: string): boolean | null {
   }
 }
 
+export function applyDaemonEnvSettings(
+  settings: SettingsStore,
+  env: NodeJS.ProcessEnv,
+  logger: Pick<typeof log, 'error'>,
+): void {
+  const portText = env[DIRECT_PORT_ENV]?.trim()
+  const port = portText ? parsePort(portText) : undefined
+  if (port === null)
+    logger.error(`${DIRECT_PORT_ENV} must be a port from 1024 to 65535. Ignoring it.`)
+  const adminText = env[WEB_REMOTE_ADMIN_ENV]?.trim()
+  const admin = adminText ? parseWebAdminEnv(adminText) : undefined
+  if (admin === null) logger.error(`${WEB_REMOTE_ADMIN_ENV} must be on/off or 1/0. Ignoring it.`)
+  settings.setStartupRemote(port ?? undefined, admin ?? undefined)
+}
+
 /** How long `kettu verbose on` keeps the detailed records on, as the app's switch. */
 const VERBOSE_MS = 24 * 60 * 60 * 1000
 /** setTimeout holds at most about 24.8 days. */
@@ -170,18 +192,7 @@ export interface DaemonOptions {
   /** `kettu run --debug`; a marker `kettu restart --debug` left asks for the same. */
   debug: boolean
   timings?: HostTimings
-}
-
-/** Something already listens on the data folder's control socket. */
-export class AlreadyRunning extends Error {
-  constructor(readonly pid: number | null) {
-    super(
-      pid === null
-        ? 'Something already listens on the control socket'
-        : `A Tutti daemon is already running on this data folder (pid ${pid})`,
-    )
-    this.name = 'AlreadyRunning'
-  }
+  signal?: AbortSignal
 }
 
 export interface RunningDaemon {
@@ -189,29 +200,6 @@ export interface RunningDaemon {
   stop(): Promise<void>
   /** 无头守护进程托管的 Tier 3 原生插件运行时（自动屏蔽桌面专属插件）。 */
   readonly nativePlugins: DaemonNativePlugins
-}
-
-/** Listens on the control socket, the lock on the data folder, unless a daemon answers on it. */
-async function claimControlSocket(
-  socketPath: string,
-  serve: () => Promise<ControlServer>,
-): Promise<ControlServer> {
-  let pid: number | null = null
-  try {
-    pid = (await callControl(socketPath, 'status', undefined, 5000)).pid
-  } catch (error) {
-    // Anything else listens but does not answer as a daemon would, so it is left alone.
-    if (!(error instanceof NotRunning)) throw new AlreadyRunning(null)
-  }
-  if (pid !== null) throw new AlreadyRunning(pid)
-  // Left by a daemon that was killed.
-  await rm(socketPath, { force: true })
-  try {
-    return await serve()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') throw new AlreadyRunning(null)
-    throw error
-  }
 }
 
 function debugFile(): string | null {
@@ -254,13 +242,26 @@ async function clearDaemonVerboseRecords(folder: string): Promise<void> {
 }
 
 export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon> {
+  const lifetime = new DaemonLifetime(log)
+  try {
+    return await launchDaemon(options, lifetime)
+  } catch (error) {
+    await lifetime.close().catch(() => {})
+    throw error
+  }
+}
+
+async function launchDaemon(
+  options: DaemonOptions,
+  lifetime: DaemonLifetime,
+): Promise<RunningDaemon> {
+  options.signal?.throwIfAborted()
   const startedAt = Date.now()
   await prepareDataFolder(options.dataPath)
   const workspace = await startupWorkspaceBinding(options.dataPath)
   if (workspace && (process.platform !== 'linux' || process.getuid?.() === 0)) {
     throw new Error('The workspace daemon must run as its Linux user')
   }
-  let stopping = false
   let hosts: Hosts | null = null
   let account: Account | null = null
   let marketplaceSignIn: Account | null = null
@@ -268,10 +269,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   let debugPorts: DebugPortsFile | null = null
 
   const starting = (): Hosts => {
+    if (lifetime.stopping) throw new ControlError('unavailable', 'The daemon is stopping')
     if (!hosts) throw new ControlError('unavailable', 'The daemon is starting')
     return hosts
   }
   const runSyncAction = async <T>(run: (service: ConfigSyncService) => Promise<T>): Promise<T> => {
+    if (lifetime.stopping) throw new ControlError('unavailable', 'The daemon is stopping')
     if (!configSync) throw new ControlError('unavailable', 'Cloud sync is starting')
     try {
       return await run(configSync)
@@ -280,12 +283,20 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       throw new ControlError('unavailable', error instanceof Error ? error.message : String(error))
     }
   }
+  // The device sync snapshot must contain only the saved relay and its key.
+  let runtimeRelay: { url: string; pin: string | null; key: string } | null = null
+  let relaySelected = false
   // Set once the settings and the keys are read: checks the owner's relay and switches to it.
   let ownRelay: ((input: OwnRelayInput) => Promise<OwnRelayCheck>) | null = null
   const useOwn = (input: OwnRelayInput): Promise<OwnRelayCheck> => {
     if (workspace) throw new ControlError('unavailable', 'The workspace manages this relay')
+    if (lifetime.stopping) throw new ControlError('unavailable', 'The daemon is stopping')
     if (!ownRelay) throw new ControlError('unavailable', 'The daemon is starting')
-    return ownRelay(input)
+    requireWritableDaemonSettings(settings)
+    return ownRelay(input).then(async (result) => {
+      if (result.ok) await flushDaemonSettings(settings)
+      return result
+    })
   }
   // Only the connection that opened a code may answer for it.
   const codeOwners = new Map<number, ControlConnection>()
@@ -422,11 +433,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     'direct.port': async ({ port }) => {
       const running = starting()
       const before = running.directStatus()
-      if (port !== settings.get().remote.direct.port) {
-        changeSettings({ remote: { direct: { port } } })
-      } else if (before?.state === 'listening') {
-        return directReport()
-      } else {
+      const samePort = port === settings.get().remote.direct.port
+      await saveDaemonSettings(settings, { remote: { direct: { port } } })
+      if (samePort) {
+        if (before?.state === 'listening') return directReport()
         running.retryDirect()
       }
       await running.directSettled(before)
@@ -441,7 +451,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       if (own.length >= MAX_OWN_ADDRESSES) {
         throw new ControlError('invalid_params', `You can add up to ${MAX_OWN_ADDRESSES} addresses`)
       }
-      changeSettings({ remote: { direct: { addresses: [...own, address] } } })
+      await saveDaemonSettings(settings, { remote: { direct: { addresses: [...own, address] } } })
       return directReport()
     },
     'direct.remove': async (address) => {
@@ -451,12 +461,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       if (kept.length === own.length) {
         throw new ControlError('not_found', 'This address is not in the list')
       }
-      changeSettings({ remote: { direct: { addresses: kept } } })
+      await saveDaemonSettings(settings, { remote: { direct: { addresses: kept } } })
       return directReport()
     },
     'direct.web': async ({ enabled }) => {
       starting()
-      changeSettings({ remote: { direct: { web: enabled } } })
+      await saveDaemonSettings(settings, { remote: { direct: { web: enabled } } })
       return directReport()
     },
     'web-admin.get': async () => {
@@ -465,7 +475,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     },
     'web-admin.set': async ({ enabled }) => {
       starting()
-      changeSettings({ remote: { webRemoteAdmin: enabled } })
+      await saveDaemonSettings(settings, { remote: { webRemoteAdmin: enabled } })
       return webAdminReport()
     },
     'terminal.get': async () => {
@@ -475,7 +485,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     'terminal.set': async () => {
       starting()
       // 已配对设备默认始终允许使用终端，保留旧控制命令兼容但不再写入禁用态
-      changeSettings({ remote: { terminal: true } })
+      await saveDaemonSettings(settings, { remote: { terminal: true } })
       return terminalReport()
     },
     'relay.get': async () => starting().relayReport(),
@@ -495,7 +505,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       }
       if (official !== undefined) remotePatch.relay = official
       if (own !== undefined) remotePatch.ownRelayEnabled = own
-      changeSettings({ remote: remotePatch })
+      await saveDaemonSettings(settings, { remote: remotePatch })
+      if (remotePatch.ownRelayEnabled !== undefined) clearRuntimeRelay()
       return running.relayReport()
     },
     'proxy.get': async () => {
@@ -504,20 +515,26 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     },
     'proxy.set': async ({ proxy }) => {
       starting()
-      changeSettings({ proxy })
+      await saveDaemonSettings(settings, { proxy })
       syncProcessProxy()
-      await settings.flush()
       return proxyReport()
     },
     'report.build': async ({ request }) =>
       daemonReport(
         starting(),
-        { version: options.version, dataPath: options.dataPath, settings: settings.get() },
+        {
+          version: options.version,
+          dataPath: options.dataPath,
+          settings: settings.get(),
+          settingsWarning: settings.cannotSaveReason,
+        },
         request,
       ),
     'verbose.set': async ({ on }) => {
       starting()
-      changeSettings({ diagnostics: { verboseUntil: on ? Date.now() + VERBOSE_MS : null } })
+      await saveDaemonSettings(settings, {
+        diagnostics: { verboseUntil: on ? Date.now() + VERBOSE_MS : null },
+      })
       return { until: settings.get().diagnostics.verboseUntil }
     },
     'account.reload': async () => {
@@ -553,15 +570,26 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     },
     'mcp.external.set': async (patch) => {
       const running = starting()
+      const previous = resolveExternalMcpSettings(settings.get().mcp.kettu.external)
       if (Object.keys(patch).length > 0) {
-        changeSettings({ mcp: { kettu: { external: patch } } })
+        const save = saveDaemonSettings(settings, { mcp: { kettu: { external: patch } } })
+        const applied = settings.get().mcp.kettu.external
+        try {
+          await save
+        } catch (error) {
+          if (!settings.cannotSaveReason && settings.get().mcp.kettu.external === applied) {
+            settings.update({ mcp: { kettu: { external: previous } } })
+          }
+          throw error
+        }
       }
-      const status = await running.externalMcpStatus(false)
-      if (!status) throw new ControlError('unavailable', 'Agent host is not ready yet')
-      return status
+      const next = settings.get().mcp.kettu.external
+      const retry = shouldRetryExternalMcpBind(previous, next, patch)
+      const status = await running.externalMcpStatus(false, 10_000, retry, 10_000)
+      return status ?? pendingExternalMcpStatus(next)
     },
     'mcp.external.rotateToken': async () => {
-      const status = await starting().externalMcpStatus(true)
+      const status = await starting().externalMcpStatus(true, 10_000, false, 10_000)
       if (!status) throw new ControlError('unavailable', 'Agent host is not ready yet')
       return status
     },
@@ -595,52 +623,40 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       }
     },
   }
-  const server = await claimControlSocket(options.controlSocket, () =>
-    serveControl(options.controlSocket, handlers, (message) => log.warn(message)),
+  const claimed = await claimControlSocket(options.controlSocket, (bindPath) =>
+    serveControl(bindPath, handlers, (message) => log.warn(message)),
   )
-
-  let settings: SettingsStore
-  let identity: RemoteIdentity
+  lifetime.release = () => claimed.release()
+  options.signal?.throwIfAborted()
+  const identity = await loadHostKey(options.dataPath, (message) => log.warn(message))
+  const settings = await SettingsStore.load(options.dataPath, { preserveInvalid: true })
+  lifetime.stores.set('settings', () =>
+    settings.flush({ throwOnError: !settings.cannotSaveReason }),
+  )
+  applyDaemonEnvSettings(settings, options.env, log)
+  const sshPort = await readSshPort(options.dataPath)
+  if (!settings.get().remote.enabled) settings.update({ remote: { enabled: true } })
+  await clearReports(options.dataPath)
   let relayKey: RemoteIdentity | null = null
   let deviceKey: RemoteIdentity | null = null
-  let sshPort: number | null
-  try {
-    await chmod(options.controlSocket, 0o600)
-    identity = await loadHostKey(options.dataPath, (message) => log.warn(message))
-    settings = await SettingsStore.load(options.dataPath)
-    // A container publishes a port chosen before it starts, which a random one cannot be.
-    const wantedPort = options.env[DIRECT_PORT_ENV]?.trim()
-    if (wantedPort) {
-      const port = parsePort(wantedPort)
-      if (port === null) {
-        log.error(`${DIRECT_PORT_ENV} must be a port from 1024 to 65535; it is ignored`)
-      } else if (port !== settings.get().remote.direct.port) {
-        settings.update({ remote: { direct: { port } } })
-      }
-    }
-    const wantedWebAdmin = options.env[WEB_REMOTE_ADMIN_ENV]?.trim()
-    if (wantedWebAdmin) {
-      const enabled = parseWebAdminEnv(wantedWebAdmin)
-      if (enabled === null) {
-        log.error(`${WEB_REMOTE_ADMIN_ENV} must be on/off or 1/0; it is ignored`)
-      } else if (enabled !== settings.get().remote.webRemoteAdmin) {
-        settings.update({ remote: { webRemoteAdmin: enabled } })
-      }
-    }
-    sshPort = await readSshPort(options.dataPath)
-    // The daemon always serves devices; the first run picks the direct connections' port, which
-    // hold on while the relay is not in use.
-    if (!settings.get().remote.enabled) settings.update({ remote: { enabled: true } })
-    await clearReports(options.dataPath)
-  } catch (error) {
-    await release(server, options.controlSocket)
-    throw error
-  }
   // The text main's modules write follows the daemon's language, as its hosts' does.
   const systemLocale = matchLocale([Intl.DateTimeFormat().resolvedOptions().locale])
   setLocale(resolveLocale(settings.get().general.language, systemLocale))
+  function runtimeSettings() {
+    const saved = settings.get()
+    if (!runtimeRelay) return saved
+    const { url, pin } = runtimeRelay
+    return { ...saved, remote: { ...saved.remote, ownRelayEnabled: true, ownRelay: { url, pin } } }
+  }
+  function clearRuntimeRelay(): void {
+    relaySelected = true
+    if (!runtimeRelay) return
+    runtimeRelay = null
+    syncProcessProxy()
+    hosts?.settingsChanged(new Set(['remote']))
+  }
   const syncProcessProxy = (): void => {
-    const current = settings.get()
+    const current = runtimeSettings()
     applyDaemonProcessProxy(current.proxy, options.env, ownRelayBypassUrl(current))
   }
   syncProcessProxy()
@@ -689,6 +705,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // `kettu login` writes the sign-in; the daemon refreshes its tokens for the relay from it.
   const hostName = (): string => settings.get().remote.name?.trim() || os.hostname()
   let relayToken: RelayToken | null = null
+  lifetime.stop.set('sync', () => configSync?.stop())
+  lifetime.stop.set('relay', () => relayToken?.stop())
+  lifetime.stop.set('account', () => account?.stop())
+  if (workspace) lifetime.stop.set('marketplace', () => marketplaceSignIn?.stop())
+  options.signal?.throwIfAborted()
   let relayCredential: string | null = null
   const loadSignIn = (base: string, file: string, changed: () => void): Promise<Account> => {
     const accountLog = createLogger('account')
@@ -790,6 +811,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ...(options.debug || marked ? { [INSPECT_ENV]: '1' } : {}),
   }
   delete hostEnv[SERVICE_ENV]
+  delete hostEnv[RELAY_LINK_ENV]
   const reportShelf = new ReportShelf(reportsFolder(options.dataPath))
   // The data folder is the user's alone, which is all that guards the keys without encryption.
   const marketKeys = await MarketKeys.load({
@@ -800,6 +822,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     changed: (contents) => hosts?.marketKeysChanged(contents),
     log: createLogger('market-keys'),
   })
+  lifetime.stores.set('marketplace', () => marketKeys.flush())
   const sshSecrets = await SshSecretsStore.load({
     file: sshSecretsFile(options.dataPath),
     cipher: null,
@@ -816,6 +839,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     log: createLogger('ssh-vault'),
   })
   const sshAudit = new SshAuditLog(sshAuditFile(options.dataPath), createLogger('ssh-audit'))
+  lifetime.stores.set('SSH audit', () => sshAudit.flush())
+  options.signal?.throwIfAborted()
   const nativePlugins = createDaemonNativePlugins({
     dataPath: options.dataPath,
     version: options.version,
@@ -823,6 +848,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     env: options.env,
     log: createLogger('native-plugins'),
   })
+  lifetime.services.set('native plugins', () => nativePlugins.dispose())
   registerProtocolBridge(nativePlugins, { appVersion: options.version })
   await nativePlugins.init().catch((error: unknown) => {
     log.warn(
@@ -854,7 +880,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       fetch: proxiedFetch(
         () => settings.get().proxy,
         options.env,
-        () => ownRelayBypassUrl(settings.get()),
+        () => ownRelayBypassUrl(runtimeSettings()),
       ),
       withToken: (run) =>
         signed
@@ -875,7 +901,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       arch: process.arch,
       ...(daemonUser ? { user: daemonUser } : {}),
     },
-    settings: () => settings.get(),
+    settings: runtimeSettings,
     marketKeys: () => marketKeys.contentsForHost(),
     sshVault: () => sshVault.snapshot(),
     sshSecrets: () => sshSecrets.pushPayload(),
@@ -927,7 +953,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       return (await newHostKey(options.dataPath)).privateKey
     },
     relayKey: relayKey?.privateKey ?? null,
-    accessKey: () => accessKey,
+    accessKey: () => runtimeRelay?.key ?? accessKey,
     newRelayKey: async () => {
       if (workspace) throw new Error('The workspace manages this computer’s identity')
       return (await newRelayHostKey(options.dataPath)).privateKey
@@ -1010,6 +1036,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ownRelayCapsChanged: () => void configSync?.onAccountChanged(),
   })
   hosts = running
+  lifetime.services.set('hosts', () => running.stop())
   if (account) {
     const signed = account
     const mainRelay = new RelayFeatures(() => readRelayFeatures(relayUrl))
@@ -1034,10 +1061,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
         accessKey = key
       },
       current: () => settings.get().remote.ownRelay,
-      apply: (own) => settings.useOwnRelay(own),
+      apply: (own) => {
+        settings.useOwnRelay(own)
+        clearRuntimeRelay()
+      },
       changed: () => running.relayChanged(),
       check: async (opts) => {
         const checked = await checkRelayHere(opts)
+        if (lifetime.stopping) throw new ControlError('unavailable', 'The daemon is stopping')
         if (checked.ok) running.seedOwnRelayFeatures(checked.url, checked.pin, checked.features)
         return checked
       },
@@ -1045,7 +1076,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const updaterFetch = proxiedFetch(
     () => settings.get().proxy,
     options.env,
-    () => ownRelayBypassUrl(settings.get()),
+    () => ownRelayBypassUrl(runtimeSettings()),
   )
   const themesDir = path.join(options.dataPath, 'themes')
   const themeTweaksDir = path.join(options.dataPath, 'theme-tweaks')
@@ -1085,6 +1116,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     encrypt: async (text) => text,
     decrypt: async (encoded) => encoded,
   })
+  lifetime.stores.set('sharing', () => sharingStore.flush())
+  options.signal?.throwIfAborted()
   const configSyncLog = createLogger('config-sync')
   const resolvedDaemonDeviceId =
     (await loadAccountDeviceId(options.dataPath, (message) => configSyncLog.warn(message)).catch(
@@ -1101,11 +1134,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   }
   const ownRelaySyncConfig = () => {
     if (workspace) return null
-    const { ownRelayEnabled, ownRelay } = settings.get().remote
+    const { ownRelayEnabled, ownRelay } = runtimeSettings().remote
     return resolveOwnRelaySyncConfig({
       ownRelayEnabled,
       ownRelay,
-      accessKey,
+      accessKey: runtimeRelay?.key ?? accessKey,
       features: ownRelay ? running.ownRelayFeatures(ownRelay.url, ownRelay.pin) : null,
       createFetch: createPinnedRelayFetch,
     })
@@ -1289,7 +1322,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     service: options.env[SERVICE_ENV] === '1',
     env: options.env,
     proxy: () => settings.get().proxy,
-    ownRelayUrl: () => ownRelayBypassUrl(settings.get()),
+    ownRelayUrl: () => ownRelayBypassUrl(runtimeSettings()),
     logDir: logFolder(),
     releaseOptions: () => {
       const current = settings.get()
@@ -1299,6 +1332,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     busyWork: (timeoutMs) => collectBusyWork(timeoutMs),
     onChanged: (next) => admin?.updatesChanged(next),
   })
+  lifetime.stop.set('updater', () => updater.stop())
   const daemonVersionsDir =
     path.basename(path.dirname(options.bundleDir)) === 'versions'
       ? path.dirname(options.bundleDir)
@@ -1350,7 +1384,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       bundleForDevice(
         await daemonReport(
           running,
-          { version: options.version, dataPath: options.dataPath, settings: settings.get() },
+          {
+            version: options.version,
+            dataPath: options.dataPath,
+            settings: settings.get(),
+            settingsWarning: settings.cannotSaveReason,
+          },
           request,
         ),
         request,
@@ -1407,6 +1446,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       verboseTimer.unref()
     }
   }
+  options.signal?.throwIfAborted()
+  lifetime.stop.set('verbose logging', () => {
+    if (verboseTimer) clearTimeout(verboseTimer)
+  })
   applyVerbose()
   settings.onChange((_, changed) => {
     if (changed.has('diagnostics')) applyVerbose()
@@ -1421,9 +1464,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     relayToken?.resume()
     running.resume()
   })
+  lifetime.stop.set('clock', () => clockJump.stop())
   // A container names its relay in the environment, checked and applied at every start.
   const relayLink = options.env[RELAY_LINK_ENV]?.trim()
-  if (relayLink && !workspace) void applyRelayLink(relayLink)
+  if (relayLink && !workspace) {
+    void applyRelayLink(relayLink).catch(() => {
+      if (!lifetime.stopping) log.error(`Could not apply ${RELAY_LINK_ENV}`)
+    })
+  }
 
   async function applyRelayLink(link: string): Promise<void> {
     const parsed = parseRelayLink(link)
@@ -1440,9 +1488,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     ) {
       return
     }
-    const result = await useOwn({ url: parsed.url, key: parsed.key, pin: parsed.pin })
-    if (result.ok) log.info(`Using the relay at ${parsed.url}`)
-    else log.error(`The relay in ${RELAY_LINK_ENV} did not pass its check: ${result.problem}`)
+    const result = await checkRelayHere(parsed)
+    if (lifetime.stopping || relaySelected) return
+    if (!result.ok) {
+      log.error(`The relay in ${RELAY_LINK_ENV} did not pass its check: ${result.problem}`)
+      return
+    }
+    runtimeRelay = { url: result.url, pin: result.pin, key: parsed.key }
+    running.seedOwnRelayFeatures(result.url, result.pin, result.features)
+    syncProcessProxy()
+    running.settingsChanged(new Set(['remote']))
+    log.info(`Using the relay in ${RELAY_LINK_ENV}`)
   }
   log.info(
     `Tutti daemon ${options.version} running (pid ${process.pid}), data in ${options.dataPath}`,
@@ -1456,7 +1512,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       version: options.version,
       pid: process.pid,
       startedAt,
-      stopping,
+      stopping: lifetime.stopping,
       dataPath: options.dataPath,
       service: options.env[SERVICE_ENV] === '1',
       key: { storage: 'file', path: keyFile, private: await keyIsPrivate(keyFile) },
@@ -1467,6 +1523,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       ...(hosts
         ? {
             relay: hosts.relayReport(),
+            settingsWarning: settings.cannotSaveReason ?? undefined,
+            proxyWarning: liveProxyReport().warning,
             webRemoteAdmin: settings.get().remote.webRemoteAdmin,
             remoteHosts: hosts.remoteHostsSummary(),
           }
@@ -1487,51 +1545,17 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     return { port, web, own: addresses, status: starting().directStatus() }
   }
 
-  function proxyReport(): ProxyReport {
-    const current = settings.get()
+  function liveProxyReport(): ProxyReport {
+    const current = runtimeSettings()
     return buildProxyReport(current.proxy, options.env, ownRelayBypassUrl(current), true)
   }
 
-  /** Applies a change to the settings, refused with the store's reason when it is not valid. */
-  function changeSettings(patch: unknown): void {
-    try {
-      settings.update(patch)
-    } catch (error) {
-      if (error instanceof SettingsError) throw new ControlError('invalid_params', error.message)
-      throw error
-    }
+  function proxyReport(): ProxyReport {
+    const report = liveProxyReport()
+    if (settings.cannotSaveReason)
+      report.warning = [settings.cannotSaveReason, report.warning].filter(Boolean).join(' ')
+    return report
   }
 
-  let stopped: Promise<void> | null = null
-  return {
-    nativePlugins,
-    stop: () => {
-      stopped ??= (async () => {
-        stopping = true
-        log.info('Stopping')
-        clockJump.stop()
-        updater.stop()
-        configSync?.stop()
-        relayToken?.stop()
-        account?.stop()
-        if (workspace) marketplaceSignIn?.stop()
-        await Promise.all([nativePlugins.dispose(), running.stop()])
-        await Promise.all([
-          settings.flush(),
-          marketKeys.flush(),
-          sshAudit.flush(),
-          sharingStore.flush(),
-        ])
-        // Held until now, so a daemon that starts meanwhile cannot run hosts beside these.
-        await release(server, options.controlSocket)
-        log.info('Stopped')
-      })()
-      return stopped
-    },
-  }
-}
-
-async function release(server: ControlServer, socketPath: string): Promise<void> {
-  await server.close()
-  await rm(socketPath, { force: true })
+  return { nativePlugins, stop: () => lifetime.close() }
 }

@@ -4,10 +4,14 @@
 
 import { setGlobalProxyFromEnv } from 'node:http'
 import type { Platform } from '@shared/platform'
-import type { ProxySettings, SettingsFile } from '@shared/settings'
+import { checkCustomProxyUrl, type ProxySettings, type SettingsFile } from '@shared/settings'
 import type { Env } from '../agent-host/find-command'
-import { applyProxy } from '../agent-host/shell-env'
+import { applyProxy, stripProxyEnv } from '../agent-host/shell-env'
+import { normalizeProxyUrl } from '../agent-host/proxy-resolve'
+import { proxyFetch } from '../agent-host/proxy-fetch'
+import { createLogger } from '../main/log'
 
+const log = createLogger('daemon-proxy')
 const PROXY_VARIABLES = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY'].flatMap((name) => [
   name,
   name.toLowerCase(),
@@ -36,6 +40,84 @@ export function ownRelayBypassUrl(
   return remote.ownRelay.url
 }
 
+// Adapted from https://github.com/KettuAI/Kettu/blob/23915b72a/src/daemon/proxy.ts
+export function daemonProxyProblem(url: string, fromEnv = false): string | null {
+  const issue = checkCustomProxyUrl(url)
+  if (!fromEnv && issue === 'socks-credentials')
+    return 'SOCKS proxy URLs cannot include credentials'
+  const normalized = normalizeProxyUrl(url)
+  if ((!fromEnv && issue === 'invalid') || !normalized) {
+    return 'Use an HTTP, HTTPS or SOCKS5 proxy URL with a valid port'
+  }
+  const parsed = new URL(normalized)
+  if (parsed.port === '0') return 'Proxy ports must be between 1 and 65535'
+  if ((parsed.pathname && parsed.pathname !== '/') || /[?#]/.test(url)) {
+    return 'A proxy URL cannot include a path, query or fragment'
+  }
+  return null
+}
+
+export function daemonProxyEnv(
+  proxy: ProxySettings,
+  env: NodeJS.ProcessEnv,
+  ownRelayUrl?: string | null,
+  platform: NodeJS.Platform = process.platform,
+): { variables: Env; warning?: string } {
+  if (proxy.mode === 'custom') {
+    const problem = daemonProxyProblem(proxy.url)
+    if (problem)
+      return { variables: stripProxyEnv(env), warning: `${problem}. Connecting directly.` }
+  }
+  const sanitized = { ...env }
+  const invalid: string[] = []
+  if (proxy.mode === 'environment') {
+    for (const key of PROXY_VARIABLES) {
+      if (key.toUpperCase() === 'NO_PROXY') continue
+      const raw = env[key]?.trim()
+      if (!raw) continue
+      if (daemonProxyProblem(raw, true)) {
+        invalid.push(key)
+        delete sanitized[key]
+      } else {
+        sanitized[key] = normalizeProxyUrl(raw)!
+      }
+    }
+  }
+  return {
+    variables: applyProxy(
+      sanitized,
+      proxy,
+      daemonPlatform(platform),
+      ownRelayUrl ? { ownRelayUrl } : undefined,
+    ),
+    ...(invalid.length
+      ? { warning: `Ignoring invalid proxy variables: ${invalid.join(', ')}` }
+      : {}),
+  }
+}
+
+function setProcessProxy(variables: Env): () => void {
+  // Undici falls back to process.env for missing fields, including values just discarded.
+  const saved = new Map<string, string>()
+  try {
+    for (const name of PROXY_VARIABLES) {
+      const value = process.env[name]
+      if (value === undefined) continue
+      saved.set(name, value)
+      delete process.env[name]
+    }
+    return setGlobalProxyFromEnv(variables)
+  } finally {
+    for (const [name, value] of saved) process.env[name] = value
+  }
+}
+
+let applyWarning: string | undefined
+
+export function daemonProxyWarning(): string | undefined {
+  return applyWarning
+}
+
 /**
  * Computes the effective proxy environment variables (including loopback and optional `ownRelay`
  * bypasses) and applies them to Node's process-global `fetch` when changed.
@@ -46,20 +128,25 @@ export function applyDaemonProcessProxy(
   ownRelayUrl?: string | null,
   platform: NodeJS.Platform = process.platform,
 ): Env {
-  const variables = applyProxy(
-    env,
-    proxy,
-    daemonPlatform(platform),
-    ownRelayUrl ? { ownRelayUrl } : undefined,
-  )
-  const chosen = JSON.stringify(PROXY_VARIABLES.map((name) => variables[name] ?? null))
+  const { variables, warning } = daemonProxyEnv(proxy, env, ownRelayUrl, platform)
+  const chosen = JSON.stringify([
+    warning,
+    ...PROXY_VARIABLES.map((name) => variables[name] ?? null),
+  ])
   if (chosen !== applied) {
-    // Setting variables that name no proxy changes nothing, so a change starts from no proxy.
     restore?.()
-    restore = setGlobalProxyFromEnv(variables)
+    restore = null
+    applyWarning = undefined
+    if (warning) log.warn(warning)
+    try {
+      restore = setProcessProxy(variables)
+    } catch {
+      applyWarning = 'The process proxy could not be applied. Connecting directly.'
+      log.warn(applyWarning)
+    }
     applied = chosen
   }
-  return variables
+  return applyWarning ? stripProxyEnv(variables) : variables
 }
 
 /** Resets cached process-global proxy state in unit tests. */
@@ -67,6 +154,7 @@ export function resetDaemonProcessProxyForTests(): void {
   restore?.()
   restore = null
   applied = null
+  applyWarning = undefined
 }
 
 /**
@@ -79,7 +167,10 @@ export function proxiedFetch(
   ownRelayUrl?: () => string | null,
 ): (url: string, init: RequestInit) => Promise<Response> {
   return (url, init) => {
-    applyDaemonProcessProxy(proxy(), env, ownRelayUrl?.() ?? null)
+    const variables = applyDaemonProcessProxy(proxy(), env, ownRelayUrl?.() ?? null)
+    if (PROXY_VARIABLES.some((name) => variables[name]?.toLowerCase().startsWith('socks'))) {
+      return proxyFetch(() => variables, daemonPlatform())(url, init)
+    }
     return fetch(url, init)
   }
 }

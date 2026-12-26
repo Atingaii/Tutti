@@ -7,7 +7,7 @@ import { isComputerApp, isStopShortcut, type ComputerUseStatus } from '../comput
 import { PortRequestError } from '../port-rpc'
 import { DEFAULT_REMOTE_DESKTOP_SETTINGS, isRemoteDesktopQuality } from '../remote-desktop'
 import type { DebugStatus } from '../debug'
-import type { HostToMain } from '../host-control'
+import type { AdminAnswer, HostToMain } from '../host-control'
 import type { AppInfo, RemotePairingEvent, ReportRecording, RunningWork } from '../ipc'
 import type { MarketKeysPatch, MarketKeyState } from '../marketplace'
 import {
@@ -100,6 +100,7 @@ export const HOST_SETTING_KEYS = {
     'autoArchiveFinishedBotWork',
     'agentPasswords',
     'strictPermissions',
+    'replyCards',
     'documentProjectFiles',
     'lightModel',
     'localizeUpstreamTitles',
@@ -174,6 +175,7 @@ export interface HostSettingsPart {
     workspaceProjectConfig?: boolean
     /** Absent from older hosts, which save no document into its project by themselves. */
     documentProjectFiles?: SettingsFile['general']['documentProjectFiles']
+    replyCards?: SettingsFile['general']['replyCards']
     /** Default agent for new sessions on this host; absent from older hosts, which ask each time. */
     defaultAgent?: SettingsFile['general']['defaultAgent']
     /** Whether to localize upstream English titles for non-English UI; absent from older hosts. */
@@ -291,6 +293,39 @@ function pick(value: object, keys: readonly string[], kept: boolean): Record<str
   return Object.fromEntries(
     Object.entries(value).filter(([key, v]) => v !== undefined && keys.includes(key) === kept),
   )
+}
+
+/** Effective remote settings for a managed daemon, independent of saved or synced preferences. */
+export function workspaceHostSettings(file: SettingsFile): SettingsFile {
+  return {
+    ...file,
+    remote: {
+      ...file.remote,
+      direct: { enabled: false, web: false, port: null, addresses: [] },
+      relay: true,
+      ownRelayEnabled: false,
+      ownRelay: null,
+      discoverable: false,
+      webRemoteAdmin: false,
+      allowUserForwards: false,
+      allowLanForwards: false,
+    },
+  }
+}
+
+/** Apply the same restriction at either end, including when the other end predates it. */
+export function workspacePortAnswer(method: unknown, params: unknown): AdminAnswer | null {
+  if (method === 'forwards.listPorts') return { result: [] }
+  if (method === 'forwards.status' || method === 'forwards.disconnectAll') {
+    return { result: { enabled: false, activeTunnels: [] } }
+  }
+  if (method === 'settings.update') {
+    const remote = (params as { patch?: SettingsPatch } | null)?.patch?.remote
+    if (remote?.allowUserForwards !== undefined || remote?.allowLanForwards !== undefined) {
+      return { error: { code: 'forbidden', message: 'The workspace disables port forwarding' } }
+    }
+  }
+  return null
 }
 
 /** The host's part of a settings file. */

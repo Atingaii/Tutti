@@ -1,4 +1,5 @@
-import type { AvatarPackProblem, InstalledAvatarPack } from './avatar-packs'
+import { CARD_METHODS, type CardContract } from './market-card-calls'
+import type { AvatarPackImageMime, AvatarPackProblem, InstalledAvatarPack } from './avatar-packs'
 import type { TuttiBuiltinGroup } from './tutti-builtin'
 import type { McpCheck, McpDiscovery, McpDiscoveryRow, McpImportChoice } from './mcp-discovery'
 import type {
@@ -39,6 +40,7 @@ import type {
   AgentProviderSelectionInput,
   AgentProvidersConfig,
   DiscoveredConfigProvider,
+  ProviderModelsRenamed,
   SessionProviderSwitchResult,
 } from './agent-providers'
 import type {
@@ -248,6 +250,7 @@ import type { ModelRequestRaw, ModelRequestsOverview, ModelRequestsPage } from '
 import type {
   MemoryDecision,
   MemoryDraft,
+  MemoryEditBase,
   MemoryEntry,
   MemoryImportResult,
   MemoryImportScan,
@@ -370,6 +373,7 @@ import type {
   SessionSnapshot,
   SessionStatus,
   SessionUsage,
+  SideChatEntry,
   SlashCommand,
   CommandOrigin,
   StopReason,
@@ -543,6 +547,7 @@ export interface SessionBranchesResult {
 /** A user message in the message outline: its first line and the title a model wrote, if any. */
 export interface OutlineEntry {
   pos: number
+  steered?: boolean
   entryId: string
   text: string
   title: string | null
@@ -1076,6 +1081,8 @@ export interface AgentOptions {
   /** 已观测到不提供速度档位的模型值列表，避免回退显示默认模型的速度选项。 */
   noSpeeds?: string[]
   remembered: Record<string, string | boolean> // the user's last values, by option id
+  /** Manual efforts keyed by native model or encoded provider and model. */
+  rememberedEfforts?: Record<string, string>
   // The agent's own values in each folder, by `pathKey`, as its last `session/new` there gave them.
   defaults?: Record<string, Record<string, string | boolean>>
   observedAt: number
@@ -1557,6 +1564,8 @@ export interface SessionSummary {
   // Background work currently running for this session (between turns and during active turns);
   // null when nothing runs in the background; absent from older hosts
   stillRunning?: StillRunning | null
+  // Live side questions only. They do not occupy the main turn or its background tasks.
+  sidePending?: true
   // Set on a Bot's session between turns while sub-sessions it started, its subagents or reports
   // owed to it still run, so its work is not done yet; absent otherwise and from older hosts
   workPending?: true
@@ -1810,6 +1819,22 @@ export interface PlanProgress {
   lastCompleted?: { index: number; text: string } | null
 }
 
+/** One command in the board's history. Only sessions.entry carries the full input and output. */
+export interface SessionCommandSummary extends Pick<
+  ToolEntry,
+  'id' | 'title' | 'status' | 'description'
+> {
+  pos: number
+  command: string
+  exitCode?: number
+}
+
+export interface SessionCommandPage {
+  /** Newest first. A page of non-command tools can be empty and still have an older page. */
+  commands: SessionCommandSummary[]
+  older: number | null
+}
+
 /** What a session made, read from its stored thread for its card in the sidebar. */
 export interface SessionOutputs {
   /** The artifacts its turns wrote and did not delete, by their latest write, latest first. */
@@ -1966,7 +1991,7 @@ export interface RetrySwitchAgentParams {
 }
 
 /** Every request the agent host accepts, keyed by method name. */
-export interface HostContract {
+export interface HostContract extends CardContract {
   'agents.list': { params: void; result: AgentStatus[] }
   'agents.check': { params: { agentId?: AgentId }; result: AgentStatus[] }
   'agents.reloadEnvironment': { params: void; result: AgentStatus[] }
@@ -2261,7 +2286,7 @@ export interface HostContract {
   }
   'market.communityArtwork': {
     params: { id: string; hash: string }
-    result: { type: MarketIconType; bytes: ArrayBuffer } | null
+    result: { type: MarketIconType | AvatarPackImageMime; bytes: ArrayBuffer } | null
   }
   'market.communityListing': { params: { id: string }; result: CommunityListing }
   // A workflow listing's flow for its page, before it is added: only the current version's
@@ -2436,8 +2461,11 @@ export interface HostContract {
     // prompt: the first message, sent as the first turn once the session has started.
     // preparedId: the window's prepared session, adopted instead of a new `session/new`.
     params: {
+      requestId?: string
       agentId: AgentId
       projectPath: string | null
+      /** Primary folder of the project where this linked folder was selected. */
+      projectOwner?: string
       parentId?: string
       options?: Record<string, string | boolean>
       /** 显式指定本次会话使用的模型服务商；传 null 表示显式切回官方账号；省略时沿用默认配置且不强制隔离。 */
@@ -2512,6 +2540,7 @@ export interface HostContract {
   'bots.setPaused': { params: { botId: string; paused: boolean }; result: BotView }
   'bots.sendMain': {
     params: {
+      requestId?: string
       botId: string
       text: string
       content?: UserContent[]
@@ -2527,6 +2556,7 @@ export interface HostContract {
   /** Sends the user's message into one of a Bot's chats; the first one can pick its agent. */
   'bots.sendChat': {
     params: {
+      requestId?: string
       botId: string
       chatId: string
       text: string
@@ -2651,7 +2681,7 @@ export interface HostContract {
     result: { ok: true; pack: InstalledAvatarPack } | { ok: false; problems: AvatarPackProblem[] }
   }
   'avatarPacks.installMarketplace': {
-    params: { id: string }
+    params: { id: string; version?: string }
     result: { pack: InstalledAvatarPack }
   }
   'avatarPacks.remove': {
@@ -2659,7 +2689,7 @@ export interface HostContract {
     result: void
   }
   'avatarPacks.asset': {
-    params: { packId: string; path: string }
+    params: { packId: string; path: string } | { packId: string; avatarId: string; file: string }
     result: { dataUrl: string } | null
   }
   'bots.listTargets': {
@@ -2673,6 +2703,7 @@ export interface HostContract {
   }
   'bots.handoff': {
     params: {
+      requestId?: string
       botId: string
       sessionId: string
       text: string
@@ -2988,7 +3019,10 @@ export interface HostContract {
   // The summaries of its steps' sessions still there, which the session list leaves out.
   'tasks.sessions': { params: { taskId: string }; result: SessionSummary[] }
   // `from` is the session whose agent suggested it.
-  'tasks.start': { params: TaskStart & { from?: { sessionId: string } }; result: TaskView }
+  'tasks.start': {
+    params: TaskStart & { requestId?: string; from?: { sessionId: string } }
+    result: TaskView
+  }
   // Approves what a step handed in, or sends it back to the same step with a note.
   'tasks.review': {
     params: { taskId: string; roundId: string; approve: boolean; note?: string }
@@ -3089,6 +3123,8 @@ export interface HostContract {
     params: {
       agentId: AgentId
       projectPath: string | null
+      /** Primary folder of the project where this linked folder was selected. */
+      projectOwner?: string
       parentId?: string
       options?: Record<string, string | boolean>
       /** 显式指定预建会话使用的模型服务商；传 null 表示显式切回官方账号；省略时沿用默认配置。 */
@@ -3173,6 +3209,10 @@ export interface HostContract {
   }
   // What the session made, for its card in the sidebar; empty for a session without a thread.
   'sessions.outputs': { params: { sessionId: string }; result: SessionOutputs }
+  'sessions.commandHistory': {
+    params: { sessionId: string; before: number }
+    result: SessionCommandPage
+  }
   // Summarizes the messages without a title; empty while a summary of the session runs.
   'sessions.outlineTitles': { params: { sessionId: string }; result: { titles: OutlineTitle[] } }
   // Translates a displayed thinking summary into `language` (a BCP 47 tag) using the configured
@@ -3198,8 +3238,12 @@ export interface HostContract {
   // `focused` reports whether that window has OS focus (defaults to true when omitted).
   'sessions.show': { params: { sessionIds: string[]; focused?: boolean }; result: void }
   'sessions.prompt': {
-    params: { sessionId: string; content: UserContent[]; language?: string }
+    params: { sessionId: string; content: UserContent[]; language?: string; requestId?: string }
     result: void
+  }
+  'sessions.checkSend': {
+    params: { scope: string; requestId: string }
+    result: { sent: boolean; pending?: boolean }
   }
   // The user started typing in it: a Claude Code session whose agent was let go attaches now, so
   // the message need not wait for its start. Nothing is sent; unused, it is let go again.
@@ -3247,7 +3291,9 @@ export interface HostContract {
   // to the hidden path). Optional `model`, `effort` and `fast` override the session's active config.
   'sessions.sideAsk': {
     params: {
+      requestId?: string
       sessionId: string
+      chatId?: string
       question: string
       quote?: string
       agentId?: AgentId
@@ -3272,7 +3318,19 @@ export interface HostContract {
   // Stops the side question being answered.
   'sessions.sideStop': { params: { sessionId: string }; result: void }
   // Empties the side chat, or with `undo` brings back what the last clear emptied.
-  'sessions.sideClear': { params: { sessionId: string; undo?: boolean }; result: void }
+  'sessions.sideClear': {
+    params: { sessionId: string; undo?: boolean; chatId?: string }
+    result: void
+  }
+  /** Switch to a previous side chat or reuse the blank one. Never starts an agent. */
+  'sessions.sideOpen': {
+    params: { sessionId: string; chatId?: string }
+    result: string
+  }
+  'sessions.sidePage': {
+    params: { sessionId: string; chatId: string; before: string }
+    result: { entries: SideChatEntry[]; older: boolean }
+  }
   // The agents on this host that can answer side questions for a session whose own cannot.
   'sessions.sideAgents': { params: { sessionId: string }; result: { agents: SideChatAgent[] } }
   // Takes the session back to before `entryId`, one of the user's messages: the turns from it on
@@ -3393,12 +3451,24 @@ export interface HostContract {
   }
   // 统一跨机调度 RPC：向任意会话发送后续消息或紧急插话（含来源标注）。
   'sessions.toolSend': {
-    params: { sessionId: string; text: string; from?: FromSession; now?: boolean }
+    params: {
+      requestId?: string
+      sessionId: string
+      text: string
+      from?: FromSession
+      now?: boolean
+    }
     result: RemoteToolDelivery
   }
   // A Bot's message into one of the user's sessions, as a turn of its own at most at the Bot's level.
   'sessions.botSend': {
-    params: { sessionId: string; text: string; from: FromSession; now?: boolean }
+    params: {
+      requestId?: string
+      sessionId: string
+      text: string
+      from: FromSession
+      now?: boolean
+    }
     result: RemoteToolDelivery
   }
   // 统一跨机调度 RPC：停止目标会话及其可选级联子代理与后台任务。
@@ -3458,6 +3528,7 @@ export interface HostContract {
   'sessions.queue': {
     /** `comments` for a message built from comments on passages, which its queue row shows. */
     params: {
+      requestId?: string
       sessionId: string
       content: UserContent[]
       comments?: QueuedComments
@@ -3540,7 +3611,7 @@ export interface HostContract {
    * own until it is restored; without it, its whole tree is archived.
    */
   'sessions.archive': { params: { sessionId: string; subSessions?: boolean }; result: void }
-  'sessions.unarchive': { params: { sessionId: string }; result: void }
+  'sessions.unarchive': { params: { sessionId: string; undo?: boolean }; result: void }
   // unread false: seen, as showing it would mark it.
   'sessions.markUnread': { params: { sessionId: string; unread: boolean }; result: void }
   // Detaches a GitHub PR, issue or stack URL from the session's board and sidebar references.
@@ -4216,7 +4287,7 @@ export interface HostContract {
   'memory.list': { params: { scope: MemoryScope }; result: MemoryEntry[] }
   // Writes the user's entry: a new one when `id` is null, else that entry changed.
   'memory.save': {
-    params: { scope: MemoryScope; id: string | null; draft: MemoryDraft }
+    params: { scope: MemoryScope; id: string | null; draft: MemoryDraft; base?: MemoryEditBase }
     result: MemoryEntry
   }
   'memory.remove': { params: { scope: MemoryScope; id: string }; result: void }
@@ -4611,12 +4682,14 @@ export const HOST_METHODS = [
   'sessions.search',
   'sessions.find',
   'sessions.outputs',
+  'sessions.commandHistory',
   'sessions.outlineTitles',
   'sessions.translateThought',
   'sessions.watch',
   'sessions.unwatch',
   'sessions.show',
   'sessions.prompt',
+  'sessions.checkSend',
   'sessions.attachEarly',
   'sessions.cancel',
   'sessions.runningWork',
@@ -4633,6 +4706,8 @@ export const HOST_METHODS = [
   'sessions.sideStop',
   'sessions.sideClear',
   'sessions.sideAgents',
+  'sessions.sideOpen',
+  'sessions.sidePage',
   'sessions.retry',
   'sessions.cancelContinue',
   'sessions.resumeInterrupted',
@@ -4745,6 +4820,7 @@ export const HOST_METHODS = [
   'bots.uploadAvatar',
   'bots.applyPackAvatar',
   'bots.readAvatar',
+  ...CARD_METHODS,
   'avatarPacks.list',
   'avatarPacks.installFolder',
   'avatarPacks.installMarketplace',
@@ -5125,6 +5201,7 @@ export type HostEvent =
   // To the windows showing a session: its agent's open_settings, Settings at a row.
   | { type: 'settings.open'; section: CatalogSection; item: string | null; row: string }
   | { type: 'plugins.changed' } // an installed plugin changed; a page showing them reads again
+  | { type: 'cards.changed' }
   | { type: 'memory.changed' } // Tutti's memory or its switch changed; a page showing it reads again
   // A server's sign-in changed; `loginId` and `error` close a Connect the window started.
   | {
@@ -5204,7 +5281,7 @@ export type HostEvent =
   | { type: 'browser.askAnswered'; sessionId: string; outcome: ControlOutcome }
   // To ports watching or showing a session: the session's reported browser tabs changed.
   | { type: 'browser.tabs'; sessionId: string; tabs: SessionBrowserTab[] }
-  | { type: 'providers.changed' }
+  | { type: 'providers.changed'; renamed?: ProviderModelsRenamed }
   | { type: 'agentProviders.changed'; agentId: AgentId }
   // The protocol converter's download started, moved on, finished or failed.
   | { type: 'protocolBridge.changed'; status: ProtocolBridgeStatus }

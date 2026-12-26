@@ -264,6 +264,7 @@ export function resolveBoardGitContext({
   const ownerProject = findProjectForRepoPath(
     projects,
     taskWorktree ? (summary?.projectOwner ?? baseProjectPath) : workFolder,
+    summary?.projectOwner,
   )
 
   const statusByKey = buildLookupMap(statusMap)

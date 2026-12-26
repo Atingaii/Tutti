@@ -22,10 +22,22 @@ export function appendContent(
   return out
 }
 
-const FILE_LINK = /\[@([^\]]*)\]\(([^)]+)\)/g
+// A name can contain brackets. Stop at the link delimiter or the next attachment.
+const FILE_LINK = /\[@((?:(?!\[@|\]\()[^\r\n])*)\]\((?=file:|data:)/g
 const CONTEXT_AFTER = /^\s*<context ref="([^"]*)">[\s\S]*?<\/context>/
 const CONTEXT_ONLY = /^\s*<context ref="([^"]*)">[\s\S]*?<\/context>\s*$/
 const DATA_IMAGE = /^data:([^;,]+);base64,([\s\S]+)$/
+
+// File URLs leave parentheses in path segments unescaped.
+function closingParen(text: string, from: number): number {
+  let depth = 1
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === '\n' || text[i] === '\r' || text.startsWith('[@', i)) break
+    if (text[i] === '(') depth++
+    if (text[i] === ')' && --depth === 0) return i
+  }
+  return -1
+}
 
 function safeDecode(value: string): string {
   try {
@@ -112,13 +124,17 @@ export function parseReplayedText(
   }
   FILE_LINK.lastIndex = 0
   for (let match = FILE_LINK.exec(text); match; match = FILE_LINK.exec(text)) {
-    const [whole, label, uri] = match
+    const close = closingParen(text, FILE_LINK.lastIndex)
+    if (close === -1) continue
+    const label = match[1]!
+    const uri = text.slice(FILE_LINK.lastIndex, close)
+    FILE_LINK.lastIndex = close + 1
     const start = match.index
     if (uri.startsWith('file:')) {
-      const after = text.slice(start + whole.length)
+      const after = text.slice(close + 1)
       const context = CONTEXT_AFTER.exec(after)
       const embedded = context?.[1] === uri
-      const end = embedded ? start + whole.length + context![0].length : start + whole.length
+      const end = close + 1 + (embedded ? context![0].length : 0)
       const cut = lineCut(text, start, end)
       push(text.slice(cursor, cut.start))
       attachments++
@@ -143,7 +159,7 @@ export function parseReplayedText(
     }
     const image = DATA_IMAGE.exec(uri)
     if (!image || !image[1]!.startsWith('image/')) continue
-    const cut = lineCut(text, start, start + whole.length)
+    const cut = lineCut(text, start, close + 1)
     push(text.slice(cursor, cut.start))
     attachments++
     const name =

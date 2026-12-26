@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -472,6 +472,29 @@ describe('Attachments.addFile', () => {
       ).rejects.toMatchObject({ code: 'restricted' })
     }
     await store.flush()
+  })
+
+  it('repairs a sent copy without changing the bytes an earlier reader has open', async () => {
+    const { store } = await makeStore()
+    const attachment = await store.add(
+      {
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        bytes: new TextEncoder().encode('notes').buffer,
+      },
+      null,
+    )
+    const { path: file } = await materializeStepAttachment(store, attachment.id)
+    await writeFile(file, 'stale')
+    const reader = await open(file, 'r')
+    try {
+      expect((await materializeStepAttachment(store, attachment.id)).path).toBe(file)
+      expect(await readFile(file, 'utf8')).toBe('notes')
+      expect(await reader.readFile('utf8')).toBe('stale')
+    } finally {
+      await reader.close()
+      await store.flush()
+    }
   })
 
   it('#7074: materializeStepAttachment writes durable readable sent copies and enforces security boundaries', async () => {

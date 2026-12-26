@@ -111,7 +111,7 @@ export default function RoleLibrary({ data }: { data: CommandsAndRolesResult }) 
       } else return
       await Promise.all([
         scope.useMarketplaceStore.getState().loadCommandsAndRoles(),
-        loadKettuRoles(scope.hostId),
+        loadKettuRoles(scope.hostId, { refresh: true }),
       ])
       toast(
         t(

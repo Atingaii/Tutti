@@ -1,5 +1,7 @@
 // In-app events between parts of the interface that do not share a store.
 
+import type { Incoming } from '@renderer/features/files/upload'
+
 export type AppEvent =
   | { kind: 'focus-composer'; sessionId?: string | null; paneId?: string | null }
   | { kind: 'focus-browser-address'; sessionId: string } // Mod+L typed in a session's browser page
@@ -54,7 +56,7 @@ export type AppEvent =
   | { kind: 'toggle-browser-devtools'; sessionId?: string | null } // Alt+Cmd+I / Ctrl+Shift+I: built-in browser DevTools
   | { kind: 'focus-files-search'; panel: string } // Mod+P: expand and focus search in the active Files workspace
   | { kind: 'toggle-outline' } // Mod+Shift+J: the message outline's list of the session in focus
-  | { kind: 'drop-attachments'; draft: string; files: File[] } // a session's id, or New session's draft
+  | { kind: 'drop-attachments'; draft: string; items: Incoming[] } // a session's id, or New session's draft
   // To the side panel `panel` names, a session's or New session's, once it shows.
   | { kind: 'run-in-terminal'; panel: string; command: string }
   // A new terminal starting in `folder`, relative to the side panel's project.

@@ -18,7 +18,10 @@ import {
 import { decodeRelayBytes, encodeRelayBytes, relayHostId } from '@shared/remote/relay'
 import { parseWithdrawn, WEB_PUSH_FEATURE, type WebPushSubscription } from '@shared/remote/web-push'
 import type { SettingsFile } from '@shared/settings'
+import { isAppleMobile } from './device-name'
 import {
+  confirmedPushKey,
+  confirmPushKey,
   keepClick,
   loadPushRecord,
   savePushRecord,
@@ -33,14 +36,6 @@ export type PushProblem = 'insecure' | 'home-screen' | 'unsupported' | 'denied'
 /** How long the page waits for its service worker before it subscribes without one: not at all. */
 const WORKER_WAIT_MS = 10_000
 
-function isAppleMobile(): boolean {
-  // iPadOS asks for desktop pages, so it tells itself apart only by its touch points.
-  return (
-    /\b(iPhone|iPad|iPod)\b/.test(navigator.userAgent) ||
-    (/\bMacintosh\b/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
-  )
-}
-
 function standalone(): boolean {
   return (
     (navigator as Navigator & { standalone?: boolean }).standalone === true ||
@@ -52,25 +47,30 @@ function standalone(): boolean {
 export function pushProblem(): PushProblem | null {
   if (!window.isSecureContext || !('serviceWorker' in navigator)) return 'insecure'
   // Safari on iPhone and iPad gives push only to a page opened from the Home Screen.
-  if (isAppleMobile() && !standalone()) return 'home-screen'
+  if (isAppleMobile(navigator.userAgent, navigator.maxTouchPoints) && !standalone()) {
+    return 'home-screen'
+  }
   if (!('PushManager' in window) || !('Notification' in window)) return 'unsupported'
   return Notification.permission === 'denied' ? 'denied' : null
 }
 
-/**
- * What a host that has the subscription at `endpoint` and this browser's choices was handed, to
- * tell whether another must be handed them again.
- */
-export function pushWish(endpoint: string, settings: SettingsFile): string {
-  return JSON.stringify([endpoint, choicesOf(settings)])
+function expired(subscription: PushSubscription): boolean {
+  return subscription.expirationTime != null && subscription.expirationTime <= Date.now()
 }
 
-/** The endpoint of this browser's subscription, if it has one. */
-export async function pushEndpoint(): Promise<string | null> {
+/** A host's accepted endpoint, public key and choices identify a current registration. */
+export async function pushWish(settings: SettingsFile): Promise<string | null> {
   if (!window.isSecureContext) return null
   const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined)
   const subscription = await registration?.pushManager?.getSubscription().catch(() => null)
-  return subscription?.endpoint ?? null
+  if (!subscription || expired(subscription)) return null
+  const key = subscription.getKey('p256dh')
+  if (!key) return null
+  return JSON.stringify([
+    subscription.endpoint,
+    encodeRelayBytes(new Uint8Array(key)),
+    choicesOf(settings),
+  ])
 }
 
 /** What a host is asked to push, from this browser's own switches. */
@@ -119,7 +119,8 @@ async function subscribe(record: PushRecord): Promise<PushSubscription | null> {
   if (!registration) return null
   const key = decodeRelayBytes(record.vapid.publicKey)!
   const current = await registration.pushManager.getSubscription()
-  if (current && sameKey(current.options.applicationServerKey, key)) return current
+  if (current && !expired(current) && sameKey(current.options.applicationServerKey, key))
+    return current
   // One made with another key cannot be signed for with this one.
   await current?.unsubscribe().catch(() => false)
   return registration.pushManager.subscribe({
@@ -168,7 +169,12 @@ export async function syncPush(
   link: HostLink,
   settings: SettingsFile,
   expected: string | null,
-): Promise<{ hostId: string; withdrawn: string[]; subscribed: boolean } | null> {
+): Promise<{
+  hostId: string
+  withdrawn: string[]
+  subscribed: boolean
+  expiresAt?: number | null
+} | null> {
   const { state } = link
   if (state.kind !== 'connected' || !state.welcome.features.includes(WEB_PUSH_FEATURE)) {
     return null
@@ -192,12 +198,18 @@ export async function syncPush(
   // Kept before the host has the subscription, so its first push already checks out.
   await savePushRecord(record)
   const subscription = await subscribe(record)
-  if (!subscription) return unsubscribed
+  if (!subscription || expired(subscription)) return unsubscribed
   const choices = choicesOf(settings)
-  if (told.web?.endpoint !== subscription.endpoint || !sameChoices(told.choices, choices)) {
-    await link.request(NOTIFICATIONS_SET, { web: subscriptionOf(subscription, record), choices })
+  const web = subscriptionOf(subscription, record)
+  if (
+    told.web?.endpoint !== web.endpoint ||
+    !sameChoices(told.choices, choices) ||
+    (await confirmedPushKey(id)) !== web.p256dh
+  ) {
+    await link.request(NOTIFICATIONS_SET, { web, choices })
+    await confirmPushKey(id, web.p256dh)
   }
-  return { hostId: id, withdrawn, subscribed: true }
+  return { hostId: id, withdrawn, subscribed: true, expiresAt: subscription.expirationTime }
 }
 
 export interface WebPushOptions {
@@ -215,6 +227,8 @@ export interface WebPushOptions {
 export class WebPush {
   private hostId: string | null = null
   private subscribed = false
+  private expiresAt: number | null = null
+  private revision = 0
   private running: Promise<void> = Promise.resolve()
   private readonly opens = new Set<(command: AppCommand) => void>()
   /** A click that came before the host's id was known. */
@@ -242,10 +256,20 @@ export class WebPush {
     })
     if (window.isSecureContext) {
       navigator.serviceWorker?.addEventListener('message', (event: MessageEvent) => {
+        if (event.data?.type === 'kettu-push-changed') {
+          this.revision++
+          this.subscribed = false
+          void this.sync()
+          return
+        }
         const click = event.data as PushClick | null
         if (click?.type === 'kettu-notification-click') this.clicked(click)
       })
     }
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.subscribed && !this.active)
+        void this.sync()
+    })
     void takeClick()
       .then((click) => click && this.clicked(click))
       .catch(() => {})
@@ -254,12 +278,19 @@ export class WebPush {
 
   /** Whether the host has this browser's subscription, to push to while the page is away. */
   get active(): boolean {
-    return this.subscribed
+    return this.subscribed && (this.expiresAt === null || this.expiresAt > Date.now())
+  }
+
+  get host(): string | null {
+    return this.hostId ?? this.options.hostId
   }
 
   /** The browser forgets the host: pushes it still sends are no longer shown. */
   async forget(): Promise<void> {
-    const id = this.hostId ?? this.options.hostId
+    this.revision++
+    this.subscribed = false
+    const id = this.host
+    if (id) await confirmPushKey(id, null).catch(() => {})
     const record = id ? await loadPushRecord().catch(() => null) : null
     if (!id || !record?.hosts[id]) return
     const hosts = Object.fromEntries(Object.entries(record.hosts).filter(([host]) => host !== id))
@@ -274,16 +305,19 @@ export class WebPush {
 
   /** Hands the host the subscription again, as when notifications were just allowed. */
   sync(): Promise<void> {
+    const revision = this.revision
     this.running = this.running.then(async () => {
+      if (this.revision !== revision) return
       try {
         const synced = await syncPush(
           this.options.link,
           this.options.settings(),
           this.options.hostId,
         )
-        if (!synced) return
+        if (this.revision !== revision || !synced) return
         this.hostId = synced.hostId
         this.subscribed = synced.subscribed
+        this.expiresAt = synced.expiresAt ?? null
         await closeNotifications(synced.withdrawn)
         if (synced.subscribed) this.options.synced?.()
         const held = this.held
@@ -301,11 +335,11 @@ export class WebPush {
   }
 
   private clicked(click: PushClick): void {
-    if (this.hostId === null) {
+    if (this.host === null) {
       this.held = click
       return
     }
-    if (click.host === this.hostId) {
+    if (click.host === this.host) {
       for (const listener of this.opens) listener(click.command)
       return
     }

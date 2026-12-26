@@ -5,9 +5,20 @@
 
 import path from 'node:path'
 import { MAX_PINNED_MODELS, MAX_RECENT_MODELS, type AgentOptions } from '@shared/agent-host'
-import { isManagedProviderChoice, PROVIDER_EFFORT_ID } from '@shared/agent-providers'
+import {
+  isManagedProviderChoice,
+  PROVIDER_EFFORT_ID,
+  renamedProviderChoice,
+  renamedProviderChoices,
+  type ProviderModelsRenamed,
+} from '@shared/agent-providers'
 import { harnessOf, isStartMode } from '@shared/agents'
-import { carriedLevel } from '@shared/effort'
+import {
+  carriedLevel,
+  migrateRememberedEffortAliases,
+  rememberedEffortForModel,
+  rememberedEffortModelKey,
+} from '@shared/effort'
 import { modeOptionIdFor } from '@shared/permission-modes'
 import { piPermissionModesEnabled, type HostSettings } from '@shared/settings'
 import { findSpeedOption } from '@shared/speed-option'
@@ -191,6 +202,7 @@ function updateModelLevels(
   noLevels: readonly string[] | undefined,
   config: readonly ConfigOption[],
   modelLevels?: Readonly<Record<string, ConfigOption | null>>,
+  preserveDefault = false,
 ): { levels: Record<string, ConfigOption>; noLevels: string[] } {
   const nextLevels = { ...levels }
   let nextNoLevels = noLevels ? [...noLevels] : []
@@ -213,8 +225,12 @@ function updateModelLevels(
     const level = config.find((o) => o.category === 'thought_level' && o.type === 'select')
     if (level) {
       // 最近观测到的模型放至末尾，便于按最久未见顺序淘汰；同时从无思考等级列表中移除。
+      const cached = nextLevels[model.value]
       delete nextLevels[model.value]
-      nextLevels[model.value] = level
+      nextLevels[model.value] =
+        preserveDefault && cached?.id === level.id && isValueOf(level, cached.value)
+          ? { ...level, value: cached.value }
+          : level
       nextNoLevels = nextNoLevels.filter((m) => m !== model.value)
     } else {
       // 当前模型明确不含思考等级：清理旧缓存并记录到 noLevels，防止回退展示默认模型的思考等级。
@@ -236,8 +252,15 @@ function withModelLevels<T extends Pick<AgentOptions, 'levels' | 'noLevels'>>(
   entry: T,
   config: readonly ConfigOption[],
   modelLevels?: Readonly<Record<string, ConfigOption | null>>,
+  preserveDefault = false,
 ): T {
-  const { levels, noLevels } = updateModelLevels(entry.levels, entry.noLevels, config, modelLevels)
+  const { levels, noLevels } = updateModelLevels(
+    entry.levels,
+    entry.noLevels,
+    config,
+    modelLevels,
+    preserveDefault,
+  )
   const next = { ...entry, levels }
   if (noLevels.length > 0) next.noLevels = noLevels
   else delete next.noLevels
@@ -429,6 +452,22 @@ function repairProviderOptions(entry: AgentOptions) {
   return true
 }
 
+function boundedEfforts(efforts: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(efforts).slice(-MAX_LEVELS))
+}
+
+function effortModelKey(config: readonly ConfigOption[]): string | null {
+  const model = config.find((o) => o.category === 'model' && o.type === 'select')
+  return typeof model?.value === 'string' ? rememberedEffortModelKey(model.value, model) : null
+}
+
+function clearFlatEfforts(entry: AgentOptions, values: Record<string, string | boolean>): void {
+  for (const id of ['thought_level', 'effort', 'reasoning_effort']) delete values[id]
+  for (const option of [...entry.config, ...Object.values(entry.levels)]) {
+    if (option.category === 'thought_level') delete values[option.id]
+  }
+}
+
 export class AgentOptionsStore {
   private readonly byAgent = new Map<AgentId, AgentOptions>()
   private readonly fingerprints = new Map<AgentId, string>()
@@ -509,6 +548,10 @@ export class AgentOptionsStore {
     if (config.length === 0) return []
     const current = this.byAgent.get(agentId)
     const remembered = { ...current?.remembered }
+    const rememberedEfforts = migrateRememberedEffortAliases(
+      current?.rememberedEfforts,
+      current?.config,
+    )
     const replaced: ReplacedValue[] = []
     const before = folderKey === undefined ? undefined : current?.defaults?.[folderKey]
     if (before) {
@@ -517,6 +560,27 @@ export class AgentOptionsStore {
         if (!option || !(id in before) || before[id] === option.value) continue
         delete remembered[id]
         if (wanted !== option.value) replaced.push({ option, wanted })
+      }
+    }
+    if (before && rememberedEfforts) {
+      const key = effortModelKey(config)
+      const model = config.find((o) => o.category === 'model')
+      const level = config.find((o) => o.category === 'thought_level')
+      const saved = key ? rememberedEfforts[key] : undefined
+      if (
+        key &&
+        saved &&
+        model &&
+        before[model.id] === model.value &&
+        level &&
+        level.id in before &&
+        before[level.id] !== level.value &&
+        isValueOf(level, saved)
+      ) {
+        delete rememberedEfforts[key]
+        if (saved !== level.value && !replaced.some((r) => r.option.id === level.id)) {
+          replaced.push({ option: level, wanted: saved })
+        }
       }
     }
     const defaults =
@@ -535,6 +599,7 @@ export class AgentOptionsStore {
             ...(current?.speeds ? { speeds: current.speeds } : {}),
             ...(current?.noSpeeds ? { noSpeeds: current.noSpeeds } : {}),
             remembered,
+            ...(rememberedEfforts ? { rememberedEfforts } : {}),
             ...(defaults ? { defaults } : {}),
             ...(current?.pinned ? { pinned: current.pinned } : {}),
             ...(current?.recent ? { recent: current.recent } : {}),
@@ -554,6 +619,27 @@ export class AgentOptionsStore {
   /** The values last chosen for the agent, by option id. */
   rememberedOf(agentId: AgentId): Record<string, string | boolean> {
     return { ...this.byAgent.get(agentId)?.remembered }
+  }
+
+  /** Remembered start options for `agentId`, omitting flat effort keys once per-model efforts exist. */
+  rememberedForStart(agentId: AgentId, provider = false): Record<string, string | boolean> {
+    const entry = this.byAgent.get(agentId)
+    const values = this.rememberedOf(agentId)
+    if (entry && (provider || entry.rememberedEfforts)) clearFlatEfforts(entry, values)
+    return values
+  }
+
+  /** Last manually chosen `thought_level` value for `(agentId, modelValue)`, or undefined. */
+  rememberedEffortOf(
+    agentId: AgentId,
+    modelValue: string | null | undefined,
+    modelOption?: Pick<ConfigOption, 'choices'> | null,
+  ): string | undefined {
+    const entry = this.byAgent.get(agentId)
+    if (!entry) return undefined
+    const option =
+      modelOption ?? entry.config.find((o) => o.category === 'model' && o.type === 'select')
+    return rememberedEffortForModel(entry.rememberedEfforts, modelValue, option)
   }
 
   /**
@@ -578,10 +664,19 @@ export class AgentOptionsStore {
             {
               ...current,
               config: withModels(current.config, config),
+              ...(current.rememberedEfforts
+                ? {
+                    rememberedEfforts: migrateRememberedEffortAliases(
+                      current.rememberedEfforts,
+                      current.config,
+                    ),
+                  }
+                : {}),
               observedAt: this.now(),
             },
             config,
             modelLevels,
+            true,
           ),
           config,
           modelSpeeds,
@@ -620,8 +715,34 @@ export class AgentOptionsStore {
     option: ConfigOption,
     value: string | boolean,
     config: readonly ConfigOption[],
+    providerModelKey?: string,
   ): void {
     const current = this.byAgent.get(agentId)
+    if (!current && !providerModelKey) return
+    let rememberedEfforts = current?.rememberedEfforts
+    if (option.category === 'thought_level' && typeof value === 'string' && value) {
+      const key = providerModelKey ?? effortModelKey(config)
+      if (key) {
+        const next = { ...rememberedEfforts }
+        delete next[key]
+        rememberedEfforts = boundedEfforts({ ...next, [key]: value })
+      }
+    }
+    if (providerModelKey) {
+      // A provider-only host may have no native catalog yet.
+      this.put({
+        ...(current ?? {
+          agentId,
+          config: [],
+          levels: {},
+          remembered: {},
+          provisional: true,
+          observedAt: this.now(),
+        }),
+        ...(rememberedEfforts ? { rememberedEfforts } : {}),
+      })
+      return
+    }
     if (!current) return
     const remembered = REMEMBERED_CATEGORIES.has(option.category)
       ? { ...current.remembered, [option.id]: value }
@@ -630,9 +751,17 @@ export class AgentOptionsStore {
       const peer = peerSpeedOptionId(option.id)
       if (peer !== null) delete remembered[peer]
     }
+    if (option.category === 'model' && current.remembered[option.id] !== value) {
+      clearFlatEfforts(current, remembered)
+    }
     const hadSpeed = Boolean(findSpeedOption(current.config))
     const next = withModelSpeeds(
-      withModelLevels({ ...current, remembered }, config),
+      withModelLevels(
+        { ...current, remembered, ...(rememberedEfforts ? { rememberedEfforts } : {}) },
+        config,
+        undefined,
+        true,
+      ),
       config,
       undefined,
       hadSpeed,
@@ -705,7 +834,14 @@ export class AgentOptionsStore {
     const current = this.byAgent.get(agentId)
     if (current) {
       const hadSpeed = Boolean(findSpeedOption(current.config))
-      this.put(withModelSpeeds(withModelLevels(current, config), config, undefined, hadSpeed))
+      this.put(
+        withModelSpeeds(
+          withModelLevels(current, config, undefined, true),
+          config,
+          undefined,
+          hadSpeed,
+        ),
+      )
     }
   }
 
@@ -757,6 +893,29 @@ export class AgentOptionsStore {
     if (current && model) this.put(withRecent(current, model))
   }
 
+  renameProviderModels(change: ProviderModelsRenamed): void {
+    for (const entry of this.byAgent.values()) {
+      const next = { ...entry }
+      for (const key of ['pinned', 'recent', 'noLevels', 'noSpeeds'] as const) {
+        const values = entry[key]
+        if (values) next[key] = renamedProviderChoices(values, change)
+      }
+      for (const key of ['levels', 'speeds', 'rememberedEfforts'] as const) {
+        const values = entry[key]
+        if (!values) continue
+        for (const previous of Object.keys(values)) {
+          const id = renamedProviderChoice(previous, change)
+          if (id === previous) continue
+          if (next[key] === values) Object.assign(next, { [key]: { ...values } })
+          const updated = next[key]!
+          if (!Object.hasOwn(values, id)) updated[id] = values[previous]!
+          delete updated[previous]
+        }
+      }
+      if (contentOf(next) !== contentOf(entry)) this.put(next)
+    }
+  }
+
   private put(next: AgentOptions): void {
     const before = this.byAgent.get(next.agentId)
     this.byAgent.set(next.agentId, next)
@@ -798,6 +957,7 @@ const contentOf = (o: AgentOptions): string =>
     o.speeds ?? {},
     o.noSpeeds ?? [],
     o.remembered,
+    o.rememberedEfforts,
     o.defaults ?? {},
     o.provisional === true,
     o.pinned ?? [],
@@ -971,7 +1131,17 @@ export function parseAgentOptionsFile(data: Record<string, unknown>): AgentOptio
     const entry = data.agents[agentId]
     if (!isRecord(entry) || !Array.isArray(entry.config)) continue
     const config = entry.config.map(optionOf).filter((o): o is ConfigOption => o !== null)
-    if (config.length === 0) continue
+    const rememberedEfforts = isRecord(entry.rememberedEfforts)
+      ? boundedEfforts(
+          Object.fromEntries(
+            Object.entries(entry.rememberedEfforts).filter(
+              (row): row is [string, string] =>
+                row[0].length > 0 && typeof row[1] === 'string' && row[1].length > 0,
+            ),
+          ),
+        )
+      : undefined
+    if (config.length === 0 && !Object.keys(rememberedEfforts ?? {}).length) continue
     const levels: Record<string, ConfigOption> = {}
     if (isRecord(entry.levels)) {
       for (const [model, option] of Object.entries(entry.levels)) {
@@ -1017,6 +1187,7 @@ export function parseAgentOptionsFile(data: Record<string, unknown>): AgentOptio
       ...(Object.keys(speeds).length > 0 ? { speeds } : {}),
       ...(noSpeeds.length > 0 ? { noSpeeds } : {}),
       remembered,
+      ...(rememberedEfforts ? { rememberedEfforts } : {}),
       ...(Object.keys(defaults).length > 0 ? { defaults } : {}),
       observedAt,
       ...(entry.provisional === true ? { provisional: true } : {}),

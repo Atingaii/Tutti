@@ -94,7 +94,7 @@ export async function login(deps: AccountCommandDeps): Promise<number> {
   let unreachable = false
   for (;;) {
     try {
-      await wait(interval * 1000, deps.signal)
+      await wait(Math.max(0, Math.min(interval * 1000, deadline - now())), deps.signal)
     } catch {
       write('\nStopped; nothing was signed in.\n')
       return 130
@@ -119,7 +119,7 @@ export async function login(deps: AccountCommandDeps): Promise<number> {
           continue
         case 'slow_down':
           // RFC 8628 section 3.5: every slow_down adds 5 seconds for good.
-          interval = error.interval ?? interval + 5
+          interval = Math.max(interval + 5, error.interval ?? 0)
           continue
         case 'access_denied':
           deps.error('The sign-in was denied in the browser.')

@@ -23,6 +23,8 @@ import (
 
 const (
 	maxText  = 65536
+	minFrame = 5
+	maxFrame = minFrame + maxText
 	maxLinks = 12
 )
 
@@ -34,15 +36,19 @@ func valid(target string) bool {
 }
 
 type command struct {
-	ID   uint32 `json:"id"`
-	Kind string `json:"kind"`
-	Data string `json:"data"`
+	ID              uint32 `json:"id"`
+	Kind            string `json:"kind"`
+	Data            string `json:"data"`
+	WorkspaceBridge bool   `json:"workspaceBridge,omitempty"`
+	Size            int    `json:"size,omitempty"`
 }
 type event struct {
-	ID   uint32 `json:"id"`
-	Kind string `json:"kind"`
-	Data string `json:"data,omitempty"`
-	Code int    `json:"code,omitempty"`
+	ID              uint32 `json:"id"`
+	Kind            string `json:"kind"`
+	Data            string `json:"data,omitempty"`
+	Code            int    `json:"code,omitempty"`
+	WorkspaceBridge bool   `json:"workspaceBridge,omitempty"`
+	Frame           []byte `json:"frame,omitempty"`
 }
 
 func localAuthority(origin string) string {
@@ -77,9 +83,15 @@ func client(origin string) *http.Client {
 	}
 }
 
+type packet struct {
+	typ  websocket.MessageType
+	data []byte
+}
+
 type conn struct {
-	cancel context.CancelFunc
-	writes chan string
+	cancel     context.CancelFunc
+	writes     chan packet
+	bridgeBusy *atomic.Bool
 }
 
 type hub struct {
@@ -89,7 +101,7 @@ type hub struct {
 	emit     func(event)
 }
 
-func (h hub) dial(ctx context.Context, id uint32, target string, writes <-chan string) int {
+func (h hub) dial(ctx context.Context, id uint32, target string, link conn) int {
 	opening, done := context.WithTimeout(ctx, 9*time.Second)
 	c, response, err := websocket.Dial(opening, target, &websocket.DialOptions{HTTPClient: h.http, CompressionMode: websocket.CompressionDisabled})
 	done()
@@ -103,8 +115,13 @@ func (h hub) dial(ctx context.Context, id uint32, target string, writes <-chan s
 	if ctx.Err() != nil {
 		return 1000
 	}
-	c.SetReadLimit(maxText)
-	h.emit(event{ID: id, Kind: "open"})
+	bridge := link.bridgeBusy != nil
+	if bridge {
+		c.SetReadLimit(maxFrame)
+	} else {
+		c.SetReadLimit(maxText)
+	}
+	h.emit(event{ID: id, Kind: "open", WorkspaceBridge: bridge})
 	var last atomic.Int64
 	start := time.Now()
 	stopped := make(chan int, 1)
@@ -119,12 +136,16 @@ func (h hub) dial(ctx context.Context, id uint32, target string, writes <-chan s
 				stopped <- code
 				return
 			}
-			if typ != websocket.MessageText || !utf8.Valid(b) {
+			last.Store(int64(time.Since(start)))
+			switch {
+			case typ == websocket.MessageText && len(b) <= maxText && utf8.Valid(b):
+				h.emit(event{ID: id, Kind: "message", Data: string(b)})
+			case bridge && typ == websocket.MessageBinary && len(b) >= minFrame:
+				h.emit(event{ID: id, Kind: "binary", Frame: b})
+			default:
 				stopped <- 1003
 				return
 			}
-			last.Store(int64(time.Since(start)))
-			h.emit(event{ID: id, Kind: "message", Data: string(b)})
 		}
 	}()
 	timer := time.NewTimer(h.interval)
@@ -135,12 +156,16 @@ func (h hub) dial(ctx context.Context, id uint32, target string, writes <-chan s
 			return code
 		case <-ctx.Done():
 			return 1000
-		case v := <-writes:
+		case v := <-link.writes:
 			deadline, finish := context.WithTimeout(ctx, h.timeout)
-			err := c.Write(deadline, websocket.MessageText, []byte(v))
+			err := c.Write(deadline, v.typ, v.data)
 			finish()
 			if err != nil {
 				return 1006
+			}
+			if v.typ == websocket.MessageBinary {
+				link.bridgeBusy.Store(false)
+				h.emit(event{ID: id, Kind: "written"})
 			}
 		case <-timer.C:
 			// An application ping normally suffices. Probe the transport independently
@@ -173,12 +198,22 @@ func (h hub) run(ctx context.Context, in io.Reader) {
 		mu.Unlock()
 		all.Wait()
 	}()
-	s := bufio.NewScanner(in)
-	s.Buffer(nil, 8*maxText)
-	for s.Scan() {
+	s := bufio.NewReaderSize(in, 8*maxText)
+	for {
+		line, err := s.ReadSlice('\n')
 		var m command
-		if json.Unmarshal(s.Bytes(), &m) != nil || m.ID == 0 {
+		if err != nil || json.Unmarshal(line, &m) != nil || m.ID == 0 {
 			return
+		}
+		var frame []byte
+		if m.Kind == "binary" {
+			if m.Size < minFrame || m.Size > maxFrame {
+				return
+			}
+			frame = make([]byte, m.Size)
+			if _, err := io.ReadFull(s, frame); err != nil {
+				return
+			}
 		}
 		mu.Lock()
 		c, exists := links[m.ID]
@@ -189,13 +224,16 @@ func (h hub) run(ctx context.Context, in io.Reader) {
 				return
 			}
 			child, cancel := context.WithCancel(ctx)
-			c = conn{cancel: cancel, writes: make(chan string, 16)}
+			c = conn{cancel: cancel, writes: make(chan packet, 16)}
+			if m.WorkspaceBridge {
+				c.bridgeBusy = new(atomic.Bool)
+			}
 			links[m.ID] = c
 			all.Add(1)
 			go func(id uint32, target string, link conn) {
 				defer all.Done()
 				defer link.cancel()
-				code := h.dial(child, id, target, link.writes)
+				code := h.dial(child, id, target, link)
 				mu.Lock()
 				delete(links, id)
 				mu.Unlock()
@@ -205,17 +243,28 @@ func (h hub) run(ctx context.Context, in io.Reader) {
 			if exists {
 				c.cancel()
 			}
-		case "send":
-			if exists {
+		case "send", "binary":
+			if !exists {
+				break
+			}
+			var v packet
+			if m.Kind == "binary" {
+				if c.bridgeBusy == nil || !c.bridgeBusy.CompareAndSwap(false, true) {
+					c.cancel()
+					break
+				}
+				v = packet{websocket.MessageBinary, frame}
+			} else {
 				if len(m.Data) > maxText {
 					c.cancel()
-				} else {
-					select {
-					case c.writes <- m.Data:
-					default:
-						c.cancel()
-					}
+					break
 				}
+				v = packet{websocket.MessageText, []byte(m.Data)}
+			}
+			select {
+			case c.writes <- v:
+			default:
+				c.cancel()
 			}
 		default:
 			mu.Unlock()

@@ -40,7 +40,15 @@ import type { Platform } from '@shared/platform'
 import { invalidParams, notFound } from './errors'
 import type { Exec } from './git/exec'
 import { t } from './i18n'
-import { canonicalizePath, folderName, isAbsolutePath, isInside, pathKey, samePath } from './paths'
+import {
+  canonicalizePath,
+  folderName,
+  isAbsolutePath,
+  isInside,
+  mappedDrivePath,
+  pathKey,
+  samePath,
+} from './paths'
 import {
   DEEP_DISCOVERY_MAX_DEPTH,
   DEEP_DISCOVERY_MAX_DIRS,
@@ -359,7 +367,8 @@ export class Projects {
   } {
     const scan = this.repositories.peek(record.path, this.scanRequest(record))
     if (!scan) return {}
-    const suggested = scan.suggestedFolders.filter((item) => this.find(item.path) === undefined)
+    const configured = new Set(this.foldersOf(record).map((folder) => this.key(folder)))
+    const suggested = scan.suggestedFolders.filter((item) => !configured.has(this.key(item.path)))
     return {
       repositories: this.repositoryList(record, scan),
       ...(suggested.length > 0 ? { suggestedFolders: suggested } : {}),
@@ -927,11 +936,13 @@ export class Projects {
     return this.records.find((record) => this.key(record.path) === key)
   }
 
-  /** Matches a project by its primary path or any of its associated source folders. */
-  find(value: string): ProjectRecord | undefined {
+  /** An explicit owner takes precedence only while it still has this exact folder. */
+  find(value: string, within?: string): ProjectRecord | undefined {
     const key = this.key(value)
+    const owner = within === undefined ? undefined : this.findPrimary(within)
+    if (owner && this.foldersOf(owner).some((folder) => this.key(folder) === key)) return owner
     return (
-      this.records.find((record) => this.key(record.path) === key) ??
+      this.findPrimary(value) ??
       this.records.find((record) => record.folders?.some((folder) => this.key(folder) === key))
     )
   }
@@ -955,11 +966,19 @@ export class Projects {
     return canonical
   }
 
-  /** Adds a folder, or marks an existing project (primary or additional folder) as opened now. */
-  async add(value: string): Promise<Project> {
+  /** Only an explicit Open project makes a linked folder a project in its own right. */
+  async add(
+    value: string,
+    options: { requested?: string | null; own?: boolean; within?: string } = {},
+  ): Promise<Project> {
     const canonical = await this.resolveDirectory(value)
-    const existing = this.find(canonical)
+    const drivePath = mappedDrivePath(options.requested ?? value, canonical, this.deps.platform)
+    const existing = options.own
+      ? this.findPrimary(canonical)
+      : this.find(canonical, options.within)
     if (existing) {
+      if (drivePath && this.key(existing.path) === this.key(canonical))
+        existing.drivePath = drivePath
       existing.lastOpenedAt = this.now()
       // Re-opening an archived project restores it to the sidebar while keeping its settings.
       delete existing.archivedAt
@@ -972,6 +991,7 @@ export class Projects {
     const places = this.records.flatMap((record) => record.order ?? [])
     const created: ProjectRecord = {
       path: canonical,
+      ...(drivePath ? { drivePath } : {}),
       name: folderName(canonical, this.deps.platform),
       addedAt: now,
       lastOpenedAt: now,
@@ -1010,8 +1030,7 @@ export class Projects {
   /**
    * Updates a project's display name and/or associated source folders.
    * Clearing `name` (empty or null) restores the primary folder basename.
-   * `folders` must retain the primary folder, reject duplicates, invalid paths, and folders
-   * already belonging to another project.
+   * Each project's list must retain its primary folder and contain only distinct directories.
    */
   async update(record: ProjectRecord, changes: ProjectUpdate): Promise<Project> {
     const api = this.deps.platform === 'win32' ? path.win32 : path.posix
@@ -1054,10 +1073,6 @@ export class Projects {
         const key = this.key(canonical)
         if (seen.has(key)) {
           throw invalidParams(t('project.duplicateFolder', { path: raw }))
-        }
-        const owner = this.find(canonical)
-        if (owner && owner !== record) {
-          throw invalidParams(t('project.folderInOtherProject', { path: raw, name: owner.name }))
         }
         seen.add(key)
         nextMissing.set(key, isMissing)
@@ -1186,15 +1201,15 @@ export class Projects {
     }
 
     if (nextFolders !== undefined) {
-      for (const oldFolder of record.folders ?? []) {
-        const oldKey = this.key(oldFolder)
-        if (!nextMissing.has(oldKey)) this.missing.delete(oldKey)
+      const previous = record.folders ?? []
+      if (nextFolders.length > 0) record.folders = nextFolders
+      else delete record.folders
+      for (const oldFolder of previous) {
+        if (!this.find(oldFolder)) this.missing.delete(this.key(oldFolder))
       }
       for (const [key, isMissing] of nextMissing) {
         this.missing.set(key, isMissing)
       }
-      if (nextFolders.length > 0) record.folders = nextFolders
-      else delete record.folders
       // Drop remembered absolute repositories whose owning added folder was removed.
       if (record.rememberedRepositories?.length) {
         const keptRemembered = record.rememberedRepositories.filter((entry) => {
@@ -1281,7 +1296,7 @@ export class Projects {
     this.removePinnedProjectOrderEntry(record.path)
     this.repositories.forget(record.path)
     for (const folder of this.foldersOf(record)) {
-      this.missing.delete(this.key(folder))
+      if (!this.find(folder)) this.missing.delete(this.key(folder))
     }
     if (previousImageFile) void this.cleanupUnusedIcon(previousImageFile)
     this.changed()

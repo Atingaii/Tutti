@@ -14,6 +14,10 @@ import { encodeJsonFrame, FRAME_TAG, FrameReader, frameJson } from './framing'
 import { helperPath } from './runtime'
 
 const XCRUN = '/usr/bin/xcrun'
+const MAX_WAITING_KEYBOARD_INPUTS = 8
+const KEYBOARD_INPUT_TIMEOUT_MS = 5_000
+
+type KeyboardInput = Extract<DeviceInput, { type: 'key' | 'text' }>
 
 const KIND_BY_TAG: Record<number, FrameKind> = {
   [FRAME_TAG.description]: 'description',
@@ -45,6 +49,8 @@ export class IosDeviceDriver implements DeviceDriver {
   private events: DriverEvents | null = null
   private stopped = false
   private hid = false
+  private readonly keyboardInputs: { input: KeyboardInput; deadline: number }[] = []
+  private pasteboard: AbortController | null = null
 
   constructor(
     private readonly udid: string,
@@ -108,6 +114,7 @@ export class IosDeviceDriver implements DeviceDriver {
           if (value.type === 'ready') settle?.(null)
           else if (value.type === 'input') {
             this.hid = value.available === true
+            if (!this.hid) this.cancelKeyboardInput()
             events.input(this.hid)
           } else if (value.type === 'error') {
             const code = String(value.code)
@@ -129,6 +136,7 @@ export class IosDeviceDriver implements DeviceDriver {
 
   async stop(): Promise<void> {
     this.stopped = true
+    this.cancelKeyboardInput()
     const child = this.child
     if (!child) return
     // Closing stdin asks the helper to stop its stream and exit.
@@ -150,7 +158,7 @@ export class IosDeviceDriver implements DeviceDriver {
   }
 
   send(input: DeviceInput): void {
-    if (!this.hid) return
+    if (!this.hid || this.stopped) return
     switch (input.type) {
       case 'touch':
         this.write(FRAME_TAG.touch, {
@@ -178,14 +186,15 @@ export class IosDeviceDriver implements DeviceDriver {
         })
         break
       }
-      case 'key': {
-        const usage = hidUsage(input.code)
-        if (usage !== null) this.write(FRAME_TAG.key, { type: input.phase, usage })
+      case 'key':
+      case 'text': {
+        if (this.keyboardInputs.length >= MAX_WAITING_KEYBOARD_INPUTS) {
+          throw new DriverError('busy', t('devices.tooMany'))
+        }
+        this.keyboardInputs.push({ input, deadline: performance.now() + KEYBOARD_INPUT_TIMEOUT_MS })
+        this.drainKeyboardInput()
         break
       }
-      case 'text':
-        void this.typeText(input.text)
-        break
       case 'button':
         if (
           input.button === 'home' ||
@@ -226,38 +235,81 @@ export class IosDeviceDriver implements DeviceDriver {
     }
   }
 
-  /** ASCII as keys; other text onto the device's pasteboard and Command+V. */
-  private async typeText(text: string): Promise<void> {
-    const keys = [...text].map(asciiKey)
-    if (keys.every((key) => key !== null)) {
-      for (const key of keys) {
-        if (key!.shift) this.write(FRAME_TAG.key, { type: 'down', usage: 0xe1 })
-        this.write(FRAME_TAG.key, { type: 'down', usage: key!.usage })
-        this.write(FRAME_TAG.key, { type: 'up', usage: key!.usage })
-        if (key!.shift) this.write(FRAME_TAG.key, { type: 'up', usage: 0xe1 })
+  private cancelKeyboardInput(): void {
+    this.keyboardInputs.length = 0
+    this.pasteboard?.abort()
+  }
+
+  private drainKeyboardInput(): void {
+    if (this.pasteboard) return
+    for (let next = this.keyboardInputs.shift(); next; next = this.keyboardInputs.shift()) {
+      const { input, deadline } = next
+      if (performance.now() >= deadline) continue
+      if (input.type === 'key') {
+        const usage = hidUsage(input.code)
+        if (usage !== null) this.write(FRAME_TAG.key, { type: input.phase, usage })
+        continue
       }
-      return
+      const keys = Array.from(input.text, asciiKey)
+      if (!keys.every((key) => key !== null)) {
+        void this.pasteText(input.text, deadline)
+        return
+      }
+      for (const key of keys) {
+        if (key.shift) this.write(FRAME_TAG.key, { type: 'down', usage: 0xe1 })
+        this.write(FRAME_TAG.key, { type: 'down', usage: key.usage })
+        this.write(FRAME_TAG.key, { type: 'up', usage: key.usage })
+        if (key.shift) this.write(FRAME_TAG.key, { type: 'up', usage: 0xe1 })
+      }
     }
-    await new Promise<void>((resolve) => {
-      const child = spawn(
-        XCRUN,
-        ['devicectl', 'device', 'pasteboard', 'copy', '--device', this.udid],
-        {
-          env: this.env as NodeJS.ProcessEnv,
-          stdio: ['pipe', 'ignore', 'ignore'],
-        },
-      )
-      child.once('error', () => resolve())
-      child.once('exit', () => resolve())
-      child.stdin!.end(text)
-    })
-    for (const [type, usage] of [
-      ['down', 0xe3],
-      ['down', 0x19],
-      ['up', 0x19],
-      ['up', 0xe3],
-    ] as const) {
-      this.write(FRAME_TAG.key, { type, usage })
+  }
+
+  private async pasteText(text: string, deadline: number): Promise<void> {
+    const controller = new AbortController()
+    const { signal } = controller
+    this.pasteboard = controller
+    try {
+      const timeout = Math.ceil(deadline - performance.now())
+      if (timeout <= 0) return
+      const copied = await new Promise<boolean>((resolve) => {
+        const child = spawn(
+          XCRUN,
+          ['devicectl', 'device', 'pasteboard', 'copy', '--device', this.udid],
+          {
+            env: this.env as NodeJS.ProcessEnv,
+            stdio: ['pipe', 'ignore', 'ignore'],
+            signal,
+            timeout,
+            killSignal: 'SIGKILL',
+          },
+        )
+        let failed = false
+        const fail = (): void => {
+          failed = true
+        }
+        child.once('error', fail)
+        child.stdin.on('error', fail)
+        child.once('close', (code) => resolve(code === 0 && !failed))
+        child.stdin.end(text, 'utf8')
+      })
+      if (signal.aborted) return
+      if (!copied || performance.now() >= deadline) {
+        this.log('Device pasteboard copy failed or timed out')
+        return
+      }
+      for (const [type, usage] of [
+        ['down', 0xe3],
+        ['down', 0x19],
+        ['up', 0x19],
+        ['up', 0xe3],
+      ] as const) {
+        this.write(FRAME_TAG.key, { type, usage })
+      }
+    } catch {
+      if (!signal.aborted) this.log('Device pasteboard copy failed')
+    } finally {
+      this.pasteboard = null
+      this.drainKeyboardInput()
     }
   }
 
@@ -269,6 +321,7 @@ export class IosDeviceDriver implements DeviceDriver {
   private end(error: string | null): void {
     if (this.stopped) return
     this.stopped = true
+    this.cancelKeyboardInput()
     this.child?.stdin?.end()
     this.events?.ended(error)
   }

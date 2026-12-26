@@ -49,7 +49,7 @@ import {
 } from './side-chat-options'
 
 export interface SideChatControlsProps {
-  sessionId: string
+  draftKey: string
   sessionAgentId: AgentId
   hostId: string | null
   route: SideChatRoute
@@ -67,7 +67,7 @@ export interface SideChatControlsProps {
  * overrides (including optional cross-agent routing through the hidden path).
  */
 export function SideChatControls({
-  sessionId,
+  draftKey,
   sessionAgentId,
   hostId,
   route,
@@ -252,7 +252,7 @@ export function SideChatControls({
 
   const pickFollowSession = () => {
     if (!isOwnAgent || (override.agentId === null && override.model === null)) {
-      resetSideOverride(sessionId)
+      resetSideOverride(draftKey)
       return
     }
     const nextEffortOpt = resolveEffortOption(sessionAgentId, null, true)
@@ -262,7 +262,7 @@ export function SideChatControls({
           ? override.effort
           : carriedLevel(nextEffortOpt, override.effort)
         : null
-    setSideOverride(sessionId, { agentId: null, model: null, effort: nextEffort })
+    setSideOverride(draftKey, { agentId: null, model: null, effort: nextEffort })
   }
 
   const pickOwnModel = (modelValue: string) => {
@@ -273,7 +273,7 @@ export function SideChatControls({
           ? override.effort
           : carriedLevel(nextEffortOpt, override.effort)
         : null
-    setSideOverride(sessionId, {
+    setSideOverride(draftKey, {
       agentId: null,
       model: modelValue,
       effort: nextEffort,
@@ -290,7 +290,7 @@ export function SideChatControls({
           ? override.effort
           : carriedLevel(nextEffortOpt, override.effort)
         : null
-    setSideOverride(sessionId, {
+    setSideOverride(draftKey, {
       agentId: nextAgentId,
       model: modelValue,
       effort: nextEffort,
@@ -549,7 +549,7 @@ export function SideChatControls({
               <DropdownMenuLabel>
                 {effortOption.name || t('sideChat.controls.effort')}
               </DropdownMenuLabel>
-              <DropdownMenuItem onClick={() => setSideOverride(sessionId, { effort: null })}>
+              <DropdownMenuItem onClick={() => setSideOverride(draftKey, { effort: null })}>
                 <span className="kc-menu-check">
                   {override.effort === null && <PaneIcon icon={Tick02Icon} size={13} />}
                 </span>
@@ -567,7 +567,7 @@ export function SideChatControls({
                 return (
                   <DropdownMenuItem
                     key={stop.value}
-                    onClick={() => setSideOverride(sessionId, { effort: stop.value })}
+                    onClick={() => setSideOverride(draftKey, { effort: stop.value })}
                   >
                     <span className="kc-menu-check">
                       {selected && <PaneIcon icon={Tick02Icon} size={13} />}
@@ -595,7 +595,7 @@ export function SideChatControls({
                 disabled={disabled}
                 onClick={() => {
                   const next = !effectiveFast
-                  setSideOverride(sessionId, {
+                  setSideOverride(draftKey, {
                     fast:
                       isOwnAgent && override.model === null && next === fastInfo.inherited
                         ? null

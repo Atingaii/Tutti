@@ -35,6 +35,24 @@ export interface MemoryDraft {
   body: string
 }
 
+// Creation time distinguishes entries that reuse a file name. The three values
+// are needed because independent edits can share the same millisecond.
+export type MemoryEditBase = MemoryDraft & Pick<MemoryEntry, 'createdAt'>
+
+export function mergeMemoryEdit(
+  base: MemoryEditBase,
+  draft: MemoryDraft,
+  latest: MemoryEntry,
+): MemoryDraft | null {
+  if (base.createdAt !== latest.createdAt) return null
+  const merged = { ...draft }
+  for (const key of ['title', 'description', 'body'] as const) {
+    if (draft[key] === base[key]) merged[key] = latest[key]
+    else if (latest[key] !== base[key] && latest[key] !== draft[key]) return null
+  }
+  return merged
+}
+
 export const MEMORY_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
 export const MEMORY_TITLE_CHARS = 80
 export const MEMORY_DESCRIPTION_CHARS = 200

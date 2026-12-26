@@ -63,7 +63,7 @@ export function useEditable(sessionId: string, entryId: string): boolean {
 
 const FILE_KINDS = new Set<ToolEntry['toolKind']>(['edit', 'delete', 'move'])
 
-export function editFacts(state: ThreadState, entryId: string): EditFacts | null {
+export function editFacts(state: ThreadState, entryId: string, tail?: string): EditFacts | null {
   const { session } = state
   const agent = agentsOn(useAgentsStore.getState(), hostOfSession(session)).byId[session.agentId]
   const at = state.order.indexOf(entryId)
@@ -83,6 +83,8 @@ export function editFacts(state: ThreadState, entryId: string): EditFacts | null
   }
   const { status, background } = session
   return {
+    partial:
+      tail !== undefined && (state.order.indexOf(tail) < 0 || at < state.order.indexOf(tail)),
     turns: turnsFrom(state, at),
     files: files.size,
     filesBack: agent?.capabilities.rewindFiles === true,
@@ -95,7 +97,12 @@ export function editFacts(state: ThreadState, entryId: string): EditFacts | null
 
 /** Only the last message, whose turn changed no files and ran nothing, goes back unasked. */
 const asks = (facts: EditFacts): boolean =>
-  facts.turns > 1 || facts.files > 0 || facts.commands || facts.running || facts.tasks > 0
+  facts.partial ||
+  facts.turns > 1 ||
+  facts.files > 0 ||
+  facts.commands ||
+  facts.running ||
+  facts.tasks > 0
 
 async function edit(sessionId: string, entryId: string): Promise<void> {
   try {
@@ -117,14 +124,15 @@ export function useEditFrom(
 ): { start: (anchor: Element | null) => void; open: boolean; popover: ReactNode } {
   const [asking, setAsking] = useState<{ anchor: Element; facts: EditFacts } | null>(null)
   const start = (anchor: Element | null) => {
-    const state = useThreadsStore.getState().replicas[sessionId]?.state
-    const facts = state ? editFacts(state, entryId) : null
+    const replica = useThreadsStore.getState().replicas[sessionId]
+    const state = replica?.state
+    const facts = state ? editFacts(state, entryId, replica?.gap?.first) : null
     if (!facts) return
-    if (!asks(facts) || !anchor) {
+    if (!asks(facts)) {
       void edit(sessionId, entryId)
       return
     }
-    setAsking({ anchor, facts })
+    if (anchor) setAsking({ anchor, facts })
   }
   const popover = asking ? (
     <Popover open onOpenChange={(open) => !open && setAsking(null)}>

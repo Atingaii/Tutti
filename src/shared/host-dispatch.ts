@@ -52,6 +52,18 @@ export interface HostBridgeTarget {
   } | null
 }
 
+export interface RemoteAgentModel {
+  id: string
+  name: string
+  efforts: string[] | null
+  /** Absent uses agent defaults. Null means the model explicitly has no speed choice. */
+  speed?: {
+    optionId: string
+    type: 'boolean' | 'select'
+    tiers: { id: string; name: string; description?: string }[]
+  } | null
+}
+
 /** A remote host's agent with its cached options, for cross-host list_agents and start_session. */
 export interface RemoteAgentCatalogEntry {
   id: AgentId
@@ -66,7 +78,7 @@ export interface RemoteAgentCatalogEntry {
   defaultMode?: string | null
   /** Optional native mode choices for unranked harnesses that expose a select mode option. */
   modes?: { id: string; name: string; description: string }[]
-  models: { id: string; name: string; efforts: string[] | null }[] | null
+  models: RemoteAgentModel[] | null
   efforts: string[] | null
   /** Underlying config option id for `thought_level` (e.g. `effort` or `reasoning_effort`). */
   effortOptionId?: string

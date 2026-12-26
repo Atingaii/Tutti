@@ -250,6 +250,8 @@ function runPlain(
       return reads.snippets(request.words, request.picks)
     case 'outputs':
       return db.outputs(request.sessionId, request.accountId ?? null)
+    case 'commandHistory':
+      return db.commandHistory(request.sessionId, request.before)
     case 'setOutlineTitles':
       return db.setOutlineTitles(request.sessionId, request.titles)
     case 'origins':

@@ -58,13 +58,9 @@ case "${TUTTI_WORKSPACE_GO_HELPERS:-0}" in
   *) echo 'Set TUTTI_WORKSPACE_GO_HELPERS to 0 or 1' >&2; exit 2 ;;
 esac
 
-# Put optional native modules beside daemon/, leaving the official node-pty symlink intact.
-set -- bin daemon
-if [ -d "$work/daemon/workspace-runtime" ]; then
-  mv "$work/daemon/workspace-runtime" "$work/node_modules"
-  set -- "$@" node_modules
-fi
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$work/daemon.tar.gz" -C "$work" "$@"
+# Managed workspaces never load the optional standalone WebRTC bindings.
+rm -rf "$work/daemon/workspace-runtime"
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -czf "$work/daemon.tar.gz" -C "$work" bin daemon
 hash=$(sha256sum "$work/daemon.tar.gz" | cut -d ' ' -f1)
 install -m 644 "$work/daemon.tar.gz" "$target/workspace/daemon-$hash.tar.gz"
 key=${TUTTI_WORKSPACE_SIGNING_KEY:-${KETTU_WORKSPACE_SIGNING_KEY:-}}

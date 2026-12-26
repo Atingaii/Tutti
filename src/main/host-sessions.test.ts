@@ -49,6 +49,29 @@ const HOST_A = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const HOST_OFFLINE = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 
 describe('HostSessions remote harness update proxy', () => {
+  it('expires an unanswered call and ignores a late reply on a still-open port', async () => {
+    vi.useFakeTimers()
+    const relay = new HostSessions({ callTimeoutMs: 100 })
+    const [peer, port] = portPair()
+    relay.opened(HOST_A, port)
+    try {
+      const first = relay.call(HOST_A, 'agents.list', undefined)
+      const old = port.sent.at(-1) as { id: number }
+      const expired = expect(first).rejects.toMatchObject({ code: 'timeout' })
+      vi.advanceTimersByTime(100)
+      const second = relay.call(HOST_A, 'agents.list', undefined)
+      const next = port.sent.at(-1) as { id: number }
+      peer.postMessage({ type: 'response', id: old.id, result: ['stale'] })
+      peer.postMessage({ type: 'response', id: next.id, result: ['current'] })
+      await expired
+      await expect(second).resolves.toEqual(['current'])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      relay.close()
+      vi.useRealTimers()
+    }
+  })
+
   it('allows every harness check, update, skip, cancel, and session guard RPC across remote hosts', () => {
     const methods = [
       'agents.list',

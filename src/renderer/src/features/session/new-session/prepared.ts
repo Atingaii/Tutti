@@ -27,6 +27,7 @@ export interface PrepareTarget {
   hostId: string | null
   agentId: AgentId
   projectPath: string | null // null: No project
+  projectOwner?: string
   parentId: string | null
 }
 
@@ -76,7 +77,7 @@ const setKey = (hostId: string | null, agentId: AgentId, optionId: string): stri
   `${agentKey(hostId, agentId)}\0${optionId}`
 
 const keyOf = (t: PrepareTarget): string =>
-  JSON.stringify([t.hostId, t.agentId, t.projectPath, t.parentId])
+  JSON.stringify([t.hostId, t.agentId, t.projectPath, t.projectOwner ?? null, t.parentId])
 
 function clearRefused(hostId: string | null, agentId: AgentId): void {
   const prefix = `${agentKey(hostId, agentId)}\0`
@@ -212,6 +213,7 @@ export async function prepare(t: PrepareTarget, replace = false): Promise<void> 
     const prepareParams = {
       agentId: t.agentId,
       projectPath: t.projectPath,
+      ...(t.projectOwner ? { projectOwner: t.projectOwner } : {}),
       ...(t.parentId ? { parentId: t.parentId } : {}),
       ...(picks && Object.keys(picks).length > 0 ? { options: picks } : {}),
       ...(replace ? { replace: true } : {}),
@@ -265,7 +267,12 @@ export function discardPrepared(options?: { keepMode?: boolean }): void {
 function keepDraftOptions(current: PreparedState | null, keepMode = true): void {
   const config = current?.summary?.prepared?.config
   if (!current || !config) return
-  const kept = keepMode ? config : config.filter((option) => option.category !== 'mode')
+  const entry = optionsOn(useAgentOptionsStore.getState(), current.hostId)[current.agentId]
+  const kept = config.filter(
+    (option) =>
+      (keepMode || option.category !== 'mode') &&
+      (option.category !== 'thought_level' || !entry?.rememberedEfforts),
+  )
   const key = agentKey(current.hostId, current.agentId)
   useAgentOptionsStore.setState((s) => ({
     picks: {
@@ -393,7 +400,14 @@ export function setOption(
   const after = carrySpeedPicks(
     config,
     entry?.speeds,
-    carryEffortPicks(config, entry?.levels ?? {}, before, value, entry?.noLevels),
+    carryEffortPicks(
+      config,
+      entry?.levels ?? {},
+      before,
+      value,
+      entry?.noLevels,
+      entry?.rememberedEfforts !== undefined,
+    ),
     value,
     entry?.noSpeeds,
   )

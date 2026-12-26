@@ -1,0 +1,79 @@
+/* The workbench's reading size follows the chosen text size. Tool rows, code blocks
+   and navigation keep their own smaller scales. */
+:root[data-client='web'] {
+  --thread-prose-size: var(--prose-size);
+  --reading-measure: 65ch;
+}
+:root[data-client='web']:is(:lang(zh), :lang(ja), :lang(ko)) {
+  --reading-measure: 40em;
+  @supports (width: 1ic) {
+    --reading-measure: 40ic;
+  }
+}
+
+/* Only running prose uses a reading measure. The composer, tables, media and code
+   keep the full column. An explicit drag or Wide preference takes precedence. */
+:root[data-conversation-width='standard']
+  .ks-answer
+  .markdown
+  > .markdown-chunk
+  > :is(p, ul, ol, blockquote) {
+  max-inline-size: min(100%, var(--thread-column-set, var(--reading-measure)));
+}
+
+:is(
+  .ks-user__bubble:not([data-run-notice]),
+  .ks-answer .markdown,
+  .kc-q,
+  .kc-a,
+  .rc-text,
+  .rc-note,
+  .rc-head > h4
+),
+:is(.tutti-settings, .tutti-sd, .k-plug-settings) .ui-sg-label,
+.k-mkt-listing .mx-hero__desc {
+  text-autospace: normal;
+}
+
+:is(.ks-user__bubble, .ks-answer, .kc-a, .rc, .ui-sg-label, .mx-hero__desc)
+  :is(code, pre, kbd, samp, .katex, [data-file-ref], [data-media-block], [data-table-frame]) {
+  text-autospace: no-autospace;
+}
+
+:is(.ks-answer, .kc-a) .markdown :is(p, li, h1, h2, h3, h4):is(:lang(zh), :lang(ja)) {
+  line-break: strict;
+}
+
+:is(.ks-answer, .kc-a) .markdown [data-streamdown^='heading-']:is(:lang(zh), :lang(ja), :lang(ko)) {
+  letter-spacing: normal;
+}
+
+:is(.ks-answer, .kc-a) .markdown [data-streamdown='inline-code'] {
+  box-decoration-break: clone;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.ks-answer .markdown [data-streamdown='list-item'],
+.rc-text > p,
+.rc-note,
+.k-mkt-listing .mx-hero__desc,
+:is(.tutti-settings, .tutti-sd, .k-plug-settings) .ui-sg-label > small {
+  text-wrap: pretty;
+}
+
+:is(.tutti-settings, .tutti-sd, .k-plug-settings) .ui-sg-label > small,
+.k-mkt-listing .mx-hero__desc {
+  line-height: var(--line-height-prose-user);
+  overflow-wrap: anywhere;
+}
+
+:is(.tutti-settings, .tutti-sd, .k-plug-settings) .ui-sg-label {
+  row-gap: var(--space-1);
+}
+
+.ks-reply-foot__meta,
+.ks-user__meta time,
+.kc-meta time {
+  font-variant-numeric: tabular-nums;
+}

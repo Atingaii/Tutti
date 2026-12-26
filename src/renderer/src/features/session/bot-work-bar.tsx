@@ -23,6 +23,9 @@ import { cn } from '@renderer/lib/utils'
 import { useBotsStore } from '@renderer/stores/bots'
 import { findProjectForSession, useProjectsStore } from '@renderer/stores/projects'
 import { sessionTitle } from '@renderer/stores/sessions'
+import { subagentModelName } from '@shared/subagent-model'
+import { shownLevel } from './composer/levels'
+import { isSelect } from './composer/options'
 import { addDraftQuote, quoteToken } from './composer/draft-quotes'
 import { botDraftId, flushDraft, readDraft, writeDraft } from './composer/drafts'
 import { TurnDots } from './turn-dots'
@@ -57,6 +60,14 @@ export function BotWorkBar({ summary }: { summary: SessionSummary }) {
   const running = isWorkingSessionStatus(summary.status)
   const projectName = summary.scratch ? null : basename(summary.projectPath)
   const executionLevel = botWorkExecutionLevel(summary.agentId, request, session?.config)
+  const model = session?.config.find((option) => option.category === 'model')
+  const effort = session?.config.find((option) => option.category === 'thought_level')
+  const provider = session ? session.provider : summary.provider
+  const modelName =
+    provider?.model ??
+    subagentModelName(session?.config, isSelect(model) ? String(model.value) : summary.model)
+  const level = isSelect(effort) ? shownLevel(effort, String(effort.value)) : summary.effort
+  const details = modelName && [modelName, level].filter(Boolean).join(' · ')
 
   const stop = async () => {
     setStopping(true)
@@ -133,6 +144,12 @@ export function BotWorkBar({ summary }: { summary: SessionSummary }) {
               span: <span className="text-tertiary" />,
             }}
           />
+          {details && (
+            <span className="text-tertiary" title={details}>
+              {' '}
+              · {details}
+            </span>
+          )}
         </p>
         {executionLevel && (
           <Tooltip>

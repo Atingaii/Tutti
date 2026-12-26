@@ -1,13 +1,10 @@
 import type { Project, ProjectRepository, SuggestedFolder } from '@shared/agent-host'
 import { hostOfPath, hostPath, onHost } from '@renderer/lib/host-paths'
 import { isPathWithinRepo, sameRepoPath } from '@renderer/stores/project-repos'
-import { projectFolders, type ProjectUpdatePatch } from '@renderer/stores/projects'
+import type { ProjectUpdatePatch } from '@renderer/stores/projects'
 
 export type FolderValidationError =
-  | { kind: 'empty' }
-  | { kind: 'notAbsolute' }
-  | { kind: 'duplicate' }
-  | { kind: 'otherProject'; name: string }
+  { kind: 'empty' } | { kind: 'notAbsolute' } | { kind: 'duplicate' }
 
 /** Normalizes trailing separators so `/a/b/` and `/a/b` compare as the same folder. */
 export function normalizeFolderInput(raw: string): string {
@@ -111,29 +108,18 @@ export function visibleDiscoveredRepositories(
   return items
 }
 
-/**
- * Suggested external folders from `.code-workspace` files that are not yet in `currentFolders`
- * and do not already belong to another registered project.
- */
+/** Suggested external folders from `.code-workspace` files that are not yet in `currentFolders`. */
 export function availableSuggestedFolders(
   project: Pick<Project, 'path' | 'suggestedFolders'>,
   currentFolders: readonly string[],
-  allProjects: readonly Project[],
 ): SuggestedFolder[] {
   if (!project.suggestedFolders?.length) return []
-  const hostId = hostOfPath(project.path)
   const currentKeys = new Set(currentFolders.map((folder) => compareKey(hostPath(folder))))
-  const otherKeys = new Set<string>()
-  for (const other of allProjects) {
-    if (other.path === project.path || hostOfPath(other.path) !== hostId) continue
-    for (const folder of projectFolders(other)) {
-      otherKeys.add(compareKey(hostPath(folder)))
-    }
-  }
   const seen = new Set<string>()
   return project.suggestedFolders.filter((item) => {
+    if (hostOfPath(item.path) !== hostOfPath(project.path)) return false
     const key = compareKey(hostPath(item.path))
-    if (currentKeys.has(key) || otherKeys.has(key) || seen.has(key)) return false
+    if (currentKeys.has(key) || seen.has(key)) return false
     seen.add(key)
     return true
   })
@@ -147,7 +133,6 @@ export function validateAdditionalFolder(
   rawInput: string,
   project: Pick<Project, 'path'>,
   currentFolders: readonly string[],
-  allProjects: readonly Project[],
 ): { ok: true; path: string } | { ok: false; error: FolderValidationError } {
   const normalized = normalizeFolderInput(rawInput)
   if (!normalized) return { ok: false, error: { kind: 'empty' } }
@@ -160,12 +145,6 @@ export function validateAdditionalFolder(
   const targetKey = compareKey(rawHostPath)
   if (currentFolders.some((existing) => compareKey(hostPath(existing)) === targetKey)) {
     return { ok: false, error: { kind: 'duplicate' } }
-  }
-  for (const other of allProjects) {
-    if (other.path === project.path || hostOfPath(other.path) !== hostId) continue
-    if (projectFolders(other).some((folder) => compareKey(hostPath(folder)) === targetKey)) {
-      return { ok: false, error: { kind: 'otherProject', name: other.name } }
-    }
   }
   return { ok: true, path: qualified }
 }

@@ -96,6 +96,7 @@ export function runningReport(status: DaemonStatus, account: string): string {
   return `Tutti daemon ${status.version} ${state} (pid ${status.pid})
 ${rows([
   ['Data folder', status.dataPath],
+  ...(status.settingsWarning ? ([['Settings', status.settingsWarning]] as [string, string][]) : []),
   ['Private key', key],
   ['Agent host', host(status.hosts.agent)],
   ['Terminal host', host(status.hosts.terminal)],
@@ -103,6 +104,7 @@ ${rows([
   ['Connected devices', devices],
   ...(pairedHosts !== null ? ([['Paired hosts', pairedHosts]] as [string, string][]) : []),
   ['Direct connections', directLine(status.direct)],
+  ...(status.proxyWarning ? ([['Proxy', status.proxyWarning]] as [string, string][]) : []),
   ...relayRows(status.relay),
   ...(status.webRemoteAdmin !== undefined
     ? ([
@@ -123,11 +125,17 @@ ${rows(inspectors.length > 0 ? inspectors : [['Inspectors', 'none open yet']])}
 ${debug.file ? `They are also listed in ${debug.file}.\n` : ''}`
 }
 
-export function stoppedReport(version: string, dataPath: string, account: string): string {
+export function stoppedReport(
+  version: string,
+  dataPath: string,
+  account: string,
+  warning?: string | null,
+): string {
   return `Tutti daemon is not running
 ${rows([
   ['Version', version],
   ['Data folder', dataPath],
+  ...(warning ? ([['Settings', warning]] as [string, string][]) : []),
   ['Account', account],
 ])}
 `

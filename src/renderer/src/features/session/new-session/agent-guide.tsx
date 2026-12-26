@@ -55,7 +55,7 @@ export function AgentGuide({ statuses, bare }: { statuses: AgentStatus[]; bare?:
   }
 
   return (
-    <section className="kettu-guide" aria-label={t('newSession.guide.title')}>
+    <section className="tutti-guide" aria-label={t('newSession.guide.title')}>
       {!bare && (
         <header className="tutti-guide__head">
           <b>{t('newSession.guide.title')}</b>

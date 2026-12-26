@@ -181,9 +181,9 @@ describe('PromptPrefixStore', () => {
     expect(await fresh.get(hash)).toEqual(payload)
   })
 
-  it('handles ENOSPC write failures gracefully and retries on next put', async () => {
+  it('reports ENOSPC when a cached prefix needs repair and retries on the next put', async () => {
     const storeDir = path.join(dir, 'prompt-prefixes')
-    let fail = true
+    let fail = false
     const store = new PromptPrefixStore(storeDir, {
       log,
       writeFile: async (file, contents) => {
@@ -196,6 +196,10 @@ describe('PromptPrefixStore', () => {
     })
 
     const payload: PromptPrefixPayload = { memory: { text: 'disk-full-test' }, botContext: null }
+    const { hash, serialized } = hashPromptPrefixPayload(payload)
+    expect((await store.put(payload)).persisted).toBe(true)
+    await writeFile(path.join(storeDir, `${hash}.json`), serialized.replace('full', 'lost'))
+    fail = true
     const attempt1 = await store.put(payload)
     expect(attempt1.persisted).toBe(false)
     expect(logs.some((line) => line.includes('ENOSPC'))).toBe(true)
@@ -452,6 +456,11 @@ describe('SessionManager prompt prefix externalization and lifecycle', () => {
     const staleHash = 'c'.repeat(64)
     await mkdir(prefixDir, { recursive: true })
     await writeFile(path.join(prefixDir, `${staleHash}.json`), '{}', 'utf8')
+    const { hash: expectedHash, serialized } = hashPromptPrefixPayload(sharedPayload)
+    await writeFile(
+      path.join(prefixDir, `${expectedHash}.json`),
+      serialized.replace('shared', 'broken'),
+    )
 
     // Seed a legacy sessions.json with inline promptPrefixSnapshot across active and archived rows.
     const seed = sessionsFile(dir, log)
@@ -507,10 +516,10 @@ describe('SessionManager prompt prefix externalization and lifecycle', () => {
     await sessions.load()
     await sessions.flush()
 
-    const expectedHash = hashPromptPrefixPayload(sharedPayload).hash
     const prefixFiles = await readdir(prefixDir)
     // Only one deduplicated file exists; archived and stale orphan files were dropped/swept.
     expect(prefixFiles).toEqual([`${expectedHash}.json`])
+    expect(await new PromptPrefixStore(prefixDir).get(expectedHash)).toEqual(sharedPayload)
 
     const rawIndex = JSON.parse(
       await readFile(path.join(dir, 'state', 'sessions.json'), 'utf8'),

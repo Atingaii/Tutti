@@ -75,7 +75,7 @@ function quickArchiveToast(done: readonly string[], title: string): void {
       onClick: () => {
         if (quickBatch?.toastId === toastId) quickBatch = null
         markReturning(ids)
-        void settle(ids, unarchiveSession).then(({ errors: failed }) => {
+        void settle(ids, (id) => unarchiveSession(id, true)).then(({ errors: failed }) => {
           if (failed.length > 0) toast(errorMessage(failed[0]))
         })
       },
@@ -138,7 +138,7 @@ function archiveNow(
         label: i18n.t('sidebar:row.undo'),
         onClick: () => {
           markReturning(done)
-          void settle(done, unarchiveSession).then(({ errors: failed }) => {
+          void settle(done, (id) => unarchiveSession(id, true)).then(({ errors: failed }) => {
             if (failed.length > 0) toast(errorMessage(failed[0]))
           })
         },

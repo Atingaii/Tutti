@@ -1,5 +1,7 @@
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { useSyncExternalStore } from 'react'
+import type { Project } from '@shared/agent-host'
+import { hostOfPath } from '@renderer/lib/host-paths'
 import {
   isSessionMentionRef,
   SESSION_MENTION_LIMIT,
@@ -38,6 +40,7 @@ export { BOT_DRAFT_PREFIX, isNewSessionDraft, NEW_SESSION_DRAFT, NEW_SESSION_DRA
 /** Target identity for scoping a New session screen's composer draft. */
 export interface NewSessionDraftTarget {
   projectPath?: string | null
+  projectOwner?: string
   noProject?: boolean
   hostId?: string | null
   parentId?: string | null
@@ -50,6 +53,26 @@ export interface NewSessionDraftTarget {
  */
 export function newSessionDraftId(target?: NewSessionDraftTarget): string {
   const primary = useWorkspaceStore.getState().historyScope?.primary
+  // The same folder can be opened in its own project or under a different owner.
+  // Keep the old key for all primary folders, scratch sessions and sub-sessions.
+  if (
+    target?.projectPath &&
+    target.projectOwner &&
+    target.projectOwner !== target.projectPath &&
+    !target.parentId &&
+    !target.noProject
+  ) {
+    return (
+      NEW_SESSION_DRAFT_PREFIX +
+      JSON.stringify([
+        primary ?? null,
+        target.hostId ?? primary ?? 'local',
+        'folder',
+        target.projectOwner,
+        target.projectPath,
+      ])
+    )
+  }
   if (primary) {
     const host = target?.hostId ?? primary
     const key = target?.parentId
@@ -411,6 +434,47 @@ const store = createDebouncedDraftStore<Draft>({
     else console.warn(message)
   },
 })
+
+const checkedDraftScopes = new Set<string>()
+
+/** Older clients used a folder alone as the draft key. Only an unambiguous first
+ * project list may move that draft, before a user can change the links. */
+export function migrateLinkedDrafts(projects: readonly Project[], hostId: string | null): void {
+  if (!projects.length) return
+  const primary = useWorkspaceStore.getState().historyScope?.primary ?? null
+  const scope = 'linked-drafts:v1:' + JSON.stringify([primary, hostId])
+  if (checkedDraftScopes.has(scope)) return
+  checkedDraftScopes.add(scope)
+  try {
+    if (localStorage.getItem(scope)) return
+    const owners = new Map<string, string | null>()
+    for (const { path, folders } of projects) {
+      if (hostOfPath(path) !== hostId) continue
+      owners.set(path, null)
+      for (const folder of folders ?? []) {
+        if (folder === path || hostOfPath(folder) !== hostId) continue
+        owners.set(folder, owners.has(folder) ? null : path)
+      }
+    }
+    for (const [projectPath, projectOwner] of owners) {
+      if (!projectOwner) continue
+      const oldKey = PREFIX + newSessionDraftId({ projectPath, hostId })
+      const raw = localStorage.getItem(oldKey)
+      if (raw === null) continue
+      const id = newSessionDraftId({ projectOwner, projectPath, hostId })
+      const nextKey = PREFIX + id
+      if (localStorage.getItem(nextKey) !== null || store.draftedIds().has(id)) continue
+      localStorage.setItem(nextKey, raw)
+      if (localStorage.getItem(nextKey) !== raw) return
+      if (localStorage.getItem(oldKey) === raw) localStorage.removeItem(oldKey)
+      store.handleStorageChange(oldKey)
+      store.handleStorageChange(nextKey)
+    }
+    localStorage.setItem(scope, '1')
+  } catch {
+    // Private browsing or a full store must not block launch or delete the only copy.
+  }
+}
 
 function read(sessionId: string): Draft {
   return store.read(sessionId)

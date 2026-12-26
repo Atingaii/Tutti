@@ -1,11 +1,22 @@
-// Adapted from https://github.com/KettuAI/Kettu/blob/v0.1.83/src/renderer/src/features/session/entries/generated-images.tsx
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.1.109/src/renderer/src/features/session/entries/generated-images.tsx
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Skeleton } from '@renderer/components/ui/skeleton'
+import { shortDuration } from '@renderer/lib/format'
+import { useSeconds } from '@renderer/lib/use-now'
+import { toolTime } from '../tool-times'
 import { CarriedImage } from '../media/carried-image'
 import { MEDIA_MAX_WIDTH } from '../media/frame'
 import { EntryIdContext, SessionIdContext } from '../media/grants'
 import { LocalMedia } from '../media/local-media'
-import type { RowPicture } from './row-pictures'
+import type { GeneratedPicture } from './row-pictures'
+
+function DrawingTime({ sessionId, entryId }: { sessionId: string; entryId: string }) {
+  const now = useSeconds()
+  const { startedAt } = toolTime(sessionId, entryId)
+  if (startedAt === undefined) return null
+  return <span className="text-hint text-tertiary tabular">{shortDuration(now - startedAt)}</span>
+}
 
 function OrderBadge({ order }: { order: number }) {
   return (
@@ -24,7 +35,7 @@ export const GeneratedImageGallery = memo(function GeneratedImageGallery({
   pictures,
 }: {
   sessionId: string
-  pictures: readonly RowPicture[]
+  pictures: readonly GeneratedPicture[]
 }) {
   const { t } = useTranslation('session')
   if (!pictures.length) return null
@@ -33,6 +44,36 @@ export const GeneratedImageGallery = memo(function GeneratedImageGallery({
     <div className="ks-gen-gallery-wrap mt-2 w-full" style={{ maxWidth: MEDIA_MAX_WIDTH }}>
       <div className="ks-gen-gallery" data-count={Math.min(pictures.length, 4)}>
         {pictures.map((picture, index) => {
+          if (picture.kind === 'placeholder') {
+            const { drawing } = picture
+            const failed = drawing.state === 'failed'
+            return (
+              <div
+                key={picture.key}
+                className="relative flex max-h-[min(65svh,32rem)] min-w-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-code bg-muted p-3 text-center text-xs text-muted-foreground"
+                title={failed ? drawing.reason : drawing.prompt}
+                style={{ aspectRatio: drawing.ratio ?? 1 }}
+                role="status"
+              >
+                {failed ? (
+                  <>
+                    <span>{t('drawing.failed')}</span>
+                    {drawing.reason && (
+                      <span className="line-clamp-2 break-words">{drawing.reason}</span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Skeleton className="absolute inset-0 size-full rounded-none" />
+                    <span className="relative line-clamp-2 break-words">
+                      {drawing.prompt ?? t('drawing.making')}
+                    </span>
+                    <DrawingTime sessionId={sessionId} entryId={picture.entryId} />
+                  </>
+                )}
+              </div>
+            )
+          }
           const badge = single ? undefined : <OrderBadge order={index + 1} />
           const name = single ? '' : `#${index + 1}`
           if (picture.kind === 'ref') {

@@ -121,14 +121,13 @@ export const ROUTINE_READ_ROOTS_LIMIT = 20
 export const ROUTINE_PATH_CHARS = 4096
 export const ROUTINE_ID = /^r-[0-9a-f]{12}$/
 
-/** A new routine, as the renderer asks for one; the host adds the rest. */
+/** A new routine starts enabled unless the caller asks to leave it off. */
 export type RoutineDraft = Omit<
   Routine,
   'id' | 'createdAt' | 'updatedAt' | 'checkedThrough' | 'enabled'
->
+> & { enabled?: boolean }
 
-/** What `routines.update` changes: any field of the draft, and the switch. */
-export type RoutineChanges = Partial<RoutineDraft> & { enabled?: boolean }
+export type RoutineChanges = Partial<RoutineDraft>
 
 export type RunStatus =
   | 'queued' // due, waiting for a free slot

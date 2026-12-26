@@ -40,6 +40,7 @@ import { Markdown } from '@renderer/features/session/markdown'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { fullTime, mediumAgo } from '@renderer/lib/format'
 import { hostAt } from '@renderer/lib/host'
+import { useMemoryDraft } from '@renderer/lib/memory-draft'
 import { memoryErrorText } from '@renderer/lib/memory-errors'
 import { modLabel } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
@@ -70,10 +71,6 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
 
   const scope = useMemo<MemoryScope>(() => ({ layer: 'bot', botId: bot.id }), [bot.id])
   const [entries, setEntries] = useState<MemoryEntry[] | null>(null)
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [body, setBody] = useState('')
-  const hydratedRef = useRef<string | null>(target.mode === 'create' ? '__create__' : null)
   const [mode, setMode] = useState<'edit' | 'preview'>('edit')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -96,16 +93,6 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
       .then((list) => {
         if (stale) return
         setEntries(list)
-        // 编辑模式下首次加载到目标条目时回填草稿，避免覆盖用户已输入的改动。
-        if (targetEntryId && hydratedRef.current !== targetEntryId) {
-          const found = list.find((item) => item.id === targetEntryId)
-          if (found) {
-            hydratedRef.current = found.id
-            setTitle(found.title)
-            setDescription(found.description)
-            setBody(found.body)
-          }
-        }
       })
       .catch(() => {
         if (!stale) setEntries([])
@@ -120,6 +107,9 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
     return entries?.find((item) => item.id === targetEntryId) ?? null
   }, [entries, targetEntryId])
 
+  const { title, description, body, setTitle, setDescription, setBody, base } =
+    useMemoryDraft(entry)
+
   const goBack = () => {
     closeBotMemoryDoc()
     if (target.from === 'settings') {
@@ -133,7 +123,11 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
     title !== entry.title ||
     description !== entry.description ||
     body !== entry.body
-  const ready = title.trim().length > 0 && changed
+  const ready =
+    title.trim().length > 0 &&
+    changed &&
+    (target.mode === 'create' || !!entry) &&
+    access.canMutateHost
   const bodyCount = Array.from(body).length
   const bodyNearLimit = bodyCount >= Math.floor(MEMORY_BODY_CHARS * 0.9)
 
@@ -143,8 +137,12 @@ export function BotMemoryDocPage({ bot, target }: { bot: BotView; target: BotMem
     setError(null)
     try {
       const live = readBotMemoryAccess(bot.id)
-      if (!live.canMutateHost || live.homeHostId !== home) return
+      if (!live.canMutateHost || live.homeHostId !== home) {
+        setBusy(false)
+        return
+      }
       await hostAt(home, 'memory.save', {
+        ...(base && { base }),
         scope,
         id: target.mode === 'edit' ? target.entryId : null,
         draft: {

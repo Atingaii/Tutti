@@ -9,15 +9,52 @@ import type {
   SideChatSaw,
   SideChatSteer,
   SideChatStep,
+  SideChatView,
 } from '@shared/thread'
 
-/** The side questions a session keeps; older ones go. */
+/** Only this many questions travel with each streaming update. */
 export const SIDE_ENTRIES = 50
 
 /** The side chat as the thread stores it; the route follows the agent, so it is not kept. */
 export interface StoredSideChat {
+  id?: string
   answerAgent: AgentId | null
   entries: SideChatEntry[]
+  others?: SideConversation[]
+}
+
+export type SideConversation = Required<Omit<StoredSideChat, 'others'>>
+
+/** Older questions and inactive chats stay on the host, outside the streamed thread. */
+export interface SideArchive {
+  earlier: SideChatEntry[]
+  others: SideConversation[]
+}
+
+export function sideWindow(stored?: StoredSideChat | null): NonNullable<SideChatView['chat']> {
+  return {
+    id: stored?.id ?? 'original',
+    older: (stored?.entries.length ?? 0) > SIDE_ENTRIES,
+    others: (stored?.others ?? []).map(({ id, entries }) => ({
+      id,
+      title: (entries[0]?.question || entries[0]?.images?.[0]?.name || '').slice(0, 80),
+    })),
+  }
+}
+
+export function storeSide(
+  side: SideChatView | undefined,
+  archive?: SideArchive,
+): StoredSideChat | null {
+  if (!side) return null
+  const { entries, answerAgent } = side
+  if (!entries.length && !answerAgent && !archive?.others.length) return null
+  return {
+    ...(side.chat ? { id: side.chat.id } : {}),
+    answerAgent,
+    entries: archive?.earlier.length ? [...archive.earlier, ...entries] : entries,
+    ...(archive?.others.length ? { others: archive.others } : {}),
+  }
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -176,6 +213,9 @@ function entryOf(value: unknown): SideChatEntry | null {
     quote,
     ...(images.length > 0 ? { images } : {}),
     agentId: agentId as AgentId,
+    ...(typeof value.answeredModel === 'string' && value.answeredModel.trim()
+      ? { answeredModel: value.answeredModel.trim() }
+      : {}),
     ...(model !== undefined ? { model } : {}),
     ...(effort !== undefined ? { effort } : {}),
     ...(fast !== undefined ? { fast } : {}),
@@ -197,16 +237,35 @@ export function parseSideChat(value: unknown): StoredSideChat | null {
   if (!isRecord(value) || !Array.isArray(value.entries)) return null
   const answerAgent = typeof value.answerAgent === 'string' ? (value.answerAgent as AgentId) : null
   const entries = value.entries.flatMap((entry) => entryOf(entry) ?? [])
-  return { answerAgent, entries: entries.slice(-SIDE_ENTRIES) }
+  const id = typeof value.id === 'string' && value.id ? value.id : undefined
+  const seen = new Set([id ?? 'original'])
+  const others: SideConversation[] = []
+  if (Array.isArray(value.others)) {
+    for (const other of value.others) {
+      if (!isRecord(other) || typeof other.id !== 'string' || !other.id || seen.has(other.id))
+        continue
+      if (!Array.isArray(other.entries)) continue
+      seen.add(other.id)
+      others.push({
+        id: other.id,
+        answerAgent: typeof other.answerAgent === 'string' ? (other.answerAgent as AgentId) : null,
+        entries: other.entries.flatMap((entry) => entryOf(entry) ?? []),
+      })
+    }
+  }
+  return { ...(id ? { id } : {}), answerAgent, entries, ...(others.length ? { others } : {}) }
 }
 
 /** SHA-256 hashes of every image blob referenced by stored side-chat entries and their steers. */
 export function sideChatBlobs(sideChat: StoredSideChat | null | undefined): Set<string> {
   const hashes = new Set<string>()
-  for (const entry of sideChat?.entries ?? []) {
-    for (const img of entry.images ?? []) hashes.add(img.blob)
-    for (const steer of entry.steers ?? []) {
-      for (const img of steer.images ?? []) hashes.add(img.blob)
+  if (!sideChat) return hashes
+  for (const chat of [sideChat, ...(sideChat.others ?? [])]) {
+    for (const entry of chat.entries) {
+      for (const img of entry.images ?? []) hashes.add(img.blob)
+      for (const steer of entry.steers ?? []) {
+        for (const img of steer.images ?? []) hashes.add(img.blob)
+      }
     }
   }
   return hashes

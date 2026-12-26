@@ -59,6 +59,7 @@
 }
 .mx-bar__end {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -78,6 +79,7 @@
   }
 }
 .mx-bar .ui-as-search {
+  min-width: 0;
   width: 260px;
 }
 
@@ -3878,6 +3880,7 @@
     color: var(--ink);
     font-weight: var(--weight-medium);
   }
+  .mx-browse > .mx-chips,
   .mx-browse > .mx-space-panel > .mx-chips {
     display: none;
   }
@@ -3904,8 +3907,21 @@
   }
 }
 
+/* Keep the sticky controls clear of the window buttons when the sidebar is a drawer. */
+.mx-bar[data-cornered] .mx-seg {
+  margin-inline-start: var(--corner-controls);
+}
+@container ui-as-main (max-width: 35rem) {
+  .mx-bar[data-cornered] .mx-seg {
+    margin-inline: auto;
+  }
+}
+
 /* A compact switcher replaces the category rail when there is no space for both columns. */
 @container ui-as-main (min-width: 53rem) {
+  .mx:has(.mx-browse) .mx-bar[data-cornered] {
+    padding-inline-start: var(--corner-controls);
+  }
   .mx:has(.mx-browse) .mx-bar .mx-seg {
     display: none;
   }
@@ -3925,16 +3941,22 @@
 }
 @container ui-as-main (max-width:35rem) {
   .mx-bar__end {
-    flex-wrap: wrap;
     flex: 1 1 100%;
   }
   .mx-bar__end .ui-as-search {
-    min-width: 0;
     flex: 1 1 9rem;
   }
-  .mx-bar__end .k-v2-host-pill {
-    max-width: 44%;
-  }
+}
+.mx-bar__end .ui-as-anchor:has(> .k-v2-host-pill) {
+  max-width: 44%;
+}
+.mx-bar__end .k-v2-host-pill {
+  min-width: 0;
+}
+.mx-bar__end .k-v2-host-pill > span:not(.k-v2-host-dot) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .mx-origin-trigger {
   display: inline-flex;

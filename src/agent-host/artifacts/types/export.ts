@@ -43,6 +43,8 @@ export async function exportVersion(
    * them.
    */
   results?: unknown,
+  // Existing project files keep their literal values when saved back.
+  destination: 'export' | 'project' = 'export',
 ): Promise<ExportedFile[]> {
   const type = found.type
   if (!type) throw new ExportError(`${found.artifact.id} is not made from a type`)
@@ -83,7 +85,9 @@ export async function exportVersion(
       if (format === 'csv') {
         const shown = book.sheets[sheet] ?? book.sheets[0]!
         // A BOM tells Excel the file is UTF-8.
-        return [{ path: name, bytes: Buffer.from(`\uFEFF${sheetCsv(book, shown)}`, 'utf8') }]
+        return [
+          { path: name, bytes: Buffer.from(`\uFEFF${sheetCsv(book, shown, destination)}`, 'utf8') },
+        ]
       }
       const { workbookXlsx } = await import('./xlsx')
       return [{ path: name, bytes: await workbookXlsx(title, book) }]

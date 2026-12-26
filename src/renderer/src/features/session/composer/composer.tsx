@@ -6,7 +6,10 @@ import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { harnessOf, isFullAccessMode } from '@shared/agents'
 import {
+  buildProviderEffortOption,
+  encodeProviderModelChoice,
   isProviderUnreachable,
+  providerEffortOptionId,
   resolveProviderRoute,
   routeUpstreamProtocol,
   type PendingProviderSwitch,
@@ -19,6 +22,7 @@ import {
   isBotOutsideChat,
   parseLeadingBotMention,
 } from '@shared/bots'
+import { applyRememberedEffort } from '@shared/effort'
 import { formatBotHandoffResources, stripLeadingBotMention } from '@shared/mention-menu'
 import { botModeAllowedByCeiling } from '@shared/permission-modes'
 import { isGeminiUntrustedFolderError } from '@shared/project-config-consent'
@@ -42,6 +46,7 @@ import { BranchTrayLink } from '@renderer/features/git/git-status'
 import { fileUrlPath, limitPhrase, relativePath, resetTime } from '@renderer/lib/format'
 import { emitAppEvent, onAppEvent } from '@renderer/app/events'
 import { errorMessage, host, hostAt } from '@renderer/lib/host'
+import { sendOnce } from '@renderer/lib/send-once'
 import { hostPath } from '@renderer/lib/host-paths'
 import { newestLimits } from '@renderer/lib/plan-readings'
 import { hostPlatform, isMac, isMod, isWeb } from '@renderer/lib/platform'
@@ -250,15 +255,34 @@ export const Composer = memo(function Composer({
   const pendingName = useAgentsStore((s) =>
     pending ? agentsOn(s, hostId).byId[pending.agentId]?.name : undefined,
   )
-  const pendingConfig = useMemo(
-    () =>
-      pending
-        ? pendingEntry
-          ? startConfig(pendingEntry, pending.values, { startMode: true })
-          : []
-        : null,
-    [pending, pendingEntry],
-  )
+  const { providers: hostProviders } = useAgentProviderConfig(hostId, session.agentId)
+  const pendingConfig = useMemo(() => {
+    if (!pending) return null
+    const base = pendingEntry ? startConfig(pendingEntry, pending.values, { startMode: true }) : []
+    const provider = pending.provider
+    if (!provider) return base
+    const harness = harnessOf(pending.agentId)
+    const record = hostProviders.find((item) => item.id === provider.providerId)
+    const model = record?.models.find((item) => item.id === provider.model)
+    const id = providerEffortOptionId(harness)
+    const pick = id ? pending.values[id] : undefined
+    const option = buildProviderEffortOption(
+      harness,
+      model ?? { id: provider.model },
+      typeof pick === 'string' ? pick : null,
+      provider.protocol,
+    )
+    const effort =
+      pick === undefined
+        ? applyRememberedEffort(
+            option ?? undefined,
+            pendingEntry?.rememberedEfforts,
+            encodeProviderModelChoice(provider.providerId, provider.model),
+          )
+        : option
+    const config = base.filter((o) => o.category !== 'thought_level')
+    return effort ? [...config, effort] : config
+  }, [pending, pendingEntry, hostProviders])
   const root = useRef<HTMLDivElement>(null)
   const railAgents = useAgentsStore(
     useShallow((s) => {
@@ -325,7 +349,6 @@ export const Composer = memo(function Composer({
     value: string | boolean
   } | null>(null)
   const [trustingGeminiFolder, setTrustingGeminiFolder] = useState(false)
-  const { providers: hostProviders } = useAgentProviderConfig(hostId, session.agentId)
   const hasTurns = useThreadsStore((s) => (s.replicas[sessionId]?.state?.order.length ?? 0) > 0)
   const [providerSessionKey, setProviderSessionKey] = useState(sessionId)
   const [providerSwitch, setProviderSwitch] = useState<PendingProviderSwitch | null>(null)
@@ -718,7 +741,16 @@ export const Composer = memo(function Composer({
   const set: Select = (optionId, value) => {
     setConfigError(null)
     if (pending) {
-      updatePendingSwitch(sessionId, { values: { ...pending.values, [optionId]: value } })
+      const values = { ...pending.values, [optionId]: value }
+      if (
+        optionId === model?.id &&
+        model.value !== value &&
+        effort &&
+        pendingEntry?.rememberedEfforts
+      ) {
+        delete values[effort.id]
+      }
+      updatePendingSwitch(sessionId, { values })
       return Promise.resolve(true)
     }
     return setLiveOption(optionId, value)
@@ -1368,12 +1400,11 @@ export const Composer = memo(function Composer({
     const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[targetAgentId]
     const modelId = entry?.config.find((o) => o.category === 'model')?.id
     if (pending && pending.agentId === targetAgentId) {
-      updatePendingSwitch(sessionId, {
-        provider: nextView,
-        ...(nextView === null && modelId
-          ? { values: { ...pending.values, [modelId]: selection.modelId } }
-          : {}),
-      })
+      const values = { ...pending.values, ...pendingOptions }
+      if (effort && pendingEntry?.rememberedEfforts && !(effort.id in pendingOptions))
+        delete values[effort.id]
+      if (nextView === null && modelId) values[modelId] = selection.modelId
+      updatePendingSwitch(sessionId, { provider: nextView, values })
       return
     }
     setPendingSwitch(sessionId, {
@@ -1400,11 +1431,18 @@ export const Composer = memo(function Composer({
     const unshow = shown ? showSending(sessionId, content) : null
     const releaseSuggestion = shown ? null : suppressSuggestion(sessionId)
     const language = i18n.language || undefined
-    host('sessions.queue', {
+    const message = {
       sessionId,
       content,
       ...(summary ? { comments: summary } : {}),
       ...(language ? { language } : {}),
+    }
+    sendOnce({
+      hostId,
+      place: 'composer',
+      scope: sessionId,
+      sent: message,
+      send: (requestId) => hostAt(hostId, 'sessions.queue', { ...message, requestId }),
     })
       .then(({ itemId }) => {
         markComposerSendQueued(sessionId, trackedId, itemId ?? null)

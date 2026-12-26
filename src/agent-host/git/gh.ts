@@ -43,6 +43,7 @@ import {
   mapRepositoryReferences,
   parseFailedRunLog,
   reviewContextArgs,
+  reviewThreadCursor,
   searchReferencesArgs,
   stackArgs,
   userArgs,
@@ -638,14 +639,37 @@ export async function fetchPullRequestReviewContext(
   repo: string,
   number: number,
 ): Promise<Omit<AutoFixContext, 'prUrl' | 'failedCheckLogs' | 'collectedAt'> | null> {
-  const args = reviewContextArgs(owner, repo, number)
-  const result = await exec('gh', args, { cwd, timeoutMs: GH_TIMEOUT_MS })
-  if (result.failure !== null || result.code !== 0) return null
-  const json = parseJson(result.stdout)
-  if (!json.ok) return null
-  try {
-    return mapPullRequestReviewContext(json.value)
-  } catch {
-    return null
-  }
+  const deadline = Date.now() + GH_TIMEOUT_MS
+  const cursors = new Set<string>()
+  const ids = new Set<string>()
+  let after: string | undefined
+  let all: ReturnType<typeof mapPullRequestReviewContext> | undefined
+  do {
+    const args = reviewContextArgs(owner, repo, number, after)
+    const timeoutMs = deadline - Date.now()
+    if (timeoutMs <= 0) return null
+    const result = await exec('gh', args, { cwd, timeoutMs })
+    if (result.failure !== null || result.code !== 0) return null
+    const json = parseJson(result.stdout)
+    if (!json.ok) return null
+    try {
+      const page = mapPullRequestReviewContext(json.value)
+      all ??= { ...page, reviewThreads: [] }
+      // Never mix responses for different pushes or mark a partial scan complete.
+      if (all.headOid !== page.headOid || all.isCrossRepository !== page.isCrossRepository)
+        return null
+      for (const thread of page.reviewThreads) {
+        if (ids.has(thread.id)) continue
+        ids.add(thread.id)
+        all.reviewThreads.push(thread)
+      }
+      after = reviewThreadCursor(json.value) ?? undefined
+      if (!after) return all
+      if (!all.headOid || cursors.has(after)) return null
+      cursors.add(after)
+    } catch {
+      return null
+    }
+  } while (after)
+  return null
 }

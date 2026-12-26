@@ -852,3 +852,16 @@ describe('channel chats of a Bot', () => {
     expect(sent.at(-1)?.sessionId).toBe(next.sessionId)
   })
 })
+
+it.each([
+  '~~~ui compare\nimages: /local/original.png, /local/modified.png\n~~~',
+  '~~~ui gallery\n| File | Caption |\n|---|---|\n| /local/pic.png | Test |\n~~~',
+  '~~~ui app\n<!doctype html><body>internal markup</body>\n~~~',
+])('keeps a readable card notice without sending local paths or markup: %s', (source) => {
+  const body = channelReplyText(source, 'full', 'More')
+  expect(body).toContain('Tutti')
+  expect(body).not.toMatch(/~~~|\/local\/|internal markup/)
+  expect(channelReplyText(`See below\n\n${source}`, 'full', 'More')).toContain(
+    `See below\n\n${body}`,
+  )
+})

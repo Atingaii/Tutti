@@ -1,4 +1,30 @@
 {
+  "cardLibrary": {
+    "title": "Reply cards",
+    "kept": "On this computer",
+    "browse": "From the marketplace",
+    "on": "Enabled",
+    "off": "Disabled",
+    "folder": "Install from folder",
+    "manage": "Manage",
+    "retry": "Try again",
+    "install": "Install",
+    "unavailable": "This preview is no longer available. Refresh the list to check for a newer version.",
+    "older": "This computer could not list reply cards. Reconnect or update the workspace.",
+    "empty": "No cards installed yet. Choose a listing or a folder to get started.",
+    "noResults": "No matching reply cards.",
+    "more": "Show more",
+    "saved": "Cards updated",
+    "view": "Preview",
+    "update": "Update",
+    "publish": "Review for publication",
+    "enable": "Enable",
+    "disable": "Disable",
+    "remove": "Remove",
+    "removeName": "Remove “{{name}}”?",
+    "removeHelp": "This removes the installed copy. Past replies keep their original text and tables.",
+    "consent": "Install on {{host}} only if you trust the author. The card displays reply data in an offline frame."
+  },
   "page": {
     "title": "Marketplace",
     "description": "Plugins, skills, MCP servers and workflows for your agents, from the makers of the tools you use and from the community.",
@@ -156,6 +182,7 @@
     "more": "More for {{name}}",
     "changeKeys": "Change keys…",
     "chooseAgents": "Choose agents…",
+    "chooseSkillAccess": "Choose agents and projects…",
     "uninstall": "Uninstall…",
     "facts": {
       "worksWith": "Works with",
@@ -265,7 +292,8 @@
     "agents": {
       "title": "Agents for {{name}}",
       "description": "Their new sessions get the server; sessions already open keep what they started with.",
-      "descriptionSkill": "Their new sessions get the skill; sessions already open keep what they started with.",
+      "skillTitle": "Agents and projects for {{name}}",
+      "descriptionSkill": "Choose where agents can use this skill. Project-specific skills stay out of terminal skill folders.",
       "save": "Save",
       "descriptionTools": "Their sessions get its tools from their next turn."
     },
@@ -340,6 +368,7 @@
     "skill": "Skill",
     "workflow": "Workflow",
     "theme": "Theme",
+    "card": "Reply card",
     "avatarPack": "Bot avatar pack"
   },
   "notes": {
@@ -1191,6 +1220,7 @@
       },
       "withdraw": {
         "title": "Withdraw {{version}}?",
+        "unconfirmed": "The Marketplace did not confirm withdrawal of {{version}}. Refresh to check its status.",
         "body": "Its files are deleted, and people who have it move to {{current}} at their next update.",
         "confirm": "Withdraw"
       },
@@ -3021,9 +3051,11 @@
     "subFilterLabel": "Appearance type",
     "subThemes": "Themes",
     "subAvatars": "Bot avatars",
-    "subNote": "Themes switch the app look; avatar packs stack in your Bot picker.",
+    "subNote": "Themes apply across the workspace. Each Bot can use a different avatar pack.",
     "avatarPacksHeading": "Bot avatar packs",
-    "avatarPacksSub": "Stack multiple packs and switch 5 live expressions",
+    "avatarPacksSub": "Switch states to preview expressions",
+    "retrySample": "Retry preview for {{name}}",
+    "retry": "Retry",
     "previewStates": "Preview expression states",
     "states": {
       "idle": "Idle",

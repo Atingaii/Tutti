@@ -23,17 +23,15 @@ import {
   STATUS_PRIORITY_TIER,
   type BoardSectionId,
 } from '@shared/board'
-import type { BackgroundTaskView, ThreadEntry, ToolEntry } from '@shared/thread'
+import type { BackgroundTaskView, ToolEntry } from '@shared/thread'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { toast } from '@renderer/components/ui/toast'
 import { subagentRunning, useSubagentDigests } from '@renderer/features/session/subagent/progress'
 import { PaneBody, PaneEmpty, PaneIcon } from '@renderer/features/shell/panel-button'
 import { createShellResizeDeferrer } from '@renderer/features/shell/shell-resize'
 import { SortableList } from '@renderer/features/sidebar/sortable-list'
-import { useOutputs } from '@renderer/features/sidebar/use-outputs'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { sessionFolder } from '@renderer/lib/session-folder'
-import { artifactListShown, artifactStanding, useArtifactsStore } from '@renderer/stores/artifacts'
 import {
   dragBoardWidth,
   maxBoardWidthForStage,
@@ -72,16 +70,14 @@ import {
   detectDrawerAutoPeek,
   snapshotPartitions,
   subagentFailed,
-  threadArtifacts,
   threadReferences,
-  type BoardArtifact,
   type DrawerPartitionKeys,
   type DrawerPartitionSnapshot,
   type DrawerSectionId,
 } from './board-model'
 import { CommandLogsDialog } from './command-logs-dialog'
 import { collectSessionCommandRuns } from './command-runs-model'
-import { EndedAgent, EndedCommandRow, EndedTask } from './earlier'
+import { CommandRow, EndedAgent, EndedCommands } from './earlier'
 import { computeOverlaySectionMaxHeights } from './floating-board-glide'
 import { BoardGitAllCleanRow, BoardGitMultiRepoList, BoardGitSectionContent } from './git-section'
 import { AgentLive, TaskLive } from './live-rows'
@@ -89,9 +85,10 @@ import { ProjectCard } from './project-card'
 import { BoardSection } from './section-shell'
 import { collectBoardStatus } from './status-model'
 import { BoardStatusRow } from './status-section'
+import { useCommandHistory } from './use-command-history'
+import { useSessionArtifacts } from './use-session-artifacts'
 import './board.css'
 
-const NO_ARTIFACTS: BoardArtifact[] = []
 const NO_TASKS: BackgroundTaskView[] = []
 const NO_REFS: string[] = []
 const NO_TOOL_ENTRIES: ToolEntry[] = []
@@ -218,10 +215,7 @@ export function BoardContent({
   const summary = useSessionsStore((s) => s.byId[sessionId])
   // 按需细粒度订阅看板所需切片，避免流式文本 delta 触发整块 BoardContent 每帧重渲染。
   const tasks = useThreadsStore((s) => s.replicas[sessionId]?.state?.session.background ?? NO_TASKS)
-  const written = useThreadsStore((s) => {
-    const state = s.replicas[sessionId]?.state
-    return state ? threadArtifacts(state) : NO_ARTIFACTS
-  })
+  const { artifacts, outputs } = useSessionArtifacts(sessionId, summary, true)
   const liveThreadRefs = useThreadsStore(
     useShallow((s) => {
       const state = s.replicas[sessionId]?.state
@@ -235,27 +229,13 @@ export function BoardContent({
       const tools: ToolEntry[] = []
       for (const id of state.order) {
         const entry = state.byId[id]
-        if (entry?.kind === 'tool') tools.push(entry)
+        if (entry?.kind === 'tool' && entry.toolKind === 'execute') tools.push(entry)
       }
       return tools.length > 0 ? tools : NO_TOOL_ENTRIES
     }),
   )
-  const toolThreadSlice = useMemo(() => {
-    if (toolEntries.length === 0) return null
-    const order: string[] = []
-    const byId: Record<string, ThreadEntry> = {}
-    for (const entry of toolEntries) {
-      order.push(entry.id)
-      byId[entry.id] = entry
-    }
-    return { order, byId }
-  }, [toolEntries])
   const children = useSessionsStore(useShallow((s) => boardChildren(s.byId, sessionId)))
   const [openLogRunId, setOpenLogRunId] = useState<string | null>(null)
-  const artifacts = useArtifactsStore(
-    useShallow((s) => written.filter((a) => artifactStanding(s, a.artifactId) === 'live')),
-  )
-  const outputs = useOutputs(summary)
 
   const sectionOrder = useBoardStore((s) => s.sectionOrder)
   const sectionOpen = useBoardStore((s) => s.sectionOpen)
@@ -324,11 +304,6 @@ export function BoardContent({
     }
   }, [gitSummaryKey, shouldLoadGitSummaries])
 
-  useEffect(() => {
-    artifactListShown(true)
-    return () => artifactListShown(false)
-  }, [])
-
   const sectionRefs = useRef<Partial<Record<BoardSectionId, HTMLElement | null>>>({})
   const bodyContentRefs = useRef<Partial<Record<BoardSectionId, HTMLDivElement | null>>>({})
   const [overlayMaxHeights, setOverlayMaxHeights] = useState<
@@ -359,25 +334,27 @@ export function BoardContent({
     () => orderedTasks.filter((task) => task.status === 'running'),
     [orderedTasks],
   )
-  const endedTasks = useMemo(
-    () => orderedTasks.filter((task) => task.status !== 'running'),
-    [orderedTasks],
-  )
   const sessionHarness = summary && isAgentId(summary.agentId) ? harnessOf(summary.agentId) : null
   const projectFolder = workFolder ?? summary?.projectPath ?? ''
+  const history = useCommandHistory(sessionId, hostId)
   const sessionCommandRuns = useMemo(
     () =>
       collectSessionCommandRuns({
         sessionId,
         backgroundTasks: orderedTasks,
-        thread: toolThreadSlice,
+        tools: toolEntries,
+        history,
         projectPath: projectFolder,
         harness: sessionHarness,
       }),
-    [sessionId, orderedTasks, toolThreadSlice, projectFolder, sessionHarness],
+    [sessionId, orderedTasks, toolEntries, history, projectFolder, sessionHarness],
   )
-  const plainCommandRuns = useMemo(
-    () => sessionCommandRuns.filter((run) => !run.isBackground),
+  const liveCommands = useMemo(
+    () => sessionCommandRuns.filter((run) => !run.isBackground && run.status === 'running'),
+    [sessionCommandRuns],
+  )
+  const endedRuns = useMemo(
+    () => sessionCommandRuns.filter((run) => run.status !== 'running'),
     [sessionCommandRuns],
   )
   const openRunLogs = useCallback((runId: string) => {
@@ -412,8 +389,8 @@ export function BoardContent({
         folded: endedAgents.map((child) => child.id),
       },
       terminals: {
-        shown: liveTasks.map((task) => task.id),
-        folded: endedTasks.map((task) => task.id),
+        shown: [...liveTasks, ...liveCommands].map((item) => item.id),
+        folded: endedRuns.map((run) => run.id),
       },
       status: {
         shown: statusPartition.visible.map((entry) => entry.key),
@@ -471,7 +448,7 @@ export function BoardContent({
   const hasSectionContent: Record<BoardSectionId, boolean> = {
     git: boardGit.mode !== 'none',
     agents: subagents.length > 0,
-    terminals: orderedTasks.length > 0 || plainCommandRuns.length > 0,
+    terminals: sessionCommandRuns.length > 0,
     status: statusPartition.all.length > 0,
     artifacts: artifacts.length > 0,
   }
@@ -790,32 +767,21 @@ export function BoardContent({
     }
 
     if (id === 'terminals') {
-      const hasBackground = orderedTasks.length > 0
-      const failedEnded = hasBackground
-        ? endedTasks.filter((task) => task.status === 'failed').length
-        : plainCommandRuns.filter((run) => run.status === 'failed').length
-      const singleLayer =
-        liveTasks.length === 0 && (endedTasks.length > 0 || plainCommandRuns.length > 0)
+      const running = liveTasks.length + liveCommands.length
+      const failedEnded = endedRuns.some((run) => run.status === 'failed')
+      const singleLayer = running === 0
       const drawerOpen = isDrawerOpen(id)
-      const rollup =
-        liveTasks.length > 0
-          ? t('section.rollupRunning', { count: liveTasks.length })
-          : t('section.rollupEnded', {
-              count: hasBackground ? endedTasks.length : plainCommandRuns.length,
-            })
+      const rollup = singleLayer
+        ? t('section.rollupEnded', { count: endedRuns.length })
+        : t('section.rollupRunning', { count: running })
       const endedList =
-        endedTasks.length > 0 ? (
-          <div className="kb-ended">
-            {failedFirst(endedTasks, (task) => task.status === 'failed').map((task) => (
-              <EndedTask key={task.id} sessionId={sessionId} task={task} onOpenLogs={openRunLogs} />
-            ))}
-          </div>
-        ) : !hasBackground && plainCommandRuns.length > 0 ? (
-          <div className="kb-ended">
-            {failedFirst(plainCommandRuns, (run) => run.status === 'failed').map((run) => (
-              <EndedCommandRow key={run.id} run={run} onOpenLogs={openRunLogs} />
-            ))}
-          </div>
+        endedRuns.length > 0 ? (
+          <EndedCommands
+            sessionId={sessionId}
+            runs={endedRuns}
+            tasks={orderedTasks}
+            onOpenLogs={openRunLogs}
+          />
         ) : undefined
       return (
         <BoardSection
@@ -826,9 +792,9 @@ export function BoardContent({
           open={singleLayer ? isSingleLayerOpen(id) : open}
           onToggleOpen={() => (singleLayer ? toggleSingleLayer(id) : toggleBoardSection(id))}
           rollup={rollup}
-          rollupDot={liveTasks.length > 0 ? 'green' : failedEnded > 0 ? 'danger' : null}
-          remainingCount={singleLayer ? 0 : endedTasks.length}
-          remainingHasFailure={singleLayer ? false : failedEnded > 0}
+          rollupDot={running > 0 ? 'green' : failedEnded ? 'danger' : null}
+          remainingCount={singleLayer ? 0 : endedRuns.length}
+          remainingHasFailure={!singleLayer && failedEnded}
           moreLabel={t('section.moreEnded')}
           drawerOpen={singleLayer ? false : drawerOpen}
           onToggleDrawer={singleLayer ? undefined : () => toggleDrawer(id)}
@@ -855,6 +821,9 @@ export function BoardContent({
           sortableDisabled={visibleSections.length <= 1}
           drawerContent={singleLayer ? undefined : endedList}
         >
+          {liveCommands.map((run) => (
+            <CommandRow key={run.id} run={run} onOpenLogs={openRunLogs} />
+          ))}
           {singleLayer
             ? endedList
             : liveTasks.map((task) => (
@@ -945,12 +914,7 @@ export function BoardContent({
       foldedArtifacts.length > 0 ? (
         <>
           {foldedArtifacts.map((artifact) => (
-            <ArtifactRow
-              key={artifact.artifactId}
-              sessionId={sessionId}
-              entryId={artifact.entryId}
-              artifactId={artifact.artifactId}
-            />
+            <ArtifactRow key={artifact.artifactId} sessionId={sessionId} artifact={artifact} />
           ))}
         </>
       ) : undefined
@@ -978,12 +942,7 @@ export function BoardContent({
         {singleArtifacts
           ? foldedArtifactList
           : visibleArtifacts.map((artifact) => (
-              <ArtifactRow
-                key={artifact.artifactId}
-                sessionId={sessionId}
-                entryId={artifact.entryId}
-                artifactId={artifact.artifactId}
-              />
+              <ArtifactRow key={artifact.artifactId} sessionId={sessionId} artifact={artifact} />
             ))}
       </BoardSection>
     )
@@ -1156,6 +1115,9 @@ export function BoardContent({
     openLogRunId !== null ? (
       <CommandLogsDialog
         sessionId={sessionId}
+        hostId={hostId}
+        projectPath={projectFolder}
+        harness={sessionHarness}
         runs={sessionCommandRuns}
         openRunId={openLogRunId}
         onOpenChange={(nextOpen) => {

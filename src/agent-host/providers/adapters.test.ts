@@ -85,6 +85,26 @@ afterEach(async () => {
 })
 
 describe('静态模型服务商 adapters（直连、本机反代、终端直写与只读发现）', () => {
+  it.each([
+    ['claude-opus-4-7', 64_000, '100000'],
+    ['custom/claude-sonnet-4', 128_000, '128000'],
+    ['route[1m]', 256_000, '256000'],
+    ['claude-opus-4-7', 1_000_000, undefined],
+    ['route', 128_000, undefined],
+  ] as const)('caps %s for provider windows of %i tokens', (model, contextWindow, expected) => {
+    const launch = buildSessionProviderLaunch({
+      harnessId: 'claude-code',
+      provider: makeProvider(),
+      binding: { providerId: 'deepseek', mainModel: model, contextWindow },
+      protocol: 'anthropic',
+      model,
+      baseUrl: 'http://127.0.0.1:3425',
+      apiKey: null,
+    })
+    expect(launch.claudeFlagEnv?.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe(String(contextWindow))
+    expect(launch.claudeFlagEnv?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(expected)
+  })
+
   it('Claude Code 严格按 bearer / x-api-key / none 与 headers 直连上游', () => {
     const bearerSpec = buildSessionProviderLaunch({
       harnessId: 'claude-code',
@@ -105,12 +125,9 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
       ANTHROPIC_CUSTOM_HEADERS: 'X-Tenant: acme',
       ANTHROPIC_MODEL: 'deepseek-chat',
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: '128000',
-      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '128000',
     })
-    // Passing CLAUDE_CODE_AUTO_COMPACT_WINDOW ensures Claude Code and Tutti's context meter
-    // cap unknown third-party models instead of assuming a 1M window.
     const windows = compactWindows({ env: bearerSpec.claudeFlagEnv }, bearerSpec.env)
-    expect(windows.env).toBe(128_000)
+    expect(windows.env).toBeNull()
     expect(contextWindow(windows, 'deepseek-chat', 1_000_000)).toBe(128_000)
 
     // Binding contextWindow override takes precedence over model metadata.
@@ -129,7 +146,6 @@ describe('静态模型服务商 adapters（直连、本机反代、终端直写�
     })
     expect(overrideSpec.claudeFlagEnv).toMatchObject({
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: '64000',
-      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '64000',
     })
 
     const xApiKeySpec = buildSessionProviderLaunch({

@@ -28,6 +28,7 @@ export type CollapsedSessionSummary = Pick<
   | 'permissionCount'
   | 'interrupted'
   | 'stillRunning'
+  | 'sidePending'
   | 'workPending'
 >
 
@@ -96,14 +97,11 @@ function isFailedSummary(summary: Pick<SessionSummary, 'status' | 'attention'>):
   return summary.attention === 'error' || summary.status === 'failed'
 }
 
-function isBackgroundRunningSummary(
-  summary: Pick<
-    SessionSummary,
-    'status' | 'phase' | 'attention' | 'stillRunning' | 'workPending' | 'archivedAt'
-  >,
-): boolean {
+function isBackgroundRunningSummary(summary: CollapsedSessionSummary): boolean {
   if (summary.archivedAt != null || isFailedSummary(summary)) return false
-  return summary.workPending === true || hasActiveBackgroundWork(summary)
+  return (
+    summary.sidePending === true || summary.workPending === true || hasActiveBackgroundWork(summary)
+  )
 }
 
 function isRunningSubagentWithoutWait(
@@ -267,7 +265,7 @@ export function collectCollapsedFolderStatus(
       if (!isFailedSummary(summary)) {
         if (hasActiveStillRunning(summary.stillRunning)) {
           backgroundItems.push(summary.stillRunning)
-        } else if (hasActiveBackgroundWork(summary) || summary.workPending === true) {
+        } else if (isBackgroundRunningSummary(summary)) {
           hasUnnamedBackground = true
         }
       }
@@ -275,7 +273,7 @@ export function collectCollapsedFolderStatus(
         if (agent.archivedAt != null || isFailedSummary(agent)) continue
         if (hasActiveStillRunning(agent.stillRunning)) {
           backgroundItems.push(agent.stillRunning)
-        } else if (hasActiveBackgroundWork(agent) || agent.workPending === true) {
+        } else if (isBackgroundRunningSummary(agent)) {
           hasUnnamedBackground = true
         }
       }

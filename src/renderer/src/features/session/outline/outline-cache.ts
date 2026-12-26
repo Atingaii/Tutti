@@ -148,6 +148,7 @@ export function commitCachedOutline(
         row.entryId === other.entryId &&
         row.pos === other.pos &&
         row.at === other.at &&
+        row.steered === other.steered &&
         row.title === other.title &&
         row.text === other.text &&
         row.body === other.body

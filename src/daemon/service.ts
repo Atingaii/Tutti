@@ -4,9 +4,20 @@
 
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { DATA_ENV, logPath } from './paths'
+// Adapted from https://github.com/KettuAI/Kettu/blob/1d4906577/src/daemon/service.ts
+import {
+  systemdEnvWord,
+  parseSystemdUnitFileEnvironment,
+  parseLaunchAgentPlistEnvironment,
+  mergeServiceCommandEnv,
+  findUnforwardedServiceEnvNames,
+  formatUnforwardedEnvNotice,
+  formatBackupNotice,
+  writeServiceBackup,
+} from './service-env'
 
 export const LAUNCH_AGENT_LABEL = 'sh.kettu.daemon'
 export const SYSTEMD_UNIT = 'kettu.service'
@@ -25,6 +36,8 @@ const LAUNCHD_SHORT_BOOTSTRAP_RETRY_DELAYS_MS = [500, 1000, 1500, 2000] as const
 // stalling an upgrade for a minute and a half if a child wedges.
 export const SYSTEMD_STOP_TIMEOUT_S = 45
 export const DEFAULT_TOOL_TIMEOUT_MS = 30_000
+// A launchd domain or systemd manager environment can exceed execFile's 1 MiB default.
+const MAX_TOOL_OUTPUT_BYTES = 16 * 1024 * 1024
 // Exceeds both SYSTEMD_STOP_TIMEOUT_S and systemd's 90 s default (for existing units or drop-ins)
 // plus startup overhead, so runTool never aborts a slow restart or stop mid-flight.
 export const SERVICE_STOP_TIMEOUT_MS = 120_000
@@ -46,6 +59,8 @@ export interface CommandResult {
   code: number | null
   stdout: string
   stderr: string
+  /** The tool exceeded the per-stream byte limit. Both partial streams were discarded. */
+  outputLimitExceeded?: boolean
   /** Signal that terminated the process, when killed by a signal or timeout. */
   signal?: NodeJS.Signals | null
   /** True when the tool exceeded its timeout and was killed. */
@@ -65,13 +80,22 @@ export function runTool(
     execFile(
       command,
       args,
-      { timeout: timeoutMs, ...(options?.env ? { env: options.env } : {}) },
+      { timeout: timeoutMs, maxBuffer: MAX_TOOL_OUTPUT_BYTES, env: options?.env },
       (error, stdout, stderr) => {
         if (!error) {
           resolve({ code: 0, stdout, stderr })
           return
         }
-        if (error.killed && error.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+        if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          resolve({
+            code: null,
+            stdout: '',
+            stderr: `Tool output exceeded ${MAX_TOOL_OUTPUT_BYTES} bytes`,
+            outputLimitExceeded: true,
+          })
+          return
+        }
+        if (error.killed) {
           resolve({
             code: null,
             stdout,
@@ -166,6 +190,21 @@ function systemdName(deps: ServiceDeps): string {
   return deps.workspace ? WORKSPACE_SYSTEMD_UNIT : SYSTEMD_UNIT
 }
 
+function validateServiceCommand(command: ServiceCommand, ...paths: string[]): void {
+  const values = [
+    command.program,
+    ...command.args,
+    ...paths,
+    ...Object.keys(command.env),
+    ...Object.values(command.env),
+  ]
+  if (values.some((value) => /\p{Cc}/u.test(value))) {
+    throw new ServiceError(
+      'A service path, argument or environment variable contains a control character',
+    )
+  }
+}
+
 // systemd reads `%` as a specifier and `$` as a variable even inside quotes.
 function systemdWord(value: string): string {
   const escaped = value
@@ -177,9 +216,10 @@ function systemdWord(value: string): string {
 }
 
 export function systemdUnit(command: ServiceCommand): string {
+  validateServiceCommand(command)
   const exec = [command.program, ...command.args].map(systemdWord).join(' ')
   const env = Object.entries(command.env)
-    .map(([name, value]) => systemdWord(`${name}=${value}`))
+    .map(([name, value]) => systemdEnvWord(`${name}=${value}`))
     .join(' ')
   return `[Unit]
 Description=Tutti daemon
@@ -211,6 +251,7 @@ function xml(value: string): string {
 }
 
 export function launchAgent(command: ServiceCommand, log: string): string {
+  validateServiceCommand(command, log)
   const args = [command.program, ...command.args]
     .map((arg) => `\t\t<string>${xml(arg)}</string>`)
     .join('\n')
@@ -289,15 +330,6 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
-async function readOptionalFile(file: string): Promise<string | null> {
-  try {
-    return await readFile(file, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-}
-
 async function readOptionalBuffer(file: string): Promise<Buffer | null> {
   try {
     return await readFile(file)
@@ -314,10 +346,15 @@ function stagedTempPath(file: string): string {
   )
 }
 
-async function writeFileAtomic(file: string, content: string | Buffer): Promise<void> {
+async function writeFileAtomic(
+  file: string,
+  content: string | Buffer,
+  mode: number,
+): Promise<void> {
   const tmp = stagedTempPath(file)
   try {
-    await writeFile(tmp, content, { mode: 0o644, flag: 'wx' })
+    await writeFile(tmp, content, { mode, flag: 'wx', flush: true })
+    await chmod(tmp, mode)
     await rename(tmp, file)
   } catch (error) {
     await rm(tmp, { force: true }).catch(() => {})
@@ -526,8 +563,10 @@ function isRetryableLaunchctlBootstrapFailure(result: CommandResult): boolean {
   return true
 }
 
-async function isLaunchAgentLoaded(deps: ServiceDeps, target: string): Promise<boolean> {
-  return (await deps.run('launchctl', ['print', target])).code === 0
+async function launchdTargetExists(deps: ServiceDeps, target: string): Promise<boolean> {
+  const result = await deps.run('launchctl', ['print', target])
+  if (result.outputLimitExceeded) throw failure(`launchctl print ${target}`, result)
+  return result.code === 0
 }
 
 async function bootstrapLaunchAgent(
@@ -547,6 +586,7 @@ async function bootstrapLaunchAgent(
 }
 
 export interface Installed {
+  notices?: string[]
   file: string
   /** Where the daemon's output goes; journald's on Linux. */
   log: string | null
@@ -562,24 +602,46 @@ export async function installService(
   beforeRestart?: () => Promise<void>,
 ): Promise<Installed> {
   const file = serviceFile(deps)
+  validateServiceCommand(command, dataPath, file)
+  const previous = await readOptionalBuffer(file)
+  const mode = previous === null ? 0o644 & ~process.umask() : (await stat(file)).mode & 0o777
+  // Workspace units take their environment from the managed installer.
+  const parsed =
+    previous === null || deps.workspace
+      ? null
+      : deps.platform === 'darwin'
+        ? parseLaunchAgentPlistEnvironment(previous)
+        : parseSystemdUnitFileEnvironment(previous)
+  if (parsed?.ok) command = mergeServiceCommandEnv(command, parsed.env)
+  const notices: string[] = []
+  if (!deps.workspace) {
+    const missing = findUnforwardedServiceEnvNames(deps.env, command.env)
+    if (missing.length) notices.push(formatUnforwardedEnvNotice(file, missing, deps.platform))
+  }
+  let backup: string | null = null
+  const backupIfNeeded = async (): Promise<void> => {
+    if (previous && parsed && !parsed.ok) {
+      backup = await writeServiceBackup(file, previous)
+      notices.push(formatBackupNotice(backup))
+    }
+  }
   if (deps.platform === 'darwin') {
     const domain = `gui/${deps.uid}`
     // launchd runs a LaunchAgent in a desktop session; over SSH alone there is none to join.
-    if ((await deps.run('launchctl', ['print', domain])).code !== 0) {
+    if (!(await launchdTargetExists(deps, domain))) {
       throw new ServiceError(
         'launchd runs the service only while you are logged in to this Mac at its desktop. ' +
           'Log in there, or turn on automatic login, and run this again.',
       )
     }
     const log = logPath(dataPath)
+    const nextPlist = Buffer.from(launchAgent(command, log), 'utf8')
     await mkdir(path.dirname(log), { recursive: true, mode: 0o700 })
     await mkdir(path.dirname(file), { recursive: true })
     const target = `${domain}/${LAUNCH_AGENT_LABEL}`
-    const previousPlist = await readOptionalBuffer(file)
-    const wasLoaded = await isLaunchAgentLoaded(deps, target)
-    const nextPlist = Buffer.from(launchAgent(command, log), 'utf8')
+    const wasLoaded = await launchdTargetExists(deps, target)
     const plistUnchanged =
-      previousPlist !== null && previousPlist.equals(nextPlist) && (await isRegularFile(file))
+      previous !== null && previous.equals(nextPlist) && (await isRegularFile(file))
     const stagedFile = stagedTempPath(file)
     let stagedWritten = false
     let stagedReplaced = false
@@ -588,8 +650,9 @@ export async function installService(
     let bootstrapAttempted = false
     try {
       if (!plistUnchanged) {
-        await writeFile(stagedFile, nextPlist, { mode: 0o644, flag: 'wx' })
         stagedWritten = true
+        await writeFile(stagedFile, nextPlist, { mode, flag: 'wx', flush: true })
+        await chmod(stagedFile, mode)
       }
       const lintTarget = plistUnchanged ? file : stagedFile
       const lint = await deps.run('plutil', ['-lint', lintTarget])
@@ -610,6 +673,7 @@ export async function installService(
         bootoutSucceeded = true
       }
       if (!plistUnchanged) {
+        await backupIfNeeded()
         await rename(stagedFile, file)
         stagedReplaced = true
       }
@@ -620,23 +684,24 @@ export async function installService(
       bootstrapAttempted = true
       const result = await bootstrapLaunchAgent(deps, domain, file, retryDelays)
       if (result.code !== 0) throw failure(`launchctl bootstrap ${domain} ${file}`, result)
-      return { file, log, warning: null }
+      return { file, log, warning: null, notices }
     } catch (error) {
       // Restore the previous plist and LaunchAgent state if replacement failed after mutating
       // disk or unloading the old service.
       try {
         if (stagedReplaced) {
-          if (previousPlist === null) {
+          if (previous === null) {
             await rm(file, { force: true })
           } else {
-            await writeFileAtomic(file, previousPlist)
+            await writeFileAtomic(file, previous, mode)
           }
         }
+        if (backup) await rm(backup, { force: true }).catch(() => {})
         if (
           wasLoaded &&
-          previousPlist !== null &&
+          previous !== null &&
           (!plistUnchanged || !bootstrapAttempted) &&
-          (bootoutSucceeded || (bootoutAttempted && !(await isLaunchAgentLoaded(deps, target))))
+          (bootoutSucceeded || (bootoutAttempted && !(await launchdTargetExists(deps, target))))
         ) {
           await bootstrapLaunchAgent(deps, domain, file, LAUNCHD_SHORT_BOOTSTRAP_RETRY_DELAYS_MS)
         }
@@ -651,25 +716,35 @@ export async function installService(
     }
   }
 
+  const next = systemdUnit(command)
   const systemctl = await createSystemctlRunner(deps)
+  const unit = systemdName(deps)
   await mkdir(path.dirname(file), { recursive: true })
-  const previousUnit = await readOptionalFile(file)
   let reloaded = false
-  await writeFile(file, systemdUnit(command))
+  let replaced = false
+  let undoEnable = false
   try {
+    await backupIfNeeded()
+    await writeFileAtomic(file, next, mode)
+    replaced = true
     await systemctl.run(['daemon-reload'])
     reloaded = true
-    await systemctl.run(['enable', systemdName(deps)])
+    const wasDisabled =
+      previous === null ||
+      (await systemctl.tryRun(['is-enabled', unit])).stdout.trim() === 'disabled'
+    await systemctl.run(['enable', unit])
+    undoEnable = wasDisabled
     await beforeRestart?.()
-    await systemctl.run(['restart', systemdName(deps)], SERVICE_STOP_TIMEOUT_MS)
+    await systemctl.run(['restart', unit], SERVICE_STOP_TIMEOUT_MS)
   } catch (error) {
+    if (undoEnable) await systemctl.tryRun(['disable', unit]).catch(() => {})
     // Keep the unit file on disk consistent with the running daemon if systemctl failed.
     try {
-      if (previousUnit === null) {
-        await rm(file, { force: true })
-      } else {
-        await writeFile(file, previousUnit)
+      if (replaced) {
+        if (previous === null) await rm(file, { force: true })
+        else await writeFileAtomic(file, previous, mode)
       }
+      if (backup) await rm(backup, { force: true }).catch(() => {})
       if (reloaded) await systemctl.tryRun(['daemon-reload'])
     } catch {
       // Preserve the original systemctl failure.
@@ -679,7 +754,7 @@ export async function installService(
   // Without linger, systemd stops the user's services when their last session ends.
   const username = systemdUserName(deps)
   if (username && (await isLingerEnabled(deps, username))) {
-    return { file, log: null, warning: null }
+    return { file, log: null, warning: null, notices }
   }
   // Pass the username explicitly so loginctl resolves the UID via NSS instead of requiring
   // the caller's process to belong to a systemd-logind session cgroup (e.g. WSL2 terminals).
@@ -689,6 +764,7 @@ export async function installService(
   return {
     file,
     log: null,
+    notices,
     warning:
       linger.code === 0
         ? null

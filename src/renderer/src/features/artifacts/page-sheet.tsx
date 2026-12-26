@@ -9,6 +9,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { ARTIFACT_ENTRY, isHtmlPath } from '@shared/artifact-files'
+import { createPageSheetLoadState, stepPageSheetLoad } from '@shared/page-sheet-load'
 import type { PageErrors } from '@shared/artifact-runtime/page-errors'
 import { Dropdown, Icon, Popover, type MenuItem } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/affect/button'
@@ -137,24 +138,20 @@ export function PageSheet({
   // The file the frame loads: one asked for at once, and on a new version or a reload the one a
   // link in the page led to, which the frame already shows until then. Each ask loads, even the
   // file the frame was given last, since a link may have led it elsewhere since.
-  const [reached, setReached] = useState<string | null | undefined>(undefined)
-  const [load, setLoad] = useState({ file, seq: 0 })
-  const [was, setWas] = useState({ file, version: shown.version, reloads })
-  if (was.file !== file || was.version !== shown.version || was.reloads !== reloads) {
-    setWas({ file, version: shown.version, reloads })
-    if (was.file !== file && file !== reached) {
-      setLoad((l) => ({ file, seq: l.seq + 1 }))
-    } else if (was.version !== shown.version || was.reloads !== reloads) {
-      setLoad((l) => ({ file, seq: l.seq }))
-    }
-  }
+  const [navigation, setNavigation] = useState(() =>
+    createPageSheetLoadState(file, shown.version, reloads),
+  )
+  const nextLoad = stepPageSheetLoad(navigation, { file, version: shown.version, reloads })
+  if (nextLoad !== navigation) setNavigation(nextLoad)
+  const { load } = nextLoad
   const loads = load.file !== null && shown.paths.has(load.file) ? load.file : null
   const src = framePageUrl(url, shown, loads ? { group: 0, index: 0, file: loads } : undefined)
   const navigated = (path: string): void => {
     if (!isHtmlPath(path) || !shown.paths.has(path)) return
     const next = path === ARTIFACT_ENTRY ? null : path
-    setReached(next)
-    if (next !== file) onFile(next)
+    if (next === file) return
+    setNavigation((current) => ({ ...current, reached: next }))
+    onFile(next)
   }
   // What the page reported belongs to the load it came from: another load starts with none.
   useEffect(() => clearPageErrors(origin), [origin, src, reloads, load.seq, stopped])

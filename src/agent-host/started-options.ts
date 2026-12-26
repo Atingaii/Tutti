@@ -4,7 +4,7 @@
 import type { AgentOptions } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
 import { carriedLevel, modelHasNoLevels } from '@shared/effort'
-import type { RemoteAgentCatalogEntry } from '@shared/host-dispatch'
+import type { RemoteAgentCatalogEntry, RemoteAgentModel } from '@shared/host-dispatch'
 import { modelHasNoSpeeds } from '@shared/speed-option'
 import type { AgentId, ConfigOption } from '@shared/thread'
 import {
@@ -16,11 +16,7 @@ import { EFFORT_ID as CODEX_EFFORT_ID } from './codex/config'
 import { modelOption } from './workflow/host-agents'
 
 /** A model an agent offers; `efforts` is null when Tutti has not yet seen the ones it offers. */
-export interface OfferedModel {
-  id: string
-  name: string
-  efforts: string[] | null
-}
+export type OfferedModel = RemoteAgentModel
 
 /** A speed / service tier an agent offers (e.g. Codex fast-mode or proxy service_tier). */
 export interface OfferedServiceTier {
@@ -280,6 +276,11 @@ export function offered(options: AgentOptions | null): Offered {
       return {
         id: choice.value,
         name: choice.name,
+        ...(options &&
+          (modelHasNoSpeeds(options.noSpeeds, choice.value) ||
+            Object.hasOwn(options.speeds ?? {}, choice.value)) && {
+            speed: offeredServiceTierMeta(options, choice.value),
+          }),
         // 明确已知无思考等级的模型返回空数组 []，区分于未知（null）。
         efforts: level ? choicesOf(level) : isKnownUnsupportedChoice(options, choice) ? [] : null,
       }
@@ -421,7 +422,7 @@ export function remotePickedValues(
   hostName: string,
 ): { options: Record<string, string | boolean> } | { error: string } {
   const options: Record<string, string | boolean> = {}
-  let chosenModel: { id: string; name: string; efforts: string[] | null } | undefined
+  let chosenModel: OfferedModel | undefined
 
   if (pick.model !== undefined) {
     if (agent.models !== null) {
@@ -495,19 +496,28 @@ export function remotePickedValues(
   }
 
   if (pick.serviceTier !== undefined) {
-    if (agent.serviceTiers && agent.serviceTiers.length > 0) {
-      const matched = matchServiceTier(agent.serviceTiers, pick.serviceTier)
+    const speed = chosenModel?.speed
+    if (speed === null) {
+      return {
+        error: `${agent.name}'s model ${chosenModel!.id} on "${hostName}" offers no choice of service_tier. Leave service_tier out.`,
+      }
+    }
+    const tiers = speed?.tiers ?? agent.serviceTiers
+    if (tiers && tiers.length > 0) {
+      const matched = matchServiceTier(tiers, pick.serviceTier)
       if (!matched) {
-        const labels = agent.serviceTiers.map((tier) =>
+        const labels = tiers.map((tier) =>
           tier.name !== tier.id ? `${tier.id} (${tier.name})` : tier.id,
         )
         return {
           error: `${agent.name} on "${hostName}" has no service_tier ${pick.serviceTier}. Its service_tiers: ${labels.join(', ')}.`,
         }
       }
-      const optId = agent.serviceTierOptionId ?? 'service_tier'
+      const optId = speed?.optionId ?? agent.serviceTierOptionId ?? 'service_tier'
       options[optId] =
-        agent.serviceTierOptionType === 'boolean' ? matched.id !== 'standard' : matched.id
+        (speed?.type ?? agent.serviceTierOptionType) === 'boolean'
+          ? matched.id !== 'standard'
+          : matched.id
     } else {
       options.service_tier = pick.serviceTier
     }

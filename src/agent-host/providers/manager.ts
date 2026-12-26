@@ -17,12 +17,14 @@ import type {
   AgentProviderSelectionInput,
   AgentProvidersConfig,
   DiscoveredConfigProvider,
+  ProviderModelsRenamed,
 } from '@shared/agent-providers'
 import {
   buildProviderEffortOption,
   decodeProviderModelChoice,
   isCustomAcpHarness,
   usesPrivateAcp,
+  renamedModelId,
   resolveProviderRoute,
   supportsModelProviders,
 } from '@shared/agent-providers'
@@ -256,6 +258,49 @@ export class AgentProviderManager {
 
   getProvider(providerId: string): Promise<ModelProvider | null> {
     return this.port.getProvider(providerId).catch(() => null)
+  }
+
+  async renameProviderModels(change: ProviderModelsRenamed): Promise<void> {
+    for (const [agentId, providers] of this.openCodeSessionState) {
+      if (!providers.has(change.providerId)) continue
+      await this.runOpenCodeCacheTask(agentId, async () => {
+        const state = providers.get(change.providerId)
+        if (!state) return
+        if (state.activeModel) state.activeModel = renamedModelId(state.activeModel, change)
+        state.dynamicModels = new Set(
+          [...state.dynamicModels].map((id) => renamedModelId(id, change)),
+        )
+      })
+    }
+    for (const agentId of Object.keys(this.deps.persistence.readAll()) as AgentId[]) {
+      await this.runConfigMutation(agentId, async () => {
+        const current = this.getConfig(agentId)
+        const next = structuredClone(current)
+        let changed = false
+        for (const binding of next.bindings) {
+          if (binding.providerId !== change.providerId) continue
+          for (const key of ['mainModel', 'fastModel', 'subagentModel'] as const) {
+            const id = binding[key]
+            if (!id || !Object.hasOwn(change.models, id)) continue
+            binding[key] = change.models[id]!
+            changed = true
+          }
+        }
+        const choice = next.defaultSelection
+        if (
+          choice?.kind === 'provider' &&
+          choice.providerId === change.providerId &&
+          choice.model
+        ) {
+          const model = renamedModelId(choice.model, change)
+          if (model !== choice.model) {
+            choice.model = model
+            changed = true
+          }
+        }
+        if (changed) await this.saveConfig(agentId, next)
+      })
+    }
   }
 
   private async saveConfig(agentId: AgentId, next: AgentProvidersConfig): Promise<void> {

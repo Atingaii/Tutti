@@ -179,7 +179,7 @@ export function describeAgeBucket(
 export interface ConfigSyncStore {
   state: ConfigSyncState | null
   loaded: boolean
-  busy: string | null
+  busy: readonly string[]
   actionError: string | null
   latestRecovery: ConfigSyncRecoveryCodeResult | null
   setActionError: (message: string | null) => void
@@ -208,34 +208,40 @@ function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export const useConfigSyncStore = create<ConfigSyncStore>()((set) => {
-  const runAction = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
-    set({ busy: name, actionError: null })
-    try {
-      return await fn()
-    } catch (error) {
-      set({ actionError: errorMessageOf(error) })
-      throw error
-    } finally {
-      set({ busy: null })
-    }
+export const useConfigSyncStore = create<ConfigSyncStore>()((set, get) => {
+  // Actions return complete snapshots. Commit them in request order and keep every pending
+  // control disabled, including a second write to the same domain.
+  let tail = Promise.resolve()
+  let read = 0
+  const runAction = <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+    read++
+    const action = tail.then(fn)
+    tail = action.then(
+      () => set((s) => ({ busy: s.busy.slice(1) })),
+      (error: unknown) =>
+        set((s) => ({ busy: s.busy.slice(1), actionError: errorMessageOf(error) })),
+    )
+    set((s) => ({ busy: [...s.busy, name], ...(s.busy.length === 0 && { actionError: null }) }))
+    return action
   }
 
   return {
     state: null,
     loaded: false,
-    busy: null,
+    busy: [],
     actionError: null,
     latestRecovery: null,
     setActionError: (message) => set({ actionError: message }),
     clearRecoveryCache: () => set({ latestRecovery: null }),
     refresh: async () => {
+      const token = ++read
+      const before = get().state
       try {
         const next = await window.tutti.configSync.getState()
-        set({ state: next, loaded: true })
+        if (token === read && get().state === before) set({ state: next, loaded: true })
       } catch (error) {
         console.warn('读取配置云同步状态失败', error)
-        set({ loaded: true })
+        if (token === read) set({ loaded: true })
       }
     },
     enableFresh: () =>

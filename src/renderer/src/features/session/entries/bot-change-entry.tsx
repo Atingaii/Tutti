@@ -21,6 +21,7 @@ import {
   type BotGrant,
   type BotLimits,
 } from '@shared/bots'
+import { AVATAR_PACK_STATES } from '@shared/avatar-packs'
 import type { BotChangeEntry as Entry } from '@shared/thread'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { PermissionRequest } from '@renderer/components/affect/permission-request'
@@ -29,7 +30,7 @@ import { containsActiveElement } from '@renderer/lib/protected-surface'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { emitAppEvent } from '@renderer/app/events'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
-import { host } from '@renderer/lib/host'
+import { host, hostAt } from '@renderer/lib/host'
 import { cn } from '@renderer/lib/utils'
 import { agentName } from '@renderer/stores/agents'
 import { useBotsStore } from '@renderer/stores/bots'
@@ -66,6 +67,56 @@ export const BotChangeEntry = memo(function BotChangeEntry({
   )
 })
 
+type Avatar = Entry['bot']['avatar']
+
+function avatarLabel(avatar: Avatar, t: T) {
+  switch (avatar.kind) {
+    case 'pack':
+      return [
+        avatar.packId,
+        avatar.avatarId,
+        avatar.palette && t(`bots:avatar.palettes.${avatar.palette}`),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    case 'preset':
+      return t(`bots:avatar.presets.${avatar.preset}`)
+    case 'monogram':
+      return avatar.text
+    case 'image':
+      return t('bots:changeCard.customAvatar')
+  }
+}
+
+function useProposedAvatar(hostId: string | null, avatar: Avatar, before: Avatar | null) {
+  const pack =
+    avatar.kind === 'pack' && !(before?.kind === 'pack' && before.file === avatar.file)
+      ? avatar
+      : null
+  const [image, setImage] = useState<{
+    hostId: string | null
+    pack: Avatar
+    src: string | null
+  } | null>(null)
+  useEffect(() => {
+    if (!pack) return
+    let active = true
+    const { packId, avatarId, file } = pack
+    void hostAt(hostId, 'avatarPacks.asset', { packId, avatarId, file })
+      .catch(() => null)
+      .then((result) => {
+        if (active) setImage({ hostId, pack, src: result?.dataUrl ?? null })
+      })
+    return () => {
+      active = false
+    }
+  }, [hostId, pack])
+  return {
+    proposed: !!pack,
+    src: image?.hostId === hostId && image.pack === pack ? image.src : undefined,
+  }
+}
+
 function BotChangeCard({
   sessionId,
   entry,
@@ -80,6 +131,7 @@ function BotChangeCard({
   const { t } = useTranslation(['bots', 'session'])
   const { answering, error, away, send } = useAnswering(sessionId)
   const { hostId, name: sessionHostName } = useSessionHost(sessionId)
+  const preview = useProposedAvatar(hostId, entry.bot.avatar, entry.before?.avatar ?? null)
   const selfName = useHostsStore((s) => s.status?.self.name?.trim() || null)
   const resolveHostName = useResolveHostLabel(hostId)
   const proposerBot = useBotsStore((s) =>
@@ -143,7 +195,9 @@ function BotChangeCard({
   const widerGrantIndices = new Set(entry.proposer?.widerGrantIndices ?? [])
   const proposerAvatar = proposerBot?.avatar ?? entry.proposer?.avatar
 
+  const canPrefill = entry.bot.avatar.kind !== 'pack'
   const openEditFirst = () => {
+    if (!canPrefill) return
     openBotEditor(null, {
       hostId,
       prefill: {
@@ -183,7 +237,7 @@ function BotChangeCard({
       changes.push(
         <Fragment key={key}>
           <dt>{label}</dt>
-          <dd>{value}</dd>
+          <dd className="wrap-anywhere">{value}</dd>
         </Fragment>,
       )
     }
@@ -200,6 +254,31 @@ function BotChangeCard({
       text.trim() ? text : <span className="text-tertiary">{t('bots:changeCard.empty')}</span>
     if (before.name !== after.name) {
       row('name', t('bots:changeCard.fieldName'), diff(before.name, after.name))
+    }
+    if (after.avatar.kind === 'pack') {
+      const was = avatarLabel(before.avatar, t)
+      const next = avatarLabel(after.avatar, t)
+      const prev = before.avatar
+      const avatar = after.avatar
+      if (
+        was !== next ||
+        prev.kind !== 'pack' ||
+        prev.file !== avatar.file ||
+        prev.mode !== avatar.mode ||
+        AVATAR_PACK_STATES.some((state) => prev.stateFiles?.[state] !== avatar.stateFiles?.[state])
+      ) {
+        row(
+          'avatar',
+          t('bots:avatar.title'),
+          was !== next ? (
+            diff(was, next)
+          ) : (
+            <>
+              {next} · {t('bots:changeCard.updatedArtwork')}
+            </>
+          ),
+        )
+      }
     }
     if (before.handle !== after.handle) {
       row('handle', t('bots:changeCard.fieldHandle'), diff(`@${before.handle}`, `@${after.handle}`))
@@ -296,7 +375,12 @@ function BotChangeCard({
                   size={20}
                 />
               ) : (
-                <BotAvatar avatar={entry.bot.avatar} name={entry.bot.name} size={20} />
+                <BotAvatar
+                  avatar={entry.bot.avatar}
+                  imageDataUrl={preview.src}
+                  name={entry.bot.name}
+                  size={20}
+                />
               ),
           }}
           action={title}
@@ -310,28 +394,28 @@ function BotChangeCard({
           revocable={false}
           disabled={answering !== null || doing || away}
           actions={
-            isCreate ? (
-              <button
-                type="button"
-                className="ui-prc__btn ks-permission__other ks-settings-card__view"
-                disabled={answering !== null || doing || away}
-                onClick={openEditFirst}
-              >
-                {t('bots:changeCard.editFirst')}
-                <Icon icon={ArrowRight01Icon} size={12} />
-              </button>
-            ) : (
-              entry.botId !== null && (
-                <button
-                  type="button"
-                  className="ui-prc__btn ks-permission__other ks-settings-card__view"
-                  onClick={() => openBot(entry.botId!)}
-                >
-                  {t('bots:changeCard.openBot')}
-                  <Icon icon={ArrowRight01Icon} size={12} />
-                </button>
-              )
-            )
+            isCreate
+              ? canPrefill && (
+                  <button
+                    type="button"
+                    className="ui-prc__btn ks-permission__other ks-settings-card__view"
+                    disabled={answering !== null || doing || away}
+                    onClick={openEditFirst}
+                  >
+                    {t('bots:changeCard.editFirst')}
+                    <Icon icon={ArrowRight01Icon} size={12} />
+                  </button>
+                )
+              : entry.botId !== null && (
+                  <button
+                    type="button"
+                    className="ui-prc__btn ks-permission__other ks-settings-card__view"
+                    onClick={() => openBot(entry.botId!)}
+                  >
+                    {t('bots:changeCard.openBot')}
+                    <Icon icon={ArrowRight01Icon} size={12} />
+                  </button>
+                )
           }
           labels={{
             title: () => (
@@ -371,7 +455,8 @@ function BotChangeCard({
                 <BotAvatar
                   avatar={entry.bot.avatar}
                   name={entry.bot.name}
-                  botId={entry.botId ?? undefined}
+                  botId={preview.proposed ? undefined : (entry.botId ?? undefined)}
+                  imageDataUrl={preview.src}
                   size={44}
                 />
                 <div className="kbh-nb__who">
@@ -388,6 +473,12 @@ function BotChangeCard({
                     <AgentMark agent={entry.bot.agentId} size={14} hostId={hostId} />
                     {agentLabel(entry.bot)}
                   </dd>
+                  {entry.bot.avatar.kind === 'pack' && (
+                    <>
+                      <dt>{t('bots:avatar.title')}</dt>
+                      <dd className="wrap-anywhere">{avatarLabel(entry.bot.avatar, t)}</dd>
+                    </>
+                  )}
                   <dt>{t('bots:changeCard.fieldResources')}</dt>
                   <dd>
                     {proposedGrants.length === 0 ? (
@@ -419,6 +510,9 @@ function BotChangeCard({
                 changes.length > 0 && <dl className="kbh-facts">{changes}</dl>
               )}
             </div>
+            {preview.src === null && (
+              <p className="mt-1.5 text-caption text-secondary">{t('bots:avatar.loadFailed')}</p>
+            )}
             {error && <p className="mt-1.5 text-caption text-danger">{error}</p>}
           </div>
         </PermissionRequest>

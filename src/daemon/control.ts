@@ -47,7 +47,8 @@ import {
 import type { DirectAddress } from '@shared/remote/protocol'
 import type { RelayReport } from '@shared/remote/status'
 import type { OwnRelayCheck } from '@shared/remote/own-relay'
-import { checkCustomProxyUrl, type ProxySettings } from '@shared/settings'
+import type { ProxySettings } from '@shared/settings'
+import { daemonProxyProblem } from './proxy'
 import { connectPort, listenPorts } from '@shared/socket-port'
 import { publicKeyBytes } from '../remote-host/devices'
 import type { HostState } from './forked-host'
@@ -76,6 +77,8 @@ export interface DeviceSummary {
 }
 
 export interface DaemonStatus {
+  settingsWarning?: string
+  proxyWarning?: string
   version: string
   pid: number
   startedAt: number
@@ -230,7 +233,10 @@ export interface ControlCalls {
   /** 查询对外开放 Tutti 内置 MCP 的实时状态与接入信息。 */
   'mcp.external.get': { params: undefined; result: ExternalMcpStatus }
   /** 修改对外开放 Tutti 内置 MCP 开关、HTTP 开关或端口，并返回落稳后的最新状态。 */
-  'mcp.external.set': { params: Partial<ExternalMcpSettings>; result: ExternalMcpStatus }
+  'mcp.external.set': {
+    params: Partial<ExternalMcpSettings>
+    result: ExternalMcpStatus & { pending?: boolean }
+  }
   /** 轮换对外开放 Tutti 内置 MCP 本地 HTTP 端点的 Bearer Token。 */
   'mcp.external.rotateToken': { params: undefined; result: ExternalMcpStatus }
   /** 查询本 daemon 的 E2EE 配置云同步实时状态。 */
@@ -268,6 +274,7 @@ export interface ControlCalls {
 }
 
 export interface ProxyReport {
+  warning?: string
   mode: ProxySettings['mode']
   /** Configured custom proxy URL with credentials redacted, or null when not in custom mode. */
   url: string | null
@@ -339,6 +346,12 @@ export class NotRunning extends Error {
   constructor() {
     super('The daemon is not running')
     this.name = 'NotRunning'
+  }
+}
+
+export class ConnectionLost extends Error {
+  constructor() {
+    super('The daemon closed the connection before it answered')
   }
 }
 
@@ -687,19 +700,8 @@ const validators: { [M in ControlMethod]: (raw: unknown) => Params<M> } = {
         'proxy.url must be a string of at most 2048 characters',
       )
     }
-    const issue = checkCustomProxyUrl(value.url)
-    if (issue === 'socks-credentials') {
-      throw new ControlError(
-        'invalid_params',
-        'proxy.url cannot include SOCKS credentials; use an HTTP/HTTPS proxy or an unauthenticated local SOCKS bridge',
-      )
-    }
-    if (issue === 'invalid') {
-      throw new ControlError(
-        'invalid_params',
-        'proxy.url must be a proxy URL such as http://proxy.example.com:8080',
-      )
-    }
+    const problem = daemonProxyProblem(value.url)
+    if (problem) throw new ControlError('invalid_params', problem)
     if (typeof value.noProxy !== 'string' || value.noProxy.length > 4096) {
       throw new ControlError(
         'invalid_params',
@@ -847,7 +849,7 @@ export async function connectControl(socketPath: string): Promise<ControlClient>
         pending.set(id, (reply) => {
           clearTimeout(timer)
           pending.delete(id)
-          if (!reply) reject(new Error('The daemon closed the connection before it answered'))
+          if (!reply) reject(new ConnectionLost())
           else if (reply.type === 'response') resolve(reply.result as Result<typeof method>)
           else if (reply.type === 'error') {
             reject(new ControlError(reply.error.code, reply.error.message))

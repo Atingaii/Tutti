@@ -38,6 +38,7 @@ export function OutlineCard({
   onOpenChange,
   anchor,
   rows,
+  totalTurns,
   matches,
   words,
   query,
@@ -55,6 +56,7 @@ export function OutlineCard({
   onOpenChange: (open: boolean, details: { reason?: string; cancel: () => void }) => void
   anchor: CardAnchor | null
   rows: readonly OutlineRow[]
+  totalTurns: number | null
   /** The rows the filter kept, or null while it is empty. */
   matches: readonly OutlineMatch[] | null
   words: readonly string[]
@@ -127,10 +129,15 @@ export function OutlineCard({
           <InputGroupAddon>
             <Glyph icon={Search01Icon} size={14} />
           </InputGroupAddon>
-          {matches && (
+          {(matches !== null || totalTurns !== null) && (
             <InputGroupAddon align="inline-end">
               <span className="ks-outline__count" role="status">
-                {t('thread.outline.filterCount', { matched: matches.length, total: rows.length })}
+                {matches !== null
+                  ? t('thread.outline.filterCount', {
+                      matched: matches.length,
+                      total: rows.length,
+                    })
+                  : t('thread.outline.totalTurns', { count: totalTurns! })}
               </span>
             </InputGroupAddon>
           )}

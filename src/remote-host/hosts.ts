@@ -64,6 +64,10 @@ export class HostStore {
     return new HostStore(null, [], Date.now)
   }
 
+  get managed(): boolean {
+    return this.file === null
+  }
+
   static async load(userDataPath: string, log: LogFn, now = Date.now): Promise<HostStore> {
     const file = new JsonFile<HostsFile>({
       file: path.join(userDataPath, ...HOSTS_FILE),
@@ -103,7 +107,8 @@ export class HostStore {
     host: Omit<KnownHost, 'id' | 'addedAt' | 'lastOnlineAt' | 'removed'>,
     authority: 'manual' | 'workspace' = 'manual',
   ): Promise<KnownHost | null> {
-    if ((authority === 'workspace') !== (this.file === null)) return null
+    if ((authority === 'workspace') !== this.managed) return null
+    if (this.managed && (host.ssh || host.wsl || host.addresses.length)) return null
     const key = publicKeyBytes(host.publicKey)
     if (!key) return null
     const id = await deviceId(key)
@@ -138,7 +143,13 @@ export class HostStore {
       ...(change.addresses ? { addresses: uniqueAddresses(change.addresses) } : {}),
       ...(this.file
         ? {}
-        : { addresses: [], ssh: undefined, relay: host.relay, relayRoute: 'official' }),
+        : {
+            addresses: [],
+            ssh: undefined,
+            wsl: undefined,
+            relay: host.relay,
+            relayRoute: 'official',
+          }),
     })
     if (!next) return null
     this.byId.set(id, next)

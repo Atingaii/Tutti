@@ -2,7 +2,7 @@
 // connects and what its script may do; the card of an update that asks for more; and the dialog
 // that adds a plugin from a GitHub address. Nothing is installed or run before the user agrees.
 
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Alert02Icon,
   ArrowDown01Icon,
@@ -40,11 +40,21 @@ import {
   SettingsDialogHeader,
   SettingsField,
 } from '@renderer/features/settings/settings-dialog'
+import { toast } from '@renderer/components/ui/toast'
 import { errorMessage } from '@renderer/lib/host'
 import { currentLocale } from '@renderer/lib/i18n'
 import { useHostScope } from '@renderer/stores/host-scope'
+import type { PluginReview } from '@renderer/stores/marketplace'
+import { useHostName } from '@renderer/stores/window-host'
 import { setMarketplaceTab } from '@renderer/stores/view'
-import { applyHeldUpdate, declineHeldUpdate, discardPlan, installPlan } from './plugin-actions'
+import {
+  applyHeldUpdate,
+  closePluginReview,
+  declineHeldUpdate,
+  discardPlan,
+  installPlan,
+  viewingMarketplace,
+} from './plugin-actions'
 import { landOnPlugin } from './plugin-landing'
 import {
   ITEM_ICON,
@@ -59,20 +69,13 @@ import {
 import { kettuPluginSubject } from './tile-art'
 import { ItemTile } from './tiles'
 
-/** What a caller knows of a plugin that its package does not say. */
-export interface PluginMeta {
-  /** The listing's publisher, for a plugin from the Tutti Marketplace. */
-  publisher?: string
-  official?: boolean
-}
+type PluginMeta = PluginReview['meta']
 
-/** The install in progress that the consent card draws, and what it asks of its owner. */
 export interface PluginInstall {
   start: (
     source: PluginSource,
     options?: { meta?: PluginMeta; onInstalled?: (plugin: InstalledTuttiPlugin) => void },
   ) => Promise<boolean>
-  dialogs: ReactNode
 }
 
 /** One line of a card or page: its glyph, what it is and a sentence under it. */
@@ -346,46 +349,53 @@ function ConsentHeader({
   )
 }
 
-/** The one card an install asks for: what it adds, where it connects, what its script may do. */
-export function PluginConsent({
-  plan,
-  meta,
-  onInstalled,
-  onClose,
-}: {
-  plan: PluginPlan
-  meta: PluginMeta
-  onInstalled?: (plugin: InstalledTuttiPlugin) => void
-  onClose: () => void
-}) {
+/** A consent card belongs to its host, independent of the row or listing that started the read. */
+export function PluginInstallDialogs() {
+  const { useMarketplaceStore } = useHostScope()
+  const review = useMarketplaceStore((s) => s.pluginReviews[0])
+  return review ? <PluginConsent key={review.plan.token} review={review} /> : null
+}
+
+function PluginConsent({ review }: { review: PluginReview }) {
   const { t } = useTranslation(['marketplace', 'common'])
   const scope = useHostScope()
+  const hostName = useHostName()
+  const { plan, meta, busy, error, dismissNotice, onInstalled } = review
   const { contents } = plan
   const name = pluginTitle(contents, currentLocale())
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const done = useRef(false)
   const rows = permissionRows(contents.permissions)
   const byline = useByline(plan, meta)
 
+  useEffect(() => dismissNotice?.(), [dismissNotice])
+
   const close = () => {
-    // A card closed without installing gives the held package back.
-    if (!done.current) discardPlan(scope, plan.token)
-    onClose()
+    closePluginReview(scope, plan)
+    discardPlan(scope, plan.token)
+  }
+  const update = (busy: boolean, error: string | null) => {
+    scope.useMarketplaceStore.setState((s) => ({
+      pluginReviews: s.pluginReviews.map((r) => (r.plan === plan ? { ...r, busy, error } : r)),
+    }))
   }
   const install = async () => {
-    setBusy(true)
-    setError(null)
+    if (
+      scope.useMarketplaceStore.getState().pluginReviews[0] !== review ||
+      busy ||
+      plan.blocked !== null
+    )
+      return
+    update(true, null)
     try {
       const plugin = await installPlan(scope, plan)
-      done.current = true
-      onInstalled?.(plugin)
-      onClose()
-      landOnPlugin(plugin, scope.hostId)
+      closePluginReview(scope, plan)
+      if (viewingMarketplace(scope)) {
+        onInstalled?.(plugin)
+        landOnPlugin(plugin, scope.hostId)
+      } else {
+        toast(t('plugin.toast.installed', { name }), undefined, { tone: 'success' })
+      }
     } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setBusy(false)
+      update(false, errorMessage(e))
     }
   }
   return (
@@ -407,6 +417,7 @@ export function PluginConsent({
           line={byline}
         />
         <SettingsDialogBody className="k-plug-body">
+          <p className="k-plug-quiet">{t('multi.target', { host: hostName(scope.hostId) })}</p>
           {plan.blocked && (
             <p className="k-plug-problem" role="alert" data-selectable="">
               <Icon icon={Alert02Icon} size={14} />

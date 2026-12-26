@@ -340,6 +340,14 @@
       "description": "Show a reminder banner above the composer when starting a message after the prompt cache has expired. Turn off to stop the popup; the cache status indicator in the footer remains visible.",
       "keywords": "prompt cache expired expiration reminder banner notice popup composer quiet mute"
     },
+    "replyCards": {
+      "name": "Cards in replies",
+      "description": "Agents draw charts, tables, checklists and choices as cards in their replies. Auto lets them judge when, On request waits until you ask for one, and Off keeps to text and shows earlier cards as tables.",
+      "keywords": "cards charts tables visual generative ui replies genui",
+      "auto": "Auto",
+      "ask": "On request",
+      "off": "Off"
+    },
     "autoSwitchAccountOnLimit": {
       "name": "Auto-switch to a same-model backup account on limit",
       "description": "Off by default. When a plan limit is reached, automatically hands off only to a ready account on the same harness with the same model ID and posts a notice in the thread.",
@@ -608,6 +616,11 @@
       "name": "Expand long code blocks by default",
       "description": "Show code blocks longer than 20 lines in full instead of collapsing them. Individual blocks can still be collapsed.",
       "keywords": "code block expand collapse fold unfold long lines show more"
+    },
+    "powerSaving": {
+      "name": "Power saving",
+      "description": "Reduce motion and show streaming replies in larger chunks to save power on this device.",
+      "keywords": "power saving battery saver low power energy performance cpu gpu animation motion"
     },
     "reduceMotion": {
       "name": "Reduce motion",
@@ -5015,6 +5028,8 @@
       "authInvalidDetail": "Returned 401 Unauthorized. Check that the full key was pasted and has not been revoked in {{console}}.",
       "authForbiddenTitle": "No permission",
       "authForbiddenDetail": "Returned 403 Forbidden. The key may be limited to specific models, or API access may not be enabled in {{console}}.",
+      "regionUnavailableTitle": "Service unavailable in this region",
+      "regionUnavailableDetail": "The provider declined the request based on its location. If you use a proxy, check where it connects from.",
       "insufficientBalanceTitle": "Insufficient balance",
       "insufficientBalanceDetail": "The key is valid, but your balance is empty so requests are rejected. You can still add this provider now and top up before using it.",
       "rateLimitedTitle": "Rate limited",

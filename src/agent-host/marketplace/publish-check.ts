@@ -3,6 +3,7 @@
 // install adds and runs, and every problem that keeps it from being published. Nothing here
 // uploads; a folder with a problem never does.
 
+import { CARD_LIMITS, CARD_MANIFEST, validateCardFiles } from '@shared/market-cards'
 import { createHash } from 'node:crypto'
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -712,11 +713,42 @@ export async function checkFolder(target: string, appVersion: string): Promise<F
     return check
   }
   const at = (file: string) => path.join(target, ...file.split('/'))
-  const [kettuPlugin, skill, server, workflow, theme, avatarPack] = await Promise.all(
-    [MANIFEST_FILE, SKILL_FILE, SERVER_FILE, WORKFLOW_FILE, THEME_FILE, AVATAR_PACK_MANIFEST].map(
-      (file) => exists(at(file)),
-    ),
+  const [kettuPlugin, skill, server, workflow, theme, avatarPack, card] = await Promise.all(
+    [
+      MANIFEST_FILE,
+      SKILL_FILE,
+      SERVER_FILE,
+      WORKFLOW_FILE,
+      THEME_FILE,
+      AVATAR_PACK_MANIFEST,
+      CARD_MANIFEST,
+    ].map((file) => exists(at(file))),
   )
+  if (card && !avatarPack && !kettuPlugin && !skill && !server && !workflow && !theme) {
+    check.files = await walk(target, check.problems, {
+      files: CARD_LIMITS.files,
+      bytes: CARD_LIMITS.bytes,
+    })
+    check.bytes = check.files.reduce((sum, file) => sum + file.size, 0)
+    check.kind = 'card'
+    check.manifest = CARD_MANIFEST
+    if (check.files.some((file) => file.path === CARD_MANIFEST)) {
+      const validated = validateCardFiles(
+        check.files.map((item) => ({ path: item.path, bytes: new Uint8Array(item.data) })),
+      )
+      if (!validated.ok) check.problems.push(...validated.problems)
+      else {
+        const { manifest } = validated
+        check.name = manifest.name
+        check.slug = manifest.id
+        check.description = manifest.description
+        check.version = manifest.version
+        check.locales = manifest.locales ?? null
+        check.adds = [{ label: 'columns', items: manifest.columns }]
+      }
+    }
+    return finish(check)
+  }
   if (avatarPack) {
     check.files = await walk(target, check.problems, {
       files: AVATAR_PACK_MAX_FILES,

@@ -201,7 +201,7 @@ export function ActivityView() {
             label: t('row.undo'),
             onClick: () => {
               void Promise.allSettled([
-                ...doneSessions.map((id) => unarchiveSession(id)),
+                ...doneSessions.map((id) => unarchiveSession(id, true)),
                 ...doneTasks.map((id) => setTaskArchived(id, false)),
               ]).then((undoResults) => {
                 const failed = undoResults.find(

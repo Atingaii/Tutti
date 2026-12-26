@@ -8,6 +8,7 @@ export interface NewSessionDraftLike {
   /** True when the user explicitly chose the agent in the New session screen rather than receiving a default. */
   agentChosen?: boolean
   projectPath: string | null
+  projectOwner?: string
   noProject: boolean
   hostId?: string | null
   parentId?: string
@@ -88,11 +89,19 @@ export function shouldClearNewSessionDraftOnCreate(
 export function matchesSubmittedNewSessionDraft(
   draft: NewSessionDraftLike | null,
   draftHost: string | null,
-  submitted: { projectPath: string | null; noProject: boolean; hostId: string | null },
+  submitted: {
+    projectPath: string | null
+    projectOwner?: string
+    noProject: boolean
+    hostId: string | null
+  },
 ): boolean {
   if (!draft || draft.parentId) return false
   if (draftHost !== submitted.hostId) return false
   if (draft.noProject !== submitted.noProject) return false
   if (submitted.noProject) return true
-  return draft.projectPath === submitted.projectPath
+  return (
+    draft.projectPath === submitted.projectPath &&
+    (draft.projectOwner ?? draft.projectPath) === (submitted.projectOwner ?? submitted.projectPath)
+  )
 }

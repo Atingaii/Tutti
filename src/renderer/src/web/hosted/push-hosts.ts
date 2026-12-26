@@ -6,7 +6,7 @@ import type { Hello } from '@shared/remote/protocol'
 import type { KeyPair } from '@shared/remote/noise'
 import { hello, HostLink } from '@shared/remote/link'
 import type { SettingsFile } from '@shared/settings'
-import { pushEndpoint, pushWish, syncPush } from '../push'
+import { pushWish, syncPush } from '../push'
 import { relayDial, type HostedHost } from './hosts'
 import type { HostedRelay } from './relay-regions'
 
@@ -62,11 +62,10 @@ let handing = false
 /** Hands the subscription to each other host that does not have it as it is now. */
 export async function handPushToOthers(options: HandOptions): Promise<void> {
   if (handing) return
-  const endpoint = await pushEndpoint()
-  if (!endpoint) return
   handing = true
   try {
-    const wish = pushWish(endpoint, options.settings)
+    const wish = await pushWish(options.settings)
+    if (!wish) return
     const record = handed()
     record[options.shown.relay.id] = wish
     for (const host of options.others) {

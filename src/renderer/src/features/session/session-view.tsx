@@ -16,6 +16,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { isActivelyRunning, type SessionSummary } from '@shared/agent-host'
 import { isWorktreeUnreadable } from '@shared/git'
 import type { AgentId } from '@shared/thread'
+import { useSideChatStore } from '@renderer/stores/side-chat'
 import { useBotWorkReadOnly } from '@renderer/stores/bots'
 import { retrySession } from '@renderer/app/actions'
 import { onAppEvent } from '@renderer/app/events'
@@ -124,6 +125,7 @@ import { firstWaiting, pressWaitingCard } from './waiting-card'
 import { sessionFolder } from '@renderer/lib/session-folder'
 import { WorktreeGoneComposer, WorktreeState } from './worktree/worktree-state'
 
+const SideWindow = lazy(() => import('@renderer/features/side-window/side-window'))
 const FloatingBoardRail = lazy(() =>
   import('@renderer/features/board/board-pane').then((m) => ({ default: m.FloatingBoardRail })),
 )
@@ -298,7 +300,9 @@ function SessionBody({
   const folder = sessionFolder(summary)
   const workspaceFolders = useProjectsStore(
     useShallow((s) => {
-      const roots = resolveWorkspaceRoots(folder, s.projects).map((root) => root.path)
+      const roots = resolveWorkspaceRoots(folder, s.projects, summary.projectOwner).map(
+        (root) => root.path,
+      )
       return roots[0] === folder ? roots : [folder, ...roots.filter((root) => root !== folder)]
     }),
   )
@@ -346,6 +350,8 @@ function SessionBody({
   }
   const isSubagent = summary.origin === 'subagent'
   const isBotWork = useBotWorkReadOnly(summary)
+  const sideWindowOpen = useSideChatStore((s) => s.floating[sessionId])
+  const sideDocked = useViewStore((s) => s.sidePane[sessionId] === 'sideChat')
   const swarmMember = session?.subagent?.swarmMember ?? null
   const swarmWorkerMode =
     isSubagent && swarmMember
@@ -1143,6 +1149,18 @@ function SessionBody({
               </div>
             </div>
           </div>
+          {sideWindowOpen &&
+            !sideDocked &&
+            session?.sideChat?.chat &&
+            !isBotWork &&
+            !isBotMain &&
+            !archived &&
+            !sessionIsArchived &&
+            !away && (
+              <Suspense fallback={null}>
+                <SideWindow key={sessionId} sessionId={sessionId} />
+              </Suspense>
+            )}
           {mountFloatingBoard && (
             <Suspense fallback={null}>
               <FloatingBoardRail sessionId={sessionId} overlay={overlayFloatingBoard} />

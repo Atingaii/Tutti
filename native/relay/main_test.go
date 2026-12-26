@@ -1,10 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/coder/websocket"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 const path = "/v1/hosts/abcdefghijklmnopqrstuvwxyz"
@@ -128,11 +130,11 @@ func TestTLSAndRedirect(t *testing.T) {
 	}))
 	defer s.Close()
 	h := hub{http: client(""), interval: time.Second, timeout: time.Second, emit: func(e event) { t.Errorf("unexpected success %v", e) }}
-	if h.dial(context.Background(), 1, "wss"+s.URL[5:]+path, nil) != 1006 {
+	if h.dial(context.Background(), 1, "wss"+s.URL[5:]+path, conn{}) != 1006 {
 		t.Fatal("untrusted server")
 	}
 	h.http.Transport = s.Client().Transport
-	if h.dial(context.Background(), 1, "wss"+s.URL[5:]+path, nil) != 1006 || follow.Load() != 0 {
+	if h.dial(context.Background(), 1, "wss"+s.URL[5:]+path, conn{}) != 1006 || follow.Load() != 0 {
 		t.Fatal("followed redirect")
 	}
 }
@@ -155,7 +157,7 @@ func TestHeartbeat(t *testing.T) {
 				}
 			}}
 			done := make(chan int, 1)
-			go func() { done <- h.dial(ctx, 1, target, nil) }()
+			go func() { done <- h.dial(ctx, 1, target, conn{}) }()
 			select {
 			case <-start:
 			case <-ctx.Done():
@@ -182,5 +184,113 @@ func TestLocalAuthority(t *testing.T) {
 		if got := localAuthority(str); got != want {
 			t.Fatalf("%q matched %q", str, got)
 		}
+	}
+}
+
+func TestWorkspaceBridge(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server, target := listener(t, func(c *websocket.Conn) {
+		c.SetReadLimit(65541)
+		for {
+			typ, data, err := c.Read(ctx)
+			if err != nil {
+				return
+			}
+			if typ == websocket.MessageText {
+				switch string(data) {
+				case "short":
+					typ, data = websocket.MessageBinary, make([]byte, 4)
+				case "long":
+					typ, data = websocket.MessageBinary, make([]byte, 65542)
+				case "overlong text":
+					data = make([]byte, 65537)
+				}
+			}
+			if c.Write(ctx, typ, data) != nil {
+				return
+			}
+		}
+	})
+	r, w := io.Pipe()
+	defer w.Close()
+	out := make(chan event, 8)
+	h := hub{http: server.Client(), interval: time.Second, timeout: time.Second, emit: func(e event) { out <- e }}
+	go h.run(ctx, r)
+	sent := json.NewEncoder(w)
+	var id uint32
+	write := func(m command) {
+		t.Helper()
+		m.ID = id
+		if err := sent.Encode(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFrame := func(data []byte) {
+		t.Helper()
+		write(command{Kind: "binary", Size: len(data)})
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := func() event {
+		t.Helper()
+		select {
+		case e := <-out:
+			if e.ID != id {
+				t.Fatalf("event on connection %d, want %d", e.ID, id)
+			}
+			return e
+		case <-ctx.Done():
+			t.Fatal("missing event")
+			return event{}
+		}
+	}
+	open := func(enabled bool) {
+		t.Helper()
+		id++
+		write(command{Kind: "open", Data: target, WorkspaceBridge: enabled})
+		if e := next(); e.Kind != "open" || e.WorkspaceBridge != enabled {
+			t.Fatal("wrong bridge capability")
+		}
+	}
+	open(true)
+	for _, size := range []int{5, 65541} {
+		data := bytes.Repeat([]byte{0xff}, size)
+		copy(data, "\n{}\n")
+		writeFrame(data)
+		ack, echo := next(), next()
+		if echo.Kind == "written" {
+			ack, echo = echo, ack
+		}
+		if ack.Kind != "written" || echo.Kind != "binary" || !bytes.Equal(echo.Frame, data) {
+			t.Fatalf("missing acknowledgement or wrong echo for %d bytes", size)
+		}
+	}
+	text := strings.Repeat("x", 65536)
+	write(command{Kind: "send", Data: text})
+	if e := next(); e.Kind != "message" || e.Data != text {
+		t.Fatal("maximum text failed")
+	}
+	for _, probe := range []string{"short", "long", "overlong text"} {
+		write(command{Kind: "send", Data: probe})
+		if next().Kind != "closed" {
+			t.Fatalf("accepted %s from network", probe)
+		}
+		open(true)
+	}
+	write(command{Kind: "send", Data: strings.Repeat("x", 65537)})
+	if next().Kind != "closed" {
+		t.Fatal("accepted overlong pipe text")
+	}
+	open(false)
+	writeFrame(make([]byte, 5))
+	if next().Kind != "closed" {
+		t.Fatal("accepted binary without opt-in")
+	}
+	open(true)
+	write(command{Kind: "binary", Size: 65542})
+	if next().Kind != "closed" {
+		t.Fatal("accepted overlong pipe frame")
 	}
 }

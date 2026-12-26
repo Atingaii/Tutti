@@ -79,6 +79,7 @@ import {
   THIS_COMPUTER_NAMES,
   THOUGHT_EXPAND_MODES,
   TOKEN_UNITS,
+  TURN_USAGE_DISPLAYS,
   USAGE_INDICATORS,
   type AddedAgent,
   type AgentProxySettings,
@@ -98,6 +99,7 @@ import {
   USER_FONT_KEYS,
   ZOOM_LEVELS,
 } from '@shared/settings'
+import { REPLY_CARD_MODES } from '@shared/reply-cards/types'
 import { isComputerApp, isStopShortcut } from '@shared/computer-use'
 import { REMOTE_DESKTOP_QUALITIES } from '@shared/remote-desktop'
 import {
@@ -747,6 +749,7 @@ const SECTION_FIELDS = {
     autoArchiveFinishedBotWork: isBoolean,
     agentPasswords: isBoolean,
     strictPermissions: isBoolean,
+    replyCards: oneOf(...REPLY_CARD_MODES),
     documentProjectFiles: isBoolean,
     lightModel: isLightModel,
     localizeUpstreamTitles: isBoolean,
@@ -793,6 +796,7 @@ const SECTION_FIELDS = {
     codeBlockWrap: isBoolean,
     codeBlockExpand: isBoolean,
     reduceMotion: oneOf('system', 'always'),
+    powerSaving: isBoolean,
     zoom: oneOf(...ZOOM_LEVELS),
     alwaysOnTop: isBoolean,
     sidebarHover: isBoolean,
@@ -841,6 +845,7 @@ const SECTION_FIELDS = {
     sidebar: oneOf('today', 'cost', 'limit', 'off'),
     limits: oneOf('used', 'left'),
     tokenUnit: oneOf(...TOKEN_UNITS),
+    turnDisplay: oneOf(...TURN_USAGE_DISPLAYS),
     indicators: isUsageIndicators,
   },
   idleSessions: {
@@ -1456,7 +1461,7 @@ function parseMarketServer(raw: unknown, path: string, strict: boolean): MarketS
   const projects =
     raw.projects === undefined
       ? undefined
-      : parseMcpProjects(raw.projects, `${path}.projects`, strict)
+      : parseToolProjects(raw.projects, `${path}.projects`, strict)
   if (typeof projects === 'string') return projects
   const terminalProblem =
     raw.terminal === undefined ? null : isBoolean(raw.terminal, `${path}.terminal`)
@@ -1492,8 +1497,8 @@ function parseToolsOff(raw: unknown, path: string): string[] | string {
   return [...new Set(raw as string[])]
 }
 
-/** Which projects a server goes to, by their absolute paths. */
-function parseMcpProjects(raw: unknown, path: string, strict: boolean): McpProjects | string {
+/** Which projects a server or skill goes to, by their absolute paths. */
+function parseToolProjects(raw: unknown, path: string, strict: boolean): McpProjects | string {
   if (!isRecord(raw)) return `"${path}" must be an object`
   const extra = extraKey(raw, ['mode', 'paths'], path, strict)
   if (extra) return extra
@@ -1507,6 +1512,7 @@ function parseMcpProjects(raw: unknown, path: string, strict: boolean): McpProje
     if (
       typeof item !== 'string' ||
       item.length > MAX_PATH_LENGTH ||
+      item.includes('\0') ||
       !isAbsolutePath(item, process.platform)
     ) {
       return `"${path}.paths" must hold absolute folder paths`
@@ -1600,7 +1606,17 @@ function isHttpsUrl(value: unknown): value is string {
 /** A skill of the Marketplace as a patch or the file gives it, or why it is not one. */
 function parseMarketSkill(raw: unknown, path: string, strict: boolean): MarketSkill | string {
   if (!isRecord(raw)) return `"${path}" must be an object`
-  const allowed = ['id', 'name', 'description', 'source', 'origin', 'version', 'agents', 'on']
+  const allowed = [
+    'id',
+    'name',
+    'description',
+    'source',
+    'origin',
+    'version',
+    'agents',
+    'on',
+    'projects',
+  ]
   const extra = extraKey(raw, allowed, path, strict)
   if (extra) return extra
   const { id, name, description, source, origin, version, on } = raw
@@ -1650,6 +1666,11 @@ function parseMarketSkill(raw: unknown, path: string, strict: boolean): MarketSk
   if (typeof served === 'string') return served
   const onProblem = isBoolean(on, `${path}.on`)
   if (onProblem) return onProblem
+  const projects =
+    raw.projects === undefined
+      ? undefined
+      : parseToolProjects(raw.projects, `${path}.projects`, strict)
+  if (typeof projects === 'string') return projects
   return {
     id,
     name,
@@ -1659,6 +1680,7 @@ function parseMarketSkill(raw: unknown, path: string, strict: boolean): MarketSk
     version: version as string | null,
     agents: served.agents,
     on: on as boolean,
+    ...(projects ? { projects } : {}),
   }
 }
 
@@ -2203,11 +2225,12 @@ export function effectiveDirect(
 
 /**
  * The list a patch leaves, unless it is the plugin service's own: an item a plugin brought stays,
- * none is added, and only its switch and agents take what the patch says.
+ * none is added, and only its switch, agents and skill project choice take what the patch says.
  */
-function settledPluginItems<
-  T extends { id: string; name: string; on: boolean; agents: 'all' | AgentId[] },
->(list: readonly T[], next: readonly T[]): T[] {
+function settledPluginItems<T extends MarketServer | MarketSkill>(
+  list: readonly T[],
+  next: readonly T[],
+): T[] {
   const dropped = list.find(
     (item) => pluginItem(item.id) !== null && !next.some((other) => other.id === item.id),
   )
@@ -2216,7 +2239,12 @@ function settledPluginItems<
     if (pluginItem(item.id) === null) return item
     const before = list.find((other) => other.id === item.id)
     if (!before) throw new SettingsError(t('settings.pluginItemAdded', { name: item.name }))
-    return { ...before, on: item.on, agents: item.agents }
+    return {
+      ...before,
+      on: item.on,
+      agents: item.agents,
+      ...(!('spec' in item) && item.projects ? { projects: item.projects } : {}),
+    }
   })
 }
 
@@ -2224,7 +2252,7 @@ function settledPluginItems<
  * A kept list with an edit applied; throws when it would then repeat a name or run past `max`,
  * or, unless it is the plugin service's own, drop or add an item a plugin brought.
  */
-function editedList<T extends { id: string; name: string; on: boolean; agents: 'all' | AgentId[] }>(
+function editedList<T extends MarketServer | MarketSkill>(
   list: readonly T[],
   edit: ListEdit<T>,
   max: number,
@@ -2259,7 +2287,7 @@ function editedList<T extends { id: string; name: string; on: boolean; agents: '
  * background and direct connections stay on while remote access is. Throws a `SettingsError`
  * when an edit of the servers or skills would leave two with one name, or drop or add an item a
  * plugin brought, which only the plugin service's own patch (`plugins`) may do; any other patch
- * changes such an item's switch and agents alone.
+ * changes only the item's switch, agents and, for a skill, its projects.
  */
 export function mergeSettings(
   current: SettingsFile,
@@ -2357,6 +2385,17 @@ export function mergeSettings(
       'skill',
       own,
     )
+  }
+  if (patch.marketplace?.skills || patch.marketplace?.skillsEdit) {
+    // Sync, plugin upgrades and older clients omit host-local paths. Only an explicit choice
+    // of all projects (except none) clears an existing restriction.
+    const previous = new Map(current.marketplace.skills.map((skill) => [skill.id, skill.projects]))
+    for (const skill of next.marketplace.skills) {
+      const projects = skill.projects ?? previous.get(skill.id)
+      if (!projects) continue
+      if (projects.mode === 'except' && projects.paths.length === 0) delete skill.projects
+      else skill.projects = structuredClone(projects)
+    }
   }
   if (patch.marketplace?.disabledBuiltinSkills !== undefined) {
     if (patch.marketplace.disabledBuiltinSkills.length > 0) {
@@ -3279,6 +3318,7 @@ export function hostSettings(settings: SettingsFile, systemLocale: Locale): Host
     autoArchiveFinishedBotWork: settings.general.autoArchiveFinishedBotWork,
     agentPasswords: settings.general.agentPasswords,
     strictPermissions: settings.general.strictPermissions,
+    replyCards: settings.general.replyCards,
     documentProjectFiles: settings.general.documentProjectFiles,
     lightModel: structuredClone(settings.general.lightModel),
     localizeUpstreamTitles: settings.general.localizeUpstreamTitles,

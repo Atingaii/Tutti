@@ -27,7 +27,10 @@ import {
 import type { DecisionOption } from '@shared/decision'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/affect/button'
-import { DecisionPreviewMedia } from '@renderer/features/session/decision/decision-preview'
+import {
+  DecisionPreviewMedia,
+  DecisionZoom,
+} from '@renderer/features/session/decision/decision-preview'
 import { sessionLinkProps } from '@renderer/features/session/open-link'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { longAgo } from '@renderer/lib/format'
@@ -218,47 +221,49 @@ function MessageVisualVariants({
         {options.map((option, i) => {
           const checked = value === option.id
           return (
-            <button
-              key={option.id}
-              type="button"
-              role="radio"
-              className="k-home-variant"
-              data-option={option.id}
-              aria-checked={checked}
-              aria-keyshortcuts={i < 4 ? String(i + 1) : undefined}
-              onClick={() => onPick(option.id)}
-            >
-              <span className="k-home-variant__thumb">
-                {option.preview ? (
-                  <DecisionPreviewMedia
-                    sessionId={sessionId}
-                    option={toDecisionPreviewOption(option, option.preview)}
-                  />
-                ) : (
-                  <span className="k-home-variant__placeholder" dir="auto">
-                    {option.summary || option.title}
+            <div key={option.id} className="ks-dec__zoom-host">
+              <button
+                type="button"
+                role="radio"
+                className="k-home-variant"
+                data-option={option.id}
+                aria-checked={checked}
+                aria-keyshortcuts={i < 4 ? String(i + 1) : undefined}
+                onClick={() => onPick(option.id)}
+              >
+                <span className="k-home-variant__thumb">
+                  {option.preview ? (
+                    <DecisionPreviewMedia
+                      sessionId={sessionId}
+                      option={toDecisionPreviewOption(option, option.preview)}
+                    />
+                  ) : (
+                    <span className="k-home-variant__placeholder" dir="auto">
+                      {option.summary || option.title}
+                    </span>
+                  )}
+                </span>
+                <span className="k-home-variant__label">
+                  <span className="k-home-variant__num k-home-num" aria-hidden="true">
+                    {i + 1}
+                  </span>
+                  <span className="k-home-variant__title" dir="auto" title={option.title}>
+                    {option.title}
+                  </span>
+                  {option.recommended && (
+                    <span className="k-home-badge" data-tone="rec">
+                      {recommendedLabel}
+                    </span>
+                  )}
+                </span>
+                {option.summary && (
+                  <span className="k-home-variant__sum" dir="auto" title={option.summary}>
+                    {option.summary}
                   </span>
                 )}
-              </span>
-              <span className="k-home-variant__label">
-                <span className="k-home-variant__num k-home-num" aria-hidden="true">
-                  {i + 1}
-                </span>
-                <span className="k-home-variant__title" dir="auto" title={option.title}>
-                  {option.title}
-                </span>
-                {option.recommended && (
-                  <span className="k-home-badge" data-tone="rec">
-                    {recommendedLabel}
-                  </span>
-                )}
-              </span>
-              {option.summary && (
-                <span className="k-home-variant__sum" dir="auto" title={option.summary}>
-                  {option.summary}
-                </span>
-              )}
-            </button>
+              </button>
+              <DecisionZoom sessionId={sessionId} option={option} options={options} />
+            </div>
           )
         })}
       </div>
@@ -612,10 +617,16 @@ export function HomeDoneMessageView({
           words) && (
           <div className="k-home-chosen__body">
             {chosen?.preview && (
-              <span className="k-home-chosen__thumb">
+              <span className="k-home-chosen__thumb ks-dec__zoom-host">
                 <DecisionPreviewMedia
                   sessionId={item.sessionId}
                   option={toDecisionPreviewOption(chosen, chosen.preview)}
+                />
+                <DecisionZoom
+                  sessionId={item.sessionId}
+                  option={chosen}
+                  options={item.options ?? [chosen]}
+                  position="cover"
                 />
               </span>
             )}
@@ -765,41 +776,43 @@ export function HomeEnlargedPick({
         {options.map((option, i) => {
           const checked = value === option.id
           return (
-            <button
-              key={option.id}
-              type="button"
-              role="radio"
-              className="k-home-enlarged__card"
-              aria-checked={checked}
-              onClick={() => onPick(option.id)}
-            >
-              <div className="k-home-enlarged__media">
-                {option.preview ? (
-                  <DecisionPreviewMedia
-                    sessionId={item.sessionId}
-                    option={toDecisionPreviewOption(option, option.preview)}
-                  />
-                ) : (
-                  <span className="k-home-variant__placeholder">
-                    {option.summary || option.title}
-                  </span>
+            <div key={option.id} className="ks-dec__zoom-host">
+              <button
+                type="button"
+                role="radio"
+                className="k-home-enlarged__card"
+                aria-checked={checked}
+                onClick={() => onPick(option.id)}
+              >
+                <div className="k-home-enlarged__media">
+                  {option.preview ? (
+                    <DecisionPreviewMedia
+                      sessionId={item.sessionId}
+                      option={toDecisionPreviewOption(option, option.preview)}
+                    />
+                  ) : (
+                    <span className="k-home-variant__placeholder">
+                      {option.summary || option.title}
+                    </span>
+                  )}
+                </div>
+                <div className="k-home-enlarged__meta">
+                  <span className="k-home-variant__num k-home-num">{i + 1}</span>
+                  <b dir="auto">{option.title}</b>
+                  {option.recommended && (
+                    <span className="k-home-badge" data-tone="rec">
+                      {t('home.recommended')}
+                    </span>
+                  )}
+                </div>
+                {option.summary && (
+                  <p className="k-home-enlarged__sum" dir="auto">
+                    {option.summary}
+                  </p>
                 )}
-              </div>
-              <div className="k-home-enlarged__meta">
-                <span className="k-home-variant__num k-home-num">{i + 1}</span>
-                <b dir="auto">{option.title}</b>
-                {option.recommended && (
-                  <span className="k-home-badge" data-tone="rec">
-                    {t('home.recommended')}
-                  </span>
-                )}
-              </div>
-              {option.summary && (
-                <p className="k-home-enlarged__sum" dir="auto">
-                  {option.summary}
-                </p>
-              )}
-            </button>
+              </button>
+              <DecisionZoom sessionId={item.sessionId} option={option} options={options} />
+            </div>
           )
         })}
       </div>

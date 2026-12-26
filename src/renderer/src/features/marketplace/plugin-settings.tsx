@@ -2,7 +2,7 @@
 // for each setting, a switch for each kind of notice. Each change goes to the host, which answers
 // with the plugin as it is then.
 
-import { useState, type KeyboardEvent } from 'react'
+import { useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { PLUGIN_NOTICE_KINDS, type PluginNoticeKind } from '@shared/plugin-channels'
 import type { InstalledTuttiPlugin, PluginSetting, PluginSettingValue } from '@shared/plugins'
@@ -73,14 +73,14 @@ export function PluginSettingRow({
     case 'boolean':
       return (
         <RowFrame id={id} text={text}>
-          <ControlError error={error} />
+          <ControlError error={error} wrap />
           <SettingSwitch label={setting.title} checked={stored === true} onChange={set} />
         </RowFrame>
       )
     case 'select':
       return (
         <RowFrame id={id} text={text}>
-          <ControlError error={error} />
+          <ControlError error={error} wrap />
           <SettingSelect
             label={setting.title}
             value={typeof stored === 'string' ? stored : ''}
@@ -96,7 +96,7 @@ export function PluginSettingRow({
     case 'url':
       return (
         <RowFrame id={id} text={text}>
-          <ControlError error={error} />
+          <ControlError error={error} wrap />
           <TextField
             label={setting.title}
             value={typeof stored === 'string' ? stored : ''}
@@ -108,9 +108,11 @@ export function PluginSettingRow({
     case 'secret':
       return (
         <ProtectedSurface surface="secret-entry" scope="settings">
-          <RowFrame id={id} text={text}>
-            <SecretField plugin={plugin} setting={setting} focus={focus} />
-          </RowFrame>
+          <div className="k-plug-settings">
+            <RowFrame id={id} text={text}>
+              <SecretField plugin={plugin} setting={setting} focus={focus} />
+            </RowFrame>
+          </div>
         </ProtectedSurface>
       )
   }
@@ -129,8 +131,11 @@ function TextField({
   onCommit: (value: string) => void
 }) {
   const [draft, setDraft] = useState<string | null>(null)
+  // Escape blurs synchronously, before React can render a cleared draft.
+  const cancelling = useRef(false)
   const commit = (): void => {
-    if (draft !== null && draft !== value) onCommit(draft)
+    if (!cancelling.current && draft !== null && draft !== value) onCommit(draft)
+    cancelling.current = false
     setDraft(null)
   }
   return (
@@ -149,7 +154,7 @@ function TextField({
         if (event.key === 'Enter') event.currentTarget.blur()
         else if (event.key === 'Escape') {
           event.stopPropagation()
-          setDraft(null)
+          cancelling.current = true
           event.currentTarget.blur()
         }
       }}
@@ -190,7 +195,7 @@ function SecretField({
   if (!editing) {
     return (
       <>
-        <ControlError error={error} />
+        <ControlError error={error} wrap />
         <Pill tone={isSet ? 'success' : 'neutral'}>
           {t(isSet ? 'plugin.secret.set' : 'plugin.secret.notSet')}
         </Pill>
@@ -213,7 +218,7 @@ function SecretField({
         if (draft !== '') void run(draft)
       }}
     >
-      <ControlError error={error} />
+      <ControlError error={error} wrap />
       <SetInput
         type="password"
         autoFocus

@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/e7581846d/src/daemon/forked-host.ts
 // One host under Node.js, as main's UtilityHost runs one in the desktop app: forked through its
 // node-main.ts entry, restarted with main's backoff when it exits, and given up on after too many
 // crashes. A host that takes ports listens on a private socket, the same one for every process it
@@ -25,11 +26,13 @@ export type HostState =
 
 export interface HostTimings {
   readyMs: number
+  maxStartMs?: number
   stopMs: number
   killGraceMs: number
 }
 
 // Main's UtilityHost waits as long.
+const MAX_START_MS = 120_000
 const TIMINGS: HostTimings = { readyMs: 20_000, stopMs: 6000, killGraceMs: 2000 }
 
 export interface ForkedHostConfig<ToChild, FromChild extends { type: string }> {
@@ -44,6 +47,7 @@ export interface ForkedHostConfig<ToChild, FromChild extends { type: string }> {
   shutdownMessage: ToChild
   readyType: FromChild['type']
   stoppedType: FromChild['type']
+  progressType?: FromChild['type']
   onMessage(message: FromChild): void
   onReady?(): void
   /** Called once a process is gone; `clean` is false for a crash or a kill. */
@@ -78,6 +82,10 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
   private readonly waiters: Waiter[] = []
   private restartTimer: NodeJS.Timeout | null = null
   private readyTimer: NodeJS.Timeout | null = null
+  private startupTimer: NodeJS.Timeout | null = null
+  private lastStartStep: string | null = null
+  private launching: Promise<void> | null = null
+  private generation = 0
   private exited: Promise<void> | null = null
   private cleanStop = false
   private shutDown = false
@@ -122,13 +130,29 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
   }
 
   /** Settles once the host is ready, starting it if it never ran; rejects once it cannot run. */
-  ready(): Promise<void> {
+  ready(timeoutMs?: number): Promise<void> {
     if (this.status === 'ready') return Promise.resolve()
     if (this.shutDown || this.status === 'failed') {
       return Promise.reject(new Unavailable(this.status === 'failed' ? FAILED : STOPPING))
     }
     return new Promise((resolve, reject) => {
-      this.waiters.push({ resolve, reject })
+      const waiter: Waiter = { resolve, reject }
+      if (timeoutMs !== undefined) {
+        const timer = setTimeout(() => {
+          const index = this.waiters.indexOf(waiter)
+          if (index !== -1) this.waiters.splice(index, 1)
+          reject(new Unavailable('The host is still starting'))
+        }, timeoutMs)
+        waiter.resolve = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+        waiter.reject = (error: unknown) => {
+          clearTimeout(timer)
+          reject(error)
+        }
+      }
+      this.waiters.push(waiter)
       this.start()
     })
   }
@@ -159,9 +183,11 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
    */
   async stop(): Promise<void> {
     this.shutDown = true
+    this.generation++
     if (this.restartTimer) clearTimeout(this.restartTimer)
     this.restartTimer = null
     this.rejectWaiters(STOPPING)
+    await this.launching
     if (!(await this.end())) this.status = 'stopped'
     await this.removeFolder()
   }
@@ -175,9 +201,10 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
     this.config.log.info('Renewing it')
     if (this.restartTimer) clearTimeout(this.restartTimer)
     this.restartTimer = null
+    const turn = ++this.generation
+    await this.launching
     await this.end()
-    // stop() came while the process ended.
-    if (this.shutDown) return
+    if (this.shutDown || turn !== this.generation || this.child) return
     await this.spawn()
   }
 
@@ -186,20 +213,44 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
     const child = this.child
     const exited = this.exited
     if (!child || !exited) return false
+    const asked = this.status === 'stopping'
     this.status = 'stopping'
-    if (child.connected) child.send(this.config.shutdownMessage as object)
+    this.clearStartupTimers()
+    if (!asked && child.connected) {
+      try {
+        child.send(this.config.shutdownMessage as object)
+      } catch (error) {
+        this.config.log.warn(`Could not send shutdown message: ${(error as Error).message}`)
+      }
+    }
     if (!(await settles(exited, this.timings.stopMs))) {
       this.config.log.warn(`Did not exit within ${this.timings.stopMs} ms; killing it`)
       child.kill('SIGTERM')
       if (!(await settles(exited, this.timings.killGraceMs))) {
         child.kill('SIGKILL')
-        await exited
+        if (!(await settles(exited, this.timings.killGraceMs)) && this.child === child) {
+          this.config.log.error(`No exit after SIGKILL for pid ${child.pid ?? 'unknown'}`)
+          // A renewal cannot overlap a child whose exit we did not observe.
+          if (this.shutDown) this.handleExit(child, 'shutdown timeout')
+        }
       }
     }
     return true
   }
 
-  private async spawn(): Promise<void> {
+  private spawn(): Promise<void> {
+    const launch = this.launch(++this.generation)
+      .catch((error: unknown) => {
+        this.config.log.error('Could not start the host', error)
+      })
+      .finally(() => {
+        if (this.launching === launch) this.launching = null
+      })
+    this.launching = launch
+    return launch
+  }
+
+  private async launch(turn: number): Promise<void> {
     this.cleanStop = false
     this.status = 'starting'
     let socketPath: string | null = null
@@ -212,7 +263,7 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
       }
     } catch (error) {
       this.config.log.error('Could not prepare its socket', error)
-      this.scheduleRestart()
+      if (turn === this.generation) this.scheduleRestart()
       return
     }
     // stop() came while the socket was prepared.
@@ -220,6 +271,7 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
       await this.removeFolder()
       return
     }
+    if (turn !== this.generation) return
     let child: ChildProcess
     try {
       child = fork(this.config.modulePath, [], {
@@ -256,12 +308,36 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
         if (child.pid === undefined) exit('no process')
       })
     })
-    child.send(this.config.initMessage(socketPath) as object)
-    for (const message of this.config.startMessages?.() ?? []) child.send(message as object)
-    this.readyTimer = setTimeout(() => {
-      this.config.log.error(`No ready message within ${this.timings.readyMs} ms; killing it`)
+    const maxStartMs = Math.max(this.timings.readyMs, this.timings.maxStartMs ?? MAX_START_MS)
+    this.lastStartStep = null
+    const stalled = (ms: number, reason: string): void => {
+      if (this.child !== child || this.status !== 'starting') return
+      this.clearStartupTimers()
+      const last = this.lastStartStep ? ` (last step: ${this.lastStartStep})` : ''
+      this.config.log.error(`No ready message within ${ms} ms ${reason}${last}`)
       child.kill('SIGKILL')
-    }, this.timings.readyMs)
+    }
+    this.readyTimer = setTimeout(
+      () => stalled(this.timings.readyMs, 'without progress'),
+      this.timings.readyMs,
+    )
+    this.startupTimer = setTimeout(() => stalled(maxStartMs, 'total'), maxStartMs)
+    try {
+      const init = this.config.initMessage(socketPath)
+      const messages = this.config.startMessages?.() ?? []
+      child.send(init as object)
+      for (const message of messages) child.send(message as object)
+    } catch (error) {
+      this.config.log.error('Could not initialize the host', error)
+      this.clearStartupTimers()
+      child.kill('SIGKILL')
+    }
+  }
+
+  private clearStartupTimers(): void {
+    if (this.readyTimer) clearTimeout(this.readyTimer)
+    if (this.startupTimer) clearTimeout(this.startupTimer)
+    this.readyTimer = this.startupTimer = null
   }
 
   private receive(child: ChildProcess, message: unknown): void {
@@ -273,10 +349,21 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
     }
     const typed = message as FromChild
     if (typeof typed.type !== 'string') return
+    if (typed.type === this.config.progressType) {
+      const step = (message as { step?: unknown }).step
+      if (
+        this.status === 'starting' &&
+        typeof step === 'string' &&
+        /^[a-z0-9._-]{1,64}$/i.test(step)
+      ) {
+        this.lastStartStep = step
+        this.readyTimer?.refresh()
+      }
+      return
+    }
     if (typed.type === this.config.readyType) {
-      if (this.readyTimer) clearTimeout(this.readyTimer)
-      this.readyTimer = null
-      if (this.status !== 'starting') return
+      if (this.status !== 'starting' || !this.readyTimer) return
+      this.clearStartupTimers()
       this.status = 'ready'
       this.policy.ready(Date.now())
       this.config.log.info(`Ready (pid ${child.pid})`)
@@ -301,8 +388,7 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
 
   private handleExit(child: ChildProcess, detail: string): void {
     if (child !== this.child) return
-    if (this.readyTimer) clearTimeout(this.readyTimer)
-    this.readyTimer = null
+    this.clearStartupTimers()
     this.child = null
     this.exited = null
     this.config.inspector?.(null)

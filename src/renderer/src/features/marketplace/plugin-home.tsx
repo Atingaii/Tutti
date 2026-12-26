@@ -434,7 +434,7 @@ function PluginBody({
         {contents.settings.length > 0 && (
           <section className="k-plug-sec" data-attention={attention || undefined}>
             <h3>{t('plugin.page.settings')}</h3>
-            <div className="ui-sg-card">
+            <div className="ui-sg-card k-plug-settings">
               {contents.settings.map((setting) => (
                 <PluginSettingRow
                   key={setting.key}

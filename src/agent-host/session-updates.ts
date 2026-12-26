@@ -167,9 +167,9 @@ export type MapperEffect =
     }
   // Signals that disk-backed context breakdown (such as agy SQLite) flushed for the latest step.
   | { kind: 'contextRefresh' }
-  // An image replayed by `session/load`, whose bytes the session keeps in its thread store.
+  // Replayed attachments whose bytes the session keeps in its thread store.
   | {
-      kind: 'replayImage'
+      kind: 'replayImage' | 'replayText'
       entryId: string
       attachmentId: string
       mimeType: string
@@ -954,8 +954,29 @@ export function allowedLimit(limit: PlanLimit): PlanLimit {
   return { ...uncovered(limit), state: 'ok' }
 }
 
-function readOver(before: PlanLimit | undefined, read: PlanLimit, now: number): PlanLimit {
-  if (read.state !== 'ok' || !before || before.state === 'ok') return read
+const SAME_WINDOW_TOLERANCE_MS = 60_000
+
+const readLimitsResponseAt = new WeakMap<readonly PlanLimit[], number>()
+
+// Preserve when Claude received the cached headers without changing the wire format.
+export function withLimitsResponseAt(limits: PlanLimit[], at: number | null): PlanLimit[] {
+  if (typeof at === 'number' && Number.isFinite(at)) readLimitsResponseAt.set(limits, at)
+  return limits
+}
+
+export function limitsResponseAt(limits: readonly PlanLimit[]): number | null {
+  return readLimitsResponseAt.get(limits) ?? null
+}
+
+export interface MergeReadLimitOptions {
+  /** Protect higher live readings from stale polls during the same reset window. */
+  monotonic?: boolean
+  /** The API response time, which can predate the poll by several turns. */
+  responseAt?: number | null
+}
+
+function readOver(before: PlanLimit, read: PlanLimit, now: number): PlanLimit {
+  if (read.state !== 'ok' || before.state === 'ok') return read
   if ((before.resetsAt ?? 0) <= now) return read
   if (before.state === 'reached' && read.usedPercent !== null) return read
   return { ...read, state: before.state }
@@ -970,9 +991,29 @@ export function mergeReadLimit(
   before: PlanLimit | undefined,
   read: PlanLimit,
   now: number,
+  options?: MergeReadLimitOptions,
 ): PlanLimit {
+  if (!before) return read
+  if (before.resetsAt !== null && read.resetsAt !== null) {
+    // CLI reports may round reset times to the minute.
+    if (Math.abs(before.resetsAt - read.resetsAt) >= SAME_WINDOW_TOLERANCE_MS) return read
+    if (
+      options?.monotonic &&
+      before.resetsAt > now &&
+      read.resetsAt > now &&
+      before.usedPercent !== null &&
+      (read.usedPercent === null || read.usedPercent < before.usedPercent)
+    ) {
+      const { responseAt } = options
+      const stale =
+        typeof responseAt === 'number' && Number.isFinite(responseAt)
+          ? responseAt < before.observedAt
+          : !(before.state === 'reached' && read.usedPercent !== null)
+      if (stale) return before
+    }
+  }
   const merged = readOver(before, read, now)
-  if (!before?.extraUsage || merged.state !== 'reached' || !stillOn(before, now)) return merged
+  if (!before.extraUsage || merged.state !== 'reached' || !stillOn(before, now)) return merged
   return { ...merged, extraUsage: true }
 }
 
@@ -987,14 +1028,20 @@ export function mergeReadLimits(
   known: readonly PlanLimit[],
   read: readonly PlanLimit[],
   now: number,
+  options?: MergeReadLimitOptions,
 ): PlanLimit[] {
   if (read.length === 0) return [...known]
+  const resolvedOptions =
+    options?.monotonic && options.responseAt === undefined
+      ? { ...options, responseAt: limitsResponseAt(read) }
+      : options
   const listed = new Set(read.map((limit) => limit.window))
   const merged = read.map((limit) =>
     mergeReadLimit(
       known.find((before) => before.window === limit.window),
       limit,
       now,
+      resolvedOptions,
     ),
   )
   const inUse = merged.some((limit) => limit.extraUsage)

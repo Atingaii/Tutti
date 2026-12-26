@@ -9,6 +9,7 @@ import {
   cp,
   lstat,
   mkdir,
+  mkdtemp,
   open,
   readFile,
   realpath,
@@ -17,7 +18,7 @@ import {
   stat,
 } from 'node:fs/promises'
 import os from 'node:os'
-import { join, relative, isAbsolute } from 'node:path'
+import { dirname, join, relative, isAbsolute } from 'node:path'
 import { detachSharedAgyConfig, ensureSharedAgyConfig } from '@shared/antigravity-config-link'
 import type { AddedAgent } from '@shared/settings'
 import {
@@ -58,6 +59,30 @@ async function isMissing(folder: string): Promise<boolean> {
   }
 }
 
+/** A configuration may live on a different volume from the application's private storage. */
+export async function moveAgentFolder(from: string, to: string): Promise<void> {
+  try {
+    await rename(from, to)
+    return
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+  }
+  // Keep partial copies private. In particular, a relative link must still point inside the copy.
+  const stage = await mkdtemp(join(dirname(to), '.moving-'))
+  try {
+    const copy = join(stage, 'config')
+    await cp(from, copy, {
+      recursive: true,
+      verbatimSymlinks: true,
+      preserveTimestamps: true,
+    })
+    await rename(copy, to)
+  } finally {
+    await rm(stage, { recursive: true, force: true })
+  }
+  await rm(from, { recursive: true, force: true })
+}
+
 export class AgentFolders {
   /**
    * The folders the dialog returned this run, or a device typed and the host found, the only
@@ -89,21 +114,11 @@ export class AgentFolders {
       const target = join(this.root, agent.id)
       try {
         if (await exists(target)) continue
-        await this.moveFolder(agent.configDir, target)
+        await moveAgentFolder(agent.configDir, target)
         this.settings.moveAgent(agent.id, target)
       } catch (error) {
         this.log(`Could not move ${agent.configDir} to ${target}: ${(error as Error).message}`)
       }
-    }
-  }
-
-  private async moveFolder(from: string, to: string): Promise<void> {
-    try {
-      await rename(from, to)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
-      await cp(from, to, { recursive: true })
-      await rm(from, { recursive: true, force: true })
     }
   }
 

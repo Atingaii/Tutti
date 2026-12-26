@@ -13,24 +13,32 @@ interface AccountStore {
 export const useAccountStore = create<AccountStore>()(() => ({ status: null }))
 
 let lastCheckedAt = 0
-let inFlightCheck: Promise<void> | null = null
+let revision = 0
+let inFlight: Promise<void> | null = null
 
 function shouldRecordCheck(status: AccountStatus): boolean {
   return status.state !== 'signed-in' || !status.refreshProblem
 }
 
-async function take(
-  call: () => Promise<AccountStatus>,
-  what: string,
-): Promise<AccountStatus | null> {
-  try {
-    const status = await call()
-    useAccountStore.setState({ status })
-    return status
-  } catch (error) {
-    console.error(`Could not ${what}`, error)
-    return null
-  }
+function take(call: () => Promise<AccountStatus>, what: string, checking = false): Promise<void> {
+  const started = ++revision
+  if (!checking) lastCheckedAt = 0
+  const request = (async () => {
+    try {
+      const status = await call()
+      if (started === revision) useAccountStore.setState({ status })
+      return useAccountStore.getState().status
+    } catch (error) {
+      console.error(`Could not ${what}`, error)
+      return null
+    }
+  })().then((status) => {
+    if (inFlight !== request) return
+    inFlight = null
+    if (checking) lastCheckedAt = status && shouldRecordCheck(status) ? Date.now() : 0
+  })
+  inFlight = request
+  return request
 }
 
 /**
@@ -42,10 +50,14 @@ async function take(
 export async function initAccount(): Promise<void> {
   if (window.tutti.workspaceRequest) return
   window.tutti.account.onChanged((status) => {
+    revision++
     const prev = useAccountStore.getState().status
     const prevId = prev?.state === 'signed-in' ? prev.account.id : null
     const nextId = status.state === 'signed-in' ? status.account.id : null
-    if (prevId !== nextId) lastCheckedAt = 0
+    if (prevId !== nextId || prev?.state !== status.state) {
+      lastCheckedAt = 0
+      inFlight = null
+    }
     useAccountStore.setState({ status })
   })
   window.addEventListener('focus', () => {
@@ -60,18 +72,7 @@ export async function initAccount(): Promise<void> {
 /** Reads the account from the service again, as when Settings › Account shows. */
 export function checkAccount(): Promise<void> {
   if (window.tutti.workspaceRequest) return Promise.resolve()
-  if (inFlightCheck) return inFlightCheck
-  inFlightCheck = (async () => {
-    const status = await take(() => window.tutti.account.check(), 'check the account')
-    if (status && shouldRecordCheck(status)) {
-      lastCheckedAt = Date.now()
-    } else {
-      lastCheckedAt = 0
-    }
-  })().finally(() => {
-    inFlightCheck = null
-  })
-  return inFlightCheck
+  return inFlight ?? take(() => window.tutti.account.check(), 'check the account', true)
 }
 
 export async function signIn(): Promise<void> {
@@ -79,7 +80,6 @@ export async function signIn(): Promise<void> {
     openWorkspaceSettings()
     return
   }
-  lastCheckedAt = 0
   await take(() => window.tutti.account.signIn(), 'start signing in')
 }
 
@@ -88,6 +88,5 @@ export async function cancelSignIn(): Promise<void> {
 }
 
 export async function signOut(): Promise<void> {
-  lastCheckedAt = 0
   await take(() => window.tutti.account.signOut(), 'sign out')
 }

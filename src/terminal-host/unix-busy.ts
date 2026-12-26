@@ -3,10 +3,12 @@
 
 import { execFile } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
+import { mapLimit } from '../agent-host/map-limit'
 import type { BusyTerminal } from '@shared/host-control'
 import type { Platform } from '@shared/platform'
 import { commandTitle } from './command-title'
 
+export const PROC_READ_CONCURRENCY = 16
 const PS_TIMEOUT_MS = 1500
 const DIGITS_RE = /^\d+$/
 
@@ -99,8 +101,10 @@ export async function listLinuxProcesses(
     return null
   }
   const pids = entries.filter((name) => DIGITS_RE.test(name)).map(Number)
-  const rows = await Promise.all(
-    pids.map(async (pid): Promise<UnixProcess | null> => {
+  const rows = await mapLimit(
+    pids,
+    PROC_READ_CONCURRENCY,
+    async (pid): Promise<UnixProcess | null> => {
       try {
         const statText = await fs.readFile(`${procRoot}/${pid}/stat`, 'utf8')
         const parsed = parseLinuxProcStat(statText, pid)
@@ -113,7 +117,7 @@ export async function listLinuxProcesses(
       } catch {
         return null
       }
-    }),
+    },
   )
   return rows.filter((row): row is UnixProcess => row !== null)
 }

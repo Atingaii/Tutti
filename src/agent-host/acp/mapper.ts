@@ -93,7 +93,7 @@ export const KNOWN_UPDATES: ReadonlySet<string> = new Set([
 
 // Content blocks.
 
-/** The most base64 a sound or a clip keeps, so one block cannot swell the thread and its snapshots. */
+/** The most base64 an embedded resource keeps, so one block cannot swell the thread and its snapshots. */
 export const CARRIED_DATA_LIMIT = 20 * 1024 * 1024
 
 /** The file name a resource's URI ends in, if any. */
@@ -130,6 +130,21 @@ function carriedRef(
   }
 }
 
+export function embeddedImage(resource: {
+  mimeType?: string | null
+  blob?: string
+}): ContentRef | null {
+  const { mimeType, blob } = resource
+  if (
+    !mimeType ||
+    !blob ||
+    blob.length > CARRIED_DATA_LIMIT ||
+    !/^image\/(?!svg)[a-z0-9.+-]+$/i.test(mimeType)
+  )
+    return null
+  return { kind: 'image', mimeType, data: blob }
+}
+
 export function contentRef(block: acp.ContentBlock): ContentRef {
   switch (block.type) {
     case 'image':
@@ -141,6 +156,8 @@ export function contentRef(block: acp.ContentBlock): ContentRef {
     case 'resource': {
       const { resource } = block
       const kind = /^(audio|video)\//i.exec(resource.mimeType ?? '')?.[1]?.toLowerCase()
+      const image = embeddedImage(resource)
+      if (image) return image
       if ('blob' in resource && resource.mimeType && (kind === 'audio' || kind === 'video')) {
         return carriedRef(kind, resource.mimeType, resource.blob, uriName(resource.uri))
       }

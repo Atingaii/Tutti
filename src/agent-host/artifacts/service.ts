@@ -136,6 +136,7 @@ import {
   type BotTools,
 } from '../bots/tools'
 import { COORDINATION_TOOLS, coordinationTools } from '../bots/coordination-tools'
+import { CARD_TOOL_NAMES, CARD_TOOLS, isCardToolName, type CardTools } from '../reply-cards/tools'
 import { GENUI_TOOL_NAMES, GENUI_TOOLS, isGenUiToolName, type GenUiTools } from '../genui/tools'
 import {
   DECISION_TOOL_NAMES,
@@ -212,6 +213,7 @@ import {
 } from '../workflow/tools'
 import { pathKey } from '../paths'
 import type { Platform } from '@shared/platform'
+import { replyCardsPrompt, type ReplyCardMode, type ReplyCardOffer } from '@shared/reply-cards'
 import {
   isReportToolName,
   REPORT_TOOL,
@@ -296,6 +298,7 @@ const TOOL_GROUPS: ReadonlyMap<string, McpToolGroup> = new Map(
       [TOOLS, 'artifacts'],
       [DATA_TOOLS, 'artifacts'],
       [GENUI_TOOLS, 'genui'],
+      [CARD_TOOLS, 'genui'],
       [DECISION_TOOLS, 'sessions'],
       [INBOX_TOOLS, 'sessions'],
       [FILE_ACCESS_TOOLS, 'sessions'],
@@ -374,6 +377,7 @@ const EXTERNAL_EXCLUDED_TOOLS: ReadonlySet<string> = new Set([
   SUGGEST_TOOL,
   REPORT_TOOL,
   ...GENUI_TOOL_NAMES,
+  ...CARD_TOOL_NAMES,
   ...DECISION_TOOL_NAMES,
   ...INBOX_TOOL_NAMES,
   'open_settings',
@@ -502,6 +506,8 @@ export interface ArtifactServiceDeps extends ArtifactToolsDeps {
   bots?: BotTools
   /** In-session Generative Interactive UI (`render_ui`) tool group. */
   genui?: GenUiTools
+  cards?: CardTools
+  replyCards?: () => { mode: ReplyCardMode; offers: readonly ReplyCardOffer[] }
   /** Visual decision (`request_decision`) tool group. */
   decision?: DecisionTools
   /** Non-blocking Agent inbox (`post_inbox`) tool group. */
@@ -664,6 +670,7 @@ function entry(
   toolsRevision = 0,
   isDisabled?: (name: string) => boolean,
   role?: { coordination: boolean; workWait: boolean },
+  cards = false,
 ): McpServer[] {
   const keep = (name: string): boolean => !isDisabled?.(name)
   return [
@@ -704,6 +711,7 @@ function entry(
         ...BOT_TOOL_NAMES,
         ...(role?.coordination ? coordinationTools(role.workWait).map((tool) => tool.name) : []),
         ...GENUI_TOOL_NAMES,
+        ...(cards ? CARD_TOOL_NAMES : []),
         ...DECISION_TOOL_NAMES,
         ...INBOX_TOOL_NAMES,
         ...FILE_ACCESS_TOOL_NAMES,
@@ -1048,8 +1056,9 @@ export class ArtifactService {
 
   /** 对外开放给外部 Agent 的工具列表（过滤强会话 UI 与审批卡片工具）。 */
   externalTools(): Tool[] {
+    const flags = this.guideFlags
     const raw: Tool[] = [
-      guideTool(this.guideFlags),
+      guideTool(flags),
       ...(this.skillTools ? SKILL_TOOLS : []),
       ...this.serviceTools,
       ...(this.memoryOn ? MEMORY_TOOLS : []),
@@ -1063,7 +1072,11 @@ export class ArtifactService {
       ...(this.deps.ssh?.listed() ?? []),
     ]
     const base = this.terminalTools?.listed(raw) ?? raw
-    return workspaceToolLabels(base.filter((tool) => !EXTERNAL_EXCLUDED_TOOLS.has(tool.name)))
+    const visible = base.filter(
+      ({ name }) =>
+        !EXTERNAL_EXCLUDED_TOOLS.has(name) && (flags.devices !== false || !isDeviceToolName(name)),
+    )
+    return workspaceToolLabels(visible)
   }
 
   /**
@@ -1270,7 +1283,9 @@ export class ArtifactService {
     plan = true,
   ): string {
     const flags = this.guideFlags
-    const text = guidePrompt(flags, skills, listing)
+    const cards = this.deps.replyCards?.()
+    const offer = cards ? replyCardsPrompt(cards.mode, cards.offers) : ''
+    const text = [guidePrompt(flags, skills, listing), offer].filter(Boolean).join('\n\n')
     // set_plan 的描述不再携带规则，所以凡是列出它的会话都在这里收到完整的 plan 规则（plan 组或 set_plan 关闭时同步省略）。
     const planActive = plan && !this.isToolDisabledForSession(PLAN_TOOL, null)
     const withPlan = planActive ? `${text}\n\n${PLAN_PROMPT}` : text
@@ -1466,6 +1481,7 @@ export class ArtifactService {
       ...(this.deps.mcp ? MCP_TOOLS : []),
       ...botTools,
       ...(this.deps.genui ? GENUI_TOOLS : []),
+      ...(this.deps.cards?.on() ? CARD_TOOLS : []),
       ...(this.deps.decision ? DECISION_TOOLS : []),
       ...(this.deps.inbox ? INBOX_TOOLS : []),
       ...(this.deps.fileAccess ? FILE_ACCESS_TOOLS : []),
@@ -1589,6 +1605,7 @@ export class ArtifactService {
           ? this.isToolDisabledForSession(name, grantSessionId)
           : !STEP_TOOL_NAMES.includes(name) && this.isToolDisabledForSession(name, null),
       this.toolRole(grantSessionId),
+      this.deps.cards?.on() === true,
     )
   }
 
@@ -2944,6 +2961,15 @@ export class ArtifactService {
     if (genui && isGenUiToolName(name)) {
       try {
         return await genui.call(caller, name, input)
+      } catch (error) {
+        this.deps.log('error', `${name} failed: ${(error as Error).message}`)
+        throw new McpError(ErrorCode.InternalError, `${name} failed: ${(error as Error).message}`)
+      }
+    }
+    const cards = this.deps.cards
+    if (cards?.on() && isCardToolName(name)) {
+      try {
+        return await cards.call(caller, name, input)
       } catch (error) {
         this.deps.log('error', `${name} failed: ${(error as Error).message}`)
         throw new McpError(ErrorCode.InternalError, `${name} failed: ${(error as Error).message}`)

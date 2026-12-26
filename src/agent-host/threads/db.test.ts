@@ -475,6 +475,46 @@ describe('the thread database', () => {
     db.close()
   })
 
+  it('pages earlier commands without sending tool bodies, even across a reopen', () => {
+    const file = tempFile()
+    const first = open(file)
+    const entries = turns(100, 2)
+    const command = (id: string, rawInput: string): ThreadEntry => ({
+      ...(tool(id) as Extract<ThreadEntry, { kind: 'tool' }>),
+      toolKind: 'execute',
+      rawInput,
+      content: [{ type: 'markdown', markdown: 'log'.repeat(10_000) }],
+    })
+    entries[1]!.entry = command('early', 'echo first\necho second')
+    entries[2]!.entry = command('empty', '  ')
+    entries[401]!.entry = command('later', 'echo later')
+    entries[496]!.entry = command('recent', 'echo recent')
+    first.write('s1', { head, entries })
+    first.close()
+
+    const db = open(file)
+    const tail = db.page('s1', null)!
+    expect(ids(tail.entries)).toContain('recent')
+    let before = tail.older!
+    const commands = []
+    do {
+      const stored = db.commandHistory('s1', before)!
+      expect(stored.head).toEqual(head)
+      commands.push(...stored.page.commands)
+      if (stored.page.older === null) break
+      expect(stored.page.older).toBeLessThan(before)
+      before = stored.page.older
+    } while (before > 0)
+    expect(commands).toEqual([
+      { id: 'later', pos: 401, status: 'completed', title: 'later', command: 'echo later' },
+      { id: 'early', pos: 1, status: 'completed', title: 'early', command: 'echo first' },
+    ])
+    expect(db.commandHistory('s1', 1)?.page).toEqual({ commands: [], older: null })
+    expect(db.commandHistory('missing', 100)).toBeNull()
+    expect(db.entry('s1', 'early')?.entry).toEqual(entries[1]!.entry)
+    db.close()
+  })
+
   it('reads what a session made from its stored thread', () => {
     const db = open()
     const reply = (id: string, markdown: string): ThreadEntry => ({
@@ -596,7 +636,7 @@ describe('the thread database', () => {
     db.setOutlineTitles('s1', [{ pos: 3, title: 'Restart browser' }])
     const expected = [
       { pos: 0, entryId: 'u0', text: 'u0', title: null },
-      { pos: 4, entryId: 'steer', text: 'steer', title: null },
+      { pos: 4, entryId: 'steer', steered: true, text: 'steer', title: null },
       { pos: 5, entryId: 'remote', text: 'Check the result', title: null },
     ]
     expect(db.outline('s1')!.entries).toEqual(expected)
@@ -993,6 +1033,52 @@ describe('the thread database', () => {
     const sql = new DatabaseSync(file)
     expect(sql.prepare('SELECT COUNT(*) AS n FROM outline_titles').get()).toEqual({ n: 0 })
     sql.close()
+  })
+
+  it('keeps complete legacy and named side histories through reopen and replacement', () => {
+    const file = tempFile()
+    const db = open(file)
+    const entries = Array.from({ length: 123 }, (_, index) => ({
+      id: `q${index}`,
+      question: `Question ${index}`,
+      quote: null,
+      agentId: 'codex' as const,
+      route: 'codex' as const,
+      status: 'answered' as const,
+      answer: `Answer ${index}`,
+      answeredModel: 'recorded-model',
+      steps: [],
+      saw: null,
+      error: null,
+      askedAt: 2 * index,
+      answeredAt: 2 * index + 1,
+    }))
+    const original = { answerAgent: null, entries }
+    db.write('s1', {
+      head,
+      entries: turns(1, 0),
+      session: { ...EMPTY_SESSION, sideChat: original },
+    })
+    db.close()
+    const next = open(file)
+    const stored = next.load('s1')!.session
+    expect(stored.sideChat?.entries).toEqual(entries)
+    const other = { ...original, id: 'original' }
+    next.write('s1', {
+      head,
+      entries: turns(1, 0),
+      replace: true,
+      session: {
+        ...stored,
+        sideChat: { id: 'fresh', answerAgent: null, entries: [], others: [other] },
+      },
+    })
+    next.close()
+    const again = open(file)
+    const reopened = again.load('s1')!.session.sideChat
+    expect(reopened?.entries).toEqual([])
+    expect(reopened?.others).toEqual([other])
+    again.close()
   })
 
   it('preserves side-chat image blobs across full thread replacements', () => {

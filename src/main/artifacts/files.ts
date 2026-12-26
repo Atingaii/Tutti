@@ -1,7 +1,7 @@
 // What the user does with an artifact's files: open them in the browser, export them, or import a
 // file or folder.
 
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -25,8 +25,8 @@ import type { ArtifactContentFile, ArtifactContentResult } from '@shared/host-co
 import { safeName } from '@shared/file-name'
 import { copyExportFileAtomic, writeExportFileAtomic } from '../export-write'
 import { t } from '../i18n'
-import { overviewOf } from './overview'
-import { isInside, isStored } from './protocol'
+import { canvasExportOf, writeArtifactFolder, writeExportFolder } from './overview'
+import { isStored } from './protocol'
 
 const MAX_PROJECT_CHARS = 4_096
 const HTML_FILTER = { name: 'HTML', extensions: ['html', 'htm'] }
@@ -42,31 +42,6 @@ export function parseVersion(id: unknown, version: unknown): { id: string; versi
   if (typeof id !== 'string' || !parseArtifactRef(id)) throw new Error('Not an artifact id')
   if (!Number.isSafeInteger(version) || (version as number) < 1) throw new Error('Not a version')
   return { id, version: version as number }
-}
-
-/**
- * Where each of a version's files goes under `folder`: the paths the host stored, which have no
- * `..` or root, checked again so none lands outside.
- */
-export function placed(
-  folder: string,
-  files: readonly Pick<ArtifactContentFile, 'path'>[],
-): string[] {
-  return files.map((file) => {
-    const target = path.join(folder, ...file.path.split('/'))
-    if (!isInside(folder, target))
-      throw new Error(`Refused a path outside the folder: ${file.path}`)
-    return target
-  })
-}
-
-/** Copies a version's files into `folder`, making the folders they need. */
-async function copyInto(folder: string, files: readonly ArtifactContentFile[]): Promise<void> {
-  const targets = placed(folder, files)
-  for (const [i, file] of files.entries()) {
-    await mkdir(path.dirname(targets[i]!), { recursive: true })
-    await copyFile(file.file, targets[i]!)
-  }
 }
 
 export interface ArtifactFilesDeps {
@@ -118,17 +93,16 @@ export class ArtifactFiles {
     const found = await this.find(id, version)
     await mkdir(this.tempDir, { recursive: true, mode: 0o700 })
     const name = `${found.id}-v${found.version}`
-    const overview = await overviewOf(found.files, found.title)
+    const overview = await canvasExportOf(found.files, found.title)
     let page: string
     if (found.files.length === 1 && !overview) {
       page = path.join(this.tempDir, `${name}.html`)
-      await copyFile(found.files[0]!.file, page)
+      await copyExportFileAtomic(found.files[0]!.file, page)
     } else {
       const folder = path.join(this.tempDir, name)
       await rm(folder, { recursive: true, force: true })
-      await copyInto(folder, found.files)
+      await writeArtifactFolder(folder, found.files, overview)
       page = path.join(folder, ARTIFACT_ENTRY)
-      if (overview) await writeFile(page, overview)
     }
     return page
   }
@@ -143,7 +117,7 @@ export class ArtifactFiles {
     version: unknown,
   ): Promise<string | false> {
     const found = await this.find(id, version)
-    const overview = await overviewOf(found.files, found.title)
+    const overview = await canvasExportOf(found.files, found.title)
     const single = found.files.length === 1 && !overview
     const name = safeName(found.title, found.id)
     const options: Electron.SaveDialogOptions = single
@@ -160,10 +134,7 @@ export class ArtifactFiles {
       : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return false
     if (single) await copyExportFileAtomic(found.files[0]!.file, result.filePath)
-    else {
-      await copyInto(result.filePath, found.files)
-      if (overview) await writeFile(path.join(result.filePath, ARTIFACT_ENTRY), overview)
-    }
+    else await writeArtifactFolder(result.filePath, found.files, overview)
     return result.filePath
   }
 
@@ -210,11 +181,10 @@ export class ArtifactFiles {
       await writeExportFileAtomic(result.filePath, files[0]!.bytes)
       return result.filePath
     }
-    const targets = placed(result.filePath, files)
-    for (const [i, file] of files.entries()) {
-      await mkdir(path.dirname(targets[i]!), { recursive: true })
-      await writeExportFileAtomic(targets[i]!, file.bytes)
-    }
+    await writeExportFolder(
+      result.filePath,
+      files.map((file) => ({ path: file.path, data: file.bytes })),
+    )
     return result.filePath
   }
 

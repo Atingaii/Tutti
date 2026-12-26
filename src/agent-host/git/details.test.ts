@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DIFF_SIDE_LIMIT, readCommitDetails, readFileDiff } from './details'
+import { DIFF_SIDE_LIMIT, insideRoot, readCommitDetails, readFileDiff } from './details'
 import { CommandError, createExec, type Exec } from './exec'
 import { createGitService } from './service'
 
@@ -67,6 +67,16 @@ describe('readFileDiff non-blob object handling (#7532)', () => {
   afterEach(async () => {
     while (cleanups.length > 0) {
       await cleanups.pop()!()
+    }
+  })
+
+  it('accepts leading dots in a name while rejecting a parent directory', () => {
+    const root = path.resolve('repo')
+    for (const name of ['..env', '...notes', '..cache/item']) {
+      expect(insideRoot(root, name)).toBe(path.join(root, name))
+    }
+    for (const name of ['..', '../outside', 'sub/../../other', '']) {
+      expect(() => insideRoot(root, name)).toThrow()
     }
   })
 

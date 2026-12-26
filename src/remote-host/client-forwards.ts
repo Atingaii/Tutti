@@ -9,6 +9,7 @@ import { MIN_PREFERRED_FORWARD_PORT, type BrowserForward } from '@shared/browser
 import type { ForwardOpen, StreamCancel, StreamEnd } from '@shared/remote/streams'
 import type { LogFn } from '../agent-host/storage'
 import { HttpForwardRewriter, type ForwardPortMapping } from './forward-http'
+import { MAX_UNWRITTEN } from './forwards'
 
 const LOOPBACK = '127.0.0.1'
 
@@ -179,11 +180,11 @@ export class ClientForwards {
     if (!local) return false
     if (local.gotEnd) return true
     if (!local.rewriter) {
-      local.socket.write(data)
+      this.writeLocal(stream, local, data)
       return true
     }
     for (const chunk of local.rewriter.hostToClient(data)) {
-      if (chunk.byteLength > 0) local.socket.write(chunk)
+      if (!this.writeLocal(stream, local, chunk)) break
     }
     return true
   }
@@ -192,18 +193,20 @@ export class ClientForwards {
   message(value: unknown): boolean {
     const { type, stream } = (value ?? {}) as { type?: unknown; stream?: unknown }
     if (type !== 'stream.end' && type !== 'stream.cancel') return false
-    const local = typeof stream === 'number' ? this.locals.get(stream) : undefined
+    if (typeof stream !== 'number') return false
+    const local = this.locals.get(stream)
     if (!local) return false
     if (type === 'stream.end') {
+      if (local.gotEnd) return true
       local.gotEnd = true
       if (local.rewriter) {
         for (const chunk of local.rewriter.flushHostToClient()) {
-          if (chunk.byteLength > 0) local.socket.write(chunk)
+          if (!this.writeLocal(stream, local, chunk)) return true
         }
       }
       local.socket.end()
     } else {
-      this.drop(stream as number, local)
+      this.drop(stream, local)
     }
     return true
   }
@@ -392,6 +395,15 @@ export class ClientForwards {
         this.options.send({ type: 'stream.cancel', stream })
       }
     })
+  }
+
+  private writeLocal(stream: number, local: Local, chunk: Uint8Array): boolean {
+    if (chunk.byteLength === 0) return true
+    local.socket.write(chunk)
+    if (local.socket.writableLength <= MAX_UNWRITTEN) return true
+    this.drop(stream, local)
+    this.options.send({ type: 'stream.cancel', stream })
+    return false
   }
 
   private drop(stream: number, local: Local): void {

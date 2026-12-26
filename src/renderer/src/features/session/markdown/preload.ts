@@ -1,66 +1,92 @@
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 
-type MarkdownModule = typeof import('./markdown-impl')
+// Many virtual rows can mount at once. Share the work and allow one delayed
+// retry per outage instead of starting another request from every new row.
+const RETRY_MS = 1500
 
-let loading: Promise<MarkdownModule> | null = null
-let loaded: MarkdownModule['default'] | null = null
-let settled = false
-const listeners = new Set<() => void>()
+function deferredRenderer<T extends { default: unknown }>(fetch: () => Promise<T>) {
+  let loading: Promise<T> | null = null
+  let loaded: T['default'] | null = null
+  let settled = false
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let failed = false
+  const listeners = new Set<() => void>()
 
-/** Loads the Markdown renderer once; `Markdown` and the preload share this one import. */
-export function loadMarkdown(): Promise<MarkdownModule> {
-  loading ??= import('./markdown-impl').then(
-    (module) => {
-      loaded = module.default
-      settle()
-      return module
-    },
-    (error: unknown) => {
-      // The thread still shows, with entries as plain text.
-      console.error('The Markdown renderer failed to load:', error)
-      settle()
-      throw error
-    },
-  )
-  return loading
-}
-
-function settle(): void {
-  settled = true
-  for (const listener of listeners) listener()
-}
-
-/** The renderer once it has loaded, so `Markdown` can skip the lazy boundary's first suspend. */
-export function loadedMarkdown(): MarkdownModule['default'] | null {
-  return loaded
-}
-
-/** Starts loading the Markdown renderer before the first entry needs it. */
-export function preloadRenderers(): void {
-  loadMarkdown().catch(() => {})
-}
-
-/**
- * Loads the Markdown renderer, its highlighter and the sent messages' Markdown once nothing else
- * wants the main thread.
- */
-export function preloadWhenIdle(): void {
-  const load = (): void => {
-    preloadRenderers()
-    // A sent message shows its raw text until this loads; on a failure the thread imports it again.
-    import('../entries/sent-markdown').catch(() => {})
+  function settle(): void {
+    settled = true
+    for (const listener of listeners) listener()
   }
-  // Safari, where the web client may run, has no idle callbacks.
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(load)
-  else setTimeout(load, 1)
+
+  function load(): Promise<T> {
+    loading ??= fetch()
+      .then((module) => {
+        loaded = module.default
+        clearTimeout(retry)
+        if (typeof window !== 'undefined') window.removeEventListener('online', reconnect)
+        settle()
+        return module
+      })
+      .catch((error: unknown) => {
+        loading = null
+        if (typeof window !== 'undefined') {
+          window.addEventListener('online', reconnect, { once: true })
+          if (!failed)
+            retry = setTimeout(() => {
+              if (listeners.size) void load().catch(() => {})
+              else failed = false
+            }, RETRY_MS)
+        }
+        failed = true
+        settle()
+        throw error
+      })
+    return loading
+  }
+
+  function reconnect(): void {
+    clearTimeout(retry)
+    failed = false
+    preload()
+  }
+
+  function preload(): void {
+    if (!failed) void load().catch(() => {})
+  }
+
+  function subscribe(listener: () => void): () => void {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+
+  const current = (): T['default'] | null => loaded
+  function useRenderer() {
+    const component = useSyncExternalStore(subscribe, current)
+    useEffect(preload, [])
+    return component
+  }
+
+  function useSettled() {
+    return useSyncExternalStore(subscribe, () => settled)
+  }
+  return { current, load, preload, useRenderer, useSettled }
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
-}
+const markdown = deferredRenderer(() => import('./markdown-impl'))
+const sent = deferredRenderer(async () => {
+  // The sent-message renderer imports the same Markdown implementation.
+  await markdown.load()
+  return import('../entries/sent-markdown')
+})
 
-/** Whether the renderer has loaded or failed, so a thread never paints its raw Markdown first. */
-export function useRenderersReady(): boolean {
-  return useSyncExternalStore(subscribe, () => settled)
+export const loadMarkdown = markdown.load
+export const loadedMarkdown = markdown.current
+export const useLoadedMarkdown = markdown.useRenderer
+export const useSentMarkdown = sent.useRenderer
+export const preloadRenderers = markdown.preload
+export const useRenderersReady = markdown.useSettled
+
+/** Load the shared implementation and then the sent-message extension while idle. */
+export function preloadWhenIdle(): void {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(sent.preload)
+  else setTimeout(sent.preload, 1)
 }

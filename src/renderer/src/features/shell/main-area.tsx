@@ -5,7 +5,7 @@ import { useNarrowWindow, usePhoneWindow } from '@renderer/features/shell/narrow
 import { SHEET } from '@renderer/features/shell/sheet'
 import { SidePanelArea } from '@renderer/features/shell/side-panel-area'
 import { SplitView } from '@renderer/features/split/split-view'
-import { focusedPane } from '@renderer/features/split/layout'
+import { allPanes, focusedPane } from '@renderer/features/split/layout'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { cn } from '@renderer/lib/utils'
 import { loadProjectRepositories, showProjects, useGitStore } from '@renderer/stores/git'
@@ -131,6 +131,14 @@ function MainAreaContent() {
       })
       .join('\n'),
   )
+  const owners = useSessionsStore((s) =>
+    allPanes(layout)
+      .flatMap(({ view }) => {
+        const place = view.kind === 'session' ? s.byId[view.sessionId] : view
+        return place?.projectPath ? [place.projectPath, place.projectOwner ?? ''] : []
+      })
+      .join('\0'),
+  )
   const focused = focusedPane(layout).view
   const focusedFolder = useSessionFolder(focused.kind === 'session' ? focused.sessionId : null)
   const narrow = useNarrowWindow()
@@ -232,23 +240,31 @@ function MainAreaContent() {
   useEffect(() => {
     const rawPaths = [paths, worktrees].filter(Boolean).join('\n')
     const rawList = rawPaths ? [...new Set(rawPaths.split('\n'))] : []
+    const places = owners.split('\0')
     const resolved: string[] = []
     for (const folder of rawList) {
-      const project = findProjectForRepoPath(projects, folder)
-      if (!project || isSingleRootRepoProject(project)) {
-        resolved.push(folder)
-        continue
+      const sources = new Set<string>()
+      for (let i = 0; i < places.length; i += 2) {
+        if (places[i] === folder) sources.add(places[i + 1]!)
       }
-      const active = resolveActiveRepository({
-        project,
-        summaries: repositories[project.path],
-        sessionFolder: sameRepoPath(folder, project.path) ? focusedFolder : folder,
-        selectedRepo: selectedRepos[project.path],
-      })
-      if (active) resolved.push(active)
+      if (!sources.size) sources.add('')
+      for (const owner of sources) {
+        const project = findProjectForRepoPath(projects, folder, owner)
+        if (!project || isSingleRootRepoProject(project)) {
+          resolved.push(folder)
+          continue
+        }
+        const active = resolveActiveRepository({
+          project,
+          summaries: repositories[project.path],
+          sessionFolder: sameRepoPath(folder, project.path) ? focusedFolder : folder,
+          selectedRepo: selectedRepos[project.path],
+        })
+        if (active) resolved.push(active)
+      }
     }
     showProjects([...new Set(resolved)])
-  }, [paths, worktrees, projects, repositories, selectedRepos, focusedFolder])
+  }, [paths, worktrees, owners, projects, repositories, selectedRepos, focusedFolder])
 
   if (main.kind === 'overview') {
     return (

@@ -3,7 +3,7 @@
 
 import JSZip from 'jszip'
 import type { AgentId } from '@shared/agents'
-import type { Bot, BotMoveFile } from '@shared/bots'
+import type { Bot, BotMoveAvatarFile, BotMoveFile } from '@shared/bots'
 import { safeName } from '@shared/file-name'
 import type { RenderedTurn } from '../carried-context'
 import { t } from '../i18n'
@@ -17,8 +17,7 @@ export interface BotExportChat {
 export interface BotExportInput {
   bot: Bot
   roleMarkdown: string
-  /** The uploaded avatar image, when the Bot has one. */
-  avatar: BotMoveFile | null
+  avatars: BotMoveAvatarFile[]
   chats: BotExportChat[]
   memory: BotMoveFile[]
   space: BotMoveFile[]
@@ -64,7 +63,7 @@ export async function botExportZip(input: BotExportInput): Promise<Uint8Array> {
   const zip = new JSZip()
   zip.file('bot.json', `${JSON.stringify(definitionOf(input.bot), null, 2)}\n`)
   zip.file('ROLE.md', input.roleMarkdown)
-  if (input.avatar) zip.file(input.avatar.path, input.avatar.data, { base64: true })
+  for (const image of input.avatars) zip.file(image.fileName, image.data, { base64: true })
   input.chats.forEach((chat, index) => {
     // The number keeps chats of the same title apart.
     const stem = safeName(chat.title.trim() || t('bot.export.chat'), 'chat')

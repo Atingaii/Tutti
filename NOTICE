@@ -74,3 +74,15 @@ https://github.com/KettuAI/Kettu/compare/0be6e83af91f6d8440b74dcf708586ce00fcbe5
 Selected settings, role management, workflow routing and marketplace changes
 adapted for Tutti on 2026-12-25 from Kettu by Amigoer and contributors.
 https://github.com/KettuAI/Kettu/compare/bb20e17a94a22d3c680424fa0c9d5ef2e4934824...fa9cc1b0ddae67b0c1570882ae911d35f452688f
+
+Selected changes for reply cards, marketplace installations, side chats,
+image galleries, Office files, workspaces, project settings, agent protocols,
+usage, terminals, Bots and workflows adapted on 2026-12-26 from Kettu
+v0.1.109 by Amigoer and contributors.
+https://github.com/KettuAI/Kettu/compare/fa9cc1b0ddae67b0c1570882ae911d35f452688f...e7581846de48f4ff2115d0a0b046841d55588bbf
+https://github.com/KettuAI/Kettu/tree/0e3d8a98b6cd5d7410866d980ccec1dc14649d93
+
+The independent workspace relay service is based on KettuAI/relay v0.1.8
+and retains its own AGPL-3.0 license and notices. The build in
+tools/workspace/relay-bridge produces its corresponding source archive.
+https://github.com/KettuAI/relay/tree/v0.1.8

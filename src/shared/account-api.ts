@@ -243,6 +243,10 @@ const isText = (value: unknown): value is string => typeof value === 'string' &&
 /** The longest relay token taken, as long as a relay message carries. */
 const MAX_RELAY_TOKEN = 4096
 
+// A longer delay overflows the host timer and would wake it almost immediately.
+const isDeviceDelay = (value: unknown): value is number =>
+  isCount(value) && value > 0 && value * 1000 <= 2 ** 31 - 1
+
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
@@ -347,8 +351,7 @@ export class AccountApi {
       !isText(device_code) ||
       !isText(user_code) ||
       !isText(verification_uri) ||
-      typeof expires_in !== 'number' ||
-      typeof interval !== 'number'
+      !isDeviceDelay(expires_in)
     ) {
       throw this.unexpected('/api/oauth/device')
     }
@@ -358,7 +361,7 @@ export class AccountApi {
       verificationUri: verification_uri,
       verificationUriComplete: isText(verification_uri_complete) ? verification_uri_complete : null,
       expiresIn: expires_in,
-      interval: Math.max(1, interval),
+      interval: isDeviceDelay(interval) ? interval : 5,
     }
   }
 
@@ -603,7 +606,7 @@ export class AccountApi {
       typeof message === 'string' ? message : code,
       response.status,
       isText(body?.reason) ? body.reason : null,
-      typeof body?.interval === 'number' ? body.interval : null,
+      isDeviceDelay(body?.interval) ? body.interval : null,
       deviceLimit,
     )
   }

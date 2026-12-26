@@ -290,8 +290,9 @@ export function sameReviewTarget(
   agent: WorkflowAgent | undefined,
 ): boolean {
   if (work.agentId !== reviewer.agentId) return false
-  const source = work.model ?? agent?.defaultModel
-  const target = reviewer.model ?? agent?.defaultModel
+  const fallback = agent?.defaultModel?.trim()
+  const source = work.model?.trim() || fallback
+  const target = reviewer.model?.trim() || fallback
   return !source || !target || source === target
 }
 

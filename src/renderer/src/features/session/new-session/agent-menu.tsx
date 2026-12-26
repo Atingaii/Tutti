@@ -20,6 +20,7 @@ import {
   nativeModelSource,
   encodeProviderModelChoice,
 } from '@shared/agent-providers'
+import { applyRememberedEffort } from '@shared/effort'
 import { ProviderMark } from '@renderer/components/providers/provider-mark'
 import { useHostModelProviders } from '@renderer/stores/agent-providers'
 import { boundModelProviders, providerModelEntries } from '../provider-models'
@@ -244,6 +245,7 @@ export function AgentMenu({
             entry?.noLevels,
             entry?.speeds,
             entry?.noSpeeds,
+            entry?.rememberedEfforts,
           )
         } else if (entry) {
           base = startConfig(entry, own)
@@ -375,7 +377,16 @@ export function AgentMenu({
       (o) =>
         o.category !== 'thought_level' && o.category !== 'model_config' && o.type !== 'boolean',
     )
-    return effort ? [...native, effort] : native
+    if (!effort) return native
+    const resolved =
+      current === undefined
+        ? applyRememberedEffort(
+            effort,
+            entries[shownStatus.id]?.rememberedEfforts,
+            encodeProviderModelChoice(activeProvider.providerId, activeProvider.model),
+          )
+        : effort
+    return [...native, resolved ?? effort]
   })()
   const shownNeed = shownStatus ? agentNeed(shownStatus) : null
   useEffect(() => {

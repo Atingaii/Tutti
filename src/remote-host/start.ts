@@ -303,7 +303,6 @@ export function startRemoteHost(
   // Serving starts and stops in the order main asks, each after the one before.
   let serving: Promise<Serving | null> = Promise.resolve(null)
   let client: HostClient | null = null
-  const peersReady = loadWorkspacePeers(log)
   const dataLaneRouter = new DataLaneRouter()
   const windowEvents = new DirectWindowEvents()
   let hostName = ''
@@ -547,7 +546,8 @@ export function startRemoteHost(
   }
 
   const userForwards = new UserForwardsService({
-    allowUserForwards: () => deps.allowUserForwards?.() ?? allowUserForwards,
+    allowUserForwards: () =>
+      init !== null && !init.workspace && (deps.allowUserForwards?.() ?? allowUserForwards),
     allowLanForwards: () => deps.allowLanForwards?.() ?? allowLanForwards,
     isBlockedPort: isBlockedForwardPort,
     onChanged: () => {
@@ -699,7 +699,7 @@ export function startRemoteHost(
 
   async function serve(options: ServeOptions): Promise<Serving> {
     const { userDataPath, platform, appVersion, workspace } = init!
-    const dataPeers = await peersReady
+    const dataPeers = workspace ? null : await loadWorkspacePeers(log)
     const staticKey = await importKeyPair(Buffer.from(options.privateKey, 'base64'))
     const uploads = path.join(userDataPath, 'remote', 'uploads')
     const [devices, activity] = await Promise.all([
@@ -915,7 +915,17 @@ export function startRemoteHost(
         key: relayKey,
         openSocket: relaySocket,
         ...(workspace && {
-          openControlSocket: (url: string) => workspaceControl(relayAddress(url)),
+          openControlSocket: (url: string, enableBridge?: boolean) =>
+            workspaceControl(
+              relayAddress(url),
+              enableBridge &&
+                mainRelayOrigin === workspace.origin &&
+                process.env.TUTTI_WORKSPACE_BRIDGE !== '0',
+            ),
+          acceptWorkspace: (transport: Transport) => {
+            if (live?.server !== server || !trust?.active) transport.close()
+            else server.accept(transport, 'main-relay', 'main')
+          },
         }),
         fetchInfo: (url, pin) => fetchRelayInfo(relayAddress(url), pin),
         // Each device the relay joins is a connection like a direct one, which may also ask to be
@@ -1188,7 +1198,7 @@ export function startRemoteHost(
     device: NonNullable<Init['device']>,
   ): Promise<{ client: HostClient; report(): void }> {
     const { userDataPath, appVersion, workspace } = init!
-    const dataPeers = await peersReady
+    const dataPeers = workspace ? null : await loadWorkspacePeers(log)
     const key = await importKeyPair(Buffer.from(device.privateKey, 'base64'))
     const hosts = workspace ? HostStore.workspace() : await HostStore.load(userDataPath, log)
     let ready = false

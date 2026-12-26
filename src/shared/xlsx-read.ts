@@ -160,8 +160,15 @@ function chartIn(root: XmlNode, sheetName: string): Omit<SheetChart, 'at'> | nul
   }
   const first = series[0]!
   const values = first.values!.range
-  const by: 'columns' | 'rows' =
-    values.c1 === values.c2 && values.r1 !== values.r2 ? 'columns' : 'rows'
+  // For a one-point series the value range has no direction. The name is above a column
+  // and to the left of a row. When it is absent, use the categories or the next series.
+  const vertical =
+    values.c1 === values.c2 &&
+    (values.r1 !== values.r2 ||
+      first.name?.range.r1 === values.r1 - 1 ||
+      first.categories?.range.c1 === values.c1 - 1 ||
+      series[1]?.values?.range.c1 === values.c1 + 1)
+  const by = vertical ? 'columns' : 'rows'
   const data: CellRange =
     by === 'columns'
       ? {

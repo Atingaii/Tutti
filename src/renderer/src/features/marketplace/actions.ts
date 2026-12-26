@@ -24,6 +24,7 @@ import {
   type McpSpec,
   type SkillSource,
 } from '@shared/marketplace'
+import type { McpProjects } from '@shared/mcp-insight'
 import type { AgentId } from '@shared/thread'
 import { listingIdOf } from '@shared/market-community'
 import { applyListEdit, type ListEdit } from '@shared/settings'
@@ -91,7 +92,8 @@ async function editSkills(scope: HostScope, edit: ListEdit<MarketSkill>): Promis
   try {
     await update({ marketplace: { skillsEdit: edit } })
   } catch (e) {
-    if (!NO_EDITS.test(errorMessage(e))) throw e
+    // A host that predates list edits cannot apply a project restriction.
+    if (edit.put?.some((skill) => skill.projects) || !NO_EDITS.test(errorMessage(e))) throw e
     await update({ marketplace: { skills: applyListEdit(keptSkills(scope), edit) } })
   }
 }
@@ -252,6 +254,10 @@ export function goesTo(agents: AgentChoice, agentId: AgentId): boolean {
   return agents === 'all' || agents.includes(agentId)
 }
 
+function updatedSkill(fresh: MarketSkill, current: MarketSkill): MarketSkill {
+  return { ...current, ...fresh, agents: current.agents, on: current.on }
+}
+
 /**
  * Adds a skill for `agents`: the host copies its files, then Tutti keeps it. `busyId` marks the
  * row or listing that asked. True once it is kept.
@@ -261,7 +267,7 @@ export async function installSkill(
   source: SkillSource,
   agents: AgentChoice,
   busyId: string,
-  options?: { changeAgents?: (installedId: string) => void },
+  options?: { changeAgents?: (installedId: string) => void; projects?: McpProjects },
 ): Promise<boolean> {
   const busy = busyKey('skill', busyId)
   const market = scope.useMarketplaceStore
@@ -269,12 +275,15 @@ export async function installSkill(
   setBusy(market, busy, true)
   try {
     const skill = await scope.request('market.addSkill', { source })
-    const entry: MarketSkill = { ...skill, agents, on: true }
+    const current = keptSkills(scope).find((item) => item.id === skill.id)
+    const entry: MarketSkill = current
+      ? updatedSkill(skill, current)
+      : { ...skill, agents, on: true, ...(options?.projects ? { projects: options.projects } : {}) }
     await editSkills(scope, { put: [entry] })
     readyToast(
       scope,
       entry.name,
-      agents,
+      entry.agents,
       options?.changeAgents
         ? {
             label: t('redesign.toast.changeAgents'),
@@ -299,22 +308,33 @@ async function changeSkill(
   scope: HostScope,
   id: string,
   change: (skill: MarketSkill) => MarketSkill,
-): Promise<void> {
+): Promise<boolean> {
   const skill = keptSkills(scope).find((s) => s.id === id)
-  if (!skill) return
+  if (!skill) return false
   try {
     await editSkills(scope, { put: [change(skill)] })
+    return true
   } catch (e) {
     warn(t('toast.changeFailed', { name: skill.name, error: errorMessage(e) }))
+    return false
   }
 }
 
-export function setSkillOn(scope: HostScope, id: string, on: boolean): Promise<void> {
+export function setSkillOn(scope: HostScope, id: string, on: boolean): Promise<boolean> {
   return changeSkill(scope, id, (skill) => ({ ...skill, on }))
 }
 
-export function setSkillAgents(scope: HostScope, id: string, agents: AgentChoice): Promise<void> {
-  return changeSkill(scope, id, (skill) => ({ ...skill, agents }))
+export function setSkillAccess(
+  scope: HostScope,
+  id: string,
+  agents: AgentChoice,
+  projects?: McpProjects | null,
+): Promise<boolean> {
+  return changeSkill(scope, id, (skill) => {
+    const next = { ...skill, agents }
+    if (projects !== undefined) next.projects = projects ?? { mode: 'except', paths: [] }
+    return next
+  })
 }
 
 /** Removes a skill Tutti keeps. Throws when it could not. */
@@ -488,7 +508,7 @@ export async function updateManagedSkill(scope: HostScope, kept: MarketSkill): P
     const fresh = await scope.request('market.addSkill', { source })
     const current = keptSkills(scope).find((s) => s.id === kept.id)
     if (current) {
-      await editSkills(scope, { put: [{ ...fresh, agents: current.agents, on: current.on }] })
+      await editSkills(scope, { put: [updatedSkill(fresh, current)] })
     }
     market.setState((s) => {
       const next = { ...s.skillUpdates }
@@ -758,7 +778,7 @@ export async function updateCommunitySkill(scope: HostScope, kept: MarketSkill):
     const skill = await scope.request('market.addSkill', { source: { kind: 'kettu', id: listing } })
     const current = keptSkills(scope).find((s) => s.id === kept.id)
     if (current) {
-      await editSkills(scope, { put: [{ ...skill, agents: current.agents, on: current.on }] })
+      await editSkills(scope, { put: [updatedSkill(skill, current)] })
     }
     communityChanged(scope)
     toast(t('toast.updated', { name: skill.name, version: skill.version ?? '' }), undefined, {

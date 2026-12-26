@@ -19,6 +19,7 @@ import { useThreadsStore } from '@renderer/stores/threads'
 
 /** What an edit from the entry takes away and stops, for its confirmation. */
 export interface EditFacts {
+  partial: boolean
   turns: number
   files: number
   /** The agent takes back the files changed since too, until Put back returns them. */
@@ -46,7 +47,7 @@ export function EditConfirm({
   return (
     <div className="tutti-edit">
       <b>{t('editFrom.title')}</b>
-      <p>{t('editFrom.body', { count: facts.turns })}</p>
+      <p>{facts.partial ? t('editFrom.partial') : t('editFrom.body', { count: facts.turns })}</p>
       <ul>
         {facts.running && <Fact icon={StopCircleIcon}>{t('editFrom.stopsTurn')}</Fact>}
         {facts.tasks > 0 && (
@@ -55,13 +56,15 @@ export function EditConfirm({
           </Fact>
         )}
         {facts.filesBack ? (
-          (facts.files > 0 || facts.commands) && (
+          (facts.partial || facts.files > 0 || facts.commands) && (
             <Fact icon={File01Icon}>{t('editFrom.filesBack')}</Fact>
           )
-        ) : facts.files > 0 ? (
+        ) : !facts.partial && facts.files > 0 ? (
           <Fact icon={File01Icon}>{t('editFrom.files', { count: facts.files })}</Fact>
         ) : (
-          facts.commands && <Fact icon={File01Icon}>{t('editFrom.filesStay')}</Fact>
+          (facts.partial || facts.commands) && (
+            <Fact icon={File01Icon}>{t('editFrom.filesStay')}</Fact>
+          )
         )}
         <CacheFact sessionId={sessionId} kept={facts.kept} />
       </ul>

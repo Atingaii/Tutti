@@ -13,7 +13,7 @@ import type {
   WebFrameMain,
 } from 'electron'
 import { ARTIFACT_PERMISSIONS_POLICY } from '@shared/artifact-policy'
-import { GENUI_FRAME_MAX_HTML_BYTES, GENUI_SANDBOX_CSP } from '@shared/genui'
+import { GENUI_FRAME_MAX_HTML_BYTES, GENUI_SANDBOX_CSP, hasNestedFrame } from '@shared/genui'
 import { refuseRequests } from '../request-filter'
 
 export const GENUI_SCHEME = 'kettu-genui'
@@ -97,6 +97,7 @@ export class GenUiFrames {
     if (typeof html !== 'string' || html.length === 0) {
       throw new Error('GenUI frame HTML must be a non-empty string')
     }
+    if (hasNestedFrame(html)) throw new Error('An inline page cannot contain embedded frames.')
     if (Buffer.byteLength(html, 'utf8') > GENUI_FRAME_MAX_HTML_BYTES) {
       throw new Error(`GenUI frame HTML exceeds ${GENUI_FRAME_MAX_HTML_BYTES} bytes`)
     }

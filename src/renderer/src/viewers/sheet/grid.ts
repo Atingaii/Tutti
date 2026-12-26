@@ -438,14 +438,15 @@ export class Grid {
     return true
   }
 
-  /** Takes a chart off the sheet shown. */
-  removeChart(index: number): void {
+  /** A tab switch or a host reload can replace the chart while its editor is open. */
+  changeChart(chart: SheetChart, next: SheetChart | null): void {
     const id = this.sheet()?.getSheetId()
-    const charts = id ? this.charts.get(id) : undefined
-    if (!id || !charts?.[index]) return
+    if (!id) return
+    const charts = this.charts.get(id)
+    if (!charts?.includes(chart)) return
     this.charts.set(
       id,
-      charts.filter((_, i) => i !== index),
+      next ? charts.map((c) => (c === chart ? next : c)) : charts.filter((c) => c !== chart),
     )
     this.notify()
     this.events.edited()

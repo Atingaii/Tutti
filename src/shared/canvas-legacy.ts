@@ -13,6 +13,7 @@ import {
   type CanvasPage,
   type CanvasSheet,
 } from './canvas-doc'
+import { isWindowsReservedName } from './file-name'
 import { eachStartTag, elementEnd, type StartTag } from './artifact-source'
 
 /** How many pages a row of an old canvas held before it wrapped, and the room under a row. */
@@ -158,7 +159,11 @@ export function splitLegacyCanvas(html: string, taken: ReadonlySet<string>): Leg
     const { width, height } = sizeOf(page.tag)
     // Beside the old entry page, so the relative paths in its head still find their files.
     let path = `${slug(name, n)}.html`
-    for (let k = 2; used.has(path.toLowerCase()) || used.has(path); k++)
+    for (
+      let k = 2;
+      isWindowsReservedName(path) || used.has(path.toLowerCase()) || used.has(path);
+      k++
+    )
       path = `${slug(name, n)}-${k}.html`
     used.add(path)
     used.add(path.toLowerCase())

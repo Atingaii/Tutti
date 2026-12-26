@@ -843,6 +843,7 @@
     "failed": "没能保存你的选择：{{error}}"
   },
   "board": {
+    "tooManyChanges": "连接过多，无法撤销此操作。请减少选中的画框数量后重试。",
     "canvases": {
       "menu": "页面"
     },

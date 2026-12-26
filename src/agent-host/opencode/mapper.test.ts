@@ -291,6 +291,84 @@ describe('a compaction', () => {
 })
 
 describe('stored messages', () => {
+  it('keeps the bytes of inline text beside linked files and images for reuse', () => {
+    const thread = new TestThread()
+    thread.replaying = true
+    const mapper = new SessionMapper(CWD)
+    const text = 'notes \u2603\n'
+    const data = Buffer.from(text).toString('base64')
+    const uri = 'file:///work/app/linked.txt'
+    thread.apply(
+      mapper.message(
+        {
+          type: 'user',
+          id: 'u1',
+          text: 'Read',
+          files: [
+            { source: { type: 'uri', uri }, mime: 'text/plain', name: 'linked.txt', data: '' },
+            { source: { type: 'inline' }, mime: 'text/plain', name: 'notes.txt', data },
+            { source: { type: 'inline' }, mime: 'image/png', data: 'AAAA' },
+          ],
+        },
+        thread.context(),
+      ),
+    )
+    const entry = thread.entries[0]!
+    expect(entry).toMatchObject({
+      kind: 'user',
+      content: [
+        { type: 'text', text: 'Read' },
+        { ref: { kind: 'attachment', attachment: { uri, sent: 'linked' } } },
+        {
+          ref: {
+            kind: 'attachment',
+            attachment: {
+              id: `${entry.id}:a2`,
+              type: 'text',
+              name: 'notes.txt',
+              mimeType: 'text/plain',
+              size: Buffer.byteLength(text),
+              uri: null,
+              sent: 'inline',
+            },
+          },
+        },
+        { ref: { kind: 'attachment', attachment: { type: 'image', sent: 'image' } } },
+      ],
+    })
+    expect(thread.effects).toMatchObject([
+      {
+        kind: 'replayText',
+        entryId: entry.id,
+        attachmentId: `${entry.id}:a2`,
+        mimeType: 'text/plain',
+        data,
+      },
+      { kind: 'replayImage', attachmentId: `${entry.id}:a3`, data: 'AAAA' },
+    ])
+  })
+
+  it('does not turn unreadable inline text into an empty or partial attachment', () => {
+    const thread = new TestThread()
+    thread.replaying = true
+    thread.apply(
+      new SessionMapper(CWD).message(
+        {
+          type: 'user',
+          id: 'u1',
+          text: '',
+          files: [
+            { mime: 'text/plain', data: 'YQ==broken', name: 'broken.txt' },
+            { mime: 'text/plain', data: '/w==', name: 'binary.txt' },
+          ],
+        },
+        thread.context(),
+      ),
+    )
+    expect(thread.lines).toEqual(['user unsupported unsupported'])
+    expect(thread.effects).toEqual([])
+  })
+
   const list = (thread: TestThread, mapper: SessionMapper, own = false): void => {
     for (const message of storedMessages('tools')) {
       thread.apply(mapper.message(message, thread.context(), own))

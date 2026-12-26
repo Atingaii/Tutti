@@ -28,6 +28,7 @@ export interface PushWorkerScope {
     matchAll(options: { type: 'window'; includeUncontrolled: boolean }): Promise<WindowClient[]>
     openWindow(url: string): Promise<WindowClient | null>
   }
+  addEventListener(type: 'pushsubscriptionchange', listener: (event: ExtendableEvent) => void): void
   addEventListener(type: 'push', listener: (event: PushEvent) => void): void
   addEventListener(type: 'notificationclick', listener: (event: NotificationEvent) => void): void
 }
@@ -89,6 +90,15 @@ async function open(worker: PushWorkerScope, event: NotificationEvent): Promise<
 }
 
 export function handlePush(worker: PushWorkerScope): void {
+  // Only a signed-in page can hand a new subscription to a paired host. A
+  // closed page compares the live subscription on its next connection.
+  worker.addEventListener('pushsubscriptionchange', (event) => {
+    event.waitUntil(
+      worker.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((pages) => {
+        for (const page of pages) page.postMessage({ type: 'kettu-push-changed' })
+      }),
+    )
+  })
   worker.addEventListener('push', (event) => event.waitUntil(show(worker, event)))
   worker.addEventListener('notificationclick', (event) => event.waitUntil(open(worker, event)))
 }

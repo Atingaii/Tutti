@@ -2,6 +2,7 @@
 // as one line the way the thread names it, and attachments by their names. Tool output, thoughts
 // and Tutti's own records stay out.
 
+import { withoutReplyCards } from '@shared/reply-cards'
 import {
   sessionReportFrom,
   type ContentRef,
@@ -158,7 +159,7 @@ export function exportItems(entries: readonly ThreadEntry[], context: ExportCont
         break
       }
       case 'agent': {
-        const text = body([entry.markdown], entry.attachments, words)
+        const text = body([withoutReplyCards(entry.markdown)], entry.attachments, words)
         if (text) items.push({ kind: 'reply', text })
         break
       }

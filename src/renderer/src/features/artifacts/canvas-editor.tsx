@@ -38,6 +38,7 @@ import {
   type Box,
   type CanvasNote,
   type CanvasPage,
+  type CanvasOp,
   type ShapeNote,
 } from '@shared/canvas-doc'
 import { AgentCursorStyles, AgentPointer } from '@renderer/components/affect/agent-cursors'
@@ -49,6 +50,7 @@ import { toast } from '@renderer/components/ui/toast'
 import { createShellResizeDeferrer } from '@renderer/features/shell/shell-resize'
 import { useHostHas } from '@renderer/lib/host-features'
 import { cameraGlide, openGlide } from '@renderer/lib/motion'
+import { isMac, isMod } from '@renderer/lib/platform'
 import { cn } from '@renderer/lib/utils'
 import { ArtifactIframe } from './artifact-iframe'
 import {
@@ -76,7 +78,7 @@ import { useCanvasState, type CanvasControls } from './canvas-controls'
 import { FrameThumb } from './canvas-present'
 import { CanvasFrame, PickLayer } from './canvas-view'
 import { TweakCard } from './canvas-editor-panels'
-import { contains, docLayout } from './canvas-model'
+import { contains, docLayout, moveFrames } from './canvas-model'
 import { useEditorState, type ArtifactEditor, type EditorFrame } from './editor'
 import { CompareDock, type CompareSwitch } from './compare-dock'
 import { FitMenu } from './fit-menu'
@@ -135,6 +137,8 @@ export interface DocPageActions {
 }
 
 const DRAG_SLOP = 3
+const SNAP_SCREEN_PX = 5
+const NUDGE_FAR_PX = 10
 /** The band above a frame, in screen pixels, where its name selects the whole frame. */
 const LABEL_BAND = 24
 /** The live frames at most, nearest the middle first; the others near the view show pictures. */
@@ -484,6 +488,7 @@ export const CanvasEditor = memo(function CanvasEditor({
     sy: number
     camera: Camera
     moved: boolean
+    move?: { frames: CanvasPage[]; others: CanvasPage[]; ops: CanvasOp[]; click: readonly string[] }
     pick?: { page: string; x: number; y: number; at: { x: number; y: number } }
   } | null>(null)
   const [panning, setPanning] = useState(false)
@@ -1130,10 +1135,58 @@ export const CanvasEditor = memo(function CanvasEditor({
     return null
   }
 
+  const editingFrames = viewerMode === 'edit' && !readOnly && !focused && !opened
+  const movable = (page: CanvasPage) => !page.locked && !states?.held.has(page.id)
+  const cancelDrag = () => {
+    if (drag.current?.move) canvas.preview(null)
+    drag.current = null
+    setPanning(false)
+  }
   const onKeyDown = (event: React.KeyboardEvent): void => {
-    if (event.target !== event.currentTarget) return
-    if (event.metaKey || event.ctrlKey || event.altKey) return
+    if (
+      event.target !== event.currentTarget ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    )
+      return
     const key = event.key
+    if (drag.current) {
+      if (key === 'Escape') {
+        cancelDrag()
+        event.preventDefault()
+        event.stopPropagation()
+      }
+      return
+    }
+    if (editingFrames && !editing.picked && !event.altKey) {
+      if (isMod(event) && (event.code === 'KeyZ' || (!isMac && event.code === 'KeyY'))) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.shiftKey || event.code === 'KeyY') canvas.redo()
+        else canvas.undo()
+        return
+      }
+      if (!event.ctrlKey && !event.metaKey && shownSelection.length > 0) {
+        const selected = pages.filter((page) => shownSelection.includes(page.id) && movable(page))
+        if (selected.length && (key === 'Delete' || key === 'Backspace')) {
+          event.preventDefault()
+          event.stopPropagation()
+          canvas.apply(selected.map(({ id }) => ({ op: 'remove', id })))
+          setSelection([])
+          return
+        }
+        const dx = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0
+        const dy = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0
+        if (selected.length && (dx || dy)) {
+          event.preventDefault()
+          event.stopPropagation()
+          const step = event.shiftKey ? NUDGE_FAR_PX : 1
+          canvas.apply(moveFrames(selected, [], dx * step, dy * step, 0, false))
+          return
+        }
+      }
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return
     if (opened || focused) {
       if (key === 'ArrowRight') stepOpened(1)
       else if (key === 'ArrowLeft') stepOpened(-1)
@@ -1181,13 +1234,25 @@ export const CanvasEditor = memo(function CanvasEditor({
       return
     }
     editor?.clearPick()
-    setSelection(
-      event.shiftKey
-        ? shownSelection.includes(page.id)
-          ? shownSelection.filter((s) => s !== page.id)
-          : [...shownSelection, page.id]
-        : [page.id],
-    )
+    const selected = shownSelection.includes(page.id)
+    const move = editingFrames && named && movable(page)
+    const click = event.shiftKey
+      ? selected
+        ? shownSelection.filter((s) => s !== page.id)
+        : [...shownSelection, page.id]
+      : [page.id]
+    // A press on a selected label may start a group drag, including one with Shift already down.
+    const ids = move && selected ? shownSelection : click
+    setSelection(ids)
+    if (move) {
+      const frames = pages.filter((p) => ids.includes(p.id) && movable(p))
+      drag.current.move = {
+        frames,
+        others: pages.filter((p) => !frames.includes(p)),
+        ops: [],
+        click,
+      }
+    }
   }
 
   const onPointerMove = (event: React.PointerEvent): void => {
@@ -1216,6 +1281,20 @@ export const CanvasEditor = memo(function CanvasEditor({
       }
     }
     if (!held.moved) return
+    if (held.move) {
+      if (!editingFrames) return cancelDrag()
+      const z = held.camera.z
+      held.move.ops = moveFrames(
+        held.move.frames,
+        held.move.others,
+        (sx - held.sx) / z,
+        (sy - held.sy) / z,
+        event.ctrlKey || event.metaKey ? 0 : SNAP_SCREEN_PX / z,
+        event.shiftKey,
+      )
+      canvas.preview(held.move.ops)
+      return
+    }
     place({
       ...held.camera,
       x: held.camera.x + (sx - held.sx),
@@ -1225,8 +1304,15 @@ export const CanvasEditor = memo(function CanvasEditor({
 
   const onPointerUp = (): void => {
     const held = drag.current
-    drag.current = null
-    setPanning(false)
+    cancelDrag()
+    if (
+      held?.move &&
+      editingFrames &&
+      held.move.frames.every((frame) => pages.some((page) => page.id === frame.id && movable(page)))
+    ) {
+      if (held.moved) canvas.apply(held.move.ops)
+      else setSelection(held.move.click)
+    }
     if (held && !held.moved && held.pick) {
       setSelection([])
       editorFrames.current.get(held.pick.page)?.pick(held.pick.x, held.pick.y, held.pick.at)
@@ -1422,10 +1508,8 @@ export const CanvasEditor = memo(function CanvasEditor({
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={() => {
-            drag.current = null
-            setPanning(false)
-          }}
+          onPointerCancel={cancelDrag}
+          onLostPointerCapture={cancelDrag}
           onPointerLeave={() => setHovered(null)}
           onDoubleClick={onDoubleClick}
         />

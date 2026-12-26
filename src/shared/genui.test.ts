@@ -176,6 +176,8 @@ describe('genui Tier-2 HTML validator and artifact promotion', () => {
       true,
     )
     expect(validateGenUiHtml('').ok).toBe(false)
+    expect(validateGenUiHtml('<IFRAME title="embedded"></IFRAME>').ok).toBe(false)
+    expect(validateGenUiHtml('<p>&lt;iframe&gt;</p>').ok).toBe(true)
     expect(validateGenUiHtml('<script src="https://evil.test/a.js"></script>').ok).toBe(false)
     expect(validateGenUiHeight(120)).toEqual({ ok: true, value: GENUI_LIMITS.minHeightPx })
     expect(validateGenUiHeight(9999)).toEqual({ ok: true, value: GENUI_LIMITS.maxHeightPx })

@@ -15,7 +15,6 @@ import {
   ArrowTurnDownIcon,
   Cancel01Icon,
   Copy01Icon,
-  Delete02Icon,
   Download04Icon,
   File01Icon,
   Image01Icon,
@@ -58,9 +57,10 @@ import { QueueButton, SendButton } from '@renderer/features/session/composer/sen
 import { useStoredImage } from '@renderer/features/session/media/stored-image'
 import { isQueueSendNowShortcut } from '@renderer/features/session/queue-send'
 import { TurnDots } from '@renderer/features/session/turn-dots'
-import { PaneBody, PaneContext, PaneIcon, PanelButton } from '@renderer/features/shell/panel-button'
+import { PaneBody, PaneContext, PaneIcon } from '@renderer/features/shell/panel-button'
 import { bytes } from '@renderer/lib/format'
 import { errorMessage, host } from '@renderer/lib/host'
+import { sendErrorMessage } from '@renderer/lib/send-once'
 import { formatShortcut, isMac, isMod } from '@renderer/lib/platform'
 import { useFormattedShortcut } from '@renderer/lib/shortcuts'
 import {
@@ -77,6 +77,11 @@ import {
   askSide,
   attachSideImages,
   FOLLOW_SESSION_OVERRIDE,
+  flushSideDraft,
+  readSideDraft,
+  sentSideDraft,
+  sideConfirmation,
+  sideDraftKey,
   removeSideImage,
   restoreSideImages,
   setSideDraft,
@@ -90,6 +95,7 @@ import {
 } from '@renderer/stores/side-chat'
 import { useThreadsStore } from '@renderer/stores/threads'
 import { openViewer } from '@renderer/stores/viewer'
+import { SideChatTools } from './side-chat-tools'
 import { SideChatControls } from './side-chat-controls'
 import { sideModelLabel, sideOverridesDifferFromSession } from './side-chat-options'
 import './side-chat.css'
@@ -100,19 +106,29 @@ const NO_CONFIG: readonly ConfigOption[] = []
 const FOLLOW_PX = 80
 const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
 
-interface Props {
+interface PaneProps {
   sessionId: string
+  bar?: (tools: ReactNode, note: string) => ReactNode
+}
+
+interface Props extends PaneProps {
+  draftKey: string
   agentId: AgentId
   hostId: string | null
   projectPath: string | null
 }
 
 /** What the session's Side chat tab shows in the side panel. */
-export default function SideChatPane({ sessionId }: { sessionId: string }) {
+export default function SideChatPane({ sessionId, bar }: PaneProps) {
+  const chatId = useThreadsStore((s) => s.replicas[sessionId]?.state?.session.sideChat?.chat?.id)
+  const draftKey = sideDraftKey(sessionId, chatId)
   const summary = useSessionsStore((s) => s.byId[sessionId])
   if (!summary) return null
   return (
     <SideChat
+      key={draftKey}
+      draftKey={draftKey}
+      bar={bar}
       sessionId={sessionId}
       agentId={summary.agentId}
       hostId={hostOfSession(summary)}
@@ -125,15 +141,16 @@ export default function SideChatPane({ sessionId }: { sessionId: string }) {
  * The session's side chat: questions asked beside the session, answered from its conversation
  * and never part of it. It says how its agent answers and what that costs, since the ways differ.
  */
-function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
+function SideChat({ sessionId, agentId, hostId, projectPath, draftKey, bar }: Props) {
   const { t } = useTranslation('session')
   const { t: tComposer } = useTranslation('composer')
   const side = useThreadsStore((s) => s.replicas[sessionId]?.state?.session.sideChat ?? null)
   const sessionConfig = useThreadsStore(
     (s) => s.replicas[sessionId]?.state?.session.config ?? NO_CONFIG,
   )
-  const draft = useSideChatStore((s) => s.drafts[sessionId] ?? NO_DRAFT)
-  const override = useSideChatStore((s) => s.overrides[sessionId] ?? FOLLOW_SESSION_OVERRIDE)
+  const draft = useSideChatStore((s) => s.drafts[draftKey] ?? NO_DRAFT)
+  const imagesNotSaved = useSideChatStore((s) => s.unsavedImages[draftKey])
+  const override = useSideChatStore((s) => s.overrides[draftKey] ?? FOLLOW_SESSION_OVERRIDE)
   const focusAsked = useSideChatStore((s) => s.focus[sessionId] ?? 0)
   const sendKey = useSettingsStore((s) => s.settings.general.sendKey)
   const runningSend = useSettingsStore((s) => s.settings.general.runningSend)
@@ -181,9 +198,30 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
     }
   }, [sessionId, hostId])
 
-  const entries = side?.entries ?? []
+  useLayoutEffect(() => {
+    readSideDraft(draftKey)
+    return () => flushSideDraft(draftKey)
+  }, [draftKey])
+
+  const [pages, setPages] = useState<{ entries: SideChatEntry[]; older: boolean }[]>([])
+  const [paging, setPaging] = useState(false)
+  if (!side?.chat?.older && pages.length) setPages([])
+  const page = side?.chat?.older ? pages.at(-1) : undefined
+  const latest = side?.entries ?? []
+  const entries = page?.entries ?? latest
+  const older = page?.older ?? side?.chat?.older
+  const readOlder = () => {
+    const before = entries[0]?.id
+    if (paging || !before || !side?.chat) return
+    setPaging(true)
+    setError(null)
+    void host('sessions.sidePage', { sessionId, chatId: side.chat.id, before })
+      .then((result) => setPages((prior) => [...prior, result]))
+      .catch((reason: unknown) => setError(errorMessage(reason)))
+      .finally(() => setPaging(false))
+  }
   const queue = side?.queue ?? []
-  const answering = entries.some((entry) => entry.status === 'answering')
+  const answering = latest.some((entry) => entry.status === 'answering')
   const canSteer = answering && side?.canSteer === true
   const steerDefault = canSteer && runningSend === 'steer'
   const primaryKey = sendKey === 'enter' ? 'Enter' : 'Mod+Enter'
@@ -224,6 +262,7 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
         ? tComposer('attachments.tooLarge')
         : null
   const canSubmitDraft =
+    side !== null &&
     hasContent &&
     !sending &&
     !addingImages &&
@@ -235,21 +274,26 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
     if (focusAsked > 0) input.current?.focus()
   }, [focusAsked])
 
-  // Follows the newest answer while the reader is at the bottom, and always to a new question.
-  const count = entries.length
-  const last = entries[entries.length - 1]
-  const lastLength = last?.answer.length ?? 0
-  const lastSteers = last?.steers?.length ?? 0
-  // From 0, so the column opens at its newest answer.
-  const lastCount = useRef(0)
+  // Capture the reading position before the next streamed fragment changes scrollHeight.
+  const following = useRef(true)
+  const last = entries.at(-1)
+  useLayoutEffect(() => {
+    following.current = true
+  }, [page])
   useLayoutEffect(() => {
     const box = scroller.current
     if (!box) return
-    const added = count > lastCount.current
-    lastCount.current = count
-    const near = box.scrollHeight - box.scrollTop - box.clientHeight < FOLLOW_PX
-    if (added || near) box.scrollTop = box.scrollHeight
-  }, [count, lastLength, last?.status, lastSteers])
+    const follow = () => {
+      if (following.current) box.scrollTop = box.scrollHeight
+    }
+    follow()
+    // Markdown, image previews and resizing can change the height after React lays out a turn.
+    const sizes = new ResizeObserver(follow)
+    sizes.observe(box)
+    const list = box.querySelector('.kc-list')
+    if (list) sizes.observe(list)
+    return () => sizes.disconnect()
+  }, [last?.id, page])
 
   const ask = (
     question: string,
@@ -277,6 +321,8 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
             ...(override.fast !== null ? { fast: override.fast } : {}),
           }
         : undefined
+    following.current = true
+    if (page) setPages([])
     setSending(true)
     setError(null)
     askSide(
@@ -287,17 +333,17 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
       runningNow ? mode : undefined,
       images,
       askOverrides,
+      side?.chat?.id,
+      fromDraft ? sideConfirmation(draftKey, draft, () => setError(null)) : undefined,
     )
       .then((result) => {
-        if (fromDraft) {
-          setSideDraft(sessionId, { text: '', quote: null, images: [] })
-        }
+        if (fromDraft) sentSideDraft(draftKey, draft)
         setPicking(false)
         if (runningNow && mode === 'steer' && result.outcome === 'queued') {
           toast(t('sideChat.steerFallbackQueued'), undefined, { tone: 'info' })
         }
       })
-      .catch((reason: unknown) => setError(errorMessage(reason)))
+      .catch((reason: unknown) => setError(sendErrorMessage(reason)))
       .finally(() => setSending(false))
   }
 
@@ -313,7 +359,7 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
       setError(t('sideChat.images.unsupported', { agent: targetAgentName }))
       return
     }
-    const { added, skippedNonImages, overflow } = attachSideImages(sessionId, files, options)
+    const { added, skippedNonImages, overflow } = attachSideImages(draftKey, files, options)
     if (added === 0 && skippedNonImages > 0) {
       setError(t('sideChat.images.onlyImages'))
     } else if (overflow > 0) {
@@ -398,13 +444,13 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
     unqueueSide(sessionId, item.id)
       .then(({ removed }) => {
         if (!removed) return
-        const current = useSideChatStore.getState().drafts[sessionId] ?? NO_DRAFT
+        const current = useSideChatStore.getState().drafts[draftKey] ?? NO_DRAFT
         const text =
           item.question && current.text.trim()
             ? `${item.question}\n${current.text}`
             : item.question || current.text
-        setSideDraft(sessionId, { text, quote: item.quote ?? current.quote })
-        const overflow = restoreSideImages(sessionId, item.images)
+        setSideDraft(draftKey, { text, quote: item.quote ?? current.quote })
+        const overflow = restoreSideImages(draftKey, item.images)
         if (overflow > 0) setError(t('sideChat.images.limit', { max: SIDE_IMAGE_LIMIT }))
         input.current?.focus()
       })
@@ -422,7 +468,7 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
             const latestSide =
               useThreadsStore.getState().replicas[sessionId]?.state?.session.sideChat
             const stillAnswering = latestSide?.entries.some((entry) => entry.status === 'answering')
-            if (stillAnswering) {
+            if (stillAnswering && latestSide?.chat?.id === side?.chat?.id) {
               const itemOverrides =
                 item.model || item.effort || typeof item.fast === 'boolean'
                   ? {
@@ -439,15 +485,16 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
                 'queue',
                 storedImageInputs(item.images),
                 itemOverrides,
+                side?.chat?.id,
               ).catch((reason: unknown) => setError(errorMessage(reason)))
             } else {
-              const current = useSideChatStore.getState().drafts[sessionId] ?? NO_DRAFT
+              const current = useSideChatStore.getState().drafts[draftKey] ?? NO_DRAFT
               const text =
                 item.question && current.text.trim()
                   ? `${item.question}\n${current.text}`
                   : item.question || current.text
-              setSideDraft(sessionId, { text, quote: item.quote ?? current.quote })
-              restoreSideImages(sessionId, item.images)
+              setSideDraft(draftKey, { text, quote: item.quote ?? current.quote })
+              restoreSideImages(draftKey, item.images)
               input.current?.focus()
             }
           },
@@ -505,11 +552,12 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
   }
 
   const clear = () => {
-    host('sessions.sideClear', { sessionId })
+    const target = { sessionId, ...(side?.chat ? { chatId: side.chat.id } : {}) }
+    host('sessions.sideClear', target)
       .then(() =>
         toast(t('sideChat.cleared'), {
           label: t('sideChat.undo'),
-          onClick: () => void host('sessions.sideClear', { sessionId, undo: true }).catch(() => {}),
+          onClick: () => void host('sessions.sideClear', { ...target, undo: true }).catch(() => {}),
         }),
       )
       .catch((reason: unknown) => setError(errorMessage(reason)))
@@ -535,6 +583,17 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
         ? t('sideChat.images.limit', { max: SIDE_IMAGE_LIMIT })
         : t('sideChat.images.add')
 
+  const tools = (
+    <SideChatTools
+      sessionId={sessionId}
+      floating={!!bar}
+      side={side}
+      busy={answering || sending || !!queue.length}
+      clear={clear}
+      onError={setError}
+    />
+  )
+
   return (
     <PaneBody
       className="kc-rail"
@@ -544,22 +603,47 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <PaneContext
-        tools={
-          <PanelButton
-            label={t('sideChat.clear')}
-            disabled={entries.length === 0 && queue.length === 0}
-            onClick={clear}
-          >
-            <PaneIcon icon={Delete02Icon} />
-          </PanelButton>
-        }
+      {bar ? (
+        bar(tools, note)
+      ) : (
+        <PaneContext tools={tools}>
+          <span className="kp-ctx__place" title={note}>
+            <span>{note}</span>
+          </span>
+        </PaneContext>
+      )}
+      <div
+        ref={scroller}
+        className="kc-scroll"
+        onScroll={(event) => {
+          const box = event.currentTarget
+          following.current = box.scrollHeight - box.scrollTop - box.clientHeight < FOLLOW_PX
+        }}
       >
-        <span className="kp-ctx__place" title={note}>
-          <span>{note}</span>
-        </span>
-      </PaneContext>
-      <div ref={scroller} className="kc-scroll">
+        {(older || page) && (
+          <div className="kc-pages">
+            {older && (
+              <Button variant="ghost" size="sm" onClick={readOlder} disabled={paging}>
+                {t('sideChat.older')}
+              </Button>
+            )}
+            {page && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setPages((items) => items.slice(0, -1))}
+                disabled={paging}
+              >
+                {t('sideChat.newer')}
+              </Button>
+            )}
+            {pages.length > 1 && (
+              <Button variant="ghost" size="sm" onClick={() => setPages([])} disabled={paging}>
+                {t('sideChat.latest')}
+              </Button>
+            )}
+          </div>
+        )}
         {needsPick ? (
           <PickAgent
             sessionId={sessionId}
@@ -616,7 +700,7 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
                 type="button"
                 className="kp-tool"
                 aria-label={t('sideChat.removeQuote')}
-                onClick={() => setSideDraft(sessionId, { quote: null })}
+                onClick={() => setSideDraft(draftKey, { quote: null })}
               >
                 <PaneIcon icon={Cancel01Icon} size={13} />
               </button>
@@ -630,7 +714,7 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
               unsupported={takesImages === false}
               agentName={targetAgentName}
               onRemove={(key) => {
-                removeSideImage(sessionId, key)
+                removeSideImage(draftKey, key)
                 setError(null)
               }}
             />
@@ -659,7 +743,7 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
                   : t('sideChat.placeholder.first')
             }
             aria-label={t('sideChat.title')}
-            onChange={(event) => setSideDraft(sessionId, { text: event.target.value })}
+            onChange={(event) => setSideDraft(draftKey, { text: event.target.value })}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             className="kc-box__input"
@@ -682,7 +766,7 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
               <TooltipContent>{attachLabel}</TooltipContent>
             </Tooltip>
             <SideChatControls
-              sessionId={sessionId}
+              draftKey={draftKey}
               sessionAgentId={agentId}
               hostId={hostId}
               route={route}
@@ -727,6 +811,10 @@ function SideChat({ sessionId, agentId, hostId, projectPath }: Props) {
         ) : imageBlockMessage ? (
           <p role="status" className={unsupportedImages ? 'kc-notice' : 'kc-error'}>
             {imageBlockMessage}
+          </p>
+        ) : imagesNotSaved ? (
+          <p role="status" className="kc-notice">
+            {t('sideChat.unsavedImages')}
           </p>
         ) : null}
         <div className="kc-hint">
@@ -925,9 +1013,10 @@ function SideEntry({
     entry.answeredAt !== null ? Math.max(0.1, (entry.answeredAt - entry.askedAt) / 1000) : null
   const step = entry.steps[0]
   const saw = entry.saw
+  const recordedModel = entry.answeredModel ?? entry.model
   const overrideParts = [
-    entry.model
-      ? sideModelLabel(entry.agentId, entry.model, ownAgent, sessionConfig, allOptions)
+    recordedModel
+      ? sideModelLabel(entry.agentId, recordedModel, ownAgent, sessionConfig, allOptions)
       : null,
     entry.effort ?? null,
     entry.fast === true

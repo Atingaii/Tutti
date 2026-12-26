@@ -23,9 +23,11 @@ import { normalizeShortPairingCode, parsePairingLink } from '@shared/remote/pair
 import type { DirectAddress } from '@shared/remote/protocol'
 import { isRelayHostId } from '@shared/remote/relay'
 import type { ReportExtra, ReportRangeName } from '@shared/report'
-import { checkCustomProxyUrl, type ProxySettings } from '@shared/settings'
+import type { ProxySettings } from '@shared/settings'
+import { daemonProxyProblem } from './proxy'
 import { ADDRESS_PROBLEM, PORT_PROBLEM } from './control'
 import { LOG_LEVELS } from './logs'
+import { quoteCliValue as quote } from './terminal-text'
 
 export type Command =
   | { kind: 'help' }
@@ -266,7 +268,7 @@ added to NO_PROXY so the daemon connects to your relay directly.
 
 Subcommands:
   status                       Show active mode, redacted proxy URL and effective NO_PROXY (default)
-  set <url>                    Set a custom proxy URL (http://, https://, socks5://, etc.)
+  set <url>                    Set a custom proxy URL (http://, https://, socks:// or socks5://)
   set --mode <mode>            Set proxy mode explicitly: custom (requires <url>), environment, or off
   clear                        Reset proxy mode to environment and clear any custom proxy URL
   off                          Disable proxy completely (ignore environment proxy variables)
@@ -338,8 +340,6 @@ const OPTION_COMMAND: Partial<Record<OptionName, Command['kind']>> = {
 
 const RANGES: Record<string, ReportRangeName> = { hour: 'hour', today: 'today', '2d': 'twoDays' }
 const CLI_EXTRAS: readonly ReportExtra[] = ['titles', 'messages', 'verbose', 'dumps']
-
-const quote = (value: string): string => `'${value}'`
 
 type Given = Map<OptionName, { raw: string; value: string | undefined }>
 
@@ -741,21 +741,8 @@ function proxySetCommand(rawUrl: string | null, given: Given): Command {
       message: `Proxy URL must be at most ${MAX_PROXY_URL_LENGTH} characters`,
     }
   }
-  const issue = checkCustomProxyUrl(url)
-  if (issue === 'socks-credentials') {
-    return {
-      kind: 'usage',
-      message:
-        'SOCKS proxy URLs cannot include credentials; use an HTTP/HTTPS proxy or an unauthenticated local SOCKS bridge',
-    }
-  }
-  if (issue === 'invalid') {
-    return {
-      kind: 'usage',
-      message:
-        'Proxy URL must be an http, https, or socks URL such as http://proxy.example.com:8080',
-    }
-  }
+  const problem = daemonProxyProblem(url)
+  if (problem) return { kind: 'usage', message: problem }
   const noProxy = (noProxyOption ?? '').trim()
   if (noProxy.length > MAX_PROXY_NO_PROXY_LENGTH) {
     return {

@@ -524,6 +524,7 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
     branch: string | null
     bare: boolean
     detached: boolean
+    locked: boolean
     prunable: boolean
   }
 
@@ -558,6 +559,7 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
           branch: null,
           bare: false,
           detached: false,
+          locked: false,
           prunable: false,
         }
         listed.push(current)
@@ -570,6 +572,8 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
         current.bare = true
       } else if (current && field === 'detached') {
         current.detached = true
+      } else if (current && (field === 'locked' || field.startsWith('locked '))) {
+        current.locked = true
       } else if (current && (field === 'prunable' || field.startsWith('prunable '))) {
         current.prunable = true
       }
@@ -1564,6 +1568,51 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
     }
   }
 
+  /** Reconcile external removals without pruning Git metadata, deleting branches or touching files. */
+  async function externallyRemoved(
+    projectPath: string,
+    record: WorktreeRecord,
+    beforeInspect?: () => Promise<void>,
+  ): Promise<'branch' | 'worktree' | null> {
+    if (await exists(record.path)) return null
+    if (!(await isDirectory(p.dirname(record.path))) || !(await isDirectory(projectPath)))
+      return null
+    const parts = record.repositories?.length
+      ? record.repositories
+      : [{ repo: projectPath, path: record.path, base: record.base, baseOid: record.baseOid }]
+    for (const part of parts) {
+      if (record.repositories?.length && !isInside(part.path, record.path, platform)) return null
+      if (!(await isDirectory(part.repo)) || (await exists(part.path))) return null
+    }
+    await beforeInspect?.().catch(() => {})
+    let branchExists = false
+    for (const part of parts) {
+      // An inaccessible repository, a moved checkout or a detached HEAD is not a deletion.
+      if (!COMMIT_OID_RE.test(part.baseOid) || !(await resolveCommit(part.repo, part.baseOid)))
+        return null
+      const listed = await listWorktrees(part.repo)
+      if (!listed.length || listed[0]!.bare) return null
+      const state = await inspectOne(part.repo, part.path, record.branch, part.base, part.baseOid)
+      if (state.exists || state.uncommitted || (state.branchExists && !state.merged)) return null
+      for (const entry of listed) {
+        if (samePath(entry.path, part.path, platform)) {
+          if (
+            entry.locked ||
+            entry.detached ||
+            !entry.prunable ||
+            entry.branch !== record.branch ||
+            !entry.head ||
+            entry.head !== state.head
+          )
+            return null
+        } else if (entry.branch === record.branch) return null
+      }
+      branchExists ||= state.branchExists
+    }
+    if ((await exists(record.path)) || !(await isDirectory(p.dirname(record.path)))) return null
+    return branchExists ? 'worktree' : 'branch'
+  }
+
   async function deleteBranchSafely(
     repoPath: string,
     branch: string,
@@ -1974,6 +2023,7 @@ export function createWorktreeGit(deps: WorktreeGitDeps): WorktreeGit {
       copyLocalFiles(exec, platform, projectPath, worktreePath, extra),
     runSetup: (command, options) => runSetup(command, options, { platform, control, now }),
     inspect,
+    externallyRemoved,
     remove,
     addRepository,
     recreate,

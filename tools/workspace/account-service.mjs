@@ -1595,8 +1595,11 @@ export function createAccountService({
     if (!account) return { linked: true, ...photos.info(owner.id) }
     return signedIn(response, account, sessionId, token, deviceKey)
   }
-  async function marketResponse({ request, response }, action) {
-    const body = await marketDirectory.body(action === 'official')
+  async function marketResponse({ request, response, body: query }, action) {
+    const body = await marketDirectory.body(
+      action === 'official',
+      !action && query?.avatars === true,
+    )
     // Refresh can outlive a logout or demotion.
     const { account } = confirmedSession(request)
     if (action && members.role(account.id) !== 'admin') fail(403, 'forbidden')
@@ -1658,6 +1661,23 @@ export function createAccountService({
     'POST /api/workspace/market-directory'(context) {
       confirmedSession(context.request)
       return marketResponse(context)
+    },
+
+    async 'POST /api/workspace/market-avatar'({ request, body }) {
+      const { sessionId } = confirmedSession(request)
+      const { id, version, hash } = body
+      if (
+        Object.keys(body).length !== 3 ||
+        typeof id !== 'string' ||
+        typeof version !== 'string' ||
+        typeof hash !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(hash)
+      )
+        fail(400, 'invalid_request')
+      const result = await marketDirectory.avatar(id, version, hash)
+      if (confirmedSession(request).sessionId !== sessionId) fail(401, 'unauthorized')
+      if (!result) fail(404, 'not_found')
+      return result
     },
 
     async 'POST /api/workspace/manage'(context) {

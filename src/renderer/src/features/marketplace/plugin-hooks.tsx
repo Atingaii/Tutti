@@ -1,9 +1,8 @@
 // The hooks of Tutti plugins in the Marketplace: reading the installed ones, starting an install,
 // and the names an item shows for where it came from.
 
-import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { InstalledTuttiPlugin, PluginPlan, PluginSource } from '@shared/plugins'
+import type { InstalledTuttiPlugin, PluginSource } from '@shared/plugins'
 import { pluginItem } from '@shared/plugins'
 import { toast } from '@renderer/components/ui/toast'
 import { errorMessage } from '@renderer/lib/host'
@@ -13,41 +12,41 @@ import { setBusy as markBusy } from '@renderer/stores/marketplace'
 import { openMarketplace, type MarketplaceTab } from '@renderer/stores/view'
 import { useBusy } from './hooks'
 import { itemKey } from './model'
-import { inspectPlugin, pluginBusy, sourceKey } from './plugin-actions'
+import { pluginBusy, pluginReviewNotice, sourceKey, viewingMarketplace } from './plugin-actions'
 import { githubShort, pluginTitle } from './plugin-model'
-import { PluginConsent, type PluginInstall, type PluginMeta } from './plugin-install'
+import type { PluginInstall } from './plugin-install'
 
 // Bound to the namespace only: each call reads the language shown at the time.
 const tm = i18n.getFixedT(null, 'marketplace')
 
-interface Waiting {
-  plan: PluginPlan
-  meta: PluginMeta
-  onInstalled?: (plugin: InstalledTuttiPlugin) => void
-}
-
-/**
- * Starts the install of a source: the host reads the package, then the consent card shows what it
- * holds. `dialogs` is the card, which the caller draws once. `start` answers whether the card
- * is showing, and says why on a toast when it is not.
- */
+/** Start one read per source, even when another page takes over before the host replies. */
 export function usePluginInstall(): PluginInstall {
   const scope = useHostScope()
-  const [waiting, setWaiting] = useState<Waiting | null>(null)
-  // The sources being read, since a second tap must not start a second read.
-  const reading = useRef(new Set<string>())
-  const start = async (
-    source: PluginSource,
-    options: { meta?: PluginMeta; onInstalled?: (plugin: InstalledTuttiPlugin) => void } = {},
-  ): Promise<boolean> => {
+  const market = scope.useMarketplaceStore
+  const start: PluginInstall['start'] = async (source, options = {}) => {
     const key = sourceKey(source)
-    if (reading.current.has(key)) return false
-    reading.current.add(key)
-    const market = scope.useMarketplaceStore
-    markBusy(market, pluginBusy(key), true)
+    const busy = pluginBusy(key)
+    const { busy: active, pluginReviews } = market.getState()
+    if (active.includes(busy) || pluginReviews.some((r) => sourceKey(r.plan.source) === key)) {
+      return false
+    }
+    markBusy(market, busy, true)
     try {
-      const plan = await inspectPlugin(scope, source)
-      setWaiting({ plan, meta: options.meta ?? {}, onInstalled: options.onInstalled })
+      const plan = await scope.request('plugins.inspect', { source })
+      const dismissNotice = viewingMarketplace(scope) ? undefined : pluginReviewNotice(scope, plan)
+      market.setState((s) => ({
+        pluginReviews: [
+          ...s.pluginReviews,
+          {
+            plan,
+            meta: options.meta ?? {},
+            onInstalled: options.onInstalled,
+            dismissNotice,
+            busy: false,
+            error: null,
+          },
+        ],
+      }))
       return true
     } catch (error) {
       toast(tm('plugin.toast.inspectFailed', { error: errorMessage(error) }), undefined, {
@@ -55,22 +54,10 @@ export function usePluginInstall(): PluginInstall {
       })
       return false
     } finally {
-      reading.current.delete(key)
-      markBusy(market, pluginBusy(key), false)
+      markBusy(market, busy, false)
     }
   }
-  return {
-    start,
-    dialogs: waiting && (
-      <PluginConsent
-        key={waiting.plan.token}
-        plan={waiting.plan}
-        meta={waiting.meta}
-        onInstalled={waiting.onInstalled}
-        onClose={() => setWaiting(null)}
-      />
-    ),
-  }
+  return { start }
 }
 
 /** Whether a source's package is being read, for the control that asked. */

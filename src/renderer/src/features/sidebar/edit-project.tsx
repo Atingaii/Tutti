@@ -36,7 +36,13 @@ import {
   needsRepositorySummaries,
   normalizeRepoPathKey,
 } from '@renderer/stores/project-repos'
-import { isFolderMissing, projectFolders, useProjectsStore } from '@renderer/stores/projects'
+import {
+  findProjectForPath,
+  isFolderMissing,
+  projectFolders,
+  projectOwnsPath,
+  useProjectsStore,
+} from '@renderer/stores/projects'
 import { carryActiveNewSessionDraftToProject } from '@renderer/features/session/new-session/draft-transfer'
 import { chooseNewSessionProject, useViewStore } from '@renderer/stores/view'
 import {
@@ -157,8 +163,8 @@ function EditProjectForm({
     [folders, project.path],
   )
   const suggestions = useMemo(
-    () => availableSuggestedFolders(liveProject, folders, allProjects),
-    [liveProject, folders, allProjects],
+    () => availableSuggestedFolders(liveProject, folders),
+    [liveProject, folders],
   )
 
   const formatValidationError = (error: FolderValidationError): string => {
@@ -169,18 +175,11 @@ function EditProjectForm({
         return t('project.edit.errorNotAbsolute')
       case 'duplicate':
         return t('project.edit.errorDuplicate')
-      case 'otherProject':
-        return t('project.edit.errorOtherProject', { name: error.name })
     }
   }
 
   const appendFolder = (raw: string): boolean => {
-    const check = validateAdditionalFolder(
-      raw,
-      liveProject,
-      folders,
-      useProjectsStore.getState().projects,
-    )
+    const check = validateAdditionalFolder(raw, liveProject, folders)
     if (!check.ok) {
       setFolderError(formatValidationError(check.error))
       return false
@@ -270,8 +269,13 @@ function EditProjectForm({
       const kept = new Set(projectFolders(updated))
       const previous = projectFolders(project)
       const removed = previous.filter((folder) => !kept.has(folder))
-      const selected = useViewStore.getState().projectPath
-      if (selected && removed.includes(selected)) {
+      const { projectPath: selected, main } = useViewStore.getState()
+      if (
+        main.kind === 'new' &&
+        selected &&
+        removed.includes(selected) &&
+        findProjectForPath(allProjects, selected, main.projectOwner)?.path === project.path
+      ) {
         carryActiveNewSessionDraftToProject(updated.path)
         chooseNewSessionProject(updated.path)
       }
@@ -478,6 +482,11 @@ function EditProjectForm({
                 const missing = isFolderMissing(liveProject, folder)
                 const meta = repoMetaByPath.get(normalizeRepoPathKey(folder))
                 const branch = branchByPath.get(normalizeRepoPathKey(folder)) ?? null
+                const shared =
+                  allProjects.find((other) => other.path === folder) ??
+                  allProjects.find(
+                    (other) => other.path !== project.path && projectOwnsPath(other, folder),
+                  )
                 const compact = compactDisplayPath(folder)
                 const subtitle = branch ? `${compact} · ${branch}` : compact
                 return (
@@ -497,6 +506,13 @@ function EditProjectForm({
                         <span className="shrink-0 rounded-full bg-warning-tint px-1.5 py-0.5 text-[10.5px] font-medium text-warning">
                           {t('project.edit.addedFolder')}
                         </span>
+                        {shared && (
+                          <span className="min-w-0 truncate text-small text-tertiary">
+                            {shared.path === folder
+                              ? t('project.edit.isProject')
+                              : t('project.edit.alsoIn', { name: shared.name })}
+                          </span>
+                        )}
                         {missing && (
                           <span className="shrink-0 text-[11px] font-medium text-danger">
                             {t('project.missing')}

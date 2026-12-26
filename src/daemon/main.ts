@@ -2,12 +2,10 @@
 
 import { logProcessFailures, openProcessLog } from '@shared/log/process-log'
 import { spawn } from 'node:child_process'
-import { constants } from 'node:fs'
-import { access, copyFile, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { mcpBridgeFile } from '@shared/mcp-bridge'
-import type { ExternalMcpStatus } from '@shared/external-mcp'
 import { addressText } from '@shared/remote/address'
 import type { OwnRelayProblem } from '@shared/remote/own-relay'
 import {
@@ -29,8 +27,7 @@ import { version as packageVersion } from '../../package.json'
 import { applyProxy } from '../agent-host/shell-env'
 import { ACCOUNT_URL, AccountApi, accountBaseUrl, clientInfo } from '../main/account/service'
 import { accountFile, loadAccountDeviceId, readAccount } from '../main/account/store'
-import { readJsonFile } from '../main/json-file'
-import { parseSettingsFile } from '../main/settings-schema'
+import { inspectSettingsFile } from '../main/settings'
 import { nodeSystemReleaseForRun } from '../main/system-name'
 import { accountLine, login, logout } from './account'
 import { HELP, parseCommand, PROXY_HELP, type Command } from './args'
@@ -44,6 +41,8 @@ import {
   type DaemonStatus,
 } from './control'
 import { AlreadyRunning, SERVICE_ENV, startDaemon } from './daemon'
+import { runUntilStopped } from './lifecycle'
+import { runExternalMcpCommand, type ExternalMcpCommand } from './mcp-cli'
 import { markDebugRun, unmarkDebugRun } from './debug'
 import { changePort, directReport } from './direct'
 import {
@@ -56,14 +55,23 @@ import {
 import { NO_SYSTEM_ENCRYPTION, prepareDataFolder, privateFolder } from './key'
 import { enrollWorkspace, readWorkspaceBinding, workspaceAccountFile } from './workspace'
 import { prepareWorkspaceRestart } from './workspace-idle'
-import { followLogs, parseTime, readLogs, type LogFilter } from './logs'
+import { noRecordsText, parseTime, readLogs, startLogFollow, type LogFilter } from './logs'
+import { escapeControlChars } from './terminal-text'
+import { checkReportOutput, saveReport, ReportOutputError, isDiskRefusal } from './report-output'
 import { pairDevice, sshTarget } from './pair'
 import { daemonPart, logsOnlyReport, reportsFolder, submitBundle } from './problem-report'
 import { runRequestCommand, watchRequests } from './requests'
 import { DaemonSignIn } from './sign-in'
 import { ownRelayBypassUrl, proxiedFetch } from './proxy'
 import { runProxyCommand, type ProxyCliCommand } from './proxy-cli'
-import { controlSocketPath, DATA_ENV, dataPath, logFolderPath } from './paths'
+import {
+  controlSocketPath,
+  DATA_ENV,
+  dataPath,
+  logFolderPath,
+  daemonHome,
+  DaemonPathError,
+} from './paths'
 import { terminalQuestions } from './questions'
 import {
   devicesReport,
@@ -72,7 +80,7 @@ import {
   terminalReport,
   webAdminReport,
 } from './report'
-import { syncInitReport, syncStatusReport } from './sync-cli'
+import { syncInitReport, syncStatusReport, syncBlocker } from './sync-cli'
 import { confirmDaemonRestart, type RestartGuardAction } from './restart-guard'
 import {
   installService,
@@ -367,49 +375,14 @@ async function direct(
   }
 }
 
-/** 格式化输出对外开放 Tutti 内置 MCP 的状态与接入指引（stdio 桥接与本地 HTTP 端点）。 */
-function externalMcpReport(status: ExternalMcpStatus): string {
-  const lines: string[] = []
-  lines.push(`External Tutti MCP: ${status.enabled ? 'on' : 'off'}`)
-  lines.push(`Tools exposed: ${status.toolCount} (active connections: ${status.activeConnections})`)
-  if (!status.enabled) {
-    lines.push('Run `kettu mcp on` to enable external local agents to connect.')
-    return `${lines.join('\n')}\n`
-  }
-  const bridgeCmd = status.bridgeCommand
-    ? [status.bridgeCommand, ...status.bridgeArgs].join(' ')
-    : `kettu ${status.bridgeArgs.join(' ')}`
-  lines.push(`Stdio bridge: ${bridgeCmd}`)
-  const portMode = status.configuredPort === 0 ? 'auto' : String(status.configuredPort)
-  if (!status.httpEnabled) {
-    lines.push(`Local HTTP: off (configured port: ${portMode})`)
-  } else if (status.httpUrl) {
-    lines.push(`Local HTTP: ${status.httpUrl} (configured port: ${portMode})`)
-    if (status.httpToken) {
-      lines.push(`Bearer token: ${status.httpToken}`)
-    }
-  } else if (status.httpError) {
-    lines.push(`Local HTTP: failed (${status.httpError})`)
-  } else {
-    lines.push(`Local HTTP: starting (configured port: ${portMode})`)
-  }
-  return `${lines.join('\n')}\n`
-}
-
-/** `kettu mcp [status|on|off|http on|http off|port|rotate-token]` */
-async function externalMcp(
-  socket: string,
-  command: Extract<Command, { kind: 'mcp-status' | 'mcp-set' | 'mcp-rotate-token' }>,
-): Promise<number> {
+async function externalMcp(socket: string, command: ExternalMcpCommand): Promise<number> {
   try {
-    const status =
-      command.kind === 'mcp-status'
-        ? await callControl(socket, 'mcp.external.get', undefined)
-        : command.kind === 'mcp-set'
-          ? await callControl(socket, 'mcp.external.set', command.patch)
-          : await callControl(socket, 'mcp.external.rotateToken', undefined)
-    out(externalMcpReport(status))
-    return 0
+    const client = await connectControl(socket)
+    try {
+      return await runExternalMcpCommand(client, command, { write: out })
+    } finally {
+      client.close()
+    }
   } catch (error) {
     if (error instanceof NotRunning) throw new Failure(error.message, NOT_RUNNING)
     if (error instanceof ControlError) throw new Failure(error.message)
@@ -587,8 +560,7 @@ async function sshSetup(socket: string, request: string | null): Promise<number>
 
 /** The settings as the daemon last wrote them, read and never written. */
 async function readSettings(data: string) {
-  const read = await readJsonFile(path.join(data, 'settings.json'))
-  return parseSettingsFile(read.kind === 'ok' ? read.value : { version: 1 }).settings
+  return (await inspectSettingsFile(data)).loaded.settings
 }
 
 function sizeText(bytes: number): string {
@@ -651,7 +623,13 @@ async function report(
     } catch (error) {
       throw new Failure((error as Error).message, 2)
     }
-    const output = path.resolve(command.output ?? `kettu-report-${stamp(new Date())}.zip`)
+    let output: string
+    try {
+      output = path.resolve(command.output ?? `kettu-report-${stamp(new Date())}.zip`)
+    } catch {
+      throw new Failure('The current directory is unavailable. Use an absolute path for --output.')
+    }
+    await checkReportOutput(output)
     let from: string
     try {
       // A bundle with recent messages or crash dumps takes a while to pack.
@@ -665,10 +643,13 @@ async function report(
       )
       scratch = await mkdtemp(path.join(os.tmpdir(), 'kettu-report-'))
       from = scratch
+      const { loaded, warning } = await inspectSettingsFile(data)
+      if (warning)
+        process.stderr.write(`Tutti: ${warning}. The report may include default settings.\n`)
       built = await logsOnlyReport(
         request,
-        daemonPart(version, null),
-        await readSettings(data),
+        daemonPart(version, null, warning),
+        loaded.settings,
         logs,
         scratch,
       )
@@ -682,16 +663,10 @@ async function report(
     }
     // Only a bundle where the daemon writes them is moved.
     if (path.dirname(path.resolve(built.file)) !== path.resolve(from)) {
+      built = null
       throw new Failure('The daemon put the report somewhere else')
     }
-    try {
-      await copyFile(built.file, output, constants.COPYFILE_EXCL)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-        throw new Failure(`${output} already exists; name another file with --output`)
-      }
-      throw error
-    }
+    await saveReport(built.file, output)
     const width = Math.max(...built.files.map((file) => file.path.length))
     out(
       `Saved the report to ${output} (${sizeText(built.size)}). It holds:\n` +
@@ -701,6 +676,7 @@ async function report(
         'Look through it before you share it: anyone can download a file attached to a public issue.\n',
     )
 
+    if (!command.submit && !questions) return 0
     const reportSettings = await readSettings(data)
     const signIn = daemonSignIn(data, reportSettings.proxy, ownRelayBypassUrl(reportSettings))
     let submit = command.submit
@@ -759,6 +735,9 @@ function daemonSignIn(
   )
 }
 
+// Adapted from https://github.com/KettuAI/Kettu/blob/e7581846d/src/daemon/main.ts
+const LOG_LINES = 1000
+
 /** `kettu logs`: the records of the log folder, which need no running daemon. */
 async function logs(dir: string, command: Extract<Command, { kind: 'logs' }>): Promise<number> {
   const now = Date.now()
@@ -777,15 +756,30 @@ async function logs(dir: string, command: Extract<Command, { kind: 'logs' }>): P
     since: time(command.since, '--since'),
     until: time(command.until, '--until'),
   }
-  for (const line of await readLogs(dir, filter)) out(line)
-  if (!command.follow) return 0
+  const writeRecords = async (records: readonly string[]): Promise<void> => {
+    // Each part is waited for: written all at once, long logs would pile up behind a slow reader.
+    for (let at = 0; at < records.length; at += LOG_LINES) {
+      const part = records.slice(at, at + LOG_LINES).join('')
+      await new Promise<void>((resolve) => process.stdout.write(part, () => resolve()))
+    }
+    const none = records.length === 0 ? noRecordsText(filter) : null
+    // Not on stdout, which holds records alone.
+    if (none) process.stderr.write(`Tutti: ${escapeControlChars(none)}\n`)
+  }
+  if (!command.follow) {
+    await writeRecords(await readLogs(dir, filter))
+    return 0
+  }
+  const session = await startLogFollow(dir, filter)
   const stop = new AbortController()
   const abort = (): void => stop.abort()
   process.once('SIGINT', abort)
   try {
-    await followLogs(dir, filter, out, stop.signal)
+    await writeRecords(session.records)
+    await session.follow(out, stop.signal)
   } finally {
     process.off('SIGINT', abort)
+    await session.close()
   }
   return 0
 }
@@ -915,29 +909,21 @@ async function run(
     { kind: 'help' | 'proxy-help' | 'version' | 'usage' | 'mcp' | 'bridge' }
   >,
 ) {
-  const data = dataPath({
-    platform: process.platform,
-    home: os.homedir(),
-    env: process.env,
-    cwd: process.cwd(),
-  })
+  const home = daemonHome()
+  const paths = { platform: process.platform, home, env: process.env }
+  const data = dataPath(paths)
   const socket = controlSocketPath(data)
   if (!socket) {
     throw new Failure(`The data folder's path is too long for a socket; set a shorter ${DATA_ENV}`)
   }
-  const logDir = logFolderPath({
-    platform: process.platform,
-    home: os.homedir(),
-    env: process.env,
-    cwd: process.cwd(),
-  })
+  const logDir = logFolderPath(paths)
   const workspace = await readWorkspaceBinding(data)
   if (workspace && WORKSPACE_MANAGED_COMMANDS.has(command.kind)) {
     throw new Failure('Manage this connection in My computers on the workspace')
   }
   const service: ServiceDeps = {
     platform: process.platform,
-    home: os.homedir(),
+    home,
     env: process.env,
     uid: process.getuid?.() ?? os.userInfo().uid,
     workspace: workspace !== null,
@@ -947,6 +933,14 @@ async function run(
 
   switch (command.kind) {
     case 'run': {
+      // Child processes cannot inherit a working directory that has been deleted.
+      try {
+        process.cwd()
+      } catch {
+        process.chdir(home)
+      }
+      const logs = await lstat(logDir).catch(() => null)
+      if (!logs?.isSymbolicLink()) await privateFolder(logDir)
       openProcessLog({
         dir: logDir,
         name: 'daemon',
@@ -955,27 +949,27 @@ async function run(
         prune: true,
       })
       logProcessFailures({ rejections: false })
-      const daemon = await startDaemon({
-        dataPath: data,
-        controlSocket: socket,
-        version,
-        bundleDir: __dirname,
-        env: process.env,
-        debug: command.debug,
-      })
-      await new Promise<void>((resolve) => {
-        const stop = (): void => void daemon.stop().then(resolve)
-        process.on('SIGTERM', stop)
-        process.on('SIGINT', stop)
-        process.on('SIGHUP', stop)
-      })
-      return 0
+      return runUntilStopped((signal) =>
+        startDaemon({
+          dataPath: data,
+          controlSocket: socket,
+          version,
+          bundleDir: __dirname,
+          env: process.env,
+          debug: command.debug,
+          signal,
+        }),
+      )
     }
 
     case 'status': {
       const status = await statusOf(socket)
       const signedIn = await statusAccount(data, workspace !== null)
-      out(status ? runningReport(status, signedIn) : stoppedReport(version, data, signedIn))
+      out(
+        status
+          ? runningReport(status, signedIn)
+          : stoppedReport(version, data, signedIn, (await inspectSettingsFile(data)).warning),
+      )
       return status ? 0 : 3
     }
 
@@ -1162,6 +1156,7 @@ async function run(
             }
           : undefined
       const installed = await installService(service, launch, data, guard)
+      for (const notice of installed.notices ?? []) out(`${notice}\n`)
       const started = await until(async () => {
         const status = await statusOf(socket)
         return status &&
@@ -1339,7 +1334,9 @@ async function main(argv: string[]): Promise<number> {
     return 0
   }
   if (command.kind === 'usage') {
-    process.stderr.write(`Tutti: ${command.message}. Run kettu --help for usage.\n`)
+    process.stderr.write(
+      `Tutti: ${escapeControlChars(command.message)}. Run kettu --help for usage.\n`,
+    )
     return 2
   }
   if (command.kind === 'mcp') return mcpBridge(command.args)
@@ -1353,12 +1350,14 @@ async function main(argv: string[]): Promise<number> {
   } catch (error) {
     const known =
       error instanceof Failure ||
+      error instanceof DaemonPathError ||
+      error instanceof ReportOutputError ||
+      isDiskRefusal(error) ||
       error instanceof AlreadyRunning ||
       error instanceof ServiceError ||
       error instanceof UpdateError
-    process.stderr.write(
-      `Tutti: ${known ? (error as Error).message : ((error as Error)?.stack ?? String(error))}\n`,
-    )
+    const detail = known ? (error as Error).message : ((error as Error)?.stack ?? String(error))
+    process.stderr.write(`Tutti: ${escapeControlChars(detail, { keepNewlines: true })}\n`)
     return error instanceof Failure ? error.code : 1
   }
 }
@@ -1472,7 +1471,9 @@ async function configSyncCli(
       case 'sync-now': {
         const state = await callControl(socket, 'sync.now', undefined, 60_000)
         out(syncStatusReport(state))
-        return state.status === 'error' ? 1 : 0
+        const blocker = syncBlocker(state, true)
+        if (blocker) throw new Failure(blocker)
+        return 0
       }
       case 'sync-set-enabled': {
         const state = await callControl(
@@ -1482,6 +1483,8 @@ async function configSyncCli(
           60_000,
         )
         out(syncStatusReport(state))
+        const warning = command.enabled && syncBlocker(state, false)
+        if (warning) process.stderr.write(`Tutti: ${escapeControlChars(warning)}\n`)
         return 0
       }
       case 'sync-set-domain': {

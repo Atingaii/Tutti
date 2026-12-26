@@ -241,7 +241,6 @@
 .kbf-mark--z span {
   font: 800 0.6em / 1 var(--ui-face);
   color: var(--text-tertiary);
-  animation: kbf-z calc(3s * var(--motion-scale)) ease-out infinite;
 }
 .kbf-mark--z span:first-child {
   left: 0;
@@ -251,7 +250,6 @@
   left: 45%;
   top: 0;
   font-size: 0.45em;
-  animation-delay: calc(1.5s * var(--motion-scale));
 }
 
 /* Quiet, as where many avatars sit together: every motion plays once, so a change of state still
@@ -262,7 +260,7 @@
 /* A resting figure replays its motions in beats (bot-figure.tsx); data-rest drops them for one
    frame so the next beat starts them again. The corner mark's entrance is left alone. */
 .kbf[data-rest] :is(.kbf__glow, .kbf__pose, .kbf__loop, .kbf__p, .kbf__a, .kbf__look, .kbf__eye),
-.kbf[data-rest] :is(.kbf__dot, .kbf-mark--z span, .kbf-mark__ping) {
+.kbf[data-rest] :is(.kbf__dot, .kbf-mark__ping) {
   animation-name: none !important;
 }
 :root:is([data-page-hidden], [data-window-blurred]) .kbf * {
@@ -281,7 +279,7 @@
 
 /* Each animal's own moves. */
 .kbf[data-fig='whale'][data-state='idle'] .kbf-tail > .kbf__a {
-  animation: kbf-sway calc(3.6s * var(--motion-scale)) ease-in-out infinite;
+  animation: kbf-sway-rest calc(3.6s * var(--motion-scale)) ease-in-out infinite;
 }
 .kbf[data-fig='whale'][data-state='working'] .kbf__loop {
   animation: kbf-swim calc(1s * var(--motion-scale)) ease-in-out infinite;
@@ -313,7 +311,7 @@
   animation: kbf-spoutBig calc(0.9s * var(--motion-scale)) ease-out 1 both;
 }
 .kbf[data-fig='fox'][data-state='idle'] .kbf-tail > .kbf__a {
-  animation: kbf-sway calc(3.6s * var(--motion-scale)) ease-in-out infinite;
+  animation: kbf-sway-rest calc(3.6s * var(--motion-scale)) ease-in-out infinite;
 }
 .kbf[data-fig='fox'][data-state='working'] .kbf-tail > .kbf__a {
   animation: kbf-wag calc(0.5s * var(--motion-scale)) ease-in-out infinite;
@@ -346,7 +344,7 @@
   transform: scaleY(0.45);
 }
 .kbf[data-fig='elephant'][data-state='idle'] .kbf-trunk > .kbf__a {
-  animation: kbf-sway calc(3.6s * var(--motion-scale)) ease-in-out infinite;
+  animation: kbf-sway-rest calc(3.6s * var(--motion-scale)) ease-in-out infinite;
 }
 .kbf[data-fig='elephant'][data-state='working'] .kbf-trunk > .kbf__a {
   animation: kbf-trunk calc(0.8s * var(--motion-scale)) ease-in-out infinite;
@@ -459,7 +457,7 @@
   transform: scaleX(0.9);
 }
 .kbf[data-fig='lion'][data-state='idle'] .kbf-tail > .kbf__a {
-  animation: kbf-sway calc(3.6s * var(--motion-scale)) ease-in-out infinite;
+  animation: kbf-sway-rest calc(3.6s * var(--motion-scale)) ease-in-out infinite;
 }
 .kbf[data-fig='lion'][data-state='working'] .kbf-mane > .kbf__a {
   animation: kbf-mane calc(0.8s * var(--motion-scale)) ease-in-out infinite;
@@ -487,7 +485,7 @@
 }
 .kbf[data-fig='turtle'][data-state='idle'] .kbf-flipFL > .kbf__a,
 .kbf[data-fig='turtle'][data-state='idle'] .kbf-flipFR > .kbf__a {
-  animation: kbf-sway calc(3s * var(--motion-scale)) ease-in-out infinite;
+  animation: kbf-sway-rest calc(3s * var(--motion-scale)) ease-in-out infinite;
 }
 .kbf[data-fig='turtle'][data-state='working'] .kbf__loop {
   animation: kbf-swim calc(1s * var(--motion-scale)) ease-in-out infinite;
@@ -512,7 +510,7 @@
   transform: scale(0.55);
 }
 .kbf[data-fig='snail'][data-state='idle'] .kbf-neck > .kbf__a {
-  animation: kbf-sway calc(3.6s * var(--motion-scale)) ease-in-out infinite;
+  animation: kbf-sway-rest calc(3.6s * var(--motion-scale)) ease-in-out infinite;
 }
 .kbf[data-fig='snail'][data-state='working'] .kbf__loop {
   animation: kbf-swim calc(0.8s * var(--motion-scale)) ease-in-out infinite;
@@ -599,7 +597,7 @@
 }
 .kbf[data-fig='penguin'][data-state='idle'] .kbf-flipL > .kbf__a,
 .kbf[data-fig='penguin'][data-state='idle'] .kbf-flipR > .kbf__a {
-  animation: kbf-sway calc(3.6s * var(--motion-scale)) ease-in-out infinite;
+  animation: kbf-sway-rest calc(3.6s * var(--motion-scale)) ease-in-out infinite;
 }
 .kbf[data-fig='bear'][data-state='idle'] .kbf-earR > .kbf__a {
   animation: kbf-twitch calc(5s * var(--motion-scale)) ease-in-out infinite;
@@ -945,6 +943,18 @@
     transform: scaleY(1.07) rotate(-4deg);
   }
 }
+@keyframes kbf-sway-rest {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  25% {
+    transform: rotate(-4deg);
+  }
+  75% {
+    transform: rotate(4deg);
+  }
+}
 @keyframes kbf-sway {
   0%,
   100% {
@@ -1048,19 +1058,6 @@
   }
   50% {
     transform: rotate(-18deg);
-  }
-}
-@keyframes kbf-z {
-  0% {
-    opacity: 0;
-    transform: translate(0, 3%);
-  }
-  30% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(4%, -8%);
   }
 }
 @keyframes kbf-mark-in {

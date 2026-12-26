@@ -255,6 +255,8 @@ export interface MarketSkill {
   version: string | null // the commit or the listing's version it was copied at; null for a folder
   agents: 'all' | AgentId[]
   on: boolean
+  /** Host-local project paths. Omitted for skills available in every project. */
+  projects?: McpProjects
 }
 
 /**

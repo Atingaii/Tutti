@@ -142,12 +142,14 @@ describe('RoutineTools directApply vs Strict permissions', () => {
     direct = false
     const pendingCreate = tools.call(caller, CREATE_ROUTINE, {
       name: 'Strict Check',
+      enabled: false,
       prompt: 'Check status',
       schedule: { kind: 'every', minutes: 60 },
     })
     await new Promise((r) => setTimeout(r, 10))
     expect(asks).toHaveLength(2)
     expect(asks[1]!.action).toBe('create')
+    expect(asks[1]!.routine.enabled).toBe(false)
     resolveAsk!({ decision: 'decline' })
     await pendingCreate
   })

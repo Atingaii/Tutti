@@ -1812,6 +1812,10 @@ export function parseGenUiActionNotice(text: string): GenUiActionNotice | null {
 }
 
 /** Validates a Tier-2 inline HTML micro-app payload before storing or rendering it in a sandbox. */
+export function hasNestedFrame(html: string): boolean {
+  return /<(?:iframe|frame|frameset|object|embed)(?=[\s/>])/i.test(html)
+}
+
 export function validateGenUiHtml(input: unknown): GenUiValidationResult<string> {
   if (typeof input !== 'string' || input.trim() === '') {
     return { ok: false, error: 'html must be a non-empty UTF-8 HTML string.' }
@@ -1821,6 +1825,9 @@ export function validateGenUiHtml(input: unknown): GenUiValidationResult<string>
       ok: false,
       error: `html exceeds ${GENUI_LIMITS.maxHtmlBytes} bytes (use create_artifact for larger pages).`,
     }
+  }
+  if (hasNestedFrame(input)) {
+    return { ok: false, error: 'An inline page cannot contain embedded frames.' }
   }
   if (/<script\b[^>]*\bsrc\s*=/i.test(input)) {
     return {

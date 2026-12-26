@@ -3,11 +3,14 @@
 
 import type { AgentId } from '@shared/agents'
 import type { InstalledTuttiPlugin, PluginPlan, PluginSource } from '@shared/plugins'
-import { toast } from '@renderer/components/ui/toast'
+import { dismissToast, toast, undoToast } from '@renderer/components/ui/toast'
 import { errorMessage } from '@renderer/lib/host'
 import { currentLocale, i18n } from '@renderer/lib/i18n'
 import type { HostScope } from '@renderer/stores/host-scope'
+import { resolveHostLabel } from '@renderer/stores/hosts'
 import { busyKey, setBusy } from '@renderer/stores/marketplace'
+import { openMarketplace, useViewStore } from '@renderer/stores/view'
+import { marketplaceScope } from '@renderer/stores/window-host'
 import { pluginTitle } from './plugin-model'
 
 // Bound to the namespace only: each call reads the language shown at the time.
@@ -27,9 +30,39 @@ export function sourceKey(source: PluginSource): string {
       : `kettu:${source.id}`
 }
 
-/** Reads a package without installing anything; the answer waits for the user's confirmation. */
-export function inspectPlugin(scope: HostScope, source: PluginSource): Promise<PluginPlan> {
-  return scope.request('plugins.inspect', { source })
+export function viewingMarketplace(scope: HostScope): boolean {
+  const { main } = useViewStore.getState()
+  return main.kind === 'marketplace' && marketplaceScope(main.hostId) === scope
+}
+
+export function closePluginReview(scope: HostScope, plan: PluginPlan): void {
+  scope.useMarketplaceStore.setState((s) => ({
+    pluginReviews: s.pluginReviews.filter((review) => review.plan !== plan),
+  }))
+}
+
+/** A background inspection can reopen its own computer for review, never approve the install. */
+export function pluginReviewNotice(scope: HostScope, plan: PluginPlan): () => void {
+  const name = pluginTitle(plan.contents, currentLocale())
+  const notice = undoToast(
+    {
+      title: t(plan.replaces ? 'plugin.install.replaceTitle' : 'plugin.install.title', { name }),
+      description: t('multi.target', { host: resolveHostLabel(scope.hostId) }),
+    },
+    {
+      label: t('multi.review'),
+      onClick: () => openMarketplace({ tab: 'plugins', hostId: scope.hostId }),
+    },
+    {
+      duration: Infinity,
+      onDismiss: () => {
+        if (viewingMarketplace(scope)) return
+        closePluginReview(scope, plan)
+        discardPlan(scope, plan.token)
+      },
+    },
+  )
+  return () => dismissToast(notice)
 }
 
 /** Forgets an inspected package the user did not install. */

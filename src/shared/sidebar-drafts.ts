@@ -34,8 +34,12 @@ export function isTrackableNewSessionDraftId(id: string): boolean {
   if (id.startsWith(NEW_SESSION_DRAFT_PREFIX + '[')) {
     try {
       const fields: unknown = JSON.parse(id.slice(NEW_SESSION_DRAFT_PREFIX.length))
-      if (!Array.isArray(fields) || !fields.every((v) => typeof v === 'string' && v.length > 0))
-        return false
+      if (!Array.isArray(fields)) return false
+      const valid = (value: unknown) => typeof value === 'string' && value.length > 0
+      if (fields.length === 5 && fields[2] === 'folder') {
+        return (fields[0] === null || valid(fields[0])) && fields.slice(1).every(valid)
+      }
+      if (!fields.every(valid)) return false
       return fields.length === 3
         ? fields[2] === 'new' || fields[2] === 'scratch'
         : fields.length === 4 && (fields[2] === 'project' || fields[2] === 'sub')

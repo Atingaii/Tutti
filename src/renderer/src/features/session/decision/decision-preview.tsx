@@ -14,6 +14,7 @@ import {
   ArrowRight01Icon,
   ArrowShrink01Icon,
   Layers01Icon,
+  SearchAddIcon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
@@ -25,6 +26,8 @@ import {
 } from '@shared/decision'
 import { GENUI_SANDBOX_CSP } from '@shared/genui'
 import { host } from '@renderer/lib/host'
+import { openViewer, useViewerStore } from '@renderer/stores/viewer'
+import type { ViewerItem } from '../media/viewer-items'
 import { useStoredImage } from '../media/stored-image'
 import { optionShortTag } from './helpers'
 
@@ -197,6 +200,70 @@ export const DecisionPreviewMedia = memo(function DecisionPreviewMedia({
   )
 })
 
+interface ImageChoice {
+  id: string
+  preview?: DecisionOptionPreview
+  label?: string
+  title?: string
+}
+
+function imageOf(choice: ImageChoice): ViewerItem | null {
+  const { preview } = choice
+  const hash = preview?.kind === 'image' ? preview.blob : preview?.pngBlob
+  if (!hash) return null
+  const name = choice.label ?? choice.title ?? ''
+  return {
+    key: `decision:${choice.id}:${hash}`,
+    source: { kind: 'stored', hash },
+    name: null,
+    alt: name,
+  }
+}
+
+/** Keep inspection independent of the choice, the swipe handle, and the Send action. */
+export function DecisionZoom({
+  sessionId,
+  option,
+  options,
+  position = 'corner',
+}: {
+  sessionId: string
+  option: ImageChoice
+  options: readonly ImageChoice[]
+  position?: 'cover' | 'left' | 'right' | 'corner'
+}) {
+  const { t } = useTranslation('session')
+  const item = imageOf(option)
+  if (!item) return null
+  const label = t('media.openImage', { name: item.alt })
+  return (
+    <button
+      type="button"
+      className="ks-dec__zoom"
+      data-position={position}
+      aria-label={label}
+      title={label}
+      data-viewer-key={item.key}
+      onClick={(event) => {
+        event.stopPropagation()
+        const gallery = options.flatMap((other) => imageOf(other) ?? [])
+        openViewer({
+          sessionId,
+          projectPath: null,
+          draft: null,
+          item,
+          gallery,
+          from: event.currentTarget,
+        })
+      }}
+    >
+      {position !== 'cover' && (
+        <HugeiconsIcon icon={SearchAddIcon} size={15} strokeWidth={1.9} aria-hidden />
+      )}
+    </button>
+  )
+}
+
 export interface DecisionCompareStageProps {
   sessionId: string
   options: readonly DecisionOption[]
@@ -273,7 +340,14 @@ export function DecisionCompareStage({
       return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || event.repeat || isTyping(event.target)) return
+      if (
+        event.code !== 'Space' ||
+        event.repeat ||
+        isTyping(event.target) ||
+        useViewerStore.getState().request ||
+        (event.target instanceof Element && event.target.closest('.ks-dec__zoom'))
+      )
+        return
       event.preventDefault()
       setPeekingCurrent(true)
     }
@@ -449,47 +523,56 @@ export function DecisionCompareStage({
       </div>
 
       {mode === 'swipe' && (
-        <div
-          ref={swipeBoxRef}
-          className={`ks-dec__swipe ${enlarged ? 'ks-dec__swipe--tall' : ''}`}
-          role="slider"
-          tabIndex={0}
-          aria-label={t('decision.swipeSlider')}
-          aria-valuemin={4}
-          aria-valuemax={96}
-          aria-valuenow={Math.round(swipePct)}
-          onPointerDown={onSwipePointerDown}
-          onPointerMove={onSwipePointerMove}
-          onKeyDown={onSwipeKeyDown}
-        >
-          <div className="ks-dec__swipe-layer">
-            <DecisionPreviewMedia
-              sessionId={sessionId}
-              option={leftOpt}
-              nativeTopLeft
-              nativeWidth={swipeRefWidth}
-            />
-          </div>
-          <div className="ks-dec__swipe-layer" style={{ clipPath: `inset(0 0 0 ${swipePct}%)` }}>
-            <DecisionPreviewMedia
-              sessionId={sessionId}
-              option={rightOpt}
-              nativeTopLeft
-              nativeWidth={swipeRefWidth}
-            />
-          </div>
-          <span className="ks-dec__swipe-tag" data-side="l">
-            {optionShortTag(leftOpt, options, currentLabel)}
-          </span>
-          <span className="ks-dec__swipe-tag" data-side="r">
-            {optionShortTag(rightOpt, options, currentLabel)}
-          </span>
-          <span className="ks-dec__swipe-bar" style={{ left: `${swipePct}%` }}>
-            <span className="ks-dec__swipe-knob" aria-hidden>
-              <HugeiconsIcon icon={ArrowLeft01Icon} size={11} strokeWidth={1.9} />
-              <HugeiconsIcon icon={ArrowRight01Icon} size={11} strokeWidth={1.9} />
+        <div className="ks-dec__zoom-host">
+          <div
+            ref={swipeBoxRef}
+            className={`ks-dec__swipe ${enlarged ? 'ks-dec__swipe--tall' : ''}`}
+            role="slider"
+            tabIndex={0}
+            aria-label={t('decision.swipeSlider')}
+            aria-valuemin={4}
+            aria-valuemax={96}
+            aria-valuenow={Math.round(swipePct)}
+            onPointerDown={onSwipePointerDown}
+            onPointerMove={onSwipePointerMove}
+            onKeyDown={onSwipeKeyDown}
+          >
+            <div className="ks-dec__swipe-layer">
+              <DecisionPreviewMedia
+                sessionId={sessionId}
+                option={leftOpt}
+                nativeTopLeft
+                nativeWidth={swipeRefWidth}
+              />
+            </div>
+            <div className="ks-dec__swipe-layer" style={{ clipPath: `inset(0 0 0 ${swipePct}%)` }}>
+              <DecisionPreviewMedia
+                sessionId={sessionId}
+                option={rightOpt}
+                nativeTopLeft
+                nativeWidth={swipeRefWidth}
+              />
+            </div>
+            <span className="ks-dec__swipe-tag" data-side="l">
+              {optionShortTag(leftOpt, options, currentLabel)}
             </span>
-          </span>
+            <span className="ks-dec__swipe-tag" data-side="r">
+              {optionShortTag(rightOpt, options, currentLabel)}
+            </span>
+            <span className="ks-dec__swipe-bar" style={{ left: `${swipePct}%` }}>
+              <span className="ks-dec__swipe-knob" aria-hidden>
+                <HugeiconsIcon icon={ArrowLeft01Icon} size={11} strokeWidth={1.9} />
+                <HugeiconsIcon icon={ArrowRight01Icon} size={11} strokeWidth={1.9} />
+              </span>
+            </span>
+          </div>
+          <DecisionZoom sessionId={sessionId} option={leftOpt} options={options} position="left" />
+          <DecisionZoom
+            sessionId={sessionId}
+            option={rightOpt}
+            options={options}
+            position="right"
+          />
         </div>
       )}
 
@@ -499,47 +582,49 @@ export function DecisionCompareStage({
             const picked = selectedId === opt.id
             const heading = decisionOptionHeading(opt, options)
             return (
-              <button
-                key={opt.id}
-                type="button"
-                className="ks-dec__col"
-                data-picked={picked}
-                disabled={readOnly}
-                onClick={() => !readOnly && onSelect(opt.id)}
-              >
-                <div className={`ks-dec__col-media ${enlarged ? 'ks-dec__col-media--tall' : ''}`}>
-                  <DecisionPreviewMedia sessionId={sessionId} option={opt} />
-                </div>
-                {enlarged ? (
-                  <div className="ks-dec__col-meta">
-                    <span className="ks-dec__radio" data-on={picked} aria-hidden />
-                    <div className="ks-dec__col-meta-text">
-                      <div className="ks-dec__opt-head">
-                        <b>{heading}</b>
-                        {opt.recommended && (
-                          <span className="ks-dec__rec">{t('decision.recommended')}</span>
+              <div key={opt.id} className="ks-dec__zoom-host">
+                <button
+                  type="button"
+                  className="ks-dec__col"
+                  data-picked={picked}
+                  disabled={readOnly}
+                  onClick={() => !readOnly && onSelect(opt.id)}
+                >
+                  <div className={`ks-dec__col-media ${enlarged ? 'ks-dec__col-media--tall' : ''}`}>
+                    <DecisionPreviewMedia sessionId={sessionId} option={opt} />
+                  </div>
+                  {enlarged ? (
+                    <div className="ks-dec__col-meta">
+                      <span className="ks-dec__radio" data-on={picked} aria-hidden />
+                      <div className="ks-dec__col-meta-text">
+                        <div className="ks-dec__opt-head">
+                          <b>{heading}</b>
+                          {opt.recommended && (
+                            <span className="ks-dec__rec">{t('decision.recommended')}</span>
+                          )}
+                        </div>
+                        <small>{opt.summary}</small>
+                        {picked && (
+                          <small className="ks-dec__opt-then">
+                            {t('decision.ifPicked', { then: opt.then })}
+                          </small>
                         )}
                       </div>
-                      <small>{opt.summary}</small>
-                      {picked && (
-                        <small className="ks-dec__opt-then">
-                          {t('decision.ifPicked', { then: opt.then })}
-                        </small>
+                      <span className="ks-dec__key" aria-hidden>
+                        {index + 1}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="ks-dec__col-cap">
+                      <span>{optionShortTag(opt, options, currentLabel)}</span>
+                      {opt.recommended && (
+                        <span className="ks-dec__rec">{t('decision.recommended')}</span>
                       )}
                     </div>
-                    <span className="ks-dec__key" aria-hidden>
-                      {index + 1}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="ks-dec__col-cap">
-                    <span>{optionShortTag(opt, options, currentLabel)}</span>
-                    {opt.recommended && (
-                      <span className="ks-dec__rec">{t('decision.recommended')}</span>
-                    )}
-                  </div>
-                )}
-              </button>
+                  )}
+                </button>
+                <DecisionZoom sessionId={sessionId} option={opt} options={options} />
+              </div>
             )
           })}
         </div>
@@ -548,6 +633,12 @@ export function DecisionCompareStage({
       {mode === 'flip' && (
         <div className={`ks-dec__flip ${enlarged ? 'ks-dec__flip--tall' : ''}`}>
           <DecisionPreviewMedia sessionId={sessionId} option={flipOption} />
+          <DecisionZoom
+            sessionId={sessionId}
+            option={flipOption}
+            options={options}
+            position="cover"
+          />
           {isPeeking && currentOpt && (
             <span className="ks-dec__flip-peek">{t('decision.peekingCurrent')}</span>
           )}

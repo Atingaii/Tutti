@@ -17,6 +17,7 @@ import {
   resolveAvatarLocalizedName,
   type AvatarPackAvatar,
   type AvatarPackState,
+  type MarketAvatarPackSample,
   type InstalledAvatarPack,
 } from '@shared/avatar-packs'
 import type { BotAvatarPalette } from '@shared/bots'
@@ -34,11 +35,11 @@ import {
 import { toast } from '@renderer/components/ui/toast'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { BotFigureMark } from '@renderer/features/bots/bot-figure'
+import { usePackImage } from '@renderer/features/bots/use-pack-image'
 import { errorMessage } from '@renderer/lib/host'
 import { isWeb } from '@renderer/lib/platform'
 import {
   avatarPackHostKey,
-  avatarPackAssetKey,
   EMPTY_AVATAR_PACKS,
   useAvatarPacksStore,
 } from '@renderer/stores/avatar-packs'
@@ -49,6 +50,7 @@ import { openBotEditor, setMarketplaceTab } from '@renderer/stores/view'
 import { formatPublisherLabel } from './discover-model'
 import { GetPill } from './discover-views'
 import { PublisherField } from './market-card'
+import { useCommunityArtwork } from './use-community-artwork'
 import { matchesText } from './model'
 import './avatar-packs.css'
 
@@ -78,17 +80,7 @@ function PackAvatarThumb({
   hostId?: string | null
   showMark?: boolean
 }) {
-  const targetRel = avatar.states[state] ?? avatar.states.idle
-  const cacheKey = avatarPackAssetKey(hostId, pack, targetRel)
-  const cached = useAvatarPacksStore((s) => s.assets[cacheKey])
-  const ensureAsset = useAvatarPacksStore((s) => s.ensureAsset)
-
-  useEffect(() => {
-    if (state === 'idle' && pack.previews?.[avatar.id]) return
-    if (!cached) void ensureAsset(pack.id, targetRel, hostId)
-  }, [state, pack.id, pack.previews, avatar.id, targetRel, cached, ensureAsset, hostId])
-
-  const src = (state === 'idle' ? pack.previews?.[avatar.id] : cached) ?? pack.previews?.[avatar.id]
+  const { ref, src } = usePackImage(hostId, pack, avatar, state)
   const style: CSSProperties = {
     ...(avatar.mode === 'tinted'
       ? TINTED_STYLE[avatar.defaultPalette ?? 'indigo']
@@ -98,6 +90,7 @@ function PackAvatarThumb({
 
   return (
     <span
+      ref={ref}
       className="mx-ap-tile"
       style={style}
       data-paused={state === 'paused' ? 'true' : undefined}
@@ -112,25 +105,86 @@ function PackAvatarThumb({
   )
 }
 
+function MarketSampleThumb({
+  publicVersion,
+  listing,
+  avatar,
+  state,
+}: {
+  publicVersion?: string
+  listing: string
+  avatar: MarketAvatarPackSample
+  state: AvatarPackState
+}) {
+  const { t } = useTranslation('marketplace')
+  const asset = avatar.states[state] ?? avatar.states.idle
+  const { ref, url, failed, retry } = useCommunityArtwork(
+    { id: listing, artworkHash: asset?.sha256 },
+    asset?.type,
+    publicVersion,
+  )
+  const [broken, setBroken] = useState<string | null>(null)
+  const style =
+    avatar.mode === 'tinted' ? TINTED_STYLE[avatar.palette ?? 'indigo'] : TINTED_STYLE.slate
+  const label = t('appearance.retrySample', { name: avatar.name })
+  return (
+    <span
+      ref={ref}
+      className="mx-ap-tile"
+      style={style}
+      title={avatar.name}
+      data-paused={state === 'paused' || undefined}
+    >
+      {url && broken !== url ? (
+        <img
+          src={url}
+          alt={avatar.name}
+          draggable={false}
+          decoding="async"
+          onError={() => setBroken(url)}
+        />
+      ) : failed || (url && broken === url) ? (
+        <button
+          type="button"
+          className="mx-ap-retry"
+          aria-label={label}
+          title={label}
+          onClick={() => {
+            setBroken(null)
+            retry()
+          }}
+        >
+          {t('appearance.retry')}
+        </button>
+      ) : (
+        <span className="mx-ap-loading" aria-hidden="true" />
+      )}
+    </span>
+  )
+}
+
 function StateDotsBar({
   value,
   onChange,
   compact = true,
+  states = AVATAR_PACK_STATES,
 }: {
   value: AvatarPackState
   onChange: (next: AvatarPackState) => void
   compact?: boolean
+  states?: readonly AvatarPackState[]
 }) {
   const { t } = useTranslation('marketplace')
   return (
     <div className="mx-ap-sdots" role="group" aria-label={t('appearance.previewStates')}>
-      {AVATAR_PACK_STATES.map((st) => (
+      {states.map((st) => (
         <button
           key={st}
           type="button"
           className="mx-ap-sdot"
           data-st={st}
           aria-pressed={value === st}
+          aria-label={t(`appearance.states.${st}`)}
           title={t(`appearance.states.${st}`)}
           onClick={() => onChange(st)}
         >
@@ -236,7 +290,7 @@ export function CommunityAvatarPackCard({
   const { t } = useTranslation('marketplace')
   const [previewState, setPreviewState] = useState<AvatarPackState>('idle')
   const { hostId } = useHostScope()
-  const summary = item.avatarPack
+  const summary = item.avatarPack ?? item.publicAvatarPack
   const sampleCount = summary?.count ?? 0
   const stateCount = summary?.states?.length ?? 1
 
@@ -262,24 +316,29 @@ export function CommunityAvatarPackCard({
               {t('multi.packPreview')}
             </span>
           ) : (
-            summary.sample.slice(0, 4).map((av) => (
-              <span
-                key={av.id}
-                className="mx-ap-tile"
-                style={
-                  av.mode === 'tinted' ? TINTED_STYLE[av.palette ?? 'indigo'] : TINTED_STYLE.slate
-                }
-              >
-                <span className="text-caption font-semibold uppercase">{av.name.slice(0, 2)}</span>
-              </span>
-            ))
+            summary.sample
+              .slice(0, 4)
+              .map((av) => (
+                <MarketSampleThumb
+                  publicVersion={item.avatarPack ? undefined : (item.version ?? undefined)}
+                  key={av.id}
+                  listing={item.id}
+                  avatar={av}
+                  state={previewState}
+                />
+              ))
           )}
         </div>
-        {installedPack && (
+        {installedPack || (summary?.sample.length && stateCount > 1) ? (
           <div className="mx-ap-card__states">
-            <StateDotsBar value={previewState} onChange={setPreviewState} compact />
+            <StateDotsBar
+              value={previewState}
+              onChange={setPreviewState}
+              compact
+              states={installedPack?.states ?? summary?.states}
+            />
           </div>
-        )}
+        ) : null}
       </div>
       <div className="mx-ap-card__body">
         <div className="mx-ap-card__head">
@@ -760,7 +819,7 @@ export function AppearanceDiscoverView({
     setLocalSub(next)
     onFilterChange?.(next)
   }
-  const [busyId, setBusyId] = useState<string | null>(null)
+  const busy = useAvatarPacksStore((s) => s.installingByHost[hKey])
   const [detailPack, setDetailPack] = useState<InstalledAvatarPack | null>(null)
   const [applyTarget, setApplyTarget] = useState<{
     pack: InstalledAvatarPack
@@ -783,31 +842,29 @@ export function AppearanceDiscoverView({
   const canInstall = useAvatarPacksStore(
     (s) => s.failedByHost[hKey] === false && !s.loadingByHost[hKey],
   )
-  const [confirm, setConfirm] = useState<CommunityItem | null>(null)
-  const candidate = canInstall
-    ? communityAvatarPacks.find(
-        (i) =>
-          i.id === confirm?.id &&
-          i.handle === confirm.handle &&
-          i.version === confirm.version &&
-          i.official === confirm.official,
-      )
-    : null
+  const [confirm, setConfirm] = useState<(CommunityItem & { owner: string }) | null>(null)
+  const candidate =
+    canInstall && confirm?.owner === hKey
+      ? communityAvatarPacks.find(
+          (i) =>
+            i.id === confirm?.id &&
+            i.handle === confirm.handle &&
+            i.version === confirm.version &&
+            i.official === confirm.official,
+        )
+      : null
   const avatarCount = communityAvatarPacks.length || (includeLocal ? installedPacks.length : 0)
   const showAvatars = sub === 'all' || sub === 'avatars'
   const showThemes = sub === 'all' || sub === 'themes'
 
   const handleInstall = async (item: CommunityItem) => {
-    if (!canInstall || busyId) return
+    if (!canInstall || busy?.has(item.id)) return
     setConfirm(null)
-    setBusyId(item.id)
     try {
-      const pack = await installMarketplace(item.id, scope.hostId)
+      const pack = await installMarketplace(item.id, scope.hostId, item.version ?? undefined)
       toast(t('appearance.installedToast', { name: pack.name }))
     } catch (error) {
       toast(errorMessage(error), undefined, { tone: 'warning' })
-    } finally {
-      setBusyId(null)
     }
   }
 
@@ -861,12 +918,14 @@ export function AppearanceDiscoverView({
                 const installed = installedByListing.get(item.id)
                 return (
                   <CommunityAvatarPackCard
-                    key={item.id}
+                    key={JSON.stringify([hKey, item.id, item.version])}
                     item={item}
                     installedPack={installed}
-                    busy={busyId === item.id}
+                    busy={busy?.has(item.id) === true}
                     onInstall={
-                      canInstall && item.avatarPack && !busyId ? () => setConfirm(item) : undefined
+                      canInstall && item.avatarPack && !busy?.has(item.id)
+                        ? () => setConfirm({ ...item, owner: hKey })
+                        : undefined
                     }
                     onOpenInstalled={() => {
                       if (installed) setDetailPack(installed)

@@ -52,6 +52,7 @@ export interface DirectListenerOptions {
   /** The folder of the web client's built files, for browsers; null in a build without one. */
   webRoot?: string | null
   firstBytesTimeoutMs?: number
+  checkAddressesMs?: number
   /** Backoff delays (ms) for retrying transient `EADDRINUSE` binds; defaults to `PORT_IN_USE_RETRY_DELAYS_MS`. */
   retryDelaysMs?: readonly number[]
 }
@@ -107,13 +108,17 @@ export class DirectListener {
   /** Reads the interfaces again and tells devices when the addresses changed; retries failed binds. */
   checkAddresses(): void {
     if (this.stopped) return
-    if (
-      this.listener === null &&
-      this.lastSettings?.enabled === true &&
-      this.failure !== null &&
-      this.failure.reason !== 'not_permitted'
-    ) {
-      void this.apply(this.lastSettings)
+    const settings = this.lastSettings
+    if (!this.listener) {
+      if (
+        settings?.enabled &&
+        this.failure &&
+        this.failure.reason !== 'not_permitted' &&
+        !this.retryTimer
+      ) {
+        const generation = this.retryGeneration
+        this.changes = this.changes.then(() => this.applyNow(settings, generation))
+      }
       return
     }
     this.refresh()
@@ -182,14 +187,21 @@ export class DirectListener {
     } catch (error) {
       if (this.stopped || generation !== this.retryGeneration) return
       const code = (error as NodeJS.ErrnoException).code
-      this.options.log('warn', `Direct connections cannot listen on port ${port}: ${code}`)
       const reason =
         code === 'EADDRINUSE'
           ? 'port_in_use'
           : code === 'EACCES' || code === 'EPERM'
             ? 'not_permitted'
             : 'other'
+      if (
+        this.current.state !== 'failed' ||
+        this.current.port !== port ||
+        this.current.reason !== reason
+      ) {
+        this.options.log('warn', `Direct connections cannot listen on port ${port}: ${code}`)
+      }
       this.failure = { state: 'failed', port, reason }
+      if (reason !== 'not_permitted') this.watch()
       this.refresh()
       if (reason === 'port_in_use') {
         this.schedulePortRetry(settings, generation)
@@ -204,8 +216,17 @@ export class DirectListener {
     this.listener = listener
     this.boundPort = typeof address === 'object' && address ? address.port : port
     this.retryAttempt = 0
-    this.timer = setInterval(() => this.checkAddresses(), CHECK_ADDRESSES_MS)
+    this.watch()
     this.refresh()
+  }
+
+  // Adapted from https://github.com/KettuAI/Kettu/blob/v0.1.109/src/remote-host/direct.ts
+  private watch(): void {
+    this.timer = setInterval(
+      () => this.checkAddresses(),
+      this.options.checkAddressesMs ?? CHECK_ADDRESSES_MS,
+    )
+    this.timer.unref?.()
   }
 
   private listen(port: number): Promise<Server> {

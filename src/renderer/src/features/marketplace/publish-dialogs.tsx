@@ -12,6 +12,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import type { PublishPlan } from '@shared/agent-host'
 import {
+  confirmsWithdrawal,
   HANDLE,
   LISTING_ABOUT_CHARS,
   LISTING_DESCRIPTION_CHARS,
@@ -714,10 +715,16 @@ export function ListingDialogs({
         confirm={t('published.dialogs.withdraw.confirm')}
         action={async () => {
           if (dialog?.kind !== 'withdraw') return
-          await scope.request('market.withdrawVersion', {
+          const updated = await scope.request('market.withdrawVersion', {
             id: dialog.listing.id,
             version: dialog.version,
           })
+          // Older hosts forward the listing without checking the returned version status.
+          if (!confirmsWithdrawal(updated, dialog.listing.id, dialog.version)) {
+            throw new Error(
+              t('published.dialogs.withdraw.unconfirmed', { version: dialog.version }),
+            )
+          }
           toast(
             t('published.toast.withdrawn', { name: dialog.listing.name, version: dialog.version }),
             undefined,

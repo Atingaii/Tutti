@@ -284,11 +284,34 @@ describeUnix('Linux systemd service operations', () => {
     // Non-bus failure must not try --machine, and rollback reloads the restored unit.
     expect(calls.map((call) => [call.command, ...call.args])).toEqual([
       ['systemctl', '--user', 'daemon-reload'],
+      ['systemctl', '--user', 'is-enabled', SYSTEMD_UNIT],
       ['systemctl', '--user', 'enable', SYSTEMD_UNIT],
       ['systemctl', '--user', 'restart', SYSTEMD_UNIT],
       ['systemctl', '--user', 'daemon-reload'],
     ])
   })
+
+  it.each(['fresh', 'disabled', 'enabled'])(
+    'preserves autostart when restart fails for a %s installation',
+    async (state) => {
+      let enabled = state === 'enabled'
+      const { deps, dir } = makeDeps({}, ({ args }) => {
+        if (args.includes('is-enabled')) {
+          return { ...OK, code: enabled ? 0 : 1, stdout: enabled ? 'enabled\n' : 'disabled\n' }
+        }
+        if (args.includes('enable')) enabled = true
+        if (args.includes('disable')) enabled = false
+        if (args.includes('restart')) return { ...OK, code: 1, stderr: 'restart failed' }
+        return OK
+      })
+      if (state !== 'fresh') {
+        await mkdir(dir, { recursive: true })
+        await writeFile(serviceFile(deps), systemdUnit(COMMAND))
+      }
+      await expect(installService(deps, COMMAND, root)).rejects.toThrow('restart failed')
+      expect(enabled).toBe(state === 'enabled')
+    },
+  )
 
   it('restores the unit without restarting if work starts while systemd reloads', async () => {
     const { deps, calls } = makeDeps({}, () => OK)
@@ -447,6 +470,7 @@ WantedBy=default.target
     expect(expectedUnit).toContain('KETTU_DAEMON_DATA=/srv/kettu data')
     expect(calls.filter((call) => call.command === 'systemctl').map((call) => call.args)).toEqual([
       ['--user', 'daemon-reload'],
+      ['--user', 'is-enabled', SYSTEMD_UNIT],
       ['--user', 'enable', SYSTEMD_UNIT],
       ['--user', 'restart', SYSTEMD_UNIT],
     ])
@@ -462,6 +486,7 @@ WantedBy=default.target
     expect(expectedSameVersionUnit).toContain('OOMPolicy=continue')
     expect(calls.filter((call) => call.command === 'systemctl').map((call) => call.args)).toEqual([
       ['--user', 'daemon-reload'],
+      ['--user', 'is-enabled', SYSTEMD_UNIT],
       ['--user', 'enable', SYSTEMD_UNIT],
       ['--user', 'restart', SYSTEMD_UNIT],
     ])
@@ -1110,6 +1135,15 @@ describeUnix('macOS LaunchAgent service operations', () => {
 })
 
 describeUnix('runTool', () => {
+  it('preserves the last service setting after more than 1 MiB of output', async () => {
+    const result = await runTool(process.execPath, [
+      '-e',
+      'process.stdout.write("x".repeat(2 * 1024 * 1024) + "\\nXDG_DATA_HOME=/example\\n")',
+    ])
+    expect(result.code).toBe(0)
+    expect(result.stdout.endsWith('\nXDG_DATA_HOME=/example\n')).toBe(true)
+  })
+
   it('captures zero and non-zero exit codes accurately', async () => {
     const ok = await runTool(process.execPath, ['-e', 'process.stdout.write("hello")'])
     expect(ok).toEqual({ code: 0, stdout: 'hello', stderr: '' })

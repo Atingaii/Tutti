@@ -10,12 +10,17 @@ import {
   type InstalledAvatarPack,
 } from '@shared/avatar-packs'
 import {
+  BOT_AVATAR_EXT,
+  BOT_AVATAR_TARGET_PX,
+  encodeSquareAvatar,
+  type EncodedSquareAvatar,
+} from '@shared/bot-avatar-image'
+import {
   BOT_AVATAR_MAX_BYTES,
   BOT_AVATAR_PALETTES,
   BOT_AVATAR_PRESETS,
   botAvatarPreset,
   type BotAvatar as BotAvatarSpec,
-  type BotAvatarMimeType,
   type BotAvatarPalette,
 } from '@shared/bots'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -24,6 +29,7 @@ import {
   EMPTY_AVATAR_PACKS,
   useAvatarPacksStore,
 } from '@renderer/stores/avatar-packs'
+import { installedPreview, usePackImage } from './use-pack-image'
 import { openMarketplace } from '@renderer/stores/view'
 import { botHost } from '@renderer/lib/host'
 import { Button } from '@renderer/components/ui/button'
@@ -57,10 +63,28 @@ const TINTED_TILE_STYLE: Record<BotAvatarPalette, CSSProperties> = {
   plum: { backgroundColor: 'var(--bot-avatar-plum-bg)', color: 'var(--bot-avatar-plum-fg)' },
 }
 
-export interface PendingAvatarUpload {
-  mimeType: BotAvatarMimeType
-  dataBase64: string
-  previewUrl: string
+function PackTile({
+  pack,
+  avatar,
+  hostId,
+  name,
+  style,
+}: {
+  pack: InstalledAvatarPack
+  avatar: AvatarPackAvatar
+  hostId: string | null
+  name: string
+  style: CSSProperties
+}) {
+  const { ref, src } = usePackImage(hostId, pack, avatar, 'idle')
+  return (
+    <span ref={ref} className="kbe-origami-btn__img overflow-hidden block" style={style}>
+      {src && <img src={src} alt={name} draggable={false} className="h-full w-full object-cover" />}
+    </span>
+  )
+}
+
+export interface PendingAvatarUpload extends EncodedSquareAvatar {
   winkfold?: string
 }
 
@@ -72,36 +96,47 @@ export interface PendingPackAvatarSelection {
   previewUrl: string | null
 }
 
-/** Center-crops an uploaded image to 160x160 and compresses it to <= 64 KB on canvas. */
+function drawSquareCanvas(bitmap: ImageBitmap, size: number): HTMLCanvasElement | null {
+  const side = Math.min(bitmap.width, bitmap.height)
+  const sx = Math.floor((bitmap.width - side) / 2)
+  const sy = Math.floor((bitmap.height - side) / 2)
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, size, size)
+  return canvas
+}
+
+function canvasHasTransparency(canvas: HTMLCanvasElement): boolean {
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return true
+  try {
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i]! < 255) return true
+    }
+    return false
+  } catch {
+    // If pixel access is restricted, keep alpha rather than risk flattening it into JPEG.
+    return true
+  }
+}
+
 async function compressSquareAvatar(file: File): Promise<PendingAvatarUpload | null> {
   const bitmap = await createImageBitmap(file)
   try {
-    const side = Math.min(bitmap.width, bitmap.height)
-    const sx = Math.floor((bitmap.width - side) / 2)
-    const sy = Math.floor((bitmap.height - side) / 2)
-    const target = 160
-    const canvas = document.createElement('canvas')
-    canvas.width = target
-    canvas.height = target
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return null
-    ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, target, target)
-
-    const attempts: Array<{ mime: BotAvatarMimeType; quality: number }> = [
-      { mime: 'image/webp', quality: 0.85 },
-      { mime: 'image/webp', quality: 0.65 },
-      { mime: 'image/jpeg', quality: 0.75 },
-      { mime: 'image/jpeg', quality: 0.5 },
-    ]
-    for (const attempt of attempts) {
-      const dataUrl = canvas.toDataURL(attempt.mime, attempt.quality)
-      const base64 = dataUrl.split(',')[1] ?? ''
-      const approxBytes = Math.ceil((base64.length * 3) / 4)
-      if (approxBytes > 0 && approxBytes <= BOT_AVATAR_MAX_BYTES) {
-        return { mimeType: attempt.mime, dataBase64: base64, previewUrl: dataUrl }
-      }
-    }
-    return null
+    const primary = drawSquareCanvas(bitmap, BOT_AVATAR_TARGET_PX)
+    if (!primary) return null
+    return encodeSquareAvatar({
+      hasTransparency: () => canvasHasTransparency(primary),
+      toDataURL: (size, mime, quality) => {
+        const canvas = size === BOT_AVATAR_TARGET_PX ? primary : drawSquareCanvas(bitmap, size)
+        return canvas?.toDataURL(mime, quality) ?? ''
+      },
+    })
   } finally {
     bitmap.close()
   }
@@ -234,7 +269,7 @@ export function AvatarPicker({
         return
       }
       onUploadReady(compressed)
-      onChange({ kind: 'image', file: 'avatar.webp' })
+      onChange({ kind: 'image', file: `avatar.${BOT_AVATAR_EXT[compressed.mimeType]}` })
     } catch {
       if (ticket === selection.current) setUploadError(t('avatar.uploadTooLarge'))
     }
@@ -244,7 +279,7 @@ export function AvatarPicker({
     selection.current++
     onUploadReady(null)
     const palette = av.mode === 'tinted' ? (av.defaultPalette ?? currentPalette) : undefined
-    const previewUrl = pack.previews?.[av.id] ?? null
+    const previewUrl = installedPreview(hostId, pack, av)
     if (onPackSelect) {
       onPackSelect({
         packId: pack.id,
@@ -274,7 +309,7 @@ export function AvatarPicker({
           avatarId: av.id,
           mode: av.mode,
           palette,
-          previewUrl: pack.previews?.[av.id] ?? null,
+          previewUrl: installedPreview(hostId, pack, av),
         })
       }
       onChange({ ...value, palette })
@@ -425,7 +460,6 @@ export function AvatarPicker({
                     const active =
                       value.kind === 'pack' && value.packId === pack.id && value.avatarId === av.id
                     const avName = resolveAvatarLocalizedName(av.name, av.locales, i18n.language)
-                    const previewUrl = pack.previews?.[av.id]
                     const tileStyle =
                       av.mode === 'tinted'
                         ? TINTED_TILE_STYLE[currentPalette]
@@ -440,19 +474,13 @@ export function AvatarPicker({
                         onClick={() => pickPackCharacter(pack, av)}
                         className="kbe-origami-btn"
                       >
-                        <span
-                          className="kbe-origami-btn__img overflow-hidden block"
+                        <PackTile
+                          hostId={hostId}
+                          pack={pack}
+                          avatar={av}
+                          name={avName}
                           style={tileStyle}
-                        >
-                          {previewUrl ? (
-                            <img
-                              src={previewUrl}
-                              alt={avName}
-                              draggable={false}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : null}
-                        </span>
+                        />
                         <span className="kbe-origami-btn__name">{avName}</span>
                       </button>
                     )

@@ -92,6 +92,7 @@ import {
   type InheritedEffort,
   type SessionChoices,
 } from './config'
+import { LimitsSessionTracker } from './limits-session'
 import {
   ClaudeMapper,
   DEFAULT_CONTEXT_WINDOW,
@@ -118,9 +119,11 @@ import { findClaudeTranscript } from '../prompt-cache'
 import { readSettings } from '../settings-file'
 import { removeFlagSettings, writeFlagSettings, writeMcpConfig } from './flag-settings'
 import { buildOfficialClaudeIsolationEnv } from '../providers/adapters'
+import { claudeModelsOn } from '../providers/gateway'
 import { folderHooks, heldEnv, heldHelpers } from './project-hooks'
 import { declaredServers } from './project-mcp'
 import {
+  claudeGatewayAddress,
   configuredClaudeAccount,
   effectiveClaudeEnv,
   hasClaudeAuthToken,
@@ -841,6 +844,7 @@ export class ClaudeConnection implements AgentConnection {
   /** Detected or observed Claude Code CLI version used for capability gating. */
   private cliVersion: string | null = null
   private readonly sessions = new Map<string, Session>()
+  private readonly limitsSessions = new LimitsSessionTracker()
   private readonly targets = new Map<string, SessionTarget>()
   private readonly pending = new Map<string, Pending>()
   private readonly unregistered = new Set<string>()
@@ -1456,8 +1460,8 @@ export class ClaudeConnection implements AgentConnection {
     const previous = this.sessions.get(sessionId)
     if (previous) void this.stop(previous)
     const hidden = options.hidden
-    const bare = hidden === 'sample' || hidden === 'titles'
-    const sources = hidden === 'titles' || hidden === 'limits' || bare ? [] : USER_SOURCES
+    const bare = hidden === 'sample' || hidden === 'titles' || hidden === 'side'
+    const sources = hidden === 'limits' || bare ? [] : USER_SOURCES
     const settings = await this.settings(cwd, sources)
     const cliPlatform: Platform =
       this.context.platform ??
@@ -1594,7 +1598,11 @@ export class ClaudeConnection implements AgentConnection {
     // `modelOverrides`, `model`) custom gateway models are missing from `init.models` and pinned
     // or fallback lightweight model picks fail.
     let forwardedUserSettings: Record<string, unknown> | null = null
-    if (bare || hidden === 'limits') {
+    if (
+      (bare || hidden === 'limits') &&
+      !options.providerLaunch &&
+      !options.officialProviderIsolation
+    ) {
       const forwarded = hiddenUserSettings((await this.settings(cwd, ['user'])).values)
       forwardedUserSettings = forwarded
       Object.assign(flags, forwarded)
@@ -1619,6 +1627,15 @@ export class ClaudeConnection implements AgentConnection {
       ...settings.values,
       env: { ...baseSettingsEnv, ...flagEnv },
     }
+    const gatewayAddress =
+      !options.providerLaunch &&
+      !options.officialProviderIsolation &&
+      (!hidden || hidden === 'options')
+        ? claudeGatewayAddress(env as Env, effectiveTitleSettings, cliPlatform)
+        : null
+    const gateway = gatewayAddress
+      ? this.context.hooks.gatewayModels?.(gatewayAddress).catch(() => null)
+      : null
     session.titleConfig = {
       customGateway:
         Boolean(options.providerLaunch) ||
@@ -1717,7 +1734,7 @@ export class ClaudeConnection implements AgentConnection {
       versionAtLeast(this.cliVersion, CLAUDE_PROMPT_SUGGESTIONS_MIN_VERSION)
     session.suggestionsEnabled = promptSuggestions
     const queryOptions: QueryOptions = {
-      cwd,
+      cwd: options.resolveClaudeCwd ? await options.resolveClaudeCwd(cwd) : cwd,
       ...(!bare && options.additionalDirectories?.length
         ? { additionalDirectories: [...options.additionalDirectories] }
         : {}),
@@ -1774,7 +1791,7 @@ export class ClaudeConnection implements AgentConnection {
               preset: 'claude_code',
               ...(prompts.length > 0 && !bare ? { append: prompts.join('\n\n') } : {}),
             },
-      // Hidden utility sessions (`sample`, `titles`) get no tools or user MCP servers at all.
+      // Hidden utility sessions and side forks get no tools or user MCP servers.
       tools: bare ? [] : { type: 'preset', preset: 'claude_code' },
       ...(bare ? { strictMcpConfig: true } : {}),
       ...(allowedTools.length > 0 && !bare ? { allowedTools } : {}),
@@ -1876,15 +1893,8 @@ export class ClaudeConnection implements AgentConnection {
       const accountSettings = forwardedUserSettings ?? (held ? {} : settings.values)
       this.reportAccount(init.account, accountSettings)
     }
-    session.models = init.models ?? []
-    const model =
-      options.providerLaunch?.claudeFlagEnv?.ANTHROPIC_MODEL ??
-      (typeof settings.values.model === 'string'
-        ? settings.values.model
-        : typeof flags.model === 'string'
-          ? flags.model
-          : (this.env.ANTHROPIC_MODEL ?? null))
-    session.choices.model = settingsModel(session.models, model)
+    session.models = claudeModelsOn(init.models ?? [], await gateway)
+    session.choices.model = settingsModel(session.models, session.titleConfig.configuredModel)
     if (typeof settings.values.effortLevel === 'string') {
       session.choices.effort = settings.values.effortLevel
     }
@@ -2026,6 +2036,7 @@ export class ClaudeConnection implements AgentConnection {
 
   private handle(session: Session, message: SdkMessage): void {
     if (session.quiet) return
+    this.limitsSessions.note(session, message)
     let turn = session.turn
     if (message.type === 'system') {
       const system = message as SystemMessage
@@ -3593,10 +3604,7 @@ export class ClaudeConnection implements AgentConnection {
   async readLimits(): Promise<PlanLimit[]> {
     // Reported again even when unchanged, since the reader may have forgotten it.
     this.account = null
-    // A session on a model provider answers for the provider, not the agent's own sign-in.
-    const open = [...this.sessions.values()].find(
-      (session) => session.query && !session.stale && !session.options.providerLaunch,
-    )
+    const open = this.limitsSessions.pick(this.sessions.values())
     let temporary: Session | null = null
     if (!open) {
       try {
@@ -3620,7 +3628,7 @@ export class ClaudeConnection implements AgentConnection {
       const answer = await query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
         skipBehaviors: true,
       })
-      return mapUsageLimits(answer, Date.now())
+      return this.limitsSessions.tagLimits(open, mapUsageLimits(answer, Date.now()))
     } catch (error) {
       this.context.hooks.log(
         'warn',

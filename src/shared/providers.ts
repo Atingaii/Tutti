@@ -128,6 +128,7 @@ export type ProviderConnectionState =
 export type ProviderErrorKind =
   | 'auth_invalid'
   | 'auth_forbidden'
+  | 'region_unavailable'
   | 'insufficient_balance'
   | 'rate_limited'
   | 'invalid_address'

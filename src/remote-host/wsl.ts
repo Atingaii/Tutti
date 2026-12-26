@@ -8,7 +8,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createReadStream, existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
-import { Duplex, type Writable } from 'node:stream'
+import { Duplex, type Readable, type Writable } from 'node:stream'
 import { MAX_FAILURE_DETAIL } from '@shared/remote/hosts'
 import type { DirectAddress } from '@shared/remote/protocol'
 import type { Transport } from '@shared/remote/transport'
@@ -84,6 +84,31 @@ const MAX_OUTPUT = 256 * 1024
 const WSL_MARK = 'kettu-wsl'
 const CLEANUP_TIMEOUT_MS = 10_000
 
+// Keep bytes until the process ends. A read can split a UTF-8 or UTF-16 character.
+function outputTail(stream: Readable): () => string {
+  const chunks: Buffer[] = []
+  let length = 0
+  stream.on('data', (chunk: Buffer) => {
+    if (!chunk.length) return
+    if (chunk.length >= MAX_OUTPUT) {
+      chunks.length = 0
+      chunks.push(Buffer.from(chunk.subarray(-MAX_OUTPUT)))
+      length = MAX_OUTPUT
+      return
+    }
+    chunks.push(chunk)
+    length += chunk.length
+    while (length > MAX_OUTPUT) {
+      const first = chunks[0]!
+      const trim = Math.min(first.length, length - MAX_OUTPUT)
+      if (trim === first.length) chunks.shift()
+      else chunks[0] = first.subarray(trim)
+      length -= trim
+    }
+  })
+  return () => decodeWslBuffer(Buffer.concat(chunks, length))
+}
+
 const keepEnd = (kept: string, chunk: string): string => {
   const joined = kept + chunk
   return joined.length <= MAX_OUTPUT ? joined : joined.slice(-MAX_OUTPUT)
@@ -155,10 +180,8 @@ export function runWsl(
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    const stdoutChunks: Buffer[] = []
-    const stderrChunks: Buffer[] = []
-    let stdoutLen = 0
-    let stderrLen = 0
+    const readStdout = outputTail(child.stdout)
+    const readStderr = outputTail(child.stderr)
     let settled = false
 
     const done = (result: WslRun | null): void => {
@@ -174,8 +197,8 @@ export function runWsl(
     }
     const timer = setTimeout(() => {
       killWslChildTree(child)
-      const stdout = decodeWslBuffer(Buffer.concat(stdoutChunks))
-      const stderr = decodeWslBuffer(Buffer.concat(stderrChunks))
+      const stdout = readStdout()
+      const stderr = readStderr()
       done({
         code: null,
         stdout,
@@ -185,20 +208,6 @@ export function runWsl(
     }, options.timeoutMs)
 
     options.signal?.addEventListener('abort', abort, { once: true })
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdoutChunks.push(chunk)
-      stdoutLen += chunk.length
-      while (stdoutLen > MAX_OUTPUT && stdoutChunks.length > 1) {
-        stdoutLen -= stdoutChunks.shift()!.length
-      }
-    })
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderrChunks.push(chunk)
-      stderrLen += chunk.length
-      while (stderrLen > MAX_OUTPUT && stderrChunks.length > 1) {
-        stderrLen -= stderrChunks.shift()!.length
-      }
-    })
     child.stdin.on('error', () => {})
     child.once('error', (error: NodeJS.ErrnoException) =>
       done({
@@ -209,8 +218,8 @@ export function runWsl(
       }),
     )
     child.once('close', (code) => {
-      const stdout = decodeWslBuffer(Buffer.concat(stdoutChunks))
-      const stderr = decodeWslBuffer(Buffer.concat(stderrChunks))
+      const stdout = readStdout()
+      const stderr = readStderr()
       done({
         code,
         stdout,
@@ -293,8 +302,8 @@ function pipeFileToWsl(
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
-    const stdoutChunks: Buffer[] = []
-    const stderrChunks: Buffer[] = []
+    const readStdout = outputTail(child.stdout)
+    const readStderr = outputTail(child.stderr)
     let settled = false
     let source: ReturnType<typeof createReadStream> | null = null
 
@@ -314,8 +323,8 @@ function pipeFileToWsl(
     const timer = setTimeout(() => {
       source?.destroy()
       killWslChildTree(child)
-      const stdout = decodeWslBuffer(Buffer.concat(stdoutChunks))
-      const stderr = decodeWslBuffer(Buffer.concat(stderrChunks))
+      const stdout = readStdout()
+      const stderr = readStderr()
       done({
         code: null,
         stdout,
@@ -325,8 +334,6 @@ function pipeFileToWsl(
     }, options.timeoutMs)
 
     options.signal?.addEventListener('abort', abort, { once: true })
-    child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
-    child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
     child.stdin.on('error', () => {})
     child.once('error', (error: NodeJS.ErrnoException) =>
       done({
@@ -337,8 +344,8 @@ function pipeFileToWsl(
       }),
     )
     child.once('close', (code) => {
-      const stdout = decodeWslBuffer(Buffer.concat(stdoutChunks))
-      const stderr = decodeWslBuffer(Buffer.concat(stderrChunks))
+      const stdout = readStdout()
+      const stderr = readStderr()
       done({
         code,
         stdout,

@@ -8,6 +8,13 @@ import { servedHtml, type CanvasPage } from '@shared/artifact-page'
 import { SANDBOX_VIEWER_PREFIX } from '@shared/artifact-policy'
 import { eachStartTag, type SourceAttribute } from '@shared/artifact-source'
 import { VIEWER_PREFIX, viewerPage, type ArtifactTypeInfo } from '@shared/artifact-types'
+import {
+  cssImports,
+  cssUrls,
+  moduleImports,
+  type NextReference,
+  type Reference,
+} from '@shared/inline-html-refs'
 import type { Locale } from '@shared/locale'
 import type { SandboxShimConfig } from './sandbox-shim'
 
@@ -15,11 +22,6 @@ import type { SandboxShimConfig } from './sandbox-shim'
 export const MAX_INLINE_ASSET_BYTES = 4 * 1024 * 1024
 
 const SKIP_SCHEME = /^(?:https?:|\/\/|data:|blob:|mailto:|tel:|javascript:|about:|#)/i
-const CSS_IMPORT_RE =
-  /@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)|"([^"]+)"|'([^']+)')([^;]*);/gi
-const CSS_URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]+))\s*\)/gi
-const STATIC_IMPORT_RE = /\b((?:import|export)\s+(?:[\s\S]*?\s+from\s+)?)(["'])([^"']+)\2/g
-const DYNAMIC_IMPORT_RE = /\b(import\s*\(\s*)(["'])([^"']+)\2(\s*\))/g
 
 /** Returns the directory prefix of a path (empty at root, trailing '/' for subdirectories). */
 export function dirOf(filePath: string): string {
@@ -83,20 +85,17 @@ function escapeAttrValue(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 }
 
-/** Sequentially replaces every regex match using an async replacer. */
-async function replaceAsync(
+async function rewriteReferences(
   text: string,
-  pattern: RegExp,
-  replacer: (match: RegExpExecArray) => Promise<string>,
+  next: NextReference,
+  rewrite: (ref: Reference) => Promise<string | null>,
 ): Promise<string> {
-  const regex = new RegExp(pattern.source, pattern.flags)
   let out = ''
   let last = 0
-  for (let m = regex.exec(text); m; m = regex.exec(text)) {
-    out += text.slice(last, m.index)
-    out += await replacer(m)
-    last = m.index + m[0].length
-    if (m[0].length === 0) regex.lastIndex++
+  for (let ref = next(0); ref; ref = next(ref.end)) {
+    out += text.slice(last, ref.index)
+    out += (await rewrite(ref)) ?? text.slice(ref.index, ref.end)
+    last = ref.end
   }
   return last === 0 ? text : out + text.slice(last)
 }
@@ -111,24 +110,22 @@ export async function rewriteCss(
   visited = new Set<string>(),
 ): Promise<string> {
   const baseDir = dirOf(cssPath)
-  const inlinedImports = await replaceAsync(css, CSS_IMPORT_RE, async (match) => {
-    const raw = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? ''
-    const media = (match[6] ?? '').trim()
-    const target = resolveArtifactPath(baseDir, raw, files)
-    if (!target || visited.has(target)) return match[0]
+  const inlinedImports = await rewriteReferences(css, cssImports(css), async (ref) => {
+    const media = ref.suffix.trim()
+    const target = resolveArtifactPath(baseDir, ref.target, files)
+    if (!target || visited.has(target)) return null
     const imported = await readText(target)
-    if (imported === null) return match[0]
+    if (imported === null) return null
     const nextVisited = new Set(visited)
     nextVisited.add(target)
     const rewritten = await rewriteCss(imported, target, files, readText, readDataUrl, nextVisited)
     return media ? `@media ${media} {\n${rewritten}\n}` : rewritten
   })
-  return replaceAsync(inlinedImports, CSS_URL_RE, async (match) => {
-    const raw = match[1] ?? match[2] ?? match[3] ?? ''
-    const target = resolveArtifactPath(baseDir, raw, files)
-    if (!target) return match[0]
+  return rewriteReferences(inlinedImports, cssUrls(inlinedImports), async (ref) => {
+    const target = resolveArtifactPath(baseDir, ref.target, files)
+    if (!target) return null
     const url = await readDataUrl(target)
-    return url ? `url("${url}")` : match[0]
+    return url ? `url("${url}")` : null
   })
 }
 
@@ -167,16 +164,9 @@ async function rewriteModuleJs(
     return encoded
   }
 
-  const afterStatic = await replaceAsync(code, STATIC_IMPORT_RE, async (match) => {
-    const [, prefix, quote, specifier] = match
-    const url = await resolveDep(specifier!)
-    return url ? `${prefix}${quote}${url}${quote}` : match[0]
-  })
-
-  return replaceAsync(afterStatic, DYNAMIC_IMPORT_RE, async (match) => {
-    const [, prefix, quote, specifier, suffix] = match
-    const url = await resolveDep(specifier!)
-    return url ? `${prefix}${quote}${url}${quote}${suffix}` : match[0]
+  return rewriteReferences(code, moduleImports(code), async ({ prefix, quote, target }) => {
+    const url = await resolveDep(target)
+    return url ? `${prefix}${quote}${url}${quote}` : null
   })
 }
 

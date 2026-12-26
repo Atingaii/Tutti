@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -261,6 +261,55 @@ describe('kettu proxy reporting, credential redaction, and ownRelay NO_PROXY (#5
 })
 
 describe('kettu proxy live control and offline settings.json execution (#5159)', () => {
+  it.each(['{', '[]', '{"version":9999}'])(
+    'leaves unsupported settings intact on an offline proxy write with %s',
+    async (text) => {
+      const dataPath = await makeTempDir('tutti-proxy-')
+      const file = path.join(dataPath, 'settings.json')
+      await writeFile(file, text)
+      await expect(
+        runProxyCommand({
+          socketPath: path.join(dataPath, 'missing.sock'),
+          dataPath,
+          command: { kind: 'proxy-off' },
+          env: {},
+        }),
+      ).rejects.toMatchObject({ code: 'unavailable' })
+      expect(await readFile(file, 'utf8')).toBe(text)
+    },
+  )
+
+  it('refuses proxy addresses the daemon cannot use before changing settings', async () => {
+    const { socketPath } = await startProxyControl({
+      'proxy.set': async () => {
+        throw new Error('unexpected request')
+      },
+    })
+    for (const url of [
+      'http://proxy.test:0',
+      'http://proxy.test/extra',
+      'socks4://proxy.test:1080',
+    ]) {
+      await expect(
+        callControl(socketPath, 'proxy.set', {
+          proxy: { mode: 'custom', url, noProxy: '' },
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_params' })
+    }
+  })
+
+  it('keeps a malformed proxy value out of status and warnings', () => {
+    const report = buildProxyReport(
+      { mode: 'environment' },
+      { HTTPS_PROXY: 'private-value@/invalid' },
+      null,
+      false,
+    )
+    expect(report.warning).toContain('HTTPS_PROXY')
+    expect(report.effectiveUrl).toBeNull()
+    expect(JSON.stringify(report)).not.toContain('private-value')
+  })
+
   it('calls proxy.get and proxy.set over the control socket when the daemon is running', async () => {
     let current: ProxySettings = { mode: 'environment' }
     const env: NodeJS.ProcessEnv = { HTTPS_PROXY: 'http://127.0.0.1:7890' }

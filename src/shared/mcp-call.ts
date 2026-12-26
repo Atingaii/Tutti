@@ -39,6 +39,97 @@ export function mcpCallsOf(title: string): McpCall[] | null {
   return calls.every((call) => call !== null) ? calls : null
 }
 
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.1.109/src/shared/mcp-call.ts
+export function parseJsonToolInput(raw: string | undefined): Record<string, unknown> | null {
+  return asObjectRecord(raw)
+}
+
+const RUN_PREFIX = /^run\s+/i
+const AGY_FLAT_MCP = /^mcp_([^_\s]+)_(\S+)$/
+
+function nonEmptyTrimmed(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed !== '' ? trimmed : null
+}
+
+export interface DisplayMcpCalls {
+  calls: McpCall[]
+  /** False for unverified legacy single-underscore `mcp_kettu_*` titles to avoid Tutti spoofing. */
+  allowKettuLookup: boolean
+  /** Inner arguments extracted when unwrapping a legacy `call_mcp_tool` / gateway wrapper. */
+  unwrappedArgs?: Record<string, unknown>
+}
+
+/**
+ * Resolves MCP tool calls for display, supporting canonical titles (`mcp__<server>__<tool>`,
+ * `kettu: <tool>`, OpenCode lists) as well as legacy/unnormalized Antigravity titles
+ * (`Run mcp_<server>_<tool>`, `Run mcp__<server>__<tool>`, `Run call_mcp_tool`).
+ * Security-sensitive callers must continue using `mcpCallOf` / `workflowToolOfCall`.
+ */
+export function displayMcpCallsOf(title: string, rawInput?: string): DisplayMcpCalls | null {
+  const canonical = mcpCallsOf(title)
+  if (canonical) return { calls: canonical, allowKettuLookup: true }
+
+  const trimmed = title.trim()
+  const bare = trimmed.replace(RUN_PREFIX, '')
+  if (bare !== trimmed) {
+    const stripped = mcpCallOf(bare)
+    if (stripped) return { calls: [stripped], allowKettuLookup: true }
+  }
+
+  if (bare === 'call_mcp_tool') {
+    const input = parseJsonToolInput(rawInput)
+    if (input) {
+      const server =
+        nonEmptyTrimmed(input.ServerName) ??
+        nonEmptyTrimmed(input.serverName) ??
+        nonEmptyTrimmed(input.server_name)
+      const tool =
+        nonEmptyTrimmed(input.ToolName) ??
+        nonEmptyTrimmed(input.toolName) ??
+        nonEmptyTrimmed(input.tool_name)
+      if (server && tool) {
+        const rawInner = 'Arguments' in input ? input.Arguments : input.arguments
+        const innerArgs =
+          rawInner === undefined || rawInner === null ? {} : (asObjectRecord(rawInner) ?? {})
+        if (server === KETTU_SERVER && tool === GATEWAY_TOOL_NAME) {
+          const gwTool = nonEmptyTrimmed(innerArgs.tool)
+          const gwArgs =
+            innerArgs.arguments !== undefined && innerArgs.arguments !== null
+              ? asObjectRecord(innerArgs.arguments)
+              : null
+          if (gwTool && gwArgs) {
+            const gwServer = nonEmptyTrimmed(innerArgs.server) ?? KETTU_SERVER
+            return {
+              calls: [{ server: gwServer, tool: gwTool, direct: true }],
+              allowKettuLookup: true,
+              unwrappedArgs: gwArgs,
+            }
+          }
+        }
+        return {
+          calls: [{ server, tool, direct: true }],
+          allowKettuLookup: true,
+          unwrappedArgs: innerArgs,
+        }
+      }
+    }
+  }
+
+  // The host leaves a flat name bare when it found no single server for it, so none is shown.
+  const flat = bare !== trimmed ? AGY_FLAT_MCP.exec(bare) : null
+  if (flat) {
+    const server = flat[1]!
+    const tool = flat[2]!
+    return {
+      calls: [{ server, tool, direct: true }],
+      allowKettuLookup: server !== KETTU_SERVER,
+    }
+  }
+  return null
+}
+
 /** The workflow tools on Tutti's MCP server that render as dedicated cards in a thread. */
 export const WORKFLOW_CARD_TOOLS = {
   start: 'suggest_workflow',

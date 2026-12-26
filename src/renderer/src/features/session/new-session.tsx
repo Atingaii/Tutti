@@ -23,6 +23,7 @@ import { StarLine } from '@renderer/features/github-star/star-prompts'
 import type { TuttiRole, Project, SessionSummary, StartNotice } from '@shared/agent-host'
 import type { GitStatus, RepositorySummary } from '@shared/git'
 import { harnessOf } from '@shared/agents'
+import { applyRememberedEffort } from '@shared/effort'
 import {
   buildProviderEffortOption,
   encodeProviderModelChoice,
@@ -228,6 +229,7 @@ import {
   canStart,
   menuAgents,
   noAgentCanStart,
+  providerStartEffort,
   startValues,
   type NoAgentReason,
 } from './new-session/start-options'
@@ -316,6 +318,7 @@ export function NewSessionView({
   const agentId = installed ? chosenId : null
   const draftKey = newSessionDraftId({
     projectPath: startPath,
+    projectOwner: project?.path,
     noProject: noProject || !!parent?.scratch,
     hostId,
     parentId,
@@ -521,6 +524,8 @@ function DraftComposer({
   // A sub-session of a session started with No project shares its parent's scratch folder.
   const inScratch = noProject || !!parent?.scratch
   const projectPath = parent?.projectPath ?? (noProject ? null : (folder ?? project?.path ?? null))
+  const projectOwner =
+    !parent && !inScratch && project && projectPath !== project.path ? project.path : undefined
   const folderMissing =
     !inScratch && !!project && !!projectPath && isFolderMissing(project, projectPath)
   const sending = useRef(false)
@@ -867,13 +872,21 @@ function DraftComposer({
       displayProvider.protocol,
     )
     if (built?.id === PROVIDER_EFFORT_ID && !status?.customProviderEffort) return undefined
-    return built && isSelect(built) ? built : undefined
+    if (!built || !isSelect(built)) return undefined
+    return pickedEffort === undefined
+      ? applyRememberedEffort(
+          built,
+          cachedEntry?.rememberedEfforts,
+          encodeProviderModelChoice(displayProvider.providerId, displayProvider.model),
+        )
+      : built
   }, [
     agentId,
     displayProvider,
     rawEffort,
     hostProviders,
     pickedEffort,
+    cachedEntry?.rememberedEfforts,
     status?.customProviderEffort,
   ])
   const menuConfig = useMemo(() => {
@@ -960,9 +973,11 @@ function DraftComposer({
   // agent reports for it and the send only adopts it.
   useEffect(() => {
     prepareFor(
-      agentId && ready && agentsRead && !signIn ? { hostId, agentId, projectPath, parentId } : null,
+      agentId && ready && agentsRead && !signIn
+        ? { hostId, agentId, projectPath, projectOwner, parentId }
+        : null,
     )
-  }, [hostId, agentId, ready, agentsRead, signIn, projectPath, parentId])
+  }, [hostId, agentId, ready, agentsRead, signIn, projectPath, projectOwner, parentId])
 
   // Without a folder nothing is prepared, so an agent with no options cached reads them once, and
   // the menu lists its models before a project is chosen.
@@ -1106,7 +1121,12 @@ function DraftComposer({
           if (native.category === 'thought_level' || native.category === 'model')
             delete options[native.id]
         }
-        if (effort && typeof effort.value === 'string') options[effort.id] = effort.value
+        const value = providerStartEffort(
+          effort,
+          pickedEffort,
+          startingTask || entry?.rememberedEfforts === undefined,
+        )
+        if (effort && value !== undefined) options[effort.id] = value
       }
       if (startingTask && (workflow || marketTarget)) {
         const sourceConfig = preparedList ?? entry?.config ?? config ?? undefined
@@ -1363,7 +1383,7 @@ function DraftComposer({
         role?.ref ?? null,
         hostId,
         paneId,
-        { draft: draftKey, text: baseText },
+        { draft: draftKey, text: baseText, ...(projectOwner ? { projectOwner } : {}) },
         providerArg,
       )
       if (aiGenerateMode) await request
@@ -1491,9 +1511,9 @@ function DraftComposer({
     switchTarget(buildHostTargetChange(next, nextPath), () => chooseNewSessionHost(next, nextPath))
   }
 
-  const chooseProject = (nextPath: string | null, nextHost?: string | null) => {
-    switchTarget(buildProjectTargetChange(nextPath, nextHost), () =>
-      chooseNewSessionProject(nextPath, nextHost),
+  const chooseProject = (nextPath: string | null, nextHost?: string | null, within?: string) => {
+    switchTarget(buildProjectTargetChange(nextPath, nextHost, within), () =>
+      chooseNewSessionProject(nextPath, nextHost, within),
     )
   }
 
@@ -1607,11 +1627,11 @@ function DraftComposer({
     modelOptionId,
     pendingOptions,
   }: UnifiedModelPick): void => {
-    for (const [optId, optVal] of Object.entries(pendingOptions)) {
-      setOption(hostId, nextAgentId, optId, optVal)
-    }
     if (modelOptionId && modelValue !== null) {
       setOption(hostId, nextAgentId, modelOptionId, modelValue)
+    }
+    for (const [optId, optVal] of Object.entries(pendingOptions)) {
+      setOption(hostId, nextAgentId, optId, optVal)
     }
     if (nextAgentId !== agentId) {
       choose(nextAgentId)
@@ -1824,7 +1844,9 @@ function DraftComposer({
                       <SourceFolderMenu
                         project={project}
                         folder={projectPath}
-                        onChoose={(nextFolder) => chooseProject(nextFolder)}
+                        onChoose={(nextFolder) =>
+                          chooseProject(nextFolder, undefined, project?.path)
+                        }
                       />
                     )}
                   </>

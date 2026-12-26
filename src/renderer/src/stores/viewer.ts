@@ -10,6 +10,8 @@ export interface ViewerRequest {
   /** The composer draft whose images follow the thread's. */
   draft: string | null
   item: ViewerItem
+  /** A comparison keeps its options together even if this thread page is not loaded. */
+  gallery?: readonly ViewerItem[]
   /** The item's place, which the item grows from; focus returns to what had it before. */
   from: HTMLElement | null
   /** 'media' uses the dark lightbox scrim; 'canvas' uses a frameless theme-matched vector canvas. */

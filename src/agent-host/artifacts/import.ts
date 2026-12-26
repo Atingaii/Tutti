@@ -7,10 +7,10 @@ import path from 'node:path'
 import {
   ARTIFACT_ENTRY,
   ARTIFACT_PATH_CHARS,
-  artifactPathProblem,
   caseClash,
   DISK_FILE_BYTES,
   isHtmlPath,
+  newArtifactPathProblem,
   VERSION_BYTES,
   VERSION_FILES,
 } from '@shared/artifact-files'
@@ -146,8 +146,9 @@ async function listFolder(root: string): Promise<Found[] | { failed: 'too_many' 
         const failed = await walk(file, `${at}/`)
         if (failed) return failed
       } else if (entry.isFile()) {
-        if (artifactPathProblem(at) !== null) return 'bad_name'
-        if (found.length >= VERSION_FILES) return 'too_many'
+        if (newArtifactPathProblem(at) !== null) return 'bad_name'
+        // The generated canvas overview is removed before the final file count.
+        if (found.length > VERSION_FILES) return 'too_many'
         found.push({ path: at, file })
       }
     }
@@ -194,10 +195,14 @@ async function readFolder(root: string): Promise<ImportRead> {
   }
   const title = importTitle(html, path.basename(root))
   const canvas = files.find((f) => f.path === CANVAS_FILE)
-  if (!canvas) return { files, title, pages: countPages(html) }
+  if (!canvas) {
+    if (files.length > VERSION_FILES) return { failed: 'too_many' }
+    return { files, title, pages: countPages(html) }
+  }
   // A canvas is checked as any write of it is; the overview Tutti wrote when it went out is not
   // part of it, while a page of its own may be named index.html.
   const kept = isCanvasOverview(html) ? files.filter((f) => f.path !== ARTIFACT_ENTRY) : files
+  if (kept.length > VERSION_FILES) return { failed: 'too_many' }
   try {
     const doc = parseCanvasDoc(text(canvas.data) ?? '')
     if (missingPageFiles(doc, (at) => kept.some((f) => f.path === at)).length > 0) {

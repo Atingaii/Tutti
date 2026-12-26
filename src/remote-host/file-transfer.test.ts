@@ -106,7 +106,7 @@ async function setupFileTransferEnv(peers?: import('@shared/remote/p2p').PeerSys
   service.register(router)
 
   const server = new RemoteServer({
-    ...(peers && { peers: () => peers, workspaceAccess: () => true }),
+    ...(peers && { peers: () => peers }),
     staticKey: hostKey,
     devices,
     activity,
@@ -2656,18 +2656,28 @@ describe('HostFileTransferService leading-space paths (#7228) and long download 
   })
 })
 
-it.each(['legacy', 'direct', 'broken', 'missing'])(
-  'authenticates a workspace file lane without replacing control (%s)',
+it.each(['legacy', 'direct', 'broken', 'missing', 'managed', 'legacy peer'])(
+  'authenticates a file lane without replacing control (%s)',
   async (mode) => {
     const { HostLink, hello } = await import('@shared/remote/link')
     const { WebDataLane } = await import('@shared/remote/web-data-lane')
     const { loadWorkspacePeers } = await import('./peers')
-    const system = await loadWorkspacePeers(() => {})
+    const managed = mode === 'managed' || mode === 'legacy peer'
+    let attempts = 0
+    const system = managed
+      ? {
+          create() {
+            attempts++
+            throw new Error('Unexpected WebRTC connection')
+          },
+        }
+      : await loadWorkspacePeers(() => {})
     expect(system).not.toBeNull()
     const peers = { create: system!.create, stun: () => [] }
     const { server, hostKey, deviceKey, remoteFilesDir } = await setupFileTransferEnv(
       mode === 'legacy' ? undefined : peers,
     )
+    if (mode === 'managed') server.options.workspaceAccess = () => true
     const file = path.join(remoteFilesDir, 'data.bin')
     const expected = Buffer.alloc(800 * 1024, 42)
     await writeFile(file, expected)
@@ -2682,6 +2692,7 @@ it.each(['legacy', 'direct', 'broken', 'missing'])(
       hello: hello({ kind: 'web', version: '1.0.0', platform: 'macos' }),
       dial,
       bulk: dial,
+      managedRoster: managed,
       peers: mode === 'missing' ? null : peers,
     })
     if (mode === 'broken')
@@ -2694,6 +2705,16 @@ it.each(['legacy', 'direct', 'broken', 'missing'])(
     try {
       link.start()
       await expect.poll(() => link.state.kind).toBe('connected')
+      if (managed) {
+        expect(link.welcomeFeatures.includes('p2p-data')).toBe(mode === 'legacy peer')
+        await expect(link.request('forwards.listPorts', undefined)).resolves.toEqual([])
+        await expect(
+          link.request('settings.update', { patch: { remote: { allowUserForwards: true } } }),
+        ).rejects.toMatchObject({ code: 'forbidden' })
+        await expect(data.openStream({ kind: 'core', service: 'forward' })).rejects.toMatchObject({
+          code: 'forbidden',
+        })
+      }
       const { stream, routeKind } = await data.openStream(
         { kind: 'core', service: 'file-transfer' },
         { meta: { op: 'pull-file', path: file } },
@@ -2708,7 +2729,13 @@ it.each(['legacy', 'direct', 'broken', 'missing'])(
         stream.onClose((e) => reject(e ?? new Error('closed')))
       })
       expect(sha256Hex(received.subarray(received.indexOf(10) + 1))).toBe(sha256Hex(expected))
+      if (managed) {
+        await expect(data.openStream({ kind: 'core', service: 'ports' })).rejects.toMatchObject({
+          code: 'forbidden',
+        })
+      }
       expect(routeKind).toBe(mode === 'direct' ? 'p2p' : 'workspace')
+      expect(attempts).toBe(0)
       expect(server.workspaceRoutes()).toEqual({ west: 1 })
       expect(link.state.kind).toBe('connected')
       await stream.end()

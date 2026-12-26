@@ -12,7 +12,7 @@ import type {
 } from '@shared/agent-host'
 import { hostConnections } from '@renderer/lib/host-connections'
 import { ARTIFACT_ID, artifactRef } from '@shared/artifacts'
-import { portErrorCode } from '@shared/port-rpc'
+import { portErrorCode, PortRequestError } from '@shared/port-rpc'
 import { DEVICE_ID } from '@shared/remote/device'
 import type {
   TerminalEvent,
@@ -33,6 +33,8 @@ const sessionHosts = new Map<string, string>()
 
 /** The other host an attachment was added on, for the requests that name it by id. */
 const attachmentHosts = new Map<string, string>()
+// An in-flight upload or removal must not restore a route after its host was forgotten.
+const attachmentRequests = new Map<string, { pending: number }>()
 
 /** The other host a terminal runs on, learned from what that host says of it. */
 const terminalHosts = new Map<string, string>()
@@ -146,6 +148,8 @@ export function forgetSessionHost(sessionId: string): void {
 /** Forgets every session of a host this computer no longer connects to. */
 export function forgetHostSessions(hostId: string): void {
   for (const [sessionId, on] of sessionHosts) if (on === hostId) sessionHosts.delete(sessionId)
+  attachmentRequests.delete(hostId)
+  for (const [id, on] of attachmentHosts) if (on === hostId) attachmentHosts.delete(id)
   for (const [id, on] of terminalHosts) if (on === hostId) terminalHosts.delete(id)
   for (const [id, on] of artifactHosts) {
     if (on === hostId && artifactHosts.delete(id)) saveArtifactHosts()
@@ -402,9 +406,28 @@ export function hostAt<M extends HostMethod>(
       return result
     })
   }
-  return hostConnections()
-    .request(hostId, method, toHost(method, params, 0))
-    .then((result) => fromHost(hostId, method, result) as HostResult<M>)
+  const reply = hostConnections().request(hostId, method, toHost(method, params, 0))
+  if (method !== 'attachments.add' && method !== 'attachments.remove') {
+    return reply.then((result) => fromHost(hostId, method, result) as HostResult<M>)
+  }
+  const requests = attachmentRequests.get(hostId) ?? { pending: 0 }
+  requests.pending++
+  attachmentRequests.set(hostId, requests)
+  return reply
+    .then((result) => {
+      if (attachmentRequests.get(hostId) !== requests) {
+        throw new PortRequestError({ code: 'host_offline', message: i18n.t('errors.hostOffline') })
+      }
+      if (method === 'attachments.remove') {
+        const { id } = params as HostParams<'attachments.remove'>
+        if (attachmentHosts.get(id) === hostId) attachmentHosts.delete(id)
+      }
+      return fromHost(hostId, method, result) as HostResult<M>
+    })
+    .finally(() => {
+      if (--requests.pending === 0 && attachmentRequests.get(hostId) === requests)
+        attachmentRequests.delete(hostId)
+    })
 }
 
 export interface ShowOnHostsDeps {
@@ -471,6 +494,11 @@ export function toHost(method: string, params: unknown, depth: number): unknown 
     if (
       typeof value === 'string' &&
       (key === 'projectPath' ||
+        (key === 'projectOwner' &&
+          (method === 'sessions.create' || method === 'sessions.prepare') &&
+          'projectPath' in params &&
+          typeof params.projectPath === 'string' &&
+          hostOfPath(value) === hostOfPath(params.projectPath)) ||
         (key === 'project' && method.startsWith('memory.')) ||
         ((key === 'folderPath' || key === 'filePath') && method === 'attachments.add') ||
         ((key === 'path' || key === 'before') && isProjectCall(method)) ||

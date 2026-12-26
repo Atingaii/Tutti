@@ -7,6 +7,7 @@ import {
   CheckmarkBadge01Icon,
   Flowchart01Icon,
   PaintBoardIcon,
+  LayoutTable01Icon,
   PlugSocketIcon,
   PuzzleIcon,
   SparklesIcon,
@@ -49,7 +50,7 @@ export function TuttiMark() {
   return <OfficialBadge label={t('community.kettu')} />
 }
 
-export type ItemKind = 'mcp' | 'plugin' | 'skill' | 'workflow' | 'theme' | 'avatarPack'
+export type ItemKind = 'mcp' | 'plugin' | 'skill' | 'workflow' | 'theme' | 'avatarPack' | 'card'
 
 const KIND_ICON: Record<ItemKind, IconSvgElement> = {
   mcp: PlugSocketIcon,
@@ -58,6 +59,7 @@ const KIND_ICON: Record<ItemKind, IconSvgElement> = {
   workflow: Flowchart01Icon,
   theme: PaintBoardIcon,
   avatarPack: PaintBoardIcon,
+  card: LayoutTable01Icon,
 }
 
 /** The kind of an item behind its kind's glyph; a plugin's behind the mark of its harness. */

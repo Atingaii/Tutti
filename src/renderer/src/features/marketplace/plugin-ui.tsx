@@ -644,20 +644,20 @@ export function PluginRowAction({
   const reading = useSourceReading(source)
   if (plugin) return <InstalledCheck name={name} onOpen={onOpen} />
   return (
-    <>
-      <Button
-        size="md"
-        variant="secondary"
-        loading={reading}
-        aria-label={t('row.action', { action: t('row.install'), name })}
-        onClick={() =>
-          void install.start(source, { meta: { publisher: item.handle, official: item.official } })
-        }
-      >
-        {t('row.install')}
-      </Button>
-      {install.dialogs}
-    </>
+    <Button
+      size="md"
+      variant="secondary"
+      loading={reading}
+      aria-label={t('row.action', {
+        action: reading ? t('bundle.preparing') : t('row.install'),
+        name,
+      })}
+      onClick={() =>
+        void install.start(source, { meta: { publisher: item.handle, official: item.official } })
+      }
+    >
+      {reading ? t('bundle.preparing') : t('row.install')}
+    </Button>
   )
 }
 
@@ -689,19 +689,16 @@ export function PluginListingAction({
     )
   }
   return (
-    <>
-      <Button
-        loading={reading}
-        onClick={() =>
-          void install.start(source, {
-            meta: { publisher: listing.handle, official: listing.official },
-          })
-        }
-      >
-        {t('row.install')}
-      </Button>
-      {install.dialogs}
-    </>
+    <Button
+      loading={reading}
+      onClick={() =>
+        void install.start(source, {
+          meta: { publisher: listing.handle, official: listing.official },
+        })
+      }
+    >
+      {reading ? t('bundle.preparing') : t('row.install')}
+    </Button>
   )
 }
 

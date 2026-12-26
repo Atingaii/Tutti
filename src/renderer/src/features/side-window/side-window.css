@@ -1,0 +1,114 @@
+/* Adapted from https://github.com/KettuAI/Kettu/commit/e41eaf87c */
+.ks-side-area {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+.ks-side-window {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  contain: layout style;
+  border-radius: var(--radius-xl);
+  background: var(--bg-raised);
+  box-shadow:
+    0 0 0 var(--hairline) var(--border-subtle),
+    var(--elevation-dialog);
+  pointer-events: auto;
+}
+.ks-side-window[data-dragging] {
+  user-select: none;
+  cursor: grabbing;
+}
+.ks-side__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: calc(40px * var(--spacing-scale));
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-bottom: var(--hairline) solid var(--border-subtle);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.ks-side-window[data-dragging] .ks-side__head {
+  cursor: grabbing;
+}
+.ks-side__title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ui-size);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ks-side-window .kc-scroll {
+  padding: var(--space-3);
+}
+.ks-side-window .kc-foot {
+  flex: none;
+  max-height: 60%;
+  overflow: auto;
+}
+.ks-side-window .kc-hint {
+  display: none;
+}
+.ks-side-window .kc-empty {
+  padding-bottom: 0;
+}
+/* Its edges and corners, a little outside it. */
+.ks-side__edge {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+.ks-side__edge[data-edge='n'],
+.ks-side__edge[data-edge='s'] {
+  inset-inline: 12px;
+  height: 8px;
+  cursor: ns-resize;
+}
+.ks-side__edge[data-edge='w'],
+.ks-side__edge[data-edge='e'] {
+  inset-block: 12px;
+  width: 8px;
+  cursor: ew-resize;
+}
+.ks-side__edge[data-edge='n'] {
+  top: -4px;
+}
+.ks-side__edge[data-edge='s'] {
+  bottom: -4px;
+}
+.ks-side__edge[data-edge='w'] {
+  left: -4px;
+}
+.ks-side__edge[data-edge='e'] {
+  right: -4px;
+}
+.ks-side__edge:is([data-edge='nw'], [data-edge='ne'], [data-edge='sw'], [data-edge='se']) {
+  width: 16px;
+  height: 16px;
+}
+.ks-side__edge:is([data-edge='nw'], [data-edge='se']) {
+  cursor: nwse-resize;
+}
+.ks-side__edge:is([data-edge='ne'], [data-edge='sw']) {
+  cursor: nesw-resize;
+}
+.ks-side__edge:is([data-edge='nw'], [data-edge='ne']) {
+  top: -5px;
+}
+.ks-side__edge:is([data-edge='sw'], [data-edge='se']) {
+  bottom: -5px;
+}
+.ks-side__edge:is([data-edge='nw'], [data-edge='sw']) {
+  left: -5px;
+}
+.ks-side__edge:is([data-edge='ne'], [data-edge='se']) {
+  right: -5px;
+}

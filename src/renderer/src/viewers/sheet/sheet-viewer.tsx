@@ -3,7 +3,7 @@
 // of its own, read only. A print lays every sheet out as a table.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Cancel01Icon } from '@hugeicons/core-free-icons'
+import { Cancel01Icon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -18,6 +18,7 @@ import {
   sameWorkbook,
   workbookText,
   type CellAt,
+  type SheetChart,
   type Workbook,
 } from '@shared/artifact-sheet'
 import type { BookSaveState, BookState } from '@shared/artifact-runtime/workbook-sheet'
@@ -30,6 +31,7 @@ import { markReady } from '../common/boot'
 import { useContent } from '../common/use-content'
 import { useSource, type Loaded } from '../common/use-source'
 import { SheetChartView } from './chart'
+import { ChartEditor } from './chart-editor'
 import { Grid, type GridEvents, type ShownChart } from './grid'
 import { COLUMN_HEADER_HEIGHT, ROW_HEADER_WIDTH } from './univer-data'
 import { report, useDrive, type BookAsk } from './use-drive'
@@ -150,6 +152,7 @@ function ChartLayer({
   onDrawn?: (count: number) => void
 }) {
   const { t } = useTranslation('viewers')
+  const [editing, setEditing] = useState<SheetChart | null>(null)
   const [charts, setCharts] = useState<{
     list: ShownChart[]
     left: number
@@ -182,6 +185,9 @@ function ChartLayer({
   }, [grid, container])
   const drawn = charts.list.length
   useEffect(() => onDrawn?.(drawn), [onDrawn, drawn])
+  if (editing && (!editable || !charts.list.some(({ chart }) => chart === editing))) {
+    setEditing(null)
+  }
   if (charts.list.length === 0) return null
   // The grid scrolls on its own canvas, so a wheel over a chart is handed to it.
   const onWheel = (event: React.WheelEvent) => {
@@ -222,19 +228,40 @@ function ChartLayer({
               />
             )}
             {editable && (
-              <button
-                type="button"
-                className="sheet-chart__remove"
-                aria-label={t('sheet.removeChart')}
-                title={t('sheet.removeChart')}
-                onClick={() => grid?.removeChart(index)}
-              >
-                <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={1.9} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="sheet-chart__action sheet-chart__edit"
+                  aria-label={t('sheet.chart.edit')}
+                  title={t('sheet.chart.edit')}
+                  onClick={() => setEditing(chart)}
+                >
+                  <HugeiconsIcon icon={PencilEdit02Icon} size={14} strokeWidth={1.9} />
+                </button>
+                <button
+                  type="button"
+                  className="sheet-chart__action"
+                  aria-label={t('sheet.removeChart')}
+                  title={t('sheet.removeChart')}
+                  onClick={() => grid?.changeChart(chart, null)}
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={1.9} />
+                </button>
+              </>
             )}
           </figure>
         )
       })}
+      {editable && editing && (
+        <ChartEditor
+          chart={editing}
+          onClose={() => setEditing(null)}
+          onApply={(next) => {
+            grid?.changeChart(editing, next)
+            setEditing(null)
+          }}
+        />
+      )}
     </div>
   )
 }

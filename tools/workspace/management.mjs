@@ -430,7 +430,7 @@ async function fetchDirectory(request, lifetime) {
       if (typeof item?.id === 'string') ids.add(item.id)
       if (item?.visibility !== 'public' || typeof item.official !== 'boolean') continue
       const kind = item.kind === 'mcp-server' ? 'mcp' : item.kind
-      if (![...kinds, 'avatar-pack'].includes(kind)) continue
+      if (![...kinds, 'avatar-pack', 'card'].includes(kind)) continue
       if (
         typeof item.id !== 'string' ||
         !/^[a-z0-9_-]{1,80}$/i.test(item.id) ||
@@ -464,6 +464,7 @@ async function fetchDirectory(request, lifetime) {
                 .slice(0, 20),
             }
           : {}),
+        ...(kind === 'avatar-pack' && item.avatarPack && { avatarPack: item.avatarPack }),
         ...(kind === 'theme' && Array.isArray(item.theme?.modes)
           ? { modes: ['light', 'dark'].filter((mode) => item.theme.modes.includes(mode)) }
           : {}),
@@ -497,6 +498,123 @@ async function fetchDirectory(request, lifetime) {
   return [...listings.values()]
 }
 
+const AVATAR_IMAGE_LIMIT = 128 * 1024
+const AVATAR_MIMES = new Map([
+  ['image/png', '.png'],
+  ['image/webp', '.webp'],
+  ['image/svg+xml', '.svg'],
+])
+
+// The mirror retains only public samples. It never takes a file URL from a client.
+function visiblePack(row) {
+  const { avatarPack, ...fields } = row
+  if (!avatarPack) return fields
+  if (
+    row.kind !== 'avatar-pack' ||
+    row.visibility !== 'public' ||
+    !/^[a-z2-7]{10}$/.test(row.id) ||
+    !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(row.version) ||
+    !Number.isSafeInteger(avatarPack.count) ||
+    avatarPack.count < 1 ||
+    avatarPack.count > 24 ||
+    !Array.isArray(avatarPack.sample)
+  )
+    return fields
+  const sample = []
+  const prefix =
+    '/api/v1/marketplace/listings/' + row.id + '/versions/' + row.version + '/files/assets/'
+  for (const entry of avatarPack.sample.slice(0, Math.min(4, avatarPack.count))) {
+    if (
+      typeof entry?.id !== 'string' ||
+      !/^[a-z0-9_-]{1,48}$/.test(entry.id) ||
+      typeof entry.name !== 'string' ||
+      entry.name.length > 100 ||
+      !['tinted', 'fullBleed'].includes(entry.mode)
+    )
+      continue
+    const states = {}
+    for (const state of ['idle', 'working', 'needs', 'paused', 'done']) {
+      const ref = entry.states?.[state]
+      if (
+        typeof ref?.url !== 'string' ||
+        !ref.url.startsWith(prefix) ||
+        ref.url.length > 1024 ||
+        typeof ref.sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/i.test(ref.sha256) ||
+        !AVATAR_MIMES.has(ref.type) ||
+        !ref.url.toLowerCase().endsWith(AVATAR_MIMES.get(ref.type))
+      )
+        continue
+      if (
+        !ref.url
+          .slice(prefix.length)
+          .split('/')
+          .every((p) => /^[A-Za-z0-9._~-]+$/.test(p) && p !== '.' && p !== '..')
+      )
+        continue
+      states[state] = { type: ref.type, url: ref.url, sha256: ref.sha256.toLowerCase() }
+    }
+    if (states.idle)
+      sample.push({
+        id: entry.id,
+        name: entry.name,
+        mode: entry.mode,
+        ...(typeof entry.palette === 'string' &&
+          entry.palette.length <= 16 && { palette: entry.palette }),
+        states,
+      })
+  }
+  if (sample.length) fields.avatarPack = { count: avatarPack.count, sample }
+  return fields
+}
+
+function avatarCache(request, lifetime) {
+  const cache = new Map()
+  const loading = new Map()
+  let size = 0
+  async function download(ref) {
+    const response = await request(new URL(ref.url, DIRECTORY), {
+      signal: AbortSignal.any([lifetime, AbortSignal.timeout(8_000)]),
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { Accept: ref.type },
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return null
+    }
+    const chunks = []
+    let bytes = 0
+    for await (const chunk of response.body) {
+      bytes += chunk.length
+      if (bytes > AVATAR_IMAGE_LIMIT) return null
+      chunks.push(chunk)
+    }
+    const file = Buffer.concat(chunks)
+    if (!bytes || createHash('sha256').update(file).digest('hex') !== ref.sha256) return null
+    const data = file.toString('base64')
+    size += data.length
+    cache.set(ref.sha256, data)
+    while (size > 8 * 1024 * 1024) {
+      const first = cache.keys().next().value
+      size -= cache.get(first).length
+      cache.delete(first)
+    }
+    return data
+  }
+  return async (ref) => {
+    const key = ref.sha256
+    if (cache.has(key)) return cache.get(key)
+    if (loading.has(key)) return loading.get(key)
+    if (loading.size >= 12) return null
+    const pending = download(ref)
+      .catch(() => null)
+      .finally(() => loading.delete(key))
+    loading.set(key, pending)
+    return pending
+  }
+}
+
 // Coalesce viewers. A failed page must not replace a good catalog with a partial result.
 export function createMarketMirror({ request = fetch, now = Date.now, db, executable } = {}) {
   db?.exec(
@@ -507,14 +625,17 @@ export function createMarketMirror({ request = fetch, now = Date.now, db, execut
   if (saved) {
     try {
       const items = JSON.parse(saved.items)
-      if (Array.isArray(items)) snapshot = { items, checkedAt: saved.checked_at, stale: true }
+      if (Array.isArray(items))
+        snapshot = { items: items.map(visiblePack), checkedAt: saved.checked_at, stale: true }
     } catch {
       // A damaged optional cache cannot block account service startup.
     }
   }
   const bodies = new WeakMap()
   const officialBodies = new WeakMap()
+  const avatarBodies = new WeakMap()
   const lifetime = new AbortController()
+  const asset = avatarCache(request, lifetime.signal)
   const load = executable
     ? () => fetchNativeDirectory(executable, lifetime.signal)
     : () => fetchDirectory(request, lifetime.signal)
@@ -535,8 +656,9 @@ export function createMarketMirror({ request = fetch, now = Date.now, db, execut
   async function refresh() {
     if (lifetime.signal.aborted) return snapshot
     pending ??= load()
-      .then((items) => {
+      .then((raw) => {
         if (lifetime.signal.aborted) return
+        const items = raw.map(visiblePack)
         const checkedAt = now()
         const json = JSON.stringify(items)
         db?.prepare('INSERT OR REPLACE INTO public_market_snapshot VALUES (1,?,?)').run(
@@ -544,8 +666,8 @@ export function createMarketMirror({ request = fetch, now = Date.now, db, execut
           json,
         )
         snapshot = { items, checkedAt, stale: false }
-        // Each browser can reuse the exact item bytes committed to SQLite.
-        bodies.set(
+        const target = items.some((item) => item.avatarPack) ? avatarBodies : bodies
+        target.set(
           snapshot,
           Buffer.from(`{"items":${json},"checkedAt":${JSON.stringify(checkedAt)},"stale":false}`),
         )
@@ -590,11 +712,36 @@ export function createMarketMirror({ request = fetch, now = Date.now, db, execut
     }
   }
 
-  catalog.body = async (official = false) => {
+  function findAsset(id, version, sha) {
+    const row = snapshot.items.find((item) => item.id === id && item.version === version)
+    for (const avatar of row?.avatarPack?.sample ?? []) {
+      for (const ref of Object.values(avatar.states)) {
+        if (ref.sha256 === sha) return ref
+      }
+    }
+    return null
+  }
+  catalog.avatar = async (id, version, sha) => {
+    const ref = findAsset(id, version, sha)
+    if (!ref || lifetime.signal.aborted) return null
+    const data = await asset(ref)
+    const current = findAsset(id, version, sha)
+    if (!data || lifetime.signal.aborted || current?.url !== ref.url || current.type !== ref.type)
+      return null
+    return { type: ref.type, data }
+  }
+  catalog.body = async (official = false, avatars = false) => {
     const current = await catalog.visible()
-    const cache = official ? officialBodies : bodies
+    const cache = official ? officialBodies : avatars ? avatarBodies : bodies
     if (!cache.has(current)) {
-      const data = official ? { ...current, items: officialItems(current.items) } : current
+      const items = official
+        ? officialItems(current.items)
+        : avatars
+          ? current.items
+          : current.items.map((item) =>
+              item.avatarPack ? { ...item, avatarPack: undefined } : item,
+            )
+      const data = { ...current, items }
       cache.set(current, Buffer.from(JSON.stringify(data)))
     }
     return cache.get(current)

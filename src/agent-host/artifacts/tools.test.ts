@@ -120,6 +120,19 @@ describe('the artifact tools', () => {
     ['a\\b.css', 'backslash'],
     ['a//b.css', 'empty segment'],
     ['what?.css', 'backslash'],
+    ['CON.html', 'Windows reserved'],
+    ['nul.txt', 'Windows reserved'],
+    ['assets/PRN.png', 'Windows reserved'],
+    ['COM1/data.json', 'Windows reserved'],
+    ['lpt9', 'Windows reserved'],
+    ['aux .txt', 'Windows reserved'],
+    ['con .html', 'Windows reserved'],
+    ['COM\u00b9.txt', 'Windows reserved'],
+    ['LPT\u00b3.txt', 'Windows reserved'],
+    ['CONIN$', 'Windows reserved'],
+    ['CONOUT$.html', 'Windows reserved'],
+    [`${'漢'.repeat(100)}.txt`, '255 UTF-8 bytes'],
+    [`${'😀'.repeat(100)}.txt`, '255 UTF-8 bytes'],
   ])('refuse the path %s', async (bad, says) => {
     const { error } = await call('create_artifact', {
       title: 'Report',
@@ -131,6 +144,71 @@ describe('the artifact tools', () => {
     expect(error?.code).toBe('invalid')
     expect(error?.message).toContain(says)
     expect(await count()).toBe(0)
+  })
+
+  it('allows normal short non-ASCII paths and preserves legacy artifacts with reserved or long names during reads and updates', async () => {
+    const normalId = await create({
+      html: '<p>ok</p>',
+      files: [{ path: '说明.txt', content: 'notes' }],
+    })
+    const { value: normalRead } = await call('read_artifact', { id: normalId, path: '说明.txt' })
+    expect(normalRead.text).toBe('notes')
+
+    const longLegacy = `${'漢'.repeat(100)}.txt`
+    const legacy = await store.create({
+      title: 'Legacy',
+      note: null,
+      project: caller.project,
+      sessionId: 'sess-1',
+      files: [
+        { path: 'index.html', data: Buffer.from('<p>v1</p>') },
+        { path: 'CON.html', data: Buffer.from('<p>legacy-con</p>') },
+        { path: longLegacy, data: Buffer.from('legacy-long') },
+      ],
+      pages: 1,
+    })
+
+    expect((await call('read_artifact', { id: legacy.id, path: 'CON.html' })).value.text).toBe(
+      '<p>legacy-con</p>',
+    )
+    expect((await call('read_artifact', { id: legacy.id, path: longLegacy })).value.text).toBe(
+      'legacy-long',
+    )
+
+    const edited = await call('update_artifact', {
+      id: legacy.id,
+      base_version: 1,
+      files: [{ path: longLegacy, content: 'edited' }],
+    })
+    expect(edited.error).toBeNull()
+    expect(edited.value.version).toBe(2)
+    expect((await call('read_artifact', { id: legacy.id, path: longLegacy })).value.text).toBe(
+      'edited',
+    )
+
+    const addedBad = await call('update_artifact', {
+      id: legacy.id,
+      base_version: 2,
+      files: [{ path: 'PRN.txt', content: 'bad' }],
+    })
+    expect(addedBad.error?.code).toBe('invalid')
+    expect(addedBad.error?.message).toContain('Windows reserved')
+
+    const addedLong = await call('update_artifact', {
+      id: legacy.id,
+      base_version: 2,
+      files: [{ path: `${'漢'.repeat(90)}.txt`, content: 'bad' }],
+    })
+    expect(addedLong.error?.code).toBe('invalid')
+    expect(addedLong.error?.message).toContain('255 UTF-8 bytes')
+
+    const removed = await call('update_artifact', {
+      id: legacy.id,
+      base_version: 2,
+      files: [{ path: 'CON.html', remove: true }],
+    })
+    expect(removed.error).toBeNull()
+    expect(removed.value.version).toBe(3)
   })
 })
 
@@ -159,6 +237,30 @@ describe('converting an old canvas when it opens', () => {
     '<!DOCTYPE html><html><head><style>p{color:red}</style></head><body>' +
     '<section data-page="Welcome" data-page-size="390x844"><p>hi</p></section>' +
     '<section data-page="Plan"><p>plan</p></section></body></html>'
+
+  it('generates a portable frame name when a legacy page has a reserved title', async () => {
+    const id = await create({ html: legacy.replace('Welcome', 'NUL') })
+    await store.canvases.convert(id)
+    const files = (await store.get(id)).files.map((f) => f.path)
+    expect(files).toContain('nul-2.html')
+  })
+
+  it('rejects a new invalid canvas file before broadcasting or saving a live edit', async () => {
+    const id = await create({ html: legacy })
+    await store.canvases.convert(id)
+    const before = await store.canvases.state(id)
+    const frame = before.doc!.pages[0]!
+    await expect(
+      store.canvases.apply(
+        id,
+        [{ op: 'set', id: frame.id, key: 'file', value: 'CON.html' }],
+        'c',
+        1,
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_params' })
+    await store.canvases.flush(id)
+    expect(await store.canvases.state(id)).toEqual(before)
+  })
 
   it('writes the canvas document as one new version, and only once', async () => {
     const id = await create({ html: legacy })

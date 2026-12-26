@@ -4521,6 +4521,73 @@ describe('sessions', () => {
     ])
   })
 
+  it('keeps the effective gateway model when the SDK omits it', async () => {
+    const { sdk, connection } = await setup({ ANTHROPIC_MODEL: 'inherited' })
+    sdk.settings = {
+      env: {
+        ANTHROPIC_BASE_URL: 'http://127.0.0.1:3456',
+        ANTHROPIC_MODEL: 'chosen',
+        ANTHROPIC_AUTH_TOKEN: 'dummy',
+      },
+    }
+    const { config } = await connection.newSession('/repo')
+    const model = config.find((option) => option.id === 'model')
+    expect(model?.value).toBe('chosen')
+    expect(model?.choices?.map((item) => item.value)).toContain('chosen')
+  })
+
+  it('keeps user gateway choices and the active model ahead of discovered models', async () => {
+    const address = 'http://127.0.0.1:3425'
+    const calls: string[] = []
+    const s = await setup(
+      {},
+      {},
+      {
+        hooks: {
+          traffic: () => {},
+          account: () => {},
+          ignored: () => {},
+          log: () => {},
+          gatewayModels: async (target) => {
+            calls.push(target)
+            return {
+              configured: [{ id: 'manual', name: 'Hand picked', description: 'Keep me' }],
+              discovered: [{ id: 'extra', name: 'Extra', contextWindow: null }],
+              complete: true,
+            }
+          },
+        },
+      },
+    )
+    s.sdk.settings = {
+      model: 'manual',
+      env: { ANTHROPIC_BASE_URL: address, ANTHROPIC_AUTH_TOKEN: 'dummy' },
+    }
+    const session = await s.connection.newSession('/repo')
+    const model = session.config.find((option) => option.id === 'model')
+    expect(model?.value).toBe('manual')
+    expect(model?.choices?.map((item) => item.value)).toEqual(['default', 'manual', 'extra'])
+    expect(model?.choices?.[1]).toMatchObject({ name: 'Hand picked', description: 'Keep me' })
+    await s.connection.newSession('/repo', { officialProviderIsolation: true })
+    await s.connection.newSession('/repo', { hidden: 'titles' })
+    const selected = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:4321', ANTHROPIC_MODEL: 'chosen' }
+    await s.connection.newSession('/repo', {
+      hidden: 'titles',
+      providerLaunch: { env: selected, claudeFlagEnv: selected },
+    })
+    expect(s.sdk.last.flagSettings?.env).toEqual(selected)
+    expect(s.sdk.last.flagSettings?.model).toBe('chosen')
+    s.sdk.settings = {
+      env: {
+        ANTHROPIC_BASE_URL: address,
+        ANTHROPIC_AUTH_TOKEN: 'dummy',
+        CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '0',
+      },
+    }
+    await s.connection.newSession('/repo')
+    expect(calls).toEqual([address])
+  })
+
   it('forwards user model catalog settings alongside sign-in settings to hidden sessions without hooks, permissions, or plugins', async () => {
     const s = await setup()
     const modelPicker = {
@@ -4713,7 +4780,21 @@ describe('sessions', () => {
 
   it('collects a multimodal hidden turn with image PromptBlocks', async () => {
     const s = await setup()
-    const { sessionId } = await s.connection.newSession('/repo', { hidden: 'side' })
+    const { sessionId } = await s.connection.newSession('/repo', {
+      hidden: 'side',
+      fullAccess: true,
+      localPlugins: ['/plugin'],
+      mcpServers: [{ type: 'http', name: 'kettu', url: 'http://127.0.0.1:9/mcp', headers: [] }],
+    })
+    expect(s.sdk.last.options).toMatchObject({
+      persistSession: false,
+      settingSources: [],
+      tools: [],
+      strictMcpConfig: true,
+    })
+    expect(s.sdk.last.options.plugins).toBeUndefined()
+    expect(s.sdk.last.mcpServers).toBeUndefined()
+    expect(s.sdk.last.flagSettings?.disableAllHooks).toBe(true)
     expect(
       await s.connection.collect(sessionId, [
         { type: 'text', text: 'Inspect this' },

@@ -19,9 +19,10 @@ export function newSessionProject(
   const listed = activeProjects(projects)
   const onHost = (path: string) => view.hostId === undefined || hostOfPath(path) === view.hostId
   const path = [view.projectPath, selected].find((p) => p && onHost(p)) ?? null
-  return path
-    ? (findProjectForPath(listed, path) ?? listed.find((p) => onHost(p.path)) ?? null)
-    : (listed.find((p) => onHost(p.path)) ?? null)
+  const first = listed.find((p) => onHost(p.path)) ?? null
+  if (!path) return first
+  const within = path === view.projectPath ? view.projectOwner : undefined
+  return findProjectForPath(listed, path, within) ?? first
 }
 
 /**
@@ -61,6 +62,7 @@ export function newSessionPaneDraft(
   const fallback = projects.length === 0 ? (onHost(view.projectPath) ?? onHost(selected)) : null
   return newSessionDraftId({
     projectPath: folder ?? project?.path ?? fallback,
+    projectOwner: project?.path ?? view.projectOwner,
     noProject: false,
     hostId: project ? hostOfPath(folder ?? project.path) : (view.hostId ?? null),
   })

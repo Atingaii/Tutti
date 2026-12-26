@@ -5,7 +5,9 @@ import {
   type QueuePriority,
   type QueueTask,
 } from '@renderer/lib/async-queue'
-import { host } from '@renderer/lib/host'
+import { hostAt, sessionHost } from '@renderer/lib/host'
+import { hostOfPath } from '@renderer/lib/host-paths'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
 
 const NONE: SessionOutputs = { artifacts: [], references: [], reply: null, turnMs: null }
 
@@ -24,14 +26,18 @@ interface InFlightEntry {
 }
 
 const outputsQueue = createConcurrencyQueue(MAX_CONCURRENT_OUTPUTS)
-const kept = new Map<string, { updatedAt: number; revision: number; outputs: SessionOutputs }>()
+interface CachedOutputs {
+  hostId: string | null
+  updatedAt: number
+  revision: number
+  outputs: SessionOutputs
+}
+
+const kept = new Map<string, CachedOutputs>()
 const inFlight = new Map<string, InFlightEntry>()
 const revisionBySession = new Map<string, number>()
 
-function rememberOutputs(
-  id: string,
-  entry: { updatedAt: number; revision: number; outputs: SessionOutputs },
-): void {
+function rememberOutputs(id: string, entry: CachedOutputs): void {
   kept.delete(id)
   kept.set(id, entry)
   while (kept.size > MAX_KEPT_OUTPUTS) {
@@ -62,6 +68,20 @@ export function clearSessionOutputsCache(): void {
   notify()
 }
 
+useWorkspaceStore.subscribe((next, previous) => {
+  if (next.historyScope !== previous.historyScope || next.email !== previous.email) {
+    clearSessionOutputsCache()
+  }
+})
+
+export function useOutputsEpoch(): number {
+  return useSyncExternalStore(
+    subscribe,
+    () => cacheEpoch,
+    () => 0,
+  )
+}
+
 /**
  * Marks one session's cached outputs stale and triggers mounted readers (board & sidebar)
  * to revalidate while keeping the last known outputs visible until the fresh response arrives.
@@ -87,18 +107,19 @@ export function invalidateSessionOutputs(sessionId: string): void {
 
 function requestOutputs(
   summary: Pick<SessionSummary, 'id' | 'updatedAt'>,
-  options: { priority: QueuePriority; pinned: boolean },
+  options: { priority: QueuePriority; pinned: boolean; hostId: string | null },
 ): { key: string | null; entry: InFlightEntry | null; promise: Promise<SessionOutputs> } {
   const { id, updatedAt } = summary
   if (!id) return { key: null, entry: null, promise: Promise.resolve(NONE) }
 
+  const { hostId } = options
   const rev = revisionBySession.get(id) ?? 0
   const stored = kept.get(id)
-  if (stored && stored.updatedAt === updatedAt && stored.revision === rev) {
+  if (stored?.hostId === hostId && stored.updatedAt === updatedAt && stored.revision === rev) {
     return { key: null, entry: null, promise: Promise.resolve(stored.outputs) }
   }
 
-  const key = `${id}:${updatedAt}:${rev}`
+  const key = `${id}:${hostId ?? ''}:${updatedAt}:${rev}`
   const existing = inFlight.get(key)
   if (existing) {
     if (options.priority === 'high') existing.task.promote()
@@ -110,17 +131,17 @@ function requestOutputs(
   const epoch = cacheEpoch
   const task = outputsQueue.enqueue<SessionOutputs>(
     () =>
-      host('sessions.outputs', { sessionId: id }).then(
+      hostAt(hostId, 'sessions.outputs', { sessionId: id }).then(
         (outputs) => {
           if (inFlight.get(key)?.task === task) inFlight.delete(key)
           if (cacheEpoch === epoch && (revisionBySession.get(id) ?? 0) === rev) {
             const current = kept.get(id)
             if (
-              !current ||
+              current?.hostId !== hostId ||
               rev > current.revision ||
               (rev === current.revision && updatedAt >= current.updatedAt)
             ) {
-              rememberOutputs(id, { updatedAt, revision: rev, outputs })
+              rememberOutputs(id, { hostId, updatedAt, revision: rev, outputs })
             }
           }
           return outputs
@@ -153,6 +174,7 @@ export function prefetchOutputs(
   options?: { priority?: QueuePriority },
 ): Promise<SessionOutputs> {
   return requestOutputs(summary, {
+    hostId: sessionHost(summary.id),
     priority: options?.priority ?? 'high',
     pinned: true,
   }).promise
@@ -166,26 +188,24 @@ export function prefetchOutputs(
 export function useOutputs(summary: SessionSummary | null | undefined): SessionOutputs | null {
   const id = summary?.id ?? ''
   const updatedAt = summary?.updatedAt ?? 0
-  const epoch = useSyncExternalStore(
-    subscribe,
-    () => cacheEpoch,
-    () => 0,
-  )
+  const hostId = sessionHost(id) ?? hostOfPath(summary?.projectPath ?? '')
+  const epoch = useOutputsEpoch()
   const revision = useSyncExternalStore(
     subscribe,
     () => (id ? (revisionBySession.get(id) ?? 0) : 0),
     () => 0,
   )
   const [read, setRead] = useState<{ key: string; outputs: SessionOutputs } | null>(null)
-  const key = `${epoch}:${id}:${updatedAt}:${revision}`
-  const stored = id ? kept.get(id) : undefined
+  const key = `${epoch}:${id}:${hostId ?? ''}:${updatedAt}:${revision}`
+  const current = id ? kept.get(id) : undefined
+  const stored = current?.hostId === hostId ? current : undefined
   const cached =
     stored && stored.updatedAt === updatedAt && stored.revision === revision ? stored.outputs : null
 
   useEffect(() => {
     if (!id || cached !== null) return
     let live = true
-    const req = requestOutputs({ id, updatedAt }, { priority: 'normal', pinned: false })
+    const req = requestOutputs({ id, updatedAt }, { hostId, priority: 'normal', pinned: false })
     void req.promise.then((outputs) => {
       if (live) {
         setRead((prev) => (prev?.key === key && prev.outputs === outputs ? prev : { key, outputs }))
@@ -201,7 +221,7 @@ export function useOutputs(summary: SessionSummary | null | undefined): SessionO
         }
       }
     }
-  }, [id, updatedAt, key, cached])
+  }, [id, updatedAt, hostId, key, cached])
 
   if (!id) return null
   if (cached !== null) return cached

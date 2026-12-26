@@ -21,6 +21,7 @@ import {
   ViewIcon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import type { HarnessId } from '@shared/agents'
 import { Button } from '@renderer/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
 import { ansiRuns, type AnsiRun } from '@renderer/features/session/entries/shell'
@@ -29,6 +30,12 @@ import { PaneIcon } from '@renderer/features/shell/panel-button'
 import { shortDuration } from '@renderer/lib/format'
 import { formatShortcut } from '@renderer/lib/platform'
 import { revealMessage } from '@renderer/stores/reveal'
+import {
+  isBoardOverlayNow,
+  isFloatingBoardOpen,
+  toggleBoard,
+  useViewStore,
+} from '@renderer/stores/view'
 import { lastLine } from './board-model'
 import {
   classifyLogLine,
@@ -39,7 +46,7 @@ import {
 } from './command-runs-model'
 import { Clock } from './row-parts'
 import { useStopTask } from './use-stop-task'
-import { useCommandLog } from './use-task-log'
+import { useCommandEntry, useCommandLog } from './use-task-log'
 
 type RunListFilter = 'all' | 'live' | 'failed'
 
@@ -254,12 +261,18 @@ function countOccurrences(haystackLower: string, needleLower: string): number {
  */
 export function CommandLogsDialog({
   sessionId,
+  hostId,
+  projectPath,
+  harness,
   runs,
   openRunId,
   onOpenChange,
   onSelectRun,
 }: {
   sessionId: string
+  hostId: string | null
+  projectPath: string
+  harness: HarnessId | null
   runs: readonly SessionCommandRun[]
   openRunId: string | null
   onOpenChange: (open: boolean) => void
@@ -293,12 +306,14 @@ export function CommandLogsDialog({
     return runs
   }, [runs, listFilter])
 
-  const selectedRun = useMemo(() => {
+  const selection = useMemo(() => {
     if (!openRunId) return null
     return runs.find((run) => run.id === openRunId) ?? filteredRuns[0] ?? runs[0] ?? null
   }, [openRunId, runs, filteredRuns])
 
-  const log = useCommandLog(sessionId, selectedRun, open)
+  const details = useCommandEntry(sessionId, hostId, selection, projectPath, harness)
+  const selectedRun = details.selected
+  const log = useCommandLog(sessionId, hostId, selectedRun, open)
   const {
     stop,
     stopping,
@@ -440,7 +455,10 @@ export function CommandLogsDialog({
 
   const handleLocateInChat = () => {
     if (!selectedRun?.entryId) return
-    revealMessage({ sessionId, entryId: selectedRun.entryId, pos: null })
+    const view = useViewStore.getState()
+    if (isBoardOverlayNow(view, sessionId) && isFloatingBoardOpen(view, sessionId))
+      toggleBoard(sessionId, false)
+    revealMessage({ sessionId, entryId: selectedRun.entryId, pos: selectedRun.entryPos ?? null })
     onOpenChange(false)
   }
 
@@ -665,6 +683,7 @@ export function CommandLogsDialog({
                       variant="ghost"
                       size="xs"
                       className="kl-cmd-copy"
+                      disabled={selectedRun.needsEntry}
                       onClick={() => handleCopyText('cmd', selectedRun.command)}
                     >
                       <PaneIcon icon={copiedKey === 'cmd' ? Tick02Icon : Copy01Icon} size={12} />
@@ -924,15 +943,15 @@ export function CommandLogsDialog({
                           )}
                         </div>
                       </div>
-                    ) : log.loading ? (
+                    ) : log.loading || (details.loading && !hasLogContent) ? (
                       <div className="kl-empty">
                         <TurnDots phase="working" />
                         <p className="kl-empty-desc">{t('detail.refreshed')}</p>
                       </div>
-                    ) : log.error && !hasLogContent ? (
+                    ) : (log.error || details.error) && !hasLogContent ? (
                       <div className="kl-empty">
                         <p role="alert" className="kl-inline-err">
-                          {t('detail.readFailed', { error: log.error })}
+                          {t('detail.readFailed', { error: log.error ?? details.error ?? '' })}
                         </p>
                       </div>
                     ) : !hasLogContent ? (

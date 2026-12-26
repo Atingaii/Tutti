@@ -11,8 +11,12 @@ import {
 
 type WebkitAudioWindow = Window & { webkitAudioContext?: typeof AudioContext }
 
+const RESUME_TIMEOUT_MS = 100
+const PLAYBACK_GRACE_MS = 500
+const FALLBACK_TIMEOUT_MS = 1_000
+
 let sharedContext: AudioContext | null = null
-let activeSource: AudioBufferSourceNode | null = null
+let stopActive: (() => void) | null = null
 const bufferCache = new Map<PlayableNotificationSoundPreset, AudioBuffer>()
 
 function getAudioContext(): AudioContext | null {
@@ -22,6 +26,7 @@ function getAudioContext(): AudioContext | null {
   if (!Ctor) return null
   try {
     sharedContext = new Ctor()
+    bufferCache.clear()
     return sharedContext
   } catch {
     return null
@@ -41,103 +46,91 @@ function getAudioBuffer(
   return buffer
 }
 
-/** Stops any currently playing Web Audio notification preview. */
-export function stopWebNotificationSound(): void {
-  if (!activeSource) return
-  const prev = activeSource
-  activeSource = null
-  try {
-    prev.stop()
-  } catch {
-    // Source already finished.
-  }
-  prev.disconnect()
+function playbackTimeoutMs(buffer: AudioBuffer): number {
+  return Number.isFinite(buffer.duration) && buffer.duration > 0
+    ? Math.ceil(buffer.duration * 1000) + PLAYBACK_GRACE_MS
+    : FALLBACK_TIMEOUT_MS
 }
 
-/**
- * Plays a built-in notification sound preset through Web Audio API. Resolves true once playback
- * finishes (or is superseded), and false when muted or when Web Audio is unavailable.
- */
+export function stopWebNotificationSound(): void {
+  stopActive?.()
+}
+
+function playSound(
+  load: (context: AudioContext) => AudioBuffer | Promise<AudioBuffer>,
+): Promise<boolean> {
+  stopWebNotificationSound()
+  const context = getAudioContext()
+  if (!context) return Promise.resolve(false)
+
+  return new Promise<boolean>((resolve) => {
+    let source: AudioBufferSourceNode | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    // A deliberate stop also cancels pending decodes and must not trigger the caller's fallback.
+    const stop = (): void => finish(true)
+    const onStateChange = (): void => {
+      if (context.state !== 'running') finish(false)
+    }
+    const finish = (played: boolean, ended = false): void => {
+      if (stopActive !== stop) return
+      stopActive = null
+      clearTimeout(timer)
+      context.removeEventListener?.('statechange', onStateChange)
+      if (source) {
+        source.onended = null
+        if (!ended) {
+          try {
+            source.stop()
+          } catch {
+            // start() may have failed.
+          }
+        }
+        try {
+          source.disconnect()
+        } catch {
+          // An interrupted device may already have disconnected the source.
+        }
+      }
+      resolve(played)
+    }
+
+    const start = async (): Promise<void> => {
+      if (context.state !== 'running') {
+        // WebKit can leave resume() pending while the device is locked or audio is interrupted.
+        timer = setTimeout(() => finish(false), RESUME_TIMEOUT_MS)
+        await context.resume()
+        if (stopActive !== stop) return
+        clearTimeout(timer)
+      }
+      if (context.state !== 'running') return finish(false)
+      context.addEventListener?.('statechange', onStateChange)
+      const buffer = await load(context)
+      if (stopActive !== stop) return
+      if (context.state !== 'running') return finish(false)
+      source = context.createBufferSource()
+      source.buffer = buffer
+      source.connect(context.destination)
+      source.onended = () => finish(true, true)
+      // An interrupted device can drop both the state change and the ended event.
+      timer = setTimeout(() => finish(false), playbackTimeoutMs(buffer))
+      source.start()
+    }
+    stopActive = stop
+    void start().catch(() => finish(false))
+  })
+}
+
+/** Superseded previews count as played. Interruption or unavailable audio returns false. */
 export async function playWebNotificationSound(preset: NotificationSoundPreset): Promise<boolean> {
   if (!isPlayableNotificationSoundPreset(preset)) {
     stopWebNotificationSound()
     return false
   }
-  const context = getAudioContext()
-  if (!context) return false
-  try {
-    if (context.state === 'suspended') await context.resume()
-  } catch {
-    return false
-  }
-  stopWebNotificationSound()
-
-  const source = context.createBufferSource()
-  source.buffer = getAudioBuffer(context, preset)
-  source.connect(context.destination)
-  activeSource = source
-
-  return new Promise<boolean>((resolve) => {
-    let settled = false
-    const done = (): void => {
-      if (settled) return
-      settled = true
-      if (activeSource === source) activeSource = null
-      source.disconnect()
-      resolve(true)
-    }
-    source.onended = done
-    try {
-      source.start()
-    } catch {
-      if (activeSource === source) activeSource = null
-      source.disconnect()
-      resolve(false)
-    }
-  })
+  return playSound((context) => getAudioBuffer(context, preset))
 }
 
-/**
- * Decodes and plays a short theme package audio clip via Web Audio API.
- * Resolves false when decoding or playback fails so callers can fall back to the built-in chime.
- */
-export async function playWebAudioBytes(bytes: Uint8Array): Promise<boolean> {
-  const context = getAudioContext()
-  if (!context) return false
-  try {
-    if (context.state === 'suspended') await context.resume()
-  } catch {
-    return false
-  }
-  let decoded: AudioBuffer
-  try {
-    decoded = await context.decodeAudioData(bytes.slice().buffer)
-  } catch {
-    return false
-  }
-  stopWebNotificationSound()
-
-  const source = context.createBufferSource()
-  source.buffer = decoded
-  source.connect(context.destination)
-  activeSource = source
-
-  return new Promise<boolean>((resolve) => {
-    let settled = false
-    const done = (): void => {
-      if (settled) return
-      settled = true
-      if (activeSource === source) activeSource = null
-      source.disconnect()
-      resolve(true)
-    }
-    source.onended = done
-    try {
-      source.start()
-    } catch {
-      if (activeSource === source) activeSource = null
-      source.disconnect()
-      resolve(false)
-    }
-  })
+/** A failed theme clip lets the caller fall back to the built-in sound. */
+export function playWebAudioBytes(bytes: Uint8Array): Promise<boolean> {
+  return playSound((context) => context.decodeAudioData(bytes.slice().buffer))
 }

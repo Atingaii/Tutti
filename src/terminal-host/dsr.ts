@@ -1,6 +1,8 @@
 // 无前端 xterm 附着（headless 或 ports.size === 0）时的轻量 ANSI 光标追踪与 DSR 应答器。
 // 解决 survey/v2（如 `gh auth login`）等交互式 CLI 发出 `\x1b[6n` 等待光标回执时永久卡死的问题。
 
+import { terminalCharProperties, terminalColumnAdvance } from '@shared/terminal-unicode'
+
 const MAX_CARRY = 1024
 
 function clamp(value: number, min: number, max: number): number {
@@ -36,15 +38,31 @@ export class TerminalDsrResponder {
   private carry = ''
   private row = 1
   private col = 1
+  private wrapPending = false
+  private preceding = 0
   private savedRow = 1
   private savedCol = 1
+  private savedWrapPending = false
 
   reset(): void {
     this.carry = ''
     this.row = 1
     this.col = 1
-    this.savedRow = 1
-    this.savedCol = 1
+    this.wrapPending = false
+    this.preceding = 0
+    this.saveCursor()
+  }
+
+  private saveCursor(): void {
+    this.savedRow = this.row
+    this.savedCol = this.col
+    this.savedWrapPending = this.wrapPending
+  }
+
+  private restoreCursor(rows: number, cols: number): void {
+    this.row = clamp(this.savedRow, 1, rows)
+    this.col = clamp(this.savedCol, 1, cols)
+    this.wrapPending = this.savedWrapPending && this.savedCol === cols
   }
 
   /**
@@ -54,6 +72,7 @@ export class TerminalDsrResponder {
   scan(chunk: string, rawRows: number, rawCols: number): string[] {
     const rows = Math.max(1, Math.floor(rawRows))
     const cols = Math.max(1, Math.floor(rawCols))
+    if (this.col !== cols) this.wrapPending = false
     this.row = clamp(this.row, 1, rows)
     this.col = clamp(this.col, 1, cols)
 
@@ -65,6 +84,7 @@ export class TerminalDsrResponder {
     let i = 0
     while (i < text.length) {
       const code = text.charCodeAt(i)
+      if (code < 0x20 || code === 0x7f) this.preceding = 0
 
       if (code === 0x1b) {
         if (i + 1 >= text.length) {
@@ -139,14 +159,12 @@ export class TerminalDsrResponder {
 
         // DECSC / DECRC 光标保存与恢复
         if (next === 0x37) {
-          this.savedRow = this.row
-          this.savedCol = this.col
+          this.saveCursor()
           i += 2
           continue
         }
         if (next === 0x38) {
-          this.row = clamp(this.savedRow, 1, rows)
-          this.col = clamp(this.savedCol, 1, cols)
+          this.restoreCursor(rows, cols)
           i += 2
           continue
         }
@@ -166,6 +184,7 @@ export class TerminalDsrResponder {
         continue
       }
 
+      if (code >= 0x08 && code <= 0x0d) this.wrapPending = false
       if (code === 0x0d) {
         this.col = 1
         i++
@@ -191,18 +210,24 @@ export class TerminalDsrResponder {
         continue
       }
 
-      // 跳过 UTF-16 高低代理对的低代理项，避免单个宽字符/Emoji 重复推进列位置。
-      if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-        const low = text.charCodeAt(i + 1)
-        if (low >= 0xdc00 && low <= 0xdfff) i++
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 === text.length) {
+        this.carry = text.slice(i)
+        break
       }
+      const point = text.codePointAt(i)!
+      i += point > 0xffff ? 2 : 1
+      const properties = terminalCharProperties(point, this.preceding)
+      const width = Math.min(cols, terminalColumnAdvance(properties, this.preceding))
+      this.preceding = properties
+      if (width === 0) continue
 
-      this.col++
-      if (this.col > cols) {
+      // Filling the last cell leaves the cursor there until another glyph needs space.
+      if (this.wrapPending || this.col + width - 1 > cols) {
+        this.row = Math.min(this.row + 1, rows)
         this.col = 1
-        this.row = clamp(this.row + 1, 1, rows)
       }
-      i++
+      this.wrapPending = this.col + width > cols
+      this.col = Math.min(this.col + width, cols)
     }
 
     return replies
@@ -263,18 +288,18 @@ export class TerminalDsrResponder {
       case 'd':
         this.row = clamp(parsePositiveParam(body), 1, rows)
         break
+      case 'J':
+      case 'K':
+        break
       case 's':
-        if (body === '') {
-          this.savedRow = this.row
-          this.savedCol = this.col
-        }
-        break
+        if (body === '') this.saveCursor()
+        return
       case 'u':
-        if (body === '') {
-          this.row = clamp(this.savedRow, 1, rows)
-          this.col = clamp(this.savedCol, 1, cols)
-        }
-        break
+        if (body === '') this.restoreCursor(rows, cols)
+        return
+      default:
+        return
     }
+    this.wrapPending = false
   }
 }

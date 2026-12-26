@@ -43,7 +43,8 @@ import {
   type HeadingScrollPosition,
   type MarkdownHeading,
 } from '@shared/markdown-toc'
-import { mediaKindOfName, type MediaGrant } from '@shared/media'
+import { subscribeProjectMediaInvalidation } from '@renderer/features/session/media/grants'
+import { mediaKindOfName, sameMediaGrant, type MediaGrant } from '@shared/media'
 import { MarkdownTocPanel } from '@renderer/components/markdown-toc'
 import { createShellResizeDeferrer } from '@renderer/features/shell/shell-resize'
 import { createCodePlugin } from '@renderer/features/session/markdown/code-plugin'
@@ -167,28 +168,71 @@ function withImages(content: JSONContent, granted: ReadonlyMap<string, MediaGran
 
 /** The images of the file `preview` names, read from its project as the pane reads its files. */
 function useGrantedImages(sources: readonly string[], preview: PreviewFile | null) {
-  const [granted, setGranted] = useState<ReadonlyMap<string, MediaGrant>>(() => new Map())
-  const key = sources.join('\0')
+  const [shown, setShown] = useState<{
+    key: string
+    grants: ReadonlyMap<string, MediaGrant>
+  } | null>(null)
+  const paths = sources.join('\0')
+  const key = preview ? JSON.stringify([preview.projectPath, preview.path, paths]) : null
   useEffect(() => {
-    if (!preview || !key) return
-    let current = true
-    for (const written of new Set(key.split('\0'))) {
+    if (!preview || !paths || !key) return
+    const images = [...new Set(paths.split('\0'))].flatMap((written) => {
       const path = previewImagePath(written, preview)
-      if (path === null || mediaKindOfName(path) !== 'image') continue
-      host('files.read', { projectPath: preview.projectPath, path }).then(
-        (content) => {
-          if (!current || content.kind !== 'media' || content.grant.kind !== 'image') return
-          const grant = content.grant
-          setGranted((was) => new Map(was).set(written, grant))
-        },
-        () => {},
-      )
+      return path !== null && mediaKindOfName(path) === 'image' ? [{ written, path }] : []
+    })
+    if (images.length === 0) return
+    // Coalesce changes while reads are outstanding. A superseded grant must never replace a
+    // newer version or revive a deleted image in another document.
+    let current = true
+    let revision = 0
+    let running = false
+    const rescan = async () => {
+      revision++
+      if (running) return
+      running = true
+      while (current) {
+        const scan = revision
+        let index = 0
+        const next = new Map<string, MediaGrant>()
+        const read = async () => {
+          while (current && scan === revision && index < images.length) {
+            const { written, path } = images[index++]!
+            try {
+              const content = await host('files.read', { projectPath: preview.projectPath, path })
+              if (content.kind === 'media' && content.grant.kind === 'image')
+                next.set(written, content.grant)
+            } catch {
+              // A file which can no longer be read falls back to its alt text.
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(4, images.length) }, read))
+        if (!current) return
+        if (scan !== revision) continue
+        setShown((previous) => {
+          if (
+            previous?.key === key &&
+            previous.grants.size === next.size &&
+            [...next].every(([written, grant]) => {
+              const prior = previous.grants.get(written)
+              return prior && sameMediaGrant(prior, grant)
+            })
+          )
+            return previous
+          return { key, grants: next }
+        })
+        break
+      }
+      running = false
     }
+    void rescan()
+    const unsubscribe = subscribeProjectMediaInvalidation(preview.projectPath, () => void rescan())
     return () => {
       current = false
+      unsubscribe()
     }
-  }, [key, preview])
-  return granted
+  }, [paths, key, preview])
+  return shown?.key === key ? shown.grants : NO_GRANTS
 }
 
 /** Where each top-level block of `text` starts and ends, as the codec reads them. */

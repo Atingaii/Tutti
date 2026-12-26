@@ -1,3 +1,4 @@
+import { isCardRef, CARD_LIMITS } from '@shared/market-cards'
 import { parseBotItemAction } from '@shared/bot-items'
 import { parseBotCoordination, parseBotReviewAction } from '@shared/bot-review'
 import type { McpImportChoice } from '@shared/mcp-discovery'
@@ -39,6 +40,7 @@ import { PARAMS_MAX, type ParamValue } from '@shared/artifact-params'
 import { parseArtifactPosition } from '@shared/artifact-positions'
 import { projectFileProblem } from '@shared/artifact-project-file'
 import { officeFileProblem } from '@shared/artifact-office-file'
+import { AVATAR_PACK_MAX_IMAGE_BYTES, AVATAR_PACK_STATES } from '@shared/avatar-packs'
 import {
   BOT_AVATAR_MIME_TYPES,
   BOT_DESCRIPTION_CHARS,
@@ -1152,6 +1154,7 @@ function taskStart(value: unknown, platform: Platform): HostParams<'tasks.start'
     MAX_WORKFLOW_DURATION_MINUTES,
   )
   return {
+    ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
     projectPath: absolutePath(o, 'projectPath', platform),
     workflowId: workflowId(o),
     ...(ids.length ? { attachmentIds: ids } : {}),
@@ -1609,6 +1612,7 @@ function routineDraft(value: unknown, platform: Platform): RoutineDraft {
         }),
     options: routineOptions(o.options),
     trigger: routineTrigger(o.trigger),
+    ...(o.enabled === undefined ? {} : { enabled: flag(o, 'enabled') }),
     scope: routineScope(o.scope),
     ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(allowSubsessions === undefined ? {} : { allowSubsessions }),
@@ -2036,6 +2040,12 @@ function botChanges(value: unknown): BotChanges {
   return changes
 }
 
+function sendId(o: Fields): string {
+  const id = string(o, 'requestId', ID_CHARS)
+  if (!/^[a-zA-Z0-9_.:-]+$/.test(id)) throw invalidParams('Invalid send id')
+  return id
+}
+
 function sessionId(o: Fields): string {
   return string(o, 'sessionId', ID_CHARS)
 }
@@ -2085,16 +2095,26 @@ function botMoveBundle(params: unknown): BotMoveBundle {
   if (!Array.isArray(o.requests) || o.requests.length > 10_000) {
     throw invalidParams('requests must be a list')
   }
-  let avatar: BotMoveBundle['avatar'] = null
-  if (o.avatar !== null && o.avatar !== undefined) {
-    const a = fields(o.avatar)
-    avatar = { fileName: string(a, 'fileName', 64), data: string(a, 'data', 200_000) }
+  const avatarFile = (raw: unknown) => {
+    const a = fields(raw)
+    return {
+      fileName: string(a, 'fileName', 64),
+      data: string(a, 'data', 4 * Math.ceil(AVATAR_PACK_MAX_IMAGE_BYTES / 3)),
+    }
+  }
+  let avatarFiles: BotMoveBundle['avatarFiles']
+  if (o.avatarFiles !== undefined) {
+    if (!Array.isArray(o.avatarFiles) || o.avatarFiles.length > AVATAR_PACK_STATES.length) {
+      throw invalidParams('Invalid list of Bot avatar files.')
+    }
+    avatarFiles = o.avatarFiles.map(avatarFile)
   }
   return {
     toHostId: string(o, 'toHostId', ID_CHARS),
     bot: bot as BotMoveBundle['bot'],
     roleMarkdown: typeof o.roleMarkdown === 'string' ? o.roleMarkdown : '',
-    avatar,
+    avatar: o.avatar === null || o.avatar === undefined ? null : avatarFile(o.avatar),
+    ...(avatarFiles ? { avatarFiles } : {}),
     memory: files('memory'),
     workspace: files('workspace'),
     requests: o.requests as BotMoveBundle['requests'],
@@ -2786,7 +2806,16 @@ function memoryDraft(value: unknown): MemoryDraft {
   }
 }
 
+function cardRef(o: Record<string, unknown>): string {
+  if (!isCardRef(o.ref)) throw invalidParams('ref must name a card as <author>/<card>')
+  return o.ref
+}
+
 export function createValidators(platform: Platform): Validators {
+  const projectOwner = (o: Fields): { projectOwner?: string } =>
+    o.projectOwner === undefined || o.projectPath === null
+      ? {}
+      : { projectOwner: absolutePath(o, 'projectOwner', platform) }
   const project = (params: unknown): { projectPath: string } => ({
     projectPath: absolutePath(fields(params), 'projectPath', platform),
   })
@@ -4121,9 +4150,13 @@ export function createValidators(platform: Platform): Validators {
       const botContext =
         bot !== undefined ? optionalString(o, 'botContext', BOT_CONTEXT_CHARS) : undefined
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         agentId: agentId(o),
         // null: no project, so the host makes a scratch folder.
         projectPath: o.projectPath === null ? null : absolutePath(o, 'projectPath', platform),
+        ...(bot || scope || from || remoteStartedBy || registerProject === false
+          ? {}
+          : projectOwner(o)),
         ...(parentId !== undefined ? { parentId } : {}),
         ...(options !== undefined ? { options } : {}),
         ...(provider !== undefined ? { provider } : {}),
@@ -4153,6 +4186,7 @@ export function createValidators(platform: Platform): Validators {
       return {
         agentId: agentId(o),
         projectPath: o.projectPath === null ? null : absolutePath(o, 'projectPath', platform),
+        ...projectOwner(o),
         ...(parentId !== undefined ? { parentId } : {}),
         ...(options !== undefined ? { options } : {}),
         ...(provider !== undefined ? { provider } : {}),
@@ -4238,6 +4272,10 @@ export function createValidators(platform: Platform): Validators {
       return { sessionId: sessionId(o), query: string(o, 'query', SEARCH_QUERY_CHARS) }
     },
     'sessions.outputs': session,
+    'sessions.commandHistory': (params) => {
+      const o = fields(params)
+      return { sessionId: sessionId(o), before: position(o, 'before') }
+    },
     'sessions.outlineTitles': session,
     'sessions.translateThought': (params) => {
       const o = fields(params)
@@ -4271,10 +4309,15 @@ export function createValidators(platform: Platform): Validators {
       const o = fields(params)
       const language = optionalLanguageTag(o)
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         sessionId: sessionId(o),
         content: promptContent(o.content),
         ...(language !== undefined ? { language } : {}),
       }
+    },
+    'sessions.checkSend': (params) => {
+      const o = fields(params)
+      return { scope: string(o, 'scope', ID_CHARS), requestId: sendId(o) }
     },
     'sessions.attachEarly': session,
     'sessions.cancel': session,
@@ -4430,6 +4473,21 @@ export function createValidators(platform: Platform): Validators {
       })
       return { sessionId: sessionId(o), toolIds, expectedDigests }
     },
+    'sessions.sideOpen': (params) => {
+      const o = fields(params)
+      return {
+        sessionId: sessionId(o),
+        ...(o.chatId === undefined ? {} : { chatId: string(o, 'chatId', ID_CHARS) }),
+      }
+    },
+    'sessions.sidePage': (params) => {
+      const o = fields(params)
+      return {
+        sessionId: sessionId(o),
+        chatId: string(o, 'chatId', ID_CHARS),
+        before: string(o, 'before', ID_CHARS),
+      }
+    },
     'sessions.sideAsk': (params) => {
       const o = fields(params)
       const question = o.question
@@ -4462,7 +4520,9 @@ export function createValidators(platform: Platform): Validators {
         imageBytes
       if (totalBytes > PROMPT_BYTES) throw invalidParams(t('validate.promptTooLarge'))
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         sessionId: sessionId(o),
+        ...(o.chatId === undefined ? {} : { chatId: string(o, 'chatId', ID_CHARS) }),
         question,
         ...(quote === undefined ? {} : { quote }),
         ...(o.agentId === undefined ? {} : { agentId: agentId(o) }),
@@ -4481,7 +4541,11 @@ export function createValidators(platform: Platform): Validators {
       if (o.undo !== undefined && typeof o.undo !== 'boolean') {
         throw invalidParams('undo must be a boolean')
       }
-      return { sessionId: sessionId(o), ...(o.undo === true ? { undo: true } : {}) }
+      return {
+        sessionId: sessionId(o),
+        ...(o.chatId === undefined ? {} : { chatId: string(o, 'chatId', ID_CHARS) }),
+        ...(o.undo === true ? { undo: true } : {}),
+      }
     },
     'sessions.sideAgents': session,
     'sessions.fork': (params) => {
@@ -4639,6 +4703,7 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams('now must be a boolean')
       }
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         sessionId: sessionId(o),
         text,
         ...(from !== undefined ? { from } : {}),
@@ -4653,6 +4718,7 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams('now must be a boolean')
       }
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         sessionId: sessionId(o),
         text: string(o, 'text', PROMPT_BYTES),
         from,
@@ -4707,6 +4773,13 @@ export function createValidators(platform: Platform): Validators {
         }
       }
       if (o.op === 'read') return { sessionId: id, op: 'read' as const }
+      if (o.op === 'recheck_gone') {
+        return {
+          sessionId: id,
+          op: 'recheck_gone' as const,
+          ...(o.turnEndedAt === undefined ? {} : { turnEndedAt: count(o, 'turnEndedAt') }),
+        }
+      }
       if (o.op === 'clean') {
         if (o.why !== 'merged' && o.why !== 'discarded') {
           throw invalidParams('why must be merged or discarded')
@@ -4774,6 +4847,7 @@ export function createValidators(platform: Platform): Validators {
       }
       const language = optionalLanguageTag(o)
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         sessionId: sessionId(o),
         content: promptContent(o.content),
         ...(o.comments === undefined
@@ -4879,7 +4953,11 @@ export function createValidators(platform: Platform): Validators {
       const subSessions = optionalFlag(o, 'subSessions')
       return { sessionId: sessionId(o), ...(subSessions === undefined ? {} : { subSessions }) }
     },
-    'sessions.unarchive': session,
+    'sessions.unarchive': (params) => {
+      const o = fields(params)
+      const undo = optionalFlag(o, 'undo')
+      return { sessionId: sessionId(o), ...(undo !== undefined ? { undo } : {}) }
+    },
     'sessions.markUnread': (params) => {
       const o = fields(params)
       return { sessionId: sessionId(o), unread: flag(o, 'unread') }
@@ -4979,6 +5057,7 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams(t('validate.promptEmpty'))
       }
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         botId: string(o, 'botId', ID_CHARS),
         text,
         ...(content === undefined ? {} : { content }),
@@ -5003,6 +5082,7 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams(t('validate.promptEmpty'))
       }
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         botId: string(o, 'botId', ID_CHARS),
         chatId: string(o, 'chatId', ID_CHARS),
         text,
@@ -5240,6 +5320,46 @@ export function createValidators(platform: Platform): Validators {
         ...(file !== undefined ? { file } : {}),
       }
     },
+    'cards.list': (params) => {
+      if (params !== undefined && params !== null) fields(params)
+      return undefined
+    },
+    'cards.page': (params) => {
+      const o = fields(params)
+      if (o.waiting !== undefined && typeof o.waiting !== 'boolean') {
+        throw invalidParams('waiting must be true or false')
+      }
+      return { ref: cardRef(o), ...(o.waiting === true ? { waiting: true } : {}) }
+    },
+    'cards.keep': (params) => {
+      const o = fields(params)
+      const word = (key: 'name' | 'description', most: number) =>
+        o[key] === undefined ? {} : { [key]: string(o, key, most) }
+      return {
+        ref: cardRef(o),
+        ...word('name', CARD_LIMITS.nameChars),
+        ...word('description', CARD_LIMITS.descriptionChars),
+      }
+    },
+    'cards.drop': (params) => ({ ref: cardRef(fields(params)) }),
+    'cards.preview': (params) => ({ id: string(fields(params), 'id', 64) }),
+    'cards.installFolder': (params) => ({ path: absolutePath(fields(params), 'path', platform) }),
+    'cards.installMarketplace': (params) => {
+      const o = fields(params)
+      const expected = o.expected === undefined ? undefined : fields(o.expected)
+      return {
+        id: string(o, 'id', 64),
+        ...(expected
+          ? { expected: { ref: cardRef(expected), version: string(expected, 'version', 80) } }
+          : {}),
+      }
+    },
+    'cards.setEnabled': (params) => {
+      const o = fields(params)
+      if (typeof o.enabled !== 'boolean') throw invalidParams('enabled must be true or false')
+      return { ref: cardRef(o), enabled: o.enabled }
+    },
+    'cards.remove': (params) => ({ ref: cardRef(fields(params)) }),
     'avatarPacks.list': (params) => {
       if (params !== undefined && params !== null) fields(params)
       return undefined
@@ -5252,18 +5372,24 @@ export function createValidators(platform: Platform): Validators {
       }
       return { path: folderPath }
     },
-    'avatarPacks.installMarketplace': (params) => ({
-      id: string(fields(params), 'id', 64),
-    }),
+    'avatarPacks.installMarketplace': (params) => {
+      const o = fields(params)
+      return { id: listingId(o), ...(o.version !== undefined && { version: listingVersion(o) }) }
+    },
     'avatarPacks.remove': (params) => ({
       id: string(fields(params), 'id', 64),
     }),
     'avatarPacks.asset': (params) => {
       const o = fields(params)
-      return {
-        packId: string(o, 'packId', 64),
-        path: string(o, 'path', 256),
+      const packId = string(o, 'packId', 64)
+      if (o.avatarId !== undefined || o.file !== undefined) {
+        const file = string(o, 'file', 64)
+        if (o.path !== undefined || !/^avatar-idle-[a-f0-9]{40}\.(svg|webp|png)$/.test(file)) {
+          throw invalidParams('Expected a proposed idle avatar file.')
+        }
+        return { packId, avatarId: string(o, 'avatarId', 64), file }
       }
+      return { packId, path: string(o, 'path', 256) }
     },
     'bots.listTargets': (params) => {
       if (params === undefined || params === null) return undefined
@@ -5285,6 +5411,7 @@ export function createValidators(platform: Platform): Validators {
     'bots.handoff': (params) => {
       const o = fields(params)
       return {
+        ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         botId: string(o, 'botId', ID_CHARS),
         sessionId: sessionId(o),
         text: string(o, 'text', TEXT_CHARS),
@@ -7029,10 +7156,15 @@ export function createValidators(platform: Platform): Validators {
       if (o.id !== null && o.id !== undefined && typeof o.id !== 'string') {
         throw invalidParams('id must be a memory id or null')
       }
+      const id = o.id == null ? null : memoryId(o)
+      if (id === null && o.base !== undefined)
+        throw invalidParams('A new memory cannot have a base')
+      const base = o.base === undefined ? null : fields(o.base)
       return {
         scope: memoryScope(o.scope, platform),
-        id: o.id === null || o.id === undefined ? null : memoryId(o),
+        id,
         draft: memoryDraft(o.draft),
+        ...(base && { base: { ...memoryDraft(base), createdAt: nonNegInt(base, 'createdAt') } }),
       }
     },
     'memory.remove': (params) => {

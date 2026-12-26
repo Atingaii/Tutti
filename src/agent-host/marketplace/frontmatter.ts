@@ -106,6 +106,27 @@ function blockScalar(fold: boolean, lines: string[]): string {
   )
 }
 
+const ESCAPES: Record<string, string> = {
+  '0': '\0',
+  a: '\u0007',
+  b: '\b',
+  t: '\t',
+  '\t': '\t',
+  n: '\n',
+  v: '\v',
+  f: '\f',
+  r: '\r',
+  e: '\u001b',
+  ' ': ' ',
+  '"': '"',
+  '/': '/',
+  '\\': '\\',
+  N: '\u0085',
+  _: '\u00a0',
+  L: '\u2028',
+  P: '\u2029',
+}
+
 function quoted(text: string): string | null {
   const quote = text[0]!
   let out = ''
@@ -117,7 +138,20 @@ function quoted(text: string): string | null {
       i++
     } else if (quote === '"' && char === '\\') {
       const next = text[++i]
-      out += next === 'n' ? '\n' : next === 't' ? '\t' : (next ?? '')
+      if (!next) return null
+      const width = next === 'x' ? 2 : next === 'u' ? 4 : next === 'U' ? 8 : 0
+      if (width) {
+        const digits = text.slice(i + 1, i + 1 + width)
+        if (digits.length === width && /^[a-f\d]+$/i.test(digits)) {
+          const point = Number.parseInt(digits, 16)
+          if (point <= 0x10ffff && (point < 0xd800 || point > 0xdfff)) {
+            out += String.fromCodePoint(point)
+            i += width
+            continue
+          }
+        }
+      }
+      out += ESCAPES[next] ?? '\\' + next
     } else if (quote === '"' && char === '"') {
       return out
     } else {

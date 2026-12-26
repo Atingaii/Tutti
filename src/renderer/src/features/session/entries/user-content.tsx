@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { BubbleChatIcon, File01Icon, Link01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
@@ -83,9 +83,14 @@ import { CarriedImage } from '../media/carried-image'
 import { CarriedMedia } from '../media/carried-media'
 import { SessionIdContext } from '../media/grants'
 import { attachmentKey } from '../media/viewer-items'
+import { useSentMarkdown } from '../markdown/preload'
 import { SentText } from './sent-text'
 
-const SentMarkdown = lazy(() => import('./sent-markdown'))
+function SentMarkdown(props: React.ComponentProps<typeof import('./sent-markdown').default>) {
+  const Renderer = useSentMarkdown()
+  if (Renderer) return createElement(Renderer, props)
+  return <div className="whitespace-pre-wrap">{props.text}</div>
+}
 
 const EMPTY_PLUGINS: readonly PluginMentionRef[] = []
 const NOOP_RESOLVER = (): MentionTarget | null => null
@@ -789,9 +794,7 @@ function ChipText({
     <div className="min-w-0" data-selectable="">
       <SessionIdContext value={sessionId ?? null}>
         {markdown ? (
-          <Suspense fallback={<div className="whitespace-pre-wrap">{text}</div>}>
-            <SentMarkdown text={text} context={context} renderChip={renderChip} />
-          </Suspense>
+          <SentMarkdown text={text} context={context} renderChip={renderChip} />
         ) : (
           <SentText text={text} context={context} renderChip={renderChip} />
         )}

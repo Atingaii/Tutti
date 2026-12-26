@@ -1,99 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { CanvasState } from '@shared/artifact-canvas'
-import {
-  applyCanvasOps,
-  type CanvasDoc,
-  type CanvasObject,
-  type CanvasOp,
-} from '@shared/canvas-doc'
-import { artifactHost, host } from '@renderer/lib/host'
+import { CANVAS_LIMITS, type CanvasDoc, type CanvasOp } from '@shared/canvas-doc'
+import { applyLoose, CanvasHistory, inverseOps } from '@shared/canvas-history'
+import { toast } from '@renderer/components/ui/toast'
+import { artifactHost, errorMessage, host } from '@renderer/lib/host'
 import { onArtifactEvent } from '@renderer/stores/artifacts'
 import { useArtifactHostConnected } from './artifact-host'
-
-/** How many of this client's changes undo can step back through. */
-const UNDO_DEPTH = 200
 
 interface Sent {
   seq: number
   ops: CanvasOp[]
-}
-
-interface Step {
-  /** Undoes the step. */
-  undo: CanvasOp[]
-  /** Does it again. */
-  redo: CanvasOp[]
-}
-
-/** Applies what still applies, skipping an operation the document no longer allows. */
-function applyLoose(doc: CanvasDoc, ops: readonly CanvasOp[]): CanvasDoc {
-  try {
-    return applyCanvasOps(doc, ops)
-  } catch {
-    let next = doc
-    for (const op of ops) {
-      try {
-        next = applyCanvasOps(next, [op])
-      } catch {
-        // Another client's change made it impossible.
-      }
-    }
-    return next
-  }
-}
-
-function objectOf(doc: CanvasDoc, id: string): CanvasObject | null {
-  const canvas = doc.canvases.find((c) => c.id === id)
-  if (canvas) return { type: 'canvas', ...canvas }
-  const page = doc.pages.find((p) => p.id === id)
-  if (page) return { type: 'page', ...page }
-  const note = doc.notes.find((n) => n.id === id)
-  return note ? ({ type: 'note', ...note } as CanvasObject) : null
-}
-
-/** What undoes `ops` on `doc`, in the order to apply it. */
-export function inverseOps(doc: CanvasDoc, ops: readonly CanvasOp[]): CanvasOp[] {
-  const out: CanvasOp[] = []
-  let at = doc
-  for (const op of ops) {
-    switch (op.op) {
-      case 'add':
-        out.unshift({ op: 'remove', id: (op.object as { id: string }).id })
-        break
-      case 'set': {
-        const found = objectOf(at, op.id) as Record<string, unknown> | null
-        if (found) out.unshift({ op: 'set', id: op.id, key: op.key, value: found[op.key] ?? null })
-        break
-      }
-      case 'remove': {
-        const found = objectOf(at, op.id)
-        if (!found) break
-        const back: CanvasOp[] = [{ op: 'add', object: found }]
-        const list = found.type === 'page' ? at.pages : found.type === 'note' ? at.notes : null
-        const index = list?.findIndex((o) => o.id === op.id) ?? -1
-        if (index >= 0) back.push({ op: 'order', id: op.id, index })
-        // A page takes the arrows joined to it along.
-        if (found.type === 'page') {
-          for (const n of at.notes) {
-            if ('from' in n && (n.from === op.id || n.to === op.id)) {
-              if (n.from === op.id) back.push({ op: 'set', id: n.id, key: 'from', value: op.id })
-              if (n.to === op.id) back.push({ op: 'set', id: n.id, key: 'to', value: op.id })
-            }
-          }
-        }
-        out.unshift(...back)
-        break
-      }
-      case 'order': {
-        const list = at.pages.some((p) => p.id === op.id) ? at.pages : at.notes
-        const index = list.findIndex((o) => o.id === op.id)
-        if (index >= 0) out.unshift({ op: 'order', id: op.id, index })
-        break
-      }
-    }
-    at = applyLoose(at, [op])
-  }
-  return out
 }
 
 /**
@@ -102,6 +19,7 @@ export function inverseOps(doc: CanvasDoc, ops: readonly CanvasOp[]): CanvasOp[]
  * this client's own.
  */
 export function useCanvasDoc(id: string, enabled: boolean) {
+  const { t } = useTranslation('artifacts')
   const connected = useArtifactHostConnected(id)
   const client = useMemo(() => `c${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`, [])
   const [state, setState] = useState<CanvasState | null>(null)
@@ -109,8 +27,9 @@ export function useCanvasDoc(id: string, enabled: boolean) {
   const sent = useRef<Sent[]>([])
   const nextSeq = useRef(1)
   const [view, setView] = useState<CanvasDoc | null>(null)
-  const undoStack = useRef<Step[]>([])
-  const redoStack = useRef<Step[]>([])
+  const [preview, setPreview] = useState<CanvasOp[] | null>(null)
+  const current = useRef<CanvasDoc | null>(null)
+  const steps = useRef<CanvasHistory>(new CanvasHistory())
   const [history, setHistory] = useState({ undo: 0, redo: 0 })
   const [failed, setFailed] = useState(false)
   // Bumped to read the host's document again, after a version that has none replaced it.
@@ -118,10 +37,22 @@ export function useCanvasDoc(id: string, enabled: boolean) {
 
   const recompute = useCallback(() => {
     const base = confirmed.current
-    setView(base ? sent.current.reduce((doc, s) => applyLoose(doc, s.ops), base) : null)
+    const next = base ? sent.current.reduce((doc, s) => applyLoose(doc, s.ops), base) : null
+    if (next) steps.current.syncDoc(next)
+    current.current = next
+    setView(next)
   }, [])
 
   const artifactHostId = artifactHost(id)
+  useEffect(() => {
+    steps.current = new CanvasHistory()
+    setHistory(steps.current.counts())
+    confirmed.current = null
+    sent.current = []
+    setState(null)
+    setPreview(null)
+    recompute()
+  }, [id, artifactHostId, recompute])
   useEffect(() => {
     if (!enabled || !connected) return
     let live = true
@@ -164,13 +95,16 @@ export function useCanvasDoc(id: string, enabled: boolean) {
   }, [id, enabled, connected, client, recompute, reads, artifactHostId])
 
   const send = useCallback(
-    (ops: CanvasOp[]) => {
+    (ops: CanvasOp[], onRefused?: () => void) => {
       if (ops.length === 0) return
       const seq = nextSeq.current++
       sent.current = [...sent.current, { seq, ops }]
       recompute()
       host('artifacts.canvasOps', { id, ops, client, clientSeq: seq }).catch((reason: unknown) => {
-        console.error('A canvas change was refused', reason)
+        if (!sent.current.some((s) => s.seq === seq)) return
+        onRefused?.()
+        setHistory(steps.current.counts())
+        toast(errorMessage(reason), undefined, { tone: 'warning' })
         sent.current = sent.current.filter((s) => s.seq !== seq)
         recompute()
       })
@@ -181,38 +115,36 @@ export function useCanvasDoc(id: string, enabled: boolean) {
   /** Applies a change of this client's, which undo can take back. */
   const apply = useCallback(
     (ops: CanvasOp[]) => {
-      const doc = view
+      const doc = current.current
       if (!doc || ops.length === 0) return
-      undoStack.current = [
-        ...undoStack.current.slice(-UNDO_DEPTH + 1),
-        { undo: inverseOps(doc, ops), redo: ops },
-      ]
-      redoStack.current = []
-      setHistory({ undo: undoStack.current.length, redo: redoStack.current.length })
-      send(ops)
+      const stack = steps.current
+      const inverse = inverseOps(doc, ops)
+      // Restoring deleted frames may need extra operations to reconnect their arrows.
+      if (inverse.length > CANVAS_LIMITS.ops) {
+        toast(t('board.tooManyChanges'), undefined, { tone: 'warning' })
+        return
+      }
+      const step = stack.push(inverse, ops, doc)
+      setHistory(stack.counts())
+      send(ops, () => stack.revertPush(step))
     },
-    [view, send],
+    [send, t],
   )
 
-  /** Shows a change at once without sending it, such as a drag under way; `apply` sends the last. */
-  const [preview, setPreview] = useState<CanvasOp[] | null>(null)
-
   const undo = useCallback(() => {
-    const step = undoStack.current.at(-1)
+    const stack = steps.current
+    const step = current.current && stack.undo(current.current)
     if (!step) return
-    undoStack.current = undoStack.current.slice(0, -1)
-    redoStack.current = [...redoStack.current, step]
-    setHistory({ undo: undoStack.current.length, redo: redoStack.current.length })
-    send(step.undo)
+    setHistory(stack.counts())
+    send(step.undo, () => stack.revertUndo(step))
   }, [send])
 
   const redo = useCallback(() => {
-    const step = redoStack.current.at(-1)
+    const stack = steps.current
+    const step = current.current && stack.redo(current.current)
     if (!step) return
-    redoStack.current = redoStack.current.slice(0, -1)
-    undoStack.current = [...undoStack.current, step]
-    setHistory({ undo: undoStack.current.length, redo: redoStack.current.length })
-    send(step.redo)
+    setHistory(stack.counts())
+    send(step.redo, () => stack.revertRedo(step))
   }, [send])
 
   const shown = useMemo(() => (view && preview ? applyLoose(view, preview) : view), [view, preview])

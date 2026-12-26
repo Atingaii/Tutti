@@ -23,6 +23,7 @@ import {
   type OpenedSession,
   type PromptBlock,
   type PromptImageBlock,
+  type SideAnswer,
   type SideQuestion,
   type SideQuestionOverrides,
 } from './connection'
@@ -512,6 +513,7 @@ async function useLowestEffort(
 }
 
 export interface HiddenAnswerRequest {
+  agentId?: AgentId
   /** The folder the hidden session runs in: Tutti's own, never the project's. */
   dir: string
   prompt: string
@@ -534,10 +536,10 @@ export interface HiddenAnswerRequest {
  * the agent has it, which streams and runs without tools, else by collecting a prompt's messages.
  * Rejects when the agent cannot open one that leaves no trace, fails, is stopped or takes too long.
  */
-export async function answerHidden(
+export async function answerHiddenWithUsage(
   runtime: HiddenRuntime,
   request: HiddenAnswerRequest,
-): Promise<string> {
+): Promise<SideAnswer> {
   const { connection } = runtime
   const timeoutMs = request.timeoutMs ?? SIDE_TIMEOUT_MS
   const blocks = sidePromptBlocks(request.prompt, request.images)
@@ -559,9 +561,11 @@ export async function answerHidden(
           : {}),
         ...(typeof request.fast === 'boolean' ? { fast: request.fast } : {}),
       }
-      return Object.keys(overrides).length > 0
-        ? await connection.answerQuestion(request.dir, blocks, grow, signal, overrides)
-        : await connection.answerQuestion(request.dir, blocks, grow, signal)
+      const text =
+        Object.keys(overrides).length > 0
+          ? await connection.answerQuestion(request.dir, blocks, grow, signal, overrides)
+          : await connection.answerQuestion(request.dir, blocks, grow, signal)
+      return { text, synthetic: false, model: request.model }
     } catch (error) {
       if (timeout.aborted) {
         throw new LocalizedError(
@@ -579,7 +583,10 @@ export async function answerHidden(
     connection.removeHidden(sessionId, (message) =>
       request.log(`Could not remove the session of a side question: ${message}`),
     )
-  const opening = connection.newSession(request.dir, { hidden: 'titles' })
+  const opening = connection.newSession(request.dir, {
+    hidden: request.agentId && harnessOf(request.agentId) === 'codex' ? 'side' : 'titles',
+    enforcePermissions: true,
+  })
   let sessionId: string | null = null
   const stop = (): void => {
     if (sessionId) void connection.cancel(sessionId).catch(() => {})
@@ -618,17 +625,23 @@ export async function answerHidden(
       throw new LocalizedError({ key: 'light.noAnswer', params: { seconds: timeoutMs / 1000 } })
     }
     signal.throwIfAborted()
-    const messages = await connection.collect(
-      setup.sessionId,
-      request.images && request.images.length > 0 ? blocks : request.prompt,
-    )
+    const prompt = request.images?.length ? blocks : request.prompt
+    const turn = await connection.collectWithUsage?.(setup.sessionId, prompt)
+    const messages = turn?.texts ?? (await connection.collect(setup.sessionId, prompt))
     if (timeout.aborted) {
       throw new LocalizedError({ key: 'light.noAnswer', params: { seconds: timeoutMs / 1000 } })
     }
     signal.throwIfAborted()
     const answer = messages.join('\n\n')
     request.text(answer)
-    return answer
+    return {
+      text: answer,
+      synthetic: false,
+      model:
+        turn?.model ?? turn?.models?.[0]?.model ?? selectedModelOf(afterModel) ?? request.model,
+      tokens: turn?.tokens,
+      models: turn?.models,
+    }
   } finally {
     signal.removeEventListener('abort', stop)
     if (sessionId) await remove(sessionId)
@@ -639,6 +652,13 @@ export async function answerHidden(
         () => {},
       )
   }
+}
+
+export async function answerHidden(
+  runtime: HiddenRuntime,
+  request: HiddenAnswerRequest,
+): Promise<string> {
+  return (await answerHiddenWithUsage(runtime, request)).text
 }
 
 export interface ForkAnswerRequest {
@@ -699,7 +719,10 @@ export interface ForkAnswerResult {
 
 function selectedModelOf(config: readonly ConfigOption[]): string | null {
   const option = config.find((o) => o.category === 'model' && o.type === 'select')
-  return typeof option?.value === 'string' && option.value !== '' ? option.value : null
+  if (!option || typeof option.value !== 'string') return null
+  const choice = option.choices?.find((item) => item.value === option.value)
+  const model = (choice?.modelId ?? choice?.shownAs ?? option.value).trim()
+  return model && model !== 'default' ? model : null
 }
 
 /**

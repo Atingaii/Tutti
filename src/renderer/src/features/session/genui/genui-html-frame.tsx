@@ -1,5 +1,14 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { GENUI_LIMITS, GENUI_SANDBOX_CSP, validateGenUiState, type GenUiState } from '@shared/genui'
+import { useTranslation } from 'react-i18next'
+import { randomId } from '@shared/random-id'
+import { GenUiShellFrame } from './genui-shell-frame'
+import {
+  GENUI_LIMITS,
+  GENUI_SANDBOX_CSP,
+  validateGenUiState,
+  validateGenUiHtml,
+  type GenUiState,
+} from '@shared/genui'
 
 const THEME_TOKEN_NAMES = [
   '--bg-app',
@@ -238,9 +247,16 @@ export interface GenUiHtmlFrameProps {
  * On desktop Electron, the assembled HTML is registered with main under a per-frame isolated
  * `kettu-genui://` origin URL (never `srcDoc`) so the subframe guard stays intact and the document
  * receives its own offline CSP header instead of inheriting the packaged window's `script-src 'self'`.
- * On web / SSR clients without Electron IPC, it falls back to `srcDoc`.
+ * In the browser the existing offline viewer shell supplies the isolated document.
  */
-export const GenUiHtmlFrame = memo(function GenUiHtmlFrame({
+export const GenUiHtmlFrame = memo(function GenUiHtmlFrame(props: GenUiHtmlFrameProps) {
+  const { t } = useTranslation('session')
+  const valid = useMemo(() => validateGenUiHtml(props.html).ok, [props.html])
+  if (!valid) return <p role="alert">{t('cards.app.failed')}</p>
+  return <Page {...props} />
+})
+
+function Page({
   title,
   html,
   initialHeight,
@@ -251,7 +267,7 @@ export const GenUiHtmlFrame = memo(function GenUiHtmlFrame({
   onDismiss,
 }: GenUiHtmlFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
-  const [token] = useState(() => `g-${Math.random().toString(36).slice(2)}-${Date.now()}`)
+  const [token] = useState(randomId)
   const [frameHeight, setFrameHeight] = useState<number>(() =>
     Math.max(
       GENUI_LIMITS.minHeightPx,
@@ -463,17 +479,14 @@ export const GenUiHtmlFrame = memo(function GenUiHtmlFrame({
 
   return (
     <div className="ks-genui-html-wrap">
-      <iframe
-        ref={iframeRef}
+      <GenUiShellFrame
+        frameRef={iframeRef}
         title={title}
         className="ks-genui-html-frame"
-        sandbox="allow-scripts"
-        allow=""
-        referrerPolicy="no-referrer"
-        srcDoc={srcDoc}
+        height={frameHeight}
+        card={srcDoc!}
         onLoad={handleLoad}
-        style={{ height: `${frameHeight}px` }}
       />
     </div>
   )
-})
+}

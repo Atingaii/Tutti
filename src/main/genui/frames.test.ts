@@ -188,6 +188,7 @@ describe('GenUiFrames registry and protocol', () => {
 
     expect(() => frames.open(asContents(win), '')).toThrow()
     expect(() => frames.open(asContents(win), 123)).toThrow()
+    expect(() => frames.open(asContents(win), '<iframe></iframe>')).toThrow()
     expect(() => frames.open(asContents(win), 'x'.repeat(GENUI_FRAME_MAX_HTML_BYTES + 1))).toThrow()
 
     const first = frames.open(asContents(win), '<p>1</p>')

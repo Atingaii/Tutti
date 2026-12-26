@@ -2,6 +2,7 @@
 // turn's reply says and changed.
 
 import path from 'node:path'
+import { withoutReplyCards } from '@shared/reply-cards'
 import { diffHunkStats } from '@shared/diff-hunks'
 import type { LiveQuickOptions } from '@shared/remote/push'
 import {
@@ -237,13 +238,14 @@ function* finishedTurn(thread: ThreadState): Generator<ThreadEntry> {
 export function replySummary(thread: ThreadState): string | null {
   for (const entry of finishedTurn(thread)) {
     if (entry.kind !== 'agent' || !entry.markdown.trim()) continue
-    const paragraphs = entry.markdown
+    const paragraphs = withoutReplyCards(entry.markdown)
       .replace(/```[\s\S]*?(```|$)/g, '')
       .split(/\n\s*\n/)
       .map((part) => part.trim())
       .filter((part) => part !== '')
     // A heading names the reply; the paragraph under it says what happened.
-    const paragraph = paragraphs.find((part) => !/^#{1,6}\s/.test(part)) ?? paragraphs[0] ?? ''
+    const paragraph =
+      paragraphs.find((part) => !/^(?:#{1,6}\s|\|)/.test(part)) ?? paragraphs[0] ?? ''
     const text = paragraph
       .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s?)/gm, '')

@@ -17,6 +17,7 @@ import {
   INLINE_FILE_BYTES,
   isHtmlPath,
   isTextType,
+  newArtifactPathProblem,
   VERSION_BYTES,
   VERSION_FILES,
 } from '@shared/artifact-files'
@@ -1399,6 +1400,11 @@ export class ArtifactTools {
         sizes.delete(spec.path)
         changed.set(spec.path, null)
         continue
+      }
+      // Existing names must stay editable even if they predate portable path checks.
+      if (!sizes.has(spec.path)) {
+        const problem = newArtifactPathProblem(spec.path)
+        if (problem) throw invalid(`The path ${JSON.stringify(spec.path)} ${problem}.`)
       }
       const bytes =
         'content' in spec

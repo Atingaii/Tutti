@@ -50,7 +50,7 @@ export function PreviewImage({
           return next
         })
       },
-      () => current && setGrant((prev) => (prev && prev !== 'asking' ? prev : null)),
+      () => current && setGrant(null),
     )
     return () => {
       current = false

@@ -4,6 +4,7 @@
 // written into the workflow library to wait for the user's approval. Plugin listings are left out:
 // Tutti no longer installs the harnesses' plugins.
 
+import type { MarketAvatarPackAsset } from '@shared/avatar-packs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -48,7 +49,8 @@ import { WORKFLOW_FILE, utf8 } from './publish-check'
 import { MarketCallError } from './publish-tools'
 import { catalogServer } from './registry'
 
-type ArtReference = { ref: MarketIcon; theme: boolean }
+type ArtReference =
+  { ref: MarketIcon; kind: 'theme' | 'plugin' } | { ref: MarketAvatarPackAsset; kind: 'avatar' }
 type DirectoryRow = readonly [
   CommunityItem,
   MarketIcon | null | undefined,
@@ -60,6 +62,8 @@ const STANDING_MS = 10 * 60_000
 const DIRECTORIES = 30
 const MAX_PATH = 512
 const PARALLEL = 4
+// A plugin can have hundreds of small template and style files, each a round trip.
+const PLUGIN_DOWNLOAD_PARALLEL = 16
 const SHA256 = /^[0-9a-f]{64}$/
 const PARTIAL = '.partial-'
 
@@ -194,6 +198,7 @@ export interface CommunityDeps {
   /** A plugin version's icon as a data URL, checked; without it plugins show no icon. */
   icon?(icon: MarketIcon | null | undefined): Promise<string | null>
   /** A theme listing's preview image as a data URL, checked; rectangular dimensions allowed. */
+  avatarImage?(asset: MarketAvatarPackAsset): Promise<string | null>
   themeImage?(image: MarketIcon | null | undefined): Promise<string | null>
   now?: () => number
 }
@@ -253,6 +258,7 @@ function itemOf(listing: MarketListing): CommunityItem {
     ...(listing.kind === 'workflow' ? flowOf(listing) : {}),
     ...(listing.kind === 'agent-plugin' && listing.adds ? { adds: listing.adds } : {}),
     ...(listing.kind === 'theme' && listing.theme ? { theme: listing.theme } : {}),
+    ...(listing.kind === 'card' && listing.card ? { card: listing.card } : {}),
     ...(listing.kind === 'avatar-pack' && listing.avatarPack
       ? { avatarPack: listing.avatarPack }
       : {}),
@@ -429,9 +435,20 @@ export class MarketCommunityService {
     const prepare = (rows: readonly DirectoryRow[]) => {
       if (!query.deferArtwork) return this.withIcons(rows)
       return rows.map(([row, icon, image]) => {
+        if (row.kind === 'avatar-pack') {
+          for (const sample of row.avatarPack?.sample ?? []) {
+            for (const asset of Object.values(sample.states)) {
+              artwork.set(row.id + '@' + asset.sha256, { ref: asset, kind: 'avatar' })
+            }
+          }
+          return row
+        }
         const ref = row.kind === 'theme' ? image : row.kind === 'agent-plugin' ? icon : null
         if (!ref) return row
-        artwork.set(row.id, { ref, theme: row.kind === 'theme' })
+        artwork.set(row.id + '@' + ref.sha256, {
+          ref,
+          kind: row.kind === 'theme' ? 'theme' : 'plugin',
+        })
         return { ...row, artworkHash: ref.sha256 }
       })
     }
@@ -479,14 +496,18 @@ export class MarketCommunityService {
   async artwork(
     id: string,
     hash: string,
-  ): Promise<{ type: MarketIcon['type']; bytes: ArrayBuffer } | null> {
+  ): Promise<{ type: ArtReference['ref']['type']; bytes: ArrayBuffer } | null> {
     // The directory is authoritative. A device can never supply a download URL.
     const account = this.deps.account()?.email ?? ''
     for (const [key, page] of this.directories) {
       if (!key.startsWith(account + '\0compact\0')) continue
-      const art = page.artwork.get(id)
+      const art = page.artwork.get(id + '@' + hash)
       if (!art || art.ref.sha256 !== hash) continue
-      const value = await (art.theme ? this.themeImageOf(art.ref) : this.iconOf(art.ref))
+      const value = await (art.kind === 'avatar'
+        ? this.deps.avatarImage?.(art.ref)
+        : art.kind === 'theme'
+          ? this.themeImageOf(art.ref)
+          : this.iconOf(art.ref))
       const prefix = 'data:' + art.ref.type + ';base64,'
       if (
         !value?.startsWith(prefix) ||
@@ -717,10 +738,13 @@ export class MarketCommunityService {
   async download(
     id: string,
     kind: PublishableKind,
+    expectedVersion?: string,
   ): Promise<{ listing: MarketListing; files: DownloadedFile[] }> {
     if (!isPublishableKind(kind)) throw refuse(t('marketCommunity.otherKind'))
     const listing = await this.listed(id)
     if (listing.kind !== kind) throw refuse(t('marketCommunity.otherKind'))
+    if (expectedVersion !== undefined && expectedVersion !== listing.version)
+      throw refuse(t('marketCommunity.versionChanged'))
     const version = await this.api(() =>
       this.deps.call({ kind: 'version', id: listing.id, version: listing.version }),
     )
@@ -746,7 +770,13 @@ export class MarketCommunityService {
         files[at] = { path: file.path, data }
       }
     }
-    await Promise.all(Array.from({ length: Math.min(PARALLEL, files.length) }, worker))
+    const limit = kind === 'agent-plugin' ? PLUGIN_DOWNLOAD_PARALLEL : PARALLEL
+    try {
+      await Promise.all(Array.from({ length: Math.min(limit, files.length) }, worker))
+    } finally {
+      // After one read fails, workers still in flight must not request the rest of the package.
+      next = files.length
+    }
     return { listing, files }
   }
 

@@ -76,6 +76,18 @@ export async function savePushRecord(record: PushRecord): Promise<void> {
   await run('readwrite', (store) => store.put(record, RECORD))
 }
 
+// A rotated subscription can keep the endpoint. Remember just its public
+// key after each host acknowledges it, independently of the signing record.
+export async function confirmedPushKey(id: string): Promise<string | null> {
+  const key: unknown = await run('readonly', (store) => store.get('confirmed:' + id))
+  return typeof key === 'string' ? key : null
+}
+
+export async function confirmPushKey(id: string, key: string | null): Promise<void> {
+  if (key === null) await run('readwrite', (store) => store.delete('confirmed:' + id))
+  else await run('readwrite', (store) => store.put(key, 'confirmed:' + id))
+}
+
 /** Keeps a click for the page a moment, as the worker opens one. */
 export async function keepClick(click: PushClick): Promise<void> {
   await run('readwrite', (store) => store.put({ click, at: Date.now() }, PENDING))

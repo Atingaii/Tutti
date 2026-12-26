@@ -2,7 +2,7 @@
 // settings, hosts and themes folder. It publishes no artifacts, captures no previews and is not
 // updated from Settings, and every change of the settings reaches the hosts that read them.
 
-import { mkdir, rename } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { logFolder } from '@shared/log/process-log'
@@ -10,7 +10,7 @@ import { ARTIFACT_RECORDS } from '@shared/remote/host-admin'
 import { AGENTS_FOLDER, TUTTI_HOME_FOLDER } from '@shared/storage'
 import { PLUGIN_THEMES_FILE } from '@shared/plugin-themes'
 import { BUILTIN_THEME_ID } from '@shared/themes'
-import { AgentFolders } from '../main/agent-folders'
+import { AgentFolders, moveAgentFolder } from '../main/agent-folders'
 import { Avatars } from '../main/avatars'
 import {
   AdminError,
@@ -98,10 +98,20 @@ export interface DaemonAdminOptions {
   useOwnRelay: AdminRemote['useOwnRelay']
 }
 
-/** A server has no trash, so a folder Tutti made moves into one of the daemon's own. */
+const moving = new Map<string, Promise<void>>()
+
+/** A server has no trash. Concurrent removals must share the same cross-volume copy. */
 async function setAside(folder: string, into: string): Promise<void> {
   await mkdir(into, { recursive: true, mode: 0o700 })
-  await rename(folder, path.join(into, `${path.basename(folder)}-${Date.now()}`))
+  const pending = moving.get(folder)
+  if (pending) return pending
+  const move = moveAgentFolder(folder, path.join(into, `${path.basename(folder)}-${Date.now()}`))
+  moving.set(folder, move)
+  try {
+    await move
+  } finally {
+    moving.delete(folder)
+  }
 }
 
 /** Null for what the hosts refuse because remote access does not run. */
@@ -183,6 +193,7 @@ export async function startDaemonAdmin({
   )
   await agentFolders.moveCreatedAgents(path.join(dataPath, 'agent-config'))
   admin = new HostAdmin({
+    workspace,
     settings,
     agentFolders,
     platform: process.platform,

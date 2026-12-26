@@ -136,12 +136,13 @@ const MAX_SHARED_KEY = 64 * 1024
 type Outcome = { ok: true; result: unknown } | { ok: false; error: unknown }
 
 const PORT_CLOSED = new HostError('unavailable', 'The port closed')
+const QUEUE_TIMEOUT = new HostError('timeout', 'The request timed out waiting for the host.')
 
 /** The places requests of one kind may run in, and those waiting for one, in order. */
 interface Lane {
   limit: number
   running: number
-  waiting: (() => void)[]
+  waiting: Set<(granted: boolean) => void>
 }
 
 /** A paired device's requests: those running and waiting in each lane, and the reads they share. */
@@ -325,8 +326,8 @@ export class PortHub {
       this.devices.set(portId, device)
       this.loads.set(portId, {
         closed: false,
-        normal: { limit: DEVICE_RUNNING, running: 0, waiting: [] },
-        live: { limit: DEVICE_LIVE_RUNNING, running: 0, waiting: [] },
+        normal: { limit: DEVICE_RUNNING, running: 0, waiting: new Set() },
+        live: { limit: DEVICE_LIVE_RUNNING, running: 0, waiting: new Set() },
         shared: new Map(),
       })
     } else if (typeof windowId === 'number' && Number.isSafeInteger(windowId) && windowId > 0) {
@@ -430,6 +431,10 @@ export class PortHub {
     if (!load) return
     this.loads.delete(portId)
     load.closed = true
+    load.shared.clear()
+    for (const lane of [load.normal, load.live]) {
+      for (const wake of lane.waiting) wake(false)
+    }
   }
 
   /** A window's port, or a device's that reads stored images by hash. */
@@ -633,36 +638,51 @@ export class PortHub {
       logRequest(method, params, deviceId)
       return { outcome: inFlight, shared: true }
     }
-    if (hostRequestLimit(method) === null) return { outcome: run(), shared: false }
+    const timeoutMs = hostRequestLimit(method)
+    if (timeoutMs === null) return { outcome: run(), shared: false }
     const lane = LIVE_METHODS.has(method) ? load.live : load.normal
-    if (lane.running >= lane.limit && lane.waiting.length >= DEVICE_WAITING) {
+    const queued = lane.running >= lane.limit
+    if (queued && lane.waiting.size >= DEVICE_WAITING) {
       return { outcome: Promise.resolve('busy'), shared: false }
     }
-    const outcome = this.slot(lane).then(async (): Promise<Outcome> => {
+    const deadline = queued ? performance.now() + timeoutMs : null
+    const outcome = this.slot(lane, timeoutMs).then(async (granted): Promise<Outcome> => {
       try {
-        return load.closed ? { ok: false, error: PORT_CLOSED } : await run()
+        if (load.closed) return { ok: false, error: PORT_CLOSED }
+        // A running handler can finish before an overdue timer gets its turn.
+        if (!granted || (deadline !== null && performance.now() >= deadline)) {
+          return { ok: false, error: QUEUE_TIMEOUT }
+        }
+        return await run()
       } finally {
         if (key !== null) load.shared.delete(key)
-        lane.running--
-        lane.waiting.shift()?.()
+        if (granted) {
+          lane.running--
+          lane.waiting.values().next().value?.(true)
+        }
       }
     })
     if (key !== null) load.shared.set(key, outcome)
     return { outcome, shared: false }
   }
 
-  /** Resolves once the lane has a free place, which the request then holds. */
-  private slot(lane: Lane): Promise<void> {
+  /** Only a granted place counts against the lane, never a timeout or a closed port. */
+  private slot(lane: Lane, timeoutMs: number): Promise<boolean> {
     if (lane.running < lane.limit) {
       lane.running++
-      return Promise.resolve()
+      return Promise.resolve(true)
     }
-    return new Promise((resolve) =>
-      lane.waiting.push(() => {
-        lane.running++
-        resolve()
-      }),
-    )
+    return new Promise((resolve) => {
+      const wake = (granted: boolean): void => {
+        if (!lane.waiting.delete(wake)) return
+        clearTimeout(timer)
+        if (granted) lane.running++
+        resolve(granted)
+      }
+      const timer = setTimeout(() => wake(false), timeoutMs)
+      timer.unref?.()
+      lane.waiting.add(wake)
+    })
   }
 
   private async dispatch<M extends HostMethod>(

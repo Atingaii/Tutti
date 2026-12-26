@@ -39,13 +39,16 @@ export function serializePromptPrefixPayload(payload: PromptPrefixPayload): stri
   return JSON.stringify(clonePromptPrefixPayload(payload))
 }
 
+function prefixHash(bytes: string | Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
 export function hashPromptPrefixPayload(payload: PromptPrefixPayload): {
   hash: string
   serialized: string
 } {
   const serialized = serializePromptPrefixPayload(payload)
-  const hash = createHash('sha256').update(serialized, 'utf8').digest('hex')
-  return { hash, serialized }
+  return { hash: prefixHash(serialized), serialized }
 }
 
 async function writePrefixFileAtomic(
@@ -109,11 +112,23 @@ export class PromptPrefixStore {
    * hash is not yet known to exist on disk.
    */
   putQueued(payload: PromptPrefixPayload): string {
+    return this.queue(payload, 'background')
+  }
+
+  /** Migration can discard its inline snapshot only after verifying the copy on disk. */
+  async put(payload: PromptPrefixPayload): Promise<{ hash: string; persisted: boolean }> {
+    const hash = this.queue(payload, 'verify')
+    const persisted = await this.pendingWrites.get(hash)!
+    return { hash, persisted }
+  }
+
+  private queue(payload: PromptPrefixPayload, mode: 'background' | 'verify'): string {
     const normalized = clonePromptPrefixPayload(payload)
     const serialized = JSON.stringify(normalized)
-    const hash = createHash('sha256').update(serialized, 'utf8').digest('hex')
+    const hash = prefixHash(serialized)
     if (this.touchedDuringSweep) this.touchedDuringSweep.add(hash)
     this.cacheSet(hash, normalized)
+    if (mode === 'verify') this.persistedHashes.delete(hash)
     if (this.persistedHashes.has(hash) && !this.deletingHashes.has(hash)) {
       return hash
     }
@@ -129,15 +144,6 @@ export class PromptPrefixStore {
     })
     this.pendingWrites.set(hash, write)
     return hash
-  }
-
-  /** Stores `payload` on disk and resolves once the deduplicated write completes. */
-  async put(payload: PromptPrefixPayload): Promise<{ hash: string; persisted: boolean }> {
-    const hash = this.putQueued(payload)
-    const pending = this.pendingWrites.get(hash)
-    if (!pending) return { hash, persisted: true }
-    const persisted = await pending
-    return { hash, persisted }
   }
 
   /** Loads a stored prefix payload by SHA-256 hash, returning null when missing or corrupt. */
@@ -247,14 +253,16 @@ export class PromptPrefixStore {
     const expectedBytes = Buffer.byteLength(serialized, 'utf8')
     try {
       const info = await stat(file)
-      if (info.isFile() && info.size === expectedBytes) {
+      if (
+        info.isFile() &&
+        info.size === expectedBytes &&
+        prefixHash(await readFile(file)) === hash
+      ) {
         this.persistedHashes.add(hash)
         return true
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        // Proceed to atomic write below.
-      }
+    } catch {
+      // Replace missing or unreadable copies with the known payload.
     }
     try {
       if (this.writeFile) {
@@ -272,36 +280,33 @@ export class PromptPrefixStore {
 
   private async readFromDisk(hash: string): Promise<PromptPrefixPayload | null> {
     const file = path.join(this.dir, `${hash}.json`)
-    let text: string
+    let bytes: Buffer
     try {
-      text = await readFile(file, 'utf8')
+      bytes = await readFile(file)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         this.log?.('warn', `Could not read prompt prefix ${hash}: ${(error as Error).message}`)
       }
       return null
     }
-    const actualHash = createHash('sha256').update(text, 'utf8').digest('hex')
-    if (actualHash !== hash) {
+    // Leave deletion to sweep. A concurrent put may have already repaired the path we read.
+    if (prefixHash(bytes) !== hash) {
       this.log?.('warn', `Prompt prefix ${hash} failed integrity check and was ignored`)
       this.persistedHashes.delete(hash)
-      await rm(file, { force: true }).catch(() => {})
       return null
     }
     let raw: unknown
     try {
-      raw = JSON.parse(text)
+      raw = JSON.parse(bytes.toString('utf8'))
     } catch {
       this.log?.('warn', `Prompt prefix ${hash} is not valid JSON and was ignored`)
       this.persistedHashes.delete(hash)
-      await rm(file, { force: true }).catch(() => {})
       return null
     }
     const payload = parsePromptPrefixPayload(raw)
     if (!payload) {
       this.log?.('warn', `Prompt prefix ${hash} has invalid shape and was ignored`)
       this.persistedHashes.delete(hash)
-      await rm(file, { force: true }).catch(() => {})
       return null
     }
     if (!this.deletingHashes.has(hash)) {

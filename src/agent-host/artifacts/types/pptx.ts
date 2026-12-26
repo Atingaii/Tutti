@@ -131,10 +131,11 @@ class Builder {
 
   /** The picture fitted inside the box and centred, or its alt text when it cannot be read. */
   private picture(slide: PptxSlide, path: string, alt: string, box: Box): void {
+    const description = alt.trim() || path.split('/').at(-1)!
     const bytes = this.images.get(path)
     const info = bytes ? imageInfo(bytes) : null
     if (!bytes || !info || info.width === 0 || info.height === 0) {
-      slide.addText(alt, {
+      slide.addText(description, {
         ...box,
         fontFace: FONT,
         fontSize: 14,
@@ -152,7 +153,7 @@ class Builder {
       y: box.y + (box.h - h) / 2,
       w,
       h,
-      altText: alt,
+      altText: description,
     })
   }
 

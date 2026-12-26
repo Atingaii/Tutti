@@ -195,9 +195,8 @@ export function replyError(reply: unknown): string | null {
 }
 
 /**
- * The quota groups' windows in agy's `/usage` reply, each window per group as
- * `five_hour_<group>` or `seven_day_<group>` with the group's models; null for a reply that is not
- * a successful `/usage`. No groups is no limits; a window or value Tutti does not know gives none.
+ * Timed windows and untimed quota pools from agy's `/usage` reply, with the group's models.
+ * An unknown window or a pool with no measured fraction gives no limit.
  */
 export function parseAntigravityUsage(reply: unknown, now: number): VendorUsage | null {
   const data = commandData(reply, 'usage')
@@ -217,27 +216,34 @@ export function parseAntigravityUsage(reply: unknown, now: number): VendorUsage 
       // reset window yet; treat non-positive timestamps as unset so UI never treats them as expired.
       const resetsAt = parsedReset !== null && parsedReset > 0 ? parsedReset : null
       const kind = inferBucketWindow(bucket, resetsAt, now)
-      if (!kind) continue
+      if (!kind && typeof bucket.window === 'string' && bucket.window.trim()) continue
 
       const rawLeft = bucket.remaining_fraction
       let left = number(rawLeft)
       // Proto3 JSON omits zero-valued defaults; treat an explicitly disabled bucket or an omitted
       // fraction paired with a future reset timestamp as 0% remaining.
-      if (left === null) {
+      if (kind && left === null) {
         const omitted = rawLeft === undefined || rawLeft === null
         if (bucket.disabled === true || (omitted && resetsAt !== null && resetsAt > now)) {
           left = 0
         }
       }
-      if (left === null || left < 0 || left > 1) continue
+      if (left === null || left < 0) continue
 
-      const limit = percentLimit(
-        `${kind.window}_${slug(name)}`,
-        `${kind.label} · ${name}`,
-        100 - left * 100,
-        now,
-        resetsAt,
-      )
+      const groupKey = slug(name)
+      let window = kind ? `${kind.window}_${groupKey}` : groupKey ? `${groupKey}_usage` : 'usage'
+      let label = kind ? `${kind.label} · ${name}` : groupKey ? `Usage · ${name}` : 'Usage'
+      if (!kind && limits.some((limit) => limit.window === window)) {
+        const bucketName = typeof bucket.name === 'string' ? bucket.name.trim() : ''
+        const bucketKey = slug(bucketName)
+        if (!bucketKey || bucketKey === groupKey) continue
+        window = groupKey ? `${groupKey}_${bucketKey}_usage` : `${bucketKey}_usage`
+        if (limits.some((limit) => limit.window === window)) continue
+        label = `Usage · ${name} (${bucketName})`
+      }
+
+      // agy can report a full bucket as slightly more than one.
+      const limit = percentLimit(window, label, 100 - Math.min(1, left) * 100, now, resetsAt)
       limits.push(models.length > 0 ? { ...limit, models: [...models] } : limit)
     }
   }

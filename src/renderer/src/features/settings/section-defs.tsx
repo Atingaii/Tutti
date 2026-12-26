@@ -192,6 +192,7 @@ import {
   OpenAtLogin,
   OpenLinksIn,
   OutlineSummaries,
+  PowerSaving,
   PromptCacheDropNotice,
   PromptCacheExpiryNotice,
   ReduceMotion,
@@ -205,6 +206,7 @@ import {
   SidebarAutoFollow,
   SidebarHover,
   TerminalCtrlCopyPaste,
+  ReplyCardsChoice,
   WebLinkPreviews,
   WebNotificationsNote,
   TextSize,
@@ -230,6 +232,7 @@ import {
   SidebarEnd,
   UsageLogs,
   TokenUnitChoice,
+  TurnUsageDisplayChoice,
   UsageIndicatorsChoice,
 } from './usage-section'
 import { BrowserNameField, ForgetHost, OtherWebHosts, WebHostRow } from './web-host-section'
@@ -444,6 +447,12 @@ export function useConversationSection(): SectionDef {
     icon: BubbleChatIcon,
     rows: [
       {
+        id: 'reply-cards',
+        setting: 'conversation.reply-cards',
+        group: group('display', t('conversation.groups.display')),
+        render: () => <ReplyCardsChoice label={t('conversation.replyCards.name')} />,
+      },
+      {
         id: 'board-placement',
         setting: 'conversation.board-placement',
         group: board,
@@ -546,6 +555,7 @@ export function useConversationSection(): SectionDef {
 export function useAppearanceSection(clientOnly = false): SectionDef {
   const { t } = useTranslation('settings')
   const themeGroup = group('theme', t('appearance.groups.theme'))
+  const motion = group('motion', t('appearance.groups.motion'))
   const scale = group('scale', t('appearance.groups.scale'))
   const fonts = group('fonts', t('appearance.groups.fonts'), {
     card: () => <FontsCard />,
@@ -774,9 +784,15 @@ export function useAppearanceSection(clientOnly = false): SectionDef {
         render: () => null,
       })),
       {
+        id: 'power-saving',
+        setting: 'appearance.power-saving',
+        group: motion,
+        render: () => <PowerSaving label={t('appearance.powerSaving.name')} />,
+      },
+      {
         id: 'reduce-motion',
         setting: 'appearance.reduce-motion',
-        group: group('motion', t('appearance.groups.motion')),
+        group: motion,
         render: () => <ReduceMotion />,
       },
     ],
@@ -1051,6 +1067,12 @@ export function useUsageSection(): SectionDef {
       setting: 'usage.token-unit',
       group: display,
       render: () => <TokenUnitChoice />,
+    },
+    {
+      id: 'turn-display',
+      setting: 'usage.turn-display',
+      group: display,
+      render: () => <TurnUsageDisplayChoice />,
     },
     {
       id: 'clear-record',

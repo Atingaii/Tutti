@@ -35,6 +35,7 @@ import {
   NEW_SESSION_WORKSPACES,
   normalizeNewSessionWorkspace,
   RUNNING_SENDS,
+  shownReduceMotion,
   THOUGHT_EXPAND_MODES,
   ZOOM_LEVELS,
   stepZoom,
@@ -44,6 +45,7 @@ import {
   type ThinkingTranslationModel,
   type ZoomStep,
 } from '@shared/settings'
+import { REPLY_CARD_MODES } from '@shared/reply-cards/types'
 import type { AgentOptions, AgentStatus, LightAgent } from '@shared/agent-host'
 import type { AgentId } from '@shared/thread'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
@@ -755,6 +757,28 @@ export function WebLinkPreviews({ label }: { label: string }) {
   )
 }
 
+export function ReplyCardsChoice({ label }: { label: string }) {
+  const { t } = useTranslation('settings')
+  const value = useHostScope().useSettingsStore(
+    (s) => s.settings.general.replyCards ?? DEFAULT_SETTINGS.general.replyCards,
+  )
+  const [apply, error] = useApply()
+  return (
+    <>
+      <ControlError error={error} />
+      <Segmented
+        label={label}
+        value={value}
+        options={REPLY_CARD_MODES.map((mode) => ({
+          value: mode,
+          label: t(`conversation.replyCards.${mode}`),
+        }))}
+        onChange={(v) => apply({ general: { replyCards: v } })}
+      />
+    </>
+  )
+}
+
 export function ThoughtExpandChoice({ label }: { label: string }) {
   const { t } = useTranslation('settings')
   const value = useSettings().thread.thoughtExpand
@@ -1205,16 +1229,32 @@ export function RestoreAttachmentsOnCancel({
   )
 }
 
+export function PowerSaving({ label }: { label: string }) {
+  const checked = useSettings().appearance.powerSaving
+  const [apply, error] = useApply()
+  return (
+    <>
+      <ControlError error={error} />
+      <SettingSwitch
+        label={label}
+        checked={checked}
+        onChange={(v) => apply({ appearance: { powerSaving: v } })}
+      />
+    </>
+  )
+}
+
 export function ReduceMotion() {
   const { t } = useTranslation('settings')
-  const value = useSettings().appearance.reduceMotion
+  const { appearance } = useSettings()
   const [apply, error] = useApply()
   return (
     <>
       <ControlError error={error} />
       <Segmented
         label={t('appearance.reduceMotion.name')}
-        value={value}
+        value={shownReduceMotion(appearance)}
+        disabled={appearance.powerSaving}
         options={[
           { value: 'system', label: t('appearance.reduceMotion.system') },
           { value: 'always', label: t('appearance.reduceMotion.always') },
@@ -1656,7 +1696,7 @@ export function WebNotificationsNote() {
   const push = pushProblem()
   // Safari on iPhone and iPad has no notifications in a tab at all, which is no matter of https.
   const problem = push === 'home-screen' ? null : notificationsProblem(browserNotifications())
-  const chrome = browserDevice(navigator.userAgent).browser === 'Chrome'
+  const chrome = browserDevice(navigator.userAgent, navigator.maxTouchPoints).browser === 'Chrome'
   return (
     <>
       {problem && <GroupNote>{t(`notifications.${problem}`)}</GroupNote>}

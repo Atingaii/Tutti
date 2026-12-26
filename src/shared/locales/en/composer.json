@@ -459,6 +459,7 @@
     "dropHint": "Images, files and folders · up to {{count}} at once",
     "notOnDisk": "It isn't a file on disk, so it can't be attached.",
     "theAgent": "The agent",
+    "folderWeb": "To attach a folder in the web client, drop the files inside it.",
     "folderOtherHost": "A folder on this computer can't go to a session on another host. Attach the files in it instead.",
     "tooLargeOtherHost": "Over {{limit}}, too large to send to another host.",
     "sideChat": "Side chat",

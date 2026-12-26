@@ -9,6 +9,9 @@
       "failed": "失败",
       "closed": "已关闭"
     },
+    "drawing": {
+      "download": "图片没能下载下来"
+    },
     "busy": "会话当前状态：{{status}}",
     "startedModeFailed": "{{agent}} 没能切到不超过开它的会话的权限模式",
     "openFirst": "请先打开这个会话",
@@ -24,6 +27,9 @@
     "backgroundTaskStoppedByUser": "已由用户在看板中停止",
     "backgroundTaskAlreadyExited": "进程已提前退出",
     "side": {
+      "readOnly": "侧聊仅支持只读模式。",
+      "changed": "侧聊已切换，请重新打开后再试。",
+      "unsupported": "此会话不支持侧聊。",
       "subagent": "子智能体没有侧聊",
       "archived": "先恢复这个会话，才能在旁边问",
       "busy": "上一个侧聊问题还没答完",
@@ -270,6 +276,11 @@
       "title": "已自动切换至 {{to}} 继续",
       "description": "{{from}} 触发{{limit}}限额，已自动切换至同模型可用账号 {{to}}（{{model}}）接力。",
       "descriptionNoLimit": "{{from}} 触发套餐限额，已自动切换至同模型可用账号 {{to}}（{{model}}）接力。"
+    },
+    "choiceRefused": {
+      "title": "未能把{{option}}切换为 {{value}}",
+      "description": "{{reason}} 会话继续使用 {{current}}。",
+      "notOffered": "智能体不提供这个选项。"
     },
     "pendingModelSwitchFailed": {
       "title": "未能切换到预约的模型",
@@ -1969,6 +1980,7 @@
     }
   },
   "marketCommunity": {
+    "versionChanged": "条目已更新。请刷新市场并确认新版本。",
     "signedOut": "登录 Tutti 账号并开着 Tutti 的服务，才能从 Tutti 市场安装。",
     "takenDown": "它已从 Tutti 市场下架。",
     "gone": "Tutti 市场里已经没有它了。",
@@ -2153,6 +2165,9 @@
     "changed": "下载时这个条目有了新版本，请再点一次安装。",
     "notHttps": "不是 https 连接"
   },
+  "replaceFolder": {
+    "notPutBack": "替换 {{name}} 失败：{{error}} 原来的版本也没能放回去：{{reason}}。它保留在 {{path}}。"
+  },
   "marketSkills": {
     "nameTaken": "已经添加过名为 {{name}} 的技能，来自 {{from}}。先移除那一个：同名的两个技能，智能体只会保留一个。",
     "badName": "“{{name}}”不能做技能名：只能用小写字母、数字和连字符",
@@ -2251,6 +2266,7 @@
     "titleTooLong": "标题最多 {{max}} 个字符。",
     "descriptionTooLong": "摘要最多 {{max}} 个字符。",
     "bodyTooLong": "正文最多 {{max}} 个字符。每条只记一件事。",
+    "editConflict": "这条记忆在编辑期间已被修改。请先复制草稿，再重新打开条目核对最新内容。",
     "sameTitle": "条目 {{id}} 已经用了这个标题。请更新那一条，不要再添加一条。"
   },
   "workflowFile": {
@@ -2475,7 +2491,6 @@
     "atLeastOneFolder": "项目至少需要保留一个源文件夹",
     "primaryFolderRequired": "主源文件夹无法移除",
     "duplicateFolder": "{{path}} 已在该项目中",
-    "folderInOtherProject": "{{path}} 已属于项目 {{name}}",
     "nameTooLong": "项目名称最多 {{max}} 个字符",
     "repositoryOutsideProject": "请选择当前项目内的文件夹",
     "repositoryNotGit": "{{path}} 不是 Git 仓库",
@@ -2551,6 +2566,7 @@
       "missingField": "要填 {{field}}。",
       "badField": "{{field}} 不对。",
       "reply": {
+        "openCard": "请在 Tutti 中查看这张卡片。",
         "pairInPrivate": "请在和我的私聊里发 /pair。",
         "pair_none": "现在没有配对码。在 Tutti 里这个 Bot 的「入口」拿一个。",
         "pair_wrong": "配对码不对。在 Tutti 里看一下再试。",

@@ -11,6 +11,7 @@ import {
   File01Icon,
   FileEditIcon,
   Globe02Icon,
+  Image01Icon,
   Notebook01Icon,
   RepeatIcon,
   Search01Icon,
@@ -34,6 +35,8 @@ import { toolTime } from '../tool-times'
 import { toolLabel } from './helpers'
 import {
   detailMedia,
+  drawingOfEntry,
+  drawingStatus,
   entryPictures,
   isCompletedImageGenerationTool,
   type RowPicture,
@@ -77,14 +80,20 @@ export interface StepFacts {
 
 export function stepFacts(sessionId: string, entry: ThreadEntry): StepFacts | null {
   if (entry.kind === 'tool') {
-    const status = toolCallStatus(entry.status)
+    const drawing = drawingOfEntry(entry)
+    const status = toolCallStatus(drawingStatus(entry))
     const time = toolTime(sessionId, entry.id)
+    const duration = status === 'running' ? undefined : (drawing?.ms ?? time.durationMs)
     return {
-      glyph: isSwarmToolEntry(entry) ? SWARM_ICON : KIND_GLYPH[entry.toolKind],
+      glyph: drawing
+        ? Image01Icon
+        : isSwarmToolEntry(entry)
+          ? SWARM_ICON
+          : KIND_GLYPH[entry.toolKind],
       status,
       startedAt: time.startedAt,
-      duration: time.durationMs,
-      time: status === 'running' ? time.startedAt !== undefined : time.durationMs !== undefined,
+      duration,
+      time: status === 'running' ? time.startedAt !== undefined : duration !== undefined,
     }
   }
   if (entry.kind === 'thought') {
@@ -127,6 +136,8 @@ const toolHasBodyCache = new WeakMap<ToolEntry, { projectPath: string; value: bo
 
 function computeToolHasBody(entry: ToolEntry, projectPath: string): boolean {
   if (hasToolDigest(entry)) return true
+  const drawing = drawingOfEntry(entry)
+  if (drawing?.model || drawing?.server || drawing?.prompt) return true
   if (isCompletedImageGenerationTool(entry)) {
     return (
       !!entry.description ||

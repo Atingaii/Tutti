@@ -338,6 +338,11 @@ export interface SessionToolsDeps {
   dispatcher?: SessionDispatcher
   /** The Bot a main chat or work session belongs to; null for any other session. */
   botIdOfSession?(sessionId: string): string | null
+  /** Null for an ordinary session. A user-started task has no initiating session. */
+  workflowStep?(
+    sessionId: string,
+    hostId: string | null,
+  ): { initiatorSessionId: string | null } | null
   /**
    * Whether a Bot work session works in the Bot's own folder rather than a project; such a session
    * is the first hop of its work and may start work in a granted project like the main chat.
@@ -1009,7 +1014,12 @@ export const SESSION_TOOLS: Tool[] = [
             models: {
               type: ['array', 'null'],
               items: object(
-                { id: { type: 'string' }, name: { type: 'string' }, efforts: EFFORTS },
+                {
+                  id: { type: 'string' },
+                  name: { type: 'string' },
+                  efforts: EFFORTS,
+                  service_tiers: { type: 'array', items: { type: 'string' } },
+                },
                 ['id', 'name', 'efforts'],
               ),
             },
@@ -1876,9 +1886,28 @@ function choicesText(choices: ToolChoices | undefined): string {
   )
 }
 
-function modelsText(models: readonly OfferedModel[]): string {
+type ListedModel = Pick<OfferedModel, 'id' | 'name' | 'efforts'> & { service_tiers?: string[] }
+
+function listedModels(models: OfferedModel[] | null): ListedModel[] | null {
+  return (
+    models?.map(({ id, name, efforts, speed }) => ({
+      id,
+      name,
+      efforts,
+      ...(speed !== undefined && { service_tiers: speed?.tiers.map((tier) => tier.id) ?? [] }),
+    })) ?? null
+  )
+}
+
+function modelsText(models: readonly ListedModel[]): string {
   return models
-    .map((model) => (model.efforts ? `${model.id} [${model.efforts.join(', ')}]` : model.id))
+    .map((model) => {
+      const effort = model.efforts ? ` [${model.efforts.join(', ')}]` : ''
+      const speed = model.service_tiers
+        ? ` [service_tiers ${model.service_tiers.join(', ') || 'none'}]`
+        : ''
+      return model.id + effort + speed
+    })
     .join(', ')
 }
 
@@ -2314,6 +2343,47 @@ export class SessionTools {
     }
   }
 
+  private reachForBot(
+    caller: Caller,
+    botId: string,
+    session: ToolSession,
+    remoteHost: HostBridgeTarget | null,
+    access: 'read' | 'write',
+  ): BotReach | 'step' {
+    // Older workers expose remote workflow steps as user sessions.
+    const step = this.deps.workflowStep?.(session.id, remoteHost?.hostId ?? null)
+    if (!step && session.origin !== 'task') {
+      return botReach(session, botId, remoteHost ? undefined : (id) => this.deps.info(id), {
+        allowArchivedUser: this.isOwnerDirectBot(caller),
+      })
+    }
+    if (
+      !step?.initiatorSessionId ||
+      session.botId ||
+      session.scratch ||
+      session.archived ||
+      caller.external ||
+      caller.subagent ||
+      !this.canAccessBotWork(caller, session.id, remoteHost?.hostId ?? null, access) ||
+      (session.origin !== 'task' && (!remoteHost || (session.origin ?? 'user') !== 'user'))
+    )
+      return 'none'
+
+    const seen = new Set<string>()
+    const queue: (string | null)[] = [step.initiatorSessionId]
+    while (queue.length > 0) {
+      const id = queue.shift()
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      if (!this.canAccessBotWork(caller, id, null, access)) return 'none'
+      const ancestor = this.deps.info(id)
+      const owner = this.deps.botIdOfSession?.(id) ?? ancestor?.botId
+      if (owner) return owner === botId ? 'step' : 'none'
+      if (ancestor) queue.push(ancestor.startedBy, ancestor.parentId)
+    }
+    return 'none'
+  }
+
   /** Whether a Bot's list shows the session: its own, or the user's in a granted project. */
   private listedForBot(
     caller: Caller,
@@ -2321,11 +2391,8 @@ export class SessionTools {
     session: ToolSession,
     remoteHost: HostBridgeTarget | null,
   ): boolean {
-    const ownerDirect = this.isOwnerDirectBot(caller)
-    const reach = botReach(session, botId, remoteHost ? undefined : (id) => this.deps.info(id), {
-      allowArchivedUser: ownerDirect,
-    })
-    if (reach !== 'user') return reach === 'own'
+    const reach = this.reachForBot(caller, botId, session, remoteHost, 'read')
+    if (reach === 'own' || reach === 'none') return reach === 'own'
     const level = this.botLevelFor(caller, session, remoteHost)
     if (level === null) return false
     if (session.archived && level === 'read') return false
@@ -2356,14 +2423,25 @@ export class SessionTools {
     botId: string,
     session: ToolSession,
     remoteHost: HostBridgeTarget | null,
-    action: 'read' | 'send' | 'manage',
-    wanted: BotGrantLevel = 'read',
+    action: 'read' | 'send' | 'manage' | 'stop',
+    targetRank: ModeRank | null = null,
   ): Promise<BotGrantLevel | null> {
-    const ownerDirect = this.isOwnerDirectBot(caller)
-    const reach = botReach(session, botId, remoteHost ? undefined : (id) => this.deps.info(id), {
-      allowArchivedUser: ownerDirect,
-    })
+    const access = action === 'read' ? 'read' : 'write'
+    const reach = this.reachForBot(caller, botId, session, remoteHost, access)
     if (reach === 'own') return null
+    const wanted = callerLevelOfRank(targetRank)
+    if (reach === 'step') {
+      const level = this.botLevelFor(caller, session, remoteHost)
+      if (level === null || action === 'manage') throw notAllowed()
+      if (action !== 'read' && level === 'read') throw notAllowed()
+      // A step keeps its workflow mode. A Bot message cannot lower it for one turn.
+      if (
+        action === 'send' &&
+        grantLevelRank(level) < grantLevelRank(targetRank === null ? 'full' : wanted)
+      )
+        throw notAllowed()
+      return null
+    }
     if (reach === 'none') {
       throw notAllowed(
         session.archived && !session.botId && (session.origin ?? 'user') === 'user'
@@ -2371,7 +2449,8 @@ export class SessionTools {
           : "A Bot reaches only its own sessions and the user's own sessions in projects it is granted; that session is neither.",
       )
     }
-    if (action === 'manage' && !ownerDirect) {
+    if (action === 'stop') action = 'manage'
+    if (action === 'manage' && !this.isOwnerDirectBot(caller)) {
       throw notAllowed(
         "Only an owner-direct Bot conversation with non-read project access can stop, archive, unarchive or rename the user's sessions.",
       )
@@ -2605,7 +2684,7 @@ export class SessionTools {
           is_you: status.id === own,
           status: state,
           modes: await this.modesOf(status.id, starter, caller, scope),
-          models: offer.models,
+          models: listedModels(offer.models),
           efforts: offer.efforts,
           ...(offer.serviceTiers ? { service_tiers: offer.serviceTiers } : {}),
         }
@@ -2660,7 +2739,7 @@ export class SessionTools {
         is_you: false,
         status: entry.status,
         modes,
-        models: entry.models,
+        models: listedModels(entry.models),
         efforts: entry.efforts,
         ...(entry.serviceTiers ? { service_tiers: entry.serviceTiers } : {}),
       }
@@ -2676,7 +2755,7 @@ export class SessionTools {
       is_you: boolean
       status: ToolAgentStatus
       modes: { id: string; name: string; description: string }[]
-      models: OfferedModel[] | null
+      models: ListedModel[] | null
       efforts: string[] | null
       service_tiers?: OfferedServiceTier[] | null
     }[],
@@ -4651,14 +4730,7 @@ export class SessionTools {
         const harness = harnessOf(session.agentId)
         const rank = mode && isRanked(harness) ? modeRank(harness, mode.id) : null
         remoteWantedLevel = callerLevelOfRank(rank)
-        const level = await this.guardBot(
-          caller,
-          botId,
-          session,
-          remoteHost,
-          'send',
-          remoteWantedLevel,
-        )
+        const level = await this.guardBot(caller, botId, session, remoteHost, 'send', rank)
         if (level !== null) bot = this.fromBot(botId, level)
       }
       const allowBotNow = Boolean(bot && ownerDirect && bot.level !== 'read')
@@ -4790,8 +4862,9 @@ export class SessionTools {
       }
     }
     if (botId) {
-      const wantedLevel = callerLevelOfRank(this.deps.starterRank(session.id))
-      let level = await this.guardBot(caller, botId, session, null, 'send', wantedLevel)
+      const rank = this.deps.starterRank(session.id)
+      const wantedLevel = callerLevelOfRank(rank)
+      let level = await this.guardBot(caller, botId, session, null, 'send', rank)
       const isCollaborativeOwnWork =
         level === null &&
         session.origin === 'bot_work' &&
@@ -5001,7 +5074,7 @@ export class SessionTools {
 
   private async stop(caller: Caller, o: Args): Promise<CallToolResult> {
     const ownerId = this.ownerId(caller)
-    const cascade = cascadeArg(o)
+    let cascade = cascadeArg(o)
     const remoteHost = await this.resolveRemoteHost(hostArg(o))
     const botId = this.callerBot(caller)
     if (remoteHost && remoteHost.hostId) {
@@ -5014,7 +5087,8 @@ export class SessionTools {
       if (botId) {
         const { session } = await this.inspectForBot(remoteHost, targetId, caller)
         targetId = session.id
-        await this.guardBot(caller, botId, session, remoteHost, 'manage')
+        await this.guardBot(caller, botId, session, remoteHost, 'stop')
+        if (this.deps.workflowStep?.(targetId, remoteHost.hostId)) cascade = false
       }
       let outcome: ToolStopResult
       let stopId: string | undefined
@@ -5094,7 +5168,10 @@ export class SessionTools {
         'You cannot stop an ancestor session or a Bot main conversation.',
       )
     }
-    if (botId) await this.guardBot(caller, botId, session, null, 'manage')
+    if (botId) {
+      await this.guardBot(caller, botId, session, null, 'stop')
+      if (session.origin === 'task') cascade = false
+    }
     const stopId = this.deps.beginStop?.({
       callerSessionId: ownerId,
       targetHostId: null,

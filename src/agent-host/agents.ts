@@ -380,6 +380,7 @@ import { pathKey, samePath } from './paths'
 import { claudeJsonPath, readClaudeProfile } from './plan-tier'
 import { watchSettings } from './prepared'
 import { QUIT_REASON, type ToolOptions } from './process-tree'
+import { gatewayReader } from './providers/gateway'
 import { proxyFetch, type Fetch } from './proxy-fetch'
 import { formatCommand, formatCommandForShell, type CommandLine } from './quote'
 import {
@@ -2669,9 +2670,25 @@ export class AgentManager {
   ): { launched: AgentRun; connection: AgentConnection } {
     const driver = this.driver(slot)
     const home = this.ownHome(slot)
+    const hooks = this.connectionHooks(slot)
+    if (slot.def.id === 'claude-code' || slot.def.id === 'codex') {
+      const read = gatewayReader({
+        agentId: slot.id,
+        harnessId: slot.def.id,
+        configDir: this.chosenFolder(slot),
+        env: { ...env, ...spec.env },
+        platform: this.deps.platform,
+        home: this.openCodeHome(env),
+        fetch: proxyFetch(() => this.deps.env.agentEnv(slot.id), this.deps.platform),
+      })
+      hooks.gatewayModels = async (target) =>
+        this.stopped || this.isDisabled(slot.id) || this.deps.officialDisabled?.(slot.id)
+          ? null
+          : read(target)
+    }
     const context = {
       def: slot.def,
-      hooks: this.connectionHooks(slot),
+      hooks,
       spec,
       env,
       platform: this.deps.platform,
@@ -6702,9 +6719,10 @@ export class AgentManager {
     const now = Date.now()
     slot.limitsReadAt = now
     this.clearLimitsError(slot)
+    const options = slot.def.id === 'claude-code' ? { monotonic: true } : undefined
     const mergedRaw = throughGateway(slot)
       ? []
-      : mergeReadLimits([...slot.limits.values()], limits, now)
+      : mergeReadLimits([...slot.limits.values()], limits, now, options)
     const merged =
       slot.def.id === 'codex' && limits.length === 0
         ? pruneStaleCodexSpendLimits(mergedRaw)
@@ -9057,6 +9075,15 @@ export class AgentManager {
     }
     slot.openCodeOptionsDirty = false
     slot.openCodeProbedFingerprint = null
+  }
+
+  /** OpenCode reads global skill folders at launch. Let active turns finish before restarting. */
+  openCodeSkillsChanged(changed: (agentId: AgentId) => boolean): void {
+    for (const slot of this.slots.values()) {
+      if (slot.def.id !== 'opencode' || !slot.runtime || !changed(slot.id)) continue
+      slot.openCodeRestartPending = true
+      if (this.hooks.liveSessions(slot.id) === 0) this.scheduleOpenCodePendingFlush(slot)
+    }
   }
 
   private scheduleOpenCodePendingFlush(slot: Slot): void {

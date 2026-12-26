@@ -57,6 +57,7 @@ import {
   findProjectForRepoPath,
   resolveActiveRepository,
 } from '@renderer/stores/project-repos'
+import { usePanelProjectOwner } from '@renderer/stores/panel-owner'
 import { useProjectsStore } from '@renderer/stores/projects'
 import { useSessionsStore } from '@renderer/stores/sessions'
 import { loadKettuCommands } from '@renderer/stores/tutti-commands'
@@ -353,10 +354,13 @@ export const PromptBox = memo(function PromptBox({
   const popup = useRef<HTMLDivElement>(null)
   const listId = useId()
   const projects = useProjectsStore((s) => s.projects)
+  const projectOwner = usePanelProjectOwner(box.sidePanel)
   const ownerProject = useMemo(
     () =>
-      !box.noProject && projectPath ? findProjectForRepoPath(projects, projectPath) : undefined,
-    [box.noProject, projectPath, projects],
+      !box.noProject && projectPath
+        ? findProjectForRepoPath(projects, projectPath, projectOwner)
+        : undefined,
+    [box.noProject, projectPath, projects, projectOwner],
   )
   const ownerPath = ownerProject?.path ?? null
   const githubReposKey = useGitStore((s) => {
@@ -567,6 +571,7 @@ export const PromptBox = memo(function PromptBox({
     shown ? mention!.query : null,
     fileBrowseMode,
     browseFolder,
+    projectOwner,
   )
   const browseFiles = !fileBrowseMode && canBrowseFiles && mention?.query === ''
   const showEmptySessionsNote =

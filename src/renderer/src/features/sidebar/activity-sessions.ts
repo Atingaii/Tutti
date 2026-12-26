@@ -16,7 +16,11 @@ import type { TaskSummary } from '@shared/workflow'
 import { projectNameHints } from '@renderer/features/session/project-names'
 import { taskRowStatus } from '@renderer/features/tasks/model'
 import { hostOfPath, hostPath } from '@renderer/lib/host-paths'
-import { isProjectArchived } from '@renderer/stores/projects'
+import {
+  findProjectForPath,
+  findProjectForSession,
+  isProjectArchived,
+} from '@renderer/stores/projects'
 import {
   activeActivityTree,
   hostOfSession,
@@ -129,8 +133,7 @@ function pathLeafName(path: string): string | null {
 }
 
 interface ProjectPathIndex {
-  byPrimaryPath: Map<string, Project>
-  byAnyPath: Map<string, Project>
+  projects: readonly Project[]
   visible: Project[]
   hints?: Map<string, string>
 }
@@ -141,22 +144,7 @@ function projectPathIndexOf(projects: readonly Project[]): ProjectPathIndex {
   let index = projectPathIndexes.get(projects)
   if (index) return index
 
-  const byPrimaryPath = new Map<string, Project>()
-  const byAnyPath = new Map<string, Project>()
-  const visible: Project[] = []
-  for (const project of projects) {
-    if (!byPrimaryPath.has(project.path)) byPrimaryPath.set(project.path, project)
-    if (!byAnyPath.has(project.path)) byAnyPath.set(project.path, project)
-    if (!isProjectArchived(project)) visible.push(project)
-  }
-  for (const project of projects) {
-    const folders = project.folders
-    if (!folders) continue
-    for (const folder of folders) {
-      if (!byAnyPath.has(folder)) byAnyPath.set(folder, project)
-    }
-  }
-  index = { byPrimaryPath, byAnyPath, visible }
+  index = { projects, visible: projects.filter((project) => !isProjectArchived(project)) }
   projectPathIndexes.set(projects, index)
   return index
 }
@@ -166,22 +154,12 @@ function projectNameHintsOf(index: ProjectPathIndex): ReadonlyMap<string, string
   return index.hints
 }
 
-function lookupProjectForSession(
-  index: ProjectPathIndex,
-  summary: Pick<SessionSummary, 'projectPath' | 'projectOwner'>,
-): Project | undefined {
-  return (
-    index.byAnyPath.get(summary.projectPath) ??
-    (summary.projectOwner ? index.byPrimaryPath.get(summary.projectOwner) : undefined)
-  )
-}
-
 function isSessionInArchivedProjectIndexed(
   summary: Pick<SessionSummary, 'scratch' | 'projectPath' | 'projectOwner'>,
   index: ProjectPathIndex,
 ): boolean {
   if (summary.scratch) return false
-  const owner = lookupProjectForSession(index, summary)
+  const owner = findProjectForSession(index.projects, summary)
   return owner !== undefined && isProjectArchived(owner)
 }
 
@@ -191,7 +169,7 @@ function resolveProjectName(
   hints: ReadonlyMap<string, string>,
 ): string | null {
   if (summary.scratch) return null
-  const project = lookupProjectForSession(index, summary)
+  const project = findProjectForSession(index.projects, summary)
   if (!project) return pathLeafName(summary.projectPath)
   const hint = hints.get(project.path)
   return hint ? `${project.name} · ${hint}` : project.name
@@ -203,7 +181,7 @@ function resolveTaskProjectName(
   index: ProjectPathIndex,
   hints: ReadonlyMap<string, string>,
 ): string | null {
-  const project = index.byAnyPath.get(task.projectPath)
+  const project = findProjectForPath(index.projects, task.projectPath)
   if (!project) return pathLeafName(task.projectPath)
   const hint = hints.get(project.path)
   return hint ? `${project.name} · ${hint}` : project.name
@@ -211,7 +189,7 @@ function resolveTaskProjectName(
 
 /** Returns true when a workflow task belongs to an archived project. */
 function isTaskInArchivedProject(task: TaskSummary, index: ProjectPathIndex): boolean {
-  const project = index.byAnyPath.get(task.projectPath)
+  const project = findProjectForPath(index.projects, task.projectPath)
   return project !== undefined && isProjectArchived(project)
 }
 

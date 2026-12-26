@@ -5,12 +5,14 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { zstdCompressSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
+import { chunkTokens } from '../acp/mapper'
 import { inUsageWorker } from '../testing/usage-worker'
 import { SCHEMA_VERSION, UsageDb } from './db'
 import { UsageManager } from './manager'
 import { opencodeReader } from './readers/opencode'
 import { normalizeModel, priceFor, type FileCursor, type LogReader, type UsageRow } from './model'
 import { LOG_READERS } from './readers'
+import { recordRows } from './record'
 import { keepsNewer } from './rows'
 import { startUsageService } from './service'
 import { UsageStore } from './store'
@@ -1729,6 +1731,46 @@ describe('Antigravity 多账号用量去重与 v6 迁移 (#4228)', () => {
   })
 })
 
+it('counts Qwen reasoning once whether ACP includes it in output or reports it apart', () => {
+  const db = UsageDb.open(tempFile(), () => {})
+  try {
+    for (const outputTokens of [50, 70]) {
+      const usage = {
+        inputTokens: 500,
+        cachedReadTokens: 100,
+        outputTokens,
+        thoughtTokens: 20,
+        totalTokens: 570,
+      }
+      const tokens = chunkTokens({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: '' },
+        _meta: { usage },
+      })
+      const id = String(outputTokens)
+      const target = { id, agentId: 'qwen' as const, acpSessionId: id }
+      db.write(
+        recordRows({
+          sessionId: id,
+          agentId: target.agentId,
+          acpSessionId: id,
+          at: 1,
+          project: null,
+          turnEntryId: 'e:1',
+          tokens,
+          model: 'gemini-2.5-pro',
+          models: [],
+        }),
+      )
+      const totals = db.sessionTotals([target], { qwen: 'kettu' })[id]
+      expect(totals?.tokens).toMatchObject({ input: 400, output: 70, cacheRead: 100, total: 570 })
+      expect(totals?.tokens?.thought).toBe(outputTokens === 50 ? 20 : null)
+    }
+  } finally {
+    db.close()
+  }
+})
+
 describe('external usage persisted by the log readers', () => {
   const at = 1786669406484
   const line = (value: unknown) => JSON.stringify(value) + '\n'
@@ -1773,6 +1815,54 @@ describe('external usage persisted by the log readers', () => {
     }
     return { db, put, scan, rows }
   }
+
+  it('counts Gemini subagent messages once under the parent even when message ids overlap', async () => {
+    const { db, put, scan, rows } = setup()
+    const chats = '.gemini/tmp/project/chats'
+    const message = {
+      id: 'm1',
+      type: 'gemini',
+      model: 'gemini-2.5-pro',
+      timestamp: new Date(at).toISOString(),
+      tokens: { input: 1000, output: 100 },
+    }
+    const child = {
+      ...message,
+      timestamp: new Date(at + 1).toISOString(),
+      tokens: { input: 500, cached: 100, output: 50, thoughts: 20 },
+    }
+    try {
+      put('.gemini/tmp/project/.project_root', '/sample\n')
+      put(`${chats}/session-main.json`, line({ sessionId: 'legacy', messages: [message] }))
+      put(
+        `${chats}/session-main.jsonl`,
+        line({ $set: { sessionId: 'parent', messages: [message] } }) +
+          line({ ...message, id: 'drop' }) +
+          line({ $rewindTo: 'drop' }),
+      )
+      const file = put(`${chats}/parent/sub.jsonl`, line({ sessionId: 'child' }) + line(child))
+      put(`${chats}/parent/nested/ignored.jsonl`, line({ sessionId: 'nested' }) + line(child))
+      await scan('gemini')
+      await scan('gemini')
+      expect(rows()).toMatchObject([
+        { session_id: 'parent', input: 1000, output: 100 },
+        { session_id: 'parent', input: 400, cache_read: 100, output: 50, reasoning: 20 },
+      ])
+      expect(db.projects()).toEqual(['/sample'])
+      appendFileSync(file, line({ ...child, tokens: { ...child.tokens, output: 70 } }))
+      await scan('gemini')
+      const target = { id: 's', agentId: 'gemini' as const, acpSessionId: 'parent' }
+      const totals = db.sessionTotals([target], { gemini: 'log' }).s
+      expect(totals?.tokens).toMatchObject({
+        total: 1690,
+        input: 1400,
+        output: 190,
+        cacheRead: 100,
+      })
+    } finally {
+      db.close()
+    }
+  })
 
   it('credits one request across CodeBuddy calls, Qoder fragments and MiniMax snapshots', async () => {
     const { db, put, scan, rows } = setup()

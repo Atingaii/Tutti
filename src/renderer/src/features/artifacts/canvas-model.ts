@@ -7,6 +7,7 @@ import {
   type CanvasDoc,
   type CanvasNote,
   type CanvasPage,
+  type CanvasOp,
 } from '@shared/canvas-doc'
 import { THUMBNAIL_PAGES, type ThumbnailPage } from '@shared/artifacts'
 
@@ -77,9 +78,10 @@ export interface Snap {
  * How far to nudge `moving` so one of its edges or its centre lines up with another box's, within
  * `reach` canvas pixels on each axis, and the guides that show it.
  */
-export function snap(moving: Box, others: readonly Box[], reach: number): Snap {
+export function snap(moving: Box, others: readonly Box[], reach: number, lock?: 'x' | 'y'): Snap {
   const out: Snap = { dx: 0, dy: 0, guides: [] }
   for (const axis of ['x', 'y'] as const) {
+    if (lock && axis !== lock) continue
     let best: { delta: number; at: number } | null = null
     for (const mine of stops(moving, axis)) {
       for (const other of others) {
@@ -111,4 +113,32 @@ export function overlaps(a: Box, b: Box): boolean {
 
 export function contains(box: Box, x: number, y: number): boolean {
   return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
+}
+
+/** Apply a drag to the selection as a unit, allowing snaps only along the unlocked direction. */
+export function moveFrames(
+  frames: readonly CanvasPage[],
+  others: readonly Box[],
+  dx: number,
+  dy: number,
+  reach: number,
+  constrain: boolean,
+): CanvasOp[] {
+  const axis = constrain ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : undefined
+  if (axis === 'x') dy = 0
+  if (axis === 'y') dx = 0
+  if (reach > 0 && others.length) {
+    const box = boundsOf(frames)
+    const delta = snap({ ...box, x: box.x + dx, y: box.y + dy }, others, reach, axis)
+    dx += delta.dx
+    dy += delta.dy
+  }
+  const ops: CanvasOp[] = []
+  dx = Math.round(dx)
+  dy = Math.round(dy)
+  for (const page of frames) {
+    if (dx) ops.push({ op: 'set', id: page.id, key: 'x', value: page.x + dx })
+    if (dy) ops.push({ op: 'set', id: page.id, key: 'y', value: page.y + dy })
+  }
+  return ops
 }

@@ -14,6 +14,7 @@ import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { githubSkillUpdateUrl, type MarketSkill } from '@shared/marketplace'
 import { tarball } from '../testing/tarball'
+import { SkillTerminalService, skillTerminalLedgerFile } from './skill-terminal'
 import { MarketSkillsService, isIgnoredSkillEntry, skillsCatalogFile } from './skills'
 
 const SKILL_MD = (name = 'demo-skill', description = 'Demo skill for local import tests.') =>
@@ -84,6 +85,101 @@ async function listRelativeFiles(dir: string): Promise<string[]> {
     .sort()
 }
 
+describe('managed skill project boundaries', () => {
+  it('keeps scoped skills out of other projects, named steps and shared installations', async () => {
+    const kept: MarketSkill[] = []
+    const service = makeService(kept)
+    const project = path.join(root, 'one')
+    const other = path.join(root, 'two')
+    for (const name of ['shared', 'review', 'deploy']) {
+      const folder = await putFiles(path.join(root, name), { 'SKILL.md': SKILL_MD(name) })
+      kept.push(await service.add({ kind: 'local', path: folder }))
+    }
+    const [shared, review, deploy] = kept
+    review!.projects = { mode: 'only', paths: [project] }
+    deploy!.projects = { mode: 'except', paths: [project] }
+    await service.sync()
+    const dir = (skill: MarketSkill) => path.dirname(service.managedSkillDir(skill))
+    const first = { project, step: ['deploy'] }
+    const second = { project: other, step: [review!.id] }
+    expect((await service.sessionOptions('codex', false, first)).skillRoots).toEqual([
+      dir(shared!),
+      dir(review!),
+    ])
+    expect((await service.sessionOptions('pi', false, second)).skillRoots).toEqual([
+      dir(shared!),
+      dir(deploy!),
+    ])
+    expect(service.sessionSkills('gemini', first)?.map((s) => s.name)).toEqual(['shared', 'review'])
+    expect(service.sessionSkills('gemini', second)?.map((s) => s.name)).toEqual([
+      'shared',
+      'deploy',
+    ])
+    expect(service.sessionSkills('gemini')?.map((s) => s.name)).toEqual(['shared'])
+    expect(service.externalSkills().map((s) => s.name)).toEqual(['shared'])
+    const env = service.launchEnv('opencode', {})
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!).skills).toEqual([dir(shared!)])
+    expect(service.sessionSkills('opencode', first)?.map((s) => s.name)).toEqual(['review'])
+    expect(service.sessionSkills('opencode')).toBeNull()
+    const profile = await putFiles(path.join(root, 'profile'), { 'SKILL.md': SKILL_MD('primary') })
+    const claude = async (project: string) => {
+      const result = await service.sessionOptions('claude-code', false, { project }, [
+        ['primary', profile],
+      ])
+      return path.join(result.localPlugins![0]!, 'skills')
+    }
+    const [a, b] = await Promise.all([claude(project), claude(other)])
+    expect((await readdir(a)).sort()).toEqual(['primary', 'review', 'shared'])
+    expect((await readdir(b)).sort()).toEqual(['deploy', 'primary', 'shared'])
+    expect(await readFile(path.join(a, 'review', 'SKILL.md'), 'utf8')).toBe(SKILL_MD('review'))
+    review!.agents = ['pi']
+    const named = { project, step: ['review'] }
+    expect(service.sessionSkills('gemini', named)?.map((s) => s.name)).toEqual(['shared'])
+    expect(service.availableForStep('gemini', named)).toEqual([shared])
+    expect(service.availableForStep('pi', named)).toEqual([shared, review])
+    review!.on = false
+    expect(service.roots('pi', named)).toEqual([dir(shared!)])
+    const inherited = { name: 'primary', description: 'Own skill', dir: profile }
+    expect(service.sessionSkills('gemini', first, [inherited])).toContainEqual(inherited)
+    expect((await service.reloadSkill(review!.id)).projects).toEqual(review!.projects)
+    expect(await service.exportCustomSkillsForSync()).not.toContainEqual(
+      expect.objectContaining({ projects: expect.anything() }),
+    )
+  })
+
+  it('unlinks only the managed terminal copy when a skill becomes scoped', async () => {
+    const kept: MarketSkill[] = []
+    const service = makeService(kept)
+    const folder = await putFiles(path.join(root, 'sample'), { 'SKILL.md': SKILL_MD() })
+    const skill = await service.add({ kind: 'local', path: folder })
+    kept.push(skill)
+    const ledger = skillTerminalLedgerFile(userDataPath, () => {})
+    const terminal = new SkillTerminalService({
+      log: () => {},
+      ledger,
+      platform: process.platform === 'win32' ? 'win32' : 'linux',
+      home: root,
+      storeRoot: service.managedStoreRoot(),
+      agents: () => ['codex'],
+      configFolder: () => null,
+      skills: () => kept,
+      skillDir: (item) => service.managedSkillDir(item),
+    })
+    const dir = await putFiles(path.join(root, '.agents', 'skills'), { 'user/data': 'mine' })
+    await terminal.setEnabled('codex', true)
+    expect(await readFile(path.join(dir, skill.name, 'SKILL.md'), 'utf8')).toBe(SKILL_MD())
+    skill.projects = { mode: 'only', paths: [root] }
+    const changed = terminal.sync()
+    await terminal.whenSynced()
+    expect(await readdir(dir)).toEqual(['user'])
+    await changed
+    await terminal.sync()
+    await ledger.flush()
+    expect(await readdir(dir)).toEqual(['user'])
+    expect(await readFile(path.join(dir, 'user/data'), 'utf8')).toBe('mine')
+  })
+})
+
 describe('isIgnoredSkillEntry', () => {
   const entry = (name: string, kind: 'dir' | 'file' | 'link') => ({
     name,
@@ -115,6 +211,18 @@ describe('isIgnoredSkillEntry', () => {
 })
 
 describe('MarketSkillsService local skill import boundaries', () => {
+  it('decodes quoted YAML escapes in stored skill metadata without dropping unknown escapes', async () => {
+    const dir = await putFiles(path.join(root, 'sample-skill'), {
+      'SKILL.md': SKILL_MD(
+        '"sample-\\x73kill"',
+        '"caf\\u00e9 \\u4e2d\\u6587 \\U0001f338 \\q \\U00110000 \\x4z"',
+      ),
+    })
+    const preview = await makeService([]).previewLocalSkill(dir)
+    expect(preview.name).toBe('sample-skill')
+    expect(preview.description).toBe('caf\u00e9 \u4e2d\u6587 \u{1f338} \\q \\U00110000 \\x4z')
+  })
+
   it('ignores node_modules (including >1000 files and internal symlinks), VCS, Python caches, and OS junk during preview, add, reload, and tree read', async () => {
     const skillDir = path.join(root, 'skills', 'demo-skill')
     await putFiles(skillDir, {

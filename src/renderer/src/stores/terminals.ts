@@ -7,6 +7,7 @@ import type { TerminalCommand, TerminalEvent, TerminalInfo } from '@shared/termi
 import { findLocalUrl } from '@shared/terminal-text'
 import { emitAppEvent } from '@renderer/app/events'
 import {
+  botWorkspaceHost,
   errorCode,
   errorMessage,
   notifyTerminal,
@@ -365,6 +366,10 @@ export function finishTerminalLoad(
 
 /** Drops a terminal from the renderer, such as a stale tab the user restarts or closes. */
 export function forgetTerminal(id: string): void {
+  const hostId = terminalHost(id)
+  for (const request of pendingLists) {
+    if (request.hostId === hostId) request.removed.add(id)
+  }
   replyRunClosed(id)
   sinks.delete(id)
   replays.delete(id)
@@ -483,14 +488,38 @@ export function initTerminals(): void {
   })
 }
 
+// A removal can arrive before the first list that names the terminal. Only older lists need it.
+const pendingLists = new Set<{ hostId: string | null; removed: Set<string> }>()
+
+async function refreshTerminalList(
+  hostId: string | null,
+  scope: { projectPath: string } | { known: Set<string> },
+): Promise<Set<string>> {
+  const request = { hostId, removed: new Set<string>() }
+  pendingLists.add(request)
+  try {
+    const project = 'projectPath' in scope
+    const list = await terminalsAt(hostId, 'terminals.list', project ? scope : {})
+    const alive = new Set(list.map((t) => t.id))
+    if (!project) markStale((id) => scope.known.has(id) && !alive.has(id))
+    for (const info of list) {
+      if (!request.removed.has(info.id)) upsert(info, project || hostId !== null)
+    }
+    return alive
+  } finally {
+    pendingLists.delete(request)
+  }
+}
+
 /**
  * Lists a project's terminals, for example after a reload of the window. False when the list
  * fails, which the side panel that asked, if any, shows.
  */
 export async function loadTerminals(projectPath: string, panel?: string): Promise<boolean> {
   try {
-    const list = await terminals('terminals.list', { projectPath })
-    for (const info of list) upsert(info)
+    await refreshTerminalList(hostOfPath(projectPath) ?? botWorkspaceHost(projectPath), {
+      projectPath,
+    })
     return true
   } catch (error) {
     if (panel !== undefined) setError([panel], error)
@@ -808,41 +837,41 @@ export function endTerminals(ids: readonly string[]): void {
  * and the ones it no longer has end.
  */
 export async function reattachTerminals(hostId: string): Promise<void> {
-  const known = Object.values(useTerminalsStore.getState().byId).filter(
-    (t) => !t.stale && terminalHost(t.id) === hostId,
-  )
-  if (known.length === 0) return
+  const known = liveTerminalIds(hostId)
+  if (known.size === 0) return
   try {
-    const list = await terminalsAt(hostId, 'terminals.list', {})
-    const alive = new Set(list.map((t) => t.id))
-    markStale((id) => terminalHost(id) === hostId && !alive.has(id))
-    for (const info of list) upsert(info)
+    const alive = await refreshTerminalList(hostId, { known })
     await Promise.all(
-      known.map(async ({ id }) => {
+      [...known].map(async (id) => {
+        const before = useTerminalsStore.getState().byId[id]
         const replay = replays.get(id)
-        if (!alive.has(id) || !replay) return
-        replay((await terminals('terminals.attach', { id })).replay)
+        if (!alive.has(id) || !before || before.stale || !replay) return
+        const { replay: data } = await terminals('terminals.attach', { id })
+        const current = useTerminalsStore.getState().byId[id]
+        if (!current || current.stale || replays.get(id) !== replay) return
+        replay(data)
       }),
     )
   } catch (error) {
-    setError(panelsOf(known.map((t) => t.id)), error)
+    setError(panelsOf(known), error)
   }
+}
+
+function liveTerminalIds(hostId: string | null): Set<string> {
+  return new Set(
+    Object.values(useTerminalsStore.getState().byId)
+      .filter((t) => !t.stale && terminalHost(t.id) === hostId)
+      .map((t) => t.id),
+  )
 }
 
 /** After connecting to the terminal host, marks the terminals it no longer has as stale. */
 async function reconcileTerminals(): Promise<void> {
+  const known = liveTerminalIds(null)
   try {
-    const list = await terminals('terminals.list', {})
-    const alive = new Set(list.map((t) => t.id))
-    markStale((id) => terminalHost(id) === null && !alive.has(id))
-    for (const info of list) upsert(info, false)
+    await refreshTerminalList(null, { known })
   } catch (error) {
-    setError(
-      panelsOf(
-        Object.keys(useTerminalsStore.getState().byId).filter((id) => terminalHost(id) === null),
-      ),
-      error,
-    )
+    setError(panelsOf(known), error)
   }
 }
 

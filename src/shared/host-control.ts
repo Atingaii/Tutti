@@ -217,7 +217,12 @@ export type MainToHost =
   | { type: 'mcp-backup-key-result'; callId: number; error: string | null }
   | { type: 'host:busy-request'; requestId: number }
   // Daemon CLI 查询对外开放 Tutti MCP 的实时状态，或轮换本地 HTTP 令牌。
-  | { type: 'host:external-mcp-status-request'; requestId: number; rotateToken?: boolean }
+  | {
+      type: 'host:external-mcp-status-request'
+      requestId: number
+      rotateToken?: boolean
+      retry?: boolean
+    }
   // User sessions currently interrupted by an immediate update restart; answered by host:update-resume.
   | { type: 'host:update-resume-request'; requestId: number }
   // A problem report's bundle, answered by host:report. The parent adds its own part; the host
@@ -584,6 +589,7 @@ export type HostToMain =
   | { type: 'host:mcp-install'; callId: number; entries: McpInstallEntry[] }
   // Makes the key store's backup key if it has none; main pushes host:market-keys with it, then answers.
   | { type: 'host:mcp-backup-key'; callId: number }
+  | { type: 'host:startup-progress'; step: string }
   | { type: 'host:ready' }
   // The harnesses whose user program the host's first start found, in the order to add them: the
   // settings' owner adds their default agents and records the first start as done.

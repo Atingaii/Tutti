@@ -63,6 +63,9 @@ import { taskRecordOf, type TaskCall, type TaskCalls } from '../workflow/model'
 import type { AutoFixCall, AutoFixCalls } from '../autofix/calls'
 import { sideChatBlobs } from './side-chat'
 import {
+  COMMAND_PAGE_TOOLS,
+  commandSummary,
+  settled,
   storedBlobs,
   EMPTY_SESSION,
   INLINE_MEDIA_LIMIT,
@@ -75,6 +78,7 @@ import {
   type OutlineRow,
   type PositionedEntry,
   type StoredBlob,
+  type StoredCommandPage,
   type StoredEntry,
   type StoredHistory,
   type StoredOutline,
@@ -831,6 +835,9 @@ function prepareAll(db: DatabaseSync) {
     ofKind: sql(
       'SELECT pos, json FROM entries WHERE session_id = ? AND kind = ? ORDER BY pos DESC',
     ),
+    toolsBefore: sql(`
+      SELECT pos, json FROM entries INDEXED BY entries_by_kind
+      WHERE session_id = ? AND kind = 'tool' AND pos < ? ORDER BY pos DESC LIMIT ?`),
     turnStarts: sql(
       "SELECT pos, json FROM entries WHERE session_id = ? AND kind IN ('user', 'takeover') ORDER BY pos",
     ),
@@ -859,6 +866,7 @@ function prepareAll(db: DatabaseSync) {
     // a preamble longer than `OUTLINE_TEXT` before slicing the actual user message.
     userMessages: sql(`
       SELECT e.pos, e.entry_id, t.title, json_extract(e.json, '$.at') AS at,
+        json_extract(e.json, '$.steered') AS steered,
         CASE WHEN instr(e.json, '<kettu-bot-context>') > 0
           THEN (SELECT group_concat(json_extract(part.value, '$.text'), char(10))
             FROM json_each(e.json, '$.content') AS part
@@ -1729,6 +1737,7 @@ export class ThreadDb {
         return {
           pos: Number(row.pos),
           entryId: String(row.entry_id),
+          ...(row.steered === 1 && { steered: true }),
           text: text || (optionalText(row.names) ?? ''),
           title,
           ...(at !== undefined && { at }),
@@ -1771,20 +1780,34 @@ export class ThreadDb {
     return this.guard((sql) => {
       const out: IndexedMessage[] = []
       for (const row of sql.messagesIn.all(sessionId, from, to)) {
-        const raw = decodeStoredEntryJson(row.json)
-        if (!raw) continue
-        let parsed: unknown
-        try {
-          parsed = JSON.parse(raw)
-        } catch {
-          continue
-        }
-        if (!isStoredThreadEntry(parsed)) continue
+        const parsed = storedEntryWithoutMedia(row.json)
+        if (!parsed) continue
         const indexed = indexedMessage(Number(row.pos), parsed, { includeStreaming: true })
         if (indexed) out.push(indexed)
       }
       return out
     }, [])
+  }
+
+  /** Entries outside a live session's window have settled. Never hydrate their media here. */
+  commandHistory(sessionId: string, before: number): StoredCommandPage | null {
+    return this.guard((sql) => {
+      const stored = this.headOf(sql, sessionId)
+      if (!stored) return null
+      const head = { agentId: stored.agentId, acpSessionId: stored.acpSessionId }
+      const commands: StoredCommandPage['page']['commands'] = []
+      let scanned = 0
+      let pos = before
+      for (const row of sql.toolsBefore.iterate(sessionId, before, COMMAND_PAGE_TOOLS + 1)) {
+        if (scanned++ === COMMAND_PAGE_TOOLS) return { head, page: { commands, older: pos } }
+        pos = Number(row.pos)
+        const entry = storedEntryWithoutMedia(row.json)
+        if (!entry) continue
+        const command = commandSummary(settled(entry), pos)
+        if (command) commands.push(command)
+      }
+      return { head, page: { commands, older: null } }
+    }, null)
   }
 
   /** What the session made, from its stored thread; null without one. */
@@ -3646,6 +3669,17 @@ export class ThreadDb {
       this.log('warn', `Could not fold the thread database's WAL: ${(error as Error).message}`)
     }
     db.close()
+  }
+}
+
+function storedEntryWithoutMedia(json: SQLOutputValue | undefined): ThreadEntry | null {
+  const raw = decodeStoredEntryJson(json)
+  if (!raw) return null
+  try {
+    const entry: unknown = JSON.parse(raw)
+    return isStoredThreadEntry(entry) ? entry : null
+  } catch {
+    return null
   }
 }
 

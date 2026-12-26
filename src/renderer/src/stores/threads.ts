@@ -599,7 +599,7 @@ function flush(mode: ThreadFlushMode = 'all'): void {
       next ??= { ...replicas }
       next[batch.sessionId] = {
         ...replica,
-        ...(resets ? { gap: undefined, windows: undefined } : {}),
+        ...(resets ? { older: null, gap: undefined, windows: undefined } : {}),
         state,
         seq: batch.seq,
         writingStalled,
@@ -715,7 +715,7 @@ function scheduleFlushFor(sessionId: string, urgent = false): void {
     isPageHidden() ||
     typeof requestAnimationFrame !== 'function'
   ) {
-    scheduleFrameFlush()
+    scheduleFrameFlush(urgent)
     return
   }
   ensureBackgroundTimer()
@@ -1059,7 +1059,7 @@ export function keepWatched(sessionIds: readonly string[]): void {
     if (!watched.includes(sessionId)) void focusSession(sessionId)
   }
   if (hasQueuedShown) {
-    scheduleFrameFlush()
+    scheduleFrameFlush(true)
   }
   dropUnwatched()
 }
@@ -1213,7 +1213,7 @@ export function focusSession(sessionId: string): Promise<void> {
   if (wasWatched && replica?.status === 'ready') {
     if (queuedLast.has(sessionId) || resync.has(sessionId)) {
       urgentSessions.add(sessionId)
-      scheduleFrameFlush()
+      scheduleFrameFlush(true)
     }
     void ensureWatchedOnHost(sessionId)
     return Promise.resolve()

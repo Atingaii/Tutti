@@ -20,6 +20,7 @@ import {
   type NotificationSoundTiming,
 } from './notification-sounds'
 import type { DirectAddress } from './remote/protocol'
+import type { ReplyCardMode } from './reply-cards/types'
 import type { CustomShortcutOverrides } from './shortcuts'
 import { DEFAULT_STARTED_LIMITS, type StartedSessionLimits } from './started-sessions'
 import { BUILTIN_THEME_ID, THEME_MIX_PARTS, type ThemeMix, type ThemeMixPart } from './themes'
@@ -205,6 +206,12 @@ export function isSessionTitleConstraints(value: unknown): value is string {
 export const ISLAND_STYLES = ['auto', 'notch', 'pill'] as const
 export type IslandStyle = (typeof ISLAND_STYLES)[number]
 
+export function shownReduceMotion(
+  appearance: Pick<SettingsFile['appearance'], 'reduceMotion' | 'powerSaving'>,
+): SettingsFile['appearance']['reduceMotion'] {
+  return appearance.powerSaving ? 'always' : appearance.reduceMotion
+}
+
 /** How the model picker presents adjustable thinking effort levels. */
 export const EFFORT_STYLES = ['morph', 'vernier', 'spectrum', 'harmonic', 'classic'] as const
 export type EffortStyle = (typeof EFFORT_STYLES)[number]
@@ -249,6 +256,7 @@ export interface SettingsFile {
     autoArchiveFinishedBotWork: boolean
     agentPasswords: boolean // agents type passwords and codes the user gave them or the project holds
     strictPermissions: boolean // require confirmation cards for non-dangerous actions (off by default)
+    replyCards: ReplyCardMode
     documentProjectFiles: boolean // a document an agent makes in a project is saved there and kept in sync
     lightModel: LightModel // replaced whole
     localizeUpstreamTitles: boolean // localize upstream English session titles for non-English UI
@@ -298,6 +306,7 @@ export interface SettingsFile {
     codeBlockWrap: boolean // wrap long lines in markdown code blocks by default
     codeBlockExpand: boolean // show long markdown code blocks expanded instead of auto-collapsing
     reduceMotion: 'system' | 'always'
+    powerSaving: boolean
     zoom: ZoomLevel // Chromium's page zoom of the whole window
     alwaysOnTop: boolean // 主窗口是否始终置顶于其他应用窗口之上
     sidebarHover: boolean // pointing at the toggle of a collapsed sidebar shows it over the page
@@ -414,6 +423,7 @@ export interface SettingsFile {
     sidebar: 'today' | 'cost' | 'limit' | 'off' // what the sidebar's Usage row shows at its end
     limits: 'used' | 'left' // plan limits as the share used or the share left
     tokenUnit: TokenUnit // how compact token and usage counts are abbreviated
+    turnDisplay: TurnUsageDisplay
     indicators: UsageIndicator[] // live usage indicators shown on the session composer bar; replaced whole
   }
   remote: {
@@ -689,6 +699,13 @@ export function isTokenUnit(value: unknown): value is TokenUnit {
   return (TOKEN_UNITS as readonly unknown[]).includes(value)
 }
 
+export const TURN_USAGE_DISPLAYS = ['cost', 'tokens', 'both'] as const
+export type TurnUsageDisplay = (typeof TURN_USAGE_DISPLAYS)[number]
+
+export function isTurnUsageDisplay(value: unknown): value is TurnUsageDisplay {
+  return (TURN_USAGE_DISPLAYS as readonly unknown[]).includes(value)
+}
+
 /** Live usage indicators that can appear on the session composer bar. */
 export const USAGE_INDICATORS = ['context', 'quota', 'reset'] as const
 export type UsageIndicator = (typeof USAGE_INDICATORS)[number]
@@ -939,6 +956,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     autoArchiveFinishedBotWork: false,
     agentPasswords: false,
     strictPermissions: false,
+    replyCards: 'auto',
     documentProjectFiles: false,
     lightModel: { mode: 'small' },
     localizeUpstreamTitles: true,
@@ -985,6 +1003,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     codeBlockWrap: false,
     codeBlockExpand: false,
     reduceMotion: 'system',
+    powerSaving: false,
     // 默认 100% 原始缩放，重置（Cmd+0 / 设置页重置）也回到 100%；已保存的自定义缩放（含旧版 110%）保持不变。
     zoom: 1,
     alwaysOnTop: false,
@@ -1048,6 +1067,7 @@ export const DEFAULT_SETTINGS: SettingsFile = {
     sidebar: 'today',
     limits: 'used',
     tokenUnit: 'locale',
+    turnDisplay: 'cost',
     indicators: [...DEFAULT_USAGE_INDICATORS],
   },
   remote: {
@@ -1250,6 +1270,7 @@ export interface HostSettings {
   agentPasswords: boolean // agents may type passwords and codes, at a terminal's password prompt too
   /** Require confirmation cards for non-dangerous guardrails; defaults to false when omitted. */
   strictPermissions?: boolean
+  replyCards?: ReplyCardMode
   documentProjectFiles?: boolean // a new document of an agent's is saved into its project and synced
   lightModel: LightModel // which model Tutti's own requests ask
   localizeUpstreamTitles?: boolean // localize upstream English session titles for non-English UI

@@ -446,6 +446,7 @@ export class JsonFile<T> {
 
 export interface ProjectRecord {
   path: string
+  drivePath?: string
   name: string
   /** Set when `name` was chosen by the user rather than derived from the folder basename. */
   customName?: true
@@ -519,6 +520,7 @@ export interface SessionRecord {
   agentId: AgentId
   acpSessionId: string
   projectPath: string
+  drivePath?: string
   /** 标记该会话属于无项目（Scratch）会话，便于自定义根目录变更或重启后持续兼容识别。 */
   scratch?: true
   /** Primary path of the owning project when `projectPath` is an additional source folder. */
@@ -571,6 +573,8 @@ export interface SessionRecord {
   config?: Record<string, string | boolean>
   pinnedAt?: number // when the user pinned it, which orders pinned sessions
   pinScope?: SessionPinScope // 'project' keeps it at top of its project; omitted means global Pinned group
+  /** Saved only for Undo. Ordinary restores start unpinned. */
+  archivedPin?: { at: number; scope: SessionPinScope }
   archivedAt?: number // when the user archived it; off the sidebar while set
   /** Archived alone: the sub-sessions it left in the list, which restoring it puts back under it. */
   leftSubSessions?: string[]
@@ -1153,6 +1157,7 @@ export function parseProjectsFile(data: Record<string, unknown>): ProjectsFile |
     const groupId = sanitizeProjectGroupId(item.groupId, validGroupIds)
     projects.push({
       path: item.path,
+      ...(isString(item.drivePath) ? { drivePath: item.drivePath } : {}),
       name: item.name,
       ...(item.customName === true ? { customName: true as const } : {}),
       ...(icon ? { icon } : {}),
@@ -1805,6 +1810,7 @@ export function parseSessionsFile(data: Record<string, unknown>): SessionsFile |
       agentId: item.agentId as AgentId,
       acpSessionId: item.acpSessionId,
       projectPath: item.projectPath,
+      ...(isString(item.drivePath) ? { drivePath: item.drivePath } : {}),
       ...(item.scratch === true ? { scratch: true as const } : {}),
       ...(isString(item.projectOwner) && item.projectOwner !== ''
         ? { projectOwner: item.projectOwner }
@@ -1857,6 +1863,12 @@ export function parseSessionsFile(data: Record<string, unknown>): SessionsFile |
         ? { pinScope: 'project' as const }
         : {}),
       ...(isTime(item.archivedAt) ? { archivedAt: item.archivedAt } : {}),
+      ...(isTime(item.archivedAt) &&
+      isRecord(item.archivedPin) &&
+      isTime(item.archivedPin.at) &&
+      (item.archivedPin.scope === 'project' || item.archivedPin.scope === 'global')
+        ? { archivedPin: { at: item.archivedPin.at, scope: item.archivedPin.scope } }
+        : {}),
       ...leftSubSessionsOf(item.leftSubSessions),
       ...(isString(item.startedBy) ? { startedBy: item.startedBy } : {}),
       ...(parseRemoteStarter(item.remoteStartedBy)

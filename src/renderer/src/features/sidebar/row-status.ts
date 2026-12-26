@@ -42,12 +42,13 @@ const interrupted = (node: SessionNode): boolean => Boolean(node.summary.interru
 /** What these run on together, null when nothing. */
 export function joinBackground(
   items: readonly (Background | null | undefined)[],
+  forceUnnamed = false,
 ): Background | null {
   let commands = 0
   let subagents = 0
   let monitors = 0
   let scheduled = 0
-  let unnamed = false
+  let unnamed = forceUnnamed
   for (const item of items) {
     commands += item?.commands ?? 0
     subagents += item?.subagents ?? 0
@@ -67,7 +68,10 @@ export function joinBackground(
 }
 
 const sumBackground = (nodes: readonly SessionNode[]): Background | null =>
-  joinBackground(nodes.map((node) => node.summary.stillRunning))
+  joinBackground(
+    nodes.map((node) => node.summary.stillRunning),
+    nodes.some((node) => node.summary.sidePending),
+  )
 
 /**
  * A row's status: its own, with its sub-agents' waits and runs; with `rolledUp`, as a collapsed

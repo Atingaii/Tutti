@@ -69,6 +69,8 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
 import { toast } from '@renderer/components/ui/toast'
+import { droppedFiles } from '@renderer/features/files/upload'
+import { i18n } from '@renderer/lib/i18n'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { TurnDots } from '@renderer/features/session/turn-dots'
@@ -357,7 +359,11 @@ export function BotProfileColumn({
     if (view !== 'space') return
     event.preventDefault()
     setDragOver(false)
-    const files = [...event.dataTransfer.files].filter((file) => file.size > 0 || file.type)
+    const incoming = droppedFiles(event.dataTransfer)
+    if (incoming.some((item) => item.folder)) {
+      toast(i18n.t('files:upload.noFolders'), undefined, { tone: 'warning' })
+    }
+    const files = incoming.filter((item) => !item.folder).map((item) => item.file)
     if (files.length === 0) return
     let added = 0
     for (const file of files) {

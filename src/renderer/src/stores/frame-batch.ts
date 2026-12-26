@@ -13,8 +13,12 @@ type TurnEndedFn = (summary: SessionSummary) => void
 
 /** Short timer for batching session.summary bursts while the page is hidden and rAF is paused. */
 const HIDDEN_SUMMARY_FLUSH_MS = 100
+const POWER_SAVING_FLUSH_MS = 200
 
 let frameId = 0
+let powerSaving = false
+let lastFlushAt = -Infinity
+let gapTimer: ReturnType<typeof setTimeout> | null = null
 let hiddenSummaryTimer: ReturnType<typeof setTimeout> | null = null
 let pendingFallbackCommit: ((summary: SessionSummary) => void) | undefined
 let threadFlush: ThreadFlushFn | null = null
@@ -51,6 +55,7 @@ function ensureVisibilityFlush(): void {
     if (!hidden) {
       if (
         frameId !== 0 ||
+        gapTimer !== null ||
         hiddenSummaryTimer !== null ||
         pendingSummaries.size > 0 ||
         pendingTurnEnded.size > 0
@@ -79,14 +84,46 @@ export function registerSummaryFrameHandlers(
   summaryLookup = lookup
 }
 
-/** Schedules a unified animation-frame flush (visible/pinned/urgent patches plus summaries). */
-export function scheduleFrameFlush(): void {
+function clearGapTimer(): void {
+  if (gapTimer === null) return
+  clearTimeout(gapTimer)
+  gapTimer = null
+}
+
+export function setFramePowerSaving(enabled: boolean): void {
+  if (powerSaving === enabled) return
+  powerSaving = enabled
+  lastFlushAt = -Infinity
+  if (gapTimer !== null) {
+    clearGapTimer()
+    scheduleFrameFlush()
+  }
+}
+
+/** Only continuous output waits. Status changes and the first frame after a pause stay prompt. */
+export function scheduleFrameFlush(urgent = false): void {
   ensureVisibilityFlush()
   if (frameId !== 0) return
+  if (urgent) clearGapTimer()
+  if (gapTimer !== null) return
   if (typeof requestAnimationFrame !== 'function') {
     flushFrame('all')
     return
   }
+  if (powerSaving && !urgent && !isPageHidden()) {
+    const wait = lastFlushAt + POWER_SAVING_FLUSH_MS - performance.now()
+    if (wait > 0) {
+      gapTimer = setTimeout(() => {
+        gapTimer = null
+        requestFlush()
+      }, Math.ceil(wait))
+      return
+    }
+  }
+  requestFlush()
+}
+
+function requestFlush(): void {
   frameId = requestAnimationFrame(() => {
     frameId = 0
     flushFrame('frame')
@@ -124,7 +161,7 @@ export function enqueueSessionSummary(
     scheduleHiddenSummaryFlush()
     return
   }
-  scheduleFrameFlush()
+  scheduleFrameFlush(prev?.status !== summary.status || pendingTurnEnded.has(summary.id))
 }
 
 /** Drops any pending summary and turn-end callback for `sessionId` before optimistic updates. */
@@ -183,7 +220,9 @@ export function flushFrame(mode: ThreadFlushMode = 'all'): void {
     if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frameId)
     frameId = 0
   }
+  clearGapTimer()
   clearHiddenSummaryTimer()
+  if (powerSaving) lastFlushAt = performance.now()
   threadFlush?.(mode)
   flushSummaries()
 }

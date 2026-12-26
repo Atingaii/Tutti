@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
@@ -10,7 +10,7 @@ import { useSessionsStore } from '@renderer/stores/sessions'
 import { openSession } from '@renderer/stores/view'
 import { useEntry, useEntryAnimation } from '../use-thread'
 import { ElicitationCard, ElicitationSettled } from './elicitation-card'
-import { revealWaiting } from './helpers'
+import { permissionAnswerKey, revealWaiting } from './helpers'
 import { PermissionEntry } from './permission-card'
 import { PlanCard, PlanSettled } from './plan-card'
 import { AnsweredAsk, QuestionCard } from './question-card'
@@ -30,6 +30,7 @@ export const BotWorkRequestEntry = memo(function BotWorkRequestEntry({
   const entry = useEntry(sessionId, entryId, 'bot_work_request')
   const animation = useEntryAnimation(sessionId, entryId)
   const workSummary = useSessionsStore((s) => (entry ? s.byId[entry.workSessionId] : undefined))
+  const [expanded, setExpanded] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const permission = entry?.permission ?? null
 
@@ -76,6 +77,7 @@ export const BotWorkRequestEntry = memo(function BotWorkRequestEntry({
 
   let card: React.ReactNode
   const result = entry.permissionResult
+  let receipt: string | null = null
   if (permission) {
     const common = {
       ref,
@@ -129,6 +131,14 @@ export const BotWorkRequestEntry = memo(function BotWorkRequestEntry({
       </div>
     )
   } else {
+    if (
+      result &&
+      (typeof result === 'string' ||
+        (!result.questions && !result.note && !result.fields && !result.name))
+    ) {
+      const answer = typeof result === 'string' ? result : permissionAnswerKey(result)
+      if (answer) receipt = t(`session:permission.answer.${answer}`)
+    }
     card = (
       <PermissionEntry
         ref={ref}
@@ -162,8 +172,25 @@ export const BotWorkRequestEntry = memo(function BotWorkRequestEntry({
             className="size-3 shrink-0 opacity-70"
           />
         </button>
+        {receipt && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex min-w-0 items-center gap-1 rounded-sm py-1 text-secondary hover:text-foreground focus-visible:text-foreground"
+          >
+            <span className="shrink-0">{receipt}</span>
+            <span className="truncate font-normal">{entry.toolTitle}</span>
+            <HugeiconsIcon
+              icon={ArrowRight01Icon}
+              strokeWidth={1.9}
+              aria-hidden
+              className={cn('size-3 shrink-0', expanded && 'rotate-90')}
+            />
+          </button>
+        )}
       </div>
-      {card}
+      {(!receipt || expanded) && card}
     </div>
   )
 })

@@ -529,6 +529,8 @@
     "fieldName": "Name",
     "fieldHandle": "Handle",
     "fieldDescription": "Description",
+    "customAvatar": "Uploaded image",
+    "updatedArtwork": "Updated images",
     "fieldAgentShort": "Agent",
     "fieldResources": "Resources",
     "fieldEntries": "Entries",

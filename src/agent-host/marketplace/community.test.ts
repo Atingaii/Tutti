@@ -104,6 +104,7 @@ function service(
     account?: MarketAccount | null
     workflows?: WorkflowLibrary
     now?: () => number
+    avatarImage?: MarketIcons['avatar']
     themeImage?: (image: MarketIcon | null | undefined) => Promise<string | null>
     icon?: (icon: MarketIcon | null | undefined) => Promise<string | null>
   } = {},
@@ -113,6 +114,7 @@ function service(
     log,
     now: extra.now,
     themeImage: extra.themeImage,
+    avatarImage: extra.avatarImage,
     icon: extra.icon,
     account: () => (extra.account === undefined ? ACCOUNT : extra.account),
     kept: () => [],
@@ -292,6 +294,58 @@ describe('MarketCommunityService', () => {
     expect(await page([pkg({ fileSha256: undefined })])).toBeNull()
     expect(await page([pkg({ fileSha256: 'abc' })])).toBeNull()
     expect(await page([pkg({})], { 'echo.mcpb': 'zip' })).toMatchObject({ from: 'upload' })
+  })
+
+  it('requires new confirmation before downloading a different version of an avatar pack', async () => {
+    const pack = listing({ id: 'packaaaa23', kind: 'avatar-pack', version: '1.0.1' })
+    const f = fake({ listings: { [pack.id]: pack }, files: { 'avatars.json': '{}' } })
+    const community = service(f)
+    await expect(community.download(pack.id, 'avatar-pack', '1.0.0')).rejects.toThrow()
+    expect(f.calls.map((c) => c.kind)).toEqual(['listing'])
+    await community.download(pack.id, 'avatar-pack', '1.0.1')
+    expect(f.calls.map((c) => c.kind)).toEqual(['listing', 'listing', 'version', 'file'])
+  })
+
+  it('serves only verified sample images of a listed avatar pack', async () => {
+    const id = 'packaaaa23'
+    const image =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle r="18" cx="32" cy="32"/></svg>'
+    const rootPath = '/api/v1/marketplace/listings/' + id + '/versions/1.0.0/files/assets/'
+    const idle = { url: rootPath + 'a.svg', type: 'image/svg+xml' as const, sha256: sha(image) }
+    const done = { ...idle, url: rootPath + 'b.svg', sha256: sha(image.replace('18', '12')) }
+    const pack = listing({
+      id,
+      version: '1.0.0',
+      kind: 'avatar-pack',
+      avatarPack: {
+        count: 1,
+        modes: ['fullBleed'],
+        states: ['idle', 'done'],
+        sample: [{ id: 'dot', name: 'Dot', mode: 'fullBleed', states: { idle, done } }],
+      },
+    })
+    let reads = 0
+    const icons = new MarketIcons({
+      dir: path.join(root, 'preview-samples'),
+      log: () => {},
+      call: async () => {
+        reads++
+        return { data: Buffer.from(image).toString('base64'), sha256: null }
+      },
+    })
+    const community = service(fake({ directory: [pack], listings: { [id]: pack } }), {
+      avatarImage: (a) => icons.avatar(a),
+    })
+    const rows = await community.directory({ kind: 'avatar-pack', deferArtwork: true })
+    expect(rows.items[0]?.avatarPack).toEqual(pack.avatarPack)
+    expect(await community.artwork(id, 'c'.repeat(64))).toBeNull()
+    expect(await community.artwork('otheraaa23', idle.sha256)).toBeNull()
+    expect(reads).toBe(0)
+    const shown = await community.artwork(id, idle.sha256)
+    expect(shown?.type).toBe('image/svg+xml')
+    expect(Buffer.from(shown!.bytes).toString()).toBe(image)
+    expect(await community.artwork(id, done.sha256)).toBeNull()
+    expect(reads).toBe(2)
   })
 
   it('keeps preview bytes off the directory connection until a visible listing requests them', async () => {

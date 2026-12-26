@@ -45,6 +45,7 @@ import {
   isManagedProviderChoice,
   resolveProviderRoute,
   routeUpstreamProtocol,
+  sameSessionProvider,
   supportsModelProviders,
   type ProviderSwitchMode,
   type SessionProviderTarget,
@@ -661,9 +662,13 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   const activeHarnessId = activeAgentId ? harnessOf(activeAgentId) : null
   const currentModelOpt = currentConfig.find(isModelOption)
   const rawCurrentEffortOpt = currentConfig.find(isEffortOption)
+  const confirmedEffort =
+    surface === 'session' &&
+    !!rawCurrentEffortOpt &&
+    sameSessionProvider(activeProvider, sessionProvider)
   const currentEffortOpt = useMemo(
     () =>
-      isBotMode
+      isBotMode || confirmedEffort
         ? rawCurrentEffortOpt
         : resolveProviderEffortOption({
             harnessId: activeHarnessId,
@@ -674,6 +679,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
           }),
     [
       isBotMode,
+      confirmedEffort,
       rawCurrentEffortOpt,
       activeHarnessId,
       activeProvider,
@@ -738,6 +744,19 @@ export const AgentModelPicker = memo(function AgentModelPicker({
     }
     return currentLists?.chosen?.name ?? activeStatus?.name ?? nameOf(activeAgentId)
   })()
+
+  // Some gateways append the same account label to both names. Keep the full
+  // model in the picker and tooltip, but show that label once on the trigger.
+  const triggerProvider = activeProviderRecord?.name
+  const accountAt = triggerProvider?.lastIndexOf(' · ') ?? -1
+  const suffix = triggerProvider && accountAt > 0 ? triggerProvider.slice(accountAt) : ''
+  const triggerText =
+    activeProvider &&
+    suffix.length > 3 &&
+    triggerModelName.length > suffix.length &&
+    triggerModelName.endsWith(suffix)
+      ? triggerModelName.slice(0, -suffix.length)
+      : triggerModelName
 
   const triggerDial = isBotMode ? botOwnDial : currentDial
   const triggerEffortLabel = (() => {
@@ -866,6 +885,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
             shownOptions?.noLevels,
             shownOptions?.speeds,
             shownOptions?.noSpeeds,
+            shownOptions?.rememberedEfforts,
           )
         : overlayConfig(originalConfig, overrides)
     }
@@ -1976,7 +1996,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
                   </span>
                 )}
                 <span className="ui-mdpc__name" title={triggerModelName}>
-                  <Swap id={`${activeAgentId}:${triggerModelName}`}>{triggerModelName}</Swap>
+                  <Swap id={`${activeAgentId}:${triggerModelName}`}>{triggerText}</Swap>
                 </span>
                 {triggerFlags.map((flag) => (
                   <span

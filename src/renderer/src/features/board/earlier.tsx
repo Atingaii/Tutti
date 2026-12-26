@@ -1,5 +1,11 @@
 import { memo, useId, useState } from 'react'
-import { ArrowUpRight01Icon, Cancel01Icon, StopIcon, Tick02Icon } from '@hugeicons/core-free-icons'
+import {
+  ArrowUpRight01Icon,
+  Cancel01Icon,
+  ComputerTerminal01Icon,
+  StopIcon,
+  Tick02Icon,
+} from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { SessionSummary } from '@shared/agent-host'
 import { backgroundTaskOutputReadable, type BackgroundTaskView } from '@shared/thread'
@@ -132,10 +138,36 @@ export const EndedTask = memo(function EndedTask({
   )
 })
 
-/**
- * 会话内非后台普通命令的紧凑历史行：点击直接打开居中完整运行记录弹窗定位该条命令。
- */
-export const EndedCommandRow = memo(function EndedCommandRow({
+export const EndedCommands = memo(function EndedCommands({
+  sessionId,
+  runs,
+  tasks,
+  onOpenLogs,
+}: {
+  sessionId: string
+  runs: readonly SessionCommandRun[]
+  tasks: readonly BackgroundTaskView[]
+  onOpenLogs: (runId: string) => void
+}) {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const failedFirst = [...runs].sort(
+    (a, b) => Number(b.status === 'failed') - Number(a.status === 'failed'),
+  )
+  return (
+    <div className="kb-ended">
+      {failedFirst.map((run) => {
+        const task = run.taskId ? byId.get(run.taskId) : undefined
+        return task ? (
+          <EndedTask key={task.id} sessionId={sessionId} task={task} onOpenLogs={onOpenLogs} />
+        ) : (
+          <CommandRow key={run.id} run={run} onOpenLogs={onOpenLogs} />
+        )
+      })}
+    </div>
+  )
+})
+
+export const CommandRow = memo(function CommandRow({
   run,
   onOpenLogs,
 }: {
@@ -143,17 +175,19 @@ export const EndedCommandRow = memo(function EndedCommandRow({
   onOpenLogs: (runId: string) => void
 }) {
   const { t } = useTranslation('board')
-  const state = run.status === 'running' ? 'done' : TASK_STATE[run.status]
+  const state = run.status === 'running' ? 'running' : TASK_STATE[run.status]
   const took =
-    state === 'failed'
-      ? run.exitCode !== null
-        ? t('detail.exit', { code: run.exitCode })
-        : t('status.failed')
-      : state === 'stopped'
-        ? t('status.stopped')
-        : run.durationMs !== null
-          ? shortDuration(run.durationMs)
-          : ''
+    state === 'running'
+      ? t('status.terminal.running')
+      : state === 'failed'
+        ? run.exitCode !== null
+          ? t('detail.exit', { code: run.exitCode })
+          : t('status.failed')
+        : state === 'stopped'
+          ? t('status.stopped')
+          : run.durationMs !== null
+            ? shortDuration(run.durationMs)
+            : ''
   return (
     <div className="kb-end-row">
       <button
@@ -164,7 +198,15 @@ export const EndedCommandRow = memo(function EndedCommandRow({
       >
         <span className="kb-end__mark">
           <PaneIcon
-            icon={state === 'failed' ? Cancel01Icon : state === 'stopped' ? StopIcon : Tick02Icon}
+            icon={
+              state === 'running'
+                ? ComputerTerminal01Icon
+                : state === 'failed'
+                  ? Cancel01Icon
+                  : state === 'stopped'
+                    ? StopIcon
+                    : Tick02Icon
+            }
             size={13}
           />
         </span>

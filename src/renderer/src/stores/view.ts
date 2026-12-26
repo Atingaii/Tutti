@@ -71,6 +71,7 @@ import { hostOfPath } from '@renderer/lib/host-paths'
 import { readJson, writeRaw } from '@renderer/lib/storage'
 import { resetArtifactsListState, useArtifactsStore } from '@renderer/stores/artifacts'
 import { detachPendingPane, reconcilePendingPanes } from '@renderer/stores/pending-sessions'
+import { useSessionsStore } from '@renderer/stores/sessions'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { settingsParent } from './settings-parent'
 import { type SettingsPart, type SettingsSection } from '@shared/settings-catalog'
@@ -103,6 +104,7 @@ type PageView =
       kind: 'new'
       agentId: AgentId | null
       agentChosen?: boolean
+      projectOwner?: string
       noProject: boolean
       hostId?: string | null
       parentId?: string
@@ -139,6 +141,7 @@ type PageView =
   // the session whose side panel opened the listing, which its Back returns to.
   | {
       kind: 'marketplace'
+      cardRef?: string
       item?: string
       tab?: MarketplaceTab
       /** Installed 空间的二级分类标签，默认 overview。 */
@@ -176,7 +179,7 @@ export type RoutinesSectionView = Extract<PageView, { kind: 'routines' | 'routin
 
 /** The Marketplace directory's tabs. */
 export type MarketplaceTab =
-  'all' | 'plugins' | 'skills' | 'mcp' | 'workflow' | 'themes' | 'installed' | 'published'
+  'all' | 'plugins' | 'skills' | 'mcp' | 'workflow' | 'themes' | 'cards' | 'installed' | 'published'
 
 /** Installed 空间下的二级子页签。 */
 export type MarketplaceInstalledTab =
@@ -1016,6 +1019,7 @@ function mirror(s: ViewStore, layout: Layout): Pick<ViewStore, 'main' | 'project
       kind: 'new',
       agentId: view.agentId,
       ...(view.agentChosen ? { agentChosen: true } : {}),
+      ...(view.projectOwner ? { projectOwner: view.projectOwner } : {}),
       noProject: view.noProject,
       ...(view.hostId !== undefined ? { hostId: view.hostId } : {}),
       ...(view.parentId ? { parentId: view.parentId } : {}),
@@ -1833,6 +1837,7 @@ export function resetNewSessionDefaultAgent(hostId: string | null): void {
  */
 export function clearSubmittedNewSessionDraft(submitted: {
   projectPath: string | null
+  projectOwner?: string
   noProject: boolean
   hostId: string | null
 }): void {
@@ -2427,6 +2432,7 @@ export function openBotEditor(
  *   - 若当前已停留在市场页内，再次点击则回到市场首页（保留当前显式选中的主机，已在首页则不变）。
  */
 export function openMarketplace(options?: {
+  cardRef?: string
   item?: string
   tab?: MarketplaceTab
   subtab?: MarketplaceInstalledTab
@@ -2494,6 +2500,7 @@ export function openMarketplace(options?: {
           : undefined
     const next: MarketplaceView = {
       ...marketplaceView(item, tab, keptHost, keptSubtab),
+      ...(tab === 'cards' && options?.cardRef ? { cardRef: options.cardRef } : {}),
       ...(item && from ? { from } : {}),
     }
     if (restoreScroll) scrollRestoreView = next
@@ -2870,12 +2877,13 @@ export function openNewSession(
   agentId: AgentId | null,
   noProject = false,
   hostId?: string | null,
+  projectOwner?: string,
 ): void {
   let targetPaneId: string | null = null
   useViewStore.setState((s) => {
     const nextLayout = showViewInLayout(
       s.layout,
-      newSessionView(s, projectPath, agentId, noProject, hostId),
+      newSessionView(s, projectPath, agentId, noProject, hostId, projectOwner),
     )
     targetPaneId = focusedPane(nextLayout).id
     return {
@@ -2889,13 +2897,14 @@ export function openNewSession(
 
 /** New session for a sub-session of `parent`, in its project, with the agent the menu chose. */
 export function openNewSubSession(
-  parent: { id: string; projectPath: string },
+  parent: { id: string; projectPath: string; projectOwner?: string },
   agentId: AgentId,
 ): void {
   const view: PaneView = {
     kind: 'new',
     agentId,
     projectPath: parent.projectPath,
+    ...(parent.projectOwner ? { projectOwner: parent.projectOwner } : {}),
     noProject: false,
     parentId: parent.id,
   }
@@ -2937,6 +2946,7 @@ function newSessionView(
   agentId: AgentId | null,
   noProject: boolean,
   requestedHostId?: string | null,
+  requestedOwner?: string,
 ): PaneView {
   const draft =
     s.main.kind === 'new' ? { ...s.main, projectPath: s.projectPath } : s.newSessionDraft
@@ -2967,11 +2977,21 @@ function newSessionView(
     nextHost,
     defaultAgentId: agentId,
   })
+  const previous =
+    draft ?? (s.main.kind === 'session' ? useSessionsStore.getState().byId[s.main.sessionId] : null)
+  const projectOwner = kept
+    ? undefined
+    : projectPath !== null
+      ? requestedOwner
+      : previous?.projectPath === nextProjectPath
+        ? previous.projectOwner
+        : undefined
   return {
     kind: 'new',
     ...resolvedAgent,
     noProject: kept,
     projectPath: nextProjectPath,
+    ...(projectOwner ? { projectOwner } : {}),
     ...(hostId !== undefined ? { hostId } : {}),
   }
 }
@@ -2980,6 +3000,7 @@ function chooseNewSession(change: {
   hostId: string | null
   noProject: boolean
   projectPath: string | null
+  projectOwner?: string
 }): void {
   useViewStore.setState((s) => {
     const pane = newSessionPane(s.layout)
@@ -2996,6 +3017,7 @@ function chooseNewSession(change: {
       ...(change.hostId !== prevHost ? { agentId: null } : {}),
     }
     if (change.hostId !== prevHost) delete view.agentChosen
+    if (!change.projectOwner) delete view.projectOwner
     const focused = pane.id === s.layout.focus
     return {
       ...withLayout(s, setPaneViewInLayout(s.layout, pane.id, view)),
@@ -3007,13 +3029,18 @@ function chooseNewSession(change: {
   })
 }
 
-/** Chooses where New session starts: a project, or null for No project on `hostId` (local by default). */
-export function chooseNewSessionProject(projectPath: string | null, hostId?: string | null): void {
+/** Chooses where New session starts: a project, a folder of `projectOwner`, or null for No project. */
+export function chooseNewSessionProject(
+  projectPath: string | null,
+  hostId?: string | null,
+  projectOwner?: string,
+): void {
   const pane = newSessionPane(useViewStore.getState().layout)
   chooseNewSession({
     hostId: projectPath === null ? (hostId ?? null) : hostOfPath(projectPath),
     noProject: projectPath === null,
     projectPath: projectPath ?? (pane?.view.kind === 'new' ? pane.view.projectPath : null),
+    ...(projectPath !== null && projectOwner ? { projectOwner } : {}),
   })
 }
 

@@ -3,6 +3,7 @@
 // them only on https and localhost. A page in the background that the host reaches by Web Push
 // leaves them to the push (push.ts), which also reaches it closed.
 
+import type { PushClick } from './push-store'
 import { ATTENTION_SETTING, attentionTarget, attentionText } from '@shared/attention'
 import { resolveTestNotificationSound } from '@shared/notification-sounds'
 import type { AppCommand } from '@shared/ipc'
@@ -20,6 +21,7 @@ export interface WebNotifyDeps {
   settings(): SettingsFile
   /** Whether this page is in front: shown and focused. */
   inFront(): boolean
+  clickHost?: string | null
   /** Brings the page forward and runs what a click opens. */
   open(command: AppCommand): void
   /** Whether the host pushes this one to this browser instead. */
@@ -40,7 +42,10 @@ export function notificationsProblem(
 }
 
 /** Shows what needs the user when this browser allows it, its switch is on and the page is away. */
-export function notifyAttention(attention: HostAttention, deps: WebNotifyDeps): boolean {
+export async function notifyAttention(
+  attention: HostAttention,
+  deps: WebNotifyDeps,
+): Promise<boolean> {
   const target = attentionTarget(attention)
   const { notifications } = deps
   if (!target || !notifications || notifications.permission !== 'granted') return false
@@ -48,17 +53,34 @@ export function notifyAttention(attention: HostAttention, deps: WebNotifyDeps): 
   if (!settings.notifications[ATTENTION_SETTING[attention.kind]]) return false
   if (deps.inFront() || deps.pushed?.(attention)) return false
   const { title, body } = attentionText(attention)
-  // The tag makes a newer notice for the same session replace the older one.
-  const shown = new notifications(title, {
-    body,
-    tag: target.key,
-    silent: true,
-  })
-  shown.onclick = () => {
-    shown.close()
-    deps.open(target.command)
+  const host = deps.clickHost
+  const options = { body, tag: host ? host + '/' + target.key : target.key, silent: true }
+  if (host) {
+    const click: PushClick = { type: 'kettu-notification-click', host, command: target.command }
+    if (await showThroughWorker(title, { ...options, data: click })) return true
   }
-  return true
+  try {
+    const shown = new notifications(title, options)
+    shown.onclick = () => {
+      shown.close()
+      deps.open(target.command)
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Safari on iPhone and iPad only supports notifications delivered by the worker.
+async function showThroughWorker(title: string, options: NotificationOptions): Promise<boolean> {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration()
+    if (!registration) return false
+    await registration.showNotification(title, options)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Settings > Notifications' sample: asks the browser the first time, then shows it. */
@@ -76,9 +98,11 @@ export async function notifyTest(
   const preset = resolveTestNotificationSound(deps.settings().notifications)
   if (preset) void playWebNotificationSound(preset)
   const options = { body: text.body, silent: true }
-  // Safari on iPhone and iPad shows only a service worker's notifications.
-  const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined)
-  if (registration) await registration.showNotification(text.title, options)
-  else new notifications(text.title, options)
-  return true
+  if (await showThroughWorker(text.title, options)) return true
+  try {
+    new notifications(text.title, options)
+    return true
+  } catch {
+    return false
+  }
 }

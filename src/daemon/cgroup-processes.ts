@@ -5,10 +5,12 @@
 
 import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
+import { mapLimit } from '../agent-host/map-limit'
 import type { BusyTerminal } from '@shared/host-control'
 import { commandTitle } from '../terminal-host/command-title'
 import {
   isDeadUnixState,
+  PROC_READ_CONCURRENCY,
   parseLinuxProcCmdline,
   parseLinuxProcStat,
   type UnixProcess,
@@ -194,15 +196,17 @@ async function scanProcForServiceCgroupPids(
     return []
   }
   const pids = entries.filter((name) => DIGITS_RE.test(name)).map(Number)
-  const matched = await Promise.all(
-    pids.map(async (pid): Promise<number | null> => {
+  const matched = await mapLimit(
+    pids,
+    PROC_READ_CONCURRENCY,
+    async (pid): Promise<number | null> => {
       try {
         const content = await fs.readFile(`${procRoot}/${pid}/cgroup`, 'utf8')
         return belongsToServiceCgroup(content, target, unitName) ? pid : null
       } catch {
         return null
       }
-    }),
+    },
   )
   return matched.filter((pid): pid is number => pid !== null)
 }
@@ -267,24 +271,20 @@ export async function detectServiceCgroupProcesses(
   }
 
   const snapshots = (
-    await Promise.all(
-      pids.map(async (pid): Promise<UnixProcess | null> => {
-        try {
-          const statText = await fs.readFile(`${procRoot}/${pid}/stat`, 'utf8')
-          const stat = parseLinuxProcStat(statText, pid)
-          if (!stat || isDeadUnixState(stat.state)) return null
-          const cmdlineText = await fs
-            .readFile(`${procRoot}/${pid}/cmdline`, 'utf8')
-            .catch(() => '')
-          return {
-            ...stat,
-            argv: parseLinuxProcCmdline(cmdlineText, stat.comm),
-          }
-        } catch {
-          return null
+    await mapLimit(pids, PROC_READ_CONCURRENCY, async (pid): Promise<UnixProcess | null> => {
+      try {
+        const statText = await fs.readFile(`${procRoot}/${pid}/stat`, 'utf8')
+        const stat = parseLinuxProcStat(statText, pid)
+        if (!stat || isDeadUnixState(stat.state)) return null
+        const cmdlineText = await fs.readFile(`${procRoot}/${pid}/cmdline`, 'utf8').catch(() => '')
+        return {
+          ...stat,
+          argv: parseLinuxProcCmdline(cmdlineText, stat.comm),
         }
-      }),
-    )
+      } catch {
+        return null
+      }
+    })
   ).filter((row): row is UnixProcess => row !== null)
 
   const byPid = new Map<number, UnixProcess>()

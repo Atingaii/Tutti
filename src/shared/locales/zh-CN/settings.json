@@ -339,6 +339,14 @@
       "description": "提示词缓存过期后开始输入时，在输入框上方弹出提醒横幅。关闭后不再弹出横幅，底栏缓存状态位仍保留可查看。",
       "keywords": "提示词 缓存 过期 提醒 横幅 弹窗 输入框 关闭 静默 不再提示 prompt cache expired banner notice"
     },
+    "replyCards": {
+      "name": "对话中的卡片",
+      "description": "智能体在回复里画图表、表格、清单、选项这些卡片。“自动”由它判断什么时候画，“要求时”只在你说要时画，“关闭”就只写文字，已有的卡片显示为表格。",
+      "keywords": "卡片 图表 表格 可视化 生成式 界面 回复 cards charts genui",
+      "auto": "自动",
+      "ask": "要求时",
+      "off": "关闭"
+    },
     "autoSwitchAccountOnLimit": {
       "name": "遇限额自动切换同模型备用账号",
       "description": "默认关闭。触发套餐限额时，仅限同 Harness 且支持相同模型 ID 的就绪备用账号自动接力，并在对话中写入系统提示。",
@@ -607,6 +615,11 @@
       "name": "长代码块默认展开",
       "description": "超过 20 行的代码块默认完整展开，不再自动折叠。单个代码块仍可手动收起。",
       "keywords": "代码块 展开 折叠 收起 长代码 显示更多 code block expand collapse fold"
+    },
+    "powerSaving": {
+      "name": "节能模式",
+      "description": "减弱动态效果，分段显示正在生成的回复，降低耗电量。仅对当前设备生效。",
+      "keywords": "节能 省电 低功耗 性能 电池 处理器 显卡 动画 动效 power saving battery saver low power performance cpu gpu"
     },
     "reduceMotion": {
       "name": "减弱动态效果",
@@ -4938,6 +4951,8 @@
       "authInvalidDetail": "返回 401 Unauthorized。可能复制时少了几位，或这个 key 已在{{console}}删除。",
       "authForbiddenTitle": "API key 无权限",
       "authForbiddenDetail": "返回 403。key 可能只开了部分模型，或账号还没在{{console}}开通 API 权限。",
+      "regionUnavailableTitle": "当前地区不可用",
+      "regionUnavailableDetail": "服务商因请求来源地区受限而拒绝了连接。如果你在使用代理，请检查代理的出口地区。",
       "insufficientBalanceTitle": "余额不足",
       "insufficientBalanceDetail": "key 是对的，但余额不足，调用会被拒绝。可以先添加保存，充值后再重新测试或使用。",
       "rateLimitedTitle": "请求被限流",

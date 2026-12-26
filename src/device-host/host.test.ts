@@ -7,7 +7,7 @@ import type { DeviceEvent, DeviceInput } from '@shared/device-host'
 import type { DeviceHostToMain, MainToDeviceHost } from '@shared/host-control'
 import type { FromPort } from '@shared/port-rpc'
 import type { PortDevice } from '@shared/remote/device'
-import type { DriverEvents } from './driver'
+import { DriverError, type DriverEvents } from './driver'
 import type { FoundDevice } from './discovery'
 import { DeviceError, DeviceManager } from './devices'
 import { startDeviceHost, type StartedDeviceHost } from './start'
@@ -1056,6 +1056,21 @@ describe('who uses a device in a turn', () => {
 
   const home: DeviceInput = { type: 'button', button: 'home' }
   const scroll: DeviceInput = { type: 'scroll', x: 0.5, y: 0.5, dx: 0, dy: 40 }
+
+  it('reports a full keyboard queue as busy and keeps the authorized stream live', async () => {
+    const { input, driver } = await opened()
+    const push = vi.spyOn(driver.sent, 'push').mockImplementationOnce(() => {
+      throw new DriverError('busy', 'Queue full')
+    })
+    await expect(input({ type: 'text', text: 'hello' })).rejects.toMatchObject({
+      code: 'busy',
+      message: 'Queue full',
+    })
+    push.mockRestore()
+    await input(home)
+    expect(driver.sent).toEqual([home])
+    expect(driver.stopped).toBe(false)
+  })
 
   it('holds all user input including scroll from the first call to the end of the turn', async () => {
     const { host, input, latest, driver } = await opened()

@@ -2,6 +2,7 @@
 
 import {
   CONFIG_SYNC_CORE_DOMAINS,
+  OFFICIAL_SYNC_BACKEND_ID,
   CONFIG_SYNC_OPTIONAL_KEYS,
   type ConfigSyncRecoveryCodeResult,
   type ConfigSyncState,
@@ -116,4 +117,23 @@ export function syncInitReport(
     syncStatusReport(state).trimEnd(),
   ]
   return `${lines.join('\n')}\n`
+}
+
+// Adapted from https://github.com/KettuAI/Kettu/blob/5aa60d666/src/daemon/sync-cli.ts
+export function syncBlocker(state: ConfigSyncState, requireEnabled: boolean): string | null {
+  const backend = state.availableBackends.find((item) => item.id === state.backendId)
+  if (!backend || backend.disabled) return 'The selected sync storage backend is unavailable.'
+  if (state.backendId === OFFICIAL_SYNC_BACKEND_ID && state.plan === 'signedOut') {
+    if (state.cloudOff) return 'Enable Tutti cloud services or select another sync backend.'
+    return 'Sign in with `kettu login` or select another sync backend.'
+  }
+  if (!state.keyInitialized || state.status === 'locked') {
+    return 'Sync is locked. Run `kettu sync init`, `kettu sync restore <code>` or `kettu sync handoff`.'
+  }
+  if (requireEnabled && (!state.enabled || state.status === 'disabled')) {
+    return 'Sync is off. Run `kettu sync on` first.'
+  }
+  if (state.status === 'pro_required') return 'This sync backend requires an eligible plan.'
+  if (state.status === 'generation_mismatch') return state.error ?? 'The remote vault was reset.'
+  return state.status === 'error' ? (state.error ?? 'Cloud sync failed.') : null
 }

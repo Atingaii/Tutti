@@ -3,7 +3,9 @@ import { basename, dirname, extname, join } from 'node:path'
 import { describeError, type Logger } from './log'
 
 export type JsonReadResult =
-  { kind: 'missing' } | { kind: 'ok'; value: unknown } | { kind: 'unreadable'; reason: string }
+  | { kind: 'missing' }
+  | { kind: 'ok'; value: unknown }
+  | { kind: 'unreadable'; reason: string; invalidJson?: true }
 
 /** Reads and parses a JSON file. A missing file is not an error; a malformed one is reported. */
 export async function readJsonFile(path: string): Promise<JsonReadResult> {
@@ -17,7 +19,11 @@ export async function readJsonFile(path: string): Promise<JsonReadResult> {
   try {
     return { kind: 'ok', value: JSON.parse(text) as unknown }
   } catch (error) {
-    return { kind: 'unreadable', reason: `Invalid JSON: ${(error as Error).message}` }
+    return {
+      kind: 'unreadable',
+      reason: `Invalid JSON: ${(error as Error).message}`,
+      invalidJson: true,
+    }
   }
 }
 
@@ -74,6 +80,7 @@ export class JsonFileWriter {
   private retryTimer: NodeJS.Timeout | null = null
   private failures = 0
   private running: Promise<void> | null = null
+  private writeError: Error | null = null
 
   constructor(
     private readonly path: string,
@@ -92,12 +99,13 @@ export class JsonFileWriter {
   }
 
   /** Writes a pending value at once and resolves when nothing is left to write. */
-  async flush(): Promise<void> {
+  async flush(options?: { throwOnError?: boolean }): Promise<void> {
     if (this.timer) {
       clearTimeout(this.timer)
       this.timer = null
     }
     await this.drain()
+    if (options?.throwOnError && this.writeError) throw this.writeError
   }
 
   private async drain(): Promise<void> {
@@ -113,8 +121,10 @@ export class JsonFileWriter {
       .then(
         () => {
           this.failures = 0
+          this.writeError = null
         },
         (error: unknown) => {
+          this.writeError = error instanceof Error ? error : new Error(String(error))
           this.log.error(`Could not write ${this.path}`, error)
           // Kept for the next try, unless a later value has replaced it.
           this.pending ??= pending

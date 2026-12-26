@@ -18,6 +18,7 @@ stripRefreshQueryParam()
 installStaleChunkReload()
 
 const settings = new WebSettings(storage('localStorage'))
+window.addEventListener('storage', (event) => settings.storageChanged(event))
 const root = document.getElementById('root')!
 
 window.tutti = window.kettu = {

@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { connect, createServer, type Server, type Socket } from 'node:net'
 import os from 'node:os'
@@ -252,6 +260,79 @@ describe("the direct port's compressed web client", () => {
   }
 
   const GZIP = { 'Accept-Encoding': 'gzip, deflate' }
+
+  it('revalidates plain and gzip responses across same-size releases with fixed timestamps', async () => {
+    const page = path.join(root, 'index.html')
+    const fixed = new Date('2026-01-01T00:00:00Z')
+    const replace = (text: string) => {
+      writeFileSync(`${page}.new`, text)
+      utimesSync(`${page}.new`, fixed, fixed)
+      renameSync(`${page}.new`, page)
+    }
+    replace('a'.repeat(1024))
+    const previous = await ask('/', GZIP)
+    expect(gunzipSync(previous.body).toString()).toBe('a'.repeat(1024))
+    const tag = previous.headers.etag!
+    expect(tag).toBeTruthy()
+    const matching = { 'If-None-Match': `"other", ${tag.replace(/^W\//, '')}` }
+    for (const method of ['GET', 'HEAD']) {
+      const hit = await ask('/pair', matching, method)
+      expect(hit.status).toBe(304)
+      expect(hit.body).toHaveLength(0)
+      expect(hit.headers.etag).toBe(tag)
+      expect(hit.headers.vary).toBe('Accept-Encoding')
+      expect(hit.headers['content-security-policy']).toBe(
+        previous.headers['content-security-policy'],
+      )
+    }
+    replace('b'.repeat(1024))
+    const date = { 'If-Modified-Since': fixed.toUTCString() }
+    const next = await ask('/', { ...GZIP, ...matching, ...date })
+    expect(next.status).toBe(200)
+    expect(next.headers.etag).not.toBe(tag)
+    expect(gunzipSync(next.body).toString()).toBe('b'.repeat(1024))
+    const plain = await ask('/', date)
+    expect(plain.status).toBe(200)
+    expect(plain.headers.etag).toBe(next.headers.etag)
+    expect(plain.body.toString()).toBe('b'.repeat(1024))
+  })
+
+  it('revalidates unhashed assets and keeps the media worker immutable with its existing scope', async () => {
+    const worker = '/assets/media-worker-B3x_K9aZ.js'
+    const cmap = '/assets/pdfjs/maps-abc123.bin'
+    mkdirSync(path.join(root, 'assets', 'pdfjs'))
+    writeFileSync(path.join(root, worker), SCRIPT)
+    writeFileSync(path.join(root, cmap), Buffer.alloc(300_000))
+    const script = await ask(worker)
+    expect(script.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+    expect(script.headers['service-worker-allowed']).toBe('/')
+    expect(script.headers.etag).toBeUndefined()
+    for (const asset of [cmap, '/assets/app-1.js']) {
+      const response = await ask(asset)
+      expect(response.headers['cache-control']).toBe('no-cache')
+      expect(response.headers['service-worker-allowed']).toBeUndefined()
+      expect(response.headers.etag).toBeTruthy()
+      expect((await ask(asset, { 'If-None-Match': response.headers.etag! })).status).toBe(304)
+    }
+  })
+
+  it('honors language weights, exclusions and declaration order in localized errors', async () => {
+    const error = async (languages: string) => {
+      const response = await ask('/assets/missing.js', { 'Accept-Language': languages })
+      expect(response.status).toBe(404)
+      return response.body.toString()
+    }
+    const en = await error('en')
+    const zh = await error('zh-CN')
+    expect(en).not.toBe(zh)
+    expect(await error('en;q=0, zh-CN;q=0.9')).toBe(zh)
+    expect(await error('zh-CN;q=0.5, en;Q=0.9')).toBe(en)
+    expect(await error('zh-CN;q=0.5, en;q=0.5')).toBe(zh)
+    expect(await error('zh-CN;q=abc, en;q=0.9')).toBe(zh)
+    expect(await error('fr, *, zh-CN;q=0.5')).toBe(en)
+    expect(await error('*;q=0, zh-CN;q=0.5')).toBe(zh)
+    expect(await error(`${'fr,'.repeat(40)}zh-CN`)).toBe(en)
+  })
 
   it.each(['/', '/pair', '/assets/app-1.js', '/assets/app-1.css', '/assets/mark-1.svg'])(
     'sends %s compressed only to a browser that takes it',

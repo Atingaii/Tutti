@@ -98,6 +98,7 @@ import {
   pinnedFolderKey,
   pinnedFolders,
   pinnedProjectOrder,
+  ownedProjectFolders,
   projectFolders,
   projectSessionSort,
   reorderPinnedProjectOrder,
@@ -1352,7 +1353,10 @@ function FoldedHostStatus({
 }) {
   const { t } = useTranslation('sidebar')
   const allProjects = useProjectsStore((s) => s.projects)
-  const folders = useMemo(() => projects.flatMap(projectFolders), [projects])
+  const folders = useMemo(
+    () => projects.flatMap((project) => ownedProjectFolders(project, allProjects)),
+    [projects, allProjects],
+  )
   const tasks = useTasksStore(
     useShallow((s) => [
       ...listedTasks(s.summaries, folders),
@@ -1447,7 +1451,10 @@ function ProjectGroup({
   const canSort =
     !away && (project ? canSortProjectSessions(project) : canSortNoProjectSessions(noProject))
   const projectPath = project?.path ?? null
-  const folders = useMemo(() => (project ? projectFolders(project) : []), [project])
+  const folders = useMemo(
+    () => (project ? ownedProjectFolders(project, allProjects) : []),
+    [project, allProjects],
+  )
   const shownBotKey = useBotsStore((s) => shownProjectBotIdsKey(s.byId))
   const shownBotIds = useMemo(() => parseShownProjectBotIds(shownBotKey), [shownBotKey])
   const summaries = useSessionsStore(
@@ -1468,8 +1475,9 @@ function ProjectGroup({
   const draftProjectPath = useDraftedSelector(
     (ids) =>
       project
-        ? (folders.find((folder) => ids.has(newSessionDraftId({ projectPath: folder, hostId }))) ??
-          null)
+        ? (projectFolders(project).find((folder) =>
+            ids.has(newSessionDraftId({ projectPath: folder, projectOwner: project.path, hostId })),
+          ) ?? null)
         : null,
     null,
   )
@@ -1478,6 +1486,13 @@ function ProjectGroup({
     false,
   )
   const hasNewSessionDraft = project ? draftProjectPath !== null : hasNoProjectDraft
+  const openProjectDraft = () =>
+    newSession(
+      draftProjectPath ?? projectPath,
+      !project,
+      hostId,
+      draftProjectPath && draftProjectPath !== projectPath ? project?.path : undefined,
+    )
   const projectDraftedIds = useMemo(
     () => (projectDraftKey ? new Set(projectDraftKey.split('\0')) : EMPTY_DRAFTED_IDS),
     [projectDraftKey],
@@ -1713,7 +1728,7 @@ function ProjectGroup({
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
                 event.stopPropagation()
-                newSession(draftProjectPath ?? projectPath, !project, hostId)
+                openProjectDraft()
               }}
               className="tutti-draft-tag tutti-draft-tag--interactive"
             >
@@ -1947,7 +1962,7 @@ function ProjectGroup({
               tabIndex={-1}
               aria-label={newLabel}
               title={newLabel}
-              onClick={() => newSession(draftProjectPath ?? projectPath, !project, hostId)}
+              onClick={openProjectDraft}
               className="ui-as-chat-row__tool"
             >
               <Glyph icon={Add01Icon} size={14} />

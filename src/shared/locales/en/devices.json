@@ -41,6 +41,7 @@
     "failed": "Couldn’t list the devices"
   },
   "screen": {
+    "inputBusy": "The device input queue is full. Some input was not sent. Try again shortly.",
     "label": "Screen of {{name}}",
     "keyboard": "Keyboard for {{name}}",
     "starting": "Waiting for the screen…",

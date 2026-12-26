@@ -5,6 +5,7 @@
 import { memo, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import type { BotAvatarPreset } from '@shared/bots'
 import { TurnDots } from '@renderer/features/session/turn-dots'
+import { isPageHidden, isWindowBlurred } from '@renderer/lib/page-visibility'
 import { prefersReducedMotion } from '@renderer/stores/settings'
 import { BOT_FIGURES, type Figure, type FigureNode } from './bot-figures'
 import './bot-figure.css'
@@ -186,52 +187,79 @@ export function BotFigureMark({ state }: { state: FigureState }) {
   return null
 }
 
-/**
- * How often a figure that rests in a state replays that state's motions, in ms. A state can last
- * hours, and a loop would run a frame of style work the whole time; between beats none runs.
- */
-const BEAT: Partial<Record<FigureState, readonly [number, number]>> = {
-  idle: [12000, 18000],
-  paused: [12000, 18000],
-  needs: [4000, 6000],
+// Adapted from https://github.com/KettuAI/Kettu/blob/2f31accee/src/renderer/src/features/bots/rest-turns.ts
+// Any motion keeps the entire window drawing. Share one turn among visible idle figures.
+const idleFigures = new Map<HTMLSpanElement, () => void>()
+let idleTimer: number | undefined
+let lastIdle: HTMLSpanElement | undefined
+
+function mayMove(): boolean {
+  return !isPageHidden() && !isWindowBlurred() && !prefersReducedMotion()
 }
 
-function held(): boolean {
-  const root = document.documentElement
-  return (
-    root.hasAttribute('data-page-hidden') ||
-    root.hasAttribute('data-window-blurred') ||
-    prefersReducedMotion()
+function scheduleIdleTurn(): void {
+  if (idleFigures.size === 0) {
+    clearTimeout(idleTimer)
+    idleTimer = undefined
+    return
+  }
+  if (idleTimer !== undefined) return
+  idleTimer = window.setTimeout(
+    () => {
+      idleTimer = undefined
+      if (mayMove()) {
+        const visible = [...idleFigures.keys()].filter((el) => {
+          const { top, bottom, left, right, width } = el.getBoundingClientRect()
+          return width > 0 && bottom > 0 && right > 0 && top < innerHeight && left < innerWidth
+        })
+        const waiting = visible.length > 1 ? visible.filter((el) => el !== lastIdle) : visible
+        lastIdle = waiting[Math.floor(Math.random() * waiting.length)]
+        if (lastIdle) idleFigures.get(lastIdle)?.()
+      }
+      scheduleIdleTurn()
+    },
+    30_000 + Math.random() * 30_000,
   )
 }
 
-/** Restarts the figure's one-shot motions at random times within `range`. */
-function useBeat(figure: { current: HTMLSpanElement | null }, range?: readonly [number, number]) {
+function useBeat(figure: { current: HTMLSpanElement | null }, state?: 'idle' | 'needs') {
   useEffect(() => {
     const el = figure.current
-    if (!el || !range) return
+    if (!el || !state) return
     let timer = 0
     let frame = 0
-    const schedule = () => {
-      timer = window.setTimeout(beat, range[0] + Math.random() * (range[1] - range[0]))
+    // Drop the one-shot animations for one rendered frame to replay them.
+    const replay = () => {
+      el.setAttribute('data-rest', '')
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => el.removeAttribute('data-rest'))
+      })
     }
-    // data-rest drops the motions for one rendered frame, so the next frame starts them again.
-    const beat = () => {
-      if (!held()) {
-        el.setAttribute('data-rest', '')
-        frame = requestAnimationFrame(() => {
-          frame = requestAnimationFrame(() => el.removeAttribute('data-rest'))
-        })
+    if (state === 'idle') {
+      idleFigures.set(el, replay)
+      scheduleIdleTurn()
+    } else {
+      const schedule = () => {
+        timer = window.setTimeout(
+          () => {
+            if (mayMove()) replay()
+            schedule()
+          },
+          4000 + Math.random() * 2000,
+        )
       }
       schedule()
     }
-    schedule()
     return () => {
+      if (idleFigures.delete(el)) {
+        if (lastIdle === el) lastIdle = undefined
+        scheduleIdleTurn()
+      }
       clearTimeout(timer)
       cancelAnimationFrame(frame)
       el.removeAttribute('data-rest')
     }
-  }, [figure, range])
+  }, [figure, state])
 }
 
 export function BotFigure({
@@ -251,8 +279,8 @@ export function BotFigure({
   quiet: boolean
 }) {
   const ref = useRef<HTMLSpanElement>(null)
-  const beat = quiet ? undefined : BEAT[state]
-  useBeat(ref, beat)
+  const beat = state === 'idle' || state === 'needs' ? state : undefined
+  useBeat(ref, quiet ? undefined : beat)
   return (
     <span
       ref={ref}

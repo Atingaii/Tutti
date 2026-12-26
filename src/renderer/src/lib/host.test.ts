@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { PortRequestError } from '@shared/port-rpc'
 import {
   agentInboxHost,
+  attachmentHost,
+  learnAttachmentHost,
   artifactHost,
   artifactRefOf,
   botHost,
@@ -26,6 +28,20 @@ import { onHost } from './host-paths'
 const HOST_A = 'a'.repeat(32)
 const HOST_B = 'b'.repeat(32)
 const id = (n: number): string => `art_01J9Z3K4V5W6X7Y8Z9A0B1C2D${n}`
+
+describe('attachment ownership', () => {
+  it('drops draft and uploaded attachment routes only for the removed computer', () => {
+    learnAttachmentHost('draft-a', HOST_A)
+    learnAttachmentHost('draft-b', HOST_B)
+    fromHost(HOST_A, 'attachments.add', { id: 'uploaded-a' })
+    expect(attachmentHost('uploaded-a')).toBe(HOST_A)
+    forgetHostSessions(HOST_A)
+    expect(attachmentHost('uploaded-a')).toBeNull()
+    expect(attachmentHost('draft-a')).toBeNull()
+    expect(attachmentHost('draft-b')).toBe(HOST_B)
+    forgetHostSessions(HOST_B)
+  })
+})
 
 describe('the host an artifact request goes to', () => {
   it('is this computer for an artifact no other host has named', () => {
@@ -207,6 +223,18 @@ describe('project update and multi-folder host path qualification', () => {
       folders: ['/work/app', '/work/docs'],
       icon: { kind: 'icon', value: 'globe', color: 'green' },
     })
+
+    for (const method of ['sessions.create', 'sessions.prepare']) {
+      const start = { projectPath: onHost(HOST_A, '/work/docs'), projectOwner: params.path }
+      expect(toHost(method, start, 0)).toEqual({
+        projectPath: '/work/docs',
+        projectOwner: '/work/app',
+      })
+      const elsewhere = onHost(HOST_B, '/work/app')
+      expect(toHost(method, { ...start, projectOwner: elsewhere }, 0)).toMatchObject({
+        projectOwner: elsewhere,
+      })
+    }
 
     const updated = fromHost(HOST_A, 'projects.update', {
       path: '/work/app',

@@ -1,4 +1,30 @@
 {
+  "cardLibrary": {
+    "title": "回复卡片",
+    "kept": "本机卡片",
+    "browse": "来自市场",
+    "on": "已启用",
+    "off": "已停用",
+    "folder": "从文件夹安装",
+    "manage": "管理",
+    "retry": "重试",
+    "install": "安装",
+    "unavailable": "此预览已不可用。请刷新列表查看最新版本。",
+    "older": "这台电脑暂时无法列出回复卡片，请重新连接或更新工作区。",
+    "empty": "还没有安装卡片。可以从市场选择，或从文件夹安装。",
+    "noResults": "没有符合条件的回复卡片。",
+    "more": "显示更多",
+    "saved": "已更新卡片",
+    "view": "预览",
+    "update": "更新",
+    "publish": "检查并发布",
+    "enable": "启用",
+    "disable": "停用",
+    "remove": "移除",
+    "removeName": "移除“{{name}}”？",
+    "removeHelp": "将移除已安装的副本。历史回复仍保留原文和表格。",
+    "consent": "请确认信任作者后再安装到 {{host}}。卡片在离线框架中显示回复数据。"
+  },
   "page": {
     "title": "市场",
     "description": "给你的智能体用的插件、技能、MCP 服务器和工作流，来自你所用工具的开发者，以及社区。",
@@ -155,6 +181,7 @@
     "more": "{{name}} 的更多操作",
     "changeKeys": "更改密钥…",
     "chooseAgents": "选择智能体…",
+    "chooseSkillAccess": "选择智能体和项目…",
     "uninstall": "卸载…",
     "facts": {
       "worksWith": "适用于",
@@ -264,7 +291,8 @@
     "agents": {
       "title": "{{name}} 用于哪些智能体",
       "description": "这些智能体的新会话会用上这个服务器；已打开的会话保持原样。",
-      "descriptionSkill": "这些智能体的新会话会用上这个技能；已打开的会话保持原样。",
+      "skillTitle": "选择可使用 {{name}} 的智能体和项目",
+      "descriptionSkill": "选择智能体可以使用此技能的项目。限定项目的技能不会同步到终端技能目录。",
       "save": "保存",
       "descriptionTools": "这些智能体的会话从下一轮起能用它的工具。"
     },
@@ -339,6 +367,7 @@
     "skill": "技能",
     "workflow": "工作流",
     "theme": "主题",
+    "card": "回复卡片",
     "avatarPack": "Bot 头像包"
   },
   "notes": {
@@ -1165,6 +1194,7 @@
       },
       "withdraw": {
         "title": "撤回 {{version}}？",
+        "unconfirmed": "市场尚未确认撤回 {{version}}，请刷新后查看版本状态。",
         "body": "它的文件会被删掉，装着它的人下次更新时换到 {{current}}。",
         "confirm": "撤回"
       },
@@ -2978,9 +3008,11 @@
     "subFilterLabel": "外观类型",
     "subThemes": "主题",
     "subAvatars": "Bot 头像",
-    "subNote": "主题切换整套应用外观；头像包可多套叠加并在 Bot 选择器中混选。",
+    "subNote": "主题应用于整个工作台。每个 Bot 可以使用不同头像包。",
     "avatarPacksHeading": "Bot 头像包",
-    "avatarPacksSub": "多套叠加安装，支持 5 种状态差分表情",
+    "avatarPacksSub": "切换状态，预览不同表情",
+    "retrySample": "重新加载「{{name}}」的预览",
+    "retry": "重试",
     "previewStates": "预览状态表情",
     "states": {
       "idle": "空闲",

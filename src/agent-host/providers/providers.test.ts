@@ -1178,6 +1178,213 @@ describe('bundled 44-provider catalog, single-address detection, and protocol er
     expect((await library.syncModels(p.id)).missing).toEqual([])
   })
 
+  it.each([
+    [403, 'region_unavailable'],
+    [403, 'Country, region, or territory not supported'],
+    [403, 'Access is not allowed from unsupported countries, regions, or territories.'],
+    [403, '您所在的地区暂不支持使用本服务'],
+    [403, 'unsupported_location'],
+    [451, 'This service is not available in your country.'],
+    [400, 'User location is not supported for the API use.'],
+  ] as const)('distinguishes regional refusals (%i) from key errors', async (status, message) => {
+    const library = new ProviderLibrary({
+      userDataPath: await makeTempDir(),
+      saveSecretKey: async () => {},
+      fetch: async () => Response.json({ error: { message } }, { status }),
+    })
+    await library.load()
+    const { id } = await library.create({
+      name: 'Local',
+      endpoints: { chat: 'http://127.0.0.1:1234/v1' },
+      apiKey: 'dummy',
+    })
+    await library.refreshModels({ force: true })
+    expect(library.get(id)?.status).toMatchObject({
+      state: 'error',
+      errorKind: 'region_unavailable',
+      httpStatus: status,
+    })
+    for (const input of [
+      { providerId: id },
+      { providerId: id, probeMode: 'minimal_request' as const },
+      { baseUrl: 'http://127.0.0.1:1234' },
+    ]) {
+      expect(await library.test(input)).toMatchObject({
+        outcome: 'error',
+        errorKind: 'region_unavailable',
+        httpStatus: status,
+      })
+    }
+    expect(library.get(id)?.status).toMatchObject({
+      state: 'error',
+      errorKind: 'region_unavailable',
+    })
+  })
+
+  it.each([
+    [403, 'Model is not available in region us-central1', 'auth_forbidden'],
+    [403, 'This key is not allowed to use the API', 'auth_forbidden'],
+    [401, 'region_unavailable', 'auth_invalid'],
+    [403, 'quota exceeded', 'insufficient_balance'],
+  ] as const)(
+    'keeps a %i response about %s distinct from regional refusals',
+    async (status, message, errorKind) => {
+      const library = new ProviderLibrary({
+        userDataPath: await makeTempDir(),
+        saveSecretKey: async () => {},
+        fetch: async () => Response.json({ error: { message } }, { status }),
+      })
+      await library.load()
+      expect(await library.test({ baseUrl: 'http://127.0.0.1:1234' })).toMatchObject({
+        errorKind,
+        httpStatus: status,
+      })
+    },
+  )
+
+  it.each([401, 403])('prioritizes a regional refusal over HTTP %i on refresh', async (status) => {
+    let requests = 0
+    const library = new ProviderLibrary({
+      userDataPath: await makeTempDir(),
+      saveSecretKey: async () => {},
+      fetch: async (url) => {
+        requests++
+        if (String(url).includes('/chat/')) {
+          return Response.json({ error: { message: 'region_unavailable' } }, { status: 403 })
+        }
+        return new Response(null, { status })
+      },
+    })
+    await library.load()
+    const { id } = await library.create({
+      name: 'Gateway',
+      endpoints: {
+        anthropic: 'http://127.0.0.1:1234',
+        chat: 'http://127.0.0.1:1234/chat',
+        responses: 'http://127.0.0.1:1234/responses',
+      },
+      authKind: 'none',
+    })
+    await library.refreshModels({ force: true })
+    expect(requests).toBe(2)
+    expect(library.get(id)?.status).toMatchObject({
+      state: 'error',
+      errorKind: 'region_unavailable',
+      httpStatus: 403,
+      protocols: {
+        anthropic: { httpStatus: status },
+        chat: { errorKind: 'region_unavailable' },
+      },
+    })
+  })
+
+  it('keeps provider data intact when a listing cannot be saved', async () => {
+    const dir = await makeTempDir()
+    const library = new ProviderLibrary({
+      userDataPath: dir,
+      saveSecretKey: async () => {},
+      fetch: async () => Response.json({ data: [{ id: 'new' }] }),
+    })
+    await library.load()
+    const initial = await library.create({
+      name: 'Local',
+      endpoints: { chat: 'http://127.0.0.1:1234/v1' },
+      models: [{ id: 'old', enabled: true, contextWindow: null, source: 'synced', price: null }],
+    })
+    const file = path.join(dir, 'state', 'providers.json')
+    await rm(file)
+    await mkdir(file)
+    await expect(library.test({ providerId: initial.id })).rejects.toThrow()
+    expect(library.get(initial.id)).toEqual(initial)
+    await expect(library.syncModels(initial.id)).rejects.toThrow()
+    expect(library.get(initial.id)).toEqual(initial)
+    expect((await library.refreshModels({ force: true })).updatedIds).toEqual([])
+    expect(library.get(initial.id)).toEqual(initial)
+  })
+
+  it.each(['{', '{"version":999,"providers":[]}'])(
+    'preserves an unreadable provider file',
+    async (data) => {
+      const dir = await makeTempDir()
+      const file = path.join(dir, 'state', 'providers.json')
+      await mkdir(path.dirname(file))
+      await writeFile(file, data)
+      const library = new ProviderLibrary({ userDataPath: dir, saveSecretKey: async () => {} })
+      await library.load()
+      await expect(
+        library.create({
+          name: 'Local',
+          endpoints: { chat: 'http://127.0.0.1:1234/v1' },
+        }),
+      ).rejects.toMatchObject({ code: 'unavailable' })
+      await expect(library.syncModels('saved')).rejects.toMatchObject({ code: 'unavailable' })
+      expect(await readFile(file, 'utf8')).toBe(data)
+    },
+  )
+
+  it('keeps configured models available across empty lists and provider refreshes', async () => {
+    const dir = await makeTempDir()
+    let upstream: { id: string; display_name?: string; context_window?: number }[] = []
+    const library = new ProviderLibrary({
+      userDataPath: dir,
+      modelsInUse: () => new Set(['last']),
+      saveSecretKey: async () => {},
+      fetch: async () => Response.json({ data: upstream }),
+    })
+    await library.load()
+    const manual = {
+      id: 'manual',
+      name: 'My model',
+      contextWindow: 64_000,
+      enabled: true,
+      source: 'custom' as const,
+      price: null,
+    }
+    const edited = { ...manual, id: 'picked', source: 'synced' as const, userModified: true }
+    const { id } = await library.create({
+      name: 'Local',
+      endpoints: { chat: 'http://127.0.0.1:1234/v1' },
+      models: [manual, edited, { ...manual, id: 'last', source: 'synced' }],
+    })
+    await library.refreshModels({ force: true })
+    expect((await library.syncModels(id)).missing).toEqual([])
+    expect(library.get(id)?.models.filter((m) => !m.missingUpstream)).toHaveLength(3)
+    upstream = [{ id: 'manual', display_name: 'Different', context_window: 999_999 }, { id: 'new' }]
+    await library.refreshModels({ force: true })
+    expect(library.get(id)?.models.slice(0, 2)).toEqual([manual, edited])
+    expect((await library.syncModels(id)).missing).toEqual([])
+    expect(library.get(id)?.models.map((m) => m.id)).toEqual(['manual', 'picked', 'last', 'new'])
+    const reopened = new ProviderLibrary({ userDataPath: dir, saveSecretKey: async () => {} })
+    await reopened.load()
+    expect(reopened.get(id)?.models.slice(0, 2)).toEqual([manual, edited])
+  })
+
+  it('uses saved credentials and updates status only for the saved endpoint', async () => {
+    const sent: Headers[] = []
+    const library = new ProviderLibrary({
+      userDataPath: await makeTempDir(),
+      saveSecretKey: async () => {},
+      fetch: async (_input, init) => {
+        sent.push(new Headers(init?.headers))
+        return Response.json({ data: [{ id: 'one' }] })
+      },
+    })
+    await library.load()
+    const { id, status } = await library.create({
+      name: 'Local',
+      endpoints: { chat: 'http://127.0.0.1:1234/v1' },
+      apiKey: 'dummy',
+      headers: { 'X-Profile': 'private' },
+    })
+    await library.test({ providerId: id, endpoints: { chat: 'http://127.0.0.1:2345/v1' } })
+    expect(sent[0]?.get('authorization')).toBeNull()
+    expect(sent[0]?.get('x-profile')).toBeNull()
+    expect(library.get(id)?.status).toEqual(status)
+    await library.test({ providerId: id })
+    expect(sent[1]?.get('authorization')).toBe('Bearer dummy')
+    expect(sent[1]?.get('x-profile')).toBe('private')
+  })
+
   it('refreshes local proxy models live on /v1/models changes, preserves userModified toggles, and throttles within cooldown', async () => {
     const dir = await makeTempDir()
     let nowMs = 1_000_000
@@ -1251,8 +1458,7 @@ describe('bundled 44-provider catalog, single-address detection, and protocol er
       contextWindow: 400_000,
       source: 'synced',
     })
-    // Manually added custom model missing upstream is flagged rather than deleted.
-    expect(afterFirst.models.find((m) => m.id === 'manual-model')?.missingUpstream).toBe(true)
+    expect(afterFirst.models.find((m) => m.id === 'manual-model')?.missingUpstream).toBeUndefined()
 
     // User manually disables gpt-5.4 -> must remain disabled across future refreshes.
     await library.update(magpie.id, {
@@ -1307,7 +1513,7 @@ describe('bundled 44-provider catalog, single-address detection, and protocol er
       { id: 'manual-model', context_window: 128_000 },
     ]
     const forced = await library.refreshModels({ providerIds: [magpie.id], force: true })
-    expect(forced.updatedIds).toEqual([magpie.id])
+    expect(forced.updatedIds).toEqual([])
     expect(fetchCount).toBe(4)
     expect(
       library.get(magpie.id)?.models.find((m) => m.id === 'manual-model')?.missingUpstream,

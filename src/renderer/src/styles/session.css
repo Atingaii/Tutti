@@ -1,3 +1,7 @@
+@import './session/reply-cards.css';
+@import './session/reply-cards-more.css';
+@import './session/reply-cards-ask.css';
+
 /* session: the thread and the session header, on affectUI's AI Chat screen (features/session). */
 
 /* The session view: the thread's column, which the composer under it keeps to. */
@@ -380,10 +384,11 @@
   flex: none;
   white-space: pre;
 }
-/* Reserve two controls inside the size container even when the row is quiet. */
+/* A user message only has buttons. Size the strip to their actual touch or pointer targets. */
 .ks-user__meta .ui-mac {
   flex: none;
-  width: 58px;
+  container-type: normal;
+  width: max-content;
 }
 .ks-user:hover .ks-user__meta,
 .ks-user__meta:focus-within {
@@ -409,10 +414,6 @@
   right: 0;
   left: auto;
   translate: 50% 0;
-}
-/* An editable prompt has a third control. */
-.ks-user__meta .ui-mac.ks-user__actions--edit {
-  width: 88px;
 }
 .ks-user__meta[data-open] {
   opacity: 1;

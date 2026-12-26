@@ -150,6 +150,12 @@ export interface WorktreeGit {
   copyLocalFiles(projectPath: string, worktreePath: string, extra: string[]): Promise<CopyResult>
   runSetup(command: string, options: SetupOptions): Promise<SetupRun>
   inspect(projectPath: string, record: WorktreeRecord): Promise<WorktreeInspection>
+  /** Strict, read-only Bot check. Null when the folder or any unmerged work may remain. */
+  externallyRemoved?(
+    projectPath: string,
+    record: WorktreeRecord,
+    beforeInspect?: () => Promise<void>,
+  ): Promise<'branch' | 'worktree' | null>
   /**
    * Removes the worktree, and its branch when asked and safe. Rejects with `conflict` when the
    * worktree no longer matches `expected`, and never forces a dirty worktree away.

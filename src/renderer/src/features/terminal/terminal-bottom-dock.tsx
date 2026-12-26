@@ -54,7 +54,7 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { LinkSessionContext } from '@renderer/features/session/open-link'
-import { newSessionDraftId } from '@renderer/features/session/composer/drafts'
+import { currentComposerTarget } from '@renderer/features/files/mention-lines'
 import { surfaceMention } from '@renderer/features/session/composer/chips'
 import { moveTerminalPlacement } from '@renderer/features/shell/open-surfaces'
 import { PaneIcon, PaneSpinner, PanelButton } from '@renderer/features/shell/panel-button'
@@ -88,12 +88,7 @@ import {
   useTerminalsStore,
   type TerminalState,
 } from '@renderer/stores/terminals'
-import {
-  closeBottomTerminal,
-  newSessionPanelPath,
-  panelBrowserSession,
-  panelSession,
-} from '@renderer/stores/view'
+import { closeBottomTerminal, panelBrowserSession, panelSession } from '@renderer/stores/view'
 import { TabMark } from '@renderer/features/shell/tab-mark'
 import { useTabRowFit } from '@renderer/features/shell/tab-row-fit'
 import { requestCloseAllTerminals } from './close-all-terminals-model'
@@ -493,7 +488,11 @@ function TerminalBottomHeader({
             >
               <PaneIcon icon={PlusSignIcon} size={14} />
             </PanelButton>
-            <TerminalFolderPicker projectPath={projectPath} onPick={newTerminalInFolder} />
+            <TerminalFolderPicker
+              projectPath={projectPath}
+              panel={panel}
+              onPick={newTerminalInFolder}
+            />
           </>
         )}
       </div>
@@ -713,15 +712,15 @@ function BottomTerminalTab({
         {!readOnly && (
           <>
             <ContextMenuItem
-              onClick={() =>
-                emitAppEvent({
-                  kind: 'mention-into-composer',
-                  draft:
-                    panelSession(panel) ??
-                    newSessionDraftId({ projectPath: newSessionPanelPath(panel) }),
-                  mention: surfaceMention('terminal', item.id),
-                })
-              }
+              onClick={() => {
+                const draft = currentComposerTarget(panel)?.draft ?? panelSession(panel)
+                if (draft)
+                  emitAppEvent({
+                    kind: 'mention-into-composer',
+                    draft,
+                    mention: surfaceMention('terminal', item.id),
+                  })
+              }}
             >
               <PaneIcon icon={MessageAdd01Icon} size={16} />
               {t('shell:surfaces.reference')}

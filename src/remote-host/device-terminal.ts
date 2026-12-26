@@ -67,7 +67,7 @@ export class DeviceTerminal {
   /** Counts the ports opened, so one that opens after its turn ended is closed. */
   private generation = 0
   /** The device's requests that wait for the port, in order. */
-  private readonly queued: Request[] = []
+  private readonly queued = new Map<number, Request>()
   /** The device's requests the terminal host has not answered yet, by id. */
   private readonly waiting = new Map<number, Waiting>()
   /** Each terminal's project, as the terminal host reported it. */
@@ -80,12 +80,16 @@ export class DeviceTerminal {
   /** A `terminals.*` request from the device. */
   request(request: Request): void {
     if (this.state === 'ended') return
-    if (!this.options.allowed()) return this.refuse(request.id, notAllowed())
-    if (this.queued.length + this.waiting.size >= MAX_WAITING) {
-      return this.refuse(request.id, tooMany())
+    const { id } = request
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0) return
+    // The original request still owns this id and its one reply.
+    if (this.queued.has(id) || this.waiting.has(id)) return
+    if (!this.options.allowed()) return this.refuse(id, notAllowed())
+    if (this.queued.size + this.waiting.size >= MAX_WAITING) {
+      return this.refuse(id, tooMany())
     }
-    if (this.state === 'open') return this.forward(request)
-    this.queued.push(request)
+    if (this.state === 'open') return this.forward(id, request)
+    this.queued.set(id, request)
     if (this.state === 'idle') void this.openPort()
   }
 
@@ -131,17 +135,15 @@ export class DeviceTerminal {
     port.send({ type: 'request', id: LIST_ID, method: 'terminals.list', params: {} })
   }
 
-  private forward(request: Request): void {
-    const { id, method, params } = request
-    if (typeof id === 'number' && Number.isSafeInteger(id)) {
-      const named = (params as { id?: unknown } | null)?.id
-      const terminalId = typeof named === 'string' ? named : null
-      const projectPath =
-        method === 'terminals.kill' && terminalId
-          ? (this.opened.get(terminalId) ?? this.projects.get(terminalId) ?? null)
-          : null
-      this.waiting.set(id, { method, terminalId, projectPath })
-    }
+  private forward(id: number, request: Request): void {
+    const { method, params } = request
+    const named = (params as { id?: unknown } | null)?.id
+    const terminalId = typeof named === 'string' ? named : null
+    const projectPath =
+      method === 'terminals.kill' && terminalId
+        ? (this.opened.get(terminalId) ?? this.projects.get(terminalId) ?? null)
+        : null
+    this.waiting.set(id, { method, terminalId, projectPath })
     this.port?.send(request)
   }
 
@@ -151,8 +153,9 @@ export class DeviceTerminal {
     if ((type === 'response' || type === 'error') && typeof id === 'number') {
       if (this.state === 'opening' && id === LIST_ID) return this.listed(result)
       const request = this.waiting.get(id)
+      if (!request) return
       this.waiting.delete(id)
-      if (request && type === 'response') this.answered(request, result)
+      if (type === 'response') this.answered(request, result)
     } else if (type === 'event') {
       this.event(event)
     }
@@ -163,7 +166,10 @@ export class DeviceTerminal {
   private listed(result: unknown): void {
     if (Array.isArray(result)) for (const info of result) this.learn(info)
     this.state = 'open'
-    for (const request of this.queued.splice(0)) this.forward(request)
+    for (const [id, request] of this.queued) {
+      this.queued.delete(id)
+      this.forward(id, request)
+    }
   }
 
   private answered(request: Waiting, result: unknown): void {
@@ -212,15 +218,13 @@ export class DeviceTerminal {
     for (const [id, projectPath] of this.opened) this.options.closed(id, projectPath, !error)
     this.opened.clear()
     this.projects.clear()
-    const ids = [...this.queued.map((request) => request.id), ...this.waiting.keys()]
-    this.queued.length = 0
+    const ids = [...this.queued.keys(), ...this.waiting.keys()]
+    this.queued.clear()
     this.waiting.clear()
     if (error) for (const id of ids) this.refuse(id, error)
   }
 
-  private refuse(id: unknown, error: PortError): void {
-    if (typeof id === 'number' && Number.isSafeInteger(id)) {
-      this.options.send({ type: 'error', id, error })
-    }
+  private refuse(id: number, error: PortError): void {
+    this.options.send({ type: 'error', id, error })
   }
 }

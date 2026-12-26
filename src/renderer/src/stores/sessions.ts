@@ -45,8 +45,8 @@ import {
   pinnedFolders,
   pinnedSessionOrder,
   pinnedSessionSort,
+  ownedProjectFolders,
   projectFolders,
-  projectOwnsPath,
   projectSessionSort,
 } from './projects'
 import { listedTasks, needingTasks, pinnedTasks, taskExpanded } from './tasks'
@@ -406,7 +406,11 @@ export function isPersistentCompletedSummary(summary: SessionSummary): boolean {
 }
 
 function isActivityActiveNode(summary: SessionSummary): boolean {
-  return isLiveActiveNode(summary) || isPersistentCompletedSummary(summary)
+  return (
+    (summary.archivedAt == null && summary.sidePending === true) ||
+    isLiveActiveNode(summary) ||
+    isPersistentCompletedSummary(summary)
+  )
 }
 
 function hasStillRunningWork(summary: SessionSummary): boolean {
@@ -424,6 +428,7 @@ function hasStillRunningWork(summary: SessionSummary): boolean {
 function activityBucketAffected(prev: SessionSummary, next: SessionSummary): boolean {
   return (
     prev.status !== next.status ||
+    prev.sidePending !== next.sidePending ||
     isActivelyRunning(prev) !== isActivelyRunning(next) ||
     hasActiveBackgroundWork(prev) !== hasActiveBackgroundWork(next) ||
     hasStillRunningWork(prev) !== hasStillRunningWork(next) ||
@@ -842,27 +847,22 @@ export function projectGroupSummaries(
   if (project === null) return index.scratchByHost.get(hostId) ?? EMPTY_SUMMARIES
   const folders = projectFolders(project)
   const owned = index.byOwner.get(project.path)
-  if (folders.length === 1 && (!owned || owned.length === 0)) {
-    return index.byProject.get(project.path) ?? EMPTY_SUMMARIES
+  const direct = index.byProject.get(project.path) ?? EMPTY_SUMMARIES
+  if (folders.length === 1 && !owned?.length && !direct.some((s) => s.projectOwner || s.scratch)) {
+    return direct
   }
   const seen = new Set<string>()
   const out: SessionSummary[] = []
-  for (const folder of folders) {
-    for (const s of index.byProject.get(folder) ?? EMPTY_SUMMARIES) {
-      if (seen.has(s.id)) continue
-      seen.add(s.id)
-      out.push(s)
-    }
-  }
-  for (const s of owned ?? EMPTY_SUMMARIES) {
-    if (seen.has(s.id) || s.scratch) continue
-    if (allProjects) {
-      const direct = findProjectForPath(allProjects, s.projectPath)
-      if (direct && direct.path !== project.path) continue
-    }
+  const include = (s: SessionSummary) => {
+    if (seen.has(s.id) || s.scratch) return
     seen.add(s.id)
+    if (allProjects && findProjectForSession(allProjects, s)?.path !== project.path) return
     out.push(s)
   }
+  for (const folder of folders) {
+    for (const s of index.byProject.get(folder) ?? EMPTY_SUMMARIES) include(s)
+  }
+  for (const s of owned ?? EMPTY_SUMMARIES) include(s)
   return out
 }
 
@@ -2759,21 +2759,15 @@ export function projectSessionTree(
   const index = indexOf(byId)
   const folders = projectFolders(project)
   const owned = index.byOwner.get(project.path)
-  if (folders.length === 1 && (!owned || owned.length === 0)) {
+  const guests = index.byProject.get(project.path)?.some((s) => s.projectOwner)
+  if (folders.length === 1 && !owned?.length && !guests) {
     return sessionTree(byId, project.path, null, shownBotIds)
   }
   const candidates = projectGroupSummaries(byId, project, null, allProjects)
   return buildTree(
     byId,
     candidates,
-    (s) =>
-      projectListedSession(s, shownBotIds) &&
-      !s.scratch &&
-      (projectOwnsPath(project, s.projectPath) ||
-        (s.projectOwner === project.path &&
-          (!allProjects ||
-            (findProjectForPath(allProjects, s.projectPath)?.path ?? project.path) ===
-              project.path))),
+    (s) => projectListedSession(s, shownBotIds) && !s.scratch,
     (s) => !isGloballyPinned(s) && !s.archivedAt,
   ).sort((a, b) => b.summary.updatedAt - a.summary.updatedAt)
 }
@@ -2792,7 +2786,7 @@ export function groupSessionTree(
 ): SessionNode[] {
   if (
     project &&
-    (projectFolders(project).length !== 1 || summaries.some((s) => s.projectOwner === project.path))
+    (projectFolders(project).length !== 1 || summaries.some((s) => s.projectOwner !== undefined))
   ) {
     return projectSessionTree(
       Object.fromEntries(summaries.map((s) => [s.id, s])),
@@ -3433,7 +3427,7 @@ function projectArchivedActivityAt(
   shownBotIds?: ReadonlySet<string>,
 ): number {
   let latest = project.lastActivityAt ?? 0
-  const folders = projectFolders(project)
+  const folders = ownedProjectFolders(project, allProjects)
   if (project.lastActivityAt === undefined) {
     for (const folder of folders) {
       const evicted = evictedArchivedProjectActivity.get(folder) ?? 0
@@ -3457,15 +3451,7 @@ function projectArchivedActivityAt(
       continue
     }
     if (!projectListedSession(root, shownBotIds) || root.scratch) continue
-    if (
-      !projectOwnsPath(project, root.projectPath) &&
-      !(
-        root.projectOwner === project.path &&
-        (findProjectForPath(allProjects, root.projectPath)?.path ?? project.path) === project.path
-      )
-    ) {
-      continue
-    }
+    if (findProjectForSession(allProjects, root)?.path !== project.path) continue
     const candidate = Math.max(summary.updatedAt || 0, summary.interrupted?.at ?? 0)
     if (candidate > latest) latest = candidate
   }
@@ -3548,7 +3534,7 @@ export function hostOrderedSidebarEntries(params: {
         ? (project) =>
             summarizeProjectActivity(
               projectSessionTree(byId, project, allProjects, shownBotIds),
-              listedTasks(tasks, projectFolders(project)),
+              listedTasks(tasks, ownedProjectFolders(project, allProjects)),
               {
                 away,
                 baselineActivityAt: projectArchivedActivityAt(
@@ -3646,7 +3632,7 @@ export function visibleOrder(
       return prioritizeDraftRows(
         sortedSidebarRows(
           projectSessionTree(byId, project, projects, view.shownBotIds),
-          listedTasks(tasks, projectFolders(project)),
+          listedTasks(tasks, ownedProjectFolders(project, projects)),
           sortMode,
           project.sessionOrder,
           'top',
@@ -3829,7 +3815,7 @@ export function sidebarTabStop(
         firstStopKey ??= entry.key
         if (
           projectSessionTree(byId, entry.project, projects, view.shownBotIds).length > 0 ||
-          listedTasks(tasks, projectFolders(entry.project)).length > 0
+          listedTasks(tasks, ownedProjectFolders(entry.project, projects)).length > 0
         ) {
           return { kind: 'group', key: entry.key }
         }
@@ -3840,7 +3826,7 @@ export function sidebarTabStop(
         const hasActivity = entry.projects.some(
           (p) =>
             projectSessionTree(byId, p, projects, view.shownBotIds).length > 0 ||
-            listedTasks(tasks, projectFolders(p)).length > 0,
+            listedTasks(tasks, ownedProjectFolders(p, projects)).length > 0,
         )
         if (hasActivity) return { kind: 'group', key: entry.key }
         continue
@@ -3848,7 +3834,7 @@ export function sidebarTabStop(
       const project = entry.projects.find(
         (p) =>
           projectSessionTree(byId, p, projects, view.shownBotIds).length > 0 ||
-          listedTasks(tasks, projectFolders(p)).length > 0,
+          listedTasks(tasks, ownedProjectFolders(p, projects)).length > 0,
       )
       if (project) return { kind: 'group', key: project.path }
     }

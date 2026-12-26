@@ -182,6 +182,7 @@
       "versionExists": "版本 {{version}} 已经发布过了。",
       "versionExistsAny": "这个版本已经发布过了。",
       "withdrawn": "这个版本已被撤回。",
+      "withdrawalUnconfirmed": "市场尚未确认撤回 {{version}}，请刷新后查看版本状态。",
       "handleTaken": "这个发布者名已经有人用了。",
       "noPublisher": "发布之前先设置发布者名。",
       "tooManyListings": "一个账号能发布的条目有上限，这个账号已经到了。",

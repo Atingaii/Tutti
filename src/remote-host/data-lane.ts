@@ -11,6 +11,7 @@ import {
   DATA_LANE_IDLE_MS,
   FALLBACK_RATE_LIMIT_BYTES_PER_SEC,
   formatInvalidDataLaneMessage,
+  isPortService,
   type CoreLaneService,
   type DataLaneControlMessage,
   type LaneTarget,
@@ -228,6 +229,7 @@ function pluginRouteKey(pluginId: string, channel: string): string {
 
 export interface HostDataLaneOptions {
   device: PairedDevice
+  workspace?: boolean
   via: 'direct' | 'relay'
   acceptVia?: AcceptVia
   viaOfficialRelay?: boolean
@@ -296,7 +298,12 @@ export class HostDataLane {
         buffered: () => this.transport.buffered(),
         drained: () => this.transport.drained(),
       },
-      onIncoming: (request: MuxIncomingRequest) => this.handleIncoming(request),
+      onIncoming: (request: MuxIncomingRequest) => {
+        if (options.workspace && isPortService(request.target)) {
+          return request.reject({ code: 'forbidden', message: 'Workspace port access is disabled' })
+        }
+        return this.handleIncoming(request)
+      },
       onActiveCountChange: (count) => this.handleActiveCount(count),
       onInvalidMessage: (_value, info) => {
         const detail = formatInvalidDataLaneMessage(info)

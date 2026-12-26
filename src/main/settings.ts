@@ -116,25 +116,43 @@ async function migrateAgentRegistration(
   settings.agentRegistrationVersion = 1
 }
 
+/** Inspect without migrating or quarantining. Offline CLI reads must leave the file untouched. */
+export async function inspectSettingsFile(userDataPath: string) {
+  const read = await readJsonFile(join(userDataPath, 'settings.json'))
+  const loaded = parseSettingsFile(read.kind === 'ok' ? read.value : { version: SETTINGS_VERSION })
+  let warning: string | null = null
+  if (read.kind === 'unreadable') {
+    warning = read.invalidJson ? 'Invalid JSON in settings.json' : 'Could not read settings.json'
+  } else if (loaded.readOnly) {
+    warning = 'A newer version of Tutti wrote settings.json'
+  } else if (loaded.problems.length) {
+    warning = 'Invalid settings in settings.json'
+  }
+  return { read, loaded, warning }
+}
+
 /** Owns settings.json: read once at startup, validated on every change, written atomically. */
 export class SettingsStore {
   private readonly listeners = new Set<SettingsListener>()
+  private runtimePort?: number
+  private runtimeWebAdmin?: boolean
 
   private constructor(
     private current: SettingsFile,
     private readonly writer: JsonFileWriter | null,
+    readonly cannotSaveReason: string | null = null,
   ) {}
 
-  static async load(userDataPath: string): Promise<SettingsStore> {
+  static async load(
+    userDataPath: string,
+    options?: { preserveInvalid?: boolean },
+  ): Promise<SettingsStore> {
     const path = join(userDataPath, 'settings.json')
-    const read = await readJsonFile(path)
+    const { read, loaded, warning } = await inspectSettingsFile(userDataPath)
     if (read.kind === 'missing') {
-      return new SettingsStore(parseSettingsFile({ version: SETTINGS_VERSION }).settings, writer())
+      return new SettingsStore(loaded.settings, writer())
     }
-    const loaded =
-      read.kind === 'ok'
-        ? parseSettingsFile(read.value)
-        : { ...parseSettingsFile(null), problems: [read.reason], readOnly: false }
+    if (read.kind === 'unreadable') loaded.problems.push(read.reason)
     // A file saved before the first start was recorded belongs to a host already set up by hand.
     const recorded = read.kind === 'ok' && isRecord(read.value) && 'initialSetup' in read.value
     if (!recorded) {
@@ -161,9 +179,15 @@ export class SettingsStore {
     }
     // A file that turns direct connections on by hand gets its port as a change would.
     const settings = withDirectPort(loaded.settings, randomDirectPort)
-    if (loaded.readOnly) {
-      log.warn('settings.json comes from a newer version; changes this run are not saved')
-      return new SettingsStore(settings, null)
+    if (
+      warning &&
+      (loaded.readOnly ||
+        options?.preserveInvalid ||
+        (read.kind === 'unreadable' && !read.invalidJson))
+    ) {
+      const reason = `${warning}. Changes cannot be saved.`
+      log.warn(reason)
+      return new SettingsStore(settings, null, reason)
     }
     const savedMarker =
       read.kind === 'ok' && isRecord(read.value) ? read.value.agentRegistrationVersion : undefined
@@ -233,7 +257,11 @@ export class SettingsStore {
         log.warn(`Moved the invalid file to ${await quarantineFile(path)}`)
       } catch (error) {
         log.error('Could not move the invalid settings.json aside', error)
-        return new SettingsStore(settings, null)
+        return new SettingsStore(
+          settings,
+          null,
+          'Could not move the invalid settings.json aside. Changes cannot be saved.',
+        )
       }
       store.save()
     } else if (
@@ -255,8 +283,23 @@ export class SettingsStore {
     }
   }
 
+  /** Startup overrides are visible to the hosts, but only explicit changes reach the writer. */
+  setStartupRemote(port: number | undefined, webAdmin: boolean | undefined): void {
+    this.runtimePort = port
+    this.runtimeWebAdmin = webAdmin
+  }
+
   get(): SettingsFile {
-    return this.current
+    if (this.runtimePort === undefined && this.runtimeWebAdmin === undefined) return this.current
+    const { remote } = this.current
+    return {
+      ...this.current,
+      remote: {
+        ...remote,
+        webRemoteAdmin: this.runtimeWebAdmin ?? remote.webRemoteAdmin,
+        direct: { ...remote.direct, port: this.runtimePort ?? remote.direct.port },
+      },
+    }
   }
 
   /**
@@ -264,8 +307,12 @@ export class SettingsStore {
    * Only the plugin service's own patch (`plugins`) may remove an item a plugin brought.
    */
   update(patch: unknown, options: { plugins?: boolean } = {}): SettingsFile {
-    const merged = mergeSettings(this.current, validateSettingsPatch(patch), options)
-    return this.replace(withDirectPort(merged, randomDirectPort))
+    const validated = validateSettingsPatch(patch)
+    const merged = mergeSettings(this.current, validated, options)
+    const previous = this.get()
+    if (validated.remote?.direct?.port !== undefined) this.runtimePort = undefined
+    if (validated.remote?.webRemoteAdmin !== undefined) this.runtimeWebAdmin = undefined
+    return this.replace(withDirectPort(merged, randomDirectPort), previous)
   }
 
   setAgentBinary(harnessId: HarnessId, binaryPath: string): SettingsFile {
@@ -324,23 +371,29 @@ export class SettingsStore {
     return () => this.listeners.delete(listener)
   }
 
-  flush(): Promise<void> {
-    return this.writer?.flush() ?? Promise.resolve()
+  async flush(options?: { throwOnError?: boolean }): Promise<void> {
+    if (options?.throwOnError && this.cannotSaveReason) throw new Error(this.cannotSaveReason)
+    await this.writer?.flush(options)
   }
 
-  private replace(next: SettingsFile): SettingsFile {
-    const changed = changedSections(this.current, next)
-    if (changed.size === 0) return this.current
-    this.current = next
-    this.save()
+  private replace(next: SettingsFile, previous = this.get()): SettingsFile {
+    const hadOverrides = previous !== this.current
+    const savedChanged = changedSections(this.current, next)
+    if (savedChanged.size > 0) {
+      this.current = next
+      this.save()
+    }
+    const current = this.get()
+    const changed = hadOverrides ? changedSections(previous, current) : savedChanged
+    if (changed.size === 0) return current
     for (const listener of this.listeners) {
       try {
-        listener(next, changed)
+        listener(current, changed)
       } catch (error) {
         log.error('A settings listener failed', error)
       }
     }
-    return next
+    return current
   }
 
   private save(): void {

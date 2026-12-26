@@ -889,6 +889,7 @@
     "failed": "Your answer could not be saved: {{error}}"
   },
   "board": {
+    "tooManyChanges": "There are too many connections to undo this change. Select fewer frames and try again.",
     "canvases": {
       "menu": "Pages"
     },

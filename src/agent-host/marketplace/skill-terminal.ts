@@ -215,6 +215,11 @@ export class SkillTerminalService {
     })
   }
 
+  /** Native agents also scan the terminal directories when they start a session. */
+  whenSynced(): Promise<void> {
+    return this.chain
+  }
+
   /** 判断某个扫描到的外部目录路径是否是 Tutti 创建的受管软链（避免被 Found elsewhere 重复发现）。 */
   async isManagedPath(folderPath: string): Promise<boolean> {
     return isOwnedSymlink(folderPath, undefined, this.deps.storeRoot)
@@ -251,7 +256,7 @@ export class SkillTerminalService {
     // 预检每个启用技能在磁盘上的真实目录
     const existingSkillDirs = new Map<string, string>()
     for (const skill of allSkills) {
-      if (!skill.on || !isSafeSkillEntryName(skill.name)) continue
+      if (!skill.on || skill.projects || !isSafeSkillEntryName(skill.name)) continue
       const dir = this.deps.skillDir(skill)
       const st = await stat(dir).catch(() => null)
       if (st?.isDirectory()) existingSkillDirs.set(skill.id, dir)

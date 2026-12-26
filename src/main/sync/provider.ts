@@ -9,11 +9,12 @@ import {
   type AgentId,
   type HarnessId,
 } from '@shared/agents'
-import type { Bot, BotAvatar } from '@shared/bots'
+import type { Bot } from '@shared/bots'
 import {
   disambiguatedPortableProjectKey,
   normalizePortableProjectLabel,
   normalizePortableRepoId,
+  type HostSyncBotPersonaItem,
   type HostSyncInstalledPlugin,
   type HostSyncMemoryEntry,
   type HostSyncProjectMetaItem,
@@ -114,6 +115,7 @@ export const PORTABLE_SETTINGS_KEYS = [
   'general.autoSwitchAccountOnLimit',
   'general.autoArchiveFinishedSessions',
   'general.autoArchiveFinishedBotWork',
+  'general.replyCards',
   'general.documentProjectFiles',
   'general.lightModel',
   'general.localizeUpstreamTitles',
@@ -132,6 +134,7 @@ export const PORTABLE_SETTINGS_KEYS = [
   'appearance.conversationWidth',
   'appearance.codeBlockWrap',
   'appearance.codeBlockExpand',
+  // Power saving stays local. Sync the user's motion preference even when it is overridden.
   'appearance.reduceMotion',
   'appearance.zoom',
   'appearance.alwaysOnTop',
@@ -191,6 +194,7 @@ export const PORTABLE_SETTINGS_KEYS = [
   'usage.sidebar',
   'usage.limits',
   'usage.tokenUnit',
+  'usage.turnDisplay',
   'usage.indicators',
   'updates.source',
 ] as const
@@ -477,7 +481,7 @@ export interface PortableBotPersonaItem {
   name: string
   handle: string
   description: string
-  avatar: Exclude<BotAvatar, { kind: 'image' }>
+  avatar: HostSyncBotPersonaItem['avatar']
   agentId: HarnessId
   model: string | null
   effort: string | null
@@ -573,6 +577,7 @@ export const CLIENT_PREFS_KEYS = [
   'appearance.reduceMotion',
   'appearance.sidebarActivityTime',
   'usage.tokenUnit',
+  'usage.turnDisplay',
   'usage.indicators',
 ] as const
 
@@ -1431,10 +1436,16 @@ export function sanitizePluginItem(
 /** 导出 Bot 人设模板（剥离所有渠道凭据、Webhook、授权主机路径与运行态会话）。 */
 export function sanitizeBotPersona(input: LocalBotPersonaInput): PortableBotPersonaItem {
   const { bot, roleMarkdown } = input
-  const safeAvatar: Exclude<BotAvatar, { kind: 'image' }> =
-    bot.avatar.kind === 'image'
-      ? { kind: 'preset', preset: 'fox', palette: 'fox' }
-      : cloneJson(bot.avatar)
+  const { avatar } = bot
+  let safeAvatar: PortableBotPersonaItem['avatar']
+  if (avatar.kind === 'pack') {
+    const { packId, avatarId, palette } = avatar
+    safeAvatar = { kind: 'pack', packId, avatarId, ...(palette ? { palette } : {}) }
+  } else if (avatar.kind === 'image') {
+    safeAvatar = { kind: 'preset', preset: 'fox', palette: 'fox' }
+  } else {
+    safeAvatar = cloneJson(avatar)
+  }
   return {
     kind: 'bot_persona',
     id: bot.id,

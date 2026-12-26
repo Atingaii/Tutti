@@ -115,6 +115,17 @@ Open **Update options** to check which sessions can continue and how many termin
 
 Older computers without a signed updater need **Update now** once, with terminal access and an existing project or session folder. An update from the old domain verifies the new connection before moving your computer. Your pairing and conversations stay intact.
 
+## How computers connect
+
+A computer enrolled through your account connects out to Tutti over HTTPS and secure WebSockets.
+It needs no inbound port. The primary relay can reuse the computer's connection across browser
+sessions. Each browser has its own encrypted channel. A regional or older relay can use a separate
+outbound connection.
+
+Account-managed computers keep direct connections, WebRTC, and port forwarding off, including
+during fallback. Coding agents and the terminal can still run commands. On a company network,
+check your organization's remote access and data handling rules before you enroll a computer.
+
 ## Self-hosting
 
 A deployment needs the web build, account service, relay and Linux installer. The account service manages sign-in and computer enrollment. The browser connects to each machine through an encrypted channel. The account service does not hold a central copy of your conversations.

@@ -1,4 +1,5 @@
 import { fenceBareMathIncremental, type BareMathState } from '@shared/markdown-bare-tex'
+import { joinCodeNotes, mayHoldReplyCards } from '@shared/reply-cards'
 import { fenceInlineSvgIncremental, type InlineSvgState } from './inline-svg'
 import { fenceBracketMathIncremental, type BracketMathState } from './maths'
 
@@ -10,6 +11,7 @@ export interface PreprocessedMarkdown {
   markdown: string
   live: boolean
   output: string
+  joinedNotes: boolean
   svg: InlineSvgState
   math: BracketMathState
   bareMath: BareMathState
@@ -35,8 +37,12 @@ export function preprocessMarkdown(
   ) {
     return previous
   }
-  const svg = fenceInlineSvgIncremental(markdown, live, previous?.svg, trustedAppend)
-  const svgAppended = trustedAppend && !svg.active && !previous?.svg.active
+  // Moving a code card's trailing notes inside its fence can change an earlier line.
+  const joined = mayHoldReplyCards(markdown) ? joinCodeNotes(markdown, live) : markdown
+  const joinedNotes = joined !== markdown
+  const appended = trustedAppend && !joinedNotes && !previous?.joinedNotes
+  const svg = fenceInlineSvgIncremental(joined, live, previous?.svg, appended)
+  const svgAppended = appended && !svg.active && !previous?.svg.active
   const math = fenceBracketMathIncremental(svg.output, live, previous?.math, svgAppended)
   const mathAppended = svgAppended && !math.active && !previous?.math.active
   const bareMath = fenceBareMathIncremental(
@@ -46,5 +52,5 @@ export function preprocessMarkdown(
     mathAppended,
     validateBareTex,
   )
-  return { markdown, live, output: bareMath.output, svg, math, bareMath }
+  return { markdown, live, output: bareMath.output, joinedNotes, svg, math, bareMath }
 }

@@ -17,7 +17,6 @@ import {
 import {
   previewsCommand,
   type AgentId,
-  type PermissionKind,
   type PermissionOption,
   type ToolAutoReview,
   type ToolContent,
@@ -40,7 +39,13 @@ import { containsActiveElement } from '@renderer/lib/protected-surface'
 import { cn } from '@renderer/lib/utils'
 import { useRoutinesStore } from '@renderer/stores/routines'
 import { useSessionsStore } from '@renderer/stores/sessions'
-import { codeSpans, labelText, respondToPermission, toolLabel } from './helpers'
+import {
+  codeSpans,
+  labelText,
+  permissionAnswerKey,
+  respondToPermission,
+  toolLabel,
+} from './helpers'
 import { isCommandEcho } from './shell'
 import { StepCard } from './tool-call'
 import { KIND_GLYPH, stepFacts, useToolCallLabels } from './tool-call-model'
@@ -60,13 +65,6 @@ const ACTION_KEY = {
   switch_mode: 'switchMode',
   other: 'other',
 } as const satisfies Record<ToolEntry['toolKind'], string>
-
-const ANSWER_KEY = {
-  allow_once: 'allowOnce',
-  allow_always: 'allowAlways',
-  reject_once: 'rejectOnce',
-  reject_always: 'rejectAlways',
-} as const satisfies Record<PermissionKind, string>
 
 type AutoReviewModeKey = 'default' | 'acceptEdits' | 'auto' | 'plan'
 type AutoReviewTriggerKey =
@@ -394,13 +392,7 @@ export function PermissionEntry({
         note: t('permission.card.note.withdrawn', { agent: agentName }),
       }
     }
-    const isSessionAllow = result.optionId === KETTU_ALLOW_SESSION_OPTION_ID
-    const isBotMcpAllow = result.optionId === KETTU_ALLOW_BOT_MCP_OPTION_ID
-    const key = isSessionAllow
-      ? 'allowSession'
-      : isBotMcpAllow
-        ? 'allowBotMcp'
-        : ANSWER_KEY[result.kind]
+    const key = permissionAnswerKey(result)
     const note = t(`permission.card.note.${key}`, { agent: agentName })
     const { relayed } = result
     if (relayed) {

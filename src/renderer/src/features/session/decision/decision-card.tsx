@@ -28,7 +28,8 @@ import { openArtifact } from '@renderer/stores/view'
 import { openOverviewDecision } from '@renderer/features/overview/use-overview'
 import { useAnswering } from '../entries/use-answering'
 import { Markdown } from '../markdown'
-import { DecisionCompareStage, DecisionPreviewMedia } from './decision-preview'
+import { useViewerStore } from '@renderer/stores/viewer'
+import { DecisionCompareStage, DecisionPreviewMedia, DecisionZoom } from './decision-preview'
 import { optionShortTag } from './helpers'
 
 function defaultSelectedId(options: readonly DecisionOption[]): string | null {
@@ -199,7 +200,7 @@ export function DecisionFullCard({
   // Card-scoped keyboard shortcuts: 1-4 select option, Cmd/Ctrl+Enter confirms, Cmd/Ctrl+Z undoes.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return
+      if (useViewerStore.getState().request || event.isComposing || event.keyCode === 229) return
       const root = cardRef.current
       if (!root) return
       // In enlarged modal, handle shortcuts globally; otherwise require focus inside this card.
@@ -387,6 +388,12 @@ export function DecisionFullCard({
             {pickedOption && (
               <div className="ks-dec__picked-preview">
                 <DecisionPreviewMedia sessionId={sessionId} option={pickedOption} />
+                <DecisionZoom
+                  sessionId={sessionId}
+                  option={pickedOption}
+                  options={shown.options}
+                  position="cover"
+                />
               </div>
             )}
           </>

@@ -17,12 +17,23 @@ import {
   type RemoteDesktopViewerError,
   type RemoteDesktopViewerInbound,
   type RemoteDesktopViewerOutbound,
+  type RemoteDesktopViewerToHostControl,
 } from '@shared/remote-desktop'
 import type { MuxStream } from '@shared/remote/stream-mux'
 import type { LogFn } from '../agent-host/storage'
 import type { HostClient, HostRouteInfo } from './client'
 import type { DataLaneRouteKind } from './data-lane'
 import { createVideoStreamDecoder } from './rd-video'
+
+const MAX_CONTROL_FRAMES = 128
+const CONTROL_WINDOW_BYTES = 262_144
+const CONTROL_TIMEOUT_MS = 5_000
+
+interface PendingControl {
+  data: Uint8Array
+  move: boolean
+  expires: number
+}
 
 function toViewerRouteKind(route: DataLaneRouteKind): RemoteDesktopRouteKind {
   if (route === 'official-relay' || route === 'main-relay') return 'relay'
@@ -75,7 +86,10 @@ export function attachRemoteDesktopViewerPort(
   let videoStream: MuxStream | null = null
   let activeRoute: RemoteDesktopRouteKind | undefined
   let receivedServerClose = false
-  const pendingOutbound: RemoteDesktopViewerOutbound[] = []
+  const pending: PendingControl[] = []
+  let pendingBytes = 0
+  let writing = false
+  let timer: ReturnType<typeof setTimeout> | undefined
 
   const sendToRenderer = (msg: RemoteDesktopViewerInbound): void => {
     if (closed) return
@@ -90,7 +104,9 @@ export function attachRemoteDesktopViewerPort(
     if (closed) return
     closed = true
     aborting.abort(new Error('Viewer closed'))
-    pendingOutbound.length = 0
+    clearTimeout(timer)
+    pending.length = 0
+    pendingBytes = 0
     const ctrl = controlStream
     const vid = videoStream
     controlStream = null
@@ -100,22 +116,60 @@ export function attachRemoteDesktopViewerPort(
     port.close()
   }
 
-  const writeControl = (msg: RemoteDesktopViewerOutbound): void => {
-    if (closed) return
-    if (msg.type === 'close') {
-      cleanup()
-      return
-    }
-    if (!controlStream || controlStream.closed) {
-      if (pendingOutbound.length < 128) pendingOutbound.push(msg)
-      return
-    }
+  const failControl = (error: RemoteDesktopViewerError): void => {
+    sendToRenderer({ type: 'error', error })
+    cleanup()
+  }
+
+  const expired = (): void => {
+    failControl({ code: 'timeout', message: 'Remote desktop input timed out.' })
+  }
+
+  const drainControl = async (): Promise<void> => {
+    if (writing || !controlStream || closed) return
+    writing = true
     try {
-      const encoded = encodeRemoteDesktopControlMessage(msg.message)
-      void controlStream.write(encoded).catch(() => {})
-    } catch {
-      // Ignore malformed outbound control frames.
+      while (pending.length > 0) {
+        const frame = pending[0]!
+        const remaining = frame.expires - performance.now()
+        if (remaining <= 0) return expired()
+        timer = setTimeout(expired, remaining)
+        await controlStream.write(frame.data, { signal: aborting.signal })
+        clearTimeout(timer)
+        if (closed) return
+        pending.shift()
+        pendingBytes -= frame.data.byteLength
+      }
+    } catch (error) {
+      if (!closed) failControl(viewerErrorOf(error))
+    } finally {
+      writing = false
     }
+  }
+
+  const writeControl = (message: RemoteDesktopViewerToHostControl): void => {
+    if (closed) return
+    let data: Uint8Array
+    try {
+      data = encodeRemoteDesktopControlMessage(message)
+    } catch {
+      return
+    }
+    // Only an unsent absolute position can be superseded. Relative moves accumulate.
+    const move = message.type === 'input' && message.event?.kind === 'mouseMove'
+    if (move && pending.length > (writing ? 1 : 0) && pending.at(-1)?.move) {
+      pendingBytes -= pending.pop()!.data.byteLength
+    }
+    if (
+      pending.length >= MAX_CONTROL_FRAMES ||
+      pendingBytes + data.byteLength > CONTROL_WINDOW_BYTES
+    ) {
+      // Dropping just the tail could lose a key or mouse button release.
+      return failControl({ code: 'busy', message: 'Remote desktop input is backed up.' })
+    }
+    pending.push({ data, move, expires: performance.now() + CONTROL_TIMEOUT_MS })
+    pendingBytes += data.byteLength
+    void drainControl()
   }
 
   port.onMessage((raw) => {
@@ -126,7 +180,7 @@ export function attachRemoteDesktopViewerPort(
       return
     }
     if (msg.type === 'control' && msg.message && typeof msg.message === 'object') {
-      writeControl(msg)
+      writeControl(msg.message)
     }
   })
 
@@ -183,7 +237,7 @@ export function attachRemoteDesktopViewerPort(
         {
           relayPolicy: 'no-official',
           signal: aborting.signal,
-          initWindow: 262_144,
+          initWindow: CONTROL_WINDOW_BYTES,
           ...(params?.bypassP2pBackoff ? { bypassP2pBackoff: true } : {}),
         },
       )
@@ -239,9 +293,8 @@ export function attachRemoteDesktopViewerPort(
       cleanup()
     })
 
-    for (const queued of pendingOutbound.splice(0)) {
-      writeControl(queued)
-    }
+    void drainControl()
+    if (closed) return
 
     // Open binary `rd/video` on the exact same Data Lane (`lane.openStream`).
     try {

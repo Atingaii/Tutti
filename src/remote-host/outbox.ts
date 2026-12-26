@@ -10,6 +10,7 @@ import { MAX_PACE_MS, type Resync } from '@shared/remote/protocol'
 import type { Transport } from '@shared/remote/transport'
 import { coalescePatches, sameEpoch, type Patch } from '@shared/thread'
 
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.1.109/src/remote-host/outbox.ts
 export interface OutboxLimits {
   /** Messages written and not acknowledged, past which the next ones wait. */
   inFlight: number
@@ -25,6 +26,8 @@ export interface OutboxLimits {
   queuedBytes: number
   /** Messages waiting or not acknowledged, past which the device cannot keep up at all. */
   kept: number
+  /** Maximum queued bytes after removing stale states and recoverable patches. */
+  keptBytes: number
   /** Bytes of patches that merge into one batch at most. */
   mergedBytes: number
 }
@@ -37,12 +40,21 @@ export const OUTBOX_LIMITS: OutboxLimits = {
   queued: 1024,
   queuedBytes: 8 * 1024 * 1024,
   kept: 4096,
+  keptBytes: 32 * 1024 * 1024,
   mergedBytes: 256 * 1024,
 }
 
 /** 视为大块消息的字节阈值，高于该值的 JSON 回答排入低优大块通道。 */
 const BULK_MESSAGE_BYTES = 64 * 1024
-const SESSION_READS = new Set(['sessions.snapshot', 'sessions.list', 'sessions.page'])
+const SESSION_READS = new Set([
+  'sessions.snapshot',
+  'sessions.list',
+  'sessions.page',
+  'sessions.open',
+  'sessions.entry',
+])
+
+type ReadPriority = 'reserved' | 'normal'
 
 /** Stream bytes a device of version 2 may have on their way before downloads wait. */
 export const IN_FLIGHT_BYTES = 1024 * 1024
@@ -116,7 +128,7 @@ interface Entry {
   /** A JSON message's length as text, or a bytes message's bytes. */
   size: number
   stream: boolean
-  read: boolean
+  read: ReadPriority | null
   /** 调度优先级：高优小消息可在遵守会话顺序前提下越过排队的普通/大块消息。 */
   priority: Priority
   /** 所属会话 ID（补丁或作用于某会话的回答），用于禁止同会话补丁越过自身回答。 */
@@ -168,7 +180,7 @@ export class Outbox {
   private acked = 0
   /** Stream bytes waiting or not acknowledged. */
   private streamBytes = 0
-  private readonly readStreams = new Set<number>()
+  private readonly readStreams = new Map<number, ReadPriority>()
   private readonly readReserve: number
   private paceMs = 0
   private lastPatches = Number.NEGATIVE_INFINITY
@@ -272,11 +284,18 @@ export class Outbox {
       this.limits.smallMessageBytes,
     )
     if (message.kind === 'bytes') {
-      entry.read = this.readStreams.has(message.stream)
+      entry.read = this.readStreams.get(message.stream) ?? null
     } else {
       const value = message.value as { type?: unknown; stream?: number } | null
-      if (value?.type === 'stream.end' || value?.type === 'stream.cancel')
-        entry.read = value.stream !== undefined && this.readStreams.has(value.stream)
+      if (value?.stream !== undefined) {
+        if (value.type === 'response.stream' && entry.read && !this.readStreams.has(value.stream)) {
+          this.readStreams.set(value.stream, 'normal')
+        } else if (value.type === 'stream.end' || value.type === 'stream.cancel') {
+          entry.read = this.readStreams.get(value.stream) ?? null
+          this.readStreams.delete(value.stream)
+          if (!entry.read) entry.priority = 'bulk'
+        }
+      }
     }
     this.enqueue(entry)
     return Promise.resolve()
@@ -327,22 +346,16 @@ export class Outbox {
     size: number,
     finished: Promise<void>,
   ): void {
-    if (
-      !method ||
-      !SESSION_READS.has(method) ||
-      !this.options.acks ||
-      size > this.readReserve ||
-      this.closed
-    )
-      return
-    this.readStreams.add(stream)
+    if (!method || !SESSION_READS.has(method) || !this.options.acks || this.closed) return
+    this.readStreams.set(stream, size <= this.readReserve ? 'reserved' : 'normal')
     void finished.then(() => this.readStreams.delete(stream))
   }
 
   /** Let the producer enqueue the same bounded burst the ack window allows. */
   buffered(stream?: number): number {
     if (this.options.acks) {
-      const reserve = stream !== undefined && this.readStreams.has(stream) ? this.readReserve : 0
+      const reserve =
+        stream !== undefined && this.readStreams.get(stream) === 'reserved' ? this.readReserve : 0
       return Math.max(0, this.streamBytes - reserve)
     }
     return this.connection?.transport.buffered() ?? 0
@@ -392,13 +405,28 @@ export class Outbox {
   private enqueue(entry: Entry): void {
     // A merged batch adds its bytes too, so the limits below are checked either way.
     if (!entry.batch || !this.merge(entry.batch, entry.size, entry.trace)) this.append(entry)
-    if (this.queued.length > this.overflowAt || this.queuedBytes > this.overflowBytesAt) {
+    if (
+      this.queued.length > this.overflowAt ||
+      this.queuedBytes > this.overflowBytesAt ||
+      this.queued.length + this.unacked.length > this.limits.kept ||
+      this.queuedBytes > this.limits.keptBytes
+    ) {
       this.overflow()
-    }
-    if (this.queued.length + this.unacked.length > this.limits.kept) {
-      return this.options.overflowed()
+      if (this.queued.length + this.unacked.length > this.limits.kept || this.exceedsKeptBytes()) {
+        return this.options.overflowed()
+      }
     }
     this.pump()
+  }
+
+  private exceedsKeptBytes(): boolean {
+    if (this.queuedBytes <= this.limits.keptBytes) return false
+    // One valid answer must fit even if a dropped patch added a resync marker.
+    let count = 0
+    for (const entry of this.queued) {
+      if (!entry.resync && ++count > 1) return true
+    }
+    return false
   }
 
   private append(entry: Entry): void {
@@ -512,6 +540,17 @@ export class Outbox {
       if (picked < 0) break
       const [entry] = this.queued.splice(picked, 1)
       if (!entry) break
+      // A client disconnecting after an overtaking event must still ask for the skipped changes.
+      if (
+        picked > 0 &&
+        hasListRevision(entry.message) &&
+        this.queued.slice(0, picked).some((earlier) => hasListRevision(earlier.message))
+      ) {
+        const value = entry.message.value
+        const event = { ...value.event }
+        delete event.rev
+        entry.message = { kind: 'json', value: { ...value, event } }
+      }
       this.queuedBytes = Math.max(0, this.queuedBytes - entry.size)
       if (entry.batch) this.lastPatches = this.now()
       else this.queuedOther--
@@ -550,14 +589,17 @@ export class Outbox {
     const head = this.queued[0]
     if (!head) return -1
     if (head.batch && paceBlocked) return 'pace'
-    if (this.fitsByteWindow(head)) return 0
-    // A short session read may pass stalled file chunks only. Stop at the first JSON
-    // barrier or earlier read so its header, body and end stay in wire order.
+    // Only the first interactive read may pass bulk traffic. Its header, body and end
+    // stay in order, including when just part of the stream fits in the reserved window.
     for (let i = 0; i < this.queued.length; i++) {
       const entry = this.queued[i]!
-      if (entry.read) return this.fitsByteWindow(entry) ? i : -1
-      if (!entry.stream) break
+      if (entry.read) {
+        if (this.fitsByteWindow(entry) && this.canOvertake(i, entry)) return i
+        break
+      }
+      if (entry.priority !== 'bulk') break
     }
+    if (this.fitsByteWindow(head)) return 0
     return paceBlocked ? 'pace' : -1
   }
 
@@ -566,7 +608,7 @@ export class Outbox {
     if (this.unacked.length === 0) return true
     if (this.unackedBytes + entry.size <= this.limits.inFlightBytes) return true
     if (
-      entry.read &&
+      entry.read === 'reserved' &&
       entry.size <= this.readReserve &&
       this.unackedBytes + entry.size <= this.limits.inFlightBytes + this.readReserve
     )
@@ -584,6 +626,7 @@ export class Outbox {
   private canOvertake(index: number, entry: Entry): boolean {
     for (let i = 0; i < index; i++) {
       const earlier = this.queued[i]!
+      if (entry.read && (earlier.resync || earlier.key !== null)) return false
       // 补丁绝不越过 resync 屏障，也不越过同会话更早的补丁、回答或任何同会话消息
       if (entry.batch) {
         if (earlier.resync) return false
@@ -591,7 +634,7 @@ export class Outbox {
       }
       // 同一会话的回答之间保持 FIFO；同会话回答不越过该会话更早的同状态或回答
       if (entry.isAnswer && entry.sessionId !== null) {
-        if (earlier.isAnswer && earlier.sessionId === entry.sessionId) return false
+        if (earlier.sessionId === entry.sessionId) return false
       }
       // 相同状态键（例如同一会话的两条 session.summary）严格保序，防止旧状态覆盖新状态
       if (entry.key !== null && earlier.key === entry.key) return false
@@ -660,6 +703,22 @@ export class Outbox {
   }
 }
 
+function hasListRevision(message: ChannelMessage): message is {
+  kind: 'json'
+  value: { type: 'event'; event: { type: 'session.summary' | 'session.removed'; rev?: number } }
+} {
+  if (message.kind !== 'json') return false
+  const value = message.value as {
+    type?: unknown
+    event?: { type?: unknown; rev?: unknown }
+  } | null
+  return (
+    value?.type === 'event' &&
+    (value.event?.type === 'session.summary' || value.event?.type === 'session.removed') &&
+    typeof value.event.rev === 'number'
+  )
+}
+
 function entryOf(
   message: ChannelMessage,
   size: number,
@@ -681,7 +740,8 @@ function entryOf(
     message,
     size,
     stream: message.kind === 'bytes',
-    read: isAnswer && trace?.kind === 'answer' && SESSION_READS.has(trace.method),
+    read:
+      isAnswer && trace?.kind === 'answer' && SESSION_READS.has(trace.method) ? 'reserved' : null,
     priority: classifyPriority(message, size, batch, smallMessageBytes),
     sessionId,
     isAnswer,
@@ -835,6 +895,7 @@ const WHOLE_STATES: ReadonlySet<string> = new Set([
   'providers.changed',
   'protocolBridge.changed',
   'artifacts.changed',
+  'cards.changed',
   'memory.changed',
   'workflows.changed',
   'remote.changed',

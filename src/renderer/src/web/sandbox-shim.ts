@@ -410,7 +410,11 @@ export function start(config: SandboxShimConfig): void {
       sentLoaded = true
       parentWin.postMessage({ kettuSandbox: 'loaded', nonce }, '*')
     }
-    if (document.readyState === 'complete') {
+    // After document.write, Chromium can report "complete" before the viewer module runs.
+    // DOMContentLoaded waits for that module to install its message listener.
+    if (location.pathname === '/_kettu/frame-viewer') {
+      document.addEventListener('DOMContentLoaded', notifyLoaded, { once: true })
+    } else if (document.readyState === 'complete') {
       queueMicrotask(notifyLoaded)
     } else {
       if (document.readyState !== 'loading') {

@@ -34,6 +34,7 @@ import {
 import { toast } from '@renderer/components/ui/toast'
 import { Markdown } from '@renderer/features/session/markdown'
 import { fullTime, mediumAgo } from '@renderer/lib/format'
+import { useMemoryDraft } from '@renderer/lib/memory-draft'
 import { memoryErrorText } from '@renderer/lib/memory-errors'
 import { modLabel } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
@@ -369,9 +370,8 @@ function Editor({
 }) {
   const { t } = useTranslation(['settings', 'common'])
   const { hostId, request } = useHostScope()
-  const [title, setTitle] = useState(entry?.title ?? '')
-  const [description, setDescription] = useState(entry?.description ?? '')
-  const [body, setBody] = useState(entry?.body ?? '')
+  const { title, description, body, setTitle, setDescription, setBody, base } =
+    useMemoryDraft(entry)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const changed =
@@ -389,6 +389,7 @@ function Editor({
         scope,
         id: entry?.id ?? null,
         draft: { title, description, body },
+        ...(base && { base }),
       })
       await recordGlobalEdit(hostId, scope, entry, saved)
       if (entry === null) openSettingsItem('memory', memoryItemKey(scope, saved.id))

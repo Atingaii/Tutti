@@ -6,7 +6,7 @@ import {
   type ThreadEntry,
 } from '@shared/thread'
 import { thoughtTitle, toolStep, type RunStep } from './helpers'
-import { splitStepPictures, type RowPicture } from './row-pictures'
+import { splitStepPictures, type GeneratedPicture, type RowPicture } from './row-pictures'
 import { stepFacts, type StepFacts } from './tool-call-model'
 
 const EMPTY_DIFFS: readonly AnyToolContent[] = []
@@ -29,7 +29,7 @@ export interface RunSnapshot {
   items: readonly RunItemSnapshot[]
   diffs: readonly AnyToolContent[]
   pictures: readonly RowPicture[]
-  generatedPictures: readonly RowPicture[]
+  generatedPictures: readonly GeneratedPicture[]
   lastThoughtTitle: string | null
 }
 
@@ -42,7 +42,10 @@ export function sameDiffs(a: readonly AnyToolContent[], b: readonly AnyToolConte
   return true
 }
 
-export function samePictures(a: readonly RowPicture[], b: readonly RowPicture[]): boolean {
+export function samePictures(
+  a: readonly GeneratedPicture[],
+  b: readonly GeneratedPicture[],
+): boolean {
   if (a === b) return true
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
@@ -51,6 +54,8 @@ export function samePictures(a: readonly RowPicture[], b: readonly RowPicture[])
     if (pa.kind !== pb.kind || pa.key !== pb.key || pa.entryId !== pb.entryId) return false
     if (pa.kind === 'ref' && pb.kind === 'ref') {
       if (pa.index !== pb.index || pa.image !== pb.image) return false
+    } else if (pa.kind === 'placeholder' && pb.kind === 'placeholder') {
+      if (pa.drawing !== pb.drawing) return false
     } else if (pa.kind === 'file' && pb.kind === 'file') {
       if (pa.path !== pb.path) return false
     }
@@ -92,6 +97,7 @@ function sameRunStep(a: RunStep | null, b: RunStep | null): boolean {
       a.status === b.status &&
       a.description === b.description &&
       a.label === b.label &&
+      a.drawn === b.drawn &&
       sameStrings(a.paths, b.paths) &&
       sameDiffs(a.diffs ?? EMPTY_DIFFS, b.diffs ?? EMPTY_DIFFS)
     )
@@ -145,7 +151,7 @@ export function buildRunSnapshot(
       if (entry.streaming) running = true
     } else if (entry.kind === 'tool') {
       step = toolStep(entry)
-      if (entry.status === 'pending' || entry.status === 'in_progress') running = true
+      if (facts?.status === 'running') running = true
     } else if (entry.kind === 'memory' && isMemoryStep(entry)) {
       step = { kind: 'memory' }
     }

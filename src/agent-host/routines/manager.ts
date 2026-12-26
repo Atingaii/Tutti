@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { PlanLimit, RoutineList, SessionSummary } from '@shared/agent-host'
+import { renamedProviderChoice, type ProviderModelsRenamed } from '@shared/agent-providers'
 import { isAgentId } from '@shared/agents'
 import type { BotSessionRef } from '@shared/bots'
 import type { HostSyncRoutineItem } from '@shared/config-sync-bridge'
@@ -48,6 +49,7 @@ import type { AgentId, ConfigOption } from '@shared/thread'
 import { HostError } from '../errors'
 import { currentLocale, t } from '../i18n'
 import { pathKey } from '../paths'
+import { mapLimit } from '../map-limit'
 import type { JsonFile, LogFn, RoutinesFile } from '../storage'
 import type { ThreadStore } from '../threads/store'
 import type { RoutineCallName, RoutineCalls, RoutineRunStats } from './calls'
@@ -67,6 +69,9 @@ export interface RoutineTimings {
   /** How long a minute of a run's time limit lasts; a minute, shortened by tests. */
   minuteMs: number
 }
+
+const DELETE_SESSION_CONCURRENCY = 4
+const STARTING_FALLBACK_MINUTES = 10
 
 export const ROUTINE_TIMINGS: RoutineTimings = { minuteMs: 60_000 }
 
@@ -112,6 +117,7 @@ export interface RoutineBotBridge {
         prompt: string
         agentId?: AgentId
         worktree?: boolean
+        botTimeLimitMinutes?: number | null
         bot: BotSessionRef
       }
     | { ok: false; reason: string }
@@ -166,6 +172,8 @@ interface LiveRun {
   scheduleGeneration?: number
   /** Aborted when the run is cancelled, timed out, or discarded before its first prompt runs. */
   abort?: AbortController
+  releaseStart?: () => void
+  botTimeLimitMinutes?: number | null
   workingSince: number | null
   timer: ReturnType<typeof setTimeout> | null
   intent: 'timed_out' | 'cancelled' | null
@@ -193,6 +201,7 @@ export class RoutinesManager {
   private readonly reading = new Map<AgentId, Promise<void>>()
   private readonly writes = new Set<Promise<unknown>>()
   private readonly deleting = new Map<string, Promise<void>>()
+  private readonly botStarts = new Map<string, Promise<void>>()
   /** Monotonic schedule generation per routine, incremented whenever its trigger changes. */
   private readonly scheduleGenerations = new Map<string, number>()
   private readonly clock: RoutineClock
@@ -214,7 +223,6 @@ export class RoutinesManager {
     this.scheduler = new RoutineScheduler({
       clock: this.clock,
       timeZone: () => this.timeZone(),
-      // A routine being deleted has no times due; if the delete fails, they come due after it.
       routines: () =>
         [...this.routines.values()]
           .filter((routine) => !this.deleting.has(routine.id))
@@ -293,10 +301,7 @@ export class RoutinesManager {
     if (state === 'resume') {
       // 睡眠恢复后按墙钟时间重新校准所有活跃运行（含等待审批状态）的超时定时器。
       for (const live of this.runs.values()) {
-        if (
-          (live.run.status === 'running' || live.run.status === 'waiting') &&
-          live.intent === null
-        ) {
+        if (isWorking(live.run) && live.intent === null) {
           this.arm(live)
         }
       }
@@ -316,6 +321,23 @@ export class RoutinesManager {
       if (routine.enabled && routine.agentId === agentId) models.add(this.modelOf(routine))
     }
     for (const model of models) this.scheduler.check(agentId, model)
+  }
+
+  async renameProviderModels(change: ProviderModelsRenamed): Promise<void> {
+    const changed: string[] = []
+    for (const routine of this.routines.values()) {
+      const options = routine.options.map((option) => {
+        if (typeof option.value !== 'string') return option
+        const value = renamedProviderChoice(option.value, change)
+        return value === option.value ? option : { ...option, value }
+      })
+      if (options.every((option, i) => option === routine.options[i])) continue
+      this.routines.set(routine.id, { ...routine, options })
+      changed.push(routine.id)
+    }
+    if (!changed.length) return
+    this.save()
+    await Promise.all(changed.map((id) => this.publish(id)))
   }
 
   async list(): Promise<RoutineList> {
@@ -500,7 +522,7 @@ export class RoutinesManager {
       id: `r-${randomBytes(6).toString('hex')}`,
       name: routineName(draft.name, draft.prompt),
       projectPath,
-      enabled: true,
+      enabled: draft.enabled ?? true,
       createdAt: now,
       updatedAt: now,
       checkedThrough: now,
@@ -582,11 +604,7 @@ export class RoutinesManager {
     if (changes.timeLimitMinutes !== undefined) {
       // 修改时间限制时立即重设当前正在运行或等待审批中的定时任务超时计时器。
       for (const live of this.runs.values()) {
-        if (
-          live.run.routineId === routineId &&
-          (live.run.status === 'running' || live.run.status === 'waiting') &&
-          live.intent === null
-        ) {
+        if (live.run.routineId === routineId && isWorking(live.run) && live.intent === null) {
           this.arm(live)
         }
       }
@@ -606,15 +624,29 @@ export class RoutinesManager {
     if (!this.loaded) await this.load()
     const inFlight = this.deleting.get(routineId)
     if (inFlight) return inFlight
-    this.routineOf(routineId)
+    const routine = this.routineOf(routineId)
     const deleting = Promise.resolve()
       .then(() => this.deleteInner(routineId))
       .finally(() => {
         if (this.deleting.get(routineId) === deleting) {
           this.deleting.delete(routineId)
+          if (this.routines.has(routineId)) {
+            this.scheduler.refresh()
+            void this.publish(routineId)
+          }
         }
       })
     this.deleting.set(routineId, deleting)
+    if (routine.enabled) {
+      this.routines.set(routineId, { ...routine, enabled: false, updatedAt: this.now() })
+      this.save()
+    }
+    this.scheduler.refresh()
+    for (const live of [...this.runs.values()]) {
+      if (live.run.routineId !== routineId || live.run.sessionId) continue
+      live.intent = 'cancelled'
+      this.discard(live)
+    }
     return deleting
   }
 
@@ -636,14 +668,14 @@ export class RoutinesManager {
         sessions.add(live.run.sessionId)
       }
     }
-    for (const sessionId of sessions) {
-      if (!this.deps.sessions.has(sessionId)) continue
+    await mapLimit([...sessions], DELETE_SESSION_CONCURRENCY, async (sessionId) => {
+      if (!this.deps.sessions.has(sessionId)) return
       await this.deps.sessions.delete(sessionId).catch((error: unknown) => {
         this.deps.log('warn', `Could not delete the session of a run: ${messageOf(error)}`)
       })
-    }
-    this.clearRunsOf(routineId)
+    })
     await this.call('remove', { routineId })
+    this.clearRunsOf(routineId)
     this.routines.delete(routineId)
     this.scheduleGenerations.delete(routineId)
     this.lastViews.delete(routineId)
@@ -695,7 +727,10 @@ export class RoutinesManager {
     live.abort?.abort()
     this.stopClock(live)
     const sessionId = live.run.sessionId
-    if (!sessionId) return // The start aborts and settles cleanly once its pending step finishes.
+    if (!sessionId) {
+      this.finish(live, intent, {})
+      return
+    }
     await this.deps.sessions.cancel(sessionId).catch((error: unknown) => {
       this.deps.log('warn', `Could not stop the run's turn: ${messageOf(error)}`)
       this.finish(live, intent, {})
@@ -1161,6 +1196,8 @@ export class RoutinesManager {
     this.emit(live.run)
     void this.publish(routine.id)
     this.setWorking()
+    this.arm(live)
+    if (this.runs.get(live.run.id) !== live) return
     if (scheduled && this.limitsStale(routine.agentId)) {
       await this.readLimits(routine.agentId)
       if (this.settleIfStoppedBeforeStart(live, routine.id)) return
@@ -1169,6 +1206,29 @@ export class RoutinesManager {
         return
       }
     }
+    if (!routine.botId || !this.deps.bots) return this.startSession(live, routine)
+
+    // A waiter can time out before its predecessor finishes. Its successor must still
+    // wait for that predecessor before checking the Bot's limits and recording a session.
+    const botId = routine.botId
+    const previous = this.botStarts.get(botId) ?? Promise.resolve()
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const tail = previous.then(() => promise)
+    this.botStarts.set(botId, tail)
+    void tail.then(() => {
+      if (this.botStarts.get(botId) === tail) this.botStarts.delete(botId)
+    })
+    live.releaseStart = resolve
+    try {
+      await previous
+      if (!this.settleIfStoppedBeforeStart(live, routine.id)) await this.startSession(live, routine)
+    } finally {
+      resolve()
+      delete live.releaseStart
+    }
+  }
+
+  private async startSession(live: LiveRun, routine: Routine): Promise<void> {
     let summary: SessionSummary
     let effectiveScope = routine.scope
     let effectivePrompt = routine.prompt
@@ -1185,6 +1245,9 @@ export class RoutinesManager {
           this.finish(live, 'skipped', { error: { message: prepared.reason } })
           return
         }
+        live.botTimeLimitMinutes = prepared.botTimeLimitMinutes ?? null
+        this.arm(live)
+        if (this.runs.get(live.run.id) !== live) return
         effectiveScope = prepared.scope
         effectivePrompt = prepared.prompt
         botRef = prepared.bot
@@ -1228,7 +1291,12 @@ export class RoutinesManager {
         this.discard(live)
         return
       }
-      if (this.runs.get(live.run.id) !== live || this.stopped) return
+      if (this.runs.get(live.run.id) !== live || this.stopped) {
+        if (live.intent && live.run.sessionId && !this.deps.sessions.has(live.run.sessionId)) {
+          void this.call('clearSession', { sessionId: live.run.sessionId }).catch(() => {})
+        }
+        return
+      }
       if (live.intent !== null) {
         if (live.run.sessionId && !this.deps.sessions.has(live.run.sessionId)) {
           live.run.sessionId = null
@@ -1251,8 +1319,21 @@ export class RoutinesManager {
       return
     }
     const current = this.runs.get(live.run.id)
-    // A run that ended by itself keeps its session, which stays in the session index.
-    if (current !== live) return
+    if (current !== live) {
+      // A normal turn can finish before createRun resolves. Only aborted starts leave orphans.
+      if (live.intent && summary.id) {
+        await this.deps.sessions.cancel(summary.id).catch(() => {})
+        if (
+          (live.intent === 'timed_out' || live.run.sessionId !== summary.id) &&
+          this.deps.sessions.has(summary.id)
+        ) {
+          await this.deps.sessions.delete(summary.id).catch((error: unknown) => {
+            this.deps.log('warn', `Could not delete a late run session: ${messageOf(error)}`)
+          })
+        }
+      }
+      return
+    }
     if (current.intent !== null) {
       const sessionId = current.run.sessionId ?? summary.id
       if (sessionId) {
@@ -1546,6 +1627,8 @@ export class RoutinesManager {
 
   /** 停止累计工作时长并清除超时定时器。 */
   private stopClock(live: LiveRun): void {
+    live.releaseStart?.()
+    delete live.releaseStart
     this.pauseWorking(live)
     if (live.timer) clearTimeout(live.timer)
     live.timer = null
@@ -1554,7 +1637,7 @@ export class RoutinesManager {
   private arm(live: LiveRun): void {
     if (live.timer) clearTimeout(live.timer)
     live.timer = null
-    if ((live.run.status !== 'running' && live.run.status !== 'waiting') || live.intent !== null) {
+    if (!isWorking(live.run) || live.intent !== null) {
       return
     }
     const routine = this.routines.get(live.run.routineId)
@@ -1562,7 +1645,15 @@ export class RoutinesManager {
     // 超时上限按本次运行的总墙钟耗时计算（含等待审批耗时），防止 waiting 永久挂起。
     const startedAt = live.run.startedAt ?? this.now()
     const elapsed = Math.max(0, this.now() - startedAt)
-    const left = routine.timeLimitMinutes * this.timings.minuteMs - elapsed
+    const minutes = Math.min(
+      routine.timeLimitMinutes > 0 ? routine.timeLimitMinutes : Infinity,
+      live.botTimeLimitMinutes && live.botTimeLimitMinutes > 0
+        ? live.botTimeLimitMinutes
+        : Infinity,
+    )
+    if (!Number.isFinite(minutes) && live.run.status !== 'starting') return
+    const limit = Number.isFinite(minutes) ? minutes : STARTING_FALLBACK_MINUTES
+    const left = limit * this.timings.minuteMs - elapsed
     if (left <= 0) {
       void this.reachLimit(live)
       return
@@ -1573,13 +1664,14 @@ export class RoutinesManager {
 
   private async reachLimit(live: LiveRun): Promise<void> {
     if (this.runs.get(live.run.id) !== live) return
-    if ((live.run.status !== 'running' && live.run.status !== 'waiting') || live.intent) return
+    if (!isWorking(live.run) || live.intent) return
     live.intent = 'timed_out'
     live.abort?.abort()
     this.stopClock(live)
     const sessionId = live.run.sessionId
-    if (!sessionId) {
+    if (!sessionId || live.run.status === 'starting') {
       this.finish(live, 'timed_out', {})
+      if (sessionId) await this.deps.sessions.cancel(sessionId).catch(() => {})
       return
     }
     await this.deps.sessions.cancel(sessionId).catch((error: unknown) => {

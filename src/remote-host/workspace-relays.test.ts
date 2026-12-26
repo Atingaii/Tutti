@@ -181,6 +181,22 @@ describe('managed host relay grants', () => {
 })
 
 describe('managed host failover', () => {
+  it('refuses port services before dialing even with a legacy primary-only roster', async () => {
+    const f = await fixture()
+    f.update([])
+    const addresses = [{ host: '192.0.2.1', port: 47821 }]
+    expect(f.client.setAddresses(f.host.id, addresses)).toBe(false)
+    expect(f.client.options.hosts.update(f.host.id, { addresses })?.addresses).toEqual([])
+    await expect(
+      f.client.openDataStream(f.host.id, { kind: 'core', service: 'forward' }),
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(
+      f.client.openDataStreamWithLane(f.host.id, { kind: 'core', service: 'ports' }),
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    expect(f.primaryUrls).toEqual([])
+    expect(f.relays.relay(edge).deviceTokens).toEqual([])
+  })
+
   it('rechecks the grant during socket setup and never sends it after withdrawal', async () => {
     const f = await fixture()
     const pending = f.open()

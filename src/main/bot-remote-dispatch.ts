@@ -3,6 +3,7 @@
 // 并借助 TypeScript 穷尽检查防止桌面端与 Daemon 再次出现分支漂移。
 
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { AgentStatus, Project, SessionSummary } from '@shared/agent-host'
 import {
   botProjectBasename,
@@ -10,7 +11,7 @@ import {
   countHostWorkingSessions,
   isHomeRelativeBotFolderPath,
   isRestrictedBotScope,
-  lastTurnError,
+  botTurnState,
   type BotAccountContextData,
   type BotCheckFolderResult,
   type BotHostTarget,
@@ -28,7 +29,7 @@ import type { Platform } from '@shared/platform'
 import { isPortError } from '@shared/port-rpc'
 import type { PathCompletion } from '@shared/remote/host-admin'
 import { hostDisplayName, type HostStatus } from '@shared/remote/hosts'
-import { SESSION_SCOPE_FEATURE } from '@shared/remote/protocol'
+import { BOT_MOVE_AVATAR_FILES_FEATURE, SESSION_SCOPE_FEATURE } from '@shared/remote/protocol'
 import type { SessionSnapshot } from '@shared/thread'
 
 export type BotDispatchRemoteCall = Extract<BotRemoteCall, { kind: 'dispatch_session' }>
@@ -502,6 +503,9 @@ export async function stopRemoteBotSession(params: {
     await callHost(call.hostId, 'sessions.toolStop', { sessionId: call.sessionId, cascade: true })
   } catch (error) {
     if (!isUnknownRemoteMethod(error)) throw error
+    await callHost(call.hostId, 'sessions.cancelContinue', { sessionId: call.sessionId }).catch(
+      () => {},
+    )
     await callHost(call.hostId, 'sessions.cancel', { sessionId: call.sessionId })
   }
   return { ok: true, data: null }
@@ -514,14 +518,15 @@ export async function readRemoteBotSessionState(params: {
 }): Promise<BotRemoteAnswer> {
   const { call, callHost } = params
   const list = (await callHost(call.hostId, 'sessions.list', {})) as SessionSummary[]
-  const summary = Array.isArray(list) ? list.find((s) => s.id === call.sessionId) : undefined
+  if (!Array.isArray(list) || list.some((s) => typeof s?.id !== 'string')) {
+    return { ok: false, code: 'failed', message: 'Invalid remote session list.' }
+  }
+  const summary = list.find((s) => s.id === call.sessionId)
   if (!summary) return { ok: false, code: 'not_found', message: 'Session not found.' }
   const state: BotWorkSessionState = {
     status: summary.status,
     permissionCount: summary.permissionCount,
-    error: lastTurnError(summary.lastTurn),
-    lastTurnEndedAt: summary.lastTurn?.endedAt ?? null,
-    lastTurnReason: summary.lastTurn?.reason ?? null,
+    ...botTurnState(summary.lastTurn),
     workPending: summary.workPending === true,
     ...(summary.archivedAt !== null ? { archivedAt: summary.archivedAt } : {}),
     ...(summary.interrupted ? { interrupted: summary.interrupted } : {}),
@@ -532,10 +537,34 @@ export async function readRemoteBotSessionState(params: {
 /** 将 Bot 迁移包发送到目标远端主机的 `bots.moveIn`。 */
 export async function moveRemoteBot(params: {
   call: BotMoveRemoteCall
+  host: HostStatus | undefined
   callHost(hostId: string, method: string, payload: unknown): Promise<unknown>
 }): Promise<BotRemoteAnswer> {
-  const { call, callHost } = params
-  await callHost(call.hostId, 'bots.moveIn', call.bundle)
+  const { call, host, callHost } = params
+  if (
+    call.bundle.avatarFiles &&
+    (host?.connection.state !== 'online' ||
+      !host.connection.features?.includes(BOT_MOVE_AVATAR_FILES_FEATURE))
+  ) {
+    return {
+      ok: false,
+      code: 'failed',
+      message:
+        'Update Tutti on the destination computer before moving a Bot with multiple avatar images.',
+    }
+  }
+  const moved = await callHost(call.hostId, 'bots.moveIn', call.bundle)
+  if (
+    call.bundle.avatarFiles &&
+    (!moved ||
+      typeof moved !== 'object' ||
+      !('id' in moved) ||
+      moved.id !== call.bundle.bot.id ||
+      !('avatar' in moved) ||
+      !isDeepStrictEqual(moved.avatar, call.bundle.bot.avatar))
+  ) {
+    return { ok: false, code: 'failed', message: 'The destination did not confirm the Bot avatar.' }
+  }
   return { ok: true, data: null }
 }
 
@@ -568,13 +597,11 @@ export function botRemoteSessionUpdateEvent(
     sessionId: summary.id,
     status: summary.status,
     permissionCount: summary.permissionCount,
-    error: lastTurnError(summary.lastTurn),
+    ...botTurnState(summary.lastTurn),
     title: summary.title,
     branch: summary.branch,
     archivedAt: summary.archivedAt,
     workPending: summary.workPending === true,
-    lastTurnEndedAt: summary.lastTurn?.endedAt ?? null,
-    lastTurnReason: summary.lastTurn?.reason ?? null,
     ...(summary.interrupted ? { interrupted: summary.interrupted } : {}),
     ...(summary.botDeliveryAt !== undefined ? { deliveryAt: summary.botDeliveryAt } : {}),
   }
@@ -623,7 +650,11 @@ export async function handleBotRemoteCall(params: {
       case 'stop_session':
         return await stopRemoteBotSession({ call, callHost })
       case 'move_bot':
-        return await moveRemoteBot({ call, callHost })
+        return await moveRemoteBot({
+          call,
+          host: hosts.find((host) => host.id === call.hostId && !host.removed),
+          callHost,
+        })
       case 'session_state':
         return await readRemoteBotSessionState({ call, callHost })
       case 'read_work_requests':

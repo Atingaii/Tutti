@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { errorMessage, host } from '@renderer/lib/host'
-import type { SessionCommandRun } from './command-runs-model'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { HarnessId } from '@shared/agents'
+import type { ToolEntry } from '@shared/thread'
+import { useOutputsEpoch } from '@renderer/features/sidebar/use-outputs'
+import { errorMessage, hostAt, sessionHost } from '@renderer/lib/host'
+import { extractToolRun, type SessionCommandRun } from './command-runs-model'
 
 const LOG_PAGE_BYTES = 64 * 1024
 const POLL_MS = 2_000
@@ -59,6 +62,56 @@ function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).length
 }
 
+/** Summaries and digested transcript calls share the same on-demand entry read. */
+export function useCommandEntry(
+  sessionId: string,
+  summaryHost: string | null,
+  run: SessionCommandRun | null,
+  projectPath: string,
+  harness: HarnessId | null,
+) {
+  const hostId = sessionHost(sessionId) ?? summaryHost
+  const epoch = useOutputsEpoch()
+  const entryId = run?.needsEntry ? run.entryId : undefined
+  const key = JSON.stringify([epoch, hostId, sessionId, entryId, run?.status])
+  const [read, setRead] = useState<{
+    key: string
+    entry?: ToolEntry
+    error?: string
+  } | null>(null)
+  useEffect(() => {
+    if (!entryId) return
+    let active = true
+    void hostAt(hostId, 'sessions.entry', { sessionId, entryId }).then(
+      (entry) => {
+        if (active)
+          setRead({ key, entry: entry.kind === 'tool' && entry.id === entryId ? entry : undefined })
+      },
+      (error: unknown) => {
+        if (active) setRead({ key, error: errorMessage(error) })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [entryId, hostId, key, sessionId])
+
+  const current = entryId && read?.key === key ? read : null
+  const selected = useMemo(() => {
+    if (!run || !current?.entry) return run
+    const details = extractToolRun(current.entry, projectPath, harness)
+    if (!details) return run
+    return {
+      ...run,
+      command: run.taskCommand ?? details.command,
+      exitCode: run.exitCode ?? details.exitCode,
+      entryOutput: details.output,
+      needsEntry: false,
+    }
+  }, [current, harness, projectPath, run])
+  return { selected, loading: !!entryId && !current, error: current?.error }
+}
+
 /**
  * 居中完整运行记录弹窗的日志读取 Hook：
  * - 对于支持实时日志的后台任务：走 `sessions.taskLog` 分段加载（自动兼容旧远端主机降级到 `sessions.taskOutput`），
@@ -67,14 +120,18 @@ function utf8ByteLength(text: string): number {
  */
 export function useCommandLog(
   sessionId: string,
+  summaryHost: string | null,
   run: SessionCommandRun | null,
   enabled: boolean,
 ): CommandLogViewState {
+  const epoch = useOutputsEpoch()
+  const hostId = sessionHost(sessionId) ?? summaryHost
   const canPollRemote = Boolean(
     enabled && run && run.taskId && run.outputReadable && !run.isSchedule,
   )
   const taskId = run?.taskId ?? null
-  const activeKey = canPollRemote && taskId ? `${sessionId}:${taskId}` : null
+  const activeKey =
+    canPollRemote && taskId ? JSON.stringify([epoch, hostId, sessionId, taskId]) : null
   const live = run?.status === 'running'
   const [remote, setRemote] = useState<RemoteLogSnapshot>(EMPTY_REMOTE)
   const latestRef = useRef<RemoteLogSnapshot>(EMPTY_REMOTE)
@@ -90,7 +147,7 @@ export function useCommandLog(
       params: { maxBytes?: number; beforeOffset?: number },
     ) => {
       try {
-        return await host('sessions.taskLog', {
+        return await hostAt(hostId, 'sessions.taskLog', {
           sessionId: targetSessionId,
           taskId: targetTaskId,
           ...params,
@@ -100,7 +157,7 @@ export function useCommandLog(
         if (params.beforeOffset === undefined) {
           const msg = errorMessage(err)
           if (/unknown method|not found|unsupported/i.test(msg)) {
-            const fallback = await host('sessions.taskOutput', {
+            const fallback = await hostAt(hostId, 'sessions.taskOutput', {
               sessionId: targetSessionId,
               taskId: targetTaskId,
             })
@@ -118,7 +175,7 @@ export function useCommandLog(
         throw err
       }
     },
-    [],
+    [hostId],
   )
 
   useEffect(() => {

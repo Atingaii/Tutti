@@ -9,13 +9,19 @@ import {
   applyCanvasOps,
   CANVAS_FILE,
   CanvasError,
+  missingPageFiles,
   parseCanvasDoc,
   stringifyCanvasDoc,
   type CanvasDoc,
   type CanvasOp,
 } from '@shared/canvas-doc'
 import { CANVAS_SPLIT_NOTE, type CanvasEvent, type CanvasState } from '@shared/artifact-canvas'
-import { ARTIFACT_ENTRY } from '@shared/artifact-files'
+import {
+  ARTIFACT_ENTRY,
+  caseClash,
+  newArtifactPathProblem,
+  VERSION_FILES,
+} from '@shared/artifact-files'
 import { splitLegacyCanvas } from '@shared/canvas-legacy'
 import { HostError } from '../errors'
 import { t } from '../i18n'
@@ -34,11 +40,40 @@ interface Live {
   version: number
   /** The document as that version holds it. */
   base: CanvasDoc
+  files: Set<string>
   /** The user's operations since, not yet in a version, in the order they applied. */
   pending: CanvasOp[]
   doc: CanvasDoc
   seq: number
   timer: ReturnType<typeof setTimeout> | null
+}
+
+// Missing pages become new HTML files on flush. Check them before clients see the change.
+function applyLiveOps(
+  doc: CanvasDoc,
+  ops: readonly CanvasOp[],
+  files: ReadonlySet<string>,
+): CanvasDoc {
+  const next = applyCanvasOps(doc, ops)
+  if (
+    !ops.some(
+      (op) =>
+        (op.op === 'add' && op.object.type === 'page') || (op.op === 'set' && op.key === 'file'),
+    )
+  )
+    return next
+  const added = missingPageFiles(next, (file) => files.has(file))
+  for (const path of added) {
+    const problem = newArtifactPathProblem(path)
+    if (problem) throw new CanvasError(`The path ${JSON.stringify(path)} ${problem}.`)
+  }
+  if (files.size + added.length > VERSION_FILES) {
+    throw new CanvasError(`An artifact holds at most ${VERSION_FILES} files.`)
+  }
+  if (added.length && caseClash([...files, ...added])) {
+    throw new CanvasError('The canvas would create file names that differ only in case.')
+  }
+  return next
 }
 
 export interface LiveCanvasDeps {
@@ -113,12 +148,13 @@ export class LiveCanvases {
       return null
     }
     // A version came from elsewhere: the user's pending operations go on top of it again.
+    const files = new Set(found.files.map((file) => file.path))
     const pending: CanvasOp[] = []
     let next = doc
     if (current && current.pending.length > 0) {
       for (const op of current.pending) {
         try {
-          next = applyCanvasOps(next, [op])
+          next = applyLiveOps(next, [op], files)
           pending.push(op)
         } catch {
           // An operation the new version made impossible is dropped.
@@ -128,6 +164,7 @@ export class LiveCanvases {
     const live: Live = {
       version: found.artifact.head,
       base: doc,
+      files,
       pending,
       doc: next,
       seq: (current?.seq ?? 0) + 1,
@@ -220,7 +257,7 @@ export class LiveCanvases {
       )
       let doc: CanvasDoc
       try {
-        doc = applyCanvasOps(live.doc, ops)
+        doc = applyLiveOps(live.doc, ops, live.files)
       } catch (error) {
         if (error instanceof CanvasError) throw new HostError('invalid_params', error.message)
         throw error
@@ -259,8 +296,7 @@ export class LiveCanvases {
       live = reloaded
     }
     // A page the user drew has no file yet: it starts as an empty page, for an agent to fill.
-    const has = new Set(found.files.map((f) => f.path))
-    const blank = [...new Set(live.doc.pages.map((p) => p.file))].filter((file) => !has.has(file))
+    const blank = missingPageFiles(live.doc, (file) => live.files.has(file))
     const { version } = await this.store.write({
       id,
       baseVersion: live.version,
@@ -274,6 +310,7 @@ export class LiveCanvases {
       note: null,
     })
     live.version = version
+    for (const path of blank) live.files.add(path)
     live.base = live.doc
     live.pending = []
   }

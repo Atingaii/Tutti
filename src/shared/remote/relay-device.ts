@@ -37,6 +37,8 @@ export interface RelayEndpoint {
   token?: string | null
   /** Resolve a leased credential when the socket opens. Null withdraws this attempt. */
   credential?(): string | null
+  /** Let a managed primary carry this connection on the host's signed-in socket. */
+  workspaceBridge?: boolean
 }
 
 /** How one relay's try ended, for the day's report. */
@@ -139,7 +141,14 @@ export function dialRelay(options: RelayDialOptions): Promise<RelayDialResult> {
           if (!endpointToken) return close(socket)
         }
         opened = true
-        socket.send(JSON.stringify(connectMessage(endpointToken)))
+        const connect = connectMessage(endpointToken)
+        socket.send(
+          JSON.stringify(
+            endpoint.workspaceBridge && endpointToken && !endpoint.pin
+              ? { ...connect, tuttiBridge: 'v1' }
+              : connect,
+          ),
+        )
       }
       const onClose = (event: CloseEvent): void => {
         cleanup()

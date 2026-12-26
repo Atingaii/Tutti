@@ -4,6 +4,12 @@ import type { NoProject, Project, ProjectGroup, SessionSummary } from './agent-h
 import { botWorkBotId, botWorkGroupKey, botWorkGroups } from './bot-work-groups'
 import { projectGroupCollapseKey } from './project-groups'
 import {
+  defaultHostOfPath,
+  findProjectForPath,
+  findProjectForSession,
+  ownedProjectFolders,
+} from './project-ownership'
+import {
   compareSortableSidebarRows,
   isGloballyPinned,
   isProjectPinned,
@@ -22,12 +28,7 @@ export const SIDEBAR_PINNED_GROUP = 'pinned'
 export const SIDEBAR_NO_PROJECT_GROUP = 'no-project'
 export const SIDEBAR_THIS_COMPUTER = 'this-computer'
 
-const HOST_PATH_PREFIX = 'kettu-host:'
-const QUALIFIED_HOST_PATH = /^kettu-host:([0-9a-f]{32}):([\s\S]*)$/
-
-export function defaultHostOfPath(path: string): string | null {
-  return path.startsWith(HOST_PATH_PREFIX) ? (QUALIFIED_HOST_PATH.exec(path)?.[1] ?? null) : null
-}
+export { defaultHostOfPath }
 
 export function noProjectGroupKey(hostId: string | null): string {
   return hostId === null ? SIDEBAR_NO_PROJECT_GROUP : `${SIDEBAR_NO_PROJECT_GROUP}:${hostId}`
@@ -151,36 +152,6 @@ function isSessionArchived(
   return false
 }
 
-function projectFoldersOf(project: Pick<Project, 'path' | 'folders'>): readonly string[] {
-  return project.folders && project.folders.length > 0 ? project.folders : [project.path]
-}
-
-function projectOwnsFolder(
-  project: Pick<Project, 'path' | 'folders'>,
-  folderPath: string,
-): boolean {
-  return project.path === folderPath || (project.folders?.includes(folderPath) ?? false)
-}
-
-function findProjectForPath(projects: readonly Project[], folderPath: string): Project | undefined {
-  return (
-    projects.find((project) => project.path === folderPath) ??
-    projects.find((project) => project.folders?.includes(folderPath))
-  )
-}
-
-function findProjectForSession(
-  projects: readonly Project[],
-  session: Pick<SessionSummary, 'projectPath' | 'projectOwner'>,
-): Project | undefined {
-  return (
-    findProjectForPath(projects, session.projectPath) ??
-    (session.projectOwner
-      ? projects.find((project) => project.path === session.projectOwner)
-      : undefined)
-  )
-}
-
 function isProjectArchived(project: Pick<Project, 'archivedAt'>): boolean {
   return project.archivedAt != null
 }
@@ -226,8 +197,9 @@ function findAdoptingTask(
 function listedTasksForProject(
   tasks: Readonly<Record<string, TaskSummary>>,
   project: Project,
+  projects: readonly Project[],
 ): TaskSummary[] {
-  const folders = projectFoldersOf(project)
+  const folders = ownedProjectFolders(project, projects)
   return Object.values(tasks).filter(
     (task) => task.archivedAt == null && !task.pinnedAt && folders.includes(task.projectPath),
   )
@@ -437,7 +409,10 @@ function resolveRevealContext(input: SidebarRevealInput): ResolvedRevealContext 
   if (!project) return { ok: false, reason: 'unlisted' }
   if (isProjectArchived(project)) return { ok: false, reason: 'archived-project' }
 
-  const adoptingTask = findAdoptingTask(listedTasksForProject(tasks, project), rootSession.id)
+  const adoptingTask = findAdoptingTask(
+    listedTasksForProject(tasks, project, projects),
+    rootSession.id,
+  )
   return {
     ok: true,
     kind: 'project-session',
@@ -458,11 +433,7 @@ function sessionBelongsToProject(
   shownBotIds?: ReadonlySet<string>,
 ): boolean {
   if (session.scratch || !isProjectListedSession(session, shownBotIds)) return false
-  if (projectOwnsFolder(project, session.projectPath)) return true
-  if (session.projectOwner !== project.path) return false
-  return (
-    (findProjectForPath(allProjects, session.projectPath)?.path ?? project.path) === project.path
-  )
+  return findProjectForSession(allProjects, session)?.path === project.path
 }
 
 function collectDraftedRootIds(
@@ -537,7 +508,7 @@ function projectRevealRows(params: {
     roots.set(summary.id, summary)
   }
 
-  const groupTasks = listedTasksForProject(tasks, project)
+  const groupTasks = listedTasksForProject(tasks, project, allProjects)
   const origins = new Map<string, SessionSummary>()
   const taken = new Set<string>()
   for (const task of [...groupTasks].sort((a, b) => b.createdAt - a.createdAt)) {

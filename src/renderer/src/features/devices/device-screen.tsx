@@ -17,6 +17,7 @@ import type {
 } from '@shared/device-host'
 import { RefreshIcon } from '@hugeicons/core-free-icons'
 import { Button } from '@renderer/components/affect/button'
+import { toast } from '@renderer/components/ui/toast'
 import { HeldBubble } from '@renderer/components/control/held-bubble'
 import { useHeldBubble } from '@renderer/components/control/use-held-bubble'
 import { PaneIcon, PaneSpinner } from '@renderer/features/shell/panel-button'
@@ -378,8 +379,20 @@ export function DeviceScreen({
   }, [id, sessionId, attempt])
 
   // Input the host refuses means the stream is gone, even before the host says so.
-  const inputFailed = (reason: unknown): void =>
+  const inputNoticeUntil = useRef(0)
+  const inputFailed = (reason: unknown): void => {
+    if (errorCode(reason) === 'busy') {
+      // A burst of declined keystrokes gets one warning. The video is still live.
+      const now = performance.now()
+      if (now >= inputNoticeUntil.current) {
+        const duration = 3000
+        inputNoticeUntil.current = now + duration
+        toast(t('screen.inputBusy'), undefined, { tone: 'warning', duration })
+      }
+      return
+    }
     setStream((now) => (now.state === 'live' ? { state: 'error', error: refusal(reason) } : now))
+  }
 
   const point = (event: PointerEvent<HTMLCanvasElement> | WheelEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()

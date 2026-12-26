@@ -75,7 +75,9 @@ export class WorkspaceSession {
     let running = false
     let queued = false
     const check = (forced: boolean) => {
-      if (!navigator.onLine || !this.readers.has(check)) return
+      // A private network can reach this origin even when the browser reports offline.
+      // Always consume the initial presence result and keep checking the actual lease.
+      if (!this.readers.has(check)) return
       const now = performance.now()
       if (!forced && now + 50 < next) return
       if (running) {
@@ -157,12 +159,13 @@ export class WorkspaceSession {
         if (old) await this.snapshot()
         await saveDevice({ sessionId: this.identity.sessionId, key })
       }
-      await workspaceWrite(
+      const registered = await workspaceWrite(
         '/device-key',
         'PUT',
         { key: encodeRelayBytes(key.publicKey) },
         this.identity.sessionId,
       )
+      void registered.text().catch(() => {})
       return key
     }).catch((error: unknown) => {
       this.key = null

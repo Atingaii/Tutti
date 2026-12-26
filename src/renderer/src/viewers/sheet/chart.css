@@ -43,30 +43,39 @@
 .sheet-chart__hit {
   fill: transparent;
 }
-.sheet-chart__remove {
+.sheet-chart__action {
   position: absolute;
   top: 6px;
   right: 6px;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   background: var(--bg-surface);
   opacity: 0;
   transition: opacity var(--duration-fast) ease;
 }
-.sheet-chart:hover .sheet-chart__remove,
-.sheet-chart__remove:focus-visible {
+.sheet-chart:hover .sheet-chart__action,
+.sheet-chart__action:focus-visible {
   opacity: 1;
 }
-.sheet-chart__remove:hover {
+@media (hover: none) {
+  .sheet-chart__action {
+    opacity: 1;
+  }
+}
+.sheet-chart__action:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 @media (prefers-reduced-motion: reduce) {
-  .sheet-chart__remove {
+  .sheet-chart__action {
     transition: none;
   }
+}
+
+.sheet-chart__edit {
+  right: calc(var(--control-height-sm) + 2 * var(--spacing));
 }

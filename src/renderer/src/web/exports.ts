@@ -1,6 +1,7 @@
 // Exports of typed artifacts in the web client: the host converts the version, and the browser
 // saves what it made, one file as a download or Markdown with its pictures into a folder.
 
+import { checkArtifactExportPaths, VERSION_BYTES } from '@shared/artifact-files'
 import { EXPORT_EXTENSIONS, EXPORT_TYPES, type ArtifactExportFormat } from '@shared/artifact-types'
 import { safeName } from '@shared/file-name'
 import type { HostLink } from '@shared/remote/link'
@@ -16,7 +17,33 @@ export function canSaveFolder(): boolean {
   )
 }
 
-async function saveFolder(files: { path: string; bytes: ArrayBuffer }[]): Promise<boolean> {
+export interface FolderFile {
+  path: string
+  bytes: ArrayBuffer | string
+}
+
+async function existing<T>(get: () => Promise<T>): Promise<T | null> {
+  try {
+    return await get()
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') return null
+    throw error
+  }
+}
+
+async function writeFile(file: FileSystemFileHandle, bytes: ArrayBuffer | string): Promise<void> {
+  const writable = await file.createWritable()
+  try {
+    await writable.write(bytes)
+    await writable.close()
+  } catch (error) {
+    await writable.abort().catch(() => {})
+    throw error
+  }
+}
+
+/** Ask while the user's click is active, then fetch the entire version before changing the folder. */
+export async function saveFolder(read: () => Promise<FolderFile[]>): Promise<boolean> {
   const picker = (window as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker
   if (!picker) throw new Error('This browser cannot save a folder')
   let root: FileSystemDirectoryHandle
@@ -26,17 +53,39 @@ async function saveFolder(files: { path: string; bytes: ArrayBuffer }[]): Promis
     if (error instanceof DOMException && error.name === 'AbortError') return false
     throw error
   }
-  for (const file of files) {
-    const segments = file.path.split('/')
-    let folder = root
-    for (const name of segments.slice(0, -1)) {
-      folder = await folder.getDirectoryHandle(name, { create: true })
+  const files = await read()
+  checkArtifactExportPaths(files.map((file) => file.path))
+  // The browser commits one file per close. Keep the original bytes until every close succeeds.
+  const undo: (() => Promise<void>)[] = []
+  let remaining = VERSION_BYTES
+  try {
+    for (const file of files) {
+      const segments = file.path.split('/')
+      let folder = root
+      for (const name of segments.slice(0, -1)) {
+        const parent = folder
+        const found = await existing(() => parent.getDirectoryHandle(name))
+        folder = found ?? (await parent.getDirectoryHandle(name, { create: true }))
+        if (!found) undo.push(() => parent.removeEntry(name))
+      }
+      const name = segments.at(-1)!
+      const found = await existing(() => folder.getFileHandle(name))
+      const target = found ?? (await folder.getFileHandle(name, { create: true }))
+      if (found) {
+        const before = await found.getFile()
+        if (before.size > remaining) throw new Error('Choose an empty export folder')
+        const bytes = await before.arrayBuffer()
+        remaining -= bytes.byteLength
+        await writeFile(target, file.bytes)
+        undo.push(() => writeFile(target, bytes))
+      } else {
+        undo.push(() => folder.removeEntry(name))
+        await writeFile(target, file.bytes)
+      }
     }
-    const writable = await (
-      await folder.getFileHandle(segments.at(-1)!, { create: true })
-    ).createWritable()
-    await writable.write(file.bytes)
-    await writable.close()
+  } catch (error) {
+    for (const restore of undo.reverse()) await restore().catch(() => {})
+    throw error
   }
   return true
 }
@@ -65,7 +114,7 @@ export async function exportAs(
     title: string
     files: { path: string; bytes: ArrayBuffer }[]
   }
-  if (files.length > 1) return saveFolder(files)
+  if (files.length > 1) return saveFolder(async () => files)
   const name = `${safeName(title, id)}.${EXPORT_EXTENSIONS[format]}`
   downloadFile(new Blob([files[0]!.bytes], { type: EXPORT_TYPES[format] }), name)
   return true

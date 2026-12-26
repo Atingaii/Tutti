@@ -110,7 +110,9 @@ export interface HostSyncBotPersonaItem {
   name: string
   handle: string
   description: string
-  avatar: Exclude<BotAvatar, { kind: 'image' }>
+  avatar:
+    | Exclude<BotAvatar, { kind: 'image' | 'pack' }>
+    | Pick<Extract<BotAvatar, { kind: 'pack' }>, 'kind' | 'packId' | 'avatarId' | 'palette'>
   agentId: HarnessId
   model: string | null
   effort: string | null

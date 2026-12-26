@@ -18,6 +18,8 @@ import type { Projects } from '../projects'
 import type { ScratchFolders } from '../scratch'
 import { SessionManager, type SessionEvents } from '../sessions'
 import { returnedFile, sessionsFile } from '../storage'
+import { inThreadWorker } from '../testing/thread-worker'
+import { ThreadStore } from '../threads/store'
 
 interface DeferredSideCall {
   sessionId: string
@@ -40,6 +42,7 @@ describe('SessionManager side-chat queue and steer', () => {
   let tmpDir: string
   let projectDir: string
   const managers: SessionManager[] = []
+  const stores: ThreadStore[] = []
 
   beforeEach(async () => {
     tmpDir = await mkdtemp(path.join(tmpdir(), 'tutti-side-queue-'))
@@ -52,10 +55,11 @@ describe('SessionManager side-chat queue and steer', () => {
       manager.shutdown()
       await manager.flush()
     }
+    for (const store of stores.splice(0)) await store.close()
     await rm(tmpDir, { recursive: true, force: true })
   })
 
-  function createHarness(agentId: AgentId = 'codex') {
+  function createHarness(agentId: AgentId = 'codex', threads: ThreadStore | null = null) {
     const calls: DeferredSideCall[] = []
     let latestSide: SideChatView | undefined
     const connection = {
@@ -146,7 +150,7 @@ describe('SessionManager side-chat queue and steer', () => {
       file: sessionsFile(tmpDir, () => {}),
       returned: returnedFile(tmpDir, () => {}),
       portOpen: () => true,
-      threads: null,
+      threads,
       git: () => null,
       settings: () => ({ startModes: {} }) as never,
       events,
@@ -162,6 +166,110 @@ describe('SessionManager side-chat queue and steer', () => {
       patchedSide: () => latestSide,
     }
   }
+
+  it('reuses a blank chat, scopes history to it and rejects stale requests after switching', async () => {
+    const h = createHarness()
+    const { id } = await h.sessions.create({ agentId: 'codex', projectPath: projectDir })
+    await h.sessions.watch(id, 'p1')
+    const first = (await h.side(id))!.chat!.id
+    await expect(h.sessions.sideOpen(id, 'missing')).rejects.toMatchObject({
+      code: 'invalid_params',
+    })
+    await h.sessions.sideAsk(id, 'First', null, null)
+    await until(() => h.calls.length === 1)
+    await expect(h.sessions.sideOpen(id)).rejects.toThrow()
+    h.calls[0]!.resolve({ text: 'Old answer', model: 'actual', synthetic: false })
+    await until(() => h.patchedSide()?.entries[0]?.status === 'answered')
+    const fresh = await h.sessions.sideOpen(id)
+    expect(fresh).not.toBe(first)
+    expect(await h.sessions.sideOpen(id)).toBe(fresh)
+    await h.sessions.sideOpen(id, first)
+    expect((await h.side(id))!.entries[0]?.answeredModel).toBe('actual')
+    expect(await h.sessions.sideOpen(id)).toBe(fresh)
+    expect(h.calls).toHaveLength(1)
+    await expect(
+      h.sessions.sideAsk(id, 'Stale', null, null, 'queue', undefined, undefined, first),
+    ).rejects.toThrow()
+    await expect(h.sessions.sideClear(id, false, first)).rejects.toThrow()
+    await expect(h.sessions.sideOpen(id, 'missing')).rejects.toThrow()
+    await h.sessions.sideAsk(id, 'New', 'passage', null, 'queue', undefined, undefined, fresh)
+    await until(() => h.calls.length === 2)
+    expect(h.calls[1]!.ask).toMatchObject({ history: [], question: '> passage\n\nNew' })
+    h.calls[1]!.resolve({ text: 'New answer', synthetic: false })
+    await until(() => h.patchedSide()?.entries[0]?.answer === 'New answer')
+    await h.sessions.sideOpen(id, first)
+    await h.sessions.sideAsk(id, 'Follow-up', null, null)
+    await until(() => h.calls.length === 3)
+    expect(h.calls[2]!.ask.history).toEqual([{ question: 'First', answer: 'Old answer' }])
+    h.calls[2]!.resolve({ text: 'Follow-up answer', synthetic: false })
+  })
+
+  it('pages the entire side history across a clear and undo without growing the live window', async () => {
+    const h = createHarness()
+    const { id } = await h.sessions.create({ agentId: 'codex', projectPath: projectDir })
+    await h.sessions.watch(id, 'p1')
+    const expected = Array.from({ length: 103 }, (_, index) => `Answer ${index}`)
+    for (const [index, text] of expected.entries()) {
+      await h.sessions.sideAsk(id, `Question ${index}`, null, null)
+      await until(() => h.calls.length === index + 1)
+      h.calls[index]!.resolve({ text, synthetic: false })
+      await until(() => h.patchedSide()?.entries.at(-1)?.answer === text)
+    }
+    const original = (await h.side(id))!
+    expect(original.entries).toHaveLength(50)
+    expect(original.chat!.older).toBe(true)
+    const chatId = original.chat!.id
+    const cursor = original.entries[0]!.id
+    await h.sessions.sideClear(id, false, chatId)
+    await expect(h.sessions.sidePage(id, chatId, cursor)).rejects.toThrow()
+    await h.sessions.sideClear(id, true, chatId)
+    const middle = await h.sessions.sidePage(id, chatId, cursor)
+    expect(middle.older).toBe(true)
+    const oldest = await h.sessions.sidePage(id, chatId, middle.entries[0]!.id)
+    expect(oldest.older).toBe(false)
+    const all = [...oldest.entries, ...middle.entries, ...(await h.side(id))!.entries]
+    expect(all.map((entry) => entry.answer)).toEqual(expected)
+    expect((await h.sessions.snapshot(id)).entries).toEqual([])
+  }, 15_000)
+
+  it('restores separate side histories from the parent database without starting another turn', async () => {
+    const openThreads = () => {
+      const store = new ThreadStore({
+        file: path.join(tmpDir, 'state', 'threads.db'),
+        createWorker: inThreadWorker,
+        log: () => {},
+      })
+      stores.push(store)
+      return store
+    }
+    const h = createHarness('codex', openThreads())
+    await h.sessions.load()
+    const { id } = await h.sessions.create({ agentId: 'codex', projectPath: projectDir }, 'p1')
+    h.sessions.watch(id, 'p1')
+    await h.sessions.open(id)
+    await h.sessions.prompt(id, [{ type: 'text', text: 'Main conversation' }], 'p1')
+    await h.sessions.sideAsk(id, 'Saved question', null, null)
+    await until(() => h.calls.length === 1)
+    h.calls[0]!.resolve({ text: 'Saved answer', synthetic: false })
+    await until(() => h.patchedSide()?.entries[0]?.answer === 'Saved answer')
+    const original = (await h.side(id))!.chat!.id
+    const next = await h.sessions.sideOpen(id)
+    h.sessions.shutdown()
+    await h.sessions.flush()
+    managers.pop()
+    await stores.pop()!.close()
+
+    const restarted = createHarness('codex', openThreads())
+    await restarted.sessions.load()
+    expect((await restarted.side(id))!.chat?.id).toBe(next)
+    expect((await restarted.side(id))!.entries).toEqual([])
+    await restarted.sessions.sideOpen(id, original)
+    expect((await restarted.side(id))!.entries[0]?.answer).toBe('Saved answer')
+    expect(restarted.calls).toHaveLength(0)
+    const main = await restarted.sessions.snapshot(id)
+    expect(main.entries.filter((entry) => entry.kind === 'user')).toHaveLength(1)
+    expect(JSON.stringify(main.entries)).not.toContain('Saved answer')
+  })
 
   it('queues side questions while answering and drains them sequentially with prior history', async () => {
     const h = createHarness('codex')

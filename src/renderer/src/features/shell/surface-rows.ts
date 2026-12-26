@@ -19,7 +19,7 @@ import { isSummaryBotWorkReadOnly, useBotWorkReadOnly } from '@renderer/stores/b
 import { KIND_ICON } from '@renderer/features/artifacts/kinds'
 import { languageText } from '@renderer/features/plugin-views/plugin-text'
 import { artifactKind } from '@renderer/features/artifacts/model'
-import { threadArtifacts, type BoardArtifact } from '@renderer/features/board/board-model'
+import { useSessionArtifacts } from '@renderer/features/board/use-session-artifacts'
 import { REQUESTS_ICON } from '@renderer/features/requests/icon'
 import { readsModelRequests } from '@renderer/features/requests/support'
 import { countSwarmActivity } from '@shared/swarm'
@@ -27,18 +27,16 @@ import { SWARM_ICON } from '@renderer/features/swarm/swarm-icon'
 import { useSwarmContext } from '@renderer/features/swarm/use-swarm'
 import { useSwarmApprovals } from '@renderer/features/swarm/use-swarm-approvals'
 import { useSessionView } from '@renderer/features/session/use-thread'
-import { hintArtifactHost, sessionHost } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { isWeb } from '@renderer/lib/platform'
 import { useFormattedShortcut } from '@renderer/lib/shortcuts'
-import { artifactStanding, useArtifactsStore } from '@renderer/stores/artifacts'
+import { useArtifactsStore } from '@renderer/stores/artifacts'
 import { useDevicesStore } from '@renderer/stores/devices'
 import { useTerminalAllowed } from '@renderer/stores/hosts'
 import { usePluginSurfaces, type PluginSurface } from '@renderer/stores/plugin-surfaces'
 import { hostOfSession, useSessionsStore } from '@renderer/stores/sessions'
 import { openSideChat } from '@renderer/stores/side-chat'
 import { createTerminal } from '@renderer/stores/terminals'
-import { useThreadsStore } from '@renderer/stores/threads'
 import {
   botOfPanel,
   isBoardFloatingNow,
@@ -103,10 +101,6 @@ const ROWS: { id: SurfaceRowId; key: string | null; group: 0 | 1 }[] = [
   { id: 'requests', key: 'R', group: 1 },
   { id: 'computer', key: 'C', group: 1 },
 ]
-
-/** How many of the session's artifacts the list offers; the board lists them all. */
-const LISTED_ARTIFACTS = 6
-const NO_ARTIFACTS: BoardArtifact[] = []
 
 const OFF_TEXT = {
   terminal: 'surfaces.list.off.terminal',
@@ -232,47 +226,21 @@ export interface ArtifactChoice {
   icon: IconSvgElement
 }
 
-/** The session's artifacts for the list: the newest first, the first few. */
+/** All the session's live artifacts, newest first. */
 export function useArtifactChoices(panel: string): ArtifactChoice[] {
   const sessionId = panelSession(panel)
-  const written = useThreadsStore((s) => {
-    const state = sessionId ? s.replicas[sessionId]?.state : undefined
-    return state ? threadArtifacts(state) : NO_ARTIFACTS
-  })
-  const titles = useThreadsStore(
-    useShallow((s) => {
-      const byId = sessionId ? s.replicas[sessionId]?.state?.byId : undefined
-      return written.map(({ entryId }) => {
-        const entry = byId?.[entryId]
-        return entry?.kind === 'artifact' ? entry.title : ''
-      })
-    }),
+  const summary = useSessionsStore((s) => (sessionId ? s.byId[sessionId] : undefined))
+  const { artifacts } = useSessionArtifacts(sessionId, summary)
+  const current = useArtifactsStore(
+    useShallow((s) => artifacts.map((a) => s.list?.find((other) => other.id === a.artifactId))),
   )
-  const sessionSummaryHost = useSessionsStore((s) => {
-    const session = sessionId ? s.byId[sessionId] : undefined
-    return session ? hostOfSession(session) : null
-  })
-  const sessionHostId = sessionId ? (sessionHost(sessionId) ?? sessionSummaryHost) : null
-  if (sessionHostId !== null) {
-    for (const artifact of written) hintArtifactHost(artifact.artifactId, sessionHostId)
-  }
-  const live = useArtifactsStore(
-    useShallow((s) =>
-      written.flatMap((artifact, index) => {
-        if (artifactStanding(s, artifact.artifactId) !== 'live') return []
-        const summary = s.list?.find((other) => other.id === artifact.artifactId)
-        const kind = summary ? artifactKind(summary) : null
-        return [`${index}\n${summary?.title ?? ''}\n${kind ?? ''}`]
-      }),
-    ),
-  )
-  return live.slice(0, LISTED_ARTIFACTS).map((line) => {
-    const [index, title, kind] = line.split('\n')
-    const artifact = written[Number(index)]!
+  return artifacts.map((artifact, index) => {
+    const latest = current[index]
+    const kind = latest ? artifactKind(latest) : null
     return {
       id: artifact.artifactId,
-      title: title || titles[Number(index)] || '',
-      icon: kind ? KIND_ICON[kind as keyof typeof KIND_ICON] : ShapesIcon,
+      title: latest?.title ?? artifact.title,
+      icon: kind ? KIND_ICON[kind] : ShapesIcon,
     }
   })
 }

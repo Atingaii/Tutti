@@ -2,8 +2,10 @@
 
 import { InformationCircleIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import { isTurnUsageDisplay } from '@shared/settings'
 import type { AgentId, TurnModelUsage, TurnUsage } from '@shared/thread'
 import {
+  formatTurnUsageTrigger,
   isSubscriptionAccount,
   summarizeTurnUsage,
   turnModelCacheHitRate,
@@ -14,6 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui
 import { useTokenUnit } from '@renderer/hooks/use-token-unit'
 import { exactCount, exactTurnCost, percent, tokens, turnCost } from '@renderer/lib/format'
 import { agentsOn, useAgentsStore } from '@renderer/stores/agents'
+import { useSettingsStore } from '@renderer/stores/settings'
 
 function formatDisplayedCost(amount: number, estimated: boolean, exact = false): string {
   const formatted = exact ? exactTurnCost(amount) : turnCost(amount)
@@ -56,18 +59,19 @@ export function TurnUsageTrigger({
   const { t } = useTranslation('session')
   const tokenUnit = useTokenUnit()
   const subscription = useTurnSubscription(usage, agentId, hostId)
-  const totals = summarizeTurnUsage(usage)
-  if (usage.models.length === 0 || totals.totalTokens <= 0) return null
-
-  const hasCost = usage.costUsd !== null
-  const triggerText = hasCost
-    ? formatDisplayedCost(usage.costUsd!, subscription)
-    : t('turnUsage.tokensShort', { tokens: tokens(totals.totalTokens, tokenUnit) })
-  const triggerTitle = hasCost
-    ? subscription
-      ? `${formatDisplayedCost(usage.costUsd!, true, true)} · ${t('turnUsage.subscriptionNote')}`
-      : formatDisplayedCost(usage.costUsd!, false, true)
-    : `${exactCount(totals.totalTokens)} · ${t('turnUsage.noPrice')}`
+  const display = useSettingsStore((s) => s.settings.usage.turnDisplay)
+  const summary = formatTurnUsageTrigger({
+    usage,
+    display: isTurnUsageDisplay(display) ? display : 'cost',
+    subscription,
+    formatTokens: (total) => t('turnUsage.tokensShort', { tokens: tokens(total, tokenUnit) }),
+    formatExactTokens: exactCount,
+    formatCost: formatDisplayedCost,
+    noPriceLabel: t('turnUsage.noPrice'),
+    subscriptionNote: t('turnUsage.subscriptionNote'),
+  })
+  if (!summary) return null
+  const { text: triggerText, title: triggerTitle } = summary
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>

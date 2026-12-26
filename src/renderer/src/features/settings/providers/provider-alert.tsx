@@ -110,6 +110,11 @@ export function ProviderErrorAlert({
           title: t('providers.errors.authForbiddenTitle'),
           detail: t('providers.errors.authForbiddenDetail', { console: consoleLabel }),
         }
+      case 'region_unavailable':
+        return {
+          title: t('providers.errors.regionUnavailableTitle'),
+          detail: t('providers.errors.regionUnavailableDetail'),
+        }
       case 'insufficient_balance':
         return {
           title: t('providers.errors.insufficientBalanceTitle'),
@@ -146,7 +151,9 @@ export function ProviderErrorAlert({
   })()
 
   const serverDetail =
-    errorKind === 'auth_forbidden' ? extractReadableServerError(rawMessage) : null
+    errorKind === 'auth_forbidden' || errorKind === 'region_unavailable'
+      ? extractReadableServerError(rawMessage)
+      : null
 
   const consoleHref = consoleUrl || dashboardUrl || null
   const topUpHref = dashboardUrl || consoleUrl || null
@@ -202,7 +209,7 @@ export function ProviderErrorAlert({
               {t('providers.errors.actionEditAddress')}
             </SetButton>
           )}
-        {errorKind === 'timeout' && (
+        {(errorKind === 'timeout' || errorKind === 'region_unavailable') && (
           <SetButton
             size="sm"
             variant="ghost"

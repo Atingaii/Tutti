@@ -19,9 +19,16 @@ import {
 } from 'node:fs/promises'
 import path from 'node:path'
 import {
-  AVATAR_PACK_MAX_IMAGE_BYTES,
+  avatarDataUrl,
+  isPackAvatarFileName,
+  packAvatarFileName,
+  writeAvatarFiles,
+} from './avatar-transfer'
+import type { ReadPackAvatarResult } from './avatar-packs'
+import { BOT_AVATAR_EXT, sniffBotAvatarMime } from '@shared/bot-avatar-image'
+import {
   AVATAR_PACK_STATES,
-  type AvatarPackImageMime,
+  validateAvatarAssetBytes,
   type AvatarPackState,
 } from '@shared/avatar-packs'
 import {
@@ -67,6 +74,7 @@ import {
   normalizeBotChats,
   type Bot,
   type BotAuthorizedHost,
+  type BotAvatar,
   type BotAvatarMimeType,
   type BotGrant,
   type BotGrantLevel,
@@ -100,24 +108,18 @@ import { writeFileAtomic, type LogFn } from '../storage'
 /** Bot ID validation pattern preventing path traversal. */
 export const BOT_ID_RE = /^bot-[a-z0-9]{6,24}$/
 
-const AVATAR_EXT: Record<BotAvatarMimeType, string> = {
-  'image/webp': 'webp',
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-}
-
-const PACK_AVATAR_EXT: Record<AvatarPackImageMime, string> = {
-  'image/webp': 'webp',
-  'image/png': 'png',
-  'image/svg+xml': 'svg',
-}
-
-const MIME_BY_EXT: Record<string, BotAvatarMimeType | 'image/svg+xml'> = {
-  '.webp': 'image/webp',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
+export function packAvatarFiles(files: ReadPackAvatarResult['files']) {
+  const stateFiles: Partial<Record<AvatarPackState, string>> = {}
+  for (const state of AVATAR_PACK_STATES) {
+    const entry = files[state]
+    if (!entry) continue
+    if (!validateAvatarAssetBytes(entry.bytes, entry.mime).ok) {
+      throw invalidParams('Invalid avatar image.')
+    }
+    stateFiles[state] = packAvatarFileName(state, entry.mime, entry.bytes)
+  }
+  if (!stateFiles.idle) throw invalidParams('The avatar has no idle image.')
+  return { file: stateFiles.idle, stateFiles }
 }
 
 /** Bot limits schema 版本：v2 起四项防跑飞限额默认全为 null（无限制），按需开启。 */
@@ -1449,6 +1451,7 @@ function parseRequest(raw: unknown): BotRequest | null {
     ...(isTime(o.askedAt) ? { askedAt: o.askedAt } : {}),
     ...(isTime(o.releasedAt) ? { releasedAt: o.releasedAt } : {}),
     ...(isTime(o.cutAt) ? { cutAt: o.cutAt } : {}),
+    ...(o.status === 'running' && isTime(o.continuesAt) ? { continuesAt: o.continuesAt } : {}),
     ...(isTime(o.reconnectedAt) ? { reconnectedAt: o.reconnectedAt } : {}),
     ...(typeof o.interruptions === 'number' &&
     Number.isInteger(o.interruptions) &&
@@ -2380,7 +2383,7 @@ export class BotStorage {
     await rm(this.botDir(botId), { recursive: true, force: true })
   }
 
-  /** Saves an uploaded custom avatar after validating MIME type and <= 64 KB limit. */
+  /** Saves an uploaded custom avatar after checking the image header and size. */
   async saveAvatar(
     botId: string,
     mimeType: BotAvatarMimeType,
@@ -2394,13 +2397,15 @@ export class BotStorage {
     if (bytes.byteLength === 0 || bytes.byteLength > BOT_AVATAR_MAX_BYTES) {
       throw new Error(`Avatar image must be between 1 byte and ${BOT_AVATAR_MAX_BYTES} bytes`)
     }
+    const actualMime = sniffBotAvatarMime(bytes)
+    if (!actualMime) throw new Error('Unsupported avatar image format')
     const dir = this.botDir(botId)
     await mkdir(dir, { recursive: true })
-    const fileName = `avatar.${AVATAR_EXT[mimeType]}`
+    const fileName = `avatar.${BOT_AVATAR_EXT[actualMime]}`
     const target = path.join(dir, fileName)
     await writeFile(target, bytes)
     // Remove stale avatar files left behind under other extensions.
-    for (const ext of Object.values(AVATAR_EXT)) {
+    for (const ext of Object.values(BOT_AVATAR_EXT)) {
       const other = `avatar.${ext}`
       if (other !== fileName) {
         await rm(path.join(dir, other), { force: true }).catch(() => {})
@@ -2409,59 +2414,42 @@ export class BotStorage {
     return fileName
   }
 
-  /**
-   * Copies 1–5 expression state assets from an installed avatar pack into the Bot folder so
-   * removing the pack later or migrating the Bot never breaks its avatar.
-   */
-  async savePackAvatarFiles(
+  /** A pending config or failed write must leave the current avatar readable. */
+  async savePackAvatarFiles(botId: string, files: ReadPackAvatarResult['files']) {
+    const saved = packAvatarFiles(files)
+    const images = AVATAR_PACK_STATES.flatMap((state) => {
+      const fileName = saved.stateFiles[state]
+      return fileName ? [{ fileName, bytes: files[state]!.bytes }] : []
+    })
+    await writeAvatarFiles(this.botDir(botId), images)
+    return saved
+  }
+
+  async removeReplacedPackFiles(
     botId: string,
-    files: Partial<Record<AvatarPackState, { mime: AvatarPackImageMime; bytes: Uint8Array }>>,
-  ): Promise<{ file: string; stateFiles: Partial<Record<AvatarPackState, string>> }> {
-    if (!files.idle || files.idle.bytes.byteLength === 0) {
-      throw new Error('Avatar pack character is missing an idle image')
+    previous: BotAvatar,
+    next: BotAvatar,
+  ): Promise<void> {
+    if (previous.kind !== 'pack' || previous === next) return
+    const stale = new Set([previous.file, ...Object.values(previous.stateFiles ?? {})])
+    if (next.kind === 'image' || next.kind === 'pack') stale.delete(next.file)
+    if (next.kind === 'pack') {
+      for (const name of Object.values(next.stateFiles ?? {})) stale.delete(name)
     }
+    if (!stale.size) return
     const dir = this.botDir(botId)
-    await mkdir(dir, { recursive: true })
-    const written = new Set<string>()
-    const stateFiles: Partial<Record<AvatarPackState, string>> = {}
-    for (const st of AVATAR_PACK_STATES) {
-      const entry = files[st]
-      if (!entry) continue
-      if (entry.bytes.byteLength === 0 || entry.bytes.byteLength > AVATAR_PACK_MAX_IMAGE_BYTES) {
-        throw new Error(
-          `Avatar state image ${st} exceeds the ${AVATAR_PACK_MAX_IMAGE_BYTES} byte limit`,
-        )
-      }
-      const ext = PACK_AVATAR_EXT[entry.mime]
-      if (!ext) throw new Error(`Unsupported avatar image format: ${entry.mime}`)
-      const fileName = `avatar-${st}.${ext}`
-      await writeFile(path.join(dir, fileName), entry.bytes)
-      written.add(fileName)
-      stateFiles[st] = fileName
-    }
-    const existing = await readdir(dir).catch(() => [])
-    for (const name of existing) {
-      if ((name.startsWith('avatar.') || name.startsWith('avatar-')) && !written.has(name)) {
+    if (!(await lstat(this.botsRoot).catch(() => null))?.isDirectory()) return
+    if (!(await lstat(dir).catch(() => null))?.isDirectory()) return
+    for (const name of stale) {
+      if (isPackAvatarFileName(name)) {
         await rm(path.join(dir, name), { force: true }).catch(() => {})
       }
     }
-    return { file: stateFiles.idle!, stateFiles }
   }
 
   /** Reads a local custom or copied pack avatar image as a data URL for renderer display. */
   async readAvatarDataUrl(botId: string, fileName: string): Promise<string | null> {
-    if (!/^[a-z0-9._-]+$/i.test(fileName)) return null
-    const ext = path.extname(fileName).toLowerCase()
-    const mime = MIME_BY_EXT[ext]
-    if (!mime) return null
-    try {
-      const bytes = await readFile(path.join(this.botDir(botId), fileName))
-      if (bytes.byteLength === 0 || bytes.byteLength > AVATAR_PACK_MAX_IMAGE_BYTES) return null
-      return `data:${mime};base64,${bytes.toString('base64')}`
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw error
-    }
+    return avatarDataUrl(this.botDir(botId), fileName)
   }
 
   /** Loads the Home Host local dispatch ledger and offline pending queue. */

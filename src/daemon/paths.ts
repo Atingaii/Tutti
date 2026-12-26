@@ -1,4 +1,12 @@
+import os from 'node:os'
 import path from 'node:path'
+
+export class DaemonPathError extends Error {}
+
+export function daemonHome(home = os.homedir()): string {
+  if (!path.isAbsolute(home)) throw new DaemonPathError('HOME must be an absolute path')
+  return home
+}
 
 /** Names a data folder in place of the default, for tests and development. */
 export const DATA_ENV = 'KETTU_DAEMON_DATA'
@@ -8,7 +16,7 @@ export interface DataPathInput {
   home: string
   env: NodeJS.ProcessEnv
   /** Where a relative override is resolved from. */
-  cwd: string
+  cwd?: string
 }
 
 /**
@@ -16,8 +24,18 @@ export interface DataPathInput {
  * host of its own, with its own identity and sessions.
  */
 export function dataPath({ platform, home, env, cwd }: DataPathInput): string {
+  daemonHome(home)
   const override = env[DATA_ENV]?.trim()
-  if (override) return path.resolve(cwd, override)
+  if (override) {
+    if (path.isAbsolute(override)) return path.resolve(override)
+    try {
+      return path.resolve(cwd ?? process.cwd(), override)
+    } catch {
+      throw new DaemonPathError(
+        `Cannot resolve relative ${DATA_ENV}. Change directory or use an absolute path.`,
+      )
+    }
+  }
   if (platform === 'darwin') {
     return path.join(home, 'Library', 'Application Support', 'Kettu Daemon')
   }
@@ -55,8 +73,9 @@ export function logPath(data: string): string {
  * in place of the default, so a test or development run keeps to its own.
  */
 export function logFolderPath({ platform, home, env, cwd }: DataPathInput): string {
+  daemonHome(home)
   const override = env[DATA_ENV]?.trim()
-  if (override) return path.join(path.resolve(cwd, override), 'logs')
+  if (override) return path.join(dataPath({ platform, home, env, cwd }), 'logs')
   if (platform === 'darwin') return path.join(home, 'Library', 'Logs', 'Kettu Daemon')
   const xdg = env.XDG_STATE_HOME?.trim()
   return path.join(

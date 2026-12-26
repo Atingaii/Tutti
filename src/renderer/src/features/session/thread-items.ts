@@ -7,7 +7,7 @@ import {
 } from '@shared/thread'
 import { isArtifactWrite } from './entries/artifact-writes'
 import { isQuietSwarmTool } from './entries/agy-tools'
-import { isCompletedImageGenerationTool } from './entries/row-pictures'
+import { drawingOfEntry } from './entries/row-pictures'
 import { workflowCardOf } from './entries/workflow-tools'
 import { FOLDED_LINES, FOLD_OVER } from './markdown/code-meta'
 
@@ -100,6 +100,7 @@ function charOf(entry: ThreadEntry | undefined): string {
     return 'o'
   }
   if (entry.permission) return 'w'
+  if (entry.drawingOf !== undefined) return 'x'
   // An answered request keeps its folded card, so it stands on its own as the request did; a
   // routine's own answer is the routine's, and folds as work.
   const result = entry.permissionResult
@@ -540,7 +541,12 @@ export function estimateOf(item: Item, byId: Record<string, ThreadEntry> | undef
     const base = item.type === 'run' ? 28 : 32
     if (!byId) return base
     // Reserve a landscape preview until the virtualizer can measure the actual image.
-    return item.ids.some((id) => isCompletedImageGenerationTool(byId[id])) ? base + 360 : base
+    return item.ids.some((id) => {
+      const entry = byId[id]
+      return entry?.kind === 'tool' && drawingOfEntry(entry)
+    })
+      ? base + 360
+      : base
   }
   if (item.type === 'group' || item.type === 'status') return 24
   if (item.type === 'reply') {

@@ -61,7 +61,7 @@ import {
   type MapperOutput,
   type SubagentState,
 } from '../../session-updates'
-import { CARRIED_DATA_LIMIT, cachedInInput, normalizeUsageCost } from '../mapper'
+import { CARRIED_DATA_LIMIT, cachedInInput, embeddedImage, normalizeUsageCost } from '../mapper'
 import type { V2TerminalTracker } from './terminals'
 
 class Output implements MapperOutput {
@@ -114,6 +114,8 @@ export function mapV2ContentRef(block: acp.ContentBlock): ContentRef {
   if (acp.ContentBlock.isResource(block)) {
     const { resource } = block
     const kind = /^(audio|video)\//i.exec(resource.mimeType ?? '')?.[1]?.toLowerCase()
+    const image = embeddedImage(resource)
+    if (image) return image
     if ('blob' in resource && resource.mimeType && (kind === 'audio' || kind === 'video')) {
       return carriedRef(kind, resource.mimeType, resource.blob, uriName(resource.uri))
     }

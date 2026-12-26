@@ -231,11 +231,13 @@ export const MessageOutline = memo(function MessageOutline({
   jumps: ThreadJumps
 }) {
   const { t } = useTranslation('session')
-  const { rows, opened, refresh } = useOutline(sessionId)
+  const { rows, totalTurns, opened, refresh } = useOutline(sessionId)
   const marks = useBookmarks(sessionId)
   const [onlySaved, filterSaved] = useState(false)
   const [back, setBack] = useState<OutlineRow[]>([])
   const [ahead, setAhead] = useState<OutlineRow[]>([])
+  const hasHeader = totalTurns !== null || marks.length > 0 || back.length > 0 || ahead.length > 0
+  const headerHeight = hasHeader ? LIST_ROW : 0
   const currentJump = useRef(0)
   useEffect(() => {
     if (!marks.length) filterSaved(false)
@@ -698,13 +700,14 @@ export const MessageOutline = memo(function MessageOutline({
     const railEl = rail.current
     if (!railEl || rows.length === 0) return
     const railTop = railEl.getBoundingClientRect().top
-    const total = 2 * LIST_PAD + rows.length * LIST_ROW
+    const total = headerHeight + 2 * LIST_PAD + rows.length * LIST_ROW
     const listHeight = Math.min(total, maxList)
     const bounds = resolveBounds(railTop, listHeight)
     const targetY = railTop + messageOffset(index, rows.length, dashes, around)
     const aligned = alignOutlineList({
       index,
       rowCount: rows.length,
+      headerHeight,
       maxList,
       targetY,
       boundTop: bounds.top,
@@ -751,13 +754,14 @@ export const MessageOutline = memo(function MessageOutline({
       state.targetTop += shift
     }
 
-    const total = 2 * LIST_PAD + rows.length * LIST_ROW
+    const total = headerHeight + 2 * LIST_PAD + rows.length * LIST_ROW
     const listHeight = Math.min(total, maxList)
     const bounds = resolveBounds(railTop, listHeight)
     const targetY = railTop + messageOffset(index, rows.length, dashes, around)
     const aligned = alignOutlineList({
       index,
       rowCount: rows.length,
+      headerHeight,
       maxList,
       targetY,
       boundTop: bounds.top,
@@ -969,8 +973,13 @@ export const MessageOutline = memo(function MessageOutline({
             }}
           >
             <GlideHighlight />
-            {(marks.length > 0 || back.length > 0 || ahead.length > 0) && (
-              <div className="sticky top-0 z-10 flex items-center gap-1 border-b bg-popover px-1 py-1 text-xs">
+            {hasHeader && (
+              <div className="sticky top-0 z-10 flex h-8 items-center gap-1 border-b bg-popover px-1 py-1 text-xs">
+                {totalTurns !== null && (
+                  <span className="ks-outline__count px-1">
+                    {t('thread.outline.totalTurns', { count: totalTurns })}
+                  </span>
+                )}
                 {marks.length > 0 &&
                   [false, true].map((saved) => (
                     <button
@@ -1050,6 +1059,7 @@ export const MessageOutline = memo(function MessageOutline({
           onOpenChange={onCardOpenChange}
           anchor={cardAnchor}
           rows={rows}
+          totalTurns={totalTurns}
           matches={matches}
           words={words}
           query={query}

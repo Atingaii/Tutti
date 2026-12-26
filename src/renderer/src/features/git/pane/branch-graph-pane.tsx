@@ -69,6 +69,7 @@ import {
   resolveActiveRepository,
   sameRepoPath,
 } from '@renderer/stores/project-repos'
+import { usePanelProjectOwner } from '@renderer/stores/panel-owner'
 import { useProjectsStore } from '@renderer/stores/projects'
 import { panelSession } from '@renderer/stores/view'
 import {
@@ -296,7 +297,10 @@ export default function BranchGraphPane({
 }) {
   const { t } = useTranslation('git')
   const sessionId = panelSession(panel)
-  const ownerProject = useProjectsStore((s) => findProjectForRepoPath(s.projects, panelProjectPath))
+  const projectOwner = usePanelProjectOwner(panel)
+  const ownerProject = useProjectsStore((s) =>
+    findProjectForRepoPath(s.projects, panelProjectPath, projectOwner),
+  )
   const ownerPath = ownerProject?.path ?? null
   const summaries = useGitStore((s) => (ownerPath ? s.repositories[ownerPath] : undefined))
   const selectedRepo = useGitStore((s) => (ownerPath ? s.selectedRepo[ownerPath] : undefined))

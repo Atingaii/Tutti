@@ -2147,6 +2147,71 @@ describe('DesktopLocalSyncAdapter 回归修复验证 (#5173, #5175, #5176, #5177
     }
   })
 
+  it('keeps managed skill projects local when syncing references and custom files', async () => {
+    const settings = await SettingsStore.load(root)
+    const projects = { mode: 'only', paths: [path.join(root, 'only-here')] }
+    const ref = {
+      id: 'github:owner/repo',
+      name: 'review',
+      source: 'github' as const,
+      origin: 'https://github.com/owner/repo',
+      description: 'Review',
+      agents: 'all' as const,
+      on: true,
+      version: '1',
+    }
+    const custom = {
+      id: 'local:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      name: 'local-guide',
+      description: 'Guide',
+      agents: 'all' as const,
+      on: true,
+    }
+    const managedDir = path.join(root, 'local-guide')
+    settings.update({
+      marketplace: {
+        skills: [
+          { ...ref, projects },
+          { ...custom, source: 'local', origin: managedDir, version: null, projects },
+        ],
+      },
+    })
+    const adapter = new DesktopLocalSyncAdapter({
+      userDataPath: root,
+      settings,
+      agentHost: {
+        readSnapshot: async () => null,
+        applyChanges: async () => ({
+          appliedCustomSkills: [{ ...custom, originalId: custom.id, managedDir, on: false }],
+          warnings: [],
+        }),
+      },
+    })
+    const exported = exportPortableWorkspace(await adapter.readLocalInput())
+    expect(exported.skills[`ref:${ref.id}`]).not.toHaveProperty('projects')
+    await adapter.applyRemoteChanges({
+      settings: {},
+      upserts: [
+        {
+          domain: 'skills',
+          itemId: `ref:${ref.id}`,
+          value: { kind: 'ref', ...ref, version: '2' },
+        },
+        {
+          domain: 'skills',
+          itemId: `custom:${custom.id}`,
+          value: { kind: 'custom', ...custom, on: false, files: [] },
+        },
+      ],
+      deletes: [],
+    })
+    expect(settings.get().marketplace.skills).toMatchObject([
+      { id: ref.id, projects, version: '2' },
+      { id: custom.id, projects, on: false },
+    ])
+    await settings.flush()
+  })
+
   it('#5177: 应用远端 MCP 服务器更新时保留本机 projects、importedFrom 与 importedWith', async () => {
     const dir = path.join(root, 'mcp-preserve')
     const settings = await SettingsStore.load(dir)

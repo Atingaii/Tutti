@@ -125,15 +125,34 @@ export function isMultiRepoProject(
   return projectGitRepositories(project).length > 1
 }
 
+/** Whether `folderPath` is one of the project's folders or a repository found in them. */
+function projectHasRepoPath(
+  project: Pick<Project, 'path' | 'folders' | 'repositories'>,
+  folderPath: string,
+): boolean {
+  return (
+    sameRepoPath(project.path, folderPath) ||
+    (project.folders?.some((folder) => sameRepoPath(folder, folderPath)) ?? false) ||
+    (project.repositories?.some((repo) => sameRepoPath(repo.path, folderPath)) ?? false)
+  )
+}
+
 /**
  * Finds the project that owns `folderPath` directly (primary path or added folders) or contains it
- * as one of its discovered repositories.
+ * as one of its discovered repositories. `startedFrom`, the project of the session that works
+ * there, is the one when it has the folder too.
  */
 export function findProjectForRepoPath(
   projects: readonly Project[],
   folderPath: string | null | undefined,
+  startedFrom?: string | null,
 ): Project | undefined {
   if (!folderPath) return undefined
+  if (startedFrom) {
+    const project = projects.find((p) => sameRepoPath(p.path, startedFrom))
+    // The sidebar may regroup an unlinked session. Its tools still belong to the original owner.
+    return project && projectHasRepoPath(project, folderPath) ? project : undefined
+  }
   const direct =
     projects.find((p) => sameRepoPath(p.path, folderPath)) ??
     projects.find((p) => p.folders?.some((f) => sameRepoPath(f, folderPath))) ??

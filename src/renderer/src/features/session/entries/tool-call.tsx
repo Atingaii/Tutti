@@ -28,7 +28,7 @@ import { FileAccessDoneBadge } from './file-access-entry'
 import { GeneratedImageGallery } from './generated-images'
 import { thoughtTitle, toolLabel } from './helpers'
 import { MemoryStep } from './memory-entry'
-import { entryPictures, isCompletedImageGenerationTool } from './row-pictures'
+import { drawingOfEntry, entryPictures, generatedImages } from './row-pictures'
 import { RowThumbs } from './row-thumbs'
 import { ThoughtTranslationHeaderAction } from './thought-translation'
 import { ThoughtBody, ToolBody, ToolSummary } from './tool-call-parts'
@@ -251,9 +251,21 @@ export function StepCard({
     onOpenChange,
   }
   if (entry.kind === 'tool') {
-    const label = toolLabel(entry, projectPath, entry.status === 'completed')
-    const generated = isCompletedImageGenerationTool(entry)
-    const pictures = generated && rail ? [] : entryPictures(entry, projectPath)
+    const drawing = drawingOfEntry(entry)
+    const pictures = drawing ? [] : entryPictures(entry, projectPath)
+    const generated = drawing && !rail ? generatedImages(entry, projectPath) : []
+    const made = drawing?.state === 'done' ? entryPictures(entry, projectPath).length : 0
+    const label = drawing
+      ? {
+          verb:
+            made > 0
+              ? t('drawing.made', { count: made })
+              : drawing.state === 'drawing'
+                ? t('drawing.makingMany', { count: drawing.count ?? 1 })
+                : t('drawing.make'),
+          target: drawing.prompt,
+        }
+      : toolLabel(entry, projectPath, entry.status === 'completed')
     if (note === undefined && deniedOnItsOwn) {
       note = t('permission.answer.deniedOutsideScope')
     } else if (note === undefined && scopedBy === 'bot') {
@@ -285,21 +297,40 @@ export function StepCard({
           name={label.verb ?? label.target ?? entry.title}
           summary={summaryNode}
           trail={
-            !generated && pictures.length > 0 ? (
+            pictures.length > 0 ? (
               <RowThumbs sessionId={sessionId} pictures={pictures} />
             ) : undefined
           }
         >
           {toolHasBody(entry, projectPath) ? (
             opened ? (
-              <ToolBody sessionId={sessionId} entryId={entry.id} projectPath={projectPath} />
+              <>
+                {drawing && (drawing.prompt || drawing.server || drawing.model) && (
+                  <div
+                    className="space-y-1 text-xs break-words text-muted-foreground"
+                    data-search-body=""
+                  >
+                    {drawing.prompt && drawing.prompt !== entry.description && (
+                      <p>{drawing.prompt}</p>
+                    )}
+                    {(drawing.server || drawing.model) && (
+                      <p>
+                        {[drawing.server, drawing.model]
+                          .filter(Boolean)
+                          .join(t('summary.separator'))}
+                      </p>
+                    )}
+                  </div>
+                )}
+                <ToolBody sessionId={sessionId} entryId={entry.id} projectPath={projectPath} />
+              </>
             ) : null
           ) : (
             false
           )}
         </ToolCallCard>
-        {generated && !rail && pictures.length > 0 && (
-          <GeneratedImageGallery sessionId={sessionId} pictures={pictures} />
+        {generated.length > 0 && (
+          <GeneratedImageGallery sessionId={sessionId} pictures={generated} />
         )}
       </>
     )

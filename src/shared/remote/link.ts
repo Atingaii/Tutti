@@ -25,7 +25,7 @@ import { BEFORE_FIRST_CONNECTION, HeldInput, terminalInput } from '../terminal-i
 import { Acknowledger } from './acks'
 import { BYTES_PER_FRAME, decodeChannelJson, MAX_MESSAGE, type ChannelMessage } from './channel'
 import { HandshakeDropped, startDeviceChannel, type DeviceChannel } from './device-channel'
-import { isHostAdminEvent, type HostAdminEvent } from './host-admin'
+import { isHostAdminEvent, workspacePortAnswer, type HostAdminEvent } from './host-admin'
 import {
   DEVICE_KEEPALIVE,
   DEVICE_RELAY_KEEPALIVE,
@@ -240,6 +240,7 @@ interface Session {
   route: LinkRoute
   welcome: Welcome
   closing: ClosingReason | null
+  draining?: boolean
   /** From version 3, notices a host that stopped answering on an open connection. */
   keepalive: Keepalive | null
   /** When the last ping went, until its pong times the route. */
@@ -472,6 +473,10 @@ export class HostLink {
     return this.current
   }
 
+  get relayOnly(): boolean {
+    return this.options.managedRoster === true
+  }
+
   /** The route carrying the active session, or null while disconnected. */
   get welcomeFeatures(): readonly string[] {
     return this.session?.welcome.features ?? []
@@ -517,7 +522,7 @@ export class HostLink {
     if (!features.includes(P2P_DATA_FEATURE) && !features.includes(P2P_FEATURE)) {
       throw new P2pPunchError('unsupported', 'Host does not support WebRTC P2P')
     }
-    const system = this.options.peers ?? null
+    const system = this.relayOnly ? null : this.options.peers
     if (!system) {
       throw new P2pPunchError('unsupported', 'Browser WebRTC is unavailable')
     }
@@ -793,6 +798,7 @@ export class HostLink {
 
   /** Sends one of the channel's own messages, such as `rename`; dropped while disconnected. */
   send(message: Record<string, unknown>): void {
+    if (this.relayOnly && (message.type === 'forward.open' || isP2pMessage(message))) return
     void this.session?.channel.send(message).catch(() => {})
   }
 
@@ -807,6 +813,14 @@ export class HostLink {
       )
     }
     if (signal?.aborted) return Promise.reject(aborted())
+    if (this.relayOnly) {
+      const answer = workspacePortAnswer(method, params)
+      if (answer) {
+        return 'error' in answer
+          ? Promise.reject(linkError(answer.error.code, answer.error.message))
+          : Promise.resolve(answer.result)
+      }
+    }
     if (settingsEdit(method) && !this.session) {
       return Promise.reject(linkError('unavailable', 'The host is not connected'))
     }
@@ -937,7 +951,10 @@ export class HostLink {
         return this.end('removed')
       }
       this.expireKept()
-      return this.retry(null, this.options.managedRoster && error instanceof HandshakeDropped)
+      return this.retry(
+        null,
+        this.options.managedRoster && error instanceof HandshakeDropped ? 'joined' : 'normal',
+      )
     }
     this.drops = 0
     this.times.sample(route.key, opened.channel.handshakeMs)
@@ -968,7 +985,10 @@ export class HostLink {
     this.retry(reason)
   }
 
-  private retry(reason: ClosingReason | null = null, joined = false): void {
+  private retry(
+    reason: ClosingReason | null = null,
+    mode: 'normal' | 'joined' | 'draining' = 'normal',
+  ): void {
     if (this.stopped) return
     if (this.current.kind === 'connected' || this.current.kind === 'reconnecting') {
       this.setState({ kind: 'reconnecting', reason, kept: this.resumeToken !== null })
@@ -976,7 +996,7 @@ export class HostLink {
     if (this.options.visible && !this.options.visible()) return
     const delay = (this.options.retryDelay ?? retryDelay)(
       ++this.failures,
-      this.resumeToken !== null || joined,
+      mode !== 'draining' && (this.resumeToken !== null || mode === 'joined'),
     )
     this.timer = setTimeout(() => {
       this.timer = null
@@ -1136,11 +1156,11 @@ export class HostLink {
       this.times.failed(session.route.key)
       this.options.onRouteFailed?.(session.route)
     }
-    this.dropped(reason, resumable(session))
+    this.dropped(reason, resumable(session), session.draining)
   }
 
   /** The session's connection went: it is resumed when the host keeps it, or begun anew. */
-  private dropped(reason: ClosingReason | null, resumes: boolean): void {
+  private dropped(reason: ClosingReason | null, resumes: boolean, draining = false): void {
     // A route that repeatedly welcomes and drops us must not get a fast retry every time.
     if (Date.now() - this.routeSince >= DEVICE_KEEPALIVE.quietMs) this.failures = 0
     // A host that says why ends the session; one that just went keeps it for a while.
@@ -1154,7 +1174,9 @@ export class HostLink {
         this.expireKept()
       }, RESUME_MS)
     }
-    this.retry(reason)
+    // A planned restart takes longer than our first fast retry. Allow the controller
+    // to sign back in, but keep the same resume token and the pending requests.
+    this.retry(reason, draining ? 'draining' : 'normal')
   }
 
   /** Compares the routes after `delay`, once, however often it is asked meanwhile, the soonest. */
@@ -1292,6 +1314,7 @@ export class HostLink {
   drained(key: string, leave: () => void): void {
     const session = this.session
     if (!session || session.route.key !== key || this.taking) return leave()
+    if (this.options.managedRoster) session.draining = true
     this.times.failed(key)
     void (async () => {
       // A comparison under way may move the session already; a failing one follows it.

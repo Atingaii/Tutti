@@ -3,7 +3,11 @@
 // step hands in is there, and never judges the content. Who does a step is pinned by the user or
 // picked by the agent that hands off to it; the engine only checks that a pick holds.
 
-import { decodeProviderModelChoice } from '@shared/agent-providers'
+import {
+  decodeProviderModelChoice,
+  renamedProviderChoice,
+  type ProviderModelsRenamed,
+} from '@shared/agent-providers'
 import { randomBytes } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -468,6 +472,8 @@ export interface TaskSessionHooksRef {
 }
 
 const MAIN = 'main'
+// Wall-clock time may jump while a monotonic timeout is still counting down.
+const BREAKER_RECHECK_MS = 60_000
 /** Remote target snapshot cache TTL (ms), refreshed on expiry or host events. */
 const REMOTE_TARGETS_TTL_MS = 30_000
 /** Bound remote target discovery so slow or stalled bridges fall back to local state. */
@@ -955,20 +961,20 @@ export class TaskEngine implements TaskSessionHooks {
     await this.locked(async () => {
       for (const task of this.tasks.values()) {
         if (task.status !== 'running') continue
-        let changed = false
+        let changed = this.checkDurationBreaker(task)
         for (const round of task.rounds) {
           if (round.asking) {
             // Pending permission/question cards live in memory and do not survive a restart.
             round.asking = false
             changed = true
           }
-          // Tasks paused by a tripped circuit breaker stay safely paused across restarts.
-          if (task.circuitBreaker?.tripped || round.pausedByCircuitBreaker) continue
           if (round.state === 'starting') {
             // Its session may not have been made before the restart; make it again.
             round.state = 'queued'
             changed = true
-          } else if ((round.state === 'working' || round.state === 'picking') && !round.limited) {
+          }
+          if (task.circuitBreaker?.tripped || round.pausedByCircuitBreaker) continue
+          if ((round.state === 'working' || round.state === 'picking') && !round.limited) {
             if (!round.sessionId) {
               // Interrupted before a step session was persisted; surface as stuck for explicit retry.
               this.stick(
@@ -1026,7 +1032,6 @@ export class TaskEngine implements TaskSessionHooks {
         }
         if (changed) this.save(task)
       }
-      this.checkCircuitBreakersUnlocked()
       this.syncRemoteEvents()
       this.pump()
       this.armBreakerTimer()
@@ -1117,6 +1122,47 @@ export class TaskEngine implements TaskSessionHooks {
     return { value, lockWaitMs }
   }
 
+  renameProviderModels(change: ProviderModelsRenamed): Promise<void> {
+    return this.locked(() => {
+      for (const task of this.tasks.values()) {
+        let changed = false
+        // A step that is starting already holds its pick.
+        const rename = (pick?: StepPick | AutoModelCandidate | null) => {
+          if (
+            !pick?.model ||
+            ('host' in pick && pick.host) ||
+            ('official' in pick && pick.official)
+          )
+            return
+          const model = renamedProviderChoice(pick.model, change)
+          if (model === pick.model) return
+          pick.model = model
+          changed = true
+        }
+        rename(task.origin)
+        if (task.stepModel?.mode === 'auto') task.stepModel.pool?.forEach(rename)
+        else rename(task.stepModel?.pick)
+        task.autoPool?.forEach(rename)
+        for (const step of task.workflow.steps) {
+          if (this.isRemoteStep(task, step)) continue
+          if (step === task.workflow.steps[0]) {
+            for (const [key, value] of Object.entries(task.first.options)) {
+              if (typeof value !== 'string') continue
+              const next = renamedProviderChoice(value, change)
+              if (value === next) continue
+              task.first.options[key] = next
+              changed = true
+            }
+          }
+          rename(task.pins[step.id])
+          rename(task.ahead[step.id]?.by)
+        }
+        for (const round of task.rounds) if (!round.hostId) rename(round.by)
+        if (changed) this.save(task, { touchUpdatedAt: false })
+      }
+    })
+  }
+
   // Reading.
 
   list(): TaskSummary[] {
@@ -1169,6 +1215,22 @@ export class TaskEngine implements TaskSessionHooks {
       ...new Set(task.rounds.flatMap((r) => (r.sessionId && !r.hostId ? [r.sessionId] : []))),
     ]
     return viewOf(task, this.deps.pullRequests?.(sessions) ?? [])
+  }
+
+  /** A worker may expose a step as a user session, even when no session initiated the task. */
+  workflowStep(
+    sessionId: string,
+    hostId: string | null,
+  ): { initiatorSessionId: string | null } | null {
+    const ref =
+      hostId === null
+        ? this.bySession.get(sessionId)
+        : this.byRemoteSession.get(remoteSessionKey(hostId, sessionId))
+    if (!ref) return null
+    const found = this.roundOf(ref.taskId, ref.roundId)
+    if (!found || found.round.sessionId !== sessionId || (found.round.hostId ?? null) !== hostId)
+      return null
+    return { initiatorSessionId: found.task.from?.sessionId ?? null }
   }
 
   /** The step a session works for, as its summary names it. */
@@ -2613,7 +2675,7 @@ export class TaskEngine implements TaskSessionHooks {
         this.bySession.set(reusedId, { taskId, roundId })
         this.deps.events.sessionBound?.(reusedId)
         // A session made for this round before a restart may never have had its first message.
-        const own = !task.rounds.some((r) => r !== round && r.sessionId === reusedId)
+        const own = !task.rounds.some((r) => r !== round && !r.hostId && r.sessionId === reusedId)
         const due = () =>
           task.status === 'running' &&
           (round.state === 'starting' || round.state === 'queued') &&
@@ -3687,7 +3749,7 @@ export class TaskEngine implements TaskSessionHooks {
       if (task.status === 'running' && LIVE.has(round.state) && round.state !== 'reviewing') {
         this.stick(round, 'session_gone', null)
       }
-      for (const r of task.rounds) if (r.sessionId === sessionId) r.sessionId = null
+      for (const r of task.rounds) if (!r.hostId && r.sessionId === sessionId) r.sessionId = null
       this.save(task)
       this.pump()
     })
@@ -5566,7 +5628,7 @@ export class TaskEngine implements TaskSessionHooks {
     task.ending = null
     task.endedAt = this.now()
     task.unread = true
-    if (task.circuitBreaker) task.circuitBreaker.tripped = null
+    settleTrippedBreakerPause(task, task.endedAt)
     for (const round of task.rounds) delete round.pausedByCircuitBreaker
     for (const lane of task.lanes)
       if (lane.id !== MAIN && lane.state === 'open') lane.state = 'abandoned'
@@ -5828,6 +5890,9 @@ export class TaskEngine implements TaskSessionHooks {
         )
           throw new HostError('conflict', t('tasks.waitForOrigin'))
         if (pick) task.pins[step.id] = structuredClone(pick)
+        if (task.status !== 'running' && task.circuitBreaker) {
+          task.circuitBreaker.pausedMs += Math.max(0, this.now() - (task.endedAt ?? task.updatedAt))
+        }
         task.status = 'running'
         if (task.execution?.wait === 'quiet' && task.from)
           this.deps.originWaitChanged?.(task.from.sessionId)
@@ -6107,9 +6172,9 @@ export class TaskEngine implements TaskSessionHooks {
       for (const round of task.rounds) if (LIVE.has(round.state)) this.stopRound(task, round)
       task.waiting = []
       task.ending = null
-      if (task.circuitBreaker) task.circuitBreaker.tripped = null
       task.status = 'cancelled'
       task.endedAt = this.now()
+      settleTrippedBreakerPause(task, task.endedAt)
       this.save(task)
       this.armBreakerTimer()
       this.syncRemoteEvents()
@@ -6428,7 +6493,7 @@ export class TaskEngine implements TaskSessionHooks {
       if (!cb?.tripped) throw new HostError('conflict', t('tasks.notPausedByBreaker'))
       const now = this.now()
       const tripped = cb.tripped
-      cb.pausedMs += Math.max(0, now - tripped.at)
+      settleTrippedBreakerPause(task, now)
       const text = options.note?.trim() || null
 
       if (options.unlimited === true) {
@@ -6450,8 +6515,6 @@ export class TaskEngine implements TaskSessionHooks {
           cb.maxDurationMinutes = base + delta
         }
       }
-      cb.tripped = null
-
       // Resume rounds that were gracefully paused in-flight when the circuit breaker tripped.
       for (const round of task.rounds) {
         if (!round.pausedByCircuitBreaker) continue
@@ -6694,6 +6757,19 @@ export class TaskEngine implements TaskSessionHooks {
     void this.locked(() => this.pump())
   }
 
+  power(state: 'suspend' | 'resume'): void {
+    if (this.closed) return
+    if (state === 'suspend') {
+      if (this.timer) clearTimeout(this.timer)
+      if (this.breakerTimer) clearTimeout(this.breakerTimer)
+      this.timer = null
+      this.breakerTimer = null
+      return
+    }
+    void this.checkCircuitBreakers()
+    this.recheck()
+  }
+
   /** Plan limits, agents or the host's tools changed: steps held by them may start now. */
   recheck(): void {
     if (this.closed) return
@@ -6767,7 +6843,7 @@ export class TaskEngine implements TaskSessionHooks {
     const found = this.roundOf(ref.taskId, ref.roundId)
     if (!found) return null
     // A session resumed by a later round of its step answers for that round.
-    const latest = found.task.rounds.findLast((r) => r.sessionId === sessionId)
+    const latest = found.task.rounds.findLast((r) => !r.hostId && r.sessionId === sessionId)
     return latest ? { task: found.task, round: latest } : found
   }
 
@@ -6919,9 +6995,9 @@ export class TaskEngine implements TaskSessionHooks {
   }
 
   /** Timer callback checking whether any running task crossed its global duration limit. */
-  checkCircuitBreakers(): void {
-    if (this.closed) return
-    void this.locked(() => {
+  checkCircuitBreakers(): Promise<void> {
+    if (this.closed) return Promise.resolve()
+    return this.locked(() => {
       if (this.closed) return
       const tripped = this.checkCircuitBreakersUnlocked()
       this.armBreakerTimer()
@@ -6932,8 +7008,7 @@ export class TaskEngine implements TaskSessionHooks {
     })
   }
 
-  /** Arms a single timer for the soonest active global duration deadline across running tasks. */
-  private armBreakerTimer(): void {
+  private nextBreakerDeadline(): number | null {
     let soonest: number | null = null
     for (const task of this.tasks.values()) {
       if (task.status !== 'running') continue
@@ -6942,11 +7017,23 @@ export class TaskEngine implements TaskSessionHooks {
       const deadline = task.createdAt + cb.pausedMs + cb.maxDurationMinutes * 60_000
       soonest = soonest === null ? deadline : Math.min(soonest, deadline)
     }
+    return soonest
+  }
+
+  /** Avoid queuing snapshot reads behind unrelated workflow operations. */
+  async syncCircuitBreakers(): Promise<void> {
+    const deadline = this.nextBreakerDeadline()
+    if (deadline !== null && deadline <= this.now()) await this.checkCircuitBreakers()
+  }
+
+  private armBreakerTimer(): void {
     if (this.breakerTimer) clearTimeout(this.breakerTimer)
     this.breakerTimer = null
-    if (soonest === null || this.closed) return
-    const delay = Math.min(Math.max(soonest - this.now(), 0), 2 ** 31 - 1)
-    this.breakerTimer = setTimeout(() => this.checkCircuitBreakers(), delay)
+    if (this.closed) return
+    const soonest = this.nextBreakerDeadline()
+    if (soonest === null) return
+    const delay = Math.min(Math.max(soonest - this.now(), 0), BREAKER_RECHECK_MS)
+    this.breakerTimer = setTimeout(() => void this.checkCircuitBreakers(), delay)
     this.breakerTimer.unref?.()
   }
 
@@ -6977,6 +7064,13 @@ export class TaskEngine implements TaskSessionHooks {
     })
     this.deps.events.changed(this.view(task))
   }
+}
+
+function settleTrippedBreakerPause(task: TaskRecord, now: number): void {
+  const cb = task.circuitBreaker
+  if (!cb?.tripped) return
+  cb.pausedMs += Math.max(0, now - cb.tripped.at)
+  cb.tripped = null
 }
 
 function firstLine(text: string): string {

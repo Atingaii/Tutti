@@ -3,6 +3,7 @@ import { SlidersHorizontalIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { PageParam, ParamValue } from '@shared/artifact-params'
 import type { CanvasPage } from '@shared/canvas-doc'
+import { commitNumberInput, parseLiveNumber } from '@shared/numeric-input'
 import { Button } from '@renderer/components/affect/button'
 import { SegmentedControl } from '@renderer/components/affect/segmented-control'
 import { Switch } from '@renderer/components/ui/switch'
@@ -290,21 +291,11 @@ function Control({
       )
     case 'number':
       return (
-        <span className="k-vt-num">
-          <input
-            type="number"
-            aria-label={param.label}
-            min={param.min}
-            max={param.max}
-            step={param.step}
-            value={Number(value)}
-            onChange={(event) => {
-              const n = Number(event.target.value)
-              if (Number.isFinite(n)) onChange(Math.min(param.max, Math.max(param.min, n)))
-            }}
-          />
-          {param.unit && <span className="k-vt-num__unit">{param.unit}</span>}
-        </span>
+        <ParamNumber
+          param={param}
+          value={typeof value === 'number' ? value : param.value}
+          onChange={onChange}
+        />
       )
     case 'text':
       return (
@@ -316,6 +307,48 @@ function Control({
         />
       )
   }
+}
+
+function ParamNumber({
+  param,
+  value,
+  onChange,
+}: {
+  param: Extract<PageParam, { type: 'number' }>
+  value: number
+  onChange: (value: number) => void
+}) {
+  const [draft, setDraft] = useState<{ text: string; start: number } | null>(null)
+  return (
+    <span className="k-vt-num">
+      <input
+        type="number"
+        aria-label={param.label}
+        min={param.min}
+        max={param.max}
+        step={param.step}
+        value={draft?.text ?? value}
+        onChange={(event) => {
+          const raw = event.currentTarget.value
+          setDraft((edit) => ({ text: raw, start: edit?.start ?? value }))
+          const live = parseLiveNumber(raw, param)
+          if (live !== null && live !== value) onChange(live)
+        }}
+        onBlur={(event) => {
+          if (!draft) return
+          // Clearing a live preview restores the value before the first keystroke.
+          const next = commitNumberInput(event.currentTarget.value, draft.start, param)
+          setDraft(null)
+          if (next.value !== value) onChange(next.value)
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === 'Enter') event.currentTarget.blur()
+        }}
+      />
+      {param.unit && <span className="k-vt-num__unit">{param.unit}</span>}
+    </span>
+  )
 }
 
 /** A color setting: what is typed stays until it is a color, which is then set. */

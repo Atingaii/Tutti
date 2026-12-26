@@ -38,6 +38,8 @@ interface Watch {
   hostId: string | null
   /** Views watching. */
   count: number
+  request: number
+  connected: boolean
   timer: ReturnType<typeof setInterval>
 }
 
@@ -70,16 +72,20 @@ function failed(key: string, error: unknown): void {
 
 function ask(key: string): void {
   const watch = watches.get(key)
-  if (!watch) return
+  if (!watch?.connected) return
+  const request = ++watch.request
+  const current = (): boolean => watches.get(key) === watch && watch.request === request
   const started = performance.now()
   hostAt(watch.hostId, 'host.load.watch', undefined).then(
     (answer: HostLoadWatch) => {
+      if (!current()) return
       warned.delete(key)
       setKey('unsupported', key, undefined)
-      if (watches.get(key) === watch)
-        receive(key, answer.load, Math.round(performance.now() - started))
+      receive(key, answer.load, Math.round(performance.now() - started))
     },
-    (error: unknown) => failed(key, error),
+    (error: unknown) => {
+      if (current()) failed(key, error)
+    },
   )
 }
 
@@ -102,7 +108,13 @@ export function watchLoad(hostId: string | null): () => void {
   const key = keyOf(hostId)
   let watch = watches.get(key)
   if (!watch) {
-    watch = { hostId, count: 0, timer: setInterval(() => ask(key), RENEW_MS) }
+    watch = {
+      hostId,
+      count: 0,
+      connected: true,
+      request: 0,
+      timer: setInterval(() => ask(key), RENEW_MS),
+    }
     watches.set(key, watch)
   }
   watch.count++
@@ -115,6 +127,7 @@ export function watchLoad(hostId: string | null): () => void {
     if (current !== watch || --current.count > 0) return
     clearInterval(current.timer)
     watches.delete(key)
+    warned.delete(key)
     setKey('live', key, undefined)
     void hostAt(hostId, 'host.load.unwatch', undefined).catch(() => {})
   }
@@ -137,16 +150,26 @@ export const useLoadUnsupported = (hostId: string | null): boolean =>
 /** One of a host's `host.load` events, heard while it is watched. */
 export function receiveLoad(hostId: string | null, load: HostLoad): void {
   const key = keyOf(hostId)
-  if (watches.has(key) && useHostLoadStore.getState().live[key]) receive(key, load)
+  if (watches.get(key)?.connected) receive(key, load)
 }
 
 /** A new connection to the host, or this computer's host started again: a watch is asked again. */
 export function hostLoadOpened(hostId: string | null): void {
-  if (watches.has(keyOf(hostId))) ask(keyOf(hostId))
+  const key = keyOf(hostId)
+  const watch = watches.get(key)
+  if (!watch) return
+  watch.connected = true
+  ask(key)
 }
 
 /** The connection to the host ended: what it said no longer holds, and it may come back newer. */
 export function hostLoadClosed(hostId: string): void {
+  const watch = watches.get(hostId)
+  if (watch) {
+    watch.connected = false
+    watch.request++
+  }
+  warned.delete(hostId)
   setKey('live', hostId, undefined)
   setKey('unsupported', hostId, undefined)
 }

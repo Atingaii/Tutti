@@ -118,7 +118,7 @@ export function relayRefusal(code: number): RelayRefusal | null {
 /** What the relay sends a host on its control socket. */
 export type RelayToHost =
   | { type: 'challenge'; nonce: string }
-  | { type: 'ready' }
+  | { type: 'ready'; tuttiBridge?: 'v1' }
   | { type: 'incoming'; token: string }
   | { type: 'replaced' }
   /** The region is being emptied: the host signs in elsewhere and leaves it. Only once `ready`. */
@@ -471,6 +471,7 @@ export function parseRelayToHost(text: unknown): RelayToHost | null {
     case 'incoming':
       return isRelayToken(message.token) ? { type: 'incoming', token: message.token } : null
     case 'ready':
+      return message.tuttiBridge === 'v1' ? { type: 'ready', tuttiBridge: 'v1' } : { type: 'ready' }
     case 'replaced':
     case 'drain':
       return { type: message.type }

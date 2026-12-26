@@ -122,7 +122,7 @@ function cleanLine(v: unknown, max: number): string | null {
   return text
 }
 
-function readLocalized(
+export function readLocalizedLine(
   v: unknown,
   max: number,
 ): { text: string | null; locales: Record<string, string> } {
@@ -138,6 +138,74 @@ function readLocalized(
   }
   if (!primary) primary = Object.values(locales)[0] ?? null
   return { text: primary, locales }
+}
+
+export function isAvatarPackImageMime(value: unknown): value is AvatarPackImageMime {
+  return value === 'image/png' || value === 'image/webp' || value === 'image/svg+xml'
+}
+
+/** The public directory can advertise only sample files of this exact listing and version. */
+export function readMarketAvatarPack(
+  value: unknown,
+  listingId: string,
+  version: string,
+): MarketAvatarPackSummary | null {
+  if (!isObject(value) || !Array.isArray(value.sample)) return null
+  const count = value.count
+  if (
+    typeof count !== 'number' ||
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    count > AVATAR_PACK_MAX_AVATARS
+  )
+    return null
+  const prefix = `/api/v1/marketplace/listings/${listingId}/versions/${version}/files/`
+  const sample: MarketAvatarPackSample[] = []
+  for (const entry of value.sample.slice(0, Math.min(count, 4))) {
+    if (!isObject(entry) || !isObject(entry.states)) continue
+    const id = cleanLine(entry.id, 48)
+    const name = cleanLine(entry.name, 100)
+    const mode = AVATAR_PACK_MODES.find((m) => m === entry.mode)
+    if (!id || !AVATAR_ID_RE.test(id) || !name || !mode || sample.some((a) => a.id === id)) continue
+    const palette = BOT_AVATAR_PALETTES.find((p) => p === entry.palette)
+    const states: MarketAvatarPackSample['states'] = {}
+    for (const state of AVATAR_PACK_STATES) {
+      const asset = entry.states[state]
+      if (!isObject(asset)) continue
+      const { url, type, sha256 } = asset
+      if (
+        typeof url !== 'string' ||
+        url.length > 1024 ||
+        !url.startsWith(prefix) ||
+        !isAvatarPackImageMime(type) ||
+        typeof sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/i.test(sha256)
+      )
+        continue
+      const path = url.slice(prefix.length)
+      if (
+        !/^[A-Za-z0-9._~/-]+$/.test(path) ||
+        normalizeAvatarAssetPath(path) !== path ||
+        !path.toLowerCase().endsWith(avatarExtension(type))
+      )
+        continue
+      states[state] = { url, type, sha256: sha256.toLowerCase() }
+    }
+    if (states.idle) sample.push({ id, name, mode, ...(palette ? { palette } : {}), states })
+  }
+  if (!sample.length) return null
+  const states = AVATAR_PACK_STATES.filter((st) => sample.some((a) => a.states[st]))
+  const modes = AVATAR_PACK_MODES.filter((mode) => sample.some((a) => a.mode === mode))
+  return { count, states, modes, sample }
+}
+
+function avatarExtension(type: AvatarPackImageMime): string {
+  return type === 'image/svg+xml' ? '.svg' : type === 'image/webp' ? '.webp' : '.png'
+}
+
+/** Preview and installed files must pass the same format and dimension checks. */
+export function validateAvatarAssetBytes(bytes: Uint8Array, type: AvatarPackImageMime) {
+  return validateImageEntry({ path: 'assets/preview' + avatarExtension(type), bytes })
 }
 
 /** Normalizes a relative asset path under `assets/`, rejecting traversal or absolute paths. */
@@ -362,11 +430,11 @@ export function validateAvatarPackFiles(
     problems.push({ path: AVATAR_PACK_MANIFEST, message: 'avatars.json must set `format: 1`.' })
   }
 
-  const nameRead = readLocalized(raw.name, 80)
+  const nameRead = readLocalizedLine(raw.name, 80)
   if (!nameRead.text) {
     problems.push({ path: AVATAR_PACK_MANIFEST, message: 'avatars.json needs a `name`.' })
   }
-  const descRead = readLocalized(raw.description, 120)
+  const descRead = readLocalizedLine(raw.description, 120)
   const version = cleanLine(raw.version, 64) ?? '1.0.0'
   if (options.expectedVersion && version !== options.expectedVersion) {
     problems.push({
@@ -450,7 +518,7 @@ export function validateAvatarPackFiles(
     }
     seenIds.add(avId)
 
-    const avName = readLocalized(entry.name, 48)
+    const avName = readLocalizedLine(entry.name, 48)
     if (!avName.text) {
       problems.push({ path: AVATAR_PACK_MANIFEST, message: `${label} needs a \`name\`.` })
       continue

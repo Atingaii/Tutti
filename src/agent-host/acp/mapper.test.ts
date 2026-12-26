@@ -189,8 +189,19 @@ describe('message chunks', () => {
       }),
     ).toMatchObject({ name: 'my clip.webm' })
     expect(contentRef(blob('Audio/Ogg'))).toMatchObject({ kind: 'audio', mimeType: 'Audio/Ogg' })
-    // Pictures and text in a resource stay as they were, and so does a sound without its bytes.
     expect(contentRef(blob('image/png'))).toEqual({
+      kind: 'image',
+      mimeType: 'image/png',
+      data: 'AAAAAA==',
+    })
+    expect(
+      contentRef({
+        type: 'resource',
+        resource: { uri: 'file:///out/x', mimeType: 'image/png', blob: '' },
+      }),
+    ).toMatchObject({ kind: 'unsupported' })
+    // Embedded markup must not become an inline image.
+    expect(contentRef(blob('image/svg+xml'))).toEqual({
       kind: 'unsupported',
       label: 'Embedded resource file:///out/x',
     })

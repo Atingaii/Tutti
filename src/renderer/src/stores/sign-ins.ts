@@ -79,7 +79,9 @@ export function loadSources(again = false): Promise<SignInSource[]> {
     const read = window.tutti.signIns.sources()
     sourcesRead = read
     read.then(
-      (sources) => useSignInsStore.setState({ sources }),
+      (sources) => {
+        if (sourcesRead === read) useSignInsStore.setState({ sources })
+      },
       () => {
         if (sourcesRead === read) sourcesRead = null
       },

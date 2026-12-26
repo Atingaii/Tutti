@@ -21,6 +21,7 @@ import {
 import { useHostAway, useMarketplaceScope } from '@renderer/stores/window-host'
 import { Directory } from './directory'
 import { QuickAgentsHost } from './install-dialogs'
+import { PluginInstallDialogs } from './plugin-install'
 import type { MarketSpace } from './market-shell'
 import './marketplace.css'
 import './plugins.css'
@@ -214,6 +215,7 @@ export default function MarketplacePage({
               <Directory key={scope.hostId ?? 'local'} tab={tab} subtab={subtab ?? 'overview'} />
             ) : null}
             <QuickAgentsHost />
+            <PluginInstallDialogs />
           </div>
         </AgentMarkHost.Provider>
       </InstallReviewProvider>

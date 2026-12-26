@@ -1714,12 +1714,53 @@ export function countsTowardBotDailyLimit(
   return request.startedAt !== null || !BOT_TERMINAL_STATUSES.has(request.status)
 }
 
+/** Waiting work keeps its session and dependencies but releases its concurrency slot. */
+export function isBotRequestWaitingLimit(
+  request: Pick<BotRequest, 'status' | 'continuesAt'>,
+): boolean {
+  return request.status === 'running' && Number.isFinite(request.continuesAt)
+}
+
+/** Only a limit with a scheduled continuation can pause work. Older hosts omit the time. */
+export function botLimitContinueAt(
+  turn: { reason: string; continuesAt?: number | null } | null | undefined,
+): number | null {
+  return turn?.reason === 'limit' &&
+    typeof turn.continuesAt === 'number' &&
+    Number.isFinite(turn.continuesAt)
+    ? turn.continuesAt
+    : null
+}
+
+export function botTurnState(
+  turn:
+    | {
+        reason: StopReason | 'failed' | 'limit'
+        error?: string
+        endedAt: number
+        continuesAt?: number | null
+      }
+    | null
+    | undefined,
+) {
+  const continuesAt = botLimitContinueAt(turn)
+  return {
+    error: lastTurnError(turn),
+    lastTurnEndedAt: turn?.endedAt ?? null,
+    lastTurnReason: turn?.reason ?? null,
+    ...(continuesAt !== null ? { lastTurnContinuesAt: continuesAt } : {}),
+  }
+}
+
 /**
  * Whether work holds one of its Bot's concurrent slots: it runs, or waits for the user's answer
  * without having given its slot up yet (work that did is `approval_timeout` or queued again).
  */
-export function holdsBotSlot(request: Pick<BotRequest, 'status'>): boolean {
-  return request.status === 'running' || request.status === 'waiting_user'
+export function holdsBotSlot(request: Pick<BotRequest, 'status' | 'continuesAt'>): boolean {
+  return (
+    (request.status === 'running' && !isBotRequestWaitingLimit(request)) ||
+    request.status === 'waiting_user'
+  )
 }
 
 /** All possible request origins for Bot dispatches and isolated external threads. */
@@ -1847,6 +1888,8 @@ export interface BotRequest {
   releasedAt?: number
   /** When its computer went away while it worked, until that is settled on reconnect. */
   cutAt?: number
+  /** Scheduled usage-limit reset, in milliseconds, while the worker waits. */
+  continuesAt?: number
   /** When its computer came back after `cutAt`; a failure soon after still counts as the cut. */
   reconnectedAt?: number
   /** How many times its computer cut it off; it resumes on its own only after the first. */
@@ -2443,6 +2486,7 @@ export type BotWorkDeliveryOp =
   | { op: 'read' }
   | { op: 'sync'; delivery: BotDelivery }
   | { op: 'clean'; why: 'merged' | 'discarded' }
+  | { op: 'recheck_gone'; turnEndedAt?: number }
 
 /** What a work session on another computer answers about its delivery. */
 export type BotWorkDeliveryAnswer =
@@ -2559,6 +2603,7 @@ export type BotRemoteEvent =
       lastTurnEndedAt?: number | null
       /** Terminal reason of the last turn, distinguishing stopped/cancelled turns from completed ones. */
       lastTurnReason?: StopReason | 'failed' | 'limit' | null
+      lastTurnContinuesAt?: number | null
       /** Persisted host-restart interruption marker on the session, when unresolved. */
       interrupted?: SessionInterrupted | null
       /** When the work session last reported its change ready to deliver. */
@@ -2573,6 +2618,7 @@ export interface BotWorkSessionState {
   error: string | null
   lastTurnEndedAt: number | null
   lastTurnReason?: StopReason | 'failed' | 'limit' | null
+  lastTurnContinuesAt?: number | null
   workPending: boolean
   archivedAt?: number | null
   pinnedAt?: number | null
@@ -2593,13 +2639,20 @@ export const BOT_MOVE_MAX_BYTES = 20 * 1024 * 1024
 /** Most bytes of memory and space files an export of a Bot takes before a delete. */
 export const BOT_EXPORT_MAX_BYTES = 200 * 1024 * 1024
 
+export interface BotMoveAvatarFile {
+  fileName: string
+  data: string
+}
+
 /** Everything a Bot takes to its new home computer. */
 export interface BotMoveBundle {
   /** The new home computer's id as the old one knows it. */
   toHostId: string
   bot: Bot
   roleMarkdown: string
-  avatar: { fileName: string; data: string } | null
+  avatar: BotMoveAvatarFile | null
+  /** A multi-image pack includes its primary file here too. */
+  avatarFiles?: BotMoveAvatarFile[]
   memory: BotMoveFile[]
   workspace: BotMoveFile[]
   requests: BotRequest[]

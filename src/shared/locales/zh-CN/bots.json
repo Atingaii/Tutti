@@ -529,6 +529,8 @@
     "fieldName": "名称",
     "fieldHandle": "代号",
     "fieldDescription": "简介",
+    "customAvatar": "自定义图片",
+    "updatedArtwork": "图片已更新",
     "fieldAgentShort": "智能体",
     "fieldResources": "资源",
     "fieldEntries": "入口",

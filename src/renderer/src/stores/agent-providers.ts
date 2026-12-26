@@ -8,6 +8,7 @@ import {
   applyAgentProviderBindingPatch,
 } from '@shared/provider-mutation-queue'
 import {
+  renamedProviderChoices,
   resolveProviderRoute,
   routeUpstreamProtocol,
   supportsModelProviders,
@@ -465,6 +466,16 @@ export function setAgentProviderConfig(
 export function receiveAgentProviderHostEvent(hostId: string | null, event: HostEvent): void {
   switch (event.type) {
     case 'providers.changed':
+      if (event.renamed) {
+        const before = useAgentProvidersStore.getState().recentByScope
+        const recentByScope = { ...before }
+        for (const [scope, values] of Object.entries(before)) {
+          if (scope.slice(0, scope.lastIndexOf(':')) !== hostKey(hostId)) continue
+          recentByScope[scope] = renamedProviderChoices(values, event.renamed)
+        }
+        useAgentProvidersStore.setState({ recentByScope })
+        saveRecentMap(recentByScope)
+      }
       if (hostId === null || useAgentProvidersStore.getState().byHost[hostKey(hostId)]) {
         void reloadHostProvidersList(hostId)
       }

@@ -153,7 +153,7 @@ export function insideRoot(root: string, path: string): string {
   if (isAbsolute(path) || path.includes('\0')) throw new Error(`Not a repository path: ${path}`)
   const full = resolve(root, path)
   const rel = relative(root, full)
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel) || rel.split(sep).includes('..')) {
+  if (rel === '' || isAbsolute(rel) || rel.split(sep).includes('..')) {
     throw new Error(`Not a repository path: ${path}`)
   }
   return full

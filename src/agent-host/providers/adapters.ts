@@ -33,6 +33,7 @@ import {
   type ProviderProtocol,
 } from '@shared/providers'
 import type { AgentId, ConfigOption, HarnessId } from '@shared/thread'
+import { claudeProviderAutoCompactWindow } from '../claude/compact-window'
 import { hasCustomClaudeBaseUrl, mergeClaudeSettings } from '../claude/reports'
 import {
   CODEX_CLI_ORIGINATOR,
@@ -525,6 +526,7 @@ export function buildSessionProviderLaunch(
                 ANTHROPIC_API_KEY: '',
               }
       const encodedHeaders = formatAnthropicCustomHeaders(customHeaders)
+      const autoCompact = claudeProviderAutoCompactWindow(model, contextWindow)
       const claudeEnv: Record<string, string> = {
         ANTHROPIC_BASE_URL: baseUrl,
         ...authEnv,
@@ -537,12 +539,8 @@ export function buildSessionProviderLaunch(
         ANTHROPIC_DEFAULT_SONNET_MODEL: model,
         ANTHROPIC_DEFAULT_OPUS_MODEL: model,
         CLAUDE_CODE_SUBAGENT_MODEL: subagentModel,
-        ...(contextWindow
-          ? {
-              CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(contextWindow),
-              CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(contextWindow),
-            }
-          : {}),
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: contextWindow ? String(contextWindow) : '',
+        ...(autoCompact ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(autoCompact) } : {}),
       }
       return {
         env: claudeEnv,
@@ -829,6 +827,22 @@ export function inspectClaudeNativeEndpoint(ctx: TerminalConfigContext): ClaudeN
   }
 }
 
+/** Both the explicit import and the agent's own menu follow the active Codex profile. */
+export function codexProviderSettings(config: Record<string, unknown>) {
+  const name = nonEmpty(config.profile)
+  const active = name && isObject(config.profiles) ? config.profiles[name] : null
+  const profile = isObject(active) ? active : {}
+  const model = nonEmpty(profile.model)
+  return {
+    id: nonEmpty(profile.model_provider) ?? nonEmpty(config.model_provider),
+    model: model ?? nonEmpty(config.model),
+    modelField: name && model ? `profiles.${name}.model` : 'model',
+    contextWindow:
+      positiveInt(profile.model_context_window) ?? positiveInt(config.model_context_window),
+    catalog: nonEmpty(profile.model_catalog_json) ?? nonEmpty(config.model_catalog_json),
+  }
+}
+
 /**
  * Synchronously inspects Codex `config.toml` and returns the active `kettu_*` `model_provider`
  * key (checking the active profile first, then top-level `model_provider`), or null otherwise.
@@ -851,11 +865,7 @@ export function inspectCodexManagedProvider(ctx: TerminalConfigContext): string 
     return null
   }
   if (!isObject(parsed)) return null
-  const profileName = nonEmpty(parsed.profile)
-  const profiles = isObject(parsed.profiles) ? parsed.profiles : null
-  const activeProfile =
-    profileName && profiles && isObject(profiles[profileName]) ? profiles[profileName] : null
-  const active = nonEmpty(activeProfile?.model_provider) ?? nonEmpty(parsed.model_provider)
+  const active = codexProviderSettings(parsed).id
   return active && active.startsWith('kettu_') ? active : null
 }
 
@@ -978,6 +988,7 @@ export async function writeTerminalProviderConfig(
           const encodedHeaders = formatAnthropicCustomHeaders(customHeaders)
           const useApiKey = params.provider.authKind === 'x-api-key' && token !== null
           const useAuthToken = params.provider.authKind === 'bearer' && token !== null
+          const autoCompact = claudeProviderAutoCompactWindow(model, contextWindow)
           const changes: { path: string[]; value: unknown }[] = [
             { path: ['env', 'ANTHROPIC_BASE_URL'], value: baseUrl },
             { path: ['env', 'ANTHROPIC_API_KEY'], value: useApiKey ? token : undefined },
@@ -992,7 +1003,7 @@ export async function writeTerminalProviderConfig(
             },
             {
               path: ['env', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'],
-              value: contextWindow ? String(contextWindow) : undefined,
+              value: autoCompact ? String(autoCompact) : undefined,
             },
           ]
           return applyJsoncChanges(text, changes)
@@ -1346,9 +1357,7 @@ export async function scanDiscoveredProvidersWithSecrets(
         break
       }
       if (!isObject(parsed)) break
-      const activeProvider = nonEmpty(parsed.model_provider)
-      const defaultModel = nonEmpty(parsed.model)
-      const contextWindow = positiveInt(parsed.model_context_window)
+      const active = codexProviderSettings(parsed)
       const providers = isObject(parsed.model_providers) ? parsed.model_providers : {}
       for (const [key, entry] of Object.entries(providers)) {
         if (key.startsWith('kettu_') || !isObject(entry)) continue
@@ -1378,7 +1387,7 @@ export async function scanDiscoveredProvidersWithSecrets(
           extraHeaders[hk] = hv
         }
         const local = isLoopbackUrl(baseUrl)
-        const model = activeProvider === key ? defaultModel : null
+        const model = active.id === key ? active.model : null
         results.push({
           discovered: {
             id: `codex:${key}`,
@@ -1397,8 +1406,8 @@ export async function scanDiscoveredProvidersWithSecrets(
             ...(Object.keys(extraHeaders).length > 0 ? { headers: extraHeaders } : {}),
             isLocal: local,
             model,
-            modelField: model ? 'model' : null,
-            contextWindow: activeProvider === key ? contextWindow : null,
+            modelField: model ? active.modelField : null,
+            contextWindow: active.id === key ? active.contextWindow : null,
             configKey: key,
             ...enrichMatch(baseUrl, ctx),
           },

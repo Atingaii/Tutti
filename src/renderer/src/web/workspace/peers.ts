@@ -1,5 +1,4 @@
 import { isRemoteDesktopRemoteMethod, type RemoteDesktopEvent } from '@shared/remote-desktop'
-import { runtimePeers } from '@shared/remote/p2p'
 import { RESUME_GRACE_MS } from '@renderer/stores/web-host'
 import { hostRead } from '../host-read'
 import type { HostEvent } from '@shared/agent-host'
@@ -58,7 +57,7 @@ export function workspaceLinks(
       if (!credential()) throw new Error('Relay is no longer authorized')
       const start = performance.now()
       const joined = await dialRelay({
-        relays: [{ url, credential }],
+        relays: [{ url, credential, workspaceBridge: !data && url === router.primary }],
         id: host,
         token: null,
         openSocket: (address) => {
@@ -109,7 +108,6 @@ export function workspaceLinks(
     options: {
       managedRoster: true,
       dial: via('main', router.primary),
-      peers: runtimePeers(),
       bulk: async (signal?: AbortSignal) => {
         for (const path of router.plan(host, true)) {
           const timeout = AbortSignal.timeout(4500)

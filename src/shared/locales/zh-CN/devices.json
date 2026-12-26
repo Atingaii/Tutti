@@ -41,6 +41,7 @@
     "failed": "列不出设备"
   },
   "screen": {
+    "inputBusy": "设备输入队列已满，部分输入未发送。请稍后重试。",
     "label": "{{name}} 的屏幕",
     "keyboard": "{{name}} 的键盘",
     "starting": "正在等画面…",

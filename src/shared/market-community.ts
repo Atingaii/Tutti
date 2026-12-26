@@ -3,6 +3,7 @@
 // with ids of `kettu:` and the listing's id; workflows go into the workflow library, which records the
 // listing and version.
 
+import type { MarketCardSummary } from './market-cards'
 import type { MarketAvatarPackSummary } from './avatar-packs'
 import type { CatalogServer } from './marketplace'
 import type { Workflow } from './workflow'
@@ -291,6 +292,9 @@ export interface CommunityItem {
   themeImage?: string | null
   /** Summary for Bot avatar pack listings. */
   avatarPack?: MarketAvatarPackSummary
+  /** Anonymous samples from the public index do not grant installation on this host. */
+  publicAvatarPack?: MarketAvatarPackSummary
+  card?: MarketCardSummary
 }
 
 export interface CommunityDirectory {

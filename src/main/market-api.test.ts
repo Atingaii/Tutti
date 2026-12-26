@@ -203,13 +203,29 @@ describe('MarketApi requests', () => {
     }
   })
 
+  it('rejects a withdrawal receipt that still shows the requested version in review', async () => {
+    const held = { ...LISTING.versions[0], version: '0.9.0', status: 'held' }
+    const { fetch, sent } = fake(() =>
+      json(200, { listing: { ...LISTING, versions: [held, ...LISTING.versions] } }),
+    )
+    await expect(api(fetch).withdraw(LISTING.id, held.version)).rejects.toMatchObject({
+      failure: { code: 'unexpected' },
+    })
+    expect(sent).toHaveLength(1)
+  })
+
   it('unlists, withdraws and reads a version and its files at their own paths', async () => {
+    const withdrawn = {
+      ...LISTING,
+      current: null,
+      versions: [{ ...LISTING.versions[0], status: 'withdrawn' }],
+    }
     const { fetch, sent } = fake(({ url }) =>
       url.includes('/files/')
         ? new Response('old', { headers: { 'x-content-sha256': 'abc' } })
         : url.endsWith('/1.0.0')
           ? json(200, { files: [{ path: 'SKILL.md', size: 3, sha256: 'abc' }] })
-          : json(200, { listing: LISTING }),
+          : json(200, { listing: url.endsWith('/withdraw') ? withdrawn : LISTING }),
     )
     const client = api(fetch)
     await client.update('abcdefgh23', { visibility: 'unlisted' })
@@ -686,6 +702,68 @@ describe('runMarketCall', () => {
 
     const dir = await api(fetch).directory({})
     expect(dir.items[0]?.locales).toEqual(listing.locales)
+  })
+
+  it('limits each marketplace file while streaming, before buffering the response', async () => {
+    let cancelled = false
+    const chunk = new Uint8Array(1024 * 1024)
+    let chunks = 12
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (chunks-- > 0) controller.enqueue(chunk)
+        else controller.close()
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const { fetch } = fake(() => new Response(stream))
+    const result = await runMarketCall(
+      { kind: 'file', id: LISTING.id, version: '1.0.0', path: 'assets/test.png' },
+      { base: BASE, fetch, withToken: (run) => run('fixture'), signedOut: () => false },
+    )
+    expect('error' in result && result.error.code).toBe('too_large')
+    expect(cancelled).toBe(true)
+  })
+
+  it('binds public sample files to the requested pack and version', async () => {
+    const path = '/api/v1/marketplace/listings/abcdefgh23/versions/1.1.0/files/assets/rabbit.svg'
+    const asset = { url: path, type: 'image/svg+xml', sha256: 'a'.repeat(64) }
+    const sample = {
+      name: 'Rabbit',
+      mode: 'tinted',
+      palette: 'sage',
+      id: 'rabbit',
+      states: {
+        idle: asset,
+        working: { ...asset, url: path.replace('abcdefgh23', 'abcdefgzzz') },
+        paused: { ...asset, url: path.replace('1.1.0', '1.0.0') },
+        needs: { ...asset, url: 'https://example.org/image.svg' },
+        done: { ...asset, url: path.replace('assets/', 'assets/../') },
+      },
+    }
+    const avatarPack = {
+      count: 6,
+      states: ['idle', 'working'],
+      modes: ['tinted'],
+      sample: [sample],
+    }
+    const pack = { ...LISTING, kind: 'avatar-pack', version: '1.1.0', avatarPack }
+    const card = {
+      ...LISTING,
+      id: 'cardlist23',
+      kind: 'card',
+      version: '1.0.0',
+      card: { use: 'a daily reading', columns: ['Day', 'Reading'] },
+    }
+    const { fetch } = fake(() => json(200, { items: [pack, card] }))
+    const { items } = await api(fetch).directory({})
+    expect(items.map((item) => item.kind)).toEqual(['avatar-pack', 'card'])
+    expect(items[0]?.avatarPack?.sample).toEqual([{ ...sample, states: { idle: asset } }])
+    expect(items[1]?.card).toEqual(card.card)
+    for (const kind of ['avatar-pack', 'card']) {
+      expect(marketCallOf({ kind: 'directory', listingKind: kind })).not.toBeNull()
+    }
   })
 
   it('parses theme listings and sanitizes MarketThemeSummary fields', async () => {

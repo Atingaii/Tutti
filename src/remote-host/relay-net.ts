@@ -9,6 +9,7 @@ import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import tls from 'node:tls'
 import { WebSocket as WsWebSocket } from 'ws'
+import { readBody } from '../main/read-body'
 import {
   RelayReachError,
   checkOwnRelay,
@@ -185,10 +186,12 @@ export async function relayRequest(url: string, request: RelayRequest): Promise<
       ...(body === undefined ? {} : { body }),
       signal: AbortSignal.timeout(timeoutMs),
     })
+    const bytes = await readBody(response, MAX_RELAY_MESSAGE)
+    if (bytes === null) throw new Error('The answer is too long')
     return {
       status: response.status,
       header: (name) => response.headers.get(name),
-      text: await response.text(),
+      text: new TextDecoder().decode(bytes),
     }
   }
   const target = new URL(url)

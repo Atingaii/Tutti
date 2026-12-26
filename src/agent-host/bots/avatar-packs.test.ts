@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, rename, symlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -21,6 +21,57 @@ afterEach(async () => {
 })
 
 describe('AvatarPackStore + Bot copy-on-apply durability', () => {
+  it('reads only valid pack images and restores the last version after interrupted replacement', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-pack-read-'))
+    tempDirs.push(dir)
+    const store = new AvatarPackStore(dir)
+    const asset = 'assets/one.svg'
+    const pack = {
+      format: 1,
+      id: 'first',
+      name: 'First',
+      version: '1.0.0',
+      avatars: [{ id: 'one', name: 'One', mode: 'fullBleed', states: { idle: asset } }],
+    }
+    const files = [
+      { path: 'avatars.json', bytes: enc(JSON.stringify(pack)) },
+      { path: asset, bytes: enc(SAFE_SVG) },
+    ]
+    expect((await store.installFromFiles(files, { kind: 'local' })).ok).toBe(true)
+    const { replacedPath } = await import('../replace-folder')
+    const root = store.packDir('first')
+    await rename(root, replacedPath(root))
+    expect((await new AvatarPackStore(dir).list()).map((p) => p.name)).toEqual(['First'])
+    await writeFile(path.join(root, asset), 'not an image')
+    expect(await store.readAssetDataUrl('first', asset)).toBeNull()
+    expect(await store.readAvatarStateFiles('first', 'one')).toBeNull()
+  })
+
+  it('skips linked pack folders in asset reads as well as the list', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-pack-root-'))
+    tempDirs.push(dir)
+    const store = new AvatarPackStore(dir)
+    const asset = 'assets/test.svg'
+    const pack = {
+      format: 1,
+      id: 'plain',
+      name: 'Plain',
+      avatars: [{ id: 'one', name: 'One', mode: 'fullBleed', states: { idle: asset } }],
+    }
+    const files = [
+      { path: 'avatars.json', bytes: enc(JSON.stringify(pack)) },
+      { path: asset, bytes: enc(SAFE_SVG) },
+    ]
+    expect((await store.installFromFiles(files, { kind: 'local' })).ok).toBe(true)
+    const root = store.packDir(pack.id)
+    const holder = path.join(dir, 'outside')
+    await rename(root, holder)
+    await symlink(holder, root, 'junction')
+    expect(await store.list()).toEqual([])
+    expect(await store.readAssetDataUrl(pack.id, asset)).toBeNull()
+    expect(await store.readAvatarStateFiles(pack.id, 'one')).toBeNull()
+  })
+
   it('installs multiple packs, copies 5-state files into Bot dir, and keeps Bot intact after pack removal', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'kettu-avatar-packs-'))
     tempDirs.push(dir)
@@ -77,8 +128,15 @@ describe('AvatarPackStore + Bot copy-on-apply durability', () => {
     const botStorage = new BotStorage(dir, () => {})
     const botId = 'bot-packtest1'
     const saved = await botStorage.savePackAvatarFiles(botId, stateFiles!.files)
-    expect(saved.file).toBe('avatar-idle.svg')
-    expect(saved.stateFiles.working).toBe('avatar-working.svg')
+    expect(saved.file).toBe(saved.stateFiles.idle)
+    const replacement = await botStorage.savePackAvatarFiles(botId, {
+      idle: stateFiles!.files.working,
+    })
+    expect(replacement.file).not.toBe(saved.file)
+    expect(await store.readProposedImage('linecraft', 'bot-head', saved.file)).toBe(
+      installed.pack.previews?.['bot-head'],
+    )
+    expect(await store.readProposedImage('linecraft', 'bot-head', replacement.file)).toBeNull()
 
     await store.remove('linecraft')
     expect(await store.list()).toHaveLength(0)
@@ -86,8 +144,7 @@ describe('AvatarPackStore + Bot copy-on-apply durability', () => {
     // Bot's copied files remain completely intact after pack removal!
     const idleUrl = await botStorage.readAvatarDataUrl(botId, saved.file)
     const workingUrl = await botStorage.readAvatarDataUrl(botId, saved.stateFiles.working!)
-    expect(idleUrl).toMatch(/^data:image\/svg\+xml;base64,/)
-    expect(workingUrl).toMatch(/^data:image\/svg\+xml;base64,/)
-    expect(idleUrl).not.toBe(workingUrl)
+    expect(idleUrl).toBe(`data:image/svg+xml;base64,${Buffer.from(SAFE_SVG).toString('base64')}`)
+    expect(workingUrl).toBe(`data:image/svg+xml;base64,${Buffer.from(WORK_SVG).toString('base64')}`)
   })
 })

@@ -3,12 +3,14 @@
 // square PNG/WebP or sanitized SVG) before anything is written to disk.
 
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AVATAR_PACK_MANIFEST,
   AVATAR_PACK_MAX_BYTES,
   AVATAR_PACK_MAX_FILES,
+  AVATAR_PACK_MAX_IMAGE_BYTES,
+  validateAvatarAssetBytes,
   AVATAR_PACK_STATES,
   normalizeAvatarAssetPath,
   validateAvatarPackFiles,
@@ -20,6 +22,8 @@ import {
   type AvatarPackState,
   type InstalledAvatarPack,
 } from '@shared/avatar-packs'
+import { recoverFolders, removeFolder, replaceFolder } from '../replace-folder'
+import { packAvatarFileName } from './avatar-transfer'
 
 const SOURCE_META_FILE = '.kettu-source.json'
 const STAGING_PREFIX = '.staging-'
@@ -45,6 +49,10 @@ export interface ReadPackAvatarResult {
   packId: string
   avatar: AvatarPackAvatar
   files: Partial<Record<AvatarPackState, { mime: AvatarPackImageMime; bytes: Uint8Array }>>
+}
+
+async function isFolder(dir: string): Promise<boolean> {
+  return (await lstat(dir).catch(() => null))?.isDirectory() === true
 }
 
 async function readFolderFiles(rootDir: string): Promise<AvatarPackFileEntry[]> {
@@ -80,6 +88,7 @@ async function readFolderFiles(rootDir: string): Promise<AvatarPackFileEntry[]> 
     }
   }
 
+  if (!(await isFolder(rootDir))) throw new Error('Expected an avatar pack directory.')
   await walk(rootDir, '', 0)
   return out
 }
@@ -105,6 +114,9 @@ export class AvatarPackStore {
   async list(): Promise<InstalledAvatarPack[]> {
     let entries: string[]
     try {
+      const root = await lstat(this.rootDir)
+      if (!root.isDirectory()) return []
+      await recoverFolders(this.rootDir, (name) => PACK_ID_SAFE.test(name))
       entries = await readdir(this.rootDir)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
@@ -166,6 +178,9 @@ export class AvatarPackStore {
     const packId = validated.manifest.id
     const targetDir = this.packDir(packId)
     await mkdir(this.rootDir, { recursive: true })
+    if (!(await isFolder(this.rootDir)))
+      throw new Error('The avatar pack directory is unavailable.')
+    await recoverFolders(this.rootDir, (name) => PACK_ID_SAFE.test(name))
     const stagingDir = path.join(this.rootDir, `${STAGING_PREFIX}${packId}-${randomUUID()}`)
     const now = Date.now()
 
@@ -179,8 +194,7 @@ export class AvatarPackStore {
       }
       const meta: StoredSourceMeta = { source, installedAt: now }
       await writeFile(path.join(stagingDir, SOURCE_META_FILE), `${JSON.stringify(meta, null, 2)}\n`)
-      await rm(targetDir, { recursive: true, force: true })
-      await rename(stagingDir, targetDir)
+      await replaceFolder(stagingDir, targetDir)
     } catch (error) {
       await rm(stagingDir, { recursive: true, force: true }).catch(() => {})
       throw error
@@ -216,7 +230,15 @@ export class AvatarPackStore {
   /** Removes an installed pack directory without touching any Bot's copied avatar files. */
   async remove(packId: string): Promise<void> {
     const dir = this.packDir(packId)
-    await rm(dir, { recursive: true, force: true })
+    if (await isFolder(this.rootDir)) await removeFolder(dir)
+  }
+
+  /** A proposal refers to content, even if the pack was replaced under the same id. */
+  async readProposedImage(packId: string, avatarId: string, file: string): Promise<string | null> {
+    const loaded = await this.readAvatarStateFiles(packId, avatarId)
+    const idle = loaded?.files.idle
+    if (!idle || packAvatarFileName('idle', idle.mime, idle.bytes) !== file) return null
+    return toDataUrl(idle.mime, idle.bytes)
   }
 
   /** Reads a single image asset from an installed pack as a data URL. */
@@ -227,8 +249,19 @@ export class AvatarPackStore {
     const mime = MIME_BY_EXT[ext]
     if (!mime) return null
     try {
-      const bytes = new Uint8Array(await readFile(path.join(this.packDir(packId), norm)))
-      if (bytes.byteLength === 0) return null
+      if (!(await isFolder(this.rootDir))) return null
+      let base = this.packDir(packId)
+      if (!(await isFolder(base))) return null
+      const parts = norm.split('/')
+      for (const part of parts.slice(0, -1)) {
+        base = path.join(base, part)
+        if (!(await isFolder(base))) return null
+      }
+      const file = path.join(base, parts[parts.length - 1]!)
+      const stat = await lstat(file)
+      if (!stat.isFile() || stat.size > AVATAR_PACK_MAX_IMAGE_BYTES) return null
+      const bytes = new Uint8Array(await readFile(file))
+      if (!validateAvatarAssetBytes(bytes, mime).ok) return null
       return toDataUrl(mime, bytes)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -242,27 +275,26 @@ export class AvatarPackStore {
     avatarId: string,
   ): Promise<ReadPackAvatarResult | null> {
     const dir = this.packDir(packId)
-    const pack = await this.readInstalledPack(packId, dir).catch(() => null)
-    if (!pack) return null
-    const avatar = pack.avatars.find((a) => a.id === avatarId)
+    if (!(await isFolder(this.rootDir))) return null
+    const entries = await readFolderFiles(dir).catch(() => null)
+    if (!entries) return null
+    const pack = validateAvatarPackFiles(entries)
+    if (!pack.ok || pack.manifest.id !== packId) return null
+    const avatar = pack.manifest.avatars.find((a) => a.id === avatarId)
     if (!avatar) return null
-
-    const files: Partial<
-      Record<AvatarPackState, { mime: AvatarPackImageMime; bytes: Uint8Array }>
-    > = {}
-    for (const st of AVATAR_PACK_STATES) {
-      const rel = avatar.states[st]
+    // Copy the exact bytes that passed validation, even during a concurrent update.
+    const snapshot = new Map(entries.map((f) => [f.path, f.bytes]))
+    const files: ReadPackAvatarResult['files'] = {}
+    for (const state of AVATAR_PACK_STATES) {
+      const rel = avatar.states[state]
       if (!rel) continue
-      const norm = normalizeAvatarAssetPath(rel)
-      if (!norm) continue
-      const ext = path.extname(norm).toLowerCase()
-      const mime = MIME_BY_EXT[ext]
-      if (!mime) continue
-      const bytes = new Uint8Array(await readFile(path.join(dir, norm)))
-      files[st] = { mime, bytes }
+      const bytes = snapshot.get(rel)
+      const mime = pack.mimeByPath[rel]
+      if (!bytes || !mime) return null
+      files[state] = { mime, bytes }
     }
     if (!files.idle) return null
-    return { packId: pack.id, avatar, files }
+    return { packId, avatar, files }
   }
 
   private async readInstalledPack(
@@ -271,12 +303,13 @@ export class AvatarPackStore {
   ): Promise<InstalledAvatarPack | null> {
     const files = await readFolderFiles(dir)
     const validated = validateAvatarPackFiles(files)
-    if (!validated.ok) return null
+    if (!validated.ok || validated.manifest.id !== packId) return null
     let meta: StoredSourceMeta = { source: { kind: 'local' }, installedAt: 0 }
     try {
-      const raw = JSON.parse(
-        await readFile(path.join(dir, SOURCE_META_FILE), 'utf8'),
-      ) as Partial<StoredSourceMeta>
+      const marker = path.join(dir, SOURCE_META_FILE)
+      const stat = await lstat(marker)
+      if (!stat.isFile() || stat.size > AVATAR_PACK_MAX_IMAGE_BYTES) return null
+      const raw = JSON.parse(await readFile(marker, 'utf8')) as Partial<StoredSourceMeta>
       if (raw && typeof raw === 'object' && raw.source) {
         meta = {
           source: raw.source,

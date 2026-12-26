@@ -330,7 +330,7 @@ export function useSyncSection(): SectionDef {
         <SettingSwitch
           label={t(`sync.core.${item.i18nKey}.name`)}
           checked={state?.coreDomains[item.key] ?? true}
-          disabled={busy === `domain:${item.key}`}
+          disabled={busy.includes(`domain:${item.key}`)}
           onChange={(next) => void setDomainEnabled(item.key, next)}
         />
       ),
@@ -343,7 +343,7 @@ export function useSyncSection(): SectionDef {
         <SettingSwitch
           label={t(`sync.optional.${item.i18nKey}.name`)}
           checked={state?.optionalDomains[item.key] ?? false}
-          disabled={busy === `domain:${item.key}`}
+          disabled={busy.includes(`domain:${item.key}`)}
           onChange={(next) => void setDomainEnabled(item.key, next)}
         />
       ),

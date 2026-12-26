@@ -1,4 +1,3 @@
-import { readModelPages } from './model-list-pages'
 // Connectivity testing, single-address 3-protocol detection, and `/v1/models` sync
 // for model providers and local gateways. Gemini endpoints are tested when configured, never
 // detected from a single address.
@@ -25,6 +24,8 @@ import {
 import { createRedactor } from '@shared/log/redact'
 import type { Fetch } from '../proxy-fetch'
 import { readLimited } from '../registry'
+import { listedModels, needsConfirmation } from './disguised-ids'
+import { readModelPages } from './model-list-pages'
 
 const PROBE_TIMEOUT_MS = 15_000
 const LOCAL_MODELS_REFRESH_TIMEOUT_MS = 5_000
@@ -255,6 +256,13 @@ function extractDiscoveredModels(body: unknown): ProviderDiscoveredModel[] {
 const INSUFFICIENT_BALANCE_BODY_RE =
   /insufficient[_\s-]?(?:account[_\s-]?)?(?:balance|quota|credit)|quota[_\s-]?exceeded|out of credits|pre-?deduct.*quota|余额不足|额度不足|预扣费额度失败/i
 
+const REGION_REFUSAL =
+  /\bregion_unavailable\b|\bunsupported_country(?:_region_territory)?\b|\bunsupported_location\b|country, region, or territory not supported|\blocation is not supported\b|\b(?:unavailable|unsupported|not\s+(?:currently\s+)?(?:available|supported|allowed))\s+(?:in|from)\s+(?:your|this|unsupported)\s+(?:current\s+)?(?:countr(?:y|ies)|regions?|locations?|territor(?:y|ies))\b|(?:当前|所在|您的|你的)的?(?:国家|地区)[^\n。！？；;]{0,16}(?:不可用|不支持|无法使用|未开放|受限)|不支持[^\n。！？；;]{0,8}所在的?(?:国家|地区)/i
+
+function regionRefused(status: number, bodyText: string): boolean {
+  return (status === 403 || status === 400 || status === 451) && REGION_REFUSAL.test(bodyText)
+}
+
 function classifyHttpError(
   status: number,
   bodyText: string,
@@ -262,6 +270,7 @@ function classifyHttpError(
   outcome: ProviderTestOutcome
   errorKind: ProviderErrorKind
 } {
+  if (regionRefused(status, bodyText)) return { outcome: 'error', errorKind: 'region_unavailable' }
   if (status === 401) return { outcome: 'auth_error', errorKind: 'auth_invalid' }
   if (status === 402) return { outcome: 'error', errorKind: 'insufficient_balance' }
   if (status === 403) {
@@ -290,7 +299,7 @@ function classifyHttpError(
 function isAbortiveErrorKind(kind: ProviderErrorKind | null | undefined): boolean {
   // 403 (`auth_forbidden`) is often scoped to a single protocol, group, or model whitelist on
   // API relays, so keep probing the remaining protocols instead of short-circuiting them.
-  return kind === 'auth_invalid' || kind === 'insufficient_balance'
+  return kind === 'auth_invalid' || kind === 'insufficient_balance' || kind === 'region_unavailable'
 }
 
 export const NON_CHAT_MODEL_RE =
@@ -512,7 +521,7 @@ function mergeDiscoveredModels(
       out.push(model)
     }
   }
-  return out
+  return listedModels(out)
 }
 
 /** Picks the preferred protocol endpoint to probe when running minimal_request mode. */
@@ -574,6 +583,7 @@ async function runMinimalProbe(
   try {
     const response = await (options.fetch ?? fetch)(url, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS),
@@ -581,6 +591,7 @@ async function runMinimalProbe(
     const latencyMs = Date.now() - started
     const bodyText = (await readLimited(response, MAX_ERROR_BODY_BYTES)) ?? ''
     if (
+      regionRefused(response.status, bodyText) ||
       response.status === 401 ||
       response.status === 403 ||
       response.status === 402 ||
@@ -681,6 +692,7 @@ async function probeInferenceRoute(
   try {
     const response = await (options.fetch ?? fetch)(url, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body,
       signal: AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS),
@@ -688,6 +700,7 @@ async function probeInferenceRoute(
     const latencyMs = Date.now() - started
     const bodyText = (await readLimited(response, MAX_ERROR_BODY_BYTES)) ?? ''
     if (
+      regionRefused(response.status, bodyText) ||
       response.status === 401 ||
       response.status === 403 ||
       response.status === 402 ||
@@ -847,12 +860,72 @@ async function probeModelsRoute(
   baseUrl: string,
   options: ProbeProviderOptions,
   isLocal: boolean,
+  knownPlain?: readonly ProviderDiscoveredModel[],
 ): Promise<SingleProbeOutcome> {
   const signal = AbortSignal.timeout(options.timeoutMs ?? PROBE_TIMEOUT_MS)
-  return readModelPages(modelsEndpointUrl(baseUrl, protocol), protocol, (url) =>
-    probeModelsPage(url, protocol, baseUrl, options, isLocal, signal),
-  )
+  const listUrl = modelsEndpointUrl(baseUrl, protocol)
+  const read = (as: ProviderProtocol) =>
+    readModelPages(listUrl, as, (url) =>
+      probeModelsPage(url, as, baseUrl, options, isLocal, signal),
+    )
+  const list = await read(protocol)
+  const models = listedModels(list.models)
+  if (protocol !== 'anthropic' || !needsConfirmation(models)) return { ...list, models }
+
+  // Keep the same address, authorization and deadline. A failed check cannot invent an id.
+  const plain = knownPlain ?? (await read('chat')).models
+  return { ...list, models: listedModels(models, plain) }
 }
+
+/** Only Anthropic can follow a shared list's after_id cursor. Keep what we got if it fails. */
+async function supplementAnthropicList(
+  first: SingleProbeOutcome,
+  baseUrl: string,
+  options: ProbeProviderOptions,
+  isLocal: boolean,
+): Promise<SingleProbeOutcome> {
+  const retry = await probeModelsRoute('anthropic', baseUrl, options, isLocal, first.models)
+  if (retry.result.errorKind === 'region_unavailable') return retry
+  if (retry.result.status !== 'ok') return first
+  if (first.result.status !== 'ok') return retry
+  // The two protocols can list different models. Anthropic cannot finish a Chat page.
+  return {
+    ...retry,
+    models: mergeDiscoveredModels(first.models, retry.models),
+    modelsPartial: true,
+  }
+}
+
+/** Some gateways disguise non-Claude ids when sent an Anthropic version header. */
+async function configuredList(
+  protocol: ProviderProtocol,
+  baseUrl: string,
+  options: ProbeProviderOptions,
+  isLocal: boolean,
+): Promise<SingleProbeOutcome> {
+  if (protocol === 'anthropic') {
+    const url = modelsEndpointUrl(baseUrl, protocol)
+    for (const other of ['chat', 'responses'] as const) {
+      const shared = options.endpoints?.[other]?.trim()
+      if (!shared || modelsEndpointUrl(shared, other) !== url) continue
+      const first = await probeModelsRoute(other, shared, options, isLocal)
+      if (
+        first.modelsPartial ||
+        (first.result.status !== 'ok' &&
+          !first.networkFailed &&
+          !first.noModelsEndpoint &&
+          first.result.errorKind !== 'insufficient_balance' &&
+          first.result.errorKind !== 'region_unavailable')
+      ) {
+        const result = await supplementAnthropicList(first, baseUrl, options, isLocal)
+        return { ...result, result: { ...result.result, protocol, url: baseUrl } }
+      }
+      return { ...first, result: { ...first.result, protocol, url: baseUrl } }
+    }
+  }
+  return probeModelsRoute(protocol, baseUrl, options, isLocal)
+}
+
 async function probeModelsPage(
   url: string,
   protocol: ProviderProtocol,
@@ -1028,7 +1101,7 @@ async function probeSingleBaseUrl(options: ProbeProviderOptions): Promise<Provid
   // Step 1: Try reading `/v1/models` once to fetch models and catch network / balance failures early.
   // Do not abort on 401 here: Anthropic-only servers often reject OpenAI-style `/v1/models`
   // with 401 while `/v1/messages` succeeds.
-  const modelsProbe = await probeModelsRoute('chat', derived.chat, options, isLocal)
+  let modelsProbe = await probeModelsRoute('chat', derived.chat, options, isLocal)
   if (modelsProbe.networkFailed) {
     for (const proto of DETECTED_PROTOCOLS) {
       protocols[proto] = {
@@ -1053,7 +1126,10 @@ async function probeSingleBaseUrl(options: ProbeProviderOptions): Promise<Provid
       detectedEndpoints,
     }
   }
-  if (modelsProbe.result.errorKind === 'insufficient_balance') {
+  if (
+    modelsProbe.result.errorKind === 'insufficient_balance' ||
+    modelsProbe.result.errorKind === 'region_unavailable'
+  ) {
     for (const proto of DETECTED_PROTOCOLS) {
       protocols[proto] =
         proto === 'anthropic'
@@ -1113,7 +1189,10 @@ async function probeSingleBaseUrl(options: ProbeProviderOptions): Promise<Provid
     if (probe.result.status === 'ok') {
       anyOk = true
       detectedEndpoints[proto] = derived[proto]
-    } else if (probe.result.errorKind === 'insufficient_balance') {
+    } else if (
+      probe.result.errorKind === 'insufficient_balance' ||
+      probe.result.errorKind === 'region_unavailable'
+    ) {
       abortive = probe.result
     } else if (probe.result.errorKind === 'auth_invalid') {
       if (!firstAuthInvalid) firstAuthInvalid = probe.result
@@ -1139,6 +1218,10 @@ async function probeSingleBaseUrl(options: ProbeProviderOptions): Promise<Provid
   )
 
   if (okProtocols.length > 0) {
+    if (!abortive && modelsProbe.modelsPartial && detectedEndpoints.anthropic) {
+      modelsProbe = await supplementAnthropicList(modelsProbe, derived.anthropic, options, isLocal)
+      models = modelsProbe.models
+    }
     const inferenceLatency = okProtocols.reduce<number | null>((acc, r) => {
       if (r.latencyMs === null) return acc
       return acc === null ? r.latencyMs : Math.min(acc, r.latencyMs)
@@ -1160,7 +1243,7 @@ async function probeSingleBaseUrl(options: ProbeProviderOptions): Promise<Provid
   const authFailure = abortive ?? firstAuthInvalid
   if (authFailure) {
     return {
-      outcome: authFailure.errorKind === 'insufficient_balance' ? 'error' : 'auth_error',
+      outcome: authFailure.errorKind === 'auth_invalid' ? 'auth_error' : 'error',
       errorKind: authFailure.errorKind ?? 'auth_invalid',
       isLocal,
       latencyMs: authFailure.latencyMs,
@@ -1249,13 +1332,13 @@ export async function testProviderConnection(
     const origin = new URL(target.baseUrl).origin
     let result = await probeListing(target, options, isLocal, started, signal)
     for (const protocol of PROVIDER_PROTOCOLS) {
-      if (result.httpStatus !== 403 || signal.aborted) break
+      if (result.errorKind !== 'auth_forbidden' || signal.aborted) break
       const baseUrl = endpoints[protocol]
       if (!baseUrl || protocol === target.protocol || URL.parse(baseUrl)?.origin !== origin)
         continue
       result = await probeListing({ baseUrl, protocol }, options, isLocal, started, signal)
     }
-    return result
+    return { ...result, modelsComplete: false }
   }
 
   const protocols: Partial<Record<ProviderProtocol, ProviderProtocolTestResult>> = {}
@@ -1291,12 +1374,10 @@ export async function testProviderConnection(
 
     const modelsUrl = modelsEndpointUrl(rawUrl, proto)
     let probe: SingleProbeOutcome
-    if (proto === 'responses' && probedModelsUrls.has(modelsUrl)) {
-      // When `responses` shares the exact same base URL as `chat` (e.g. OpenAI `/v1`),
-      // probe `/responses` directly so we verify Responses support separately without double-listing models.
-      probe = await probeInferenceRouteWithCandidates('responses', rawUrl, options, isLocal, models)
+    if (probedModelsUrls.has(modelsUrl)) {
+      probe = await probeInferenceRouteWithCandidates(proto, rawUrl, options, isLocal, models)
     } else {
-      probe = await probeModelsRoute(proto, rawUrl, options, isLocal)
+      probe = await configuredList(proto, rawUrl, options, isLocal)
       probedModelsUrls.set(modelsUrl, probe)
       if (probe.noModelsEndpoint || probe.result.errorKind === 'auth_forbidden') {
         // Endpoints may omit `/v1/models` (returning 404/405/501/HTML or 403) while inference works,
@@ -1323,7 +1404,10 @@ export async function testProviderConnection(
     if (probe.result.status === 'ok') {
       anyOk = true
       models = mergeDiscoveredModels(models, probe.models)
-    } else if (probe.result.errorKind === 'insufficient_balance') {
+    } else if (
+      probe.result.errorKind === 'insufficient_balance' ||
+      probe.result.errorKind === 'region_unavailable'
+    ) {
       abortive = probe.result
     } else if (probe.result.errorKind === 'auth_invalid') {
       if (!anyOk) {
@@ -1370,7 +1454,7 @@ export async function testProviderConnection(
 
   if (abortive) {
     return {
-      outcome: abortive.errorKind === 'insufficient_balance' ? 'error' : 'auth_error',
+      outcome: abortive.errorKind === 'auth_invalid' ? 'auth_error' : 'error',
       errorKind: abortive.errorKind ?? 'auth_invalid',
       isLocal,
       latencyMs: abortive.latencyMs,
@@ -1451,7 +1535,7 @@ export async function fetchProviderModels(
 
   const protocols: Partial<Record<ProviderProtocol, ProviderProtocolTestResult>> = {}
   let models: ProviderDiscoveredModel[] = []
-  let firstAuthError: ProviderProtocolTestResult | null = null
+  let refusal: ProviderProtocolTestResult | null = null
   let firstError: ProviderProtocolTestResult | null = null
   let anyNetworkFailed = false
   let anyNoModelsOnly = false
@@ -1467,7 +1551,7 @@ export async function fetchProviderModels(
     const modelsUrl = modelsEndpointUrl(rawUrl, proto)
     if (succeededUrls.has(modelsUrl) || unreachableUrls.has(modelsUrl)) continue
 
-    const probe = await probeModelsRoute(proto, rawUrl, effectiveOptions, isLocal)
+    const probe = await configuredList(proto, rawUrl, effectiveOptions, isLocal)
     if (probe.modelsPartial || probe.result.status !== 'ok') complete = false
     protocols[proto] = probe.result
     if (probe.result.status === 'ok') {
@@ -1480,6 +1564,9 @@ export async function fetchProviderModels(
             : Math.min(bestLatency, probe.result.latencyMs)
       }
       if (okHttpStatus === null) okHttpStatus = probe.result.httpStatus ?? 200
+    } else if (probe.result.errorKind === 'region_unavailable') {
+      refusal = probe.result
+      break
     } else if (probe.networkFailed) {
       unreachableUrls.add(modelsUrl)
       anyNetworkFailed = true
@@ -1488,7 +1575,7 @@ export async function fetchProviderModels(
       probe.result.errorKind === 'auth_invalid' ||
       probe.result.errorKind === 'auth_forbidden'
     ) {
-      if (!firstAuthError) firstAuthError = probe.result
+      if (!refusal) refusal = probe.result
       if (!firstError) firstError = probe.result
     } else {
       if (probe.noModelsEndpoint) anyNoModelsOnly = true
@@ -1510,15 +1597,15 @@ export async function fetchProviderModels(
     }
   }
 
-  if (firstAuthError) {
+  if (refusal) {
     return {
-      outcome: 'auth_error',
-      errorKind: firstAuthError.errorKind ?? 'auth_invalid',
+      outcome: refusal.errorKind === 'region_unavailable' ? 'error' : 'auth_error',
+      errorKind: refusal.errorKind ?? 'auth_invalid',
       isLocal,
-      latencyMs: firstAuthError.latencyMs,
+      latencyMs: refusal.latencyMs,
       models: [],
-      httpStatus: firstAuthError.httpStatus ?? null,
-      message: firstAuthError.error ?? null,
+      httpStatus: refusal.httpStatus ?? null,
+      message: refusal.error ?? null,
       protocols,
     }
   }
@@ -1577,10 +1664,10 @@ async function probeListing(
       signal,
     })
     const latencyMs = Date.now() - started
-    if (response.status === 401 || response.status === 403) {
+    if ([400, 401, 403, 451].includes(response.status)) {
       const bodyText = (await readLimited(response, MAX_ERROR_BODY_BYTES)) ?? ''
       return {
-        outcome: 'auth_error',
+        ...classifyHttpError(response.status, bodyText),
         isLocal,
         latencyMs,
         models: [],
@@ -1634,7 +1721,7 @@ async function probeListing(
         message: 'Model listing endpoint did not return JSON.',
       }
     }
-    const models = extractDiscoveredModels(parsed)
+    const models = listedModels(extractDiscoveredModels(parsed))
     return {
       outcome: 'ok',
       isLocal,

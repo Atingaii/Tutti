@@ -11,6 +11,13 @@
     "failed": "失败",
     "cancelled": "已取消"
   },
+  "drawing": {
+    "make": "生成图片",
+    "making": "正在生成图片",
+    "made_other": "生成了 {{count}} 张图片",
+    "makingMany_other": "正在生成 {{count}} 张图片",
+    "failed": "这张没画出来"
+  },
   "summary": {
     "separator": " · ",
     "nameSeparator": "、",
@@ -1017,6 +1024,7 @@
     "editShort": "重新编辑"
   },
   "editFrom": {
+    "partial": "这条消息和之后的所有对话都会移除，包括尚未加载的内容。暂时无法确定涉及多少轮对话和多少个文件。消息会回到输入框。",
     "title": "从这里重新编辑？",
     "body_other": "这条消息和它之后的对话都会拿掉，一共 {{count}} 轮。消息回到输入框。",
     "files_other": "之后改过的 {{count}} 个文件保持原样",
@@ -1809,6 +1817,7 @@
       "copyPrompt": "复制提示词",
       "copiedPrompt": "已复制提示词",
       "filter": "筛选消息",
+      "totalTurns_other": "共 {{count}} 轮",
       "filterCount": "{{matched}}/{{total}}",
       "noMatch": "没有消息包含“{{query}}”",
       "running": "运行中",
@@ -2497,6 +2506,7 @@
       "agent-plugin": "插件",
       "workflow": "工作流",
       "theme": "主题",
+      "card": "回复卡片",
       "avatar-pack": "Bot 头像包"
     },
     "visibility": {
@@ -2642,6 +2652,19 @@
     "reviewNoticePrivate": "仅自己可见的条目通过基础格式、密钥与硬性恶意检查后即直接放行给本人多机安装；后续转为公开时才会触发审核。"
   },
   "sideChat": {
+    "unsavedImages": "刷新此标签页后，这些图片将丢失。",
+    "new": "新建侧聊",
+    "history": "查看之前的侧聊",
+    "export": "导出侧聊为 Markdown",
+    "exportTitle": "侧聊 · {{title}}",
+    "changed": "侧聊已切换，请重新打开后再试。",
+    "older": "更早",
+    "newer": "更新",
+    "latest": "最新",
+    "float": "在浮窗中打开",
+    "dock": "移到侧边栏",
+    "reset": "重置大小和位置",
+    "close": "关闭侧聊",
     "title": "侧聊",
     "note": {
       "claude": "不进对话 · 不用工具",
@@ -2768,6 +2791,145 @@
       "fastOffTip": "快速模式：已关闭",
       "fastFollowOnTip": "快速模式：已开启（跟随当前会话）",
       "fastFollowOffTip": "快速模式：已关闭（跟随当前会话）"
+    }
+  },
+  "cards": {
+    "sortColumn": "按第 {{column}} 列排序",
+    "less": "收起",
+    "expand": "展开",
+    "same": "持平",
+    "moreRows_other": "另外 {{count}} 行",
+    "moreItems_other": "另外 {{count}} 个",
+    "copyValue": "复制{{name}}",
+    "copy": "复制",
+    "copied": "已复制",
+    "enlarge": "放大",
+    "enlarged": "放大查看",
+    "showTable": "看数据",
+    "showChart": "看图",
+    "suggested": "建议",
+    "before": "之前",
+    "after": "之后",
+    "swipe": "左右拖动对比",
+    "listSeparator": "、",
+    "passed": "没有回答",
+    "checks": {
+      "bad": "失败",
+      "warn": "要留意",
+      "ok": "通过",
+      "wait": "没跑",
+      "count_other": "{{count}} 项",
+      "more_other": "另外 {{count}} 项通过"
+    },
+    "choice": {
+      "hint": "也可以直接在下面回复你的想法",
+      "pickOne": "选一个",
+      "pickSome": "选好了",
+      "useOne": "就用「{{option}}」",
+      "useMany_other": "做这 {{count}} 件"
+    },
+    "ask": {
+      "many": "可多选",
+      "write": "写你的答案",
+      "other": "其他…",
+      "open_other": "还有 {{count}} 个没选，会由我来定",
+      "suggested": "先按我的建议选好了，可以改",
+      "submit": "就按这些",
+      "youDecide": "你来定"
+    },
+    "files": {
+      "title_other": "改了 {{count}} 个文件",
+      "more_other": "另外 {{count}} 个文件"
+    },
+    "gallery": {
+      "count_other": "{{count}} 张"
+    },
+    "time": {
+      "minutes_other": "{{count}} 分钟",
+      "hours_other": "{{count}} 小时",
+      "both": "{{hours}} 小时 {{minutes}} 分",
+      "agenda_other": "{{count}} 件，共 {{span}}",
+      "down": "断了 {{span}}",
+      "total": "共 {{span}}",
+      "free": "空 {{span}}",
+      "left": "还有 {{span}}",
+      "clash": "和上一个撞了"
+    },
+    "todo": {
+      "title_other": "要你做的 {{count}} 件事",
+      "hint": "做完打勾，我接着往下做",
+      "submit": "都做完了",
+      "goOn_other": "做完这 {{count}} 件了",
+      "said": "{{items}}：做完了",
+      "all_other": "{{count}} 件都做了",
+      "some_other": "做了 {{count}} 件"
+    },
+    "draft": {
+      "to": "收件人",
+      "cc": "抄送",
+      "subject": "主题",
+      "body": "正文",
+      "edit": "编辑正文",
+      "tones": "短一点, 正式一点, 换个说法",
+      "send": "发送",
+      "use": "就用这份",
+      "saySend": "发出去吧",
+      "sayUse": "就用这份",
+      "sayEdited": "用我改过的这份：",
+      "sayChange": "草稿{{how}}",
+      "sent": "已发送",
+      "used": "用这份"
+    },
+    "form": {
+      "on": "开",
+      "off": "关",
+      "submit": "按这些数重新算",
+      "reset": "还原",
+      "said": "按这些数重新算：",
+      "more": "比原来多 {{by}}",
+      "less": "比原来少 {{by}}",
+      "same": "和原来一样",
+      "decrease": "减少{{name}}",
+      "increase": "增加{{name}}"
+    },
+    "app": {
+      "name": "小程序",
+      "drawing": "正在画…",
+      "failed": "这个小程序没法显示"
+    },
+    "own": {
+      "save": "存成卡片",
+      "saveText": "以后遇到类似的问题，智能体会自己用它，里面的内容每次由它重新填。",
+      "waits": "存下以后，遇到类似的内容，智能体会自己用它。",
+      "failed": "这张卡片没有画出来。",
+      "keep": "存下",
+      "drop": "不用了",
+      "fix": "让它改好",
+      "name": "名字",
+      "when": "什么时候用",
+      "told": "智能体看到的说明：{{use}}",
+      "columns": "表格的列",
+      "here": "只存在这台电脑上，之后可以发布到市场。",
+      "where": "只存在 {{host}} 上，之后可以发布到市场。",
+      "kept": "已存下{{name}}",
+      "yours": "你做的卡片",
+      "change": "改一改",
+      "publish": "发布到市场",
+      "turnOff": "停用",
+      "turnOn": "启用",
+      "turnedOff": "已停用{{name}}",
+      "saySave": "把“{{title}}”存成卡片，以后类似的内容填一张表就能画出来。",
+      "sayChange": "改一下我的卡片{{name}}（{{card}}）：",
+      "sayFix": "卡片{{name}}没有画出来：{{reason}} 请改好。",
+      "manage": "管理卡片"
+    },
+    "market": {
+      "said": "来自卡片 {{card}}：{{text}}",
+      "missing": "这段要用「{{card}}」来画，这台电脑没装。",
+      "install": "安装",
+      "installing": "正在安装…",
+      "gone": "市场里没有「{{card}}」这张卡片",
+      "show": "看卡片"
     }
   },
   "genui": {

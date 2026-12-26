@@ -5,6 +5,7 @@ import { PortRequestError } from '../port-rpc'
 import {
   DATA_LANE_FEATURE,
   DATA_LANE_IDLE_MS,
+  isPortService,
   type DataLaneControlMessage,
   type LaneTarget,
 } from './data-lane'
@@ -74,6 +75,9 @@ export class WebDataLane {
       throw new PortRequestError({ code: 'unavailable', message: 'Web data lane is closed' })
     }
     const screen = target.kind === 'plugin' && target.pluginId === REMOTE_DESKTOP_PLUGIN_ID
+    if (this.options.link.relayOnly && (screen || isPortService(target))) {
+      throw new PortRequestError({ code: 'forbidden', message: 'Unsupported workspace stream' })
+    }
     if (screen !== (this.options.direct !== undefined)) {
       throw new PortRequestError({
         code: 'restricted',
@@ -150,7 +154,11 @@ export class WebDataLane {
       return { opened, answer, routeKind }
     }
     const direct = async () => {
-      if (link.state.kind !== 'connected' || !link.state.welcome.features.includes('p2p-data'))
+      if (
+        link.relayOnly ||
+        link.state.kind !== 'connected' ||
+        !link.state.welcome.features.includes('p2p-data')
+      )
         return null
       const deadline = AbortSignal.timeout(2500)
       try {

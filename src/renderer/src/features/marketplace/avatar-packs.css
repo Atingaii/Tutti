@@ -54,7 +54,8 @@
 }
 
 .mx-ap-subnote {
-  font-size: 12px;
+  text-wrap: balance;
+  font-size: var(--text-caption);
   color: var(--text-tertiary);
 }
 
@@ -132,6 +133,36 @@
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.mx-ap-loading {
+  width: 100%;
+  height: 100%;
+  background: var(--bg-hover);
+}
+.mx-ap-retry {
+  width: 100%;
+  height: 100%;
+  font-size: var(--text-caption);
+  line-height: var(--line-height-tight);
+  color: var(--text-secondary);
+  background: var(--bg-raised);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mx-ap-retry:hover {
+  background: var(--bg-hover);
+}
+.mx-ap-retry:focus-visible,
+.mx-ap-sdot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.mx-ap-card__strip:has(> .mx-ap-tile:only-child) {
+  grid-template-columns: 1fr;
+}
+.mx-ap-card__strip:has(> .mx-ap-tile:nth-child(2):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .mx-ap-card__states {

@@ -326,6 +326,7 @@ interface WebLinkProps extends IconGapProps {
   children?: ReactNode
   /** Keep the original written text instead of hiding the scheme or swapping in a page title. */
   preserveText?: boolean
+  preview?: boolean
   confirm: ComponentType<LinkConfirmProps>
 }
 
@@ -344,6 +345,7 @@ function OuterWebLink({
   url,
   children,
   preserveText = false,
+  preview = true,
   confirm: Confirm,
   'data-icon-gap-start': iconGapStart,
   'data-icon-gap-end': iconGapEnd,
@@ -384,7 +386,7 @@ function OuterWebLink({
   const webPreview = useWebPreview(
     url,
     link,
-    webLinkPreviews && !reference && !pluginMatched && !isLocalLink(url),
+    preview && webLinkPreviews && !reference && !pluginMatched && !isLocalLink(url),
   )
   const primary = defaultDestination(url, thread, context)
   const browserName = browser.name ?? t('link.yourBrowser')
@@ -467,7 +469,7 @@ function OuterWebLink({
   return (
     <>
       <ContextMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        {reference || pluginLink || webPreview ? (
+        {preview && (reference || pluginLink || webPreview) ? (
           <HoverCard>
             <HoverCardTrigger delay={400} render={anchor}>
               {text}

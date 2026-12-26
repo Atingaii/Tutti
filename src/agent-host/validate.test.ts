@@ -14,6 +14,18 @@ function rejects(run: () => unknown): void {
 }
 
 describe('createValidators', () => {
+  it('distinguishes an installed avatar path from a specific proposed pack image', () => {
+    const asset = posix['avatarPacks.asset']
+    const ref = { packId: 'studio', avatarId: 'ada', file: `avatar-idle-${'3'.repeat(40)}.webp` }
+    const old = { packId: 'studio', path: 'assets/ada.svg' }
+    expect(asset(old)).toEqual(old)
+    expect(asset(ref)).toEqual(ref)
+    rejects(() => asset({ ...ref, path: old.path }))
+    rejects(() => asset({ ...ref, file: 'avatar.svg' }))
+    rejects(() => asset({ ...ref, avatarId: '' }))
+    rejects(() => asset({ packId: 'studio', avatarId: 'ada' }))
+  })
+
   it('has a validator for every method', () => {
     expect(Object.keys(posix).sort()).toEqual([...HOST_METHODS].sort())
   })
@@ -238,6 +250,14 @@ describe('createValidators', () => {
   })
 
   it('takes a side question, its quote and the agent picked to answer it', () => {
+    expect(posix['sessions.sideOpen']({ sessionId: 's', access: 'write' })).toEqual({
+      sessionId: 's',
+    })
+    rejects(() => posix['sessions.sideOpen']({ sessionId: 's', chatId: '' }))
+    rejects(() => posix['sessions.sidePage']({ sessionId: 's', before: 'b' }))
+    rejects(() => posix['sessions.sidePage']({ sessionId: 's', chatId: 'c', before: 2 }))
+    rejects(() => posix['sessions.sideAsk']({ sessionId: 's', question: 'Why?', chatId: 1 }))
+    rejects(() => posix['sessions.sideClear']({ sessionId: 's', chatId: null }))
     expect(posix['sessions.sideAsk']({ sessionId: 's', question: 'Why?', other: 1 })).toEqual({
       sessionId: 's',
       question: 'Why?',
@@ -1043,6 +1063,16 @@ describe('createValidators', () => {
     rejects(() => windows['projects.setSessionSort']({ path: '/repo', sort: 'activity' }))
   })
 
+  it('requires an absolute project owner for linked folders and ignores it for scratch', () => {
+    for (const method of ['sessions.create', 'sessions.prepare'] as const) {
+      const start = { agentId: 'fake-agent', projectPath: '/lib', projectOwner: '/app' }
+      expect(posix[method](start)).toMatchObject(start)
+      expect(posix[method]({ ...start, projectPath: null })).not.toHaveProperty('projectOwner')
+      rejects(() => posix[method]({ ...start, projectOwner: '../app' }))
+      rejects(() => posix[method]({ ...start, projectOwner: '/app\0extra' }))
+    }
+  })
+
   it('validates display names and source folder lists when updating a project', () => {
     const update = posix['projects.update']
     expect(update({ path: '/a', name: 'My App', folders: ['/a', '/b'] })).toEqual({
@@ -1786,6 +1816,16 @@ describe('routine requests', () => {
     scope: { level: 'read', web: false },
     timeLimitMinutes: 60,
   }
+
+  it('preserves the optional enabled flag on routine creation and rejects non-booleans', () => {
+    const create = posix['routines.create']
+    expect(create(draft)).not.toHaveProperty('enabled')
+    expect(create({ ...draft, enabled: false })).toMatchObject({ enabled: false })
+    expect(create({ ...draft, enabled: true })).toMatchObject({ enabled: true })
+    rejects(() => create({ ...draft, enabled: 'false' }))
+    rejects(() => create({ ...draft, enabled: 0 }))
+    rejects(() => create({ ...draft, enabled: null }))
+  })
 
   it('keeps the sessions of 100 runs unless the draft chooses another of the choices', () => {
     expect(posix['routines.create'](draft)).toMatchObject({ keptRunSessions: 100 })
@@ -2981,6 +3021,12 @@ describe('memory requests', () => {
       id: 'runs-tests',
       draft,
     })
+    const base = { ...draft, createdAt: 123 }
+    const edit = { scope: project, id: 'runs-tests', draft, base }
+    expect(posix['memory.save'](edit)).toEqual(edit)
+    rejects(() => posix['memory.save']({ ...edit, id: null }))
+    rejects(() => posix['memory.save']({ ...edit, base: { ...base, createdAt: -1 } }))
+    rejects(() => posix['memory.save']({ ...edit, base: { ...base, body: [] } }))
     rejects(() => posix['memory.save']({ scope: project, id: '../x', draft }))
     rejects(() =>
       posix['memory.save']({ scope: project, id: null, draft: { ...draft, title: ' ' } }),

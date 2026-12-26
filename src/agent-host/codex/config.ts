@@ -398,6 +398,8 @@ export function sideQuestionSettings(
   }
   return {
     ...settings,
+    mode: 'read-only',
+    collaboration: 'default',
     model: nextModel,
     effort: nextEffort,
     serviceTier: nextServiceTier,

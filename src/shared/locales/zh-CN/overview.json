@@ -45,6 +45,7 @@
     "sentKeptDefault": "已保持默认",
     "sentArchived": "已归档",
     "replySentToast": "已发送补充说明到会话",
+    "replyQueuedToast": "补充说明已加入会话队列",
     "movedToEnd": "已移到列表末尾",
     "nudgeWriteAnswer": "请先写下回答",
     "nudgePickOption": "请先选一个选项",
@@ -164,7 +165,9 @@
       "undo": "撤回",
       "next": "下一条",
       "hint": "答完停 1.2 秒给你看结果，再跳到下一条；在这 1.2 秒里按 {{key}} 撤回。",
-      "undoneToast": "已撤回，已通知 Agent 先别做",
+      "undoneToast": "已请求 Agent 暂停。操作可能已经开始。",
+      "undoQueued": "暂停请求已排队，当前操作可能会先完成。",
+      "undoSummary": "暂停请求 · 已发送 {{sent}} 个，排队中 {{queued}} 个，失败 {{failed}} 个",
       "undoFailed": "未能发送撤回通知",
       "undoPrompt": "先别做，我撤回了刚才的批准，请暂停该操作并等待我下一步指示。"
     },

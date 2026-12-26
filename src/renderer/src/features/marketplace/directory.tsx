@@ -30,6 +30,7 @@ import {
   PuzzleIcon,
   CheckmarkBadge01Icon,
   Compass01Icon,
+  LayoutTable01Icon,
   Folder01Icon,
   GithubIcon,
   Link01Icon,
@@ -133,14 +134,16 @@ const AddFromLocalChooserDialog = lazy(() =>
   import('./add-dialogs').then((module) => ({ default: module.AddFromLocalChooserDialog })),
 )
 
-const DISCOVER_KINDS: readonly DiscoverKind[] = [
+const DISCOVER_TABS: readonly (DiscoverKind | 'cards')[] = [
   'all',
   'plugins',
   'skills',
   'mcp',
   'workflow',
   'themes',
+  'cards',
 ]
+const CardLibrary = lazy(() => import('./card-library'))
 const SEARCH_DELAY_MS = 260
 
 const tabToPublishKind = (tab: MarketplaceTab): PublishableKind | null =>
@@ -157,6 +160,7 @@ const tabToPublishKind = (tab: MarketplaceTab): PublishableKind | null =>
             : null
 
 function communityScopeFor(tab: MarketplaceTab, query: string): CommunityScope {
+  if (tab === 'cards') return { kind: 'card' }
   const kind = tabToPublishKind(tab)
   const q = query.slice(0, SEARCH_MAX)
   // Search always loads the unified community scope so kind chips can show true counts across all kinds.
@@ -295,38 +299,57 @@ const categoryIcon = {
   workflow: Flowchart01Icon,
   themes: PaintBoardIcon,
   plugins: PuzzleIcon,
+  cards: LayoutTable01Icon,
 } as const
 
-function SectionRail({ tab }: { tab: MarketplaceTab }) {
+function SectionRail({ tab, showChips }: { tab: MarketplaceTab; showChips: boolean }) {
   const { t } = useTranslation('marketplace')
+  const label = (id: DiscoverKind | 'cards') => {
+    if (id === 'cards') return t('cardLibrary.title')
+    if (id === 'mcp') return t('sections.mcp')
+    return t(`page.tabs.${id}`)
+  }
   return (
-    <nav aria-label={t('page.title')} className="mx-rail">
-      <span>{t('multi.categories')}</span>
-      {DISCOVER_KINDS.map((id) => (
+    <>
+      <nav aria-label={t('page.title')} className="mx-rail">
+        <span>{t('multi.categories')}</span>
+        {DISCOVER_TABS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            aria-current={tab === id ? 'page' : undefined}
+            onClick={() => setMarketplaceTab(id)}
+          >
+            <Icon icon={categoryIcon[id]} size={16} />
+            {id === 'all' ? t('v2.spaces.discover') : label(id)}
+          </button>
+        ))}
+        <span>{t('multi.library')}</span>
         <button
-          key={id}
           type="button"
-          aria-current={tab === id ? 'page' : undefined}
-          onClick={() => setMarketplaceTab(id)}
+          aria-current={tab === 'installed' ? 'page' : undefined}
+          onClick={() => setMarketplaceTab('installed')}
         >
-          <Icon icon={categoryIcon[id]} size={16} />
-          {id === 'all'
-            ? t('v2.spaces.discover')
-            : id === 'mcp'
-              ? t('sections.mcp')
-              : t(`page.tabs.${id}`)}
+          <Icon icon={CheckmarkBadge01Icon} size={16} />
+          {t('v2.spaces.installed')}
         </button>
-      ))}
-      <span>{t('multi.library')}</span>
-      <button
-        type="button"
-        aria-current={tab === 'installed' ? 'page' : undefined}
-        onClick={() => setMarketplaceTab('installed')}
-      >
-        <Icon icon={CheckmarkBadge01Icon} size={16} />
-        {t('v2.spaces.installed')}
-      </button>
-    </nav>
+      </nav>
+      {showChips && (
+        <div className="mx-chips" role="group" aria-label={t('v2.discoverFilter')}>
+          {DISCOVER_TABS.map((id) => (
+            <button
+              key={id}
+              type="button"
+              className="mx-chip"
+              aria-pressed={tab === id}
+              onClick={() => setMarketplaceTab(id)}
+            >
+              <span>{label(id)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -428,7 +451,9 @@ export function Directory({
     setExpanded(id ? { scopeKey: expandScopeKey, id } : null)
 
   const registry =
-    space === 'discover' && filter.length >= SEARCH_MIN ? filter.slice(0, SEARCH_MAX) : null
+    space === 'discover' && tab !== 'cards' && filter.length >= SEARCH_MIN
+      ? filter.slice(0, SEARCH_MAX)
+      : null
 
   useEffect(() => {
     const store = useMarketplaceStore.getState()
@@ -636,7 +661,7 @@ export function Directory({
         />
 
         <div className="mx-browse">
-          <SectionRail tab={tab} />
+          <SectionRail tab={tab} showChips={space === 'discover' && !filter} />
           <div ref={stageRef} className="mx-space-panel">
             {workspaceMarketAdmin && space === 'you' ? (
               <Suspense fallback={<SkeletonSection />}>
@@ -660,6 +685,8 @@ export function Directory({
                   />
                 </Suspense>
               </div>
+            ) : tab === 'cards' ? (
+              <CardDirectory key={scope.hostId ?? 'local'} query={filter} origin={origin} />
             ) : (
               <DiscoverBody
                 origin={origin}
@@ -766,7 +793,6 @@ export function Directory({
             />
           </Suspense>
         )}
-        {pluginInstall.dialogs}
       </MarketAway>
     </div>
   )
@@ -825,6 +851,19 @@ function AppearanceKindPage({
   )
 }
 
+function CardDirectory({ query, origin }: { query: string; origin: OriginFilter }) {
+  const { i18n } = useTranslation('marketplace')
+  const { snapshot } = useDirectorySnapshot()
+  const scope: CommunityScope = { kind: 'card' }
+  const sources = useDirectorySources(useDiscoverSources(), scope, snapshot, i18n.language)
+  const page = sources.communityPages[communityScopeKey(scope)]
+  return (
+    <Suspense fallback={<SkeletonSection />}>
+      <CardLibrary page={page} query={query} origin={origin} />
+    </Suspense>
+  )
+}
+
 function DiscoverBody({
   origin,
   onInstallRepo,
@@ -847,10 +886,10 @@ function DiscoverBody({
   const { t, i18n } = useTranslation('marketplace')
   const locale = i18n.language
   const { useMarketplaceStore } = useHostScope()
-  const { snapshot, refresh } = useDirectorySnapshot()
+  const appearanceOpen = kind === 'themes' && !query
+  const { snapshot, refresh } = useDirectorySnapshot(appearanceOpen)
   const community = communityScopeFor(kind, query)
   const primary = useDirectorySources(useDiscoverSources(), community, snapshot, locale)
-  const appearanceOpen = kind === 'themes' && !query
   const full = useDirectorySources(
     primary,
     { kind: 'avatar-pack' },
@@ -877,31 +916,8 @@ function DiscoverBody({
     ? (sections.find((s) => s.id === expandedSectionId) ?? null)
     : null
 
-  const chipLabel = (id: DiscoverKind): string => {
-    if (id === 'mcp') return t('sections.mcp')
-    return t(`page.tabs.${id}`)
-  }
-
   return (
     <>
-      {!isSearching && (
-        <div className="mx-chips" role="group" aria-label={t('v2.discoverFilter')}>
-          {DISCOVER_KINDS.map((id) => {
-            return (
-              <button
-                key={id}
-                type="button"
-                className="mx-chip"
-                aria-pressed={kind === id}
-                onClick={() => setMarketplaceTab(id)}
-              >
-                <span>{chipLabel(id)}</span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-
       {workspaceMarketAdmin && (origin === 'all' || origin === 'tutti') && !expandedSection && (
         <Suspense fallback={null}>
           <WorkspaceDirectory mine={false} kind={kind} query={query} install={onInstallRepo} />

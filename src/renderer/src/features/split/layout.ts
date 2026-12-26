@@ -14,6 +14,7 @@ export type PaneView =
       agentId: AgentId | null
       agentChosen?: boolean
       projectPath: string | null
+      projectOwner?: string
       noProject: boolean
       hostId?: string | null
       parentId?: string
@@ -777,6 +778,9 @@ function readView(view: unknown): PaneView | null {
       kind: 'new',
       agentId: isAgentId(value.agentId) ? value.agentId : null,
       projectPath: typeof value.projectPath === 'string' ? value.projectPath : null,
+      ...(typeof value.projectPath === 'string' && typeof value.projectOwner === 'string'
+        ? { projectOwner: value.projectOwner }
+        : {}),
       noProject: value.noProject === true,
       ...(typeof value.hostId === 'string' || value.hostId === null
         ? { hostId: value.hostId }

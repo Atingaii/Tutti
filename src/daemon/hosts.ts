@@ -73,6 +73,7 @@ import {
 } from '@shared/remote/discovery'
 import {
   parseJoined,
+  workspaceHostSettings,
   type HostAdminEvent,
   type JoinedDevice,
   type JoinedVia,
@@ -441,7 +442,9 @@ export class Hosts {
 
   constructor(private readonly options: HostsOptions) {
     this.ownRelayCaps = options.ownRelayCaps ?? new OwnRelayCapabilities()
-    this.settings = options.settings
+    this.settings = options.workspace
+      ? () => workspaceHostSettings(options.settings())
+      : options.settings
     this.privateKey = options.privateKey
     this.relayKey = options.relayKey
     this.sshPort = options.sshPort
@@ -495,6 +498,7 @@ export class Hosts {
       shutdownMessage: { type: 'host:shutdown' },
       readyType: 'host:ready',
       stoppedType: 'host:stopped',
+      progressType: 'host:startup-progress',
       onReady: () => {
         if (this.logLevel) this.agent.post({ type: 'host:log-level', ...this.logLevel })
       },
@@ -1314,8 +1318,16 @@ export class Hosts {
   }
 
   /** 向 agent-host 请求对外开放 Tutti MCP 的最新实时状态（可选同步轮换本地 HTTP 令牌）。 */
-  externalMcpStatus(rotateToken = false, timeoutMs = 10_000): Promise<ExternalMcpStatus | null> {
-    if (this.agent.state !== 'ready') return Promise.resolve(null)
+  async externalMcpStatus(
+    rotateToken = false,
+    timeoutMs = 10_000,
+    retry = false,
+    waitForReadyMs = 0,
+  ): Promise<ExternalMcpStatus | null> {
+    if (waitForReadyMs > 0 && (this.agent.state === 'starting' || this.agent.state === 'waiting')) {
+      await this.agent.ready(waitForReadyMs).catch(() => {})
+    }
+    if (!this.agentReady()) return null
     const requestId = this.nextExternalMcp++
     return new Promise((resolve) => {
       const done = (status: ExternalMcpStatus | null): void => {
@@ -1330,6 +1342,7 @@ export class Hosts {
           type: 'host:external-mcp-status-request',
           requestId,
           ...(rotateToken ? { rotateToken: true } : {}),
+          ...(retry ? { retry: true } : {}),
         })
       ) {
         done(null)
@@ -1848,6 +1861,7 @@ export class Hosts {
   /** The direct connections as the remote host applies them, held on while no relay is usable. */
   private direct(): DirectSettings {
     const { direct, relay, ownRelayEnabled, ownRelay } = this.settings().remote
+    if (this.options.workspace) return direct
     const hasOwn = ownRelayEnabled && ownRelay !== null && this.options.accessKey() !== null
     const relayUsed = (relay && this.options.signedIn()) || hasOwn
     return relayUsed ? direct : { ...direct, enabled: true }

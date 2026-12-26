@@ -78,6 +78,7 @@ import {
   WORKFLOW_STEP_ATTACHMENTS_FEATURE,
   BACKGROUND_PACE_MS,
   BACKGROUND_RESUME_MS,
+  BOT_MOVE_AVATAR_FILES_FEATURE,
   BROWSER_FEATURE,
   DEVICE_LIST_WATCH_FEATURE,
   IMAGE_REFS_FEATURE,
@@ -182,6 +183,7 @@ import { UploadCounts, UploadError, Uploads } from './uploads'
 
 /** How long a connection has from being accepted to its hello. */
 const HELLO_TIMEOUT_MS = 10_000
+const WORKSPACE_CLOSE_FLUSH_MS = 500
 
 /** Refusals report at most once a second, so a flood of them does not flood main with statuses. */
 const REFUSED_REPORT_MS = 1_000
@@ -364,7 +366,7 @@ export class RemoteServer {
     const incoming = via === 'relay' ? 'main-relay' : via
     if (
       this.options.workspaceAccess &&
-      (!isViaRelay(incoming) || !this.options.workspaceAccess())
+      (!isViaOfficialRelay(incoming) || !this.options.workspaceAccess())
     ) {
       return transport.close()
     }
@@ -372,7 +374,7 @@ export class RemoteServer {
   }
 
   acceptDataPeer(transport: Transport, device: string) {
-    if (this.stopped || this.options.workspaceAccess?.() === false) return transport.close()
+    if (this.stopped || this.options.workspaceAccess) return transport.close()
     this.connections.add(new DeviceConnection(transport, this, 'p2p', 'direct', device))
   }
 
@@ -429,6 +431,7 @@ export class RemoteServer {
   }
 
   setAddresses(addresses: DirectAddress[]): void {
+    if (this.options.workspaceAccess) return
     if (JSON.stringify(addresses) === JSON.stringify(this.directAddresses)) return
     this.directAddresses = addresses.map(({ host, port }) => ({ host, port }))
     for (const session of this.sessions) session.sendAddresses(this.directAddresses)
@@ -896,6 +899,17 @@ class DeviceConnection {
       if (this.channel) {
         const closing: Closing = { type: 'closing', reason }
         await this.channel.send({ kind: 'json', value: closing }).catch(() => {})
+        // On a shared connection the final message can still be waiting behind a sibling's
+        // write. Give it a bounded turn so a removed client knows to stop reconnecting.
+        if (this.server.options.workspaceAccess && this.transport.buffered() > 0) {
+          const deadline = Promise.withResolvers<void>()
+          const timer = setTimeout(deadline.resolve, WORKSPACE_CLOSE_FLUSH_MS)
+          try {
+            await Promise.race([this.transport.drained(), deadline.promise])
+          } finally {
+            clearTimeout(timer)
+          }
+        }
       }
       this.end()
     })()
@@ -1189,6 +1203,7 @@ class DeviceConnection {
       this.channel!.send({ kind: 'json', value: welcome }).catch(() => {})
       const lane = new HostDataLane({
         device: this.device,
+        workspace: !!this.server.options.workspaceAccess,
         via: this.viaRelay ? 'relay' : 'direct',
         acceptVia: this.acceptVia,
         viaOfficialRelay: this.viaOfficialRelay,
@@ -1603,7 +1618,7 @@ class DeviceSession {
     })
     port.onMessage((data) => {
       if (this.answered(data)) return
-      this.forwards.observe(data)
+      if (!this.server.options.workspaceAccess) this.forwards.observe(data)
       this.fromHost(data)
       this.toDevice(data)
     })
@@ -1923,7 +1938,7 @@ class DeviceSession {
     if (this.resumable) this.token = this.server.issueToken(this, this.token)
     this.regionsOffered = this.server.options.regions?.offered() === true
     this.readsRegions = this.regionsOffered && connection.readsRegions
-    this.offersP2p = !!this.server.options.peers?.()
+    this.offersP2p = !this.server.options.workspaceAccess && !!this.server.options.peers?.()
     this.responseStream = connection.responseStream
     const clientId =
       this.server.account !== null ? (this.server.options.clientId?.() ?? null) : null
@@ -1943,6 +1958,7 @@ class DeviceSession {
         WORKFLOW_STEP_ATTACHMENTS_FEATURE,
         DEVICE_LIST_WATCH_FEATURE,
         SESSION_SCOPE_FEATURE,
+        BOT_MOVE_AVATAR_FILES_FEATURE,
         RESPONSE_STREAM_FEATURE,
         DATA_LANE_FEATURE,
         FILE_TRANSFER_FEATURE,
@@ -1972,8 +1988,9 @@ class DeviceSession {
 
   // Adapted from https://github.com/KettuAI/Kettu/tree/v0.1.83
   private signalP2p(value: unknown): void {
+    if (!this.offersP2p) return
     const message = parseP2p(value)
-    if (!message || !this.offersP2p) return
+    if (!message) return
     const system = this.server.options.peers?.()
     if (!system) {
       if (message.type === 'p2p.offer') {
@@ -2000,6 +2017,7 @@ class DeviceSession {
     const { type, id, method, name, stream, size, received, ms } = value as Record<string, unknown>
     if (type === 'request' && typeof id === 'number' && Number.isSafeInteger(id)) {
       this.lastRequest = Math.max(this.lastRequest, id)
+      if (isTerminalMethod(method) && this.pendingRequests.has(id)) return
       if (id >= 0) {
         // 限制挂起请求追踪表上限，防止异常设备只发不读导致内存增长
         if (this.pendingRequests.size >= 4096) {

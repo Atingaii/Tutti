@@ -2600,6 +2600,16 @@ test('signed-in workspaces can read the public mirror without access to market a
             official: true,
             callerSecret: 'private',
           },
+          {
+            id: 'sample-card',
+            name: 'Sample',
+            kind: 'card',
+            handle: 'author',
+            description: 'Shows a schedule',
+            visibility: 'public',
+            official: false,
+            page: 'not part of the directory',
+          },
           { id: 'local', name: 'Draft', kind: 'skill', visibility: 'private', official: true },
           {
             id: 'community',
@@ -2627,14 +2637,18 @@ test('signed-in workspaces can read the public mirror without access to market a
   assert.equal(calls, 0)
   const res = await read(u.sessionId)
   assert.equal(res.status, 200)
+  assert.equal(JSON.stringify(res.body).includes('not part of the directory'), false)
   assert.deepEqual(
     res.body.items.map((i) => [i.id, i.official]),
     [
       ['pack', true],
+      ['sample-card', false],
       ['community', false],
     ],
   )
-  assert.deepEqual(res.body.items[1].locales, { 'zh-CN': { title: '中文' } })
+  assert.deepEqual(res.body.items.find((i) => i.id === 'community').locales, {
+    'zh-CN': { title: '中文' },
+  })
   assert.equal('callerSecret' in res.body.items[0], false)
   assert.equal(
     (
@@ -2826,4 +2840,84 @@ test('the public index remains readable during a stalled background refresh', as
   } finally {
     read.stop()
   }
+})
+
+test('public avatar samples are version bound and a read cannot install or choose a URL', async (t) => {
+  const bytes = Buffer.from('<svg viewBox="0 0 256 256"><circle cx="128" cy="128" r="64"/></svg>')
+  const path = '/api/v1/marketplace/listings/abcdefgh23/versions/1.0.0/files/assets/one.svg'
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const idle = { url: path, type: 'image/svg+xml', sha256: hash, extra: 'unused metadata' }
+  const data = {
+    id: 'abcdefgh23',
+    name: 'Test',
+    handle: 'user',
+    description: 'A sample',
+    slug: 'test',
+    official: false,
+    visibility: 'public',
+    kind: 'avatar-pack',
+    version: '1.0.0',
+    avatarPack: {
+      count: 1,
+      sample: [
+        {
+          name: 'One',
+          id: 'one',
+          mode: 'fullBleed',
+          states: {
+            idle,
+            working: { ...idle, url: 'https://other.example.test/one.svg' },
+            needs: { ...idle, url: path.replace('1.0.0', '2.0.0') },
+            paused: { ...idle, url: path.replace('one.svg', 'two.svg'), sha256: 'b'.repeat(64) },
+          },
+        },
+      ],
+    },
+  }
+  let seen = 0
+  const app = await start(t, {
+    marketRequest: async (url, init) => {
+      assert.equal(init.credentials, 'omit')
+      assert.equal(init.redirect, 'error')
+      assert.equal(new Headers(init.headers).has('authorization'), false)
+      const target = new URL(url)
+      assert.equal(target.origin, 'https://www.kettu.sh')
+      if (target.pathname.endsWith('/directory')) return Response.json({ items: [data] })
+      assert([path, path.replace('one.svg', 'two.svg')].includes(target.pathname))
+      seen++
+      return new Response(bytes)
+    },
+  })
+  const member = await app.register('viewer@example.test')
+  const run = (endpoint, body, session = member.sessionId) =>
+    app.browserWrite(endpoint, {
+      cookie: member.cookie,
+      headers: { 'x-tutti-session': session },
+      body,
+    })
+  const show = (over) =>
+    run('/market-avatar', { id: data.id, version: data.version, hash, ...over })
+  const directory = await run('/market-directory', {})
+  assert.equal(directory.body.items[0].avatarPack, undefined)
+  const full = await run('/market-directory', { avatars: true })
+  const info = full.body.items[0].avatarPack
+  assert.equal(info.sample[0].states.idle.sha256, hash)
+  assert(!JSON.stringify(info).includes('unused metadata'))
+  assert.deepEqual(Object.keys(info.sample[0].states), ['idle', 'paused'])
+  assert.equal(
+    (await run('/market-avatar', { id: data.id, version: data.version, hash }, 'wrong')).status,
+    401,
+  )
+  assert.equal((await show({ url: 'https://other.example.test' })).status, 400)
+  assert.equal((await show({ id: 'abcdefgh24' })).status, 404)
+  assert.equal((await show({ version: '2.0.0' })).status, 404)
+  assert.equal(seen, 0)
+  const [one, two] = await Promise.all([show(), show()])
+  assert.equal(one.status, 200)
+  assert.deepEqual(one.body, { type: idle.type, data: bytes.toString('base64') })
+  assert.deepEqual(two.body, one.body)
+  assert.equal((await show()).status, 200)
+  assert.equal(seen, 1)
+  assert.equal((await show({ hash: 'b'.repeat(64) })).status, 404)
+  assert.equal(seen, 2)
 })

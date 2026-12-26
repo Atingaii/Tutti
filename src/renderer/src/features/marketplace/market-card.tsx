@@ -355,7 +355,7 @@ function WorkflowDiscoverCard({
 
 const COMMUNITY_KIND_KEY: Record<
   PublishKind,
-  'skill' | 'workflow' | 'plugin' | 'mcp' | 'theme' | 'avatarPack'
+  'skill' | 'workflow' | 'plugin' | 'mcp' | 'theme' | 'avatarPack' | 'card'
 > = {
   skill: 'skill',
   workflow: 'workflow',
@@ -364,6 +364,7 @@ const COMMUNITY_KIND_KEY: Record<
   'mcp-server': 'mcp',
   theme: 'theme',
   'avatar-pack': 'avatarPack',
+  card: 'card',
 }
 
 export function CommunityDiscoverCard({
@@ -523,20 +524,20 @@ function CommunityPluginAction({ item, name }: { item: CommunityItem; name: stri
   const reading = useSourceReading(source)
   if (plugin) return <CardInstalled />
   return (
-    <>
-      <Button
-        size="sm"
-        variant="secondary"
-        loading={reading}
-        aria-label={t('row.action', { action: t('row.install'), name })}
-        onClick={() =>
-          void install.start(source, { meta: { publisher: item.handle, official: item.official } })
-        }
-      >
-        {t('row.install')}
-      </Button>
-      {install.dialogs}
-    </>
+    <Button
+      size="sm"
+      variant="secondary"
+      loading={reading}
+      aria-label={t('row.action', {
+        action: reading ? t('bundle.preparing') : t('row.install'),
+        name,
+      })}
+      onClick={() =>
+        void install.start(source, { meta: { publisher: item.handle, official: item.official } })
+      }
+    >
+      {reading ? t('bundle.preparing') : t('row.install')}
+    </Button>
   )
 }
 

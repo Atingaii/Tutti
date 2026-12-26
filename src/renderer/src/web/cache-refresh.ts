@@ -216,6 +216,14 @@ export function reloadOnStaleChunks(deps: StaleChunkReloadDeps = {}): () => void
   }
 
   const onPreloadError = (event: Event): void => {
+    // Both Markdown chunks have a readable fallback and retry in place. Let
+    // their import reject so the loaders can recover without dropping drafts.
+    const payload = (event as Event & { payload?: unknown }).payload
+    if (
+      payload instanceof Error &&
+      /\/(?:sent-markdown|markdown-impl)-[\w-]+\.js\b/.test(payload.message)
+    )
+      return
     handleReload(event)
   }
 

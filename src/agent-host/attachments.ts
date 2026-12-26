@@ -39,7 +39,7 @@ import type { PromptBlock } from './connection'
 import { HostError, invalidParams, notFound } from './errors'
 import { t } from './i18n'
 import { canonicalizePath, folderName, isAbsolutePath, isInside } from './paths'
-import { JsonFile, notifyStorageWrite, type LogFn } from './storage'
+import { JsonFile, notifyStorageWrite, renameWithRetry, type LogFn } from './storage'
 import type { StoredBlob } from './threads/model'
 
 /**
@@ -370,6 +370,22 @@ export function parseAttachmentsFile(data: Record<string, unknown>): Attachments
   return {
     version: 1,
     attachments: data.attachments.flatMap((value) => attachmentRecord(value) ?? []),
+  }
+}
+
+// Drafts and older sessions can still be reading the same content-addressed file.
+async function writeAttachment(file: string, data: Uint8Array, at?: Date): Promise<void> {
+  const tmp = `${file}.${randomUUID()}.tmp`
+  try {
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+    await writeFile(tmp, data, { flag: 'wx', mode: 0o600, flush: true })
+    if (at) await utimes(tmp, at, at)
+    await renameWithRetry(tmp, file)
+    notifyStorageWrite(file, true)
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {})
+    notifyStorageWrite(file, false, error)
+    throw error
   }
 }
 
@@ -810,16 +826,7 @@ export class Attachments {
    */
   async sentLink(record: AttachmentRecord, data: Uint8Array): Promise<string> {
     const file = path.join(this.sentDir, fileName(record))
-    try {
-      await mkdir(this.sentDir, { recursive: true, mode: 0o700 })
-      await writeFile(file, data, { mode: 0o600 })
-      notifyStorageWrite(file, true)
-    } catch (error) {
-      notifyStorageWrite(file, false, error)
-      throw error
-    }
-    const at = new Date(this.now())
-    await utimes(file, at, at)
+    await writeAttachment(file, data, new Date(this.now()))
     return pathToFileURL(file).href
   }
 
@@ -861,15 +868,7 @@ export class Attachments {
 
   private async saveBytes(data: Uint8Array, named: Omit<Named, 'hash'>): Promise<string> {
     const hash = createHash('sha256').update(data).digest('hex')
-    const file = this.bytesPath({ ...named, hash })
-    try {
-      await mkdir(this.dir, { recursive: true, mode: 0o700 })
-      await writeFile(file, data, { mode: 0o600 })
-      notifyStorageWrite(file, true)
-    } catch (error) {
-      notifyStorageWrite(file, false, error)
-      throw error
-    }
+    await writeAttachment(this.bytesPath({ ...named, hash }), data)
     return hash
   }
 

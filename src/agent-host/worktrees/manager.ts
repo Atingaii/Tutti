@@ -96,7 +96,7 @@ export class WorktreeManager {
     },
   ): Promise<WorktreeRecord> {
     const { takenByPullRequest } = this.deps
-    const settings = this.settings(projectPath)
+    const settings = this.settings(request.projectRoot ?? projectPath)
     let projectRoot = request.projectRoot
     let projectRepositories = request.projectRepositories
     let ignoreRepositories = request.ignoreRepositories
@@ -105,7 +105,7 @@ export class WorktreeManager {
       projectRepositories === undefined &&
       this.deps.projectRepositories
     ) {
-      const discovered = await this.deps.projectRepositories(projectPath)
+      const discovered = await this.deps.projectRepositories(projectRoot ?? projectPath)
       if (discovered) {
         projectRoot ??= discovered.projectRoot
         projectRepositories = discovered.repositories
@@ -278,6 +278,14 @@ export class WorktreeManager {
 
   inspect(projectPath: string, record: WorktreeRecord): Promise<WorktreeInspection> {
     return this.deps.git.inspect(projectPath, record)
+  }
+
+  async externallyRemoved(
+    projectPath: string,
+    record: WorktreeRecord,
+    beforeInspect?: () => Promise<void>,
+  ): Promise<'branch' | 'worktree' | null> {
+    return (await this.deps.git.externallyRemoved?.(projectPath, record, beforeInspect)) ?? null
   }
 
   /** 经真实 Git 元数据校验目标目录是否为有效 linked worktree 及其所属主仓。 */

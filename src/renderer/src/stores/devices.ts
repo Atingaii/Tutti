@@ -57,6 +57,8 @@ function refusal(error: unknown): string {
 // Number of mounted views needing live device list updates in this window.
 let pollConsumers = 0
 let hostPollingActive = false
+let deviceLoadGeneration = 0
+let deviceListRevision = 0
 
 function isWebPageVisible(): boolean {
   return !isWeb || typeof document === 'undefined' || document.visibilityState === 'visible'
@@ -96,13 +98,22 @@ export function useDevicePolling(active = true): void {
 
 /** Lists the devices and what this computer can run, once the pane or the toggle needs them. */
 export async function loadDevices(): Promise<void> {
+  const generation = ++deviceLoadGeneration
+  const listRevision = deviceListRevision
   try {
     const [environment, devices] = await Promise.all([
       window.tutti.devices.request('devices.environment', {}),
       window.tutti.devices.request('devices.list', {}),
     ])
-    useDevicesStore.setState({ environment, devices, loaded: true, error: null })
+    if (generation !== deviceLoadGeneration) return
+    useDevicesStore.setState({
+      environment,
+      ...(listRevision === deviceListRevision ? { devices } : {}),
+      loaded: true,
+      error: null,
+    })
   } catch (error) {
+    if (generation !== deviceLoadGeneration) return
     useDevicesStore.setState({ loaded: true, error: errorMessage(error) })
   }
 }
@@ -204,6 +215,7 @@ export function seenDevices(sessionId: string): void {
 export function initDevices(): void {
   window.tutti.devices.onEvent((event) => {
     if (event.type === 'devices.changed') {
+      deviceListRevision += 1
       useDevicesStore.setState({ devices: event.devices, loaded: true })
     }
   })

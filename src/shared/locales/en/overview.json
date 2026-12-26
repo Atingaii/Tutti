@@ -46,6 +46,7 @@
     "sentKeptDefault": "Kept the default",
     "sentArchived": "Archived",
     "replySentToast": "Sent follow-up note to session",
+    "replyQueuedToast": "Added follow-up note to the session queue",
     "movedToEnd": "Moved to the end of the list",
     "nudgeWriteAnswer": "Write an answer first",
     "nudgePickOption": "Pick an option first",
@@ -170,7 +171,9 @@
       "undo": "Undo",
       "next": "Next",
       "hint": "Showing the result for 1.2 s before moving to the next item. Press {{key}} to undo.",
-      "undoneToast": "Undone — asked the agent to hold off",
+      "undoneToast": "Asked the agent to pause. The action may already have started.",
+      "undoQueued": "Pause request queued. The current action may finish first.",
+      "undoSummary": "Pause requests · {{sent}} sent, {{queued}} queued, {{failed}} failed",
       "undoFailed": "Could not send undo notice",
       "undoPrompt": "Hold on — I undid my last approval. Pause before proceeding with that action and wait for my next instruction."
     },

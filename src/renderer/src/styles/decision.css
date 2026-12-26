@@ -275,6 +275,57 @@
   color: var(--text-primary);
 }
 
+/* Zoom controls are siblings of the radio buttons and slider. */
+.ks-dec__zoom-host {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.ks-dec__zoom-host > :is(.ks-dec__col, .k-home-variant, .k-home-enlarged__card) {
+  min-width: 0;
+  width: 100%;
+}
+.ks-dec__zoom {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  cursor: zoom-in;
+}
+.ks-dec__zoom:not([data-position='cover']) {
+  top: var(--space-2);
+  right: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  box-shadow: var(--thread-float-shadow);
+}
+.ks-dec__zoom:is([data-position='left'], [data-position='right']) {
+  top: auto;
+  bottom: var(--space-2);
+}
+.ks-dec__zoom[data-position='left'] {
+  left: var(--space-2);
+  right: auto;
+}
+.ks-dec__zoom[data-position='cover'] {
+  inset: 0;
+  background: transparent;
+}
+.ks-dec__zoom:focus-visible {
+  outline: calc(2 * var(--hairline)) solid var(--focus);
+  outline-offset: calc(-1 * var(--space-1));
+}
+.ks-dec__zoom:not([data-position='cover']):is(:hover, :focus-visible, :active) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+@media (hover: hover) {
+  .ks-dec__zoom-host:not(:hover, :focus-within) > .ks-dec__zoom:not([data-position='cover']) {
+    opacity: 0;
+  }
+}
+
 /* Swipe comparison */
 .ks-dec__swipe {
   position: relative;
@@ -371,23 +422,13 @@
 /* Side-by-side comparison */
 .ks-dec__side {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
   gap: calc(10px * var(--spacing-scale));
-}
-
-.ks-dec__side[data-cols='2'] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.ks-dec__side[data-cols='3'] {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.ks-dec__side[data-cols='4'] {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .ks-dec__col {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-2);
   margin: 0;
@@ -434,6 +475,7 @@
 
 .ks-dec__col-cap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: calc(6px * var(--spacing-scale));
@@ -443,6 +485,7 @@
 }
 
 .ks-dec__col-meta {
+  container: decision-meta / inline-size;
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: start;
@@ -452,8 +495,42 @@
 
 .ks-dec__col-meta-text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: calc(2px * var(--spacing-scale));
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ks-dec__col-meta-text .ks-dec__opt-head {
+  flex-wrap: wrap;
+}
+
+.ks-dec__col .ks-dec__rec {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container decision-meta (width < 12rem) {
+  .ks-dec__col-meta-text,
+  .ks-dec__col-meta-text .ks-dec__opt-head {
+    display: contents;
+  }
+
+  .ks-dec__col-meta-text b {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .ks-dec__col-meta > .ks-dec__key {
+    grid-area: 1 / 3;
+  }
+
+  .ks-dec__col-meta-text :is(.ks-dec__rec, small) {
+    grid-column: 1 / -1;
+    justify-self: start;
+    overflow-wrap: anywhere;
+  }
 }
 
 .ks-dec__col-meta-text b {
@@ -856,6 +933,7 @@
 }
 
 .ks-dec__picked-preview {
+  position: relative;
   height: 160px;
   overflow: hidden;
   border-radius: calc(var(--radius) * 5 / 3);

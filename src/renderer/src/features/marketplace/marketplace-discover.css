@@ -7,6 +7,9 @@
   width: max-content;
   min-width: 220px;
   max-width: min(380px, calc(100vw - 24px));
+  max-block-size: var(--available-height, 100dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   gap: 0;
   border-radius: 12px;

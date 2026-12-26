@@ -15,7 +15,7 @@ import type { PortChannel } from '@shared/port-channel'
 import { PortRequestError } from '@shared/port-rpc'
 import { Acknowledger } from '@shared/remote/acks'
 import type { ChannelMessage } from '@shared/remote/channel'
-import { DATA_LANE_FEATURE, type LaneTarget } from '@shared/remote/data-lane'
+import { DATA_LANE_FEATURE, isPortService, type LaneTarget } from '@shared/remote/data-lane'
 import { addressKey, isLocalHost } from '@shared/remote/address'
 import { deviceId, normalizeDeviceName, isDeviceModel } from '@shared/remote/device'
 import { startDeviceChannel, type DeviceChannel } from '@shared/remote/device-channel'
@@ -32,7 +32,7 @@ import {
   type ReverseGrant,
   type ReverseHost,
 } from '@shared/remote/discovery'
-import type { AccountAttachResult } from '@shared/remote/host-admin'
+import { workspacePortAnswer, type AccountAttachResult } from '@shared/remote/host-admin'
 import {
   DEVICE_KEEPALIVE,
   DEVICE_RELAY_KEEPALIVE,
@@ -1981,6 +1981,7 @@ class HostLink {
     // The host read main's requests up to the one it names; the rest go again.
     this.requests.attach(session.wire(), resumed ? welcome.resumed!.request : 0)
     if (!resumed) this.mainPort.open()
+    else this.mainPort.ensureOpen()
     this.sendPreference()
     this.resumable = welcome.protocol >= RESUME_VERSION
     this.standbys = welcome.features.includes(STANDBY_FEATURE)
@@ -2122,10 +2123,16 @@ class HostLink {
 
   /** A request from main goes now, or once the host is back; it is kept until answered. */
   private fromMain(data: unknown): void {
-    const { type, id } = (data ?? {}) as { type?: unknown; id?: unknown }
+    const { type, id, method, params } = (data ?? {}) as Record<string, unknown>
     if (type === 'request' && typeof id === 'number' && Number.isSafeInteger(id)) {
+      if (this.client.relayOnly) {
+        const answer = workspacePortAnswer(method, params)
+        if (answer)
+          return this.toMain({ type: 'error' in answer ? 'error' : 'response', id, ...answer })
+      }
       return this.requests.request(data as Record<string, unknown>)
     }
+    if (this.client.relayOnly && (type === 'forward.open' || isP2pMessage(data))) return
     if (this.session?.open) this.session.send(data)
   }
 
@@ -2315,7 +2322,9 @@ class HostLink {
     return {
       online,
       supportsDataLane: features.includes(DATA_LANE_FEATURE),
-      supportsP2p: features.includes(P2P_DATA_FEATURE) || features.includes(P2P_FEATURE),
+      supportsP2p:
+        !this.client.relayOnly &&
+        (features.includes(P2P_DATA_FEATURE) || features.includes(P2P_FEATURE)),
       onOfficialRelay,
       routeKind,
     }
@@ -2338,7 +2347,7 @@ class HostLink {
     if (!features.includes(P2P_DATA_FEATURE) && !features.includes(P2P_FEATURE)) {
       throw new P2pPunchError('unsupported', 'Host does not support WebRTC P2P')
     }
-    const system = this.client.options.peers?.() ?? null
+    const system = this.client.relayOnly ? null : this.client.options.peers?.()
     if (!system) {
       throw new P2pPunchError('unsupported', 'Local WebRTC backend is unavailable')
     }
@@ -4130,6 +4139,7 @@ class WslManaging {
 }
 
 export class HostClient {
+  readonly relayOnly: boolean
   readonly connect: Connect
   readonly timeoutMs: number
   readonly sshTimeoutMs: number
@@ -4183,6 +4193,7 @@ export class HostClient {
   private network = ''
 
   constructor(readonly options: HostClientOptions) {
+    this.relayOnly = options.hosts.managed || !!options.relay?.workspace
     this.connect = options.connect ?? connectTransport
     this.timeoutMs = options.timeoutMs ?? PAIR_HOST_TIMEOUT_MS
     this.sshTimeoutMs = options.sshTimeoutMs ?? SSH_TIMEOUT_MS
@@ -5033,6 +5044,7 @@ export class HostClient {
   /** Starts a connection to each known host, and watches the network for a change. */
   start(): void {
     for (const host of this.options.hosts.list()) this.linkFor(host.id).start()
+    if (this.relayOnly) return
     const ownRelays = this.knownOwnRelays()
     if (ownRelays.length > 0) {
       void this.options.relay?.regions?.measureOwnRelays?.(ownRelays)
@@ -5046,7 +5058,6 @@ export class HostClient {
       if (network === this.network) return
       this.network = network
       this.options.log('info', 'The network changed; comparing the paths to hosts again')
-      this.options.relay?.workspace?.()?.resume()
       for (const link of this.links.values()) link.wake()
     }, every)
     this.networkTimer.unref?.()
@@ -5211,12 +5222,19 @@ export class HostClient {
     return { ...hello, device: { name, model: isDeviceModel(model) ? model : '' } }
   }
 
+  private canPair(pairId: number): boolean {
+    if (this.stopped || this.pairings.has(pairId)) return false
+    if (!this.relayOnly) return true
+    this.options.pairing(pairId, { state: 'failed', reason: 'rejected' })
+    return false
+  }
+
   /**
    * Pairs with the host a link names; its progress goes to `options.pairing` under `pairId`.
    * When `expectedHostId` is given, rejects links belonging to any other host.
    */
   pair(pairId: number, payload: PairingPayload, model: string, expectedHostId?: string): void {
-    if (this.stopped || this.pairings.has(pairId)) return
+    if (!this.canPair(pairId)) return
     const pairing = new Pairing(this, pairId)
     this.pairings.set(pairId, pairing)
     void pairing.run(payload, model, expectedHostId)
@@ -5227,7 +5245,7 @@ export class HostClient {
    * Several run at once, each under its own id.
    */
   addSsh(pairId: number, address: SshAddress, model: string): void {
-    if (this.stopped || this.pairings.has(pairId)) return
+    if (!this.canPair(pairId)) return
     const adding = new SshAdding(this, pairId)
     this.pairings.set(pairId, adding)
     void adding.run(address, model)
@@ -5235,7 +5253,7 @@ export class HostClient {
 
   /** Adds or links a local WSL 2 distribution on Windows; progress goes to `options.pairing`. */
   addWsl(pairId: number, distro: string, startup: WslStartupMode, model: string): void {
-    if (this.stopped || this.pairings.has(pairId)) return
+    if (!this.canPair(pairId)) return
     const adding = new WslAdding(this, pairId)
     this.pairings.set(pairId, adding)
     void adding.run(distro, startup, model)
@@ -5252,7 +5270,7 @@ export class HostClient {
   async accountHosts(ownKey: string | null): Promise<AccountHosts> {
     const client = this.options.relay
     const fetchJson = client?.fetchJson
-    if (!client || !fetchJson) return { state: 'unavailable' }
+    if (this.relayOnly || !client || !fetchJson) return { state: 'unavailable' }
     const own = client.ownRelay?.() ?? null
     const initialToken = client.token()
     if (!initialToken && !own) return { state: 'signed_out' }
@@ -5484,7 +5502,7 @@ export class HostClient {
     model: string,
     group: PairGroup | null = null,
   ): void {
-    if (this.stopped || this.pairings.has(pairId)) return
+    if (!this.canPair(pairId)) return
     const pairing = new DiscoveryPairing(this, pairId)
     this.pairings.set(pairId, pairing)
     void pairing.run(relayId, ownKey, model, group)
@@ -5694,6 +5712,7 @@ export class HostClient {
     forward: BrowserForward,
     reservedPorts?: readonly number[],
   ): Promise<number | null> {
+    if (this.relayOnly) return Promise.resolve(null)
     return this.links.get(id)?.forward(sessionId, forward, reservedPorts) ?? Promise.resolve(null)
   }
 
@@ -5702,6 +5721,7 @@ export class HostClient {
   }
 
   setAddresses(id: string, addresses: DirectAddress[]): boolean {
+    if (this.relayOnly) return false
     if (!this.options.hosts.update(id, { addresses })) return false
     this.options.changed()
     this.links.get(id)?.addressesChanged()
@@ -5714,28 +5734,29 @@ export class HostClient {
    * - 选路严格优先 SSH / 直连地址，其次官方 `bulk` 中继节点，无 `bulk` 时回落常规中继并启用温和限速；
    * - 响应中继 `drain` 为新流自动切换健康节点，零活跃流 60 秒后自动断开释放槽位。
    */
-  openDataStream(
+  async openDataStream(
     hostId: string,
     target: LaneTarget,
     meta?: Record<string, unknown>,
     options?: OpenDataStreamOptions,
   ): Promise<MuxStream> {
-    const targetPolicy = dataLaneRelayPolicy(target)
-    const optionPolicy = resolveDataLaneRelayPolicy(options)
-    const relayPolicy = stricterRelayPolicy(targetPolicy, optionPolicy)
-    return this.dataLanes.openDataStream(hostId, target, meta, {
-      ...options,
-      relayPolicy,
-    })
+    const { stream } = await this.openDataStreamWithLane(hostId, target, meta, options)
+    return stream
   }
 
   /** Opens a Data Lane logical stream and returns both the stream and its active lane metadata. */
-  openDataStreamWithLane(
+  async openDataStreamWithLane(
     hostId: string,
     target: LaneTarget,
     meta?: Record<string, unknown>,
     options?: OpenDataStreamOptions,
   ): Promise<OpenedDataStream> {
+    if (this.relayOnly && isPortService(target)) {
+      throw new PortRequestError({
+        code: 'forbidden',
+        message: 'Workspace port access is disabled',
+      })
+    }
     const targetPolicy = dataLaneRelayPolicy(target)
     const optionPolicy = resolveDataLaneRelayPolicy(options)
     const relayPolicy = stricterRelayPolicy(targetPolicy, optionPolicy)
@@ -5801,7 +5822,7 @@ export class HostClient {
    * paths to those that are compared again.
    */
   resume(): void {
-    this.network = networkPrint()
+    if (!this.relayOnly) this.network = networkPrint()
     this.options.relay?.workspace?.()?.resume()
     for (const link of this.links.values()) link.wake()
   }

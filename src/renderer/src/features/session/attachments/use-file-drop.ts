@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent } from 'react'
 import { emitAppEvent } from '@renderer/app/events'
+import { droppedFiles } from '@renderer/features/files/upload'
 
 /** Whether a drag carries files, so dragging text into the box works as before. */
 const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files')
@@ -41,7 +42,7 @@ export function useFileDrop(draft: string | null, starting: boolean) {
         event.preventDefault()
         leave()
         if (starting) return
-        emitAppEvent({ kind: 'drop-attachments', draft, files: [...event.dataTransfer.files] })
+        emitAppEvent({ kind: 'drop-attachments', draft, items: droppedFiles(event.dataTransfer) })
       },
     },
   }

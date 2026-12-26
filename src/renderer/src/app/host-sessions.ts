@@ -146,7 +146,8 @@ export function persistedSummary(summary: SessionSummary): SessionSummary {
     summary.phase === undefined &&
     summary.plan === undefined &&
     summary.turnStartedAt === undefined &&
-    summary.stillRunning === undefined
+    summary.stillRunning === undefined &&
+    summary.sidePending === undefined
   ) {
     return summary
   }
@@ -156,6 +157,7 @@ export function persistedSummary(summary: SessionSummary): SessionSummary {
   delete rest.plan
   delete rest.turnStartedAt
   delete rest.stillRunning
+  delete rest.sidePending
   return rest
 }
 
@@ -307,7 +309,7 @@ export function initHostSessions(handlers: HostSessionHandlers): void {
       lists.sessions.map((summary) => summary.id),
     )
     useSessionsStore.getState().setAll(lists.sessions, hostId)
-    useProjectsStore.getState().setAll(lists.projects, hostId)
+    useProjectsStore.getState().setAll(lists.projects, hostId, { cached: true })
     if (Array.isArray(lists.projectGroups)) {
       useProjectsStore.getState().setProjectGroups(hostId, lists.projectGroups)
     }

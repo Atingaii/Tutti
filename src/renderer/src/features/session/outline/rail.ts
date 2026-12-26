@@ -94,6 +94,7 @@ export function messageOffset(
 }
 
 export interface ListAlignmentInput {
+  headerHeight?: number
   /** Pointed message index. */
   index: number
   /** Total user message rows in the outline. */
@@ -128,6 +129,7 @@ const clampRange = (value: number, min: number, max: number): number =>
  * frame once scroll hits either end or when the list cannot scroll.
  */
 export function alignOutlineList({
+  headerHeight = 0,
   index,
   rowCount,
   maxList,
@@ -138,17 +140,17 @@ export function alignOutlineList({
 }: ListAlignmentInput): ListAlignment {
   if (rowCount <= 0) return { top: boundTop, scroll: 0 }
   const safeIndex = clamp(index, rowCount - 1)
-  const total = 2 * LIST_PAD + rowCount * LIST_ROW
+  const total = headerHeight + 2 * LIST_PAD + rowCount * LIST_ROW
   const visible = Math.min(total, Math.max(0, maxList))
   const maxScroll = Math.max(0, total - visible)
-  const rowTop = LIST_PAD + safeIndex * LIST_ROW
+  const rowTop = headerHeight + LIST_PAD + safeIndex * LIST_ROW
   const center = rowTop + LIST_ROW / 2
   const minTop = boundTop
   const maxTop = Math.max(minTop, boundBottom - visible)
 
   // Keep the pointed row fully inside the list's padded viewport whenever the list fits a row.
   const minVisibleScroll = rowTop + LIST_ROW + LIST_PAD - visible
-  const maxVisibleScroll = rowTop - LIST_PAD
+  const maxVisibleScroll = rowTop - headerHeight - LIST_PAD
   let minRowScroll: number
   let maxRowScroll: number
   if (minVisibleScroll <= maxVisibleScroll) {

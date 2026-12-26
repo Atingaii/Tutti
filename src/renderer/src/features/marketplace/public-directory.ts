@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useReducer } from 'react'
 import type { CommunityItem } from '@shared/market-community'
+import { readMarketAvatarPack } from '@shared/avatar-packs'
 import { isPublishableKind } from '@shared/market-publish'
 import { workspaceMarket } from '@renderer/lib/product'
 import { useProfile } from '@renderer/stores/account-preferences'
@@ -19,9 +20,13 @@ export interface Directory {
 const freshness = 45000
 const interval = 60000
 // This endpoint contains only anonymous metadata. It cannot serve installation files.
-export function useDirectorySnapshot() {
+export function useDirectorySnapshot(avatars = false) {
   const [generation, refresh] = useReducer((n) => n + 1, 0)
-  const [saved, setSaved] = useState<{ session: string; snapshot: Directory } | null>(null)
+  const [saved, setSaved] = useState<{
+    session: string
+    snapshot: Directory
+    avatars: boolean
+  } | null>(null)
   const session = useProfile((s) => s.profile?.session)
   const cloudOff = useCloudOffHere()
   const active = workspaceMarket && !cloudOff && !!session
@@ -37,7 +42,12 @@ export function useDirectorySnapshot() {
       try {
         const { workspaceWrite } = await import('@renderer/web/workspace/api')
         if (disposed) return
-        const response = await workspaceWrite('/market-directory', 'POST', {}, session)
+        const response = await workspaceWrite(
+          '/market-directory',
+          'POST',
+          avatars ? { avatars } : {},
+          session,
+        )
         const current: Directory = await response.json()
         if (!Array.isArray(current.items) || !Number.isSafeInteger(current.checkedAt))
           throw new Error('Invalid public directory')
@@ -45,16 +55,18 @@ export function useDirectorySnapshot() {
           checked = Date.now()
           setSaved((prev) =>
             prev?.session === session &&
+            prev.avatars === avatars &&
             prev.snapshot.checkedAt === current.checkedAt &&
             prev.snapshot.stale === current.stale
               ? prev
-              : { session, snapshot: current },
+              : { session, snapshot: current, avatars },
           )
         }
       } catch {
         if (!disposed)
           setSaved((prev) => ({
             session,
+            avatars,
             snapshot:
               prev?.session === session
                 ? { ...prev.snapshot, stale: true }
@@ -75,7 +87,7 @@ export function useDirectorySnapshot() {
       document.removeEventListener('visibilitychange', tick)
       window.removeEventListener('online', tick)
     }
-  }, [session, generation, active])
+  }, [session, generation, active, avatars])
   return { snapshot: active && saved?.session === session ? saved.snapshot : null, refresh }
 }
 
@@ -137,6 +149,10 @@ export function useDirectorySources(
         rich.handle === row.handle &&
         rich.version === row.version &&
         rich.official === row.official
+      if (type === 'avatar-pack' && version && row.avatarPack && !(same && rich.avatarPack)) {
+        const preview = readMarketAvatarPack(row.avatarPack, id, version)
+        if (preview) base.publicAvatarPack = preview
+      }
       const entry = same ? { ...rich, ...base, locales: rich.locales ?? base.locales } : base
       if (!q || communityMatches(entry, q, locale)) items.push(entry)
     }

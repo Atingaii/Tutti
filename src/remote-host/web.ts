@@ -3,7 +3,8 @@
 // message one Noise message. The direct listener hands over each connection that starts with an
 // HTTP request; nothing here listens on its own.
 
-import { createReadStream } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, type Stats } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
@@ -151,6 +152,17 @@ export function framePath(pathname: string): { token: string; rest: string } | n
 
 const IMMUTABLE = 'public, max-age=31536000, immutable'
 
+// Vite hashes files directly under /assets/. Copied files such as the PDF maps keep their names.
+const HASHED_ASSET = /^\/assets\/[^/]+-(?:[0-9a-f]{6,}|[A-Za-z0-9_-]{8})\.[A-Za-z0-9]+$/
+const MAX_FILE_VERSIONS = 512
+const STREAM_HASH_THRESHOLD_BYTES = 256 * 1024
+
+interface FileVersion {
+  info: Stats
+  tag: Promise<string>
+  gzip: GzipCache
+}
+
 interface WebFile {
   file: string
   type: string
@@ -184,6 +196,7 @@ export class WebServer {
   private files: Promise<Map<string, WebFile> | null> | null = null
   private viewerFiles: Promise<Map<string, WebFile> | null> | null = null
   private readonly gzipped = new GzipCache()
+  private readonly versions = new Map<string, FileVersion>()
 
   constructor(private readonly options: WebServerOptions) {
     // Any other upgrade, such as curl's h2c, gets an HTTP/1.1 answer, where Node.js has the option.
@@ -280,19 +293,38 @@ export class WebServer {
     const pathname = pathOf(request.url)
     if (pathname === null) return plain(response, 400, 'The path is not valid.')
     const file = files.get(pathname)
-    if (pathname.startsWith('/assets/')) {
-      if (!file) return plain(response, 404, notFound(request))
-      // It answers the page's media URLs, so it takes the whole site from its folder.
-      const worker: Record<string, string> = pathname.startsWith(MEDIA_WORKER_PREFIX)
-        ? { 'Service-Worker-Allowed': '/' }
-        : {}
-      const headers = { ...PAGE_HEADERS, ...worker, 'Cache-Control': IMMUTABLE }
-      return this.client(request, response, file, headers)
+    if (!file && (pathname.startsWith('/assets/') || !isPageRoute(pathname))) {
+      return plain(response, 404, notFound(request))
     }
-    if (!file && !isPageRoute(pathname)) return plain(response, 404, notFound(request))
     // The client's own routes, such as /pair, are its page too.
-    const headers = { ...PAGE_HEADERS, 'Cache-Control': 'no-cache' }
-    return this.client(request, response, file ?? index, headers)
+    return this.client(request, response, file ?? index, pathname)
+  }
+
+  private fileVersion(file: string, info: Stats): FileVersion {
+    const known = this.versions.get(file)
+    this.versions.delete(file)
+    if (
+      known &&
+      known.info.size === info.size &&
+      known.info.mtimeMs === info.mtimeMs &&
+      known.info.ctimeMs === info.ctimeMs &&
+      known.info.ino === info.ino
+    ) {
+      this.versions.set(file, known)
+      return known
+    }
+
+    // Packaged files can share a size and mtime across releases. Retire their gzip body with the tag.
+    const version = { info, tag: hashFileTag(file, info.size), gzip: new GzipCache() }
+    if (this.versions.size >= MAX_FILE_VERSIONS) {
+      const oldest = this.versions.keys().next().value
+      if (oldest !== undefined) this.versions.delete(oldest)
+    }
+    this.versions.set(file, version)
+    version.tag.catch(() => {
+      if (this.versions.get(file) === version) this.versions.delete(file)
+    })
+    return version
   }
 
   /** A file of the web client, a text one compressed for a browser that takes it so. */
@@ -300,16 +332,36 @@ export class WebServer {
     request: IncomingMessage,
     response: ServerResponse,
     file: WebFile,
-    headers: Record<string, string>,
+    pathname: string,
   ): Promise<void> {
-    if (!isTextType(file.type)) return send(request, response, file, headers)
-    const varied = { ...headers, Vary: 'Accept-Encoding' }
-    const body = acceptsGzip(request.headers['accept-encoding'])
-      ? await this.gzipped.get(file.file, await stat(file.file))
-      : null
-    if (!body) return send(request, response, file, varied)
+    const info = await stat(file.file)
+    const text = isTextType(file.type)
+    const immutable = HASHED_ASSET.test(pathname)
+    const headers: Record<string, string> = {
+      ...PAGE_HEADERS,
+      'Cache-Control': immutable ? IMMUTABLE : 'no-cache',
+    }
+    if (pathname.startsWith(MEDIA_WORKER_PREFIX)) headers['Service-Worker-Allowed'] = '/'
+    if (text) headers.Vary = 'Accept-Encoding'
+    let gzip = this.gzipped
+    if (!immutable) {
+      const version = this.fileVersion(file.file, info)
+      gzip = version.gzip
+      headers.ETag = await version.tag
+      headers['Last-Modified'] = info.mtime.toUTCString()
+      if (isFresh(request, headers.ETag)) {
+        response.writeHead(304, headers)
+        response.end()
+        return
+      }
+    }
+    const body =
+      text && acceptsGzip(request.headers['accept-encoding'])
+        ? await gzip.get(file.file, info)
+        : null
+    if (!body) return send(request, response, file, headers, info.size)
     response.writeHead(200, {
-      ...varied,
+      ...headers,
       'Content-Type': file.type,
       'Content-Encoding': 'gzip',
       'Content-Length': body.length,
@@ -453,15 +505,28 @@ function logText(error: unknown): string {
   return typeof log === 'string' ? log : String(message ?? error)
 }
 
+const MAX_ACCEPT_LANGUAGE_BYTES = 512
+const MAX_ACCEPT_LANGUAGE_ENTRIES = 32
+const MAX_ACCEPT_LANGUAGE_PARAMS = 8
+const QUALITY_VALUE = /^(?:0(?:\.\d+)?|1(?:\.0+)?)$/
+
 /** The interface language the browser asks for, which a type's viewer speaks. */
 function requestLocale(request: IncomingMessage): Locale {
   const header = request.headers['accept-language'] ?? ''
-  const tags = header
-    .slice(0, 512)
-    .split(',')
-    .map((part) => part.split(';')[0]!.trim())
-    .filter((tag) => tag !== '')
-  return matchLocale(tags)
+  const parts = header.slice(0, MAX_ACCEPT_LANGUAGE_BYTES).split(',', MAX_ACCEPT_LANGUAGE_ENTRIES)
+  const ranked: { tag: string; q: number }[] = []
+  for (const part of parts) {
+    const [tag, ...params] = part.split(';', MAX_ACCEPT_LANGUAGE_PARAMS).map((s) => s.trim())
+    if (!tag) continue
+    const weight = params
+      .find((param) => /^q=/i.test(param))
+      ?.slice(2)
+      .trim()
+    const q = weight && QUALITY_VALUE.test(weight) ? Number(weight) : 1
+    if (q > 0) ranked.push({ tag: tag === '*' ? 'en' : tag, q })
+  }
+  ranked.sort((a, b) => b.q - a.q)
+  return matchLocale(ranked.map(({ tag }) => tag))
 }
 
 /** The request's path with its dot segments resolved and its escapes decoded, or null. */
@@ -495,13 +560,33 @@ async function readRoot(root: string): Promise<Map<string, WebFile>> {
   return files
 }
 
+async function hashFileTag(file: string, size: number): Promise<string> {
+  const hash = createHash('sha256')
+  if (size <= STREAM_HASH_THRESHOLD_BYTES) {
+    hash.update(await readFile(file))
+  } else {
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
+  }
+  // A weak tag covers both the plain and the gzip representations.
+  return `W/"${hash.digest('hex').slice(0, 24)}"`
+}
+
+function isFresh(request: IncomingMessage, tag: string): boolean {
+  const value = request.headers['if-none-match']
+  if (!value) return false
+  if (value.trim() === '*') return true
+  const bare = tag.replace(/^W\//, '')
+  return value.split(',').some((candidate) => candidate.trim().replace(/^W\//, '') === bare)
+}
+
 async function send(
   request: IncomingMessage,
   response: ServerResponse,
   { file, type }: WebFile,
   headers: Record<string, string>,
+  knownSize?: number,
 ): Promise<void> {
-  const { size } = await stat(file)
+  const size = knownSize ?? (await stat(file)).size
   response.writeHead(200, { ...headers, 'Content-Type': type, 'Content-Length': size })
   if (request.method === 'HEAD') return void response.end()
   // A browser that stops reading ends it early, which is nothing to log.

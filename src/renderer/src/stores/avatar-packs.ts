@@ -5,6 +5,7 @@ import type { AvatarPackProblem, InstalledAvatarPack } from '@shared/avatar-pack
 import { hostAt } from '@renderer/lib/host'
 
 interface AvatarPacksState {
+  installingByHost: Record<string, ReadonlySet<string>>
   packsByHost: Record<string, InstalledAvatarPack[]>
   loadingByHost: Record<string, boolean>
   failedByHost: Record<string, boolean>
@@ -16,7 +17,11 @@ interface AvatarPacksState {
   ) => Promise<
     { ok: true; pack: InstalledAvatarPack } | { ok: false; problems: AvatarPackProblem[] }
   >
-  installMarketplace: (listingId: string, hostId?: string | null) => Promise<InstalledAvatarPack>
+  installMarketplace: (
+    listingId: string,
+    hostId?: string | null,
+    version?: string,
+  ) => Promise<InstalledAvatarPack>
   remove: (packId: string, hostId?: string | null) => Promise<void>
   ensureAsset: (packId: string, assetPath: string, hostId?: string | null) => Promise<string | null>
 }
@@ -44,10 +49,12 @@ function pruneAssets(
   )
 }
 
+const installs = new Map<string, Promise<InstalledAvatarPack>>()
 const assetInFlight = new Map<string, Promise<string | null>>()
 
 export const useAvatarPacksStore = create<AvatarPacksState>((set, get) => ({
   packsByHost: {},
+  installingByHost: {},
   loadingByHost: {},
   failedByHost: {},
   assets: {},
@@ -70,10 +77,10 @@ export const useAvatarPacksStore = create<AvatarPacksState>((set, get) => ({
     if (refreshToken.get(key) !== token) return get().packsByHost[key] ?? EMPTY_AVATAR_PACKS
     refreshToken.delete(key)
     set((s) => ({
-      packsByHost: { ...s.packsByHost, [key]: packs },
+      packsByHost: failed ? s.packsByHost : { ...s.packsByHost, [key]: packs },
       loadingByHost: { ...s.loadingByHost, [key]: false },
       failedByHost: { ...s.failedByHost, [key]: failed },
-      assets: pruneAssets(s.assets, hostId, packs),
+      assets: failed ? s.assets : pruneAssets(s.assets, hostId, packs),
     }))
     return packs
   },
@@ -86,12 +93,37 @@ export const useAvatarPacksStore = create<AvatarPacksState>((set, get) => ({
     return res
   },
 
-  async installMarketplace(listingId, hostId = null) {
-    const { pack } = await hostAt(hostId ?? null, 'avatarPacks.installMarketplace', {
-      id: listingId,
-    })
-    await get().refresh(hostId)
-    return pack
+  installMarketplace(listingId, hostId = null, version) {
+    const owner = hostKey(hostId)
+    const key = JSON.stringify([hostId, listingId])
+    const current = installs.get(key)
+    if (current) return current
+    const pending = (busy: boolean) =>
+      set((state) => {
+        const ids = new Set(state.installingByHost[owner])
+        if (busy) ids.add(listingId)
+        else ids.delete(listingId)
+        const installingByHost = { ...state.installingByHost }
+        if (ids.size) installingByHost[owner] = ids
+        else delete installingByHost[owner]
+        return { installingByHost }
+      })
+    const task = Promise.resolve()
+      .then(async () => {
+        const { pack } = await hostAt(hostId, 'avatarPacks.installMarketplace', {
+          id: listingId,
+          ...(version && { version }),
+        })
+        await get().refresh(hostId)
+        return pack
+      })
+      .finally(() => {
+        installs.delete(key)
+        pending(false)
+      })
+    installs.set(key, task)
+    pending(true)
+    return task
   },
 
   async remove(packId, hostId = null) {

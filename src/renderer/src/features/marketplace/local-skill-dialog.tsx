@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Alert02Icon, File01Icon, Shield01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import type { McpProjects } from '@shared/mcp-insight'
 import type { ExternalSkillConflictStrategy, LocalSkillPreview } from '@shared/marketplace'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Dialog, DialogClose } from '@renderer/components/ui/dialog'
@@ -18,6 +19,7 @@ import { bytes } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
 import { useHostScope } from '@renderer/stores/host-scope'
 import { importExternalSkillAction, installSkill, type AgentChoice } from './actions'
+import { SkillProjectsField } from './projects-choice'
 import { AgentPicker } from './install'
 import { homeShort } from './model'
 
@@ -61,6 +63,7 @@ function LocalSkillPreviewBody({
   const [preview, setPreview] = useState<LocalSkillPreview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [agents, setAgents] = useState<AgentChoice>('all')
+  const [projects, setProjects] = useState<McpProjects>()
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -95,6 +98,7 @@ function LocalSkillPreviewBody({
           { kind: 'local', path: preview.path },
           agents,
           `local:${preview.path}`,
+          { projects },
         )
         if (ok) {
           onAdded?.()
@@ -179,6 +183,7 @@ function LocalSkillPreviewBody({
                 forSkills
               />
             </div>
+            {!preview.conflict && <SkillProjectsField value={projects} onChange={setProjects} />}
           </>
         )}
       </SettingsDialogBody>

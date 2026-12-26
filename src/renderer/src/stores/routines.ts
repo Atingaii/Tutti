@@ -5,6 +5,7 @@ import { hostOfPath } from '@renderer/lib/host-paths'
 // The pages read this store.
 
 import { create } from 'zustand'
+import { PendingSnapshots } from '@renderer/lib/pending-snapshots'
 import type { RoutineList } from '@shared/agent-host'
 import type { WorkflowPermissionMode } from '@shared/permission-modes'
 import {
@@ -153,12 +154,33 @@ function withHostList(
   const runs = { ...state.runs }
   for (const id of before) {
     if (kept.has(id)) continue
+    histories.close(id)
+    interrupted.delete(id)
     delete byId[id]
     delete runs[id]
   }
   for (const routine of taken) byId[routine.id] = routine
   const rest = state.order.filter((id) => !before.has(id) && !kept.has(id))
   return { byId, order: hostId === null ? [...ids, ...rest] : [...rest, ...ids], runs, ids }
+}
+
+const lists = new PendingSnapshots<string | null>()
+const histories = new PendingSnapshots<string>()
+const interrupted = new Set<string>()
+
+function needsHistory(state: State, id: string): boolean {
+  const page = state.runs[id]
+  const routine = state.byId[id]
+  if (!page || !routine || page.loading) return false
+  if (interrupted.has(id) || page.error) return true
+  return [routine.activeRun, routine.lastRun].some(
+    (run) =>
+      run &&
+      !page.items.some(
+        (item) =>
+          item.id === run.id && item.status === run.status && item.sessionId === run.sessionId,
+      ),
+  )
 }
 
 export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
@@ -175,10 +197,26 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
   editingDrafts: {},
 
   async load(hostId = null) {
+    const changed = lists.begin(hostId)
     try {
       const list: RoutineList = await hostAt(hostId, 'routines.list', undefined)
+      if (!lists.finish(hostId, changed)) return
       set((state) => {
-        const { ids, ...lists } = withHostList(state, hostId, list.routines)
+        const next: RoutineView[] = []
+        for (const routine of list.routines) {
+          if (changed.has(routine.id)) continue
+          const previous = state.byId[routine.id]
+          next.push(
+            previous && routineHost(routine.id) === hostId && previous.updatedAt > routine.updatedAt
+              ? previous
+              : routine,
+          )
+        }
+        for (const id of changed) {
+          const latest = state.byId[id]
+          if (latest && routineHost(id) === hostId) next.push(latest)
+        }
+        const { ids, ...lists } = withHostList(state, hostId, next)
         if (hostId === null) {
           return {
             ...lists,
@@ -198,7 +236,12 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
         }
         return { ...lists, others: { ...state.others, [hostId]: read } }
       })
+      const state = get()
+      for (const id of idsOn(state, hostId)) {
+        if (needsHistory(state, id)) void state.loadRuns(id)
+      }
     } catch (error) {
+      if (!lists.finish(hostId, changed)) return
       const message = errorMessage(error)
       if (hostId === null) set({ loaded: true, error: message })
       else {
@@ -213,7 +256,11 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
   },
 
   receive(routine, hostId = null) {
+    const previous = get().byId[routine.id]
+    if (previous && routineHost(routine.id) === hostId && previous.updatedAt > routine.updatedAt)
+      return
     if (!learnRoutineHost(routine.id, hostId)) return
+    lists.changed(hostId, routine.id)
     set((state) => {
       const known = state.order.includes(routine.id)
       const others =
@@ -235,8 +282,11 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
   },
 
   removed(routineId, hostId = null) {
+    lists.changed(hostId, routineId)
     // A host removes only its own.
     if (routineHost(routineId) !== hostId) return
+    histories.close(routineId)
+    interrupted.delete(routineId)
     set((state) => {
       const byId = { ...state.byId }
       delete byId[routineId]
@@ -263,6 +313,8 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
     set((state) => {
       const routine = state.byId[run.routineId]
       if (!routine) return state
+      lists.changed(hostId, run.routineId)
+      histories.changed(run.routineId, run.id)
       const wasActive = routine.activeRun?.id === run.id
       const active = isActiveRun(run.status)
         ? run
@@ -290,7 +342,9 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
 
   async loadRuns(routineId, more = false) {
     const current = get().runs[routineId]
-    if (current?.loading) return
+    if (current?.loading || (more && !current?.older)) return
+    const changed = histories.begin(routineId)
+    interrupted.delete(routineId)
     if (!more) {
       // The runs read before show until the newest arrive.
       set((state) => ({
@@ -313,11 +367,27 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
     const before = more ? (current?.older ?? undefined) : undefined
     try {
       const page = await host('routines.runs', { routineId, ...(before ? { before } : {}) })
+      if (!histories.finish(routineId, changed)) return
       set((state) => {
         const shown = state.runs[routineId]
         if (!shown) return state
-        const seen = new Set((more ? shown.items : []).map((item) => item.id))
-        const items = [...(more ? shown.items : []), ...page.runs.filter((r) => !seen.has(r.id))]
+        const kept = more ? shown.items : shown.items.filter((item) => changed.has(item.id))
+        const pending = new Map(kept.map((item) => [item.id, item]))
+        const fresh: RunView[] = []
+        for (const run of page.runs) {
+          const updated = pending.get(run.id)
+          if (updated && more) continue
+          pending.delete(run.id)
+          fresh.push(
+            updated
+              ? {
+                  ...updated,
+                  session: updated.sessionId === run.sessionId ? run.session : updated.session,
+                }
+              : run,
+          )
+        }
+        const items = [...pending.values(), ...fresh]
         return {
           runs: {
             ...state.runs,
@@ -326,6 +396,7 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
         }
       })
     } catch (error) {
+      if (!histories.finish(routineId, changed)) return
       set((state) => {
         const shown = state.runs[routineId]
         if (!shown) return state
@@ -404,6 +475,8 @@ export const useRoutinesStore = create<RoutinesStore>()((set, get) => ({
     const routine = get().byId[routineId]
     if (!routine) return
     await host('routines.markSeen', { routineId })
+    if (get().byId[routineId] !== routine) return
+    lists.changed(routineHost(routineId), routineId)
     set((state) => {
       const shown = state.byId[routineId]
       if (!shown) return state
@@ -479,9 +552,22 @@ export function routinesHostOpened(hostId: string): void {
  * knows the host, and leave the list once it does not.
  */
 export function routinesHostClosed(hostId: string): void {
-  if (otherHosts(useHostsStore.getState()).some((h) => h.id === hostId)) return
+  lists.close(hostId)
+  const known = otherHosts(useHostsStore.getState()).some((h) => h.id === hostId)
   useRoutinesStore.setState((state) => {
     const own = state.others[hostId]
+    let runs = state.runs
+    for (const id of own?.ids ?? []) {
+      histories.close(id)
+      if (!known) interrupted.delete(id)
+      const page = runs[id]
+      if (known && page?.loading) {
+        interrupted.add(id)
+        if (runs === state.runs) runs = { ...state.runs }
+        runs[id] = { ...page, loading: false }
+      }
+    }
+    if (known) return runs === state.runs ? state : { runs }
     const newDrafts = Object.fromEntries(
       Object.entries(state.newDrafts).filter(
         ([, draft]) =>
@@ -493,7 +579,7 @@ export function routinesHostClosed(hostId: string): void {
     if (!own) return { newDrafts }
     const gone = new Set(own.ids)
     const byId = { ...state.byId }
-    const runs = { ...state.runs }
+    runs = { ...state.runs }
     for (const id of gone) {
       delete byId[id]
       delete runs[id]

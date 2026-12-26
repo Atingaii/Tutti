@@ -9,6 +9,9 @@
       "failed": "failed",
       "closed": "closed"
     },
+    "drawing": {
+      "download": "The picture could not be downloaded"
+    },
     "busy": "The session is {{status}}",
     "startedModeFailed": "{{agent}} would not take a mode within the permissions of the session that started it",
     "openFirst": "Open the session first",
@@ -24,6 +27,9 @@
     "backgroundTaskStoppedByUser": "Stopped from board",
     "backgroundTaskAlreadyExited": "Process had already exited",
     "side": {
+      "readOnly": "A side chat can only read.",
+      "changed": "The side chat changed. Reopen it and try again.",
+      "unsupported": "This session has no side chats.",
       "subagent": "Subagents have no side chat",
       "archived": "Restore the session to ask beside it",
       "busy": "The last side question is still being answered",
@@ -270,6 +276,11 @@
       "title": "Switched to {{to}} automatically",
       "description": "{{from}} reached its {{limit}} limit; automatically handed off to {{to}} on the same model ({{model}}).",
       "descriptionNoLimit": "{{from}} reached a plan limit; automatically handed off to {{to}} on the same model ({{model}})."
+    },
+    "choiceRefused": {
+      "title": "Could not switch {{option}} to {{value}}",
+      "description": "{{reason}} The session goes on with {{current}}.",
+      "notOffered": "The agent does not offer it."
     },
     "pendingModelSwitchFailed": {
       "title": "Could not switch to the queued model",
@@ -1982,6 +1993,7 @@
     }
   },
   "marketCommunity": {
+    "versionChanged": "This listing changed. Refresh the marketplace and confirm the new version.",
     "signedOut": "Sign in to a Tutti account, with Tutti’s services on, to install from the Tutti Marketplace.",
     "takenDown": "This was taken down from the Tutti Marketplace.",
     "gone": "This is no longer in the Tutti Marketplace.",
@@ -2166,6 +2178,9 @@
     "changed": "The listing changed while the bundle was downloading. Click Install again.",
     "notHttps": "not https"
   },
+  "replaceFolder": {
+    "notPutBack": "Replacing {{name}} failed: {{error}} The version before could not be put back either: {{reason}}. It is kept at {{path}}."
+  },
   "marketSkills": {
     "nameTaken": "You’ve already added a skill named {{name}}, from {{from}}. Remove that one first: an agent keeps only one of two skills with the same name.",
     "badName": "\"{{name}}\" is not a skill name: lowercase letters, digits and hyphens",
@@ -2265,6 +2280,7 @@
     "titleTooLong": "title must be at most {{max}} characters.",
     "descriptionTooLong": "description must be at most {{max}} characters.",
     "bodyTooLong": "body must be at most {{max}} characters. Keep one fact per entry.",
+    "editConflict": "This memory changed while you were editing. Copy your draft and reopen the entry to review the latest version.",
     "sameTitle": "The entry {{id}} already has this title. Update that entry instead of adding another."
   },
   "workflowFile": {
@@ -2489,7 +2505,6 @@
     "atLeastOneFolder": "A project must keep at least one source folder",
     "primaryFolderRequired": "The primary source folder cannot be removed",
     "duplicateFolder": "{{path}} is already listed in this project",
-    "folderInOtherProject": "{{path}} already belongs to {{name}}",
     "nameTooLong": "Project name must be at most {{max}} characters",
     "repositoryOutsideProject": "Selected folder must be inside this project",
     "repositoryNotGit": "{{path}} is not a Git repository",
@@ -2565,6 +2580,7 @@
       "missingField": "{{field}} is required.",
       "badField": "{{field}} is not valid.",
       "reply": {
+        "openCard": "Open this card in Tutti.",
         "pairInPrivate": "Send /pair in a private chat with me.",
         "pair_none": "There is no pairing code right now. Make one in Tutti, in this Bot’s Entries.",
         "pair_wrong": "That pairing code is not right. Check it in Tutti and try again.",

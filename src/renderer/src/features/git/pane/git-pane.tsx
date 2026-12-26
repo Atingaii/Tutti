@@ -51,6 +51,7 @@ import {
   statusChangedCount,
   type MergedRepositoryItem,
 } from '@renderer/stores/project-repos'
+import { usePanelProjectOwner } from '@renderer/stores/panel-owner'
 import { useProjectsStore } from '@renderer/stores/projects'
 import { useSessionsStore } from '@renderer/stores/sessions'
 import { panelSession } from '@renderer/stores/view'
@@ -85,14 +86,23 @@ export default function GitPane({ panel, projectPath }: { panel: string; project
       ? session.worktree
       : null
   const worktreeRoot = taskWorktree?.path ?? null
+  const projectOwner = usePanelProjectOwner(panel)
 
   const ownerProject = useMemo(
     () =>
       findProjectForRepoPath(
         projects,
         taskWorktree ? (session?.projectOwner ?? session?.projectPath ?? projectPath) : projectPath,
+        projectOwner,
       ),
-    [projects, taskWorktree, session?.projectOwner, session?.projectPath, projectPath],
+    [
+      projects,
+      taskWorktree,
+      session?.projectOwner,
+      session?.projectPath,
+      projectPath,
+      projectOwner,
+    ],
   )
   const ownerPath = ownerProject?.path ?? null
   const summaryKey = worktreeRoot ?? ownerPath

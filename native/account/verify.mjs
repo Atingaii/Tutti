@@ -52,7 +52,7 @@ const pages = [
       { ...basic, id: 'pack', kind: 'avatar-pack' },
       null,
     ],
-    total: 8,
+    total: 9,
     next: 'x+/=_-',
   },
   {
@@ -81,8 +81,9 @@ const pages = [
         callerSecret: 'hidden',
       },
       { ...basic, id: 'mcp', kind: 'mcp-server', official: false, installs: 2 ** 53, tags: [] },
+      { ...basic, id: 'custom', kind: 'card', official: false, page: 'not part of the catalog' },
     ],
-    total: 8,
+    total: 9,
   },
 ]
 
@@ -219,7 +220,7 @@ async function exercise(dir, mode, other, upstream) {
     assert.equal(first.checkedAt, time)
     assert.deepEqual(
       first.items.map((i) => i.id),
-      ['theme', 'pack', 'mcp'],
+      ['theme', 'pack', 'mcp', 'custom'],
     )
     assert.equal(first.items[0].name, 'a'.repeat(99) + '\ud83c')
     assert.deepEqual(first.items[0].modes, ['light', 'dark'])
@@ -230,6 +231,8 @@ async function exercise(dir, mode, other, upstream) {
     })
     assert.equal(first.items[0].tags.length, 20)
     assert.equal(first.items[2].kind, 'mcp')
+    assert.equal(first.items[3].kind, 'card')
+    assert.equal('page' in first.items[3], false)
     assert.equal(first.items[2].installs, null)
     assert.ok(!JSON.stringify(first).includes('hidden'))
     const official = await admin('official')

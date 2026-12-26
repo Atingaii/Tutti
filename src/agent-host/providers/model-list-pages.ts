@@ -11,7 +11,7 @@ const MAX_PAGES = 20
 /** What one request for a list came to. */
 export interface ModelsPage {
   models: ProviderDiscoveredModel[]
-  result: { status: string; httpStatus?: number | null }
+  result: { status: string; httpStatus?: number | null; errorKind?: string | null }
   /** The parsed answer, when it is JSON. */
   body?: unknown
   networkFailed?: boolean
@@ -58,6 +58,7 @@ function following(
 /** Whether a service may have failed a request because of a parameter it does not know. */
 function mayRefuseLimit(page: ModelsPage): boolean {
   const status = page.result.httpStatus ?? null
+  if (page.result.errorKind === 'region_unavailable') return false
   if (page.networkFailed || page.noModelsEndpoint || status === null || status < 400) return false
   return ![401, 402, 403, 429].includes(status)
 }
@@ -86,6 +87,7 @@ export async function readModelPages<Page extends ModelsPage>(
   if (listUrl !== url && mayRefuseLimit(first)) {
     const plain = await read(url)
     if (plain.result.status === 'ok') return { ...plain, modelsPartial: true }
+    if (plain.result.errorKind === 'region_unavailable') return plain
     // An outage is no word on the limit, so what it said stands: a 404 now would pass for a service
     // that has no list.
     return (first.result.httpStatus ?? 0) >= 500 ? first : plain
@@ -101,6 +103,7 @@ export async function readModelPages<Page extends ModelsPage>(
     if (next === null || cursors.has(next[1]) || pages === MAX_PAGES) return partial()
     cursors.add(next[1])
     const page = await read(withParameter(listUrl, ...next))
+    if (page.result.errorKind === 'region_unavailable') return page
     if (page.result.status !== 'ok' && !isEmptyGeminiPage(page, protocol)) return partial()
     const added = page.models.filter((model) => !seen.has(model.id))
     // A service that ignores the cursor sends the same page again.

@@ -120,6 +120,30 @@
     }
   },
   "sheet": {
+    "chart": {
+      "edit": "Edit chart",
+      "title": "Title",
+      "type": "Chart type",
+      "column": "Column",
+      "bar": "Bar",
+      "line": "Line",
+      "area": "Area",
+      "pie": "Pie",
+      "by": "Series in",
+      "columns": "Columns",
+      "rows": "Rows",
+      "data": "Data range",
+      "at": "Top left cell",
+      "width": "Width (px)",
+      "height": "Height (px)",
+      "legend": "Legend",
+      "auto": "Automatic",
+      "show": "Show",
+      "hide": "Hide",
+      "invalid": "Enter a range with at least two rows and two columns and a valid top left cell.",
+      "cancel": "Cancel",
+      "apply": "Apply"
+    },
     "removeChart": "Remove chart"
   }
 }

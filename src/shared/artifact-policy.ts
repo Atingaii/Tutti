@@ -2,6 +2,8 @@
 // in the frame the direct port serves the web client.
 
 /** The service's instructions name the same list. */
+export const NO_LINK_LOOKUPS_META = '<meta http-equiv="x-dns-prefetch-control" content="off">'
+
 export const ARTIFACT_CDNS = [
   'https://cdnjs.cloudflare.com',
   'https://cdn.jsdelivr.net',

@@ -6,7 +6,7 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import type { TuttiApi } from '@shared/ipc'
 import type { HostEvent } from '@shared/agent-host'
 import type { AgentId } from '@shared/thread'
-import type { InstalledTuttiPlugin } from '@shared/plugins'
+import type { InstalledTuttiPlugin, PluginPlan } from '@shared/plugins'
 import {
   MARKET_KEPT_MS,
   type AgentOwnPlugins,
@@ -84,6 +84,16 @@ export interface CommunityListingState {
 export const SEARCH_MIN = 3
 export const SEARCH_MAX = 100
 
+/** An inspected package waits on the host that issued its token, across Marketplace pages. */
+export interface PluginReview {
+  plan: PluginPlan
+  meta: { publisher?: string; official?: boolean }
+  onInstalled?: (plugin: InstalledTuttiPlugin) => void
+  dismissNotice?: () => void
+  busy: boolean
+  error: string | null
+}
+
 /** Runtime filter value for Discover > Plugins. */
 export type PluginRuntimeFilter = 'all' | 'native' | 'workspace' | 'content'
 
@@ -155,6 +165,7 @@ export interface MarketplaceStore {
   /** The Tutti plugins installed on the host; null until it answers. */
   plugins: InstalledTuttiPlugin[] | null
   pluginsError: string | null
+  pluginReviews: PluginReview[]
   /** The plugins the agents have of their own; null until the host answers. */
   ownPlugins: AgentOwnPlugins | null
   ownPluginsError: string | null
@@ -283,6 +294,7 @@ export function createMarketplaceStore(
   let ownPluginsRead = 0
   let pluginsRead = 0
   let skillsRead = 0
+  let commandsAndRolesRead = 0
   // By scope key; a first page read voids any read of the same scope still on its way.
   const communityReads = new Map<string, number>()
   // The search asked for last; an answer to an earlier one is dropped, never kept over it.
@@ -481,6 +493,7 @@ export function createMarketplaceStore(
     connecting: {},
     plugins: null,
     pluginsError: null,
+    pluginReviews: [],
     ownPlugins: null,
     ownPluginsError: null,
     ownPluginsLoading: false,
@@ -878,16 +891,19 @@ export function createMarketplaceStore(
       }
     },
     async loadCommandsAndRoles() {
+      const id = ++commandsAndRolesRead
       auxInFlight.add('commandsAndRoles')
       if (get().commandsAndRoles === null) set({ commandsAndRolesLoading: true })
       try {
         const commandsAndRoles = await request('market.commandsAndRoles', undefined)
+        if (id !== commandsAndRolesRead) return
         auxReadAt.commandsAndRoles = Date.now()
         set({ commandsAndRoles, commandsAndRolesLoading: false, commandsAndRolesError: null })
       } catch (error) {
-        set({ commandsAndRolesLoading: false, commandsAndRolesError: errorMessage(error) })
+        if (id === commandsAndRolesRead)
+          set({ commandsAndRolesLoading: false, commandsAndRolesError: errorMessage(error) })
       } finally {
-        auxInFlight.delete('commandsAndRoles')
+        if (id === commandsAndRolesRead) auxInFlight.delete('commandsAndRoles')
       }
     },
     async loadBuiltinSkills() {

@@ -131,7 +131,15 @@
 .k-ce-label__mark ~ .k-ce-acts {
   margin-left: 0;
 }
-/* The actions of a frame selected alone, at its name row's end. */
+/* Wrap the actions above the name so they cannot take clicks on a neighboring label. */
+.k-ce-label:has(> .k-ce-acts) {
+  flex-wrap: wrap-reverse;
+  align-content: flex-start;
+  justify-content: center;
+}
+.k-ce-label:has(> .k-ce-acts) > .k-ce-label__name {
+  flex-grow: 1;
+}
 .k-ce-acts {
   display: flex;
   flex: none;

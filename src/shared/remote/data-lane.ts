@@ -43,6 +43,10 @@ const CORE_LANE_SERVICES: ReadonlySet<string> = new Set<CoreLaneService>([
 export type LaneTarget =
   { kind: 'plugin'; pluginId: string; channel: string } | { kind: 'core'; service: CoreLaneService }
 
+export function isPortService(target: LaneTarget): boolean {
+  return target.kind === 'core' && (target.service === 'forward' || target.service === 'ports')
+}
+
 /** 打开一条新逻辑流的握手请求消息。 */
 export interface LaneOpen {
   type: 'lane.open'

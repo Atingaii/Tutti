@@ -561,6 +561,28 @@ export function decodeProviderModelChoice(
   }
 }
 
+export interface ProviderModelsRenamed {
+  providerId: string
+  models: Readonly<Record<string, string>>
+}
+
+/** A bare id only has meaning beside its own provider. */
+export function renamedModelId(id: string, change: ProviderModelsRenamed): string {
+  return Object.hasOwn(change.models, id) ? change.models[id]! : id
+}
+
+export function renamedProviderChoice(value: string, change: ProviderModelsRenamed): string {
+  const choice = decodeProviderModelChoice(value)
+  if (choice?.providerId !== change.providerId) return value
+  const id = renamedModelId(choice.modelId, change)
+  return id === choice.modelId ? value : encodeProviderModelChoice(choice.providerId, id)
+}
+
+export function renamedProviderChoices(values: string[], change: ProviderModelsRenamed): string[] {
+  const next = values.map((value) => renamedProviderChoice(value, change))
+  return next.some((value, i) => value !== values[i]) ? [...new Set(next)] : values
+}
+
 export interface AgentProviderImportResult {
   provider: ModelProvider
   config: AgentProvidersConfig

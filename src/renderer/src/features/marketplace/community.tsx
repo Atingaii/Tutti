@@ -110,6 +110,7 @@ const KIND = {
   'agent-plugin': 'plugin',
   theme: 'theme',
   'avatar-pack': 'avatarPack',
+  card: 'card',
 } as const satisfies Record<PublishKind, ItemKind>
 
 /** A listing's page as the host gave it; `fresh` reads it again even when one was read before. */

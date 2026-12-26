@@ -27,7 +27,7 @@ interface CatalogRow extends Listing {
   mine: boolean
 }
 type Official = Pick<Listing, 'id' | 'name' | 'description' | 'version'> & {
-  kind: Listing['kind'] | 'avatar-pack'
+  kind: Listing['kind'] | 'avatar-pack' | 'card'
   handle: string
   official: boolean
 }
@@ -55,6 +55,7 @@ const glyphs = {
   'agent-plugin': PuzzleIcon,
   agent: AiBrain01Icon,
   'avatar-pack': PaintBoardIcon,
+  card: BookOpen01Icon,
   mcp: PlugSocketIcon,
 }
 const colors = {
@@ -64,6 +65,7 @@ const colors = {
   'agent-plugin': 'bg-subtle text-primary',
   agent: 'bg-info-tint text-info',
   'avatar-pack': 'bg-success-tint text-success',
+  card: 'bg-info-tint text-info',
   mcp: 'bg-success-tint text-success',
 }
 const muted = 'text-small text-secondary'
@@ -417,7 +419,7 @@ export default function Market({ mine, query, install, session, kind = 'all' }: 
       ) : (
         session && (
           <div className="mx-chips" role="group" aria-label={c.marketTitle}>
-            {(['', ...kinds, 'avatar-pack'] as const).map((k) => (
+            {(['', ...kinds, 'avatar-pack', 'card'] as const).map((k) => (
               <button
                 className="mx-chip"
                 key={k}

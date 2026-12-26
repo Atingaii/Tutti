@@ -547,6 +547,30 @@ steps:
 `
 
 describe('the task engine', () => {
+  it('keeps the remote step binding when a local session with the same id disappears', async () => {
+    const h = await harness({ workflows: { parallel: PARALLEL } })
+    const task = await h.start('parallel', { model: 'opus' }, { sessionId: 'origin' })
+    const sid = h.sessionOf(task.id, 'split')
+    await h.engine.cancel(task.id)
+    h.engine.close()
+    const record = h.store.get(task.id)!
+    record.rounds.push({
+      ...record.rounds[0]!,
+      id: 'remote-round',
+      n: 2,
+      hostId: 'worker',
+    })
+    const restored = await harness({ stored: [record] })
+    expect(restored.engine.workflowStep(sid, null)).toEqual({ initiatorSessionId: 'origin' })
+    expect(restored.engine.workflowStep(sid, 'other')).toBeNull()
+    restored.engine.sessionGone(sid)
+    await restored.settle()
+    expect(restored.engine.workflowStep(sid, null)).toBeNull()
+    expect(restored.engine.workflowStep(sid, 'worker')).toEqual({ initiatorSessionId: 'origin' })
+    expect(restored.store.get(task.id)?.rounds[1]?.sessionId).toBe(sid)
+    restored.engine.close()
+  })
+
   it('starts the first step in its own worktree with the agent and model of the tray', async () => {
     const h = await harness({ workflows: { parallel: PARALLEL } })
     const task = await h.start('parallel')
@@ -5940,6 +5964,39 @@ steps:
       - name: Fix
         to: build
 `
+
+  it('restores overdue steps paused before sending any restart prompt', async () => {
+    let now = 1_000
+    const options = { workflows: { loop: LOOP_FLOW }, now: () => now }
+    const h = await harness(options)
+    const task = await h.engine.start({
+      workflowId: h.workflowIds.loop!,
+      projectPath: '/repo',
+      text: 'Build',
+      agentId: 'claude-code',
+      options: { model: 'opus' },
+      maxDurationMinutes: 10,
+    })
+    await h.settle()
+    const sessionId = h.sessionOf(task.id, 'build')
+    h.engine.close()
+    now += 20 * 60_000
+    const restored = await harness({
+      ...options,
+      stored: [h.store.get(task.id)!],
+      live: [sessionId],
+    })
+    expect(restored.sent).toHaveLength(0)
+    expect(restored.store.get(task.id)?.circuitBreaker?.tripped?.kind).toBe('max_duration')
+    now += 60 * 60_000
+    const resumed = await restored.engine.extendCircuitBreaker(task.id, { addDurationMinutes: 3 })
+    expect(resumed.circuitBreaker).toMatchObject({
+      tripped: null,
+      pausedMs: 60 * 60_000,
+      maxDurationMinutes: 23,
+    })
+    restored.engine.close()
+  })
 
   it('keeps identical pins idle and excludes superseded attempts from the round budget', async () => {
     const h = await harness({ workflows: { loop: LOOP_FLOW } })

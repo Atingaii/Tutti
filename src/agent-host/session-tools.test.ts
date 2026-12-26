@@ -16,6 +16,7 @@ import type { Caller } from './artifacts/tools'
 import { historyPage, threadTurns, type RenderedTurn } from './carried-context'
 import { HostError, invalidParams } from './errors'
 import { SessionDispatcher } from './session-dispatcher'
+import { offered, remotePickedValues } from './started-options'
 import {
   canStop,
   crossHostReportText,
@@ -3749,7 +3750,7 @@ describe('unranked target modes, service_tier, and Routine subsession guard', ()
 describe("a Bot's reach into the user's sessions", () => {
   const botCaller: Caller = { sessionId: 'bot-main', project: '/bot' }
 
-  function botTools() {
+  function botTools(overrides: Partial<SessionToolsDeps> = {}) {
     const sessions: ToolSession[] = [
       { ...session('bot-main', null), projectPath: '/bot', origin: 'bot_main', botId: 'b1' },
       { ...session('mine', null), projectPath: '/granted', origin: 'bot_work', botId: 'b1' },
@@ -3804,9 +3805,86 @@ describe("a Bot's reach into the user's sessions", () => {
       botUserSessionLevel: (_caller: string, target: { projectPath: string }) =>
         target.projectPath === '/granted' ? 'commands' : null,
       botSender: () => ({ name: 'Dev' }),
+      ...overrides,
     } as unknown as SessionToolsDeps
     return { tools: new SessionTools(deps), send, sendFromBot, requestBotGrant, stop }
   }
+
+  it('requires both the initiating Bot and a current project grant for a workflow step', async () => {
+    let source: string | null = 'sub'
+    let grant: 'read' | 'commands' | 'full' | null = 'full'
+    let sourceAllowed = true
+    const {
+      tools: t,
+      send,
+      stop,
+      requestBotGrant,
+    } = botTools({
+      workflowStep: (id, host) =>
+        id === 'step' && host === null ? { initiatorSessionId: source } : null,
+      botUserSessionLevel: () => grant,
+      authorizeBotWork: (_, id) => id !== 'mine' || sourceAllowed,
+      history: async () => ({ total: 0, turns: [] }),
+    })
+    const read = () => t.call(botCaller, 'read_session_history', { id: 'step' })
+    const nudge = () => t.call(botCaller, 'send_message', { id: 'step', text: 'Status?' })
+    const halt = () => t.call(botCaller, 'stop_session', { id: 'step' })
+    expect((await read()).isError).toBeUndefined()
+    expect((await nudge()).isError).toBeUndefined()
+    expect((await halt()).isError).toBeUndefined()
+    expect(stop).toHaveBeenCalledWith('step', false)
+    sourceAllowed = false
+    expect((await read()).structuredContent).toMatchObject({ code: 'not_allowed' })
+    sourceAllowed = true
+    for (source of ['other-work', 'user-a', null]) {
+      expect((await read()).structuredContent).toMatchObject({ code: 'not_allowed' })
+      expect((await nudge()).structuredContent).toMatchObject({ code: 'not_allowed' })
+    }
+    source = 'bot-main'
+    grant = 'commands'
+    expect((await nudge()).structuredContent).toMatchObject({ code: 'not_allowed' })
+    grant = 'read'
+    expect((await read()).isError).toBeUndefined()
+    expect((await halt()).structuredContent).toMatchObject({ code: 'not_allowed' })
+    grant = null
+    expect((await read()).structuredContent).toMatchObject({ code: 'not_allowed' })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(requestBotGrant).not.toHaveBeenCalled()
+  })
+
+  it('checks the host of a remote step even when the worker reports a user session', async () => {
+    const remote = { ...session('step', null), origin: 'user', projectPath: '/granted' }
+    const dispatcher = {
+      resolveHost: async (hostId: string) => ({ hostId, online: true, platform: 'linux' }),
+      inspectRemoteSession: async () => ({
+        summary: remote,
+        lastReply: 'Ready',
+        mode: null,
+        choices: null,
+      }),
+      listRemoteSessions: async () => [remote],
+      isRemoteStartedBy: () => false,
+    } as unknown as SessionDispatcher
+    const { tools: t, requestBotGrant } = botTools({
+      dispatcher,
+      workflowStep: (id, host) =>
+        id === 'step' ? { initiatorSessionId: host === 'foreign' ? 'other-work' : 'mine' } : null,
+      botUserSessionLevel: (_, target) => (target.hostId === 'ungranted' ? null : 'full'),
+    })
+    for (const host of ['granted', 'foreign', 'ungranted']) {
+      const listed = await t.call(botCaller, 'list_sessions', { host })
+      const read = await t.call(botCaller, 'get_session', { host, id: 'step' })
+      if (host === 'granted') {
+        expect(listed.structuredContent).toMatchObject({ sessions: [{ id: 'step' }] })
+        expect(read.structuredContent).toMatchObject({ id: 'step' })
+      } else {
+        expect(listed.structuredContent).toMatchObject({ sessions: [] })
+        expect(read.structuredContent).toMatchObject({ code: 'not_allowed' })
+      }
+    }
+    expect(requestBotGrant).not.toHaveBeenCalled()
+  })
 
   it('messages a user session in a granted project as the Bot, at its grant', async () => {
     const { tools: t, send, sendFromBot } = botTools()
@@ -4070,6 +4148,52 @@ describe('SESSION_TOOLS outputSchema validation', () => {
     const botOut = await t.call({ sessionId: 'bot-main', project: '/bot' }, 'list_targets', {})
     expect(botOut.isError).toBeUndefined()
     expectValidOutput('list_targets', botOut)
+  })
+
+  it('lists and routes the speed offered by a non-default model on each host', async () => {
+    const cached: AgentOptions = {
+      ...CODEX_OPTIONS,
+      speeds: {
+        'gpt-mini': {
+          id: 'fast-mode',
+          category: 'model_config',
+          type: 'boolean',
+          value: false,
+          name: 'Fast',
+        },
+      },
+      noSpeeds: ['gpt-big'],
+    }
+    const { tools } = starting({ cached })
+    const listed = await tools.call(caller, 'list_agents', { agent: 'codex' })
+    expectValidOutput('list_agents', listed)
+    expect(listed.structuredContent?.agents).toMatchObject([
+      {
+        models: [
+          { id: 'gpt-big', service_tiers: [] },
+          { id: 'gpt-mini', service_tiers: ['standard', 'fast'] },
+        ],
+      },
+    ])
+    expect(text(listed)).toContain('service_tiers standard, fast')
+    const agent = { id: 'codex' as const, name: 'Codex', ...offered(cached) }
+    const pick = { model: 'gpt-mini', serviceTier: 'fast' }
+    expect(remotePickedValues(agent, pick, 'Second')).toEqual({
+      options: { model: pick.model, 'fast-mode': true },
+    })
+    expect(remotePickedValues(agent, { ...pick, serviceTier: 'standard' }, 'Second')).toEqual({
+      options: { model: pick.model, 'fast-mode': false },
+    })
+    expect(remotePickedValues(agent, { ...pick, model: 'gpt-big' }, 'Second')).toHaveProperty(
+      'error',
+    )
+    expect(
+      remotePickedValues(agent, { ...pick, serviceTier: 'unlisted' }, 'Second'),
+    ).toHaveProperty('error')
+    const old = { ...agent, models: offered(CODEX_OPTIONS).models }
+    expect(remotePickedValues(old, pick, 'Second')).toEqual({
+      options: { model: pick.model, service_tier: 'fast' },
+    })
   })
 
   it('validates list_agents structured output including service_tiers with descriptions', async () => {

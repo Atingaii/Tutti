@@ -95,6 +95,40 @@ export async function canonicalizePath(
   return trimTrailingSeparators(platform === 'win32' ? stripWindowsPrefix(real) : real, platform)
 }
 
+/** A drive spelling worth keeping for launch when Windows returned a UNC path. */
+export function mappedDrivePath(
+  value: unknown,
+  canonical: string,
+  platform: Platform,
+): string | undefined {
+  if (platform !== 'win32' || !canonical.startsWith('\\\\') || typeof value !== 'string') {
+    return undefined
+  }
+  const drive = stripWindowsPrefix(value)
+  return /^[a-z]:[\\/]/i.test(drive) ? path.win32.resolve(drive) : undefined
+}
+
+/** Recheck both the mapping and the folder. A local link to a share is not a mapped drive. */
+export async function verifiedDriveCwd(
+  drivePath: string,
+  canonical: string,
+  resolveDirectory: (value: string) => Promise<string>,
+): Promise<string> {
+  const root = path.win32.parse(drivePath).root
+  try {
+    const share = await resolveDirectory(root)
+    if (!samePath(path.win32.join(share, drivePath.slice(root.length)), canonical, 'win32')) {
+      return canonical
+    }
+    if (root === drivePath || samePath(await resolveDirectory(drivePath), canonical, 'win32')) {
+      return drivePath
+    }
+  } catch {
+    // The drive may have been disconnected since the project was opened.
+  }
+  return canonical
+}
+
 /**
  * A key that is equal for two canonical paths naming the same folder. Windows compares
  * case-insensitively, including drive letters and UNC hosts; macOS and Linux compare

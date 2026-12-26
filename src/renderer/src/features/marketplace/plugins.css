@@ -335,6 +335,37 @@
   margin-top: 10px;
 }
 
+/* Settings can share the page with a sidebar. Reflow the rows at the card's own width. */
+.k-plug-settings {
+  container: ui-as-main / inline-size;
+}
+.k-plug-settings .ui-sg-control {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 50%;
+}
+.k-plug-settings .ui-sg-control .k-error {
+  order: 1;
+  flex-basis: 100%;
+}
+.k-plug-settings .ui-sg-control .k-input {
+  min-width: 0;
+  flex: 1 1 0;
+}
+@container ui-as-main (max-width: 600px) {
+  .k-plug-settings .ui-sg-control {
+    justify-content: flex-start;
+    max-width: 100%;
+  }
+  .k-plug-settings .ui-sg-control .k-input {
+    flex-basis: 100%;
+  }
+  .k-plug-settings .ui-sg-control :is(.ui-as-anchor, .k-select) {
+    min-width: 0;
+    width: 100%;
+  }
+}
+
 /* Settings still missing: the card outlined in amber, and the line under it says what */
 .k-plug-sec[data-attention] > .ui-sg-card {
   box-shadow:

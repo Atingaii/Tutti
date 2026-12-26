@@ -424,7 +424,8 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
       context.push?.active === true &&
       pushedAttention({ type: 'host:attention', ...attention } as AttentionMessage) !== null
     noteTabAttention(attention, { settings: () => currentSettings, inFront })
-    notifyAttention(attention, {
+    void notifyAttention(attention, {
+      clickHost: context.push?.host ?? null,
       notifications: browserNotifications(),
       settings: () => currentSettings,
       inFront,
@@ -513,7 +514,10 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
         if (read.files.length > 1 || read.files.some((f) => f.path === CANVAS_FILE)) {
           return exportFiles(link, id, read)
         }
-        downloadFile(new Blob([read.html], { type: 'text/html' }), `${read.title || id}.html`)
+        downloadFile(
+          new Blob([read.html], { type: 'text/html' }),
+          `${safeName(read.title, id)}.html`,
+        )
         return true
       },
       exportAs: (id, version, format, sheet) =>

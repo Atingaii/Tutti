@@ -1,3 +1,4 @@
+import { cardsChanged } from '@renderer/stores/market-cards'
 import type { HostEvent } from '@shared/agent-host'
 import type { AgentId } from '@shared/agents'
 import { botChats } from '@shared/bots'
@@ -140,7 +141,11 @@ import {
 } from '@renderer/stores/agent-inbox'
 import { suggestionsHostOpened, useSuggestionsStore } from '@renderer/stores/workflow-suggestions'
 import { tasksHostClosed, tasksHostOpened, useTasksStore } from '@renderer/stores/tasks'
-import { cancelPendingSummary, enqueueSessionSummary } from '@renderer/stores/frame-batch'
+import {
+  cancelPendingSummary,
+  enqueueSessionSummary,
+  setFramePowerSaving,
+} from '@renderer/stores/frame-batch'
 import {
   hostSupportsArchivedLazy,
   hydrateSessionSummary,
@@ -220,8 +225,8 @@ export function refreshHostPlugins(
   hostId: string | null,
   options: { loadSurfaces?: boolean } = {},
 ): void {
-  void loadKettuCommands(hostId)
-  void loadKettuRoles(hostId)
+  void loadKettuCommands(hostId, { refresh: true })
+  void loadKettuRoles(hostId, { refresh: true })
   if (options.loadSurfaces) void loadPluginSurfaces(hostId)
   else pluginSurfacesChanged(hostId)
   void loadPluginRefs(hostId, { retryFailed: true })
@@ -385,7 +390,7 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
       useTasksStore.getState().receive(event.task, hostId)
       return
     case 'task.removed':
-      useTasksStore.getState().removed(event.taskId)
+      useTasksStore.getState().removed(event.taskId, hostId)
       return
     case 'workflows.changed':
       useWorkflowsStore.getState().changed(hostId)
@@ -417,6 +422,7 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
   receiveAgentProviderHostEvent(hostId, event)
   if (event.type === 'artifacts.changed') artifactsChanged(hostId)
   if (event.type === 'artifacts.syncStopped') saveBackSyncStopped(event.path)
+  if (event.type === 'cards.changed') cardsChanged(hostId)
   if (event.type === 'memory.changed') memoryChanged(hostId)
   if (event.type === 'plugins.changed') refreshHostPlugins(hostId)
   // The rest is each host's own: another host's goes to its Settings, if they have shown it.
@@ -882,6 +888,13 @@ export function bootstrap(): Promise<unknown> {
     if (launched && state.projects !== previous.projects) finishLaunch()
   })
 
+  // Only the workbench schedules transcript frames. Settings also loads in the tray.
+  setFramePowerSaving(useSettingsStore.getState().settings.appearance.powerSaving)
+  useSettingsStore.subscribe(({ settings }, previous) => {
+    if (settings.appearance.powerSaving !== previous.settings.appearance.powerSaving) {
+      setFramePowerSaving(settings.appearance.powerSaving)
+    }
+  })
   const settingsReady = initSettings()
   const themesReady = initThemes()
   followUninstalledPluginThemes()

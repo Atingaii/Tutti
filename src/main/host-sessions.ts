@@ -8,7 +8,12 @@
 import { MessageChannelMain, type MessagePortMain, type WebContents } from 'electron'
 import type { BotWorkspaceFileContent, DeviceBotWorkspaceFileContent } from '@shared/bots'
 import type { DeviceFileContent, FileContent } from '@shared/files'
-import { isOtherHostMethod, type FromHosts, type HostSessionMessage } from '@shared/host-sessions'
+import {
+  isOtherHostMethod,
+  REMOTE_HOST_CALL_TIMEOUT_MS,
+  type FromHosts,
+  type HostSessionMessage,
+} from '@shared/host-sessions'
 import type { MediaFile, MediaGrant, MediaOpenResult } from '@shared/media'
 import type { PortError } from '@shared/port-rpc'
 import { DEVICE_ID } from '@shared/remote/device'
@@ -50,6 +55,7 @@ interface InFlight {
   hostId: string
   method: string
   asker: Asker
+  timer: ReturnType<typeof setTimeout>
 }
 
 interface Held {
@@ -77,6 +83,7 @@ export interface HostSessionsOptions {
   /** A port pair, which tests replace. */
   channel?: () => { port1: RelayPort; port2: RelayPort }
   holdMs?: number
+  callTimeoutMs?: number
   /** A host's `browser.call` event, for this computer's page of its session; windows never see it. */
   browserCall?(hostId: string, call: unknown): void
   /** A host's `browser.originDecided` event, for that page too. */
@@ -115,7 +122,7 @@ export class HostSessions {
   private readonly windows = new Set<Window>()
   private readonly inFlight = new Map<number, InFlight>()
   /** Main's own requests, by id, with their host and method, whose answers go nowhere. */
-  private readonly own = new Map<number, { hostId: string; method: string }>()
+  private readonly own = new Map<number, Omit<InFlight, 'asker'>>()
   /** Remote session ids learned from trusted host responses and events, mapped to their host. */
   private readonly remoteSessions = new Map<string, string>()
   /** Methods an older host refused with `unknown_method` on the current connection. */
@@ -198,13 +205,20 @@ export class HostSessions {
     if (!port) return false
     if (this.unsupportedMethods.get(hostId)?.has(method)) return false
     const mainId = this.nextId++
+    const timer = setTimeout(
+      () => this.own.delete(mainId),
+      this.options.callTimeoutMs ?? REMOTE_HOST_CALL_TIMEOUT_MS,
+    )
+    timer.unref()
+    this.own.set(mainId, { hostId, method, timer })
     try {
       port.postMessage({ type: 'request', id: mainId, method, params })
     } catch (error) {
+      clearTimeout(timer)
+      this.own.delete(mainId)
       log.warn(`A request for a host could not be sent: ${(error as Error).message}`)
       return false
     }
-    this.own.set(mainId, { hostId, method })
     return true
   }
 
@@ -243,11 +257,14 @@ export class HostSessions {
     this.unsupportedMethods.delete(hostId)
     port.close()
     for (const [mainId, request] of [...this.own]) {
-      if (request.hostId === hostId) this.own.delete(mainId)
+      if (request.hostId !== hostId) continue
+      clearTimeout(request.timer)
+      this.own.delete(mainId)
     }
     this.options.ended?.(hostId)
     for (const [mainId, request] of [...this.inFlight]) {
       if (request.hostId !== hostId) continue
+      clearTimeout(request.timer)
       this.inFlight.delete(mainId)
       request.asker.answer({
         type: 'error',
@@ -264,7 +281,9 @@ export class HostSessions {
   private detach(window: Window): void {
     if (!this.windows.delete(window)) return
     for (const [mainId, request] of [...this.inFlight]) {
-      if (request.asker.window === window) this.inFlight.delete(mainId)
+      if (request.asker.window !== window) continue
+      clearTimeout(request.timer)
+      this.inFlight.delete(mainId)
     }
     for (const [hostId, list] of this.held) {
       const kept = list.filter((held) => {
@@ -396,11 +415,25 @@ export class HostSessions {
     const port = this.hosts.get(hostId)
     if (!port) return asker.answer({ type: 'error', error: offline() })
     const mainId = this.nextId++
-    this.inFlight.set(mainId, { hostId, method, asker })
+    const timeout = this.options.callTimeoutMs ?? REMOTE_HOST_CALL_TIMEOUT_MS
+    const timer = setTimeout(() => {
+      if (!this.inFlight.delete(mainId)) return
+      asker.answer({
+        type: 'error',
+        error: {
+          code: 'timeout',
+          message: t('agentHost.silent'),
+          log: `Remote host request "${method}" exceeded ${timeout} ms`,
+        },
+      })
+    }, timeout)
+    timer.unref()
+    this.inFlight.set(mainId, { hostId, method, asker, timer })
     try {
       port.postMessage({ type: 'request', id: mainId, method, params })
     } catch (error) {
-      this.inFlight.delete(mainId)
+      clearTimeout(timer)
+      if (!this.inFlight.delete(mainId)) return
       asker.answer({
         type: 'error',
         error: { code: 'invalid_params', message: (error as Error).message },
@@ -414,6 +447,7 @@ export class HostSessions {
     if (message.type === 'response' || message.type === 'error') {
       const own = typeof message.id === 'number' ? this.own.get(message.id) : undefined
       if (own?.hostId === hostId) {
+        clearTimeout(own.timer)
         this.own.delete(message.id as number)
         if (message.type === 'error') {
           const error = message.error as { code?: unknown; message?: unknown } | undefined
@@ -432,6 +466,7 @@ export class HostSessions {
       }
       const request = typeof message.id === 'number' ? this.inFlight.get(message.id) : undefined
       if (!request || request.hostId !== hostId) return
+      clearTimeout(request.timer)
       this.inFlight.delete(message.id as number)
       if (message.type === 'response') {
         this.learnSessionsFromResponse(hostId, request.method, message.result)

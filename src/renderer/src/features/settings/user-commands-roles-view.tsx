@@ -1,5 +1,6 @@
 // UI controls for Settings > Agents > Commands & Roles (D4).
 
+import { loadKettuRoles } from '@renderer/stores/tutti-roles'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { hostAt, errorMessage } from '@renderer/lib/host'
 import type { MarketRoleItem } from '@shared/marketplace'
@@ -161,7 +162,10 @@ function RoleTools({ role }: { role: MarketRoleItem }) {
         version: role.version,
         ...draft,
       })
-      await scope.useMarketplaceStore.getState().loadCommandsAndRoles()
+      await Promise.all([
+        scope.useMarketplaceStore.getState().loadCommandsAndRoles(),
+        loadKettuRoles(scope.hostId, { refresh: true }),
+      ])
       setOpen(false)
     } catch (e) {
       setError(errorMessage(e))

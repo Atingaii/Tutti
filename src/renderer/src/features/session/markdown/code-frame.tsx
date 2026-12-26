@@ -15,8 +15,14 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
 import { CodeBlock, useIsCodeFenceIncomplete, type ExtraProps } from 'streamdown'
 import { nextCodeBlockFoldOverride, resolveCodeBlockFold } from '@shared/code-block-fold'
+import { REPLY_CARD_LANGUAGE, replyCardName } from '@shared/reply-cards'
+import { ErrorBoundary } from '@renderer/components/ui/error-boundary'
+import { Skeleton } from '@renderer/components/ui/skeleton'
 import { FileTypeIcon } from '@renderer/features/files/file-type-icon'
+import { sessionHost } from '@renderer/lib/host'
+import { hostScope, LOCAL_SCOPE } from '@renderer/stores/host-scope'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import type { ReplyCardProps } from '../reply-cards/reply-card'
 import { TurnDots } from '../turn-dots'
 import { BlockAction, BlockCopy, BlockFrame, BlockSpacer } from './block-frame'
 import { fenceFileName, fenceLanguage, fenceStartLine } from './code-meta'
@@ -37,6 +43,14 @@ function loadMermaidBlock(): Promise<{ default: ComponentType<BlockProps> }> {
 }
 
 const MermaidBlock = lazy(loadMermaidBlock)
+
+let loadedReplyCard: ComponentType<ReplyCardProps> | null = null
+const ReplyCardView = lazy(() =>
+  import('../reply-cards/reply-card').then((module) => {
+    loadedReplyCard = module.default
+    return module
+  }),
+)
 const MathBlock = lazy(() => import('./math').then((m) => ({ default: m.MathBlock })))
 
 function codeOf(children: ReactNode): string {
@@ -67,6 +81,9 @@ export function BlockCode({ node, className, children }: ComponentProps<'code'> 
     isIncomplete,
   }
   if (language === 'svg') return <SvgBlock {...props} />
+  if (language.toLowerCase() === REPLY_CARD_LANGUAGE) {
+    return <ReplyCardBlock {...props} sessionId={reply} />
+  }
   // Windows takes the most languages, so a block no host runs skips the host lookup.
   if (reply !== null && isCommandLanguage(language, 'win32')) {
     return <ReplyCommand sessionId={reply} {...props} />
@@ -81,6 +98,28 @@ export function BlockCode({ node, className, children }: ComponentProps<'code'> 
     )
   }
   return <CodeFrame {...props} />
+}
+
+function ReplyCardBlock({ sessionId, ...block }: BlockProps & { sessionId: string | null }) {
+  const hostId = sessionId === null ? null : sessionHost(sessionId)
+  const scope = hostId === null ? LOCAL_SCOPE : hostScope(hostId)
+  const off = scope.useSettingsStore((s) => s.settings.general.replyCards === 'off')
+  const props: ReplyCardProps = {
+    name: replyCardName(block.meta),
+    source: block.code,
+    done: !block.isIncomplete,
+    sessionId,
+    plain: off,
+  }
+  const Loaded = loadedReplyCard
+  if (Loaded) return <Loaded {...props} />
+  return (
+    <ErrorBoundary label="reply-card-load" fallback={() => <CodeFrame {...block} />}>
+      <Suspense fallback={<Skeleton data-block-frame="" className="rc-loading" />}>
+        <ReplyCardView {...props} />
+      </Suspense>
+    </ErrorBoundary>
+  )
 }
 
 /** Quiet placeholder shown while the lazy Mermaid renderer chunk loads. */

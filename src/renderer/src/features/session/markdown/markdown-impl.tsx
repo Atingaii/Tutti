@@ -267,7 +267,7 @@ function MarkdownImage(props: ComponentProps<'img'> & ExtraProps) {
 }
 
 /** Inline code: a formula, a project file chip, a full-span web URL, or plain code (plain inside links). */
-function InlineCode({ className, children }: ComponentProps<'code'> & ExtraProps) {
+export function InlineCode({ className, children }: ComponentProps<'code'> & ExtraProps) {
   const math = !!className?.includes('language-math')
   const insideLink = useContext(InsideLink)
   const raw = typeof children === 'string' && !math && !insideLink ? children : null
@@ -458,6 +458,8 @@ function usePreprocessedMarkdown(
     )
     const outputEpoch =
       trustedAppend &&
+      !result.joinedNotes &&
+      !state.result.joinedNotes &&
       !result.svg.active &&
       !result.math.active &&
       !result.bareMath.active &&

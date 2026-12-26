@@ -78,6 +78,7 @@ export interface NewSessionDraftTargetInfo {
 
 /** 对应 `chooseNewSessionProject` / `chooseNewSessionHost` 的目标变更描述。 */
 export interface NewSessionTargetChange {
+  projectOwner?: string
   hostId: string | null
   noProject: boolean
   projectPath: string | null
@@ -294,6 +295,7 @@ function targetFromNewSessionView(
   const hostId = startPath === null ? (view.hostId ?? null) : hostOfPath(startPath)
   const draftKey = newSessionDraftId({
     projectPath: startPath,
+    projectOwner: project?.path,
     noProject: view.noProject,
     hostId,
     parentId: null,
@@ -323,6 +325,7 @@ export function predictNextNewSessionTarget(
   const nextView: Extract<PaneView, { kind: 'new' }> = {
     ...pane.view,
     ...change,
+    projectOwner: change.projectOwner,
   }
   const focused = pane.id === state.layout.focus
   const nextSelected =
@@ -336,11 +339,13 @@ export function predictNextNewSessionTarget(
 export function buildProjectTargetChange(
   projectPath: string | null,
   hostId?: string | null,
+  projectOwner?: string,
 ): NewSessionTargetChange {
   const pane = newSessionPane(useViewStore.getState().layout)
   return {
     hostId: projectPath === null ? (hostId ?? null) : hostOfPath(projectPath),
     noProject: projectPath === null,
+    ...(projectPath && projectOwner ? { projectOwner } : {}),
     projectPath: projectPath ?? (pane?.view.kind === 'new' ? pane.view.projectPath : null),
   }
 }
@@ -537,11 +542,14 @@ export function transferNewSessionDraft(
 export function carryActiveNewSessionDraftToProject(
   projectPath: string | null,
   hostId?: string | null,
+  projectOwner?: string,
 ): void {
   const current = currentActiveNewSessionTarget()
   if (!current) return
   flushDraft(current.draftKey)
-  const next = predictNextNewSessionTarget(buildProjectTargetChange(projectPath, hostId))
+  const next = predictNextNewSessionTarget(
+    buildProjectTargetChange(projectPath, hostId, projectOwner),
+  )
   if (!next || next.draftKey === current.draftKey) return
   transferNewSessionDraft({
     fromDraftKey: current.draftKey,

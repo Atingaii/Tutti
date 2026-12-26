@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { TuttiRole } from '@shared/agent-host'
 import { hostAt } from '@renderer/lib/host'
+import { hostListLoader } from './refresh-host-list'
 
 interface TuttiRolesStore {
   /** Each host's roles, by host id, '' for this computer. */
@@ -19,25 +20,15 @@ export function useKettuRoles(hostId: string | null): TuttiRole[] {
   return useKettuRolesStore((s) => s.byHost[keyOf(hostId)] ?? NONE)
 }
 
-const reading = new Map<string, Promise<void>>()
-
 /**
  * Reads a host's roles again. A host that does not know the request, as an older one does, has
  * none to list.
  */
-export function loadKettuRoles(hostId: string | null): Promise<void> {
-  const key = keyOf(hostId)
-  const running = reading.get(key)
-  if (running) return running
-  const read = hostAt(hostId, 'roles.list', undefined)
-    .then(
+export const loadKettuRoles = hostListLoader(
+  (hostId) =>
+    hostAt(hostId, 'roles.list', undefined).then(
       ({ roles }) => roles,
       () => NONE,
-    )
-    .then((roles) => {
-      useKettuRolesStore.setState((s) => ({ byHost: { ...s.byHost, [key]: roles } }))
-    })
-    .finally(() => reading.delete(key))
-  reading.set(key, read)
-  return read
-}
+    ),
+  (key, roles) => useKettuRolesStore.setState((s) => ({ byHost: { ...s.byHost, [key]: roles } })),
+)

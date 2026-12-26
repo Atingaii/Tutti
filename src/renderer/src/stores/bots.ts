@@ -10,7 +10,8 @@ import type { ResolveBotMemoryAccessInput } from '@shared/bot-memory-access'
 // wrappers.
 
 import { create } from 'zustand'
-import type { SessionSummary } from '@shared/agent-host'
+import type { HostParams, SessionSummary } from '@shared/agent-host'
+import { sendOnce } from '@renderer/lib/send-once'
 import {
   authorizedHostsFromGrants,
   grantLevelOfScope,
@@ -751,6 +752,17 @@ export function readBotMemoryAccess(
   })
 }
 
+function sendChat<M extends 'bots.sendChat' | 'bots.sendMain'>(method: M, params: HostParams<M>) {
+  const hostId = botHost(params.botId)
+  return sendOnce({
+    hostId,
+    place: method,
+    scope: params.botId,
+    sent: params,
+    send: (requestId) => hostAt(hostId, method, { ...params, requestId }),
+  })
+}
+
 export const useBotsStore = create<BotsStore>()((set, get) => ({
   byId: {},
   homes: {},
@@ -1019,7 +1031,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
       }
     }
     try {
-      const res = await host('bots.sendChat', {
+      const res = await sendChat('bots.sendChat', {
         botId,
         chatId,
         text,
@@ -1108,14 +1120,14 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
       const mainChat = options?.start && existing ? botChats(existing)[0] : undefined
       const res =
         mainChat && options?.start
-          ? await host('bots.sendChat', {
+          ? await sendChat('bots.sendChat', {
               botId,
               chatId: mainChat.id,
               text,
               ...(options.content ? { content: options.content } : {}),
               start: options.start,
             })
-          : await host('bots.sendMain', {
+          : await sendChat('bots.sendMain', {
               botId,
               text,
               ...(options?.content ? { content: options.content } : {}),
@@ -1440,7 +1452,14 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   },
 
   async handoff(params) {
-    return host('bots.handoff', params)
+    const hostId = botHost(params.botId)
+    return sendOnce({
+      place: 'bots.handoff',
+      hostId,
+      scope: params.botId,
+      sent: params,
+      send: (requestId) => hostAt(hostId, 'bots.handoff', { ...params, requestId }),
+    })
   },
 
   async listWorkspace(botId, path) {

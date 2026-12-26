@@ -3,7 +3,8 @@
 // square PNG/WebP or sanitized SVG) before anything is written to disk.
 
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { constants, type Stats } from 'node:fs'
+import { lstat, mkdir, open, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
   AVATAR_PACK_MANIFEST,
@@ -22,6 +23,8 @@ import {
   type AvatarPackState,
   type InstalledAvatarPack,
 } from '@shared/avatar-packs'
+import { collectAvatarRigAssets, type AvatarRig } from '@shared/avatar-rig'
+import { readBytes } from '../files'
 import { recoverFolders, removeFolder, replaceFolder } from '../replace-folder'
 import { packAvatarFileName } from './avatar-transfer'
 
@@ -45,14 +48,47 @@ interface StoredSourceMeta {
 export type AvatarPackInstallOutcome =
   { ok: true; pack: InstalledAvatarPack } | { ok: false; problems: AvatarPackProblem[] }
 
+interface PackAvatarImage {
+  mime: AvatarPackImageMime
+  bytes: Uint8Array
+}
+
 export interface ReadPackAvatarResult {
   packId: string
   avatar: AvatarPackAvatar
-  files: Partial<Record<AvatarPackState, { mime: AvatarPackImageMime; bytes: Uint8Array }>>
+  files: Partial<Record<AvatarPackState, PackAvatarImage>> & {
+    motion?: { rig: AvatarRig; assets: ReadonlyMap<string, PackAvatarImage> }
+  }
 }
 
 async function isFolder(dir: string): Promise<boolean> {
   return (await lstat(dir).catch(() => null))?.isDirectory() === true
+}
+
+async function readSnapshotFile(file: string, before: Stats): Promise<Uint8Array> {
+  const handle = await open(
+    file,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  )
+  try {
+    const current = await handle.stat()
+    if (
+      !current.isFile() ||
+      current.dev !== before.dev ||
+      current.ino !== before.ino ||
+      current.size !== before.size ||
+      current.mtimeMs !== before.mtimeMs
+    ) {
+      throw new Error('An avatar pack file changed while it was being read.')
+    }
+    const bytes = await readBytes(handle, before.size + 1)
+    if (bytes.length !== before.size || (await handle.stat()).mtimeMs !== before.mtimeMs) {
+      throw new Error('An avatar pack file changed while it was being read.')
+    }
+    return bytes
+  } finally {
+    await handle.close()
+  }
 }
 
 async function readFolderFiles(rootDir: string): Promise<AvatarPackFileEntry[]> {
@@ -81,15 +117,20 @@ async function readFolderFiles(rootDir: string): Promise<AvatarPackFileEntry[]> 
             `Avatar pack exceeds the ${AVATAR_PACK_MAX_BYTES / (1024 * 1024)} MiB limit.`,
           )
         }
-        const bytes = new Uint8Array(await readFile(abs))
+        const bytes = await readSnapshotFile(abs, st)
         totalBytes += bytes.byteLength
         out.push({ path: rel, bytes })
       }
     }
   }
 
-  if (!(await isFolder(rootDir))) throw new Error('Expected an avatar pack directory.')
+  const before = await lstat(rootDir)
+  if (!before.isDirectory()) throw new Error('Expected an avatar pack directory.')
   await walk(rootDir, '', 0)
+  const after = await lstat(rootDir)
+  if (after.dev !== before.dev || after.ino !== before.ino) {
+    throw new Error('The avatar pack changed while it was being read.')
+  }
   return out
 }
 
@@ -260,7 +301,7 @@ export class AvatarPackStore {
       const file = path.join(base, parts[parts.length - 1]!)
       const stat = await lstat(file)
       if (!stat.isFile() || stat.size > AVATAR_PACK_MAX_IMAGE_BYTES) return null
-      const bytes = new Uint8Array(await readFile(file))
+      const bytes = await readSnapshotFile(file, stat)
       if (!validateAvatarAssetBytes(bytes, mime).ok) return null
       return toDataUrl(mime, bytes)
     } catch (error) {
@@ -269,7 +310,7 @@ export class AvatarPackStore {
     }
   }
 
-  /** Reads all expression state bytes for a character so BotManager can copy them into a Bot folder. */
+  /** Reads a character's images and motion from one validated snapshot. */
   async readAvatarStateFiles(
     packId: string,
     avatarId: string,
@@ -294,6 +335,16 @@ export class AvatarPackStore {
       files[state] = { mime, bytes }
     }
     if (!files.idle) return null
+    if (avatar.rig) {
+      const assets = new Map<string, PackAvatarImage>()
+      for (const rel of collectAvatarRigAssets(avatar.rig)) {
+        const bytes = snapshot.get(rel)
+        const mime = pack.mimeByPath[rel]
+        if (!bytes || !mime) return null
+        assets.set(rel, { mime, bytes })
+      }
+      files.motion = { rig: avatar.rig, assets }
+    }
     return { packId, avatar, files }
   }
 

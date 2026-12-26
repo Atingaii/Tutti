@@ -203,6 +203,26 @@
   --bot-figure-paper-2: #efe5da;
   --bot-figure-spout: #8fb5ff;
   --bot-figure-beak: #f5b000;
+  /* Declarative Bot avatar rig facial paints (features/bots/bot-rig.tsx). */
+  --bot-rig-white: var(--canvas);
+  --bot-rig-screen-ink: color-mix(in srgb, var(--canvas) 97%, var(--bot-figure-ink));
+  --bot-rig-screen-mouth: color-mix(in srgb, var(--canvas) 89%, var(--bot-figure-ink));
+  --bot-rig-ink: color-mix(in srgb, var(--bot-figure-ink) 92%, var(--ansi-blue));
+  --bot-rig-clay-ink: color-mix(in srgb, var(--bot-figure-ink) 90%, var(--ansi-blue));
+  --bot-rig-visor-bg: color-mix(in srgb, var(--bot-figure-ink) 85%, var(--ansi-blue));
+  --bot-rig-scanline: color-mix(in srgb, var(--bot-figure-ink) 65%, var(--ansi-bright-blue));
+  --bot-rig-cyan: color-mix(in srgb, var(--ansi-bright-cyan) 75%, var(--canvas));
+  --bot-rig-cyan-deep: var(--ansi-cyan);
+  --bot-rig-green: var(--ansi-bright-green);
+  --bot-rig-green-deep: var(--ansi-green);
+  --bot-rig-orange: var(--attention-dot);
+  --bot-rig-blush: color-mix(in srgb, var(--ansi-bright-red) 75%, var(--canvas));
+  --bot-rig-felt-0: color-mix(in srgb, var(--ansi-bright-yellow) 3%, var(--canvas));
+  --bot-rig-felt-1: color-mix(in srgb, var(--ansi-yellow) 14%, var(--canvas));
+  --bot-rig-felt-2: color-mix(in srgb, var(--ansi-yellow) 28%, var(--canvas));
+  --bot-rig-felt-3: color-mix(in srgb, var(--ansi-yellow) 42%, var(--canvas));
+  --bot-rig-felt-rim: rgb(from var(--bot-rig-felt-0) r g b / 48%);
+  --bot-rig-felt-shadow: rgb(from var(--bot-figure-ink) r g b / 30%);
   /* Tutti's own MCP server's tile in Settings, in the fox's orange. */
   --brand-kettu-tile: linear-gradient(180deg, #ff7a3d, #e8540f);
   /* Running work, in the ink's grays: blue is kept for data and code. */

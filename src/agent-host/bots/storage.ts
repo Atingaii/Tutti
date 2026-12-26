@@ -25,6 +25,7 @@ import {
   writeAvatarFiles,
 } from './avatar-transfer'
 import type { ReadPackAvatarResult } from './avatar-packs'
+import { rewriteAvatarRigAssets } from '@shared/avatar-rig'
 import { BOT_AVATAR_EXT, sniffBotAvatarMime } from '@shared/bot-avatar-image'
 import {
   AVATAR_PACK_STATES,
@@ -110,16 +111,40 @@ export const BOT_ID_RE = /^bot-[a-z0-9]{6,24}$/
 
 export function packAvatarFiles(files: ReadPackAvatarResult['files']) {
   const stateFiles: Partial<Record<AvatarPackState, string>> = {}
+  const entries: { fileName: string; bytes: Uint8Array }[] = []
   for (const state of AVATAR_PACK_STATES) {
     const entry = files[state]
     if (!entry) continue
     if (!validateAvatarAssetBytes(entry.bytes, entry.mime).ok) {
       throw invalidParams('Invalid avatar image.')
     }
-    stateFiles[state] = packAvatarFileName(state, entry.mime, entry.bytes)
+    const fileName = packAvatarFileName(state, entry.mime, entry.bytes)
+    stateFiles[state] = fileName
+    entries.push({ fileName, bytes: entry.bytes })
   }
   if (!stateFiles.idle) throw invalidParams('The avatar has no idle image.')
-  return { file: stateFiles.idle, stateFiles }
+  const avatar: Pick<Extract<BotAvatar, { kind: 'pack' }>, 'file' | 'rigFile' | 'rigAssets'> & {
+    stateFiles: Partial<Record<AvatarPackState, string>>
+  } = { file: stateFiles.idle, stateFiles }
+  if (!files.motion) return { avatar, entries }
+
+  const assetNames = new Map<string, string>()
+  const sprites = new Map<string, Uint8Array>()
+  for (const [asset, { bytes, mime }] of files.motion.assets) {
+    const fileName = packAvatarFileName('rig', mime, bytes)
+    assetNames.set(asset, fileName)
+    sprites.set(fileName, bytes)
+  }
+  const rig = rewriteAvatarRigAssets(files.motion.rig, Object.fromEntries(assetNames))
+  const bytes = Buffer.from(JSON.stringify(rig))
+  const rigFile = packAvatarFileName('rig', 'application/json', bytes)
+  const rigAssets = [...sprites.keys()]
+  entries.push({ fileName: rigFile, bytes })
+  for (const [fileName, bytes] of sprites) entries.push({ fileName, bytes })
+  return {
+    avatar: { ...avatar, rigFile, ...(rigAssets.length ? { rigAssets } : {}) },
+    entries,
+  }
 }
 
 /** Bot limits schema 版本：v2 起四项防跑飞限额默认全为 null（无限制），按需开启。 */
@@ -2416,13 +2441,9 @@ export class BotStorage {
 
   /** A pending config or failed write must leave the current avatar readable. */
   async savePackAvatarFiles(botId: string, files: ReadPackAvatarResult['files']) {
-    const saved = packAvatarFiles(files)
-    const images = AVATAR_PACK_STATES.flatMap((state) => {
-      const fileName = saved.stateFiles[state]
-      return fileName ? [{ fileName, bytes: files[state]!.bytes }] : []
-    })
-    await writeAvatarFiles(this.botDir(botId), images)
-    return saved
+    const { avatar, entries } = packAvatarFiles(files)
+    await writeAvatarFiles(this.botDir(botId), entries, avatar)
+    return avatar
   }
 
   async removeReplacedPackFiles(
@@ -2431,10 +2452,17 @@ export class BotStorage {
     next: BotAvatar,
   ): Promise<void> {
     if (previous.kind !== 'pack' || previous === next) return
-    const stale = new Set([previous.file, ...Object.values(previous.stateFiles ?? {})])
+    const stale = new Set([
+      previous.file,
+      ...Object.values(previous.stateFiles ?? {}),
+      ...(previous.rigFile ? [previous.rigFile] : []),
+      ...(previous.rigAssets ?? []),
+    ])
     if (next.kind === 'image' || next.kind === 'pack') stale.delete(next.file)
     if (next.kind === 'pack') {
       for (const name of Object.values(next.stateFiles ?? {})) stale.delete(name)
+      if (next.rigFile) stale.delete(next.rigFile)
+      for (const name of next.rigAssets ?? []) stale.delete(name)
     }
     if (!stale.size) return
     const dir = this.botDir(botId)
@@ -2447,9 +2475,13 @@ export class BotStorage {
     }
   }
 
-  /** Reads a local custom or copied pack avatar image as a data URL for renderer display. */
-  async readAvatarDataUrl(botId: string, fileName: string): Promise<string | null> {
-    return avatarDataUrl(this.botDir(botId), fileName)
+  /** Reads a stored avatar file as a data URL for renderer display. */
+  async readAvatarDataUrl(
+    botId: string,
+    fileName: string,
+    avatar?: Extract<BotAvatar, { kind: 'pack' }>,
+  ): Promise<string | null> {
+    return avatarDataUrl(this.botDir(botId), fileName, avatar)
   }
 
   /** Loads the Home Host local dispatch ledger and offline pending queue. */

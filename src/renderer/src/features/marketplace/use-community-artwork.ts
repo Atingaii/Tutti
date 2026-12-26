@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useReducer } from 'react'
 import { MARKET_PREVIEW_LIMITS, MARKET_ICON_TYPES } from '@shared/market-publish'
-import type { CommunityItem } from '@shared/market-community'
+import type { CommunityItem, MarketAvatarMotion } from '@shared/market-community'
 import {
   AVATAR_PACK_MAX_IMAGE_BYTES,
   validateAvatarAssetBytes,
@@ -156,6 +156,62 @@ class ArtworkQueue {
   }
 }
 
+function artworkQueue(scope: HostScope): ArtworkQueue {
+  let queue = queues.get(scope)
+  if (!queue) {
+    queue = new ArtworkQueue(scope)
+    queues.set(scope, queue)
+  }
+  return queue
+}
+
+/** Resolve a sample rig through the same authenticated and bounded queue as the state buttons. */
+export function resolveMotionArtwork(
+  scope: HostScope,
+  item: CommunityItem,
+  motion: MarketAvatarMotion,
+  ready: (result: MarketAvatarMotion) => void,
+) {
+  const entries = Object.entries(motion?.artwork ?? {})
+  if (!motion || !entries.length) {
+    ready(motion)
+    return
+  }
+  const prefix = `/api/v1/marketplace/listings/${item.id}/versions/${item.version}/files/`
+  const refs = new Map(
+    item.avatarPack?.sample.flatMap((a) => Object.values(a.states)).map((ref) => [ref.url, ref]),
+  )
+  const assets = { ...motion.assets }
+  let pending = entries.length
+  const stops: Array<() => void> = []
+  for (const [path, hash] of entries) {
+    const ref = refs.get(prefix + path)
+    if (!ref || ref.sha256 !== hash) {
+      for (const stop of stops) stop()
+      ready(null)
+      return
+    }
+    stops.push(
+      artworkQueue(scope).subscribe(
+        item.id,
+        hash,
+        (url) => {
+          if (!url) {
+            ready(null)
+            return
+          }
+          assets[path] = url
+          if (--pending === 0) ready({ rigs: motion.rigs, assets })
+        },
+        ref.type,
+      ),
+    )
+  }
+  return () => {
+    for (const stop of stops) stop()
+  }
+}
+
 export function useCommunityArtwork(
   item: Pick<CommunityItem, 'id' | 'artworkHash'>,
   avatar?: AvatarPackImageMime,
@@ -188,12 +244,7 @@ export function useCommunityArtwork(
         stop = undefined
         setLoaded(null)
       } else if (!stop) {
-        let queue = queues.get(scope)
-        if (!queue) {
-          queue = new ArtworkQueue(scope)
-          queues.set(scope, queue)
-        }
-        stop = queue.subscribe(
+        stop = artworkQueue(scope).subscribe(
           id,
           hash,
           (url) => setLoaded({ scope, id, hash, avatar, session, publicVersion, attempt, url }),

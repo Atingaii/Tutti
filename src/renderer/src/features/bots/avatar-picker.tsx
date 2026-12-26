@@ -37,6 +37,8 @@ import { Glyph } from '@renderer/features/shell/glyph'
 import { usesWorkspaceAccount } from '@renderer/lib/platform'
 import { winkfoldPacks, winkfoldPreset } from './winkfold'
 import { BotAvatar, BotPresetGlyph } from './bot-avatar'
+import { packStyle } from './avatar-palette'
+import { PackFace } from './pack-face'
 import './bot-editor.css'
 
 type Tab = 'preset' | 'monogram' | 'upload'
@@ -50,17 +52,6 @@ const SWATCH_COLOR: Record<BotAvatarPalette, CSSProperties> = {
   rose: { backgroundColor: 'var(--bot-avatar-rose-fg)' },
   cyan: { backgroundColor: 'var(--bot-avatar-cyan-fg)' },
   plum: { backgroundColor: 'var(--bot-avatar-plum-fg)' },
-}
-
-const TINTED_TILE_STYLE: Record<BotAvatarPalette, CSSProperties> = {
-  fox: { backgroundColor: 'var(--bot-avatar-fox-bg)', color: 'var(--bot-avatar-fox-fg)' },
-  slate: { backgroundColor: 'var(--bot-avatar-slate-bg)', color: 'var(--bot-avatar-slate-fg)' },
-  sage: { backgroundColor: 'var(--bot-avatar-sage-bg)', color: 'var(--bot-avatar-sage-fg)' },
-  indigo: { backgroundColor: 'var(--bot-avatar-indigo-bg)', color: 'var(--bot-avatar-indigo-fg)' },
-  amber: { backgroundColor: 'var(--bot-avatar-amber-bg)', color: 'var(--bot-avatar-amber-fg)' },
-  rose: { backgroundColor: 'var(--bot-avatar-rose-bg)', color: 'var(--bot-avatar-rose-fg)' },
-  cyan: { backgroundColor: 'var(--bot-avatar-cyan-bg)', color: 'var(--bot-avatar-cyan-fg)' },
-  plum: { backgroundColor: 'var(--bot-avatar-plum-bg)', color: 'var(--bot-avatar-plum-fg)' },
 }
 
 function PackTile({
@@ -79,7 +70,22 @@ function PackTile({
   const { ref, src } = usePackImage(hostId, pack, avatar, 'idle')
   return (
     <span ref={ref} className="kbe-origami-btn__img overflow-hidden block" style={style}>
-      {src && <img src={src} alt={name} draggable={false} className="h-full w-full object-cover" />}
+      <PackFace
+        name={name}
+        state="idle"
+        rests
+        source={avatar.rig && { kind: 'installed', pack, hostId, rig: avatar.rig }}
+      >
+        {src && (
+          <img
+            src={src}
+            alt={name}
+            draggable={false}
+            data-avatar-pose="idle"
+            className="h-full w-full object-cover"
+          />
+        )}
+      </PackFace>
     </span>
   )
 }
@@ -460,10 +466,7 @@ export function AvatarPicker({
                     const active =
                       value.kind === 'pack' && value.packId === pack.id && value.avatarId === av.id
                     const avName = resolveAvatarLocalizedName(av.name, av.locales, i18n.language)
-                    const tileStyle =
-                      av.mode === 'tinted'
-                        ? TINTED_TILE_STYLE[currentPalette]
-                        : TINTED_TILE_STYLE.slate
+                    const tileStyle = packStyle(av.mode, currentPalette)
                     return (
                       <button
                         key={av.id}

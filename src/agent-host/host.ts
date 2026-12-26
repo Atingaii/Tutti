@@ -9637,6 +9637,8 @@ export class AgentHost {
       'market.community': ({ refresh, ...query }) =>
         this.marketCommunity.directory(query, refresh === true),
       'market.communityArtwork': ({ id, hash }) => this.marketCommunity.artwork(id, hash),
+      'market.communityAvatarMotion': ({ id, version }) =>
+        this.marketCommunity.avatarMotion(id, version),
       'market.communityListing': ({ id }) => this.marketCommunity.listing(id),
       'market.communityWorkflow': ({ id }) => this.marketCommunity.workflow(id),
       'market.communityInstalled': ({ refresh }) =>

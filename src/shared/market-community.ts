@@ -5,6 +5,7 @@
 
 import type { MarketCardSummary } from './market-cards'
 import type { MarketAvatarPackSummary } from './avatar-packs'
+import type { AvatarRig } from './avatar-rig'
 import type { CatalogServer } from './marketplace'
 import type { Workflow } from './workflow'
 import {
@@ -309,6 +310,13 @@ export interface CommunityDirectory {
   /** Why the directory, or the account's own listings, could not be read. */
   error: string | null
 }
+
+export type MarketAvatarMotion = {
+  rigs: Record<string, AvatarRig>
+  /** Extra sprites as data URLs. Images already advertised by the directory stay in its cache. */
+  assets: Record<string, string>
+  artwork?: Record<string, string>
+} | null
 
 /** A listing's page: what the service says of it, or that it is gone. */
 export type CommunityListing =

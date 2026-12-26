@@ -1959,6 +1959,7 @@
       "pathIsLink": "这个路径是链接，请改为提供它指向的文件夹。",
       "folderOrBundle": "请发布一个文件夹，或一个 MCP 包（.mcpb）文件。",
       "bundleTooLarge": "这个包超过了 {{mb}} MB，这是一个版本的上限。",
+      "avatarStates": "头像「{{name}}」（{{id}}）缺少 {{states}}。上架前，请用图片或动作姿态补齐五种状态。",
       "harnessPlugin": "这是 {{harness}} 的插件，Tutti 市场收的是 Tutti 插件，请先把它转换成 Tutti 插件。原来的文件夹不会被改动。",
       "manyBundles": "文件夹里有不止一个 MCP 包，只留一个。",
       "fileTooLarge": "它超过了 {{mb}} MB，这是一个版本的上限。",

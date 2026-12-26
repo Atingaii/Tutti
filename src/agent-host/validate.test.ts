@@ -4,6 +4,7 @@ import {
   REMOVED_PLUGIN_METHODS,
   THOUGHT_TRANSLATE_MAX_CHARS,
 } from '@shared/agent-host'
+import { AVATAR_RIG_MAX_ASSETS, AVATAR_RIG_MAX_BYTES } from '@shared/avatar-rig'
 import { createValidators, promptContent } from './validate'
 
 const posix = createValidators('darwin')
@@ -14,6 +15,55 @@ function rejects(run: () => unknown): void {
 }
 
 describe('createValidators', () => {
+  it('accepts a full motion avatar on a move and bounds its files by type', () => {
+    const id = 'bot-abcdef'
+    const hash = 'a'.repeat(40)
+    const avatar = { fileName: `avatar-idle-${hash}.svg`, data: 'eA==' }
+    const rig = { fileName: `avatar-rig-${hash}.json`, data: 'e30=' }
+    const states = ['working', 'needs', 'paused', 'done'].map((state) => ({
+      ...avatar,
+      fileName: `avatar-${state}-${hash}.svg`,
+    }))
+    const sprites = Array.from({ length: AVATAR_RIG_MAX_ASSETS }, (_, index) => ({
+      ...avatar,
+      fileName: `avatar-rig-${index.toString(16).padStart(40, '0')}.svg`,
+    }))
+    const avatarFiles = [avatar, ...states, rig, ...sprites]
+    const move = posix['bots.moveIn']
+    const bundle = {
+      toHostId: 'host-1',
+      bot: { id },
+      avatar,
+      avatarFiles,
+      memory: [],
+      workspace: [],
+      requests: [],
+    }
+    expect(move(bundle).avatarFiles).toEqual(avatarFiles)
+    rejects(() => move({ ...bundle, avatarFiles: [...avatarFiles, rig] }))
+    rejects(() =>
+      move({
+        ...bundle,
+        avatarFiles: [avatar, { ...rig, data: 'A'.repeat(2 * AVATAR_RIG_MAX_BYTES) }],
+      }),
+    )
+    rejects(() =>
+      move({ ...bundle, avatarFiles: [avatar, { ...rig, fileName: 'avatar-rig.json' }] }),
+    )
+  })
+
+  it('takes a canonical avatar filename for reads', () => {
+    const read = posix['bots.readAvatar']
+    const botId = 'bot-abcdef'
+    const sprite = `avatar-rig-${'a'.repeat(40)}.webp`
+    expect(read({ botId, file: sprite })).toEqual({ botId, file: sprite })
+    expect(read({ botId, file: 'avatar-idle.svg' })).toEqual({ botId, file: 'avatar-idle.svg' })
+    expect(read({ botId })).toEqual({ botId })
+    for (const file of [`../${sprite}`, `${sprite}\n`, 'avatar-rig.json', 'ROLE.md']) {
+      rejects(() => read({ botId, file }))
+    }
+  })
+
   it('distinguishes an installed avatar path from a specific proposed pack image', () => {
     const asset = posix['avatarPacks.asset']
     const ref = { packId: 'studio', avatarId: 'ada', file: `avatar-idle-${'3'.repeat(40)}.webp` }

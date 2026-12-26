@@ -20,8 +20,7 @@ import {
   type MarketAvatarPackSample,
   type InstalledAvatarPack,
 } from '@shared/avatar-packs'
-import type { BotAvatarPalette } from '@shared/bots'
-import type { CommunityItem } from '@shared/market-community'
+import type { CommunityItem, MarketAvatarMotion } from '@shared/market-community'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/affect/button'
 import {
@@ -34,6 +33,8 @@ import {
 } from '@renderer/components/ui/dialog'
 import { toast } from '@renderer/components/ui/toast'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
+import { packStyle } from '@renderer/features/bots/avatar-palette'
+import { PackFace } from '@renderer/features/bots/pack-face'
 import { BotFigureMark } from '@renderer/features/bots/bot-figure'
 import { usePackImage } from '@renderer/features/bots/use-pack-image'
 import { errorMessage } from '@renderer/lib/host'
@@ -50,20 +51,10 @@ import { openBotEditor, setMarketplaceTab } from '@renderer/stores/view'
 import { formatPublisherLabel } from './discover-model'
 import { GetPill } from './discover-views'
 import { PublisherField } from './market-card'
+import { usePreviewMotion } from './use-preview-motion'
 import { useCommunityArtwork } from './use-community-artwork'
 import { matchesText } from './model'
 import './avatar-packs.css'
-
-const TINTED_STYLE: Record<BotAvatarPalette, CSSProperties> = {
-  fox: { backgroundColor: 'var(--bot-avatar-fox-bg)', color: 'var(--bot-avatar-fox-fg)' },
-  slate: { backgroundColor: 'var(--bot-avatar-slate-bg)', color: 'var(--bot-avatar-slate-fg)' },
-  sage: { backgroundColor: 'var(--bot-avatar-sage-bg)', color: 'var(--bot-avatar-sage-fg)' },
-  indigo: { backgroundColor: 'var(--bot-avatar-indigo-bg)', color: 'var(--bot-avatar-indigo-fg)' },
-  amber: { backgroundColor: 'var(--bot-avatar-amber-bg)', color: 'var(--bot-avatar-amber-fg)' },
-  rose: { backgroundColor: 'var(--bot-avatar-rose-bg)', color: 'var(--bot-avatar-rose-fg)' },
-  cyan: { backgroundColor: 'var(--bot-avatar-cyan-bg)', color: 'var(--bot-avatar-cyan-fg)' },
-  plum: { backgroundColor: 'var(--bot-avatar-plum-bg)', color: 'var(--bot-avatar-plum-fg)' },
-}
 
 function PackAvatarThumb({
   pack,
@@ -72,6 +63,7 @@ function PackAvatarThumb({
   size = 46,
   hostId = null,
   showMark = true,
+  preview = false,
 }: {
   pack: InstalledAvatarPack
   avatar: AvatarPackAvatar
@@ -79,12 +71,11 @@ function PackAvatarThumb({
   size?: number
   hostId?: string | null
   showMark?: boolean
+  preview?: boolean
 }) {
   const { ref, src } = usePackImage(hostId, pack, avatar, state)
   const style: CSSProperties = {
-    ...(avatar.mode === 'tinted'
-      ? TINTED_STYLE[avatar.defaultPalette ?? 'indigo']
-      : TINTED_STYLE.slate),
+    ...packStyle(avatar.mode, avatar.defaultPalette),
     ['--ap-sz' as string]: `${size}px`,
   }
 
@@ -95,7 +86,25 @@ function PackAvatarThumb({
       style={style}
       data-paused={state === 'paused' ? 'true' : undefined}
     >
-      {src ? <img src={src} alt={avatar.name} draggable={false} /> : null}
+      <PackFace
+        name={avatar.name}
+        state={state}
+        source={
+          size >= 32 && avatar.rig
+            ? { kind: 'installed', hostId, pack, rig: avatar.rig }
+            : undefined
+        }
+        rests={!preview && (state === 'idle' || state === 'paused')}
+      >
+        {src ? (
+          <img
+            src={src}
+            alt={avatar.name}
+            data-avatar-pose={size >= 32 ? state : undefined}
+            draggable={false}
+          />
+        ) : null}
+      </PackFace>
       {showMark && size >= 28 && state !== 'idle' && (
         <span className="kbf" data-state={state} data-marks="">
           <BotFigureMark state={state} />
@@ -106,11 +115,15 @@ function PackAvatarThumb({
 }
 
 function MarketSampleThumb({
+  motion,
+  preview,
   publicVersion,
   listing,
   avatar,
   state,
 }: {
+  motion: MarketAvatarMotion
+  preview: boolean
   publicVersion?: string
   listing: string
   avatar: MarketAvatarPackSample
@@ -124,8 +137,9 @@ function MarketSampleThumb({
     publicVersion,
   )
   const [broken, setBroken] = useState<string | null>(null)
-  const style =
-    avatar.mode === 'tinted' ? TINTED_STYLE[avatar.palette ?? 'indigo'] : TINTED_STYLE.slate
+  const style = packStyle(avatar.mode, avatar.palette)
+  const rig =
+    motion?.rigs && Object.hasOwn(motion.rigs, avatar.id) ? motion.rigs[avatar.id] : undefined
   const label = t('appearance.retrySample', { name: avatar.name })
   return (
     <span
@@ -135,30 +149,38 @@ function MarketSampleThumb({
       title={avatar.name}
       data-paused={state === 'paused' || undefined}
     >
-      {url && broken !== url ? (
-        <img
-          src={url}
-          alt={avatar.name}
-          draggable={false}
-          decoding="async"
-          onError={() => setBroken(url)}
-        />
-      ) : failed || (url && broken === url) ? (
-        <button
-          type="button"
-          className="mx-ap-retry"
-          aria-label={label}
-          title={label}
-          onClick={() => {
-            setBroken(null)
-            retry()
-          }}
-        >
-          {t('appearance.retry')}
-        </button>
-      ) : (
-        <span className="mx-ap-loading" aria-hidden="true" />
-      )}
+      <PackFace
+        name={avatar.name}
+        state={state}
+        source={rig && motion ? { kind: 'sample', rig, assets: motion.assets } : undefined}
+        rests={!preview}
+      >
+        {url && broken !== url ? (
+          <img
+            src={url}
+            data-avatar-pose={state}
+            alt={avatar.name}
+            draggable={false}
+            decoding="async"
+            onError={() => setBroken(url)}
+          />
+        ) : failed || (url && broken === url) ? (
+          <button
+            type="button"
+            className="mx-ap-retry"
+            aria-label={label}
+            title={label}
+            onClick={() => {
+              setBroken(null)
+              retry()
+            }}
+          >
+            {t('appearance.retry')}
+          </button>
+        ) : (
+          <span className="mx-ap-loading" aria-hidden="true" />
+        )}
+      </PackFace>
     </span>
   )
 }
@@ -219,6 +241,7 @@ export function InstalledAvatarPackCard({
   const { t } = useTranslation('marketplace')
   const [previewState, setPreviewState] = useState<AvatarPackState>('idle')
   const sample = pack.avatars.slice(0, 4)
+  const { events, active } = usePreviewMotion()
 
   const meta =
     usedCount > 0
@@ -226,7 +249,7 @@ export function InstalledAvatarPackCard({
       : t('appearance.unusedPack', { avatars: pack.avatars.length, states: pack.states.length })
 
   return (
-    <article className="mx-ap-card">
+    <article className="mx-ap-card" {...events}>
       <div className="mx-ap-card__stage">
         <div className="mx-ap-card__strip">
           {sample.map((av) => (
@@ -235,6 +258,7 @@ export function InstalledAvatarPackCard({
               pack={pack}
               avatar={av}
               state={previewState}
+              preview={active}
               size={46}
               hostId={hostId}
             />
@@ -291,11 +315,12 @@ export function CommunityAvatarPackCard({
   const [previewState, setPreviewState] = useState<AvatarPackState>('idle')
   const { hostId } = useHostScope()
   const summary = item.avatarPack ?? item.publicAvatarPack
+  const { events, active, motion } = usePreviewMotion(!installedPack ? item : undefined)
   const sampleCount = summary?.count ?? 0
   const stateCount = summary?.states?.length ?? 1
 
   return (
-    <article className="mx-ap-card">
+    <article className="mx-ap-card" {...events}>
       <div className="mx-ap-card__stage">
         <div className="mx-ap-card__strip">
           {installedPack ? (
@@ -308,6 +333,7 @@ export function CommunityAvatarPackCard({
                   hostId={hostId}
                   avatar={av}
                   state={previewState}
+                  preview={active}
                   size={46}
                 />
               ))
@@ -320,6 +346,8 @@ export function CommunityAvatarPackCard({
               .slice(0, 4)
               .map((av) => (
                 <MarketSampleThumb
+                  motion={motion}
+                  preview={active}
                   publicVersion={item.avatarPack ? undefined : (item.version ?? undefined)}
                   key={av.id}
                   listing={item.id}
@@ -396,7 +424,7 @@ function AvatarPackDetailDialog({
   onOpenChange: (open: boolean) => void
   onPickToApply: (avatar: AvatarPackAvatar) => void
 }) {
-  const { t, i18n } = useTranslation('marketplace')
+  const { t, i18n } = useTranslation(['marketplace', 'common'])
   const [state, setState] = useState<AvatarPackState>('working')
   const [selectedId, setSelectedId] = useState<string | null>(null)
 
@@ -445,6 +473,7 @@ function AvatarPackDetailDialog({
                     avatar={av}
                     state={state}
                     size={54}
+                    preview={av.id === activeAvatar.id}
                     hostId={hostId}
                   />
                   <span className="mx-ap-char__name">{nm}</span>
@@ -463,6 +492,7 @@ function AvatarPackDetailDialog({
                   avatar={activeAvatar}
                   state={state}
                   size={56}
+                  preview
                   hostId={hostId}
                 />
                 <span>56 px</span>
@@ -495,7 +525,7 @@ function AvatarPackDetailDialog({
 
         <DialogFooter>
           <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
-            {t('common:close', { defaultValue: 'Close' })}
+            {t('common:actions.close')}
           </Button>
           <Button
             variant="primary"
@@ -527,7 +557,7 @@ function ApplyAvatarToBotDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const { t, i18n } = useTranslation('marketplace')
+  const { t, i18n } = useTranslation(['marketplace', 'common'])
   const botsById = useBotsStore((s) => s.byId)
   const homes = useBotsStore((s) => s.homes)
   const bots = useMemo(
@@ -624,7 +654,7 @@ function ApplyAvatarToBotDialog({
 
         <DialogFooter>
           <Button variant="secondary" size="sm" onClick={() => onOpenChange(false)}>
-            {t('common:cancel', { defaultValue: 'Cancel' })}
+            {t('common:actions.cancel')}
           </Button>
           <Button
             variant="primary"

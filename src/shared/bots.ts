@@ -3,6 +3,7 @@
 // 6-step dispatch ledger, confirmation cards and starter templates.
 
 import type { BotAcceptance, BotCoordination, BotGate, BotProof } from './bot-review'
+import { AVATAR_RIG_MAX_ASSETS, isAvatarRigAsset, isAvatarRigFile } from './avatar-rig'
 import { harnessOf, isAgentId, isFullAccessMode, type AgentId } from './agents'
 import type { BotDelivery } from './bot-delivery'
 import type { MediaFile, MediaGrant } from './media'
@@ -110,6 +111,8 @@ export type BotAvatar =
       file: string
       /** Optional per-state image files copied inside the Bot folder. */
       stateFiles?: Partial<Record<BotAvatarExpressionState, string>>
+      rigFile?: string
+      rigAssets?: string[]
     }
 
 /** Bot status ordered by visual priority: needs_you > running > paused > idle. */
@@ -2651,7 +2654,7 @@ export interface BotMoveBundle {
   bot: Bot
   roleMarkdown: string
   avatar: BotMoveAvatarFile | null
-  /** A multi-image pack includes its primary file here too. */
+  /** A pack with multiple files includes its primary image here too. */
   avatarFiles?: BotMoveAvatarFile[]
   memory: BotMoveFile[]
   workspace: BotMoveFile[]
@@ -2796,6 +2799,17 @@ export function isBotAvatar(value: unknown): value is BotAvatar {
         if (!(BOT_AVATAR_STATES as readonly string[]).includes(key)) return false
         if (typeof val !== 'string' || !/^[a-z0-9._-]+$/i.test(val)) return false
       }
+    }
+    if (o.rigFile !== undefined && !isAvatarRigFile(o.rigFile)) return false
+    if (
+      o.rigAssets !== undefined &&
+      (!o.rigFile ||
+        !Array.isArray(o.rigAssets) ||
+        o.rigAssets.length > AVATAR_RIG_MAX_ASSETS ||
+        !o.rigAssets.every(isAvatarRigAsset) ||
+        new Set(o.rigAssets).size !== o.rigAssets.length)
+    ) {
+      return false
     }
     return true
   }

@@ -31,6 +31,41 @@ async function put(files: Record<string, string | Buffer>, under = root): Promis
 const SKILL = '---\nname: changelog-writer\ndescription: One line per change.\n---\n\n# Body\n'
 
 describe('checkFolder', () => {
+  it('reports the expressions missing from each listed avatar, including loop-only states', async () => {
+    const file = 'assets/face.svg'
+    const rig = {
+      v: 1,
+      box: [0, 0, 128, 128],
+      body: {
+        o: [64, 64],
+        shapes: [{ k: 'circle', cx: 64, cy: 64, r: 40, fill: 'paper:m' }],
+        pose: { working: { rot: 8 }, needs: { ty: -6 }, done: { ty: -2 } },
+        loop: { paused: { bobY: 2 } },
+      },
+    }
+    await put({
+      'avatars.json': JSON.stringify({
+        format: 1,
+        id: 'forest',
+        name: 'Forest',
+        description: 'A set of faces.',
+        version: '1.0.0',
+        avatars: [
+          { id: 'cat', name: 'Cat', mode: 'tinted', states: { idle: file, working: file } },
+          { id: 'fox', name: 'Fox', mode: 'tinted', states: { idle: file }, rig },
+          { id: 'owl', name: 'Owl', mode: 'tinted', states: { idle: file, paused: file }, rig },
+        ],
+      }),
+      [file]:
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><circle cx="64" cy="64" r="44"/></svg>',
+    })
+    const { problems } = await checkFolder(root, APP)
+    expect(problems.map((p) => [p.path, p.message.split('.')[0]])).toEqual([
+      ['avatars.json', 'The avatar Cat (cat) is missing needs, paused, done'],
+      ['avatars.json', 'The avatar Fox (fox) is missing paused'],
+    ])
+  })
+
   it('reads a skill, leaving out the repository, dependency dirs, and OS metadata files', async () => {
     await put({
       'SKILL.md': SKILL,

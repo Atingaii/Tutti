@@ -84,6 +84,7 @@ interface Fake {
   listed?: VersionFile[]
   /** What the file answer's X-Content-SHA256 says, by path. */
   sent?: Record<string, string>
+  beforeFile?(path: string): Promise<void>
   mine?: MineListing[]
   directory?: MarketListing[]
   nextDirectoryPage?: MarketListing[]
@@ -146,6 +147,7 @@ function service(
               })),
           }
         case 'file': {
+          await f.beforeFile?.(call.path)
           const data = f.files[call.path] ?? ''
           return {
             data: Buffer.from(data).toString('base64'),
@@ -346,6 +348,176 @@ describe('MarketCommunityService', () => {
     expect(Buffer.from(shown!.bytes).toString()).toBe(image)
     expect(await community.artwork(id, done.sha256)).toBeNull()
     expect(reads).toBe(2)
+  })
+
+  describe('avatar motion reads', () => {
+    const version = '1.0.0'
+    const id = 'packaaaa23'
+    const idlePath = 'assets/dot-idle.svg'
+    const spritePath = 'assets/dot-sprite.svg'
+    const svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><circle r="18"/></svg>'
+    const avatar = {
+      id: 'dot',
+      mode: 'fullBleed' as const,
+      states: { idle: idlePath },
+      rig: {
+        v: 1,
+        box: [0, 0, 128, 128],
+        body: {
+          o: [64, 64],
+          shapes: [{ k: 'sprite', asset: spritePath, x: 0, y: 0, w: 128, h: 128 }],
+        },
+      },
+    }
+
+    function motionPack({ manifestVersion = version, sampleId = 'dot', hash = sha(svg) } = {}) {
+      const extraSprite = 'assets/hidden.svg'
+      const pack = listing({
+        id,
+        version,
+        kind: 'avatar-pack',
+        avatarPack: {
+          count: 2,
+          states: ['idle'],
+          modes: ['fullBleed'],
+          sample: [
+            {
+              id: sampleId,
+              name: 'Dot',
+              mode: 'fullBleed',
+              states: {
+                idle: {
+                  url: `/api/v1/marketplace/listings/${id}/versions/${version}/files/${idlePath}`,
+                  sha256: hash,
+                  type: 'image/svg+xml',
+                },
+              },
+            },
+          ],
+        },
+      })
+      return fake({
+        directory: [pack],
+        files: {
+          'avatars.json': JSON.stringify({
+            format: 1,
+            version: manifestVersion,
+            avatars: [
+              avatar,
+              {
+                ...avatar,
+                id: 'hidden',
+                rig: {
+                  ...avatar.rig,
+                  body: {
+                    ...avatar.rig.body,
+                    shapes: [{ ...avatar.rig.body.shapes[0], asset: extraSprite }],
+                  },
+                },
+              },
+            ],
+          }),
+          [idlePath]: svg,
+          [spritePath]: svg,
+          [extraSprite]: svg,
+        },
+      })
+    }
+
+    it('reads only the manifest and sprites of advertised samples for a current public compact row', async () => {
+      const f = motionPack()
+      const community = service(f)
+      await community.directory({})
+      expect(await community.avatarMotion(id, version)).toBeNull()
+      await community.directory({ deferArtwork: true })
+      expect(await community.avatarMotion('otheraaa23', version)).toBeNull()
+      expect(await community.avatarMotion(id, '2.0.0')).toBeNull()
+      expect(f.calls.every((call) => call.kind === 'directory' || call.kind === 'mine')).toBe(true)
+      expect(await community.avatarMotion(id, version)).toEqual({
+        rigs: { dot: avatar.rig },
+        assets: {
+          [spritePath]: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
+        },
+      })
+      expect(f.calls.slice(-3)).toEqual([
+        { kind: 'version', id, version },
+        { kind: 'file', id, version, path: 'avatars.json' },
+        { kind: 'file', id, version, path: spritePath },
+      ])
+      expect(await written()).toEqual([])
+    })
+
+    it('reuses only the exact versioned directory image when a rig also references it', async () => {
+      const f = motionPack()
+      const manifest = f.files['avatars.json']!.replace(spritePath, idlePath)
+      f.files['avatars.json'] = manifest
+      const community = service(f)
+      await community.directory({ deferArtwork: true })
+      const result = await community.avatarMotion(id, version)
+      expect(result?.artwork).toEqual({ [idlePath]: sha(svg) })
+      expect(result?.assets).toEqual({})
+      expect(f.calls.filter((c) => c.kind === 'file').map((c) => c.path)).toEqual(['avatars.json'])
+    })
+
+    it.each([
+      ['the manifest version differs', { manifestVersion: '2.0.0' }],
+      ['the advertised ID is absent', { sampleId: 'unknown' }],
+      ['the advertised idle hash differs', { hash: 'a'.repeat(64) }],
+    ])('withholds motion before reading sprites when %s', async (_description, override) => {
+      const f = motionPack(override)
+      const community = service(f)
+      await community.directory({ deferArtwork: true })
+      expect(await community.avatarMotion(id, version)).toBeNull()
+      expect(f.calls.filter((call) => call.kind === 'file').map((call) => call.path)).toEqual([
+        'avatars.json',
+      ])
+    })
+
+    it.each([
+      ['bytes fail image validation', '<svg><script>alert(1)</script></svg>', undefined],
+      ['the response hash differs', svg, 'b'.repeat(64)],
+      ['the sprite is too large', ' '.repeat(128 * 1024 + 1), undefined],
+    ])('refuses a sprite when %s', async (_description, bytes, sent) => {
+      const f = motionPack()
+      f.files[spritePath] = bytes
+      if (sent) f.sent = { [spritePath]: sent }
+      const community = service(f)
+      await community.directory({ deferArtwork: true })
+      expect(await community.avatarMotion(id, version)).toBeNull()
+      expect(await written()).toEqual([])
+    })
+
+    it.each(['the compact row disappears', 'the account changes'] as const)(
+      'shares pending file reads and withholds the result when %s',
+      async (change) => {
+        const f = motionPack()
+        const started = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        f.beforeFile = async (file) => {
+          if (file !== spritePath) return
+          started.resolve()
+          await release.promise
+        }
+        const scope = { account: ACCOUNT }
+        const community = service(f, scope)
+        await community.directory({ deferArtwork: true })
+        const first = community.avatarMotion(id, version)
+        const second = community.avatarMotion(id, version)
+        await started.promise
+        if (change === 'the account changes') {
+          scope.account = { name: 'Claire', email: 'c@example.com' }
+          expect(await community.avatarMotion(id, version)).toBeNull()
+        } else {
+          f.directory = []
+          await community.directory({ deferArtwork: true }, true)
+        }
+        release.resolve()
+        expect(await Promise.all([first, second])).toEqual([null, null])
+        expect(f.calls.filter((call) => call.kind === 'version')).toHaveLength(1)
+        expect(f.calls.filter((call) => call.kind === 'file')).toHaveLength(2)
+      },
+    )
   })
 
   it('keeps preview bytes off the directory connection until a visible listing requests them', async () => {

@@ -2,11 +2,10 @@
 // layer holding that part's SVG, so its loops run on the compositor: CSS animations on SVG
 // children restyle the whole drawing every frame here.
 
-import { memo, useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
+import { memo, useMemo, useRef, type CSSProperties, type ReactNode } from 'react'
 import type { BotAvatarPreset } from '@shared/bots'
 import { TurnDots } from '@renderer/features/session/turn-dots'
-import { isPageHidden, isWindowBlurred } from '@renderer/lib/page-visibility'
-import { prefersReducedMotion } from '@renderer/stores/settings'
+import { useBeat } from './avatar-motion'
 import { BOT_FIGURES, type Figure, type FigureNode } from './bot-figures'
 import './bot-figure.css'
 
@@ -185,81 +184,6 @@ export function BotFigureMark({ state }: { state: FigureState }) {
     )
   }
   return null
-}
-
-// Adapted from https://github.com/KettuAI/Kettu/blob/2f31accee/src/renderer/src/features/bots/rest-turns.ts
-// Any motion keeps the entire window drawing. Share one turn among visible idle figures.
-const idleFigures = new Map<HTMLSpanElement, () => void>()
-let idleTimer: number | undefined
-let lastIdle: HTMLSpanElement | undefined
-
-function mayMove(): boolean {
-  return !isPageHidden() && !isWindowBlurred() && !prefersReducedMotion()
-}
-
-function scheduleIdleTurn(): void {
-  if (idleFigures.size === 0) {
-    clearTimeout(idleTimer)
-    idleTimer = undefined
-    return
-  }
-  if (idleTimer !== undefined) return
-  idleTimer = window.setTimeout(
-    () => {
-      idleTimer = undefined
-      if (mayMove()) {
-        const visible = [...idleFigures.keys()].filter((el) => {
-          const { top, bottom, left, right, width } = el.getBoundingClientRect()
-          return width > 0 && bottom > 0 && right > 0 && top < innerHeight && left < innerWidth
-        })
-        const waiting = visible.length > 1 ? visible.filter((el) => el !== lastIdle) : visible
-        lastIdle = waiting[Math.floor(Math.random() * waiting.length)]
-        if (lastIdle) idleFigures.get(lastIdle)?.()
-      }
-      scheduleIdleTurn()
-    },
-    30_000 + Math.random() * 30_000,
-  )
-}
-
-function useBeat(figure: { current: HTMLSpanElement | null }, state?: 'idle' | 'needs') {
-  useEffect(() => {
-    const el = figure.current
-    if (!el || !state) return
-    let timer = 0
-    let frame = 0
-    // Drop the one-shot animations for one rendered frame to replay them.
-    const replay = () => {
-      el.setAttribute('data-rest', '')
-      frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => el.removeAttribute('data-rest'))
-      })
-    }
-    if (state === 'idle') {
-      idleFigures.set(el, replay)
-      scheduleIdleTurn()
-    } else {
-      const schedule = () => {
-        timer = window.setTimeout(
-          () => {
-            if (mayMove()) replay()
-            schedule()
-          },
-          4000 + Math.random() * 2000,
-        )
-      }
-      schedule()
-    }
-    return () => {
-      if (idleFigures.delete(el)) {
-        if (lastIdle === el) lastIdle = undefined
-        scheduleIdleTurn()
-      }
-      clearTimeout(timer)
-      cancelAnimationFrame(frame)
-      el.removeAttribute('data-rest')
-    }
-  }, [figure, state])
 }
 
 export function BotFigure({

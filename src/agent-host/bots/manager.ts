@@ -7534,7 +7534,7 @@ export class BotManager {
         avatarId: loaded.avatar.id,
         mode: loaded.avatar.mode,
         ...(chosenPalette ? { palette: chosenPalette } : {}),
-        ...packAvatarFiles(loaded.files),
+        ...packAvatarFiles(loaded.files).avatar,
       },
     }
   }
@@ -7545,7 +7545,7 @@ export class BotManager {
     files?: ReadPackAvatarResult['files'],
   ): Promise<void> {
     if (!files) {
-      // The card's state filenames include the image digests, even for a same-id replacement.
+      // The card's filenames carry both the image and motion digests.
       const current = await this.preparePackAvatar(
         avatar.packId,
         avatar.avatarId,
@@ -7575,21 +7575,23 @@ export class BotManager {
     return this.update(botId, { avatar }, files)
   }
 
-  /** Reads a Bot's custom or copied pack avatar image as a data URL. */
+  /** Reads a Bot's primary avatar or one of its declared pack files. */
   async readAvatar(botId: string, requestedFile?: string): Promise<{ dataUrl: string } | null> {
     await this.load()
     const avatar = this.bots.get(botId)?.avatar
     if (avatar?.kind !== 'image' && avatar?.kind !== 'pack') return null
-    if (
-      avatar.kind === 'pack' &&
-      requestedFile &&
-      requestedFile !== avatar.file &&
-      Object.values(avatar.stateFiles ?? {}).includes(requestedFile)
-    ) {
-      const dataUrl = await this.storage.readAvatarDataUrl(botId, requestedFile)
-      if (dataUrl) return { dataUrl }
+    const file = requestedFile ?? avatar.file
+    const pack = avatar.kind === 'pack' ? avatar : undefined
+    if (file !== avatar.file) {
+      if (
+        !pack ||
+        (file !== pack.rigFile &&
+          !pack.rigAssets?.includes(file) &&
+          !Object.values(pack.stateFiles ?? {}).includes(file))
+      )
+        return null
     }
-    const dataUrl = await this.storage.readAvatarDataUrl(botId, avatar.file)
+    const dataUrl = await this.storage.readAvatarDataUrl(botId, file, pack)
     return dataUrl ? { dataUrl } : null
   }
 

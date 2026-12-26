@@ -215,6 +215,7 @@ import type {
   CommunityInstalled,
   CommunityListing,
   CommunityWorkflow,
+  MarketAvatarMotion,
 } from './market-community'
 import type {
   PluginLinkResult,
@@ -2287,6 +2288,10 @@ export interface HostContract extends CardContract {
   'market.communityArtwork': {
     params: { id: string; hash: string }
     result: { type: MarketIconType | AvatarPackImageMime; bytes: ArrayBuffer } | null
+  }
+  'market.communityAvatarMotion': {
+    params: { id: string; version: string }
+    result: MarketAvatarMotion
   }
   'market.communityListing': { params: { id: string }; result: CommunityListing }
   // A workflow listing's flow for its page, before it is added: only the current version's
@@ -4614,6 +4619,7 @@ export const HOST_METHODS = [
   'market.discardPublishDraft',
   'market.community',
   'market.communityArtwork',
+  'market.communityAvatarMotion',
   'market.communityListing',
   'market.communityWorkflow',
   'market.communityInstalled',

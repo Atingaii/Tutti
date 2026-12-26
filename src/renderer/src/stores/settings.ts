@@ -35,6 +35,9 @@ function subscribeOsReducedMotion(listener: () => void): () => void {
   if (!reducedMotionListening) {
     reducedMotionListening = true
     reducedMotionQuery.addEventListener('change', () => {
+      // The same media query also controls --motion-none. React may read it synchronously
+      // before the theme cache receives its own change event.
+      invalidateThemeNoMotion()
       for (const cb of reducedMotionListeners) cb()
     })
   }

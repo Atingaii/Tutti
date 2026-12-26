@@ -12,41 +12,13 @@ import {
 import { cn } from '@renderer/lib/utils'
 import { useBotsStore } from '@renderer/stores/bots'
 import { usesWorkspaceAccount } from '@renderer/lib/platform'
+import { figureStyle, packStyle, PALETTE_STYLE } from './avatar-palette'
+import { PackFace } from './pack-face'
 import { winkfoldPreset } from './winkfold'
 import { BotFigure, BotFigureMark, type FigureState } from './bot-figure'
 
 export type BotAvatarSize =
   12 | 14 | 16 | 20 | 22 | 24 | 26 | 28 | 30 | 32 | 36 | 38 | 40 | 44 | 56 | 64
-
-/** Palette background/foreground token styles for monogram and subtle backing fills. */
-const PALETTE_STYLE: Record<BotAvatarPalette, CSSProperties> = {
-  fox: { backgroundColor: 'var(--bot-avatar-fox-bg)', color: 'var(--bot-avatar-fox-fg)' },
-  slate: { backgroundColor: 'var(--bot-avatar-slate-bg)', color: 'var(--bot-avatar-slate-fg)' },
-  sage: { backgroundColor: 'var(--bot-avatar-sage-bg)', color: 'var(--bot-avatar-sage-fg)' },
-  indigo: { backgroundColor: 'var(--bot-avatar-indigo-bg)', color: 'var(--bot-avatar-indigo-fg)' },
-  amber: { backgroundColor: 'var(--bot-avatar-amber-bg)', color: 'var(--bot-avatar-amber-fg)' },
-  rose: { backgroundColor: 'var(--bot-avatar-rose-bg)', color: 'var(--bot-avatar-rose-fg)' },
-  cyan: { backgroundColor: 'var(--bot-avatar-cyan-bg)', color: 'var(--bot-avatar-cyan-fg)' },
-  plum: { backgroundColor: 'var(--bot-avatar-plum-bg)', color: 'var(--bot-avatar-plum-fg)' },
-}
-
-/** The palette's paper, which an origami figure's facets are mixed from. */
-const PAPER: Record<BotAvatarPalette, string> = {
-  fox: 'var(--bot-avatar-fox-paper)',
-  slate: 'var(--bot-avatar-slate-paper)',
-  sage: 'var(--bot-avatar-sage-paper)',
-  indigo: 'var(--bot-avatar-indigo-paper)',
-  amber: 'var(--bot-avatar-amber-paper)',
-  rose: 'var(--bot-avatar-rose-paper)',
-  cyan: 'var(--bot-avatar-cyan-paper)',
-  plum: 'var(--bot-avatar-plum-paper)',
-}
-
-function figureStyle(palette: BotAvatarPalette): CSSProperties {
-  const style = PALETTE_STYLE[palette] ?? PALETTE_STYLE.fox
-  const paper = PAPER[palette] ?? PAPER.fox
-  return { ...style, '--c': paper } as CSSProperties
-}
 
 /** A preset's animal, resting, for the picker's grid. */
 export function BotPresetGlyph({
@@ -180,9 +152,7 @@ export function BotAvatar({
     avatar.kind === 'image'
       ? PALETTE_STYLE.slate
       : avatar.kind === 'pack'
-        ? avatar.mode === 'tinted'
-          ? (PALETTE_STYLE[avatar.palette ?? 'fox'] ?? PALETTE_STYLE.fox)
-          : PALETTE_STYLE.slate
+        ? packStyle(avatar.mode, avatar.palette ?? 'fox')
         : preset
           ? figureStyle(avatar.palette)
           : (PALETTE_STYLE[avatar.palette] ?? PALETTE_STYLE.fox)
@@ -224,19 +194,31 @@ export function BotAvatar({
       >
         {(avatar.kind === 'image' || avatar.kind === 'pack') && resolvedImage ? (
           <span className="relative block h-full w-full">
-            <img
-              src={resolvedImage}
-              alt={name}
-              draggable={false}
-              className={cn('h-full w-full object-cover', paused && marks && 'opacity-65')}
-              style={
-                avatar.kind === 'image' && avatar.crop
-                  ? {
-                      transform: `translate(${avatar.crop.x}%, ${avatar.crop.y}%) scale(${avatar.crop.scale})`,
-                    }
+            <PackFace
+              name={name}
+              source={
+                avatar.kind === 'pack' && avatar.rigFile && botId && !imageDataUrl && size >= 28
+                  ? { kind: 'saved', botId, file: avatar.rigFile, sprites: avatar.rigAssets }
                   : undefined
               }
-            />
+              state={figureState}
+              rests={quiet || figureState === 'idle' || figureState === 'paused'}
+            >
+              <img
+                src={resolvedImage}
+                alt={name}
+                draggable={false}
+                data-avatar-pose={avatar.kind === 'pack' && size >= 28 ? figureState : undefined}
+                className={cn('h-full w-full object-cover', paused && marks && 'opacity-65')}
+                style={
+                  avatar.kind === 'image' && avatar.crop
+                    ? {
+                        transform: `translate(${avatar.crop.x}%, ${avatar.crop.y}%) scale(${avatar.crop.scale})`,
+                      }
+                    : undefined
+                }
+              />
+            </PackFace>
             {avatar.kind === 'pack' && marks && (
               <span className="kbf" data-state={figureState} data-marks="">
                 <BotFigureMark state={figureState} />
@@ -246,6 +228,7 @@ export function BotAvatar({
         ) : usesWorkspaceAccount && avatar.kind === 'preset' && preset ? (
           <img
             src={winkfoldPreset(preset, avatar.palette)}
+            data-avatar-pose={size >= 28 ? figureState : undefined}
             alt={name}
             draggable={false}
             className="size-full object-cover"

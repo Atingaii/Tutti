@@ -13,6 +13,7 @@ import {
   AVATAR_PACK_MANIFEST,
   AVATAR_PACK_MAX_BYTES,
   AVATAR_PACK_MAX_FILES,
+  missingAvatarStates,
   validateAvatarPackFiles,
 } from '@shared/avatar-packs'
 import {
@@ -770,6 +771,18 @@ export async function checkFolder(target: string, appVersion: string): Promise<F
         check.slug = validated.manifest.id
         check.description = validated.manifest.description
         check.version = validated.manifest.version
+        if (validated.manifest.locales) check.locales = validated.manifest.locales
+        for (const avatar of validated.manifest.avatars) {
+          const missing = missingAvatarStates(avatar)
+          if (missing.length)
+            check.problems.push(
+              problem(AVATAR_PACK_MANIFEST, 'marketPublish.check.avatarStates', {
+                name: avatar.name,
+                id: avatar.id,
+                states: missing.join(', '),
+              }),
+            )
+        }
         check.adds = [
           {
             label: 'avatars',

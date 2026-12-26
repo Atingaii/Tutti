@@ -1972,6 +1972,7 @@
       "pathIsLink": "The path is a link. Give the folder it points to instead.",
       "folderOrBundle": "Publish a folder, or an MCP bundle (.mcpb) file.",
       "bundleTooLarge": "The bundle is larger than {{mb}} MB, the most a version may be.",
+      "avatarStates": "The avatar {{name}} ({{id}}) is missing {{states}}. Supply an image or a pose for each of the five states before publishing.",
       "harnessPlugin": "This is a {{harness}} plugin. The Tutti Marketplace takes Tutti plugins, so convert it to one first. The folder itself stays as it is.",
       "manyBundles": "The folder holds more than one MCP bundle. Keep one.",
       "fileTooLarge": "It is larger than {{mb}} MB, the most a version may be.",

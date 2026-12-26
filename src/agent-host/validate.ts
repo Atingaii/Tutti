@@ -40,7 +40,9 @@ import { PARAMS_MAX, type ParamValue } from '@shared/artifact-params'
 import { parseArtifactPosition } from '@shared/artifact-positions'
 import { projectFileProblem } from '@shared/artifact-project-file'
 import { officeFileProblem } from '@shared/artifact-office-file'
-import { AVATAR_PACK_MAX_IMAGE_BYTES, AVATAR_PACK_STATES } from '@shared/avatar-packs'
+import { AVATAR_PACK_STATES } from '@shared/avatar-packs'
+import { AVATAR_RIG_MAX_ASSETS } from '@shared/avatar-rig'
+import { avatarFileByteLimit } from './bots/avatar-transfer'
 import {
   BOT_AVATAR_MIME_TYPES,
   BOT_DESCRIPTION_CHARS,
@@ -2097,14 +2099,20 @@ function botMoveBundle(params: unknown): BotMoveBundle {
   }
   const avatarFile = (raw: unknown) => {
     const a = fields(raw)
+    const fileName = string(a, 'fileName', 64)
+    const maxBytes = avatarFileByteLimit(fileName)
+    if (maxBytes === undefined) throw invalidParams('Invalid Bot avatar filename.')
     return {
-      fileName: string(a, 'fileName', 64),
-      data: string(a, 'data', 4 * Math.ceil(AVATAR_PACK_MAX_IMAGE_BYTES / 3)),
+      fileName,
+      data: string(a, 'data', 4 * Math.ceil(maxBytes / 3)),
     }
   }
   let avatarFiles: BotMoveBundle['avatarFiles']
   if (o.avatarFiles !== undefined) {
-    if (!Array.isArray(o.avatarFiles) || o.avatarFiles.length > AVATAR_PACK_STATES.length) {
+    if (
+      !Array.isArray(o.avatarFiles) ||
+      o.avatarFiles.length > AVATAR_PACK_STATES.length + 1 + AVATAR_RIG_MAX_ASSETS
+    ) {
       throw invalidParams('Invalid list of Bot avatar files.')
     }
     avatarFiles = o.avatarFiles.map(avatarFile)
@@ -3564,6 +3572,10 @@ export function createValidators(platform: Platform): Validators {
       const hash = string(o, 'hash', 64)
       if (!/^[a-f0-9]{64}$/i.test(hash)) throw invalidParams('Invalid artwork reference')
       return { id: listingId(o), hash }
+    },
+    'market.communityAvatarMotion': (params) => {
+      const o = fields(params)
+      return { id: listingId(o), version: listingVersion(o) }
     },
     'market.communityListing': (params) => ({ id: listingId(fields(params)) }),
     'market.communityWorkflow': (params) => ({ id: listingId(fields(params)) }),
@@ -5315,6 +5327,9 @@ export function createValidators(platform: Platform): Validators {
     'bots.readAvatar': (params) => {
       const o = fields(params)
       const file = optionalString(o, 'file', 120)
+      if (file !== undefined && avatarFileByteLimit(file) === undefined) {
+        throw invalidParams('Invalid Bot avatar filename.')
+      }
       return {
         botId: string(o, 'botId', ID_CHARS),
         ...(file !== undefined ? { file } : {}),

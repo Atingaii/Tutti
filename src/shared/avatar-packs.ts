@@ -3,6 +3,8 @@
 // (`idle`, `working`, `needs`, `paused`, `done`). Zero scripts, zero network access.
 
 import { BOT_AVATAR_PALETTES, type BotAvatarPalette } from './bots'
+import { validateAvatarRig, type AvatarRig } from './avatar-rig'
+import { avatarRigDraws } from './avatar-rig-states'
 
 export const AVATAR_PACK_FORMAT = 1
 export const AVATAR_PACK_MANIFEST = 'avatars.json'
@@ -32,6 +34,7 @@ export interface AvatarPackAvatar {
   defaultPalette?: BotAvatarPalette
   /** Relative asset paths inside `assets/` keyed by Bot state (`idle` is always present). */
   states: { idle: string } & Partial<Record<AvatarPackState, string>>
+  rig?: AvatarRig
 }
 
 export interface AvatarPackManifest {
@@ -452,6 +455,7 @@ export function validateAvatarPackFiles(
   }
 
   const mimeByPath: Record<string, AvatarPackImageMime> = {}
+  const imagePaths = new Set<string>()
   for (const [filePath, file] of byPath.entries()) {
     const lower = filePath.toLowerCase()
     if (
@@ -474,6 +478,7 @@ export function validateAvatarPackFiles(
       problems.push({ path: filePath, message: checked.message })
     } else {
       mimeByPath[filePath] = checked.mime
+      imagePaths.add(filePath)
     }
   }
 
@@ -590,6 +595,19 @@ export function validateAvatarPackFiles(
       continue
     }
 
+    let rig: AvatarRig | undefined
+    if (entry.rig !== undefined && entry.rig !== null) {
+      const checked = validateAvatarRig(entry.rig, { allowedPackAssets: imagePaths })
+      if (!checked.ok) {
+        problems.push({ path: AVATAR_PACK_MANIFEST, message: `${label}.rig: ${checked.message}` })
+        continue
+      }
+      rig = checked.rig
+      for (const state of AVATAR_PACK_STATES) {
+        if (!states[state] && avatarRigDraws(rig, state)) stateSet.add(state)
+      }
+    }
+
     avatars.push({
       id: avId,
       name: avName.text,
@@ -597,6 +615,7 @@ export function validateAvatarPackFiles(
       mode,
       ...(defaultPalette ? { defaultPalette } : {}),
       states: { ...states, idle: states.idle },
+      ...(rig ? { rig } : {}),
     })
   }
 
@@ -627,6 +646,15 @@ export function validateAvatarPackFiles(
     modes: AVATAR_PACK_MODES.filter((m) => modeSet.has(m)),
     mimeByPath,
   }
+}
+
+/** Local imports need only idle. Publishing requires a distinct expression for each state. */
+export function missingAvatarStates(
+  avatar: Pick<AvatarPackAvatar, 'states' | 'rig'>,
+): AvatarPackState[] {
+  return AVATAR_PACK_STATES.filter(
+    (state) => !avatar.states[state] && !(avatar.rig && avatarRigDraws(avatar.rig, state)),
+  )
 }
 
 /** Resolves a pack or character display name for the current UI locale. */

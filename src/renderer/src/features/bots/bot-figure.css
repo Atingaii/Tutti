@@ -1066,3 +1066,60 @@
     transform: scale(0.3);
   }
 }
+
+/* A pack without motion data still gets a short reaction on each change of state.
+   Keep the surrounding tile and status mark still and never expose the image edge. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion='always']) img[data-avatar-pose] {
+    animation: kba-settle calc(1.8s * var(--motion-scale)) ease-in-out;
+  }
+  :root:not([data-reduce-motion='always']) img[data-avatar-pose='working'] {
+    animation-name: kba-nod;
+    animation-duration: calc(1.3s * var(--motion-scale));
+    animation-iteration-count: 2;
+  }
+  :root:not([data-reduce-motion='always']) img[data-avatar-pose='needs'] {
+    animation-name: kba-look;
+    animation-duration: calc(0.9s * var(--motion-scale));
+  }
+  :root:not([data-reduce-motion='always']) img[data-avatar-pose='paused'] {
+    animation: none;
+  }
+  :root:not([data-reduce-motion='always']) img[data-avatar-pose='done'] {
+    animation-name: kba-cheer;
+    animation-duration: calc(0.8s * var(--motion-scale));
+  }
+  :root:is([data-page-hidden], [data-window-blurred]) img[data-avatar-pose] {
+    animation-play-state: paused !important;
+  }
+}
+@keyframes kba-settle {
+  45% {
+    transform: scale(1.045) translateY(-0.8%);
+  }
+}
+@keyframes kba-nod {
+  30%,
+  70% {
+    transform: scale(1.065) translateY(1.8%);
+  }
+  50% {
+    transform: scale(1.025) translateY(-0.7%);
+  }
+}
+@keyframes kba-look {
+  35% {
+    transform: scale(1.075) rotate(-3deg);
+  }
+  70% {
+    transform: scale(1.045) rotate(1.5deg);
+  }
+}
+@keyframes kba-cheer {
+  30% {
+    transform: scale(1.11) translateY(-3%);
+  }
+  65% {
+    transform: scale(1.04) translateY(1.5%);
+  }
+}

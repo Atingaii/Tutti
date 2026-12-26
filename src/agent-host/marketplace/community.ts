@@ -4,7 +4,21 @@
 // written into the workflow library to wait for the user's approval. Plugin listings are left out:
 // Tutti no longer installs the harnesses' plugins.
 
-import type { MarketAvatarPackAsset } from '@shared/avatar-packs'
+import {
+  AVATAR_PACK_FORMAT,
+  AVATAR_PACK_MANIFEST,
+  AVATAR_PACK_MAX_AVATARS,
+  AVATAR_PACK_MAX_BYTES,
+  AVATAR_PACK_MAX_FILES,
+  AVATAR_PACK_MAX_IMAGE_BYTES,
+  AVATAR_PACK_MAX_MANIFEST_BYTES,
+  normalizeAvatarAssetPath,
+  validateAvatarAssetBytes,
+  type AvatarPackImageMime,
+  type MarketAvatarPackAsset,
+  type MarketAvatarPackSample,
+} from '@shared/avatar-packs'
+import { validateAvatarRig, type AvatarRig } from '@shared/avatar-rig'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -16,6 +30,7 @@ import type {
   CommunityListing,
   CommunityStanding,
   CommunityWorkflow,
+  MarketAvatarMotion,
 } from '@shared/market-community'
 import {
   LISTING_ID,
@@ -56,12 +71,25 @@ type DirectoryRow = readonly [
   MarketIcon | null | undefined,
   MarketIcon | null | undefined,
 ]
+type MotionManifestAvatar = {
+  id?: unknown
+  mode?: unknown
+  states?: { idle?: unknown }
+  rig?: unknown
+}
 
 const DIRECTORY_MS = 45_000
 const STANDING_MS = 10 * 60_000
 const DIRECTORIES = 30
 const MAX_PATH = 512
 const PARALLEL = 4
+const AVATAR_MOTION_PARALLEL = 4
+const AVATAR_MOTION_SPRITE_BYTES = 512 * 1024
+const AVATAR_SPRITE_TYPES = new Map<string, AvatarPackImageMime>([
+  ['.png', 'image/png'],
+  ['.webp', 'image/webp'],
+  ['.svg', 'image/svg+xml'],
+])
 // A plugin can have hundreds of small template and style files, each a round trip.
 const PLUGIN_DOWNLOAD_PARALLEL = 16
 const SHA256 = /^[0-9a-f]{64}$/
@@ -342,6 +370,7 @@ export class MarketCommunityService {
     string,
     { at: number; result: CommunityDirectory; artwork: Map<string, ArtReference> }
   >()
+  private readonly avatarMotionPending = new Map<string, Promise<MarketAvatarMotion>>()
   private workflowCatalog: {
     email: string
     expires: number
@@ -519,6 +548,171 @@ export class MarketCommunityService {
       return { type: art.ref.type, bytes }
     }
     return null
+  }
+
+  async avatarMotion(id: string, version: string): Promise<MarketAvatarMotion> {
+    const account = this.deps.account()?.email ?? ''
+    const item = this.compactItem(account, id)
+    if (
+      item?.kind !== 'avatar-pack' ||
+      item.visibility !== 'public' ||
+      item.version !== version ||
+      !item.avatarPack?.sample.length
+    )
+      return null
+
+    const key = `${account}\0${id}\0${version}`
+    const pending = this.avatarMotionPending.get(key)
+    if (pending) return pending
+    if (this.avatarMotionPending.size >= AVATAR_MOTION_PARALLEL) return null
+
+    const current = () =>
+      (this.deps.account()?.email ?? '') === account && this.compactItem(account, id) === item
+    const request = this.readAvatarMotion(id, version, item.avatarPack.sample.slice(0, 4), current)
+      .catch(() => null)
+      .finally(() => this.avatarMotionPending.delete(key))
+    this.avatarMotionPending.set(key, request)
+    return request
+  }
+
+  private compactItem(account: string, id: string): CommunityItem | undefined {
+    for (const [key, page] of [...this.directories].reverse()) {
+      if (!key.startsWith(`${account}\0compact\0`)) continue
+      const item = page.result.items.find((row) => row.id === id)
+      if (item) return item
+    }
+  }
+
+  private async readAvatarMotion(
+    id: string,
+    version: string,
+    sample: readonly MarketAvatarPackSample[],
+    current: () => boolean,
+  ): Promise<MarketAvatarMotion> {
+    const { files } = await this.deps.call({ kind: 'version', id, version })
+    if (!current() || files.length > AVATAR_PACK_MAX_FILES) return null
+    checkFileList(files)
+    if (files.reduce((sum, { size }) => sum + size, 0) > AVATAR_PACK_MAX_BYTES) return null
+
+    const manifest = files.find((file) => file.path === AVATAR_PACK_MANIFEST)
+    if (!manifest || manifest.size < 1 || manifest.size > AVATAR_PACK_MAX_MANIFEST_BYTES)
+      return null
+    const bytes = await this.readAvatarMotionFile(id, version, manifest)
+    const text = bytes && utf8(bytes)
+    if (!text || !current()) return null
+    const pack = JSON.parse(text) as {
+      format?: unknown
+      version?: unknown
+      avatars?: unknown
+    } | null
+    if (
+      pack?.format !== AVATAR_PACK_FORMAT ||
+      typeof pack.version !== 'string' ||
+      pack.version.trim() !== version ||
+      !Array.isArray(pack.avatars) ||
+      pack.avatars.length > AVATAR_PACK_MAX_AVATARS
+    )
+      return null
+
+    const avatars = new Map<string, MotionManifestAvatar>()
+    for (const entry of pack.avatars as (MotionManifestAvatar | null)[]) {
+      if (typeof entry?.id !== 'string') return null
+      const avatarId = entry.id.trim()
+      if (!avatarId || avatars.has(avatarId)) return null
+      avatars.set(avatarId, entry)
+    }
+
+    const allowedPackAssets = new Map<string, { file: VersionFile; type: AvatarPackImageMime }>()
+    for (const file of files) {
+      const type = AVATAR_SPRITE_TYPES.get(
+        file.path.slice(file.path.lastIndexOf('.')).toLowerCase(),
+      )
+      if (
+        type &&
+        normalizeAvatarAssetPath(file.path) === file.path &&
+        file.size > 0 &&
+        file.size <= AVATAR_PACK_MAX_IMAGE_BYTES
+      ) {
+        allowedPackAssets.set(file.path, { file, type })
+      }
+    }
+
+    const rigs = new Map<string, AvatarRig>()
+    const spritePaths = new Set<string>()
+    const prefix = `/api/v1/marketplace/listings/${id}/versions/${version}/files/`
+    for (const advertised of sample) {
+      const avatar = avatars.get(advertised.id)
+      const idle = advertised.states.idle
+      const idlePath =
+        typeof avatar?.states?.idle === 'string'
+          ? normalizeAvatarAssetPath(avatar.states.idle)
+          : null
+      const listed = idlePath && allowedPackAssets.get(idlePath)
+      if (
+        !avatar ||
+        avatar.mode !== advertised.mode ||
+        !idle ||
+        !listed ||
+        idle.url !== prefix + idlePath ||
+        idle.type !== listed.type ||
+        idle.sha256 !== listed.file.sha256.toLowerCase()
+      )
+        return null
+      if (avatar.rig === undefined) continue
+      const checked = validateAvatarRig(avatar.rig, { allowedPackAssets })
+      if (!checked.ok) return null
+      rigs.set(advertised.id, checked.rig)
+      for (const spritePath of checked.assets) spritePaths.add(spritePath)
+    }
+    if (!rigs.size) return null
+
+    // A sprite can be one of the public expression images. Never return that file twice or
+    // replace a directory hash with one from a different version of the pack.
+    const images = new Map(
+      sample.flatMap((a) => Object.values(a.states)).map((ref) => [ref.url, ref]),
+    )
+    const artwork: Record<string, string> = {}
+    const sprites = []
+    for (const path of spritePaths) {
+      const sprite = allowedPackAssets.get(path)!
+      const known = images.get(prefix + path)
+      if (!known) {
+        sprites.push(sprite)
+        continue
+      }
+      if (known.sha256 !== sprite.file.sha256.toLowerCase() || known.type !== sprite.type)
+        return null
+      artwork[path] = known.sha256
+    }
+    if (sprites.reduce((sum, { file }) => sum + file.size, 0) > AVATAR_MOTION_SPRITE_BYTES)
+      return null
+    const assets: Record<string, string> = {}
+    for (let start = 0; start < sprites.length; start += PARALLEL) {
+      if (!current()) return null
+      const batch = sprites.slice(start, start + PARALLEL)
+      const bytes = await Promise.all(
+        batch.map(({ file }) => this.readAvatarMotionFile(id, version, file)),
+      )
+      for (const [i, { file, type }] of batch.entries()) {
+        const data = bytes[i]
+        if (!data || !validateAvatarAssetBytes(data, type).ok) return null
+        assets[file.path] = `data:${type};base64,${data.toString('base64')}`
+      }
+    }
+    return current()
+      ? { rigs: Object.fromEntries(rigs), assets, ...(Object.keys(artwork).length && { artwork }) }
+      : null
+  }
+
+  private async readAvatarMotionFile(
+    id: string,
+    version: string,
+    file: VersionFile,
+  ): Promise<Buffer | null> {
+    const answer = await this.deps.call({ kind: 'file', id, version, path: file.path })
+    if (answer.data.length !== 4 * Math.ceil(file.size / 3)) return null
+    const bytes = Buffer.from(answer.data, 'base64')
+    return matches(file, bytes, answer.sha256) ? bytes : null
   }
 
   /** The rows, a plugin's with its icon and a theme's with its preview image as data URLs. */

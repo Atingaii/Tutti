@@ -91,6 +91,10 @@ In **Settings → Roles**, create a personal role, use a starter template, or co
 
 Open **Marketplace** on the selected computer to browse the public catalog and manage installed extensions. Check what a plugin or MCP server can access before installing it. In the workflow editor, select the step's role and tools under advanced settings. Files attached at launch go to the first agent step on the current computer. To try a failed scheduled task again, expand the failed run and choose **Run again**. This uses the current settings and leaves the schedule unchanged.
 
+Under **Marketplace → Appearance → Bot avatars**, hover over a pack or select an expression to preview it before installing. Packs with motion respond to the Bot's activity. Power saving and reduced motion keep the expressions still. An applied avatar stays with the Bot if you remove its pack.
+
+To publish a pack, provide an image or a distinct pose for each of the five states. A local pack only needs the idle image.
+
 ## Client updates
 
 Choose **Settings → About** to check now or turn off background checks on that device. While running, macOS and Windows check at startup and hourly, and Android checks every six hours. Checks only look for a newer version. You choose whether to download it, then when to install it. The macOS preview opens the disk image for you to complete installation in Finder.

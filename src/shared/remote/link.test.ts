@@ -1,6 +1,7 @@
 import { deflateRawSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Channel, MAX_MESSAGE, type ChannelMessage } from './channel'
+import { HandshakeDropped } from './device-channel'
 import { generateKeyPair, Handshake } from './noise'
 import { hello, HostLink, type LinkState, type Opened } from './link'
 import { RESPONSE_STREAM_FEATURE, type Welcome } from './protocol'
@@ -22,6 +23,24 @@ function makeWelcome(): Welcome {
 }
 
 describe('HostLink stop lifecycle (#5987)', () => {
+  it('settles reads still waiting for the initial connection on permanent stop', async () => {
+    const link = new HostLink({
+      hostKey: (await generateKeyPair()).publicKey,
+      key: await generateKeyPair(),
+      hello: hello({ kind: 'web', version: '1', platform: 'linux' }),
+      dial: async () => {
+        throw new Error('no connection')
+      },
+    })
+    let ended: string | undefined
+    void link.request('projects.list', undefined).catch((error) => {
+      ended = error.code
+    })
+    link.stop()
+    await tick()
+    expect(ended).toBe('host_restarted')
+  })
+
   it('closes and rejects a late Noise handshake completion after stop()', async () => {
     const hostKey = await generateKeyPair()
     const deviceKey = await generateKeyPair()
@@ -253,6 +272,115 @@ describe('HostLink stop lifecycle (#5987)', () => {
 })
 
 describe('Workspace relay tiers', () => {
+  it.each([true, false])(
+    'does not infer a roster change from transport drops (managed %s)',
+    async (managed) => {
+      let attempts = 0
+      const link = new HostLink({
+        hostKey: (await generateKeyPair()).publicKey,
+        key: await generateKeyPair(),
+        hello: hello({ kind: 'web', version: '1.0.0-test', platform: 'linux' }),
+        managedRoster: managed,
+        retryDelay: () => 60_000,
+        dial: async () => {
+          attempts++
+          throw new HandshakeDropped()
+        },
+      })
+      try {
+        link.start()
+        await tick()
+        link.wake()
+        await tick()
+        link.wake()
+        await tick()
+        expect(attempts).toBe(managed ? 3 : 2)
+        expect(link.state.kind).toBe(managed ? 'connecting' : 'stopped')
+      } finally {
+        link.stop()
+      }
+    },
+  )
+
+  it('retries a joined workspace whose transport never answers or signals close', async () => {
+    const host = await generateKeyPair()
+    const key = await generateKeyPair()
+    let sent!: () => void
+    const wrote = new Promise<void>((resolve) => (sent = resolve))
+    let attempts = 0
+    let closed = false
+    const link = new HostLink({
+      hostKey: host.publicKey,
+      key,
+      hello: hello({ kind: 'web', version: '1', platform: 'linux' }),
+      managedRoster: true,
+      dial: async () => {
+        if (++attempts > 1) throw new Error('down')
+        return {
+          send: () => sent(),
+          onMessage: () => {},
+          onClose: () => {},
+          close: () => {
+            closed = true
+          },
+          buffered: () => 0,
+          drained: async () => {},
+          pause: () => {},
+          resume: () => {},
+        }
+      },
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      link.start()
+      await wrote
+      await vi.advanceTimersByTimeAsync(9900)
+      expect(closed).toBe(true)
+      expect(attempts).toBeGreaterThan(1)
+      expect(link.state.kind).not.toBe('stopped')
+    } finally {
+      link.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a valid handshake on catalog additions, but drops it on removal', async () => {
+    let closes = 0
+    let list = ['a']
+    const dial = (signal?: AbortSignal) =>
+      new Promise<Transport>((_, reject) => {
+        signal?.addEventListener(
+          'abort',
+          () => {
+            closes++
+            reject(new Error('aborted'))
+          },
+          { once: true },
+        )
+      })
+    const link = new HostLink({
+      hostKey: (await generateKeyPair()).publicKey,
+      key: await generateKeyPair(),
+      hello: hello({ kind: 'web', version: 'test', platform: 'linux' }),
+      managedRoster: true,
+      dial,
+      routes: () => list.map((key) => ({ key, tier: 0, relay: true, dial })),
+    })
+    try {
+      link.start()
+      list = ['a', 'b']
+      link.recheckRoutes()
+      await tick()
+      expect(closes).toBe(0)
+      list = ['b']
+      link.recheckRoutes()
+      await tick()
+      expect(closes).toBe(1)
+    } finally {
+      link.stop()
+    }
+  })
+
   it('cancels an unfinished dial when its last authorized route disappears', async () => {
     let authorized = true
     let cancelled = false

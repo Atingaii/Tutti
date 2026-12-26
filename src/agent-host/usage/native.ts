@@ -1,13 +1,12 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { open } from 'node:fs/promises'
+import { open, type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { isMainThread } from 'node:worker_threads'
 
-export type CodexFilter =
-  { kind: 'codex'; terms: readonly string[] } | { kind: 'timeline'; reach(timestamp: string): void }
-
-type LineFilter = CodexFilter | { kind: 'contains'; terms: readonly string[] }
+export type LineFilter =
+  | { kind: 'codex' | 'session' | 'contains' | 'pi'; terms: readonly string[] }
+  | { kind: 'timeline'; reach(timestamp: string): void }
 
 interface Selection {
   offset: number
@@ -27,7 +26,31 @@ function executable(): string | null {
 
 const helper = executable()
 const MIN_BYTES = 8 << 20
+const MIN_SESSION_BYTES = 16 << 20
 const MAX_REPLY = 16 << 20
+
+// Avoid launching a helper just to reject a dense session. The sample can
+// only choose the reader. Both readers start at the original cursor.
+async function denseSession(
+  file: FileHandle,
+  start: number,
+  terms: readonly string[],
+): Promise<boolean> {
+  const sample = Buffer.alloc(64 << 10)
+  const { bytesRead } = await file.read(sample, 0, sample.length, start)
+  const bytes = sample.subarray(0, bytesRead)
+  const needles = terms.map((term) => Buffer.from(term))
+  let selected = 0
+  for (let from = 0; from < bytes.length;) {
+    const end = bytes.indexOf('\n', from)
+    if (end < 0) break
+    const line = bytes.subarray(from, end)
+    if (needles.some((needle) => line.includes(needle))) selected += line.length
+    if (selected * 32 > bytesRead) return true
+    from = end + 1
+  }
+  return false
+}
 
 function parseSelection(
   data: Buffer,
@@ -66,11 +89,14 @@ export async function selectLines(
   filter: LineFilter,
   signal?: AbortSignal,
 ): Promise<Selection | null> {
-  if (!helper || end - start < MIN_BYTES) return null
+  const minimum = filter.kind === 'session' ? MIN_SESSION_BYTES : MIN_BYTES
+  if (!helper || end - start < minimum) return null
   signal?.throwIfAborted()
   try {
     const handle = await open(file, 'r')
     try {
+      if (filter.kind === 'session' && (await denseSession(handle, start, filter.terms)))
+        return null
       const args = [String(start), String(end), filter.kind]
       if (filter.kind !== 'timeline') args.push(...filter.terms)
       const child = spawn(helper, args, {

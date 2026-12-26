@@ -80,6 +80,8 @@ import {
   COORDINATION_TOOLS,
   REVIEW_BOT_WORK,
   isCoordinationTool,
+  WAIT_FOR_BOT_WORK,
+  coordinationTools,
   itemAction,
 } from './coordination-tools'
 import { parseDeliveryReport, REPORT_DELIVERY, type BotDeliveryReport } from './delivery'
@@ -212,6 +214,7 @@ interface BotToolRole {
   origin: 'user' | 'subagent' | 'routine' | 'task' | 'bot_main' | 'bot_work' | null
   isDerived: boolean
   coordination?: boolean
+  workWait?: boolean
 }
 
 /** The Bot tools a session gets for its role, so none sees tools beyond it. */
@@ -225,7 +228,8 @@ export function botToolsForRole(params: BotToolRole): Tool[] {
   }
   if (origin === 'bot_main') {
     const tools = BOT_TOOLS.filter((tool) => BOT_MAIN_BOT_TOOLS.has(tool.name))
-    return params.coordination && !isDerived ? [...tools, ...COORDINATION_TOOLS] : tools
+    if (!params.coordination || isDerived) return tools
+    return [...tools, ...coordinationTools(params.workWait)]
   }
   if (origin === 'bot_work') {
     return BOT_TOOLS.filter((tool) => BOT_WORK_BOT_TOOLS.has(tool.name))
@@ -908,6 +912,7 @@ export interface BotToolsDeps {
   accessWaitMs?(sessionId: string): number
   workOf(botId: string): Promise<BotRequest[]>
   coordination?(sessionId: string): BotCoordination | null
+  waitForBotWork?(sessionId: string): Promise<void>
   reviewWork?(botId: string, action: BotReviewAction, sessionId: string): Promise<BotRequest>
   items?(botId: string, action: BotItemAction, sessionId: string): Promise<BotItemResult>
   readWorkReply?(botId: string, requestId: string): Promise<string | null>
@@ -1554,6 +1559,12 @@ export class BotTools {
     const args = parseToolArgs(name, input)
     const { sessionId } = caller
     let data: Record<string, unknown>
+    if (name === WAIT_FOR_BOT_WORK) {
+      if (!this.deps.coordination?.(sessionId)?.batchReports || !this.deps.waitForBotWork)
+        throw new Refusal('Waiting requires report batching in a supported Bot chat.')
+      await this.deps.waitForBotWork(sessionId)
+      return okResult('Tutti will deliver the batch report. No further action is needed.', {})
+    }
     if (name === REVIEW_BOT_WORK && this.deps.reviewWork) {
       const action = parseBotReviewAction(args)
       if (!action || action.kind === 'revise') {

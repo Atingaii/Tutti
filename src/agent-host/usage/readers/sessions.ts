@@ -5,6 +5,7 @@ import { configLocations } from '../../agent-details'
 import { getEnv } from '../../find-command'
 import { eachLine, openLog, resumeOffset, tailHash, unchanged, zstdSource } from '../lines'
 import type { LogReader, ScanContext, UsageRow } from '../model'
+import type { LineFilter } from '../native'
 import {
   firstText,
   parseFields,
@@ -89,6 +90,15 @@ async function initialState(format: SessionFormat, file: string): Promise<Sessio
   return { session }
 }
 
+// DeepSeek tracks the session and request header even on lines with no usage.
+// ZCode can put counters directly on an assistant message or a model_id record.
+function sessionFilter(format: SessionFormat): LineFilter {
+  if (format === 'deepseek')
+    return { kind: 'session', terms: ['"session"', '"request/header"', '"usage"'] }
+  if (format === 'zcode') return { kind: 'session', terms: ['"assistant"', '"model_id"'] }
+  return { kind: 'contains', terms: ['"usage"', '"rawUsage"', '"model.response.completed"'] }
+}
+
 async function readSession(
   format: SessionFormat,
   agentId: AgentId,
@@ -127,13 +137,7 @@ async function readSession(
           rows = []
         }
       },
-      {
-        signal: ctx.signal,
-        contains:
-          format === 'zcode' || format === 'deepseek'
-            ? undefined
-            : ['"usage"', '"rawUsage"', '"model.response.completed"'],
-      },
+      { signal: ctx.signal, filter: sessionFilter(format) },
     )
     ctx.commit(rows, {
       id,

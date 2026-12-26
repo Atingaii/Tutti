@@ -91,7 +91,7 @@ interface Download {
 
 export interface DownloadsOptions {
   channel: Pick<Channel, 'send'>
-  transport: Pick<Transport, 'buffered' | 'drained'>
+  transport: Pick<Transport, 'drained'> & { buffered(stream: number): number }
   /** Sends a JSON message on the connection, in order with everything else. */
   send(message: StreamEnd | StreamCancel): void
   /** The host gave a download up, for the log; `reason` never names the file. */
@@ -175,7 +175,7 @@ export class Downloads {
         for await (const chunk of source.stream) {
           if (download.over) return
           for (let offset = 0; offset < chunk.length; offset += BYTES_PER_FRAME) {
-            if (transport.buffered() > this.highWater) {
+            if (transport.buffered(stream) > this.highWater) {
               await Promise.race([transport.drained(), download.cancelled])
             }
             if (download.over) return
@@ -189,7 +189,7 @@ export class Downloads {
       } else {
         let sent = 0
         while (sent < source.size) {
-          if (transport.buffered() > this.highWater) {
+          if (transport.buffered(stream) > this.highWater) {
             await Promise.race([transport.drained(), download.cancelled])
           }
           if (download.over) return

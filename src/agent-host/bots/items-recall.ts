@@ -198,7 +198,7 @@ export function activeDuring({ item, requests }: Candidate, since = 0, until = I
   )
 }
 
-export function searchText({ item, requests }: Candidate, now: number): string {
+function searchText({ item, requests }: Candidate, now: number): string {
   return [
     item.title,
     ...Object.values(item.manual),
@@ -219,7 +219,7 @@ export function searchText({ item, requests }: Candidate, now: number): string {
     .toLowerCase()
 }
 
-function tokens(text: string): Set<string> {
+export function tokens(text: string): Set<string> {
   const result = new Set<string>()
   for (const [word] of text.matchAll(/\p{Script=Han}+|[\p{L}\p{N}_-]+/gu)) {
     if (/^\p{Script=Han}/u.test(word) && word.length > 1) {

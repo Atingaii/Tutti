@@ -335,7 +335,7 @@ export function WorkspaceWorkbench({
           }
         }
       },
-      desktop || polling ? undefined : 60_000,
+      desktop || polling ? {} : { interval: 60_000, immediate: false },
     )
     return () => {
       mounted = false

@@ -1774,6 +1774,7 @@ export class AgentHost {
         this.sessions.extensionSettled(sessionId, entryId, outcome, restore, install),
     })
     this.botTools = new BotTools({
+      waitForBotWork: (sessionId) => this.bots.waitForBotWork(sessionId),
       coordination: (sessionId) => this.bots.coordination(sessionId),
       items: (botId, action, caller) => this.bots.items(botId, action, caller),
       reviewWork: (botId, action, caller) => this.bots.reviewWork(botId, action, caller),
@@ -3526,6 +3527,8 @@ export class AgentHost {
         this.bots?.workContext(botId, sessionId) ?? Promise.resolve(null),
       botMentionTargets: (sessionId, handles) =>
         this.bots?.mentionTargetsForSession(sessionId, handles) ?? Promise.resolve([]),
+      botWorkWaiting: (sessionId) => this.bots?.isWaitingForBotWork(sessionId) ?? false,
+      onBotTurnStarted: (sessionId) => this.bots?.onBotTurnStarted(sessionId),
       botMainHasActiveWork: (sessionId) =>
         this.bots?.hasActiveWorkForMainSession(sessionId) ?? false,
       botPaused: (botId) => this.bots?.isPaused(botId) ?? false,
@@ -3876,6 +3879,7 @@ export class AgentHost {
           )
         },
         markBotContextDirty: (sessionId) => this.sessions.markBotContextDirty(sessionId),
+        parkBotTurn: (sessionId) => this.sessions.parkBotTurn(sessionId),
         coordinationChanged: (sessionId) => {
           void this.artifactService.notifySessionToolsChanged(sessionId)
         },
@@ -9710,7 +9714,10 @@ export class AgentHost {
         return sessions.prompt(sessionId, content, portId, fromDevice(device), language)
       },
       'sessions.attachEarly': ({ sessionId }) => sessions.attachEarly(sessionId),
-      'sessions.cancel': ({ sessionId }) => sessions.cancel(sessionId),
+      'sessions.cancel': ({ sessionId }) => {
+        this.bots.stopWaitingForBotWork(sessionId)
+        return sessions.cancel(sessionId)
+      },
       'sessions.runningWork': ({ sessionIds }) => ({ sessions: sessions.runningWork(sessionIds) }),
       'sessions.usages': ({ sessionIds, since, splitAt }) =>
         sessions
@@ -9964,6 +9971,7 @@ export class AgentHost {
         sessions.setBotWorkVisibility(sessionId, visibility)
       },
       'sessions.toolStop': async ({ sessionId, cascade }) => {
+        this.bots.stopWaitingForBotWork(sessionId)
         const effectiveCascade = cascade !== false
         const stopId = this.bots.beginSessionStop({
           callerSessionId: '',

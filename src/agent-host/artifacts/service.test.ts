@@ -1422,6 +1422,45 @@ describe('structuredContent text fallback through call_kettu_tool', () => {
 })
 
 describe('MCP tool exposure by session role', () => {
+  it('only offers a final wait to personal Codex coordinators with report batching enabled', async () => {
+    let agentId = 'codex'
+    let batchReports = true
+    const coordination = () => ({ enabled: true, batchReports })
+    const waitForBotWork = vi.fn(async () => {})
+    const service = new ArtifactService({
+      log: () => {},
+      plan: {},
+      sessions: {
+        info: () => ({ origin: 'bot_main', startedBy: null, agentId }),
+        coordination,
+      },
+      bots: new BotTools({
+        coordination,
+        botIdOfSession: () => 'bot',
+        waitForBotWork,
+      } as unknown as BotToolsDeps),
+    } as unknown as ArtifactServiceDeps)
+    services.push(service)
+    await service.start()
+    const name = 'wait_for_bot_work'
+    const listed = async () =>
+      (await rpc<{ tools: Tool[] }>(service, 'tools/list', {})).tools.some((t) => t.name === name)
+    const call = (args = {}) =>
+      rpc<CallToolResult>(service, 'tools/call', { name, arguments: args })
+    expect(await listed()).toBe(true)
+    expect((await call({ sessionId: 'another' })).isError).toBe(true)
+    expect((await call()).isError).toBeUndefined()
+    agentId = 'opencode'
+    expect(await listed()).toBe(false)
+    expect((await call()).isError).toBe(true)
+    agentId = 'codex'
+    batchReports = false
+    expect(await listed()).toBe(false)
+    expect((await viaGateway(service, { tool: name, arguments: {} })).isError).toBe(true)
+    expect(waitForBotWork).toHaveBeenCalledOnce()
+    expect(service.externalTools().map((tool) => tool.name)).not.toContain(name)
+  })
+
   it('scopes coordination schemas, direct calls and gateway calls to the live owner role', async () => {
     let role = { origin: 'bot_main', startedBy: null as string | null }
     let enabled = false

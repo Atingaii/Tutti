@@ -315,6 +315,7 @@ import {
   type BotRoleSnapshot,
   type BotRoleStat,
   type BotRuntimeState,
+  type BotWorkWait,
   type BotSiblingBrief,
   type BotStoredChannelReply,
   type BotTemporarySshGrant,
@@ -588,6 +589,7 @@ export interface BotSessionBridge {
   /** Marks a Bot main session so its next turn injects refreshed Bot context without altering thread display. */
   markBotContextDirty?(sessionId: string): void
   coordinationChanged?(sessionId: string): void
+  parkBotTurn?(sessionId: string): Promise<void>
   botContextBudget?(
     sessionId: string,
   ): Pick<
@@ -1442,6 +1444,8 @@ export class BotManager {
   private readonly unattendedRoundsResetGen = new Map<string, number>()
   /** Bots that already posted the visible pause notice for the current unattended streak. */
   private readonly unattendedLimitNoticed = new WatchedSet<string>(() => this.saveRuntimeSoon())
+  private readonly workWaits = new WatchedMap<string, BotWorkWait>(() => this.saveRuntimeSoon())
+  private readonly parking = new Set<string>()
   /** Coalesced completion reports and debounce timers per Bot. */
   private readonly pendingReports = new WatchedMap<string, BotRequest[]>(() =>
     this.saveRuntimeSoon(),
@@ -1738,6 +1742,7 @@ export class BotManager {
     this.syncRemoteEventsNeeded()
     await this.channels.load()
     if (this.disposed) return
+    this.restoreWorkWaits(runtime.workWaits)
     this.markCutAtStart()
     for (const request of this.requests.values()) this.syncClock(request)
     this.cancelSupersededContinuations()
@@ -1936,9 +1941,9 @@ export class BotManager {
     this.pendingReports.clear()
     for (const [botId, ids] of Object.entries(runtime.pendingReports)) {
       if (!this.bots.has(botId)) continue
-      const items = ids
+      const items = [...new Set(ids)]
         .map((id) => this.requests.get(id))
-        .filter((r): r is BotRequest => r !== undefined)
+        .filter((r): r is BotRequest => r?.botId === botId && BOT_TERMINAL_STATUSES.has(r.status))
       if (items.length > 0) this.pendingReports.set(botId, items)
     }
     this.unattendedRounds.clear()
@@ -2003,6 +2008,7 @@ export class BotManager {
     const byBot = <T, U>(map: Map<string, T>, pick: (value: T) => U): Record<string, U> =>
       Object.fromEntries([...map.entries()].map(([key, value]) => [key, pick(value)]))
     return {
+      workWaits: [...this.workWaits.values()],
       pendingReports: byBot(this.pendingReports, (items) => items.map((r) => r.id)),
       unattendedRounds: byBot(this.unattendedRounds, (n) => n),
       unattendedLimitNoticed: [...this.unattendedLimitNoticed],
@@ -2521,6 +2527,7 @@ export class BotManager {
 
   /** Resets unattended report limits when a real user submits a message in a Bot's chat. */
   onMainUserMessage(sessionId: string): void {
+    this.releaseWorkWait(sessionId)
     const botId = this.botIdOfChat(sessionId)
     if (!botId) return
     this.resetUnattendedRounds(botId, 'zero')
@@ -3176,6 +3183,169 @@ export class BotManager {
       if (slot && slot.kind !== 'other') return null
     }
     return bot.coordination
+  }
+
+  isWaitingForBotWork(sessionId: string): boolean {
+    return this.workWaits.get(sessionId)?.phase === 'waiting'
+  }
+
+  private waitMember(wait: BotWorkWait, r: BotRequest): boolean {
+    return (
+      r.botId === wait.botId &&
+      r.source.kind === 'main' &&
+      r.source.sessionId === wait.sessionId &&
+      r.source.hostId == null &&
+      !r.parentRequestId &&
+      wait.revisions[r.id] === (r.acceptance?.revision ?? 0) &&
+      !r.supersededBy &&
+      r.archivedAt === null
+    )
+  }
+
+  private isWorkWaitStopped(r: BotRequest): boolean {
+    const wait = r.source.sessionId && this.workWaits.get(r.source.sessionId)
+    return !!wait && wait.phase === 'stopped' && this.waitMember(wait, r)
+  }
+
+  private waitOutstanding(r: BotRequest): boolean {
+    // A delivery chain can progress on its own. A held gate needs the coordinator's verdict.
+    let seen: Set<string> | undefined
+    while (r.status === 'queued') {
+      if (heldOnDisk(r) || r.approvalWait || seen?.has(r.id)) return false
+      if (!r.waitsFor || this.awaitedState(r).kind !== 'wait') return true
+      seen ??= new Set()
+      seen.add(r.id)
+      const before = this.requests.get(r.waitsFor)
+      if (!before) return false
+      r = this.latestAttempt(before)
+    }
+    return (
+      r.status === 'running' ||
+      r.status === 'received' ||
+      this.readingWorkReply.has(r.id) ||
+      this.finishingRequests.has(r.id)
+    )
+  }
+
+  /** The model can end only its own current turn. The ledger determines the whole batch. */
+  async waitForBotWork(sessionId: string): Promise<void> {
+    const id = this.botIdOfChat(sessionId)
+    const bot = id ? this.bots.get(id) : undefined
+    if (
+      !bot ||
+      this.disposed ||
+      !this.coordination(sessionId)?.batchReports ||
+      !this.deps.sessions.parkBotTurn ||
+      this.workWaits.has(sessionId) ||
+      this.parking.has(sessionId) ||
+      [...this.workPermissions.values()].some(
+        (p) => p.chatSessionId === sessionId && p.state === 'handling',
+      )
+    ) {
+      throw new HostError(
+        'forbidden',
+        'This chat cannot wait for work now. End the turn without retrying.',
+      )
+    }
+    const pending = this.pendingReports.get(bot.id)
+    const jobs = [...this.requests.values()].filter(
+      (r) =>
+        r.botId === bot.id &&
+        r.source.sessionId === sessionId &&
+        r.source.hostId == null &&
+        !r.supersededBy &&
+        r.archivedAt === null &&
+        (this.waitOutstanding(r) || (pending?.includes(r) && this.mayReport(bot, sessionId, r))) &&
+        this.reviewAccess(bot, r),
+    )
+    if (!jobs.some(isCoordinated)) {
+      throw new HostError(
+        'conflict',
+        'No active coordinated work to wait for. End the turn without retrying.',
+      )
+    }
+    const wait: BotWorkWait = {
+      botId: bot.id,
+      sessionId,
+      phase: 'waiting',
+      revisions: Object.fromEntries(jobs.map((r) => [r.id, r.acceptance?.revision ?? 0])),
+    }
+    this.parking.add(sessionId)
+    this.workWaits.set(sessionId, wait)
+    try {
+      await this.deps.sessions.parkBotTurn(sessionId)
+    } catch (error) {
+      if (this.workWaits.get(sessionId) === wait) this.workWaits.delete(sessionId)
+      throw error
+    } finally {
+      this.parking.delete(sessionId)
+      if (this.pendingReports.has(bot.id)) this.armReportTimer(bot.id)
+      await this.saveRuntimeNow()
+    }
+  }
+
+  onBotTurnStarted(sessionId: string): void {
+    if (this.isWaitingForBotWork(sessionId)) this.releaseWorkWait(sessionId)
+  }
+
+  stopWaitingForBotWork(sessionId: string): void {
+    const wait = this.workWaits.get(sessionId)
+    if (wait?.phase !== 'waiting') return
+    this.workWaits.set(sessionId, { ...wait, phase: 'stopped' })
+    for (const r of this.waitMembers(wait)) this.dropPendingReport(wait.botId, r.id)
+    void this.saveRuntimeNow()
+  }
+
+  private releaseWorkWait(sessionId: string): void {
+    const wait = this.workWaits.get(sessionId)
+    if (!wait) return
+    this.workWaits.delete(sessionId)
+    if (this.pendingReports.has(wait.botId)) this.armReportTimer(wait.botId)
+    void this.saveRuntimeNow()
+  }
+
+  private restoreWorkWaits(waits: BotWorkWait[]): void {
+    for (const wait of waits) {
+      const bot = this.bots.get(wait.botId)
+      if (
+        !bot ||
+        this.botIdOfChat(wait.sessionId) !== bot.id ||
+        !this.coordination(wait.sessionId)?.batchReports
+      )
+        continue
+      const members = this.waitMembers(wait)
+      if (!members.length) continue
+      this.workWaits.set(wait.sessionId, wait)
+      // A crash can leave a terminal request durable before the report queue write.
+      for (const r of members) {
+        if (wait.phase === 'stopped') this.dropPendingReport(bot.id, r.id)
+        else if (BOT_TERMINAL_STATUSES.has(r.status) && this.mayReport(bot, wait.sessionId, r))
+          this.scheduleMainReport(bot, r)
+      }
+      this.reconcileWorkWait(wait)
+    }
+  }
+
+  private waitMembers(wait: BotWorkWait): BotRequest[] {
+    const bot = this.bots.get(wait.botId)
+    if (!bot) return []
+    return Object.keys(wait.revisions)
+      .map((id) => this.requests.get(id))
+      .filter((r): r is BotRequest => !!r && this.waitMember(wait, r) && this.reviewAccess(bot, r))
+  }
+
+  private reconcileWorkWait(wait: BotWorkWait): void {
+    if (this.workWaits.get(wait.sessionId) !== wait) return
+    const members = this.waitMembers(wait)
+    const active = members.some(
+      (r) =>
+        this.waitOutstanding(r) ||
+        this.hasPendingMainReport(r) ||
+        (wait.phase === 'stopped' && !BOT_TERMINAL_STATUSES.has(r.status)),
+    )
+    if (!active || !this.coordination(wait.sessionId)?.batchReports) {
+      this.releaseWorkWait(wait.sessionId)
+    } else if (this.pendingReports.has(wait.botId)) this.armReportTimer(wait.botId)
   }
 
   private reviewService?: WorkReviews
@@ -4582,6 +4752,8 @@ export class BotManager {
 
   private emitRequest(request: BotRequest): void {
     this.syncClock(request)
+    const wait = request.source.sessionId && this.workWaits.get(request.source.sessionId)
+    if (wait && !this.finishingRequests.has(request.id)) this.reconcileWorkWait(wait)
     this.journalService?.observeWork(request)
     if (
       request.acceptance &&
@@ -5191,6 +5363,11 @@ export class BotManager {
           this.deps.emit({ type: 'bot.request', request: this.requestView(request) })
       }
     }
+    if (changes.coordination !== undefined || changes.paused !== undefined || nextGrants !== null) {
+      for (const wait of this.workWaits.values()) {
+        if (wait.botId === botId) this.reconcileWorkWait(wait)
+      }
+    }
     if (changes.coordination !== undefined) this.armApprovalTimer()
     if (changes.coordination !== undefined && this.pendingReports.has(botId))
       this.armReportTimer(botId)
@@ -5539,6 +5716,7 @@ export class BotManager {
     this.clearTemporaryGrantsForBot(botId)
     for (const chat of botChats(bot)) {
       if (chat.sessionId) {
+        this.workWaits.delete(chat.sessionId)
         this.siblingBriefs.delete(chat.sessionId)
         this.siblingOpeningTurns.delete(chat.sessionId)
       }
@@ -6013,6 +6191,7 @@ export class BotManager {
     const rounds = this.unattendedRounds.get(bot.id) ?? 0
     if (
       bot.paused ||
+      this.isWorkWaitStopped(req) ||
       (bot.limits.maxUnattendedRounds !== null && rounds >= bot.limits.maxUnattendedRounds)
     ) {
       await this.escalateTrackedPermission(tracked)
@@ -6042,6 +6221,7 @@ export class BotManager {
       return
     }
 
+    this.onBotTurnStarted(chatSessionId)
     const wakeupText = formatWorkPermissionWakeup(tracked)
     // The chat answers through the permission tools, so the work session gets no turn report.
     const from: FromSession = {
@@ -7076,6 +7256,7 @@ export class BotManager {
 
   /** Clears ephemeral target grants scoped to a session when it closes or resets. */
   clearTemporaryGrantsForSession(sessionId: string): void {
+    this.releaseWorkWait(sessionId)
     const suffix = `::${sessionId}`
     for (const key of this.temporaryGrants.keys()) {
       if (key.endsWith(suffix)) this.temporaryGrants.delete(key)
@@ -16655,22 +16836,21 @@ export class BotManager {
             request.error = null
             request.endedAt = this.now()
             this.readingWorkReply.add(request.id)
-            let summary: string | null
             try {
-              summary = await this.readWorkReply(request)
+              const summary = await this.readWorkReply(request)
+              if (
+                request.sessionId !== null &&
+                this.isStoppingSession(request.targetHostId, request.sessionId)
+              ) {
+                this.suppressedDeliveries.add(request.id)
+                return
+              }
+              if (this.disposed || request.status !== 'delivered') return
+              request.summary = summary
+              await this.markDeliveryStopped(bot, request)
             } finally {
               this.readingWorkReply.delete(request.id)
             }
-            if (
-              request.sessionId !== null &&
-              this.isStoppingSession(request.targetHostId, request.sessionId)
-            ) {
-              this.suppressedDeliveries.add(request.id)
-              return
-            }
-            if (this.disposed || request.status !== 'delivered') return
-            request.summary = summary
-            await this.markDeliveryStopped(bot, request)
           }
         }
       }
@@ -16800,6 +16980,8 @@ export class BotManager {
       }
     } finally {
       this.finishingRequests.delete(request.id)
+      const wait = request.source.sessionId && this.workWaits.get(request.source.sessionId)
+      if (wait) this.reconcileWorkWait(wait)
     }
     if (!scheduled) {
       const latest = this.requests.get(request.id)
@@ -17551,6 +17733,7 @@ export class BotManager {
       if (mode === 'never' || (mode === 'errors' && finished.status !== 'failed')) return false
     }
     if (!this.chatSessionOfRequest(bot, finished) || bot.paused) return false
+    if (this.isWorkWaitStopped(finished)) return false
     const list = this.pendingReports.get(bot.id) ?? []
     const existingIdx = list.findIndex((item) => item.id === finished.id)
     if (existingIdx >= 0) list[existingIdx] = finished
@@ -17593,6 +17776,40 @@ export class BotManager {
 
   private batchWait(r: BotRequest): number {
     const config = this.bots.get(r.botId)?.coordination
+    const parked = r.source.sessionId && this.workWaits.get(r.source.sessionId)
+    if (
+      config?.enabled &&
+      config.batchReports &&
+      parked &&
+      parked.phase === 'waiting' &&
+      this.waitMember(parked, r)
+    ) {
+      if (this.parking.has(parked.sessionId)) return Infinity
+      const peers = this.waitMembers(parked)
+      if (
+        peers.some(
+          (peer) => this.readingWorkReply.has(peer.id) || this.finishingRequests.has(peer.id),
+        )
+      )
+        return Infinity
+      if (
+        peers.some(
+          (peer) =>
+            peer.acceptance?.state === 'blocked' ||
+            peer.status === 'waiting_user' ||
+            peer.status === 'approval_timeout',
+        )
+      )
+        return 0
+      if (!peers.some((peer) => this.waitOutstanding(peer))) return 0
+      if (!config.batchMinutes) return Infinity
+      const first = Math.min(
+        ...peers
+          .filter((peer) => BOT_TERMINAL_STATUSES.has(peer.status) && peer.status !== 'cancelled')
+          .map((peer) => peer.endedAt ?? peer.updatedAt),
+      )
+      return config.batchMinutes * 60_000 - Math.max(0, this.now() - first)
+    }
     if (
       !config?.enabled ||
       !config.batchReports ||
@@ -17663,9 +17880,10 @@ export class BotManager {
         else this.reportingRequests.set(item.id, left)
       }
     }
-    if (this.disposed) return
     for (const item of reportedCandidates) {
       if (this.disposed) return
+      const wait = item.source.sessionId && this.workWaits.get(item.source.sessionId)
+      if (wait && wait.phase === 'stopped') this.reconcileWorkWait(wait)
       const latest = this.requests.get(item.id)
       if (latest && this.canAutoArchiveFinishedWork(latest)) {
         await this.maybeAutoArchiveFinishedWork(latest)
@@ -17674,6 +17892,7 @@ export class BotManager {
   }
 
   private mayReport(bot: Bot, sessionId: string, r: BotRequest): boolean {
+    if (this.isWorkWaitStopped(r)) return false
     return (
       !isCoordinated(r) ||
       (this.requests.get(r.id) === r &&
@@ -17748,6 +17967,7 @@ export class BotManager {
     const mainSessionId = currentBot.mainSessionId
     touched.add(mainSessionId)
 
+    this.onBotTurnStarted(mainSessionId)
     const rounds = this.unattendedRounds.get(botId) ?? 0
     if (
       currentBot.limits.maxUnattendedRounds !== null &&
@@ -17892,6 +18112,7 @@ export class BotManager {
       return
     }
 
+    this.onBotTurnStarted(chatSessionId)
     const rounds = this.unattendedRounds.get(currentBot.id) ?? 0
     if (
       currentBot.limits.maxUnattendedRounds !== null &&

@@ -3,6 +3,7 @@
 // HTTP with JSON responses, stateful sessions for push notifications, and a stateless fallback for
 // direct requests without a session id.
 
+import { harnessOf } from '@shared/agents'
 import { tuttiText } from '@shared/workspace-brand'
 import {
   DEVICE_AUTO_MODE_TOOLS,
@@ -134,7 +135,7 @@ import {
   isBotToolName,
   type BotTools,
 } from '../bots/tools'
-import { COORDINATION_TOOLS } from '../bots/coordination-tools'
+import { COORDINATION_TOOLS, coordinationTools } from '../bots/coordination-tools'
 import { GENUI_TOOL_NAMES, GENUI_TOOLS, isGenUiToolName, type GenUiTools } from '../genui/tools'
 import {
   DECISION_TOOL_NAMES,
@@ -662,7 +663,7 @@ function entry(
   tiered = false,
   toolsRevision = 0,
   isDisabled?: (name: string) => boolean,
-  coordination = false,
+  role?: { coordination: boolean; workWait: boolean },
 ): McpServer[] {
   const keep = (name: string): boolean => !isDisabled?.(name)
   return [
@@ -701,7 +702,7 @@ function entry(
         ...ROUTINE_TOOL_NAMES,
         ...MCP_TOOL_NAMES,
         ...BOT_TOOL_NAMES,
-        ...(coordination ? COORDINATION_TOOLS.map((tool) => tool.name) : []),
+        ...(role?.coordination ? coordinationTools(role.workWait).map((tool) => tool.name) : []),
         ...GENUI_TOOL_NAMES,
         ...DECISION_TOOL_NAMES,
         ...INBOX_TOOL_NAMES,
@@ -1378,6 +1379,7 @@ export class ArtifactService {
 
   /** Resolves the caller session's role and flags for role-scoped MCP tool exposure. */
   private sessionRoleOf(sessionId: string | null): {
+    codex?: boolean
     origin: ToolSessionOrigin | null
     isDerived: boolean
     routineAllowSubsessions?: boolean
@@ -1389,6 +1391,7 @@ export class ArtifactService {
     return {
       origin: info.origin ?? 'user',
       isDerived: info.startedBy !== null,
+      codex: !!info.agentId && harnessOf(info.agentId) === 'codex',
       ...(info.origin === 'routine'
         ? { routineAllowSubsessions: info.routineAllowSubsessions === true }
         : {}),
@@ -1397,14 +1400,20 @@ export class ArtifactService {
 
   private toolRole(sessionId: string | null, caller?: Caller) {
     const role = this.sessionRoleOf(sessionId)
-    const coordination =
+    const policy =
       sessionId !== null &&
       role.origin === 'bot_main' &&
       !role.isDerived &&
       !caller?.external &&
-      !caller?.subagent &&
-      this.deps.sessions.coordination?.(sessionId)?.enabled === true
-    return { ...role, coordination }
+      !caller?.subagent
+        ? this.deps.sessions.coordination?.(sessionId)
+        : null
+    const coordination = policy?.enabled === true
+    return {
+      ...role,
+      coordination,
+      workWait: coordination && policy.batchReports === true && role.codex === true,
+    }
   }
 
   /**
@@ -1579,7 +1588,7 @@ export class ArtifactService {
         grantSessionId !== null
           ? this.isToolDisabledForSession(name, grantSessionId)
           : !STEP_TOOL_NAMES.includes(name) && this.isToolDisabledForSession(name, null),
-      this.toolRole(grantSessionId).coordination,
+      this.toolRole(grantSessionId),
     )
   }
 

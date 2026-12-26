@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -86,5 +87,56 @@ func BenchmarkSelection(b *testing.B) {
 		if err != nil || len(r.Records) != 256 {
 			b.Fatal("incomplete scan")
 		}
+	}
+}
+
+func TestSessionRecords(t *testing.T) {
+	terms := [][]byte{[]byte(`"session"`), []byte(`"request/header"`), []byte(`"usage"`)}
+	lines := []string{
+		`{"type":"session","seedLength":2}`,
+		`{"type":"request\/header","data":{"header":{}}}`,
+		`{"type":"assistant/attempt","data":{"\u0075sage":{"inputTokens":1}}}`,
+		`{"timestamp":"2026-01-02T01:02:03Z","type":"response_item","payload":{},"type":"session"}`,
+		`{"type":"assistant/message","data":{"usage":{"inputTokens":2}}}`,
+	}
+	const start = 123
+	input := strings.Repeat(`{"type":"tool","text":"unrelated"}`+"\n", 100) + strings.Join(lines, "\r\n") + "\r\n"
+	end := start + int64(len(input))
+	result, err := scan(strings.NewReader(input), start, end, "session", terms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Records) != len(lines) || result.Offset != end {
+		t.Fatalf("got %+v", result)
+	}
+	for i, line := range lines {
+		record := result.Records[i]
+		if record.Text != line || record.End != start+int64(strings.Index(input, line)+len(line)+2) {
+			t.Fatalf("wrong line or offset: %+v", record)
+		}
+	}
+}
+
+func TestPiMessageText(t *testing.T) {
+	payload := strings.Repeat(`body\n"escaped"`+" \u6587\u672c ", 16000)
+	quoted, err := json.Marshal(payload + "\\")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := `{"message":{"content":[{"type":"text","text":`
+	suffix := `}],"usage":{"input":7,"output":8,"cost":{"total":0.25}}}}`
+	first := prefix + string(quoted) + suffix
+	broken := prefix + `"\q` + strings.Repeat("x", 9000) + `"` + suffix
+	input := first + "\r\n" + broken + "\n" + first
+	result, err := scan(strings.NewReader(input), 0, int64(len(input)), "pi", [][]byte{[]byte(`"usage"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []record{
+		{int64(len(first) + 2), prefix + `""` + suffix},
+		{int64(len(first) + len(broken) + 3), broken},
+	}
+	if !slices.Equal(result.Records, want) || result.Offset != want[1].End {
+		t.Fatal("lost usage, changed invalid JSON, or counted an incomplete line")
 	}
 }

@@ -1560,6 +1560,70 @@ describe('a turn', () => {
     expect((await prompt).stopReason).toBe('cancelled')
   })
 
+  it('interrupts only a live, isolated Tutti wait on the prompted Codex thread', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const prompt = connection.prompt('thread-1', [{ type: 'text', text: 'plan' }])
+    await until(() => server.sent('turn/start').length === 1)
+    const at = { threadId: 'thread-1', turnId: 'turn-1' }
+    server.notify('turn/started', { threadId: at.threadId, turn: turn(at.turnId) })
+    const item = {
+      type: 'mcpToolCall',
+      id: 'w',
+      server: 'kettu',
+      tool: 'wait_for_bot_work',
+      arguments: {},
+    }
+    server.notify('item/started', { ...at, item: { ...item, server: 'other' } })
+    await tick()
+    await expect(connection.parkBotTurn(at.threadId, vi.fn())).rejects.toThrow()
+    server.notify('item/completed', { ...at, item: { ...item, server: 'other' } })
+    server.notify('item/started', { ...at, item })
+    const dispatch = { ...item, id: 's', tool: 'start_session' }
+    server.notify('item/started', { ...at, item: dispatch })
+    await tick()
+    await expect(connection.parkBotTurn(at.threadId, vi.fn())).rejects.toThrow()
+    expect(server.sent('turn/interrupt')).toHaveLength(0)
+    server.notify('item/completed', { ...at, item: dispatch })
+    await tick()
+    const ready = vi.fn()
+    await connection.parkBotTurn(at.threadId, ready)
+    expect(ready).toHaveBeenCalledExactlyOnceWith(item.id)
+    expect(server.sent('turn/interrupt')).toEqual([at])
+    server.notify('turn/completed', { threadId: at.threadId, turn: turn(at.turnId, 'interrupted') })
+    expect((await prompt).stopReason).toBe('cancelled')
+    await expect(connection.parkBotTurn(at.threadId, vi.fn())).rejects.toThrow()
+    expect(server.sent('turn/start')).toHaveLength(1)
+  })
+
+  it('joins an HTTP wait that arrives before its stdio start without touching a later turn', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const prompt = connection.prompt('thread-1', [{ type: 'text', text: 'go' }])
+    await until(() => server.sent('turn/start').length === 1)
+    const at = { threadId: 'thread-1', turnId: 'turn-1' }
+    server.notify('turn/started', { threadId: at.threadId, turn: turn(at.turnId) })
+    await tick()
+    const ready = vi.fn()
+    const parked = connection.parkBotTurn(at.threadId, ready)
+    expect(server.sent('turn/interrupt')).toHaveLength(0)
+    server.notify('item/started', {
+      ...at,
+      item: {
+        type: 'mcpToolCall',
+        id: 'w',
+        server: 'kettu',
+        tool: 'wait_for_bot_work',
+        arguments: {},
+      },
+    })
+    await parked
+    expect(ready).toHaveBeenCalledExactlyOnceWith('w')
+    expect(server.sent('turn/interrupt')).toEqual([at])
+    server.notify('turn/completed', { threadId: at.threadId, turn: turn(at.turnId, 'interrupted') })
+    await prompt
+  })
+
   it('rejects the turn of a connection that closed', async () => {
     const { server, connection } = await connect()
     await connection.newSession('/project')

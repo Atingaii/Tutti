@@ -8,7 +8,7 @@
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { defineConfig, normalizePath, type Plugin } from 'vite'
+import { defineConfig, normalizePath, type Plugin, type Rolldown } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { cn } from 'cn/vite'
@@ -31,6 +31,51 @@ import {
 } from './src/shared/artifact-policy'
 
 const source = (file: string): string => fileURLToPath(new URL(file, import.meta.url))
+
+// Group static imports needed by exactly the same startup entries. Following
+// dynamic imports here would also fetch editors and viewers at sign-in.
+function workspaceChunks(): Rolldown.OutputOptions {
+  const entries = [
+    'web/workspace/entry.tsx',
+    'web/workspace/account-page.tsx',
+    'web/workspace/management-page.tsx',
+    'web/workspace/prepare.ts',
+    'web/workspace/locale-resources.ts',
+    'web/workspace/start.tsx',
+    'web/launch.ts',
+    'web/virtual-frames.ts',
+    'app/bootstrap.ts',
+    'app/render.tsx',
+  ]
+  const consumers = new Map<string, number>()
+  return {
+    // Modules read the browser bridge and current locale during evaluation.
+    strictExecutionOrder: true,
+    codeSplitting: {
+      groups: [
+        {
+          debugName: 'workspace',
+          includeDependenciesRecursively: false,
+          name(id, context) {
+            if (!consumers.size) {
+              const visit = (file: string, bit: number) => {
+                const mask = consumers.get(file) ?? 0
+                if (mask & bit) return
+                consumers.set(file, mask | bit)
+                for (const dep of context.getModuleInfo(file)?.importedIds ?? []) visit(dep, bit)
+              }
+              entries.forEach((file, index) =>
+                visit(normalizePath(source('src/renderer/src/' + file)), 1 << index),
+              )
+            }
+            const mask = consumers.get(id)
+            return mask && /\.[cm]?[jt]sx?$/.test(id) ? 'workspace-' + mask.toString(36) : null
+          },
+        },
+      ],
+    },
+  }
+}
 
 // The page says hello with the version of Tutti it ships with, as the desktop app does.
 const { version } = JSON.parse(readFileSync(source('package.json'), 'utf8')) as { version: string }
@@ -290,6 +335,7 @@ export default defineConfig(({ mode }) => {
           : undefined,
     },
     build: {
+      ...(workspace && { rolldownOptions: { output: workspaceChunks() } }),
       outDir: source(
         workspace
           ? 'out/web-workspace'

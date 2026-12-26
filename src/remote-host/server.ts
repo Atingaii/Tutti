@@ -1522,7 +1522,10 @@ class DeviceSession {
     })
     this.downloads = new Downloads({
       channel: { send: (message) => this.outbox.push(message) },
-      transport: { buffered: () => this.outbox.buffered(), drained: () => this.outbox.drained() },
+      transport: {
+        buffered: (id) => this.outbox.buffered(id),
+        drained: () => this.outbox.drained(),
+      },
       send: (message) => this.send(message),
       failed: (reason) => options.log('warn', `Device ${device.id}'s download failed: ${reason}`),
       ...(this.resumable ? { highWater: IN_FLIGHT_BYTES } : {}),
@@ -2743,7 +2746,13 @@ class DeviceSession {
             const deflated = deflateRawSync(raw)
             const useDeflate = deflated.length < raw.length
             const payload = useDeflate ? deflated : raw
-            const { stream } = this.downloads.open(bytesSource(payload))
+            const { stream, finished } = this.downloads.open(bytesSource(payload))
+            this.outbox.trackRead(
+              this.pendingRequests.get(response.id)?.method,
+              stream,
+              payload.length,
+              finished,
+            )
             const header: ResponseStream = {
               type: 'response.stream',
               id: response.id,

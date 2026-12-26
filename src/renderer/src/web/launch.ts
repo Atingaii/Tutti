@@ -24,6 +24,7 @@ import type { WebSettings } from './settings'
 
 export interface LaunchOptions {
   dial: Dial
+  managedRoster?: boolean
   /** The routes to the host the link races and moves between; `dial` alone when absent. */
   routes?: () => LinkRoute[]
   bulk?: Dial
@@ -82,6 +83,7 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
   let known = options.known
   const link = new HostLink({
     dial: options.dial,
+    managedRoster: options.managedRoster,
     ...(options.bulk ? { bulk: options.bulk } : {}),
     routes:
       options.routes ??

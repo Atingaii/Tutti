@@ -2081,6 +2081,326 @@ describe('Bot acceptance and execution order', () => {
     expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
   })
 
+  it('parks only for authorized live work and persists one batch across a restart', async () => {
+    const park = (h.bridge.parkBotTurn = vi.fn(async () => {}))
+    await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+    await expect(manager.waitForBotWork(sessionId)).rejects.toThrow()
+    const a = await manager.dispatch({ ...job('A'), acceptance: requirements })
+    const b = await manager.dispatch({ ...job('B'), acceptance: requirements })
+    await manager.dispatch({ ...job('Draft'), after: a.id, afterRequirement: 'accepted' })
+    await expect(manager.waitForBotWork('other')).rejects.toThrow()
+    expect(park).not.toHaveBeenCalled()
+    await manager.waitForBotWork(sessionId)
+    await expect(manager.waitForBotWork(sessionId)).rejects.toThrow()
+    expect(park).toHaveBeenCalledExactlyOnceWith(sessionId)
+    const count = h.sentMessages.length
+    await finish(a.sessionId!)
+    await h.disposeAll()
+    // Simulate a crash after the ledger write but before the pending report was saved.
+    const file = path.join(dir, 'state', 'bots-runtime.json')
+    const runtime = JSON.parse(await readFile(file, 'utf8'))
+    await writeFile(file, JSON.stringify({ ...runtime, pendingReports: {} }))
+    h.bridge.workState = () => ({
+      status: 'running',
+      permissionCount: 0,
+      workPending: true,
+      lastTurnEndedAt: null,
+      error: null,
+    })
+    manager = h.makeManager()
+    await manager.load()
+    expect(manager.isWaitingForBotWork(sessionId)).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    expect(h.sentMessages).toHaveLength(count)
+    const worker = (await manager.workOf(botId)).find((r) => r.id === b.id)!.sessionId!
+    expect(worker).toBeTruthy()
+    await finish(worker)
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+    expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+    expect(h.sentMessages.at(-1)?.text).toContain(a.id)
+    expect(h.sentMessages.at(-1)?.text).toContain(b.id)
+    await finish(worker)
+    await h.disposeAll()
+    manager = h.makeManager()
+    await manager.load()
+    expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    expect(h.sentMessages).toHaveLength(count + 1)
+  })
+
+  it('does not park for a disabled policy, revoked access or a failed interruption', async () => {
+    const park = (h.bridge.parkBotTurn = vi.fn(async () => {
+      throw new Error('unsupported')
+    }))
+    await manager.update(botId, { coordination: { enabled: true } })
+    await manager.dispatch({ ...job(), acceptance: requirements })
+    await expect(manager.waitForBotWork(sessionId)).rejects.toThrow()
+    expect(park).not.toHaveBeenCalled()
+    await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+    await expect(manager.waitForBotWork(sessionId)).rejects.toThrow('unsupported')
+    expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+    await manager.update(botId, { grants: [] })
+    await expect(manager.waitForBotWork(sessionId)).rejects.toThrow()
+    expect(park).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a manual stop across restart without suppressing a subsequent user turn', async () => {
+    h.bridge.parkBotTurn = async () => {}
+    await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+    const a = await manager.dispatch({ ...job(), acceptance: requirements })
+    await manager.waitForBotWork(sessionId)
+    manager.stopWaitingForBotWork(sessionId)
+    expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+    const count = h.sentMessages.length
+    await h.disposeAll()
+    h.bridge.workState = () => ({
+      status: 'running',
+      permissionCount: 0,
+      workPending: true,
+      lastTurnEndedAt: null,
+      error: null,
+    })
+    manager = h.makeManager()
+    await manager.load()
+    await finish(a.sessionId!)
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    expect(h.sentMessages).toHaveLength(count)
+    manager.onMainUserMessage(sessionId)
+    const b = await manager.dispatch({ ...job('B'), acceptance: requirements })
+    await manager.waitForBotWork(sessionId)
+    manager.onMainUserMessage(sessionId)
+    expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+    await finish(b.sessionId!)
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+  })
+
+  it('keeps a manual stop until overlapping replies have both settled across restart', async () => {
+    h.bridge.parkBotTurn = async () => {}
+    await manager.update(botId, {
+      coordination: { enabled: true, batchReports: true },
+      limits: { maxConcurrent: 2 },
+    })
+    const a = await manager.dispatch({ ...job('A'), level: 'read', acceptance: requirements })
+    const b = await manager.dispatch({ ...job('B'), level: 'read', acceptance: requirements })
+    await manager.waitForBotWork(sessionId)
+    manager.stopWaitingForBotWork(sessionId)
+    const count = h.sentMessages.length
+    const reading = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<string>()
+    h.bridge.readLatestReply = async (id) => {
+      if (id !== a.sessionId) return 'B finished'
+      reading.resolve()
+      return reply.promise
+    }
+    const first = finish(a.sessionId!)
+    await reading.promise
+    await finish(b.sessionId!)
+    reply.resolve('A finished')
+    await first
+    await h.disposeAll()
+    manager = h.makeManager()
+    await manager.load()
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    expect(h.sentMessages).toHaveLength(count)
+  })
+
+  it('honors Stop while a restored batch is delivering to another chat', async () => {
+    h.bridge.parkBotTurn = async () => {}
+    await manager.update(botId, {
+      coordination: { enabled: true, batchReports: true },
+      limits: { maxConcurrent: 2 },
+    })
+    const sibling = await manager.openSiblingChat({
+      callerSessionId: sessionId,
+      title: 'Check',
+      brief: 'Verify the rollout',
+      startTurn: false,
+    })
+    await h.disposeAll()
+    manager = h.makeManager({ reportDebounceMs: 60_000 })
+    await manager.load()
+    for (const id of [sessionId, sibling.sessionId]) {
+      const r = await manager.dispatch({
+        ...job(),
+        source: { kind: 'main', sessionId: id },
+        level: 'read',
+        acceptance: requirements,
+      })
+      await manager.waitForBotWork(id)
+      await finish(r.sessionId!)
+    }
+    await h.disposeAll()
+    const send = h.bridge.sendMessage
+    h.bridge.sendMessage = async (id, content, options) => {
+      if (id === sibling.sessionId) manager.stopWaitingForBotWork(sessionId)
+      await send(id, content, options)
+    }
+    const count = h.sentMessages.length
+    manager = h.makeManager()
+    await manager.load()
+    await vi.waitFor(() => expect(h.sentMessages.length).toBeGreaterThan(count))
+    expect(h.sentMessages.slice(count).map((m) => m.sessionId)).toEqual([sibling.sessionId])
+  })
+
+  it.each([false, true])(
+    'routes a worker question once during a wait (stopped %s)',
+    async (stopped) => {
+      h.bridge.parkBotTurn = async () => {}
+      h.bridge.addBotWorkRequestEntry = vi.fn(async () => 'entry')
+      await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+      const a = await manager.dispatch({ ...job(), acceptance: requirements })
+      await manager.waitForBotWork(sessionId)
+      if (stopped) manager.stopWaitingForBotWork(sessionId)
+      const snapshot: Parameters<BotManager['onWorkPermissionRequested']>[0] = {
+        botId,
+        workSessionId: a.sessionId!,
+        requestId: 'question',
+        toolEntryId: 'check',
+        toolTitle: 'Check version',
+        toolKind: 'read',
+        agentId: a.agentId,
+        hostId: null,
+        hostName: 'Local',
+        projectPath: a.projectPath,
+        locations: [],
+        requiresUser: false,
+        reason: 'question',
+        permission: {
+          requestId: 'question',
+          options: [],
+          risk: 'risky',
+          questions: [
+            {
+              header: 'Version',
+              question: 'Which tag?',
+              secret: false,
+              allowsText: true,
+              multiSelect: false,
+              options: [],
+            },
+          ],
+        },
+      }
+      await manager.onWorkPermissionRequested(snapshot)
+      await manager.onWorkPermissionRequested(snapshot)
+      expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+      expect(h.workReports).toHaveLength(stopped ? 0 : 1)
+      expect(h.bridge.addBotWorkRequestEntry).toHaveBeenCalledTimes(stopped ? 1 : 0)
+      await expect(manager.waitForBotWork(sessionId)).rejects.toThrow()
+      if (stopped) {
+        const count = h.sentMessages.length
+        await finish(a.sessionId!)
+        await new Promise((resolve) => setTimeout(resolve, 35))
+        expect(h.sentMessages).toHaveLength(count)
+      }
+    },
+  )
+
+  it('holds a terminal report until the second proof is durable and the interruption acknowledged', async () => {
+    const acknowledged = Promise.withResolvers<void>()
+    h.bridge.parkBotTurn = () => acknowledged.promise
+    await manager.update(botId, {
+      coordination: { enabled: true, batchReports: true },
+      limits: { maxConcurrent: 3 },
+    })
+    const a = await manager.dispatch({ ...job('Checked'), level: 'read', acceptance: requirements })
+    const b = await manager.dispatch({ ...job('Plain'), level: 'read' })
+    const count = h.sentMessages.length
+    const parked = manager.waitForBotWork(sessionId)
+    const proof = Promise.withResolvers<void>()
+    const read = h.bridge.readBotProof!
+    h.bridge.readBotProof = async (query) => {
+      await proof.promise
+      return read(query)
+    }
+    const finalizing = finish(a.sessionId!)
+    await finish(b.sessionId!)
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    expect(h.sentMessages).toHaveLength(count)
+    acknowledged.resolve()
+    await parked
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    expect(h.sentMessages).toHaveLength(count)
+    proof.resolve()
+    await finalizing
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+    expect(h.sentMessages.at(-1)?.text).toContain(a.id)
+    expect(h.sentMessages.at(-1)?.text).toContain(b.id)
+    expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+  })
+
+  it.each(['cancel', 'disable', 'pause'])(
+    'releases a parked batch on %s without a timer wake',
+    async (action) => {
+      h.bridge.parkBotTurn = async () => {}
+      await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+      const r = await manager.dispatch({ ...job(), acceptance: requirements })
+      const count = h.sentMessages.length
+      await manager.waitForBotWork(sessionId)
+      if (action === 'cancel') await manager.cancelRequest(r.id)
+      if (action === 'disable') await manager.update(botId, { coordination: { enabled: false } })
+      if (action === 'pause') await manager.setPaused(botId, true)
+      expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+      expect(h.sentMessages).toHaveLength(count)
+      await finish(r.sessionId!)
+      if (action === 'disable') {
+        await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+        expect(h.sentMessages.at(-1)?.text).not.toContain('review_bot_work')
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 35))
+        expect(h.sentMessages).toHaveLength(count)
+      }
+    },
+  )
+
+  it('claims a just-finished pending batch once and refuses a replay after delivery', async () => {
+    const hold = Promise.withResolvers<void>()
+    h.bridge.parkBotTurn = () => hold.promise
+    await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+    const a = await manager.dispatch({ ...job(), acceptance: requirements })
+    const count = h.sentMessages.length
+    await finish(a.sessionId!)
+    await Promise.all([
+      manager.waitForBotWork(sessionId),
+      new Promise<void>((resolve) => setTimeout(resolve, 35)).then(() => {
+        hold.resolve()
+        expect(h.sentMessages).toHaveLength(count)
+      }),
+    ])
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+    await expect(manager.waitForBotWork(sessionId)).rejects.toThrow()
+  })
+
+  it('includes failures in one wake and respects the unattended round limit', async () => {
+    h.bridge.parkBotTurn = async () => {}
+    await manager.update(botId, {
+      coordination: { enabled: true, batchReports: true },
+      limits: { maxUnattendedRounds: 1, maxConcurrent: 3 },
+    })
+    const a = await manager.dispatch({ ...job('A'), level: 'read', acceptance: requirements })
+    const b = await manager.dispatch({ ...job('B'), level: 'read', acceptance: requirements })
+    const count = h.sentMessages.length
+    await manager.waitForBotWork(sessionId)
+    await manager.onLocalSessionUpdate({
+      sessionId: a.sessionId!,
+      status: 'failed',
+      permissionCount: 0,
+      error: 'Check failed',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    expect(h.sentMessages).toHaveLength(count)
+    await finish(b.sessionId!)
+    await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+    expect(h.sentMessages.at(-1)?.text).toContain('Check failed')
+    expect(h.sentMessages.at(-1)?.text).toContain(b.id)
+    const c = await manager.dispatch({ ...job('C'), level: 'read', acceptance: requirements })
+    await manager.waitForBotWork(sessionId)
+    await finish(c.sessionId!)
+    await vi.waitFor(() => expect(manager.isWaitingForBotWork(sessionId)).toBe(false))
+    expect(h.sentMessages).toHaveLength(count + 1)
+    expect(h.notices).toHaveLength(1)
+  })
+
   it('batches independent delivery reports without waiting for the dependent draft', async () => {
     await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
     const a = await manager.dispatch({ ...job('A'), acceptance: requirements })

@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from 'react'
 import { themeAssetUrl } from '@shared/theme-protocol'
-import { isWeb } from './platform'
+
+// The account shell may render icons before the workspace installs its browser bridge.
+const isWeb = () => window.tutti?.client === 'web'
 
 interface CachedWebAsset {
   themeId: string
@@ -65,7 +67,7 @@ export function getThemeAssetUrlSync(
   revision: number,
 ): string | null {
   if (!themeId || !asset) return null
-  if (!isWeb) return themeAssetUrl(themeId, asset, revision)
+  if (!isWeb()) return themeAssetUrl(themeId, asset, revision)
   return webAssets.get(cacheKey(themeId, asset, revision))?.blobUrl ?? null
 }
 
@@ -76,7 +78,7 @@ export async function resolveThemeAssetUrl(
   revision: number,
 ): Promise<string | null> {
   if (!themeId || !asset) return null
-  if (!isWeb) return themeAssetUrl(themeId, asset, revision)
+  if (!isWeb()) return themeAssetUrl(themeId, asset, revision)
   const loaded = await fetchWebAsset(themeId, asset, revision)
   return loaded?.blobUrl ?? null
 }
@@ -116,7 +118,7 @@ export function useThemeAssetUrl(
   const [loaded, setLoaded] = useState<{ key: string; url: string | null }>({ key: '', url: null })
 
   useEffect(() => {
-    if (!isWeb || !themeId || !asset || !key || syncUrl) return
+    if (!isWeb() || !themeId || !asset || !key || syncUrl) return
     let cancelled = false
     void resolveThemeAssetUrl(themeId, asset, revision).then((url) => {
       if (!cancelled) setLoaded({ key, url })
@@ -127,6 +129,6 @@ export function useThemeAssetUrl(
   }, [themeId, asset, revision, key, syncUrl])
 
   if (!key) return null
-  if (!isWeb || syncUrl) return syncUrl
+  if (!isWeb() || syncUrl) return syncUrl
   return loaded.key === key ? loaded.url : null
 }

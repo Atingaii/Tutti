@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
 import { createZstdDecompress } from 'node:zlib'
 import type { FileCursor } from './model'
-import { selectLines, type CodexFilter } from './native'
+import { selectLines, type LineFilter } from './native'
 
 /** The bytes before a cursor's offset that must still match for the file to count as appended. */
 export const TAIL_BYTES = 4096
@@ -180,9 +180,10 @@ export async function resumeOffset(
 }
 
 export interface EachLineOptions {
-  /** Only lines holding these bytes are decoded and passed on; the rest are skipped unread. */
-  contains?: string | readonly string[]
-  codex?: CodexFilter
+  /** A single byte search stays in Node to avoid starting a process. */
+  contains?: string
+  /** Pi needs usage metadata only. The helper can omit large message text values. */
+  filter?: LineFilter
   signal?: AbortSignal
 }
 
@@ -196,10 +197,7 @@ export async function eachLine(
   line: (text: string, end: number) => void,
   options: EachLineOptions = {},
 ): Promise<number> {
-  // A single Buffer.indexOf already skips the payload without decoding or IPC.
-  const needle = typeof options.contains === 'string' ? Buffer.from(options.contains) : null
-  const terms = typeof options.contains === 'string' ? undefined : options.contains
-  const filter = terms ? { kind: 'contains' as const, terms } : options.codex
+  const { filter } = options
   if (filter && source.file && source.length !== null) {
     const selected = await selectLines(source.file, start, source.length, filter, options.signal)
     if (selected) {
@@ -211,7 +209,12 @@ export async function eachLine(
       return selected.offset
     }
   }
-  const needles = terms?.map((term) => Buffer.from(term))
+  const needle = options.contains === undefined ? null : Buffer.from(options.contains)
+  // Session records can have escaped keys. The fallback must decode every line.
+  const needles =
+    filter?.kind === 'contains' || filter?.kind === 'pi'
+      ? filter.terms.map((term) => Buffer.from(term))
+      : undefined
   let carry: Buffer | null = null
   // The file offset of carry's first byte, or of the next chunk when there is no carry.
   let base = start

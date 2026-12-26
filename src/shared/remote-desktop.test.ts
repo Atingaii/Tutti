@@ -189,6 +189,53 @@ describe('remote-desktop protocol codecs & validators', () => {
     ).toBe(false)
   })
 
+  it('owns split headers and payloads even when a Node stream reuses its input buffer', () => {
+    const packet: RemoteDesktopVideoPacket = {
+      kind: 'jpeg',
+      displayIndex: 15,
+      cursorIncluded: true,
+      hardwareEncoded: false,
+      seq: 0xffffffff,
+      timestampUs: Number.MAX_SAFE_INTEGER,
+      width: 65535,
+      height: 0,
+      payload: Uint8Array.of(0xff, 0xd8, 0x42, 0xff, 0xd9),
+    }
+    const frame = encodeRemoteDesktopVideoFrame(packet)
+    const scratch = Buffer.alloc(frame.length + 11).subarray(7)
+    scratch.set(frame)
+    const exact = decodeRemoteDesktopVideoFrame(scratch.subarray(0, frame.length))
+    scratch.fill(0)
+    expect(exact).toEqual(packet)
+
+    for (let split = 0; split <= frame.length; split++) {
+      const decoder = new RemoteDesktopVideoStreamDecoder()
+      scratch.set(frame)
+      const first = decoder.push(scratch.subarray(0, split))
+      scratch.fill(0)
+      expect(decoder.hasTrailingBytes()).toBe(split > 0 && split < frame.length)
+      scratch.set(frame.subarray(split))
+      const second = decoder.push(scratch.subarray(0, frame.length - split))
+      scratch.fill(0)
+      expect(first).toEqual({ ok: true, packets: split === frame.length ? [packet] : [] })
+      expect(second).toEqual({ ok: true, packets: split === frame.length ? [] : [packet] })
+      expect(decoder.hasTrailingBytes()).toBe(false)
+    }
+  })
+
+  it('rejects an unsafe timestamp after a complete packet and stays failed', () => {
+    const frame = new Uint8Array(REMOTE_DESKTOP_VIDEO_HEADER_BYTES)
+    frame.set([REMOTE_DESKTOP_VIDEO_PROTOCOL_VERSION, RemoteDesktopFrameKindByte.H264_CONFIG])
+    const chunk = new Uint8Array(frame.length * 2)
+    chunk.set(frame)
+    chunk.set(frame, frame.length)
+    new DataView(chunk.buffer).setBigUint64(frame.length + 8, 1n << 53n)
+    const decoder = new RemoteDesktopVideoStreamDecoder()
+    expect(decoder.push(chunk)).toMatchObject({ ok: false, code: 'protocol_error' })
+    expect(decoder.hasTrailingBytes()).toBe(false)
+    expect(decoder.push(frame)).toMatchObject({ ok: false, code: 'protocol_error' })
+  })
+
   it('round-trips 4-byte BE UTF-8 JSON rd/control messages and rejects invalid frames', () => {
     const m1 = { type: 'session.start', viewerId: 'v1', mode: 'control', quality: 'auto' }
     const m2 = { type: 'input', event: { kind: 'text', text: '你好世界 🚀' } }

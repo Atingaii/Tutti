@@ -5,6 +5,7 @@
 import type { AgentAccount, PlanLimit } from '@shared/agent-host'
 import { providerModelEffortLevels } from '@shared/agent-providers'
 import type { ContextEstimates } from '@shared/context'
+import { kettuGatewayCallOf } from '@shared/mcp-call'
 import type { Platform } from '@shared/platform'
 import type { ConfigOption, PermissionOption, SideChatStep, TokenTotals } from '@shared/thread'
 import {
@@ -13,6 +14,8 @@ import {
   type ProgramOptions,
   type ProgramRun,
 } from '../adapter-install'
+import { WAIT_FOR_BOT_WORK } from '../bots/coordination-tools'
+import { SERVICE_NAME } from '../service-name'
 import type { LaunchSpec } from '../catalog'
 import {
   AgentRequestError,
@@ -217,6 +220,8 @@ const GOAL_CONTINUATION = 'Continue working toward the active goal.'
 /** What Codex's own client sends when the user chooses to implement a proposed plan. */
 const IMPLEMENT_PLAN = 'Implement the plan.'
 const PLAN_OPTION = { implement: 'implement', keepPlanning: 'keep_planning' } as const
+// The local MCP request can beat item/started over the separate app-server pipe.
+const BOT_WAIT_NOTIFICATION_MS = 1_000
 const MCP_STARTUP_TIMEOUT_MS = 30_000
 // A thread opened after this long reads the models again, in the background.
 const MODELS_REREAD_MS = 60_000
@@ -631,6 +636,9 @@ interface Prompting {
 
 interface Running {
   id: string
+  tools?: Set<string>
+  waitCall?: string
+  waitStarted?: () => void
   usage: TokenUsageBreakdown | null
   error: TurnError | null
 }
@@ -3007,6 +3015,29 @@ export class CodexConnection implements AgentConnection {
       case 'item/started':
       case 'item/completed': {
         const item = p.item as ThreadItem
+        const running = this.threads.get(threadId)?.running
+        if (
+          running &&
+          running.id === p.turnId &&
+          (isToolResultItem(item) || item.type === 'contextCompaction')
+        ) {
+          if (method === 'item/started') {
+            ;(running.tools ??= new Set()).add(item.id)
+            if (
+              item.type === 'mcpToolCall' &&
+              item.server === SERVICE_NAME &&
+              (item.tool === WAIT_FOR_BOT_WORK ||
+                kettuGatewayCallOf(`mcp__${SERVICE_NAME}__${item.tool}`, item.arguments)?.tool ===
+                  WAIT_FOR_BOT_WORK)
+            ) {
+              running.waitCall = item.id
+              running.waitStarted?.()
+            }
+          } else {
+            running.tools?.delete(item.id)
+            if (running.waitCall === item.id) delete running.waitCall
+          }
+        }
         for (const child of childThreads(item)) {
           this.learnChild(child, threadId)
         }
@@ -3254,6 +3285,7 @@ export class CodexConnection implements AgentConnection {
     const record = this.thread(threadId)
     const running = record.running?.id === turn.id ? record.running : null
     record.running = null
+    running?.waitStarted?.()
     record.activeTurnSandbox = null
     record.lastCompletedTurnId = turn.status === 'completed' && turn.id ? turn.id : null
     if (record.deferredModeSync) {
@@ -3727,6 +3759,37 @@ export class CodexConnection implements AgentConnection {
       }
       throw this.toError(error)
     }
+  }
+
+  /** A late MCP request must never interrupt a replacement turn or a parallel dispatch. */
+  async parkBotTurn(sessionId: string, ready: (callId: string) => void): Promise<void> {
+    const record = this.threads.get(sessionId)
+    const running = record?.running
+    if (running && !running.waitCall && !running.tools?.size && !running.waitStarted) {
+      const started = Promise.withResolvers<void>()
+      running.waitStarted = started.resolve
+      const timer = setTimeout(started.resolve, BOT_WAIT_NOTIFICATION_MS)
+      try {
+        await started.promise
+      } finally {
+        clearTimeout(timer)
+        delete running.waitStarted
+      }
+    }
+    if (
+      !running?.waitCall ||
+      record?.running !== running ||
+      running.tools?.size !== 1 ||
+      !running.tools.has(running.waitCall) ||
+      record?.prompting?.turnId !== running.id ||
+      record.prompting.cancel ||
+      record.hidden ||
+      this.parents.has(sessionId)
+    ) {
+      throw new Error('Only an isolated wait in the current Codex turn can end it.')
+    }
+    ready(running.waitCall)
+    await this.interrupt(sessionId, running.id)
   }
 
   async cancel(sessionId: string): Promise<void> {

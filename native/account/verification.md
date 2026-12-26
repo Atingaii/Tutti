@@ -1,4 +1,73 @@
-# Account HTTP coverage
+# Account HTTP verification
+
+## Distribution and repeat polls in 0.1.131
+
+The original account suite passed 56 tests. The updated suite passed 59 tests both in
+Node and with the distribution worker enabled through a local test preload. The preload
+provided the built binary and an unsigned synthetic installer. It preserved each test's
+injected release, mail, OAuth and marketplace providers.
+
+The [distribution check](./check-distribution.mjs) compares complete decoded bodies
+and statuses from the same fixtures across Node, the production Go binary, a missing
+binary, an unsafe file mode and a broken pipe protocol. It covers operator and member
+directory access, account disablement, external SQLite revocation, gzip opt-out,
+conditional GET, atomic installer changes and removal. During a 96-request burst it
+suspends the child, checks 32 current workspace reads, 32 conditional hits and 32 denials,
+then checks that a replacement child starts after the cooldown. No test needs a live
+credential or external service.
+
+### Run the comparison
+
+From the repository root on Linux, build a worker for this machine as described in
+[the deployment notes](./README.md). The `stage` variable below names that private
+staging directory. The comparison uses the account modules at `a5b755f2c` as its baseline.
+
+```sh
+mkdir "$stage/base"
+for module in account-service management identity avatars registration relay-pool
+do
+  git show "a5b755f2c:tools/workspace/$module.mjs" > "$stage/base/$module.mjs"
+done
+node --test --test-concurrency=1 tools/workspace/account-service.test.mjs
+node native/account/check-distribution.mjs "$stage/tutti-account"
+for size in 1 40
+do
+  node native/account/polls.mjs "$stage/tutti-account" "$stage/base/account-service.mjs" "$size"
+done
+```
+
+### Observed results
+
+The [poll benchmark](./polls.mjs) ran on Linux arm64 with Node 24.22.2 and Go 1.27.5.
+The HTTP client, account services and worker shared one CPU on a busy machine. After a
+warm-up the order reversed each round. Each cell is the median and range in milliseconds
+across seven batches of 96 loopback requests at concurrency four. All 16,128 measured
+responses passed status and byte checks. The original service always sends full rosters.
+The conditional case replays the current tag where available. The full case omits it.
+
+| Request                     | Machines |                  Original |           Node fallback |            Node with Go |
+| --------------------------- | -------: | ------------------------: | ----------------------: | ----------------------: |
+| Conditional roster          |        1 |   77.02 (69.19 to 109.40) | 48.39 (42.49 to 145.13) |  51.56 (43.48 to 74.40) |
+| Conditional roster          |       40 |   95.01 (81.19 to 174.50) |  47.80 (43.31 to 76.35) |  51.43 (42.99 to 81.70) |
+| Full roster                 |       40 |   95.81 (79.68 to 122.05) |  60.86 (55.49 to 72.65) | 90.90 (73.91 to 186.13) |
+| Workspace directory         |       40 | 110.95 (106.20 to 121.92) | 86.68 (65.10 to 172.38) |  69.65 (64.58 to 99.18) |
+| Internal grant verification |       40 |    70.57 (63.60 to 87.88) |  53.08 (45.64 to 80.90) |  50.84 (47.53 to 82.24) |
+
+The shared Node changes account for the repeat-poll gains. A separate CPU profile
+showed 347 baseline signature-verification samples versus two in Node and one with
+Go enabled. Preparing SQL statements in management accounted for 133 baseline samples
+and none in the two new modes. Socket writes and the HTTP client still occupied the
+same core. These local timings include client overhead and exclude TLS, Nginx and WAN
+latency. The workspace measurement covers the directory API only.
+
+Conditional hits cut response bodies from 871,968 bytes per 40-machine batch to zero.
+For full rosters, Go gzip cut the median to 415,648 bytes (395,808 to 415,648). Some
+initial requests received plain JSON during preparation. Client CPU rose from a median
+32.50 ms (27.42 to 37.91) with plain Node to 60.16 ms (46.11 to 155.81) with gzip.
+The client profile showed time in zlib. The worker saves bandwidth on large full
+responses. These measurements do not establish a separate latency gain from Go.
+
+## Historical marketplace comparison in 0.1.130
 
 Each row lists the response statuses observed on a loopback server. The original column
 covers the unmodified 56-test account suite. A second run used a local test preload to
@@ -72,7 +141,7 @@ Only the public directory refresh moves to Go. The comparison does not establish
 an independent Go account server. The test transport rewrites the fixed public request to
 loopback. It does not measure live TLS, upstream load, or production traffic.
 
-## Local benchmark
+### Local market benchmark
 
 The shared response cache reduced warm read time on the synthetic fixture. Choosing Go
 increased refresh time. Keep the worker opt-in. The two cached paths had overlapping

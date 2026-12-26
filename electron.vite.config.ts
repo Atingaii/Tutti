@@ -6,6 +6,7 @@ import { cn } from 'cn/vite'
 import { csstreeInlineData } from './tools/build/csstree-inline-data'
 import { noCircularChunks } from './tools/build/no-circular-chunks'
 import { pageRuntime } from './tools/build/page-runtime'
+import { videoDecoderDefine } from './tools/build/rd-video'
 import { pdfjsData } from './tools/build/pdfjs-data'
 import { ssh2PureJs } from './tools/build/ssh2-pure-js'
 import { themeIcons } from './tools/build/theme-icons'
@@ -76,6 +77,7 @@ function isMainVendorIcon(id: string): boolean {
 
 export default defineConfig({
   main: {
+    define: videoDecoderDefine(),
     resolve: { alias: sharedAlias },
     plugins: [ssh2PureJs(), csstreeInlineData(), notices(), runtime()],
     build: {

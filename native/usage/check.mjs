@@ -214,6 +214,111 @@ async function compare(home, dirs, benchmark) {
   }
 }
 
+async function sessionCases(home, dirs, benchmark) {
+  const agents = ['deepseek', 'zcode', 'pi']
+  const paths = [
+    '.dsh/sessions/p/child/session.jsonl',
+    '.zcode/projects/p/z.jsonl',
+    'pi/usage.jsonl',
+  ]
+  const files = []
+  const n = 1024
+  const text = (
+    process.argv.includes('--ascii') ? 'synthetic text line ' : 'synthetic \u6587\u672c "line"\n'
+  ).repeat(900)
+  const tool = line({ type: 'tool/result', data: { content: text } })
+  const message = (i) =>
+    line({
+      type: 'message',
+      timestamp,
+      id: String(i),
+      message: {
+        role: 'assistant',
+        model: 'gpt-5.4',
+        content: [{ type: 'text', text }],
+        usage: {
+          input: 270800 + (i % 3) - 1,
+          cacheRead: 1000,
+          cacheWrite: 200,
+          output: 42,
+          reasoning: 5,
+          cost: { total: i % 3 === 1 ? 0.007 : 0, totalFromProvider: i % 3 === 2 },
+        },
+      },
+    })
+  try {
+    for (const path of paths) {
+      const file = join(home, path)
+      await mkdir(dirname(file), { recursive: true })
+      files.push(await open(file, 'w'))
+    }
+    const [deepseek, zcode, pi] = files
+    await deepseek.writeFile(
+      line({ type: 'session', id, cwd: '/sample', seedLength: 1 }) +
+        line({
+          type: 'request/header',
+          data: { header: { config: { model: 'gpt-5.4' } } },
+        }).replace('request/header', 'request\\/header'),
+    )
+    await pi.writeFile(line({ type: 'session', id, cwd: '/sample' }))
+    for (let i = 1; i <= n; i++) {
+      const tokens = {
+        inputTokens: 270800 + (i % 3) - 1,
+        cacheReadTokens: 1000,
+        cacheWriteTokens: 200,
+        outputTokens: 42,
+        reasoningTokens: 5,
+      }
+      const sample = (usage) => ({ chunk: { type: 'usage', usage } })
+      const data =
+        i % 2 ? { usage: tokens } : { stream: [sample({ inputTokens: 1 }), sample(tokens)] }
+      await deepseek.writeFile(
+        tool +
+          line({ type: 'assistant/attempt', time: timestamp, seq: i, data }).replace(
+            '"usage"',
+            '"\\u0075sage"',
+          ),
+      )
+      const entry =
+        i % 2
+          ? { role: 'assistant', model: 'gpt-5.4', token_usage: tokens }
+          : { model_id: 'gpt-5.4', ...tokens }
+      await zcode.writeFile(
+        tool + line({ timestamp, ...entry }).replace('assistant', 'a\\u0073sistant'),
+      )
+      await pi.writeFile(message(i))
+    }
+    await pi.writeFile(
+      message(n + 1).replace('synthetic', '\\qsynthetic') + message(n + 2).trimEnd(),
+    )
+  } finally {
+    for (const file of files) await file.close()
+  }
+  let hash
+  for (let round = 0; round < (benchmark ? 5 : 1); round++) {
+    for (const dir of dirs) {
+      const result = await scan(dir, home, agents)
+      hash ??= result.hash
+      assert.equal(result.hash, hash)
+      assert.equal(result.rows, agents.length * n)
+      assert.deepEqual(result.exits, dir === dirs[1] ? [0, 0, 0] : [])
+      console.log(JSON.stringify({ worker: basename(dir), agents, ...result }))
+      if (benchmark) await rm(join(dir, 'usage.db'))
+    }
+  }
+  if (benchmark) return
+  await appendFile(join(home, paths[2]), '\n')
+  let appended
+  for (const dir of dirs) {
+    const result = await scan(dir, home, agents)
+    appended ??= result.hash
+    assert.equal(result.hash, appended)
+    assert.equal(result.rows, agents.length * n + 1)
+    assert.deepEqual(result.exits, [])
+    await rm(join(dir, 'usage.db'))
+  }
+}
+
 async function rolloutCases(home, dirs) {
   const [reference, native] = dirs
   const sessions = join(home, '.codex/sessions')
@@ -294,6 +399,7 @@ async function main() {
     execFileSync('native/usage/build.sh', [native], { stdio: 'inherit' })
     const benchmark = process.argv.includes('--bench')
     await compare(home, dirs, benchmark)
+    await sessionCases(home, dirs, benchmark)
     if (!benchmark) await rolloutCases(home, dirs)
   } finally {
     await rm(home, { recursive: true, force: true })

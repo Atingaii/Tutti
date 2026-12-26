@@ -49,7 +49,7 @@ install -m 644 tools/usage/update-prices.mjs "$work/daemon/update-prices.mjs"
 case "${TUTTI_WORKSPACE_GO_HELPERS:-0}" in
   1)
     export CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
-    for helper in usage workspace-update; do
+    for helper in usage workspace-update relay; do
       sh "native/$helper/build.sh" "$work/daemon"
     done
     install -m 644 "$(go env GOROOT)/LICENSE" "$work/daemon/LICENSE-Go"

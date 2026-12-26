@@ -22,13 +22,15 @@ import {
   type ThemeMode,
   type ThemesState,
 } from '@shared/themes'
+import { DEFAULT_CODE_THEMES, type CodeTheme, type CodeThemes } from './theme-code-defaults'
 
-export const KETTU_CODE_THEMES = { light: 'kettu-light', dark: 'kettu-dark' } as const
-export type TuttiCodeTheme = (typeof KETTU_CODE_THEMES)[ThemeMode]
-export type CodeTheme = BundledTheme | TuttiCodeTheme | (string & {})
-export type CodeThemes = Record<ThemeMode, CodeTheme>
-
-export const DEFAULT_CODE_THEMES: CodeThemes = KETTU_CODE_THEMES
+export {
+  KETTU_CODE_THEMES,
+  DEFAULT_CODE_THEMES,
+  type CodeTheme,
+  type CodeThemes,
+  type TuttiCodeTheme,
+} from './theme-code-defaults'
 
 const BUNDLED: ReadonlySet<string> = new Set(bundledThemesInfo.map((info) => info.id))
 

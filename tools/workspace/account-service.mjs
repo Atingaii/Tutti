@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import {
   createHash,
   createHmac,
@@ -13,13 +14,14 @@ import {
   verify,
 } from 'node:crypto'
 import { closeSync, fstatSync, openSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { isIP } from 'node:net'
 import { isAbsolute, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { gunzip } from 'node:zlib'
 import { relayPool } from './relay-pool.mjs'
 import { avatars } from './avatars.mjs'
 import { authorization, oauthEnvironment } from './identity.mjs'
@@ -246,6 +248,205 @@ function send(response, status, data, headers) {
   response.end(body)
 }
 
+// The child has one bounded frame in flight. Busy, absent or unhealthy workers
+// cannot queue requests behind them or change the authority of a response.
+function accountWorker(executable, installer, onStatus) {
+  let child
+  let pending
+  let retryAt = 0
+  let closed = false
+  let status
+  function report(next) {
+    if (status === next || closed) return
+    status = next
+    onStatus?.(next)
+  }
+
+  function drop() {
+    retryAt = Date.now() + 5000
+    const worker = child
+    child = undefined
+    worker?.kill('SIGKILL')
+    pending?.finish()
+    report('fallback')
+  }
+  function start() {
+    const worker = spawn(executable, ['distribute', installer ?? ''], {
+      env: {},
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    })
+    child = worker
+    const fail = () => {
+      if (worker === child) drop()
+    }
+    worker.on('error', fail)
+    worker.on('exit', fail)
+    worker.stdin.on('error', fail)
+    worker.stdout.on('error', fail)
+    worker.stdout.on('readable', () => {
+      if (worker !== child) return
+      const output = worker.stdout
+      if (!pending) {
+        if (output.readableLength) fail()
+        return
+      }
+      if (pending.length === undefined) {
+        const header = output.read(4)
+        if (!header) return
+        if (header.length !== 4) return fail()
+        pending.length = header.readUInt32BE()
+        if (pending.length > pending.limit) return fail()
+      }
+      const data = pending.length ? output.read(pending.length) : Buffer.alloc(0)
+      if (!data) return
+      if (data.length !== pending.length || output.readableLength) return fail()
+      pending.finish(data)
+      report('ready')
+    })
+  }
+
+  function request(body) {
+    if (!executable || closed || pending || Date.now() < retryAt) return
+    return new Promise((resolve) => {
+      const timer = setTimeout(drop, 750)
+      pending = {
+        limit: body?.length ?? 16,
+        finish(result) {
+          clearTimeout(timer)
+          pending = undefined
+          resolve(result)
+        },
+      }
+      function write() {
+        const header = Buffer.alloc(4)
+        header.writeUInt32BE(body?.length ?? 0)
+        child.stdin.write(header)
+        if (body) child.stdin.write(body)
+      }
+      if (child) return write()
+      const current = pending
+      stat(executable)
+        .then((file) => {
+          if (current !== pending) return
+          if (!file.isFile()) return drop()
+          if (
+            process.platform !== 'win32' &&
+            (file.mode & 0o022 || (file.uid !== 0 && file.uid !== process.geteuid()))
+          )
+            return drop()
+          start()
+          write()
+        })
+        .catch(() => {
+          if (current === pending) drop()
+        })
+    })
+  }
+  return {
+    request,
+    stop() {
+      closed = true
+      drop()
+    },
+  }
+}
+
+const unpack = promisify(gunzip)
+function accountDistribution(executable, installer, onStatus) {
+  const worker = accountWorker(executable, installer, onStatus)
+  const compressed = new WeakMap()
+  let encoding = false
+  let last
+  let reading
+  async function revision() {
+    if (!installer) return null
+    const value = await worker.request()
+    if (value) {
+      if (!value.length) return null
+      if (/^[1-9]\d{0,15}$/.test(value.toString())) return Number(value)
+    }
+    const file = await stat(installer, { bigint: true })
+    if (!file.isFile() || file.size > 1048576n) return null
+    const key = [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join('/')
+    if (key !== last?.key) {
+      const text = await readFile(installer, 'utf8')
+      last = { key, revision: Number(/^revision='(\d+)'$/m.exec(text)?.[1]) }
+    }
+    return last.revision
+  }
+
+  // Compression is speculative. Never delay a response or publish bytes until
+  // they have round-tripped to the exact authorized projection.
+  async function prepare(body) {
+    encoding = true
+    try {
+      const zipped = await worker.request(body)
+      if (!zipped?.length || zipped.length >= body.length) return
+      const bytes = await unpack(zipped, { maxOutputLength: body.length })
+      if (body.equals(bytes)) compressed.set(body, { body: zipped, tag: entityTag(zipped) })
+    } catch {
+      // A malformed compressed stream leaves the identity representation intact.
+    } finally {
+      encoding = false
+    }
+  }
+  return {
+    stop: worker.stop,
+    revision() {
+      reading ??= revision().finally(() => {
+        reading = undefined
+      })
+      return reading
+    },
+    gzip(request, body) {
+      if (!executable || body.length < 4096 || body.length > 2 * 1024 * 1024) return
+      const accepted = header(request, 'accept-encoding')
+        ?.split(',')
+        .filter((item) => /^\s*gzip\b/i.test(item))
+      if (accepted?.length !== 1 || !/^\s*gzip\s*(?:;\s*q=1(?:\.0{0,3})?)?\s*$/i.test(accepted[0]))
+        return
+      const hit = compressed.get(body)
+      if (!hit && !encoding) void prepare(body)
+      return hit
+    },
+  }
+}
+
+function entityTag(body, prefix = '') {
+  return '"' + createHash('sha256').update(prefix).update(body).digest('base64url') + '"'
+}
+
+function sendRoster(request, response, roster, changes, distribution) {
+  if (response.destroyed) return
+  const match = header(request, 'if-none-match')
+  let { body, tag } = roster
+  let prefix
+  let zipped
+  if (changes.relays || changes.updateRequest) {
+    // Keep machine-specific tickets and update jobs out of the shared body.
+    // Hash the two parts in wire order. A 304 needs no concatenated buffer.
+    prefix = JSON.stringify(changes).slice(0, -1) + ','
+    body = body.subarray(1)
+    tag = entityTag(body, prefix)
+  } else if (match !== tag) {
+    zipped = distribution.gzip(request, body)
+    if (zipped) {
+      body = zipped.body
+      tag = zipped.tag
+    }
+  }
+  const headers = { ETag: tag, Vary: 'Accept-Encoding' }
+  if (match === tag) {
+    response.writeHead(304, { ...headers, 'Cache-Control': 'no-store' })
+    response.end()
+    return
+  }
+  if (prefix) body = Buffer.concat([Buffer.from(prefix), body])
+  if (zipped) headers['Content-Encoding'] = 'gzip'
+  send(response, 200, body, headers)
+}
+
 function rateLimit(max, period) {
   const buckets = new Map()
   let windowEnd = 0
@@ -367,6 +568,9 @@ function grantSigner(db, now) {
     type: 'pkcs8',
   })
   const publicKey = createPublicKey(privateKey)
+  // Only the signature is immutable. Callers still check the current account and
+  // session or machine generation in SQLite on every use.
+  const verified = new Map()
   const message = (type, payload) => Buffer.from(SIGNING_CONTEXT[type] + payload)
   return {
     issue(type, accountId, familyId, generation) {
@@ -380,6 +584,12 @@ function grantSigner(db, now) {
     read(type, token) {
       const [prefix, payload, encodedSignature, extra] = token?.split('.') ?? []
       if (prefix !== type || !payload || payload.length > 1024 || extra !== undefined) return null
+      const key = digest(token).toString('base64url')
+      const hit = verified.get(key)
+      if (hit) {
+        const time = now()
+        return hit.issued <= time && time < hit.claims.expiresAt ? hit.claims : null
+      }
       const signature = decodeKey(encodedSignature, 64)
       if (!signature || !verify(null, message(type, payload), publicKey, signature)) return null
       const { k, a, f, i, e, g } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
@@ -396,7 +606,10 @@ function grantSigner(db, now) {
         e - i > GRANT_TTL
       )
         return null
-      return { accountId: a, familyId: f, expiresAt: e, generation: g }
+      const claims = { accountId: a, familyId: f, expiresAt: e, generation: g }
+      if (verified.size >= 4096) verified.delete(verified.keys().next().value)
+      verified.set(key, { issued: i, claims })
+      return claims
     },
   }
 }
@@ -408,7 +621,10 @@ export function createAccountService({
   verifySecret,
   nginxSocket,
   registration,
-  release = async () => null,
+  release,
+  installer,
+  accountExecutable,
+  onDistributionStatus,
   releaseKey = async () => null,
   onUpdateStatus,
   bootstrapAdmin,
@@ -447,6 +663,9 @@ export function createAccountService({
   }
   if (nginxSocket !== undefined && !isAbsolute(nginxSocket)) {
     throw new Error('TUTTI_WORKSPACE_NGINX_SOCKET must be an absolute path')
+  }
+  if (accountExecutable !== undefined && !isAbsolute(accountExecutable)) {
+    throw new Error('TUTTI_WORKSPACE_ACCOUNT_EXECUTABLE must be an absolute path')
   }
   if (
     marketExecutable !== undefined &&
@@ -508,8 +727,7 @@ export function createAccountService({
     const row = preferences.load.get(id)
     return row ? JSON.parse(row.value) : {}
   }
-  function readPreferences(id) {
-    const portable = preferenceOverrides(id)
+  function readPreferences(id, portable = preferenceOverrides(id)) {
     delete portable.sidebarLayout
     return { ...preferenceDefaults, ...portable }
   }
@@ -591,7 +809,7 @@ export function createAccountService({
       'UPDATE sessions SET device_key = ? WHERE id = ? AND (device_key IS NULL OR device_key = ?)',
     ),
     roster: stmt(`
-      SELECT id, device_key AS key FROM sessions
+      SELECT id, device_key AS key, expires_at AS expires FROM sessions
       WHERE account_id = ? AND expires_at > ? AND device_key IS NOT NULL ORDER BY id
     `),
   }
@@ -646,6 +864,44 @@ export function createAccountService({
       SELECT id, relay_id AS relayId, name, host_key AS hostKey, device_key AS deviceKey
       FROM machines WHERE account_id = ? AND refresh_hash IS NOT NULL ORDER BY id
     `),
+  }
+
+  // SQLite's data_version covers other connections. total_changes covers our
+  // own writes, including changes made through admin actions and cascades.
+  const version = stmt('SELECT data_version, total_changes() AS writes FROM pragma_data_version')
+  const views = new Map()
+  let previousVersion
+  function machineView(accountId) {
+    const current = version.get()
+    if (
+      previousVersion?.data_version !== current.data_version ||
+      previousVersion.writes !== current.writes
+    ) {
+      views.clear()
+      previousVersion = current
+    }
+    let view = views.get(accountId)
+    if (!view) {
+      view = { machines: machines.roster.all(accountId) }
+      if (views.size >= 256) views.delete(views.keys().next().value)
+      views.set(accountId, view)
+    }
+    return view
+  }
+
+  function rosterView(accountId) {
+    const view = machineView(accountId)
+    const time = now()
+    if (!view.roster || time < view.roster.start || time >= view.roster.end) {
+      let end = Infinity
+      const browsers = sessions.roster.all(accountId, time).map(({ id, key, expires }) => {
+        end = Math.min(end, expires)
+        return { id, key }
+      })
+      const body = Buffer.from(JSON.stringify({ accountId, machines: view.machines, browsers }))
+      view.roster = { start: time, end, body, tag: entityTag(body) }
+    }
+    return view.roster
   }
 
   const limitRequests = rateLimit(600, MINUTE)
@@ -903,6 +1159,21 @@ export function createAccountService({
     if (!accounts.claim.run(accountId, username).changes) fail(409, 'username_taken')
   }
 
+  async function signedIn(response, account, sessionId, token, deviceKey) {
+    const session = { account, sessionId }
+    let result = session
+    if (deviceKey) {
+      const target = await currentRelease()
+      result = transaction(() => {
+        if (!sessions.active.get(sessionId, account.id, now()) || members.disabled(account.id))
+          fail(401, 'unauthorized')
+        return directory(session, target)
+      }, 'BEGIN')
+    }
+    response.setHeader('Set-Cookie', sessionCookies(token, SESSION_TTL / 1000))
+    return result
+  }
+
   function insertSession(request, account, sessionId, token, deviceKey, time) {
     const oldHash = cookieHash(request)
     const previous = oldHash && sessions.byToken.get(oldHash, time)
@@ -977,9 +1248,7 @@ export function createAccountService({
       return true
     })
     if (!created) fail(409, 'account_exists')
-    response.setHeader('Set-Cookie', sessionCookies(token, SESSION_TTL / 1000))
-    if (deviceKey) return directory({ account, sessionId }, await currentRelease())
-    return { account, sessionId }
+    return signedIn(response, account, sessionId, token, deviceKey)
   }
 
   // Update requests only ask an enrolled daemon to run its own signed updater. No URLs,
@@ -993,11 +1262,13 @@ export function createAccountService({
   })
   const members = management({ db, now, transaction, fail, reports, bootstrapAdmin })
   const pool = relayPool({ db, now, transaction, fail, members })
+  const distribution = accountDistribution(accountExecutable, installer, onDistributionStatus)
+  const readRevision = release ?? distribution.revision
   const updateWindow = 15 * MINUTE
   const limitUpdates = rateLimit(3, MINUTE)
   const currentRelease = async () => {
     try {
-      const revision = await release()
+      const revision = await readRevision()
       return Number.isSafeInteger(revision) && revision > 0 ? revision : null
     } catch {
       return null
@@ -1006,10 +1277,13 @@ export function createAccountService({
 
   // Share one installer read across the machines polling in the same interval.
   let rosterRelease
-  let refreshReleaseAt = 0
-  function releaseForRoster() {
-    if (!rosterRelease || now() >= refreshReleaseAt) {
-      refreshReleaseAt = now() + 2_000
+  let releaseReadAt
+  function releaseForRoster(request) {
+    const time = now()
+    if (!rosterRelease || time < releaseReadAt || time - releaseReadAt >= 2_000) {
+      // Authenticate before starting I/O and recheck inside the roster transaction.
+      daemon(request)
+      releaseReadAt = time
       rosterRelease = currentRelease()
     }
     return rosterRelease
@@ -1072,8 +1346,13 @@ export function createAccountService({
         header(request, 'x-tutti-wait') ?? '',
       )
     const waiting = match && Number(match[1]) === target ? match[2] : undefined
-    if (!migration) members.seen(familyId, revision)
-    const report = { seen: now(), generation, revision, migration, job, target, waiting }
+    const seen = now()
+    let persisted =
+      last?.generation === generation && last.revision === revision ? last.persisted : undefined
+    if (!migration && (persisted === undefined || seen - persisted >= MINUTE || seen < persisted)) {
+      if (members.seen(familyId, revision, seen)) persisted = seen
+    }
+    const report = { seen, generation, revision, migration, job, target, waiting, persisted }
     reports.set(familyId, report)
     // A service restart can lose the in-memory job while the installer is still running.
     // Correlate only signed updater states within this release, without logging identities.
@@ -1084,17 +1363,25 @@ export function createAccountService({
         onUpdateStatus({ target, state: report.state, receipt })
       }
     }
-    return job && !job.legacy && !job.result && revision ? { updateRequest: job.id } : {}
+    return job && job.target === target && !job.legacy && !job.result && revision
+      ? { updateRequest: job.id }
+      : {}
   }
 
   function directory(session, target) {
-    const rows = machines.roster.all(session.account.id)
-    const { sidebarLayout } = preferenceOverrides(session.account.id)
+    let rows = machineView(session.account.id).machines
+    const preferences = preferenceOverrides(session.account.id)
+    const { sidebarLayout } = preferences
     if (sidebarLayout?.machines) {
       const order = new Map(sidebarLayout.machines.map((id, i) => [id, i]))
-      rows.sort((a, b) => (order.get(a.id) ?? 100) - (order.get(b.id) ?? 100))
+      rows = rows.toSorted((a, b) => (order.get(a.id) ?? 100) - (order.get(b.id) ?? 100))
     }
-    const updates = Object.fromEntries(rows.map(({ id }) => [id, updateInfo(id, target)]))
+    const updates = {}
+    if (target)
+      for (const { id } of rows) {
+        const update = updateInfo(id, target)
+        if (update) updates[id] = update
+      }
     return {
       ...session,
       ...members.info(session.account.id),
@@ -1102,7 +1389,7 @@ export function createAccountService({
         ? { providers: social.providers, ...photos.info(session.account.id) }
         : {}),
       ...(needsPassword.get(session.account.id) ? { needsPassword: true } : {}),
-      preferences: readPreferences(session.account.id),
+      preferences: readPreferences(session.account.id, preferences),
       ...(sidebarLayout && {
         sidebarLayout: {
           ...sidebarLayout,
@@ -1271,10 +1558,20 @@ export function createAccountService({
       return user
     })
     if (!account) return { linked: true, ...photos.info(owner.id) }
-    response.setHeader('Set-Cookie', sessionCookies(token, SESSION_TTL / 1000))
-    if (deviceKey) return directory({ account, sessionId }, await currentRelease())
-    return { account, sessionId }
+    return signedIn(response, account, sessionId, token, deviceKey)
   }
+  async function marketResponse({ request, response }, action) {
+    const body = await marketDirectory.body(action === 'official')
+    // Refresh can outlive a logout or demotion.
+    const { account } = confirmedSession(request)
+    if (action && members.role(account.id) !== 'admin') fail(403, 'forbidden')
+    const zipped = distribution.gzip(request, body)
+    send(response, 200, zipped?.body ?? body, {
+      Vary: 'Accept-Encoding',
+      ...(zipped && { 'Content-Encoding': 'gzip' }),
+    })
+  }
+
   const limitPhoto = rateLimit(20, MINUTE)
   const browserWrites = {
     async 'POST /api/workspace/profile/avatar'({ request, response, body }) {
@@ -1323,10 +1620,9 @@ export function createAccountService({
       return { ...photos.info(id) }
     },
 
-    async 'POST /api/workspace/market-directory'({ request }) {
-      const { sessionId } = browser(request)
-      if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
-      return marketDirectory.body()
+    'POST /api/workspace/market-directory'(context) {
+      confirmedSession(context.request)
+      return marketResponse(context)
     },
 
     async 'POST /api/workspace/manage'(context) {
@@ -1345,7 +1641,7 @@ export function createAccountService({
       }
       if (body.action === 'official' || body.action === 'directory') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
-        return marketDirectory.body(body.action === 'official')
+        return marketResponse(context, body.action)
       }
       if (body.action === 'reset') {
         if (members.role(account.id) !== 'admin') fail(403, 'forbidden')
@@ -1382,7 +1678,7 @@ export function createAccountService({
     'PUT /api/workspace/sidebar'({ request, body }) {
       const { account, sessionId } = browser(request)
       if (header(request, 'x-tutti-session') !== sessionId) fail(401, 'unauthorized')
-      const ids = new Set(machines.roster.all(account.id).map((row) => row.id))
+      const ids = new Set(machineView(account.id).machines.map((row) => row.id))
       if (
         !Object.keys(body).length ||
         !Object.entries(body).every(([k, v]) =>
@@ -1416,11 +1712,15 @@ export function createAccountService({
     async 'POST /api/workspace/update-computer'({ request, body }) {
       const { account, sessionId } = browser(request)
       const { id } = body
-      if (typeof id !== 'string' || !machines.roster.all(account.id).some((row) => row.id === id)) {
+      if (
+        typeof id !== 'string' ||
+        !machineView(account.id).machines.some((row) => row.id === id)
+      ) {
         fail(404, 'not_found')
       }
       const target = await currentRelease()
       const key = body.legacy === 'terminal' ? await releaseKey() : null
+      if (browser(request).sessionId !== sessionId) fail(401, 'unauthorized')
       const report = reports.get(id)
       const info = updateInfo(id, target)
       if (
@@ -1552,11 +1852,13 @@ export function createAccountService({
       })
     },
     'POST /api/workspace/relay-token'({ request }) {
-      const { account, sessionId } = browser(request)
-      return {
-        ...grants.issue('kr1', account.id, sessionId),
-        ...pool.routes(account.id, sessionId, machines.roster.all(account.id)),
-      }
+      return transaction(() => {
+        const { account, sessionId } = browser(request)
+        return {
+          ...grants.issue('kr1', account.id, sessionId),
+          ...pool.routes(account.id, sessionId, machineView(account.id).machines),
+        }
+      }, 'BEGIN')
     },
   }
 
@@ -1623,6 +1925,8 @@ export function createAccountService({
           generation,
         )
         if (!machine) fail(409, 'machine_binding_conflict')
+        reports.delete(machine.id)
+        pool.forget(machine.id)
         members.audit(accountId, 'enroll', machine.id)
         return {
           familyId: machine.id,
@@ -1665,20 +1969,24 @@ export function createAccountService({
       const { accountId, familyId, generation } = daemon(request)
       return grants.issue('kr1', accountId, familyId, generation)
     },
-    async 'GET /api/workspace/roster'({ request, hostname }) {
-      const target = header(request, 'x-tutti-revision') ? await releaseForRoster() : null
-      return transaction(() => {
+    async 'GET /api/workspace/roster'({ request, response, hostname }) {
+      const target = header(request, 'x-tutti-revision') ? await releaseForRoster(request) : null
+      const { roster, changes } = transaction(() => {
         const claims = daemon(request)
         const { accountId } = claims
         pool.report(claims.familyId, header(request, 'x-tutti-legs'))
-        return {
-          ...pool.routes(accountId, claims.familyId),
+        const changes = {
+          ...pool.routes(
+            accountId,
+            claims.familyId,
+            machineView(accountId).machines,
+            claims.generation,
+          ),
           ...reportUpdate(request, hostname, claims, target),
-          accountId,
-          machines: machines.roster.all(accountId),
-          browsers: sessions.roster.all(accountId, now()),
         }
+        return { roster: rosterView(accountId), changes }
       }, 'BEGIN')
+      sendRoster(request, response, roster, changes, distribution)
     },
     'GET /api/workspace/relay-network'({ request, response }) {
       browser(request)
@@ -1794,6 +2102,7 @@ export function createAccountService({
   server.maxConnections = 256
   if (warmMarket) server.once('listening', marketDirectory.start)
   server.once('close', () => {
+    distribution.stop()
     marketDirectory.stop()
     db.close()
   })
@@ -1812,6 +2121,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   const server = createAccountService({
     warmMarket: true,
     marketExecutable: process.env.TUTTI_WORKSPACE_MARKET_EXECUTABLE,
+    accountExecutable: process.env.TUTTI_WORKSPACE_ACCOUNT_EXECUTABLE,
+    installer: process.env.TUTTI_WORKSPACE_INSTALLER,
+    onDistributionStatus: (state) => console.info(`Workspace distribution worker ${state}`),
     oauth: oauthEnvironment(process.env),
     origin: process.env.TUTTI_WORKSPACE_ORIGIN ?? process.env.KETTU_WORKSPACE_ORIGIN,
     previousOrigin: process.env.TUTTI_PREVIOUS_ORIGIN,
@@ -1821,12 +2133,6 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       const file = process.env.TUTTI_WORKSPACE_INSTALLER
       if (!file) return null
       return /^update_key='([A-Za-z0-9+/]{59}=)'$/m.exec(await readFile(file, 'utf8'))?.[1]
-    },
-    release: async () => {
-      const file = process.env.TUTTI_WORKSPACE_INSTALLER
-      if (!file) return null
-      const script = await readFile(file, 'utf8')
-      return Number(/^revision='(\d+)'$/m.exec(script)?.[1])
     },
     store:
       process.env.TUTTI_WORKSPACE_STORE ?? process.env.KETTU_WORKSPACE_STORE ?? 'workspace.sqlite',

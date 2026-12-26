@@ -127,3 +127,28 @@ describe('a relay at an IP address, reached by its pin', () => {
     expect(Buffer.concat(s.received).length).toBe(0)
   })
 })
+
+describe('co-located workspace origin', () => {
+  it('restricts loopback to secure, exact-origin relay sockets and the roster', async () => {
+    const { useLoopback } = await import('./relay-net')
+    const origin = 'https://office.test'
+    const control = 'wss://office.test/workspace/relay/v1/hosts/' + 'a'.repeat(26)
+    expect(useLoopback(control, origin)).toBe(true)
+    expect(useLoopback(control + '/accept/sample', origin)).toBe(true)
+    expect(useLoopback(origin + '/api/workspace/roster', origin)).toBe(true)
+    for (const target of [
+      control.replace('wss:', 'ws:'),
+      control.replace('office.test', 'not-office.test'),
+      control.replace('office.test', 'office.test.attacker.test'),
+      control.replace('office.test', 'office.test:10443'),
+      control.replace('office.test', 'member@office.test'),
+      control.replace('/workspace/relay', ''),
+      origin + '/api/workspace/logout',
+      origin + '/api/workspace/roster?account=other',
+    ]) {
+      expect(useLoopback(target, origin)).toBe(false)
+    }
+    expect(useLoopback(control, '')).toBe(false)
+    expect(useLoopback(control, 'http://office.test')).toBe(false)
+  })
+})

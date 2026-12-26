@@ -63,12 +63,18 @@ func run() error {
 	}
 	var needles [][]byte
 	for _, arg := range os.Args[4:] {
-		if len(arg) == 0 || arg[len(arg)-1] != '"' {
+		if len(arg) == 0 || arg[len(arg)-1] != '"' || (mode == "session" && (len(arg) < 3 || arg[0] != '"')) {
 			return retry
 		}
 		needles = append(needles, []byte(arg))
 	}
-	if mode != "timeline" && ((mode != "contains" && mode != "codex") || len(needles) == 0) {
+	switch mode {
+	case "timeline":
+	case "session", "contains", "codex", "pi":
+		if len(needles) == 0 {
+			return retry
+		}
+	default:
 		return retry
 	}
 	result, err := scan(io.NewSectionReader(file, start, end-start), start, end, mode, needles)
@@ -129,18 +135,81 @@ func containsAny(line []byte, needles [][]byte) bool {
 	return false
 }
 
+// Every relevant key or value is an entire JSON string. Its spelling can
+// contain Unicode escapes or an escaped slash, but never an embedded quote.
+func sessionCandidate(line []byte, needles [][]byte) bool {
+	start := bytes.IndexByte(line, '"')
+	for start >= 0 {
+		next := bytes.IndexByte(line[start+1:], '"')
+		if next < 0 {
+			break
+		}
+		end := start + 1 + next
+		if line[end-1] != '\\' && (start == 0 || line[start-1] != '\\') {
+			token := line[start : end+1]
+			// One ASCII character can occupy up to six bytes as a Unicode escape.
+			for _, needle := range needles {
+				if bytes.Equal(token, needle) ||
+					(next <= (len(needle)-2)*6 && bytes.IndexByte(token, '\\') >= 0) {
+					return true
+				}
+			}
+		}
+		start = end
+	}
+	return false
+}
+
+// Pi usage never reads text fields. Only replace a complete, valid JSON
+// string so a broken message cannot become a billable request.
+func piMetadata(line []byte) []byte {
+	const minText = 8 << 10
+	if len(line) < minText {
+		return line
+	}
+	key := []byte(`"text":"`)
+	start := bytes.Index(line, key)
+	if start < 1 || (line[start-1] != ',' && line[start-1] != '{') {
+		return line
+	}
+	start += len(key)
+	for pos := start; pos < len(line); {
+		next := bytes.IndexByte(line[pos:], '"')
+		if next < 0 {
+			break
+		}
+		end := pos + next
+		back := end
+		for back > start && line[back-1] == '\\' {
+			back--
+		}
+		if (end-back)%2 == 0 {
+			if end-start >= minText && json.Valid(line[start-1:end+1]) {
+				return append(line[:start], line[end:]...)
+			}
+			break
+		}
+		pos = end + 1
+	}
+	return line
+}
+
 func scan(input io.Reader, start, end int64, mode string, needles [][]byte) (*selection, error) {
 	result := &selection{Offset: start, Records: []record{}}
 	reader := bufio.NewReaderSize(input, 256<<10)
 	var latest time.Time
 	var textBytes int
+	minRatio := int64(8)
+	if mode == "session" {
+		minRatio = 32
+	}
 	pos := start
 	for {
 		line, err := reader.ReadSlice('\n')
 		pos += int64(len(line))
 		var at time.Time
 		var skip bool
-		if mode != "contains" {
+		if mode == "codex" || mode == "timeline" {
 			at, skip = skippedTime(line)
 		}
 		if err == bufio.ErrBufferFull {
@@ -177,15 +246,26 @@ func scan(input io.Reader, start, end int64, mode string, needles [][]byte) (*se
 			continue
 		}
 		line = line[:len(line)-1]
-		if len(line) == 0 || (len(needles) > 0 && !containsAny(line, needles)) {
+		if len(line) == 0 {
 			continue
+		}
+		if mode == "session" {
+			if !sessionCandidate(line, needles) {
+				continue
+			}
+		} else if len(needles) > 0 && !containsAny(line, needles) {
+			continue
+		}
+		if len(line) > maxText || len(result.Records) >= maxRecords || !utf8.Valid(line) {
+			return nil, retry
+		}
+		if mode == "pi" {
+			line = piMetadata(line)
 		}
 		textBytes += len(line)
 		// Copying dense records through the pipe costs more than decoding them in place.
-		if read := pos - start; read >= sampleBytes && int64(textBytes)*8 > read {
-			return nil, retry
-		}
-		if textBytes > maxText || len(result.Records) >= maxRecords || !utf8.Valid(line) {
+		read := pos - start
+		if textBytes > maxText || (read >= sampleBytes && int64(textBytes)*minRatio > read) {
 			return nil, retry
 		}
 		result.Records = append(result.Records, record{pos, string(bytes.TrimSuffix(line, []byte{'\r'}))})

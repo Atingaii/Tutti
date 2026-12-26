@@ -11,7 +11,6 @@ import {
   REMOTE_DESKTOP_CONTROL_CHANNEL,
   REMOTE_DESKTOP_VIDEO_CHANNEL,
   RemoteDesktopControlDecoder,
-  RemoteDesktopVideoStreamDecoder,
   type RemoteDesktopBinaryViewerOpenParams,
   type RemoteDesktopHostToViewerControl,
   type RemoteDesktopRouteKind,
@@ -23,6 +22,7 @@ import type { MuxStream } from '@shared/remote/stream-mux'
 import type { LogFn } from '../agent-host/storage'
 import type { HostClient, HostRouteInfo } from './client'
 import type { DataLaneRouteKind } from './data-lane'
+import { createVideoStreamDecoder } from './rd-video'
 
 function toViewerRouteKind(route: DataLaneRouteKind): RemoteDesktopRouteKind {
   if (route === 'official-relay' || route === 'main-relay') return 'relay'
@@ -269,7 +269,7 @@ export function attachRemoteDesktopViewerPort(
       return
     }
 
-    const videoDecoder = new RemoteDesktopVideoStreamDecoder()
+    const videoDecoder = createVideoStreamDecoder()
     videoStream.onData((chunk) => {
       videoStream?.consume(chunk.byteLength)
       const decoded = videoDecoder.push(chunk)

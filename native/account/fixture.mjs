@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -61,6 +62,35 @@ function seed(db, now) {
       'Computer ' + n,
       digest('kwr_' + token(n + '/refresh')),
       id(n + 30),
+    )
+  }
+}
+
+export function seedRoster(db, now, size) {
+  seed(db, now)
+  const relayId = (key) => {
+    const bits = Array.from(digest(Buffer.from(key, 'base64url')).subarray(0, 16))
+      .map((byte) => byte.toString(2).padStart(8, '0'))
+      .join('')
+    return (bits + '00')
+      .match(/.{5}/g)
+      .map((chunk) => 'abcdefghijklmnopqrstuvwxyz234567'[parseInt(chunk, 2)])
+      .join('')
+  }
+  db.prepare('UPDATE machines SET relay_id=? WHERE id=?').run(relayId(token('2/relay')), id(22))
+  const put = db.prepare('INSERT INTO machines VALUES (?,?,?,?,?,?,?,?,?)')
+  for (let i = 1; i < size; i++) {
+    const key = token('rk' + i)
+    put.run(
+      id(100 + i),
+      id(2),
+      relayId(key),
+      key,
+      token('h' + i),
+      token('d' + i),
+      'Workstation ' + i,
+      digest(String(i)),
+      id(200 + i),
     )
   }
 }

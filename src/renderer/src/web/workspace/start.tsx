@@ -99,7 +99,7 @@ async function openMachine(
     useWorkspaceStore.setState({ historyScope: { browser, primary } })
     const peers = workspacePeers(machine, session, key, base.client, snapshot.account.id, signal)
     await peers.reconcile(snapshot)
-    const routing = workspaceLinks(session, machine, signal, () => welcomed)
+    const routing = workspaceLinks(session, machine, signal)
     await launchApp(
       {
         ...routing.options,
@@ -137,23 +137,26 @@ async function openMachine(
               leave('computer-unavailable')
             }
           })
-          stopWatching = session.watch(async () => {
-            try {
-              const next = await session.poll()
-              if (signal.aborted) return
-              registered = next.machines
-              const current = registered.find(({ id }) => id === machine.id)
-              if (
-                current?.relayId !== machine.relayId ||
-                current.hostKey !== machine.hostKey ||
-                current.deviceKey !== machine.deviceKey
-              )
-                return leave('computer-unavailable')
-              await peers.reconcile(next)
-            } catch (error) {
-              if (!signal.aborted && expiredSession(error)) leave('session-ended')
-            }
-          })
+          stopWatching = session.watch(
+            async () => {
+              try {
+                const next = await session.poll()
+                if (signal.aborted) return
+                registered = next.machines
+                const current = registered.find(({ id }) => id === machine.id)
+                if (
+                  current?.relayId !== machine.relayId ||
+                  current.hostKey !== machine.hostKey ||
+                  current.deviceKey !== machine.deviceKey
+                )
+                  return leave('computer-unavailable')
+                await peers.reconcile(next)
+              } catch (error) {
+                if (!signal.aborted && expiredSession(error)) leave('session-ended')
+              }
+            },
+            { immediate: false },
+          )
           return { hosts: peers.api(api.hosts, link) }
         },
       },

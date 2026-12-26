@@ -1,4 +1,3 @@
-import { create } from 'zustand'
 import { pluginOfTheme } from '@shared/plugin-themes'
 import { collectThemeCssAssetRefs, rewriteThemeCssUrls } from '@shared/theme-css'
 import { collectAllowedThemeIds, readThemeMix } from '@shared/theme-mix'
@@ -6,11 +5,7 @@ import { hasThemeTweaks, resolveEffectiveTheme } from '@shared/theme-tweaks'
 import { BUILTIN_THEME_ID, type Theme, type ThemesState } from '@shared/themes'
 import { hostAt } from '@renderer/lib/host'
 import { pruneThemeAssetCache, resolveThemeAssetUrl } from '@renderer/lib/theme-assets'
-import {
-  DEFAULT_CODE_THEMES,
-  prepareActiveCodeThemes,
-  type CodeThemes,
-} from '@renderer/lib/theme-code-registry'
+import { DEFAULT_CODE_THEMES, prepareActiveCodeThemes } from '@renderer/lib/theme-code-registry'
 import { syncThemeFonts } from '@renderer/lib/theme-fonts'
 import {
   applyCustomThemeStyle,
@@ -18,26 +13,9 @@ import {
   syncWindowTranslucencyAttr,
 } from '@renderer/lib/theme-style'
 import { useSettingsStore } from './settings'
+import { useThemesStore } from './theme-state'
 
-interface ThemesStore {
-  state: ThemesState
-  /** The theme that shows: the chosen one, or null while the built-in one or safe mode does. */
-  shown: Theme | null
-  /** Installed id of the shown theme, or null for the built-in theme / safe mode. */
-  shownId: string | null
-  /** Monotonic counter bumped whenever active theme assets or styles change (cache-buster). */
-  revision: number
-  /** Active light/dark code theme ids (bundled, lifted, package JSON, or built-in). */
-  codeThemes: CodeThemes
-}
-
-export const useThemesStore = create<ThemesStore>()(() => ({
-  state: { installed: [], chosen: BUILTIN_THEME_ID, failed: null },
-  shown: null,
-  shownId: null,
-  revision: 0,
-  codeThemes: DEFAULT_CODE_THEMES,
-}))
+export { useThemesStore }
 
 let syncGeneration = 0
 let runtimeWatchersInstalled = false

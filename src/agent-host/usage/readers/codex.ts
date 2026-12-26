@@ -499,7 +499,7 @@ async function readRollout(file: Rollout, scan: Scan): Promise<void> {
       const value = wanted(text) ? parseObject(text) : null
       if (value) records.push({ value, end: lineEnd })
     },
-    { signal: ctx.signal, codex: { kind: 'codex', terms: RECORD_TERMS } },
+    { signal: ctx.signal, filter: { kind: 'codex', terms: RECORD_TERMS } },
   )
   const fallbackAt = Number(log.mtimeNs / 1_000_000n)
   const { tokens, usage } = await readRecords(records, state, file, scan, fallbackAt)
@@ -900,7 +900,7 @@ async function loadTimeline(file: string, signal: AbortSignal): Promise<Timeline
   const timeline: Timeline = { events: [], maxAt: null, untimed: false, highWater: null }
   const end = await eachLine(source, 0, (text) => addToTimeline(timeline, text, false), {
     signal,
-    codex: { kind: 'timeline', reach: (stamp) => reach(timeline, parseTime(stamp)) },
+    filter: { kind: 'timeline', reach: (stamp) => reach(timeline, parseTime(stamp)) },
   })
   // A complete last record without its newline counts here, as in cc-switch.
   const length = source.length ?? end

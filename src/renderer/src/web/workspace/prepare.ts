@@ -23,7 +23,11 @@ export async function prepareWorkspace(
     (target === null ? hosts.size > 0 : hosts.has(target))
   void online
     .then((hosts) => {
-      if (canLaunch(hosts)) preload()
+      if (!canLaunch(hosts)) return
+      preload()
+      // A regional roster can answer presence without fetching a grant.
+      // Keep the subsequent WebSocket dial off the module loading waterfall.
+      void session.relayToken().catch(() => {})
     })
     .catch(() => {})
   await loadPlatformPrimitives()

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { GithubIcon } from '@hugeicons/core-free-icons/dist/esm/index'
+import GithubIcon from '@hugeicons/core-free-icons/GithubIcon'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg?url'
 import { Button } from '@renderer/components/ui/button'
 import { workspaceWrite, type SocialProvider } from './api'

@@ -23,43 +23,22 @@ import {
 } from './api'
 import type { WorkspaceSession } from './session'
 
-const ROSTER_GRACE_MS = 12_000
 const RELAY_TIMEOUT_MS = 15_000
 
 export function workspaceLinks(
   session: WorkspaceSession,
   machine: WorkspaceMachine,
   lifetime: AbortSignal,
-  welcomed: () => boolean,
   onRelayResult?: (reason?: RelayProblem) => void,
 ) {
   const { router } = session
   const host = machine.relayId
   const durations = new Map<string, number>()
-  let firstJoin: number | undefined
   let link: HostLink | undefined
   const via =
     (id: string, url: string, data = false): Dial =>
     async (attempt) => {
       const signal = attempt ? AbortSignal.any([lifetime, attempt]) : lifetime
-      signal.throwIfAborted()
-      // A freshly registered browser may reach a computer before its next roster refresh.
-      if (!welcomed() && firstJoin !== undefined) {
-        const wait = ROSTER_GRACE_MS - (performance.now() - firstJoin)
-        if (wait > 0) {
-          await new Promise<void>((resolve, reject) => {
-            const timer = window.setTimeout(() => {
-              signal.removeEventListener('abort', abort)
-              resolve()
-            }, wait)
-            function abort() {
-              window.clearTimeout(timer)
-              reject(signal.reason)
-            }
-            signal.addEventListener('abort', abort, { once: true })
-          })
-        }
-      }
       signal.throwIfAborted()
       const token = await session.relayToken().catch((error: unknown) => {
         if (!signal.aborted)
@@ -72,12 +51,14 @@ export function workspaceLinks(
       void router.measure()
       await router.network.prepare(url)
       signal.throwIfAborted()
-      const allowed = router.plan(host).find((n) => n.id === id && n.url === url)
-      const credential = allowed && session.relayCredential(allowed, token)
-      if (!credential) throw new Error('Relay is no longer authorized')
+      const credential = () => {
+        const allowed = router.plan(host).find((n) => n.id === id && n.url === url)
+        return (allowed && session.relayCredential(allowed, token)) ?? null
+      }
+      if (!credential()) throw new Error('Relay is no longer authorized')
       const start = performance.now()
       const joined = await dialRelay({
-        relays: [{ url, token: credential }],
+        relays: [{ url, credential }],
         id: host,
         token: null,
         openSocket: (address) => {
@@ -101,7 +82,7 @@ export function workspaceLinks(
         joined.kind === 'forbidden' ||
         (joined.kind === 'refused' && joined.reason === 'unauthorized')
       )
-        session.forgetRelayToken()
+        session.forgetRelayToken(token)
       if (signal.aborted && joined.kind === 'joined') joined.socket.close()
       signal.throwIfAborted()
       if (!data)
@@ -116,7 +97,6 @@ export function workspaceLinks(
         )
       if (joined.kind !== 'joined') throw new Error(`Could not reach the computer: ${joined.kind}`)
       if (!data) durations.set(url, performance.now() - start)
-      firstJoin ??= performance.now()
       return webSocketTransport(joined.socket, true, router.network.bufferType(joined.socket))
     }
   return {
@@ -127,6 +107,7 @@ export function workspaceLinks(
       }, lifetime)
     },
     options: {
+      managedRoster: true,
       dial: via('main', router.primary),
       peers: runtimePeers(),
       bulk: async (signal?: AbortSignal) => {
@@ -225,17 +206,10 @@ export function workspacePeers(
   function connect(id: string, machine: WorkspaceMachine, name: string) {
     const abort = new AbortController()
     const hostKey = decodeRelayBytes(machine.hostKey)!
-    let welcomed = false
     let failure: RelayProblem | undefined
-    const routing = workspaceLinks(
-      session,
-      machine,
-      abort.signal,
-      () => welcomed,
-      (failed) => {
-        failure = failed
-      },
-    )
+    const routing = workspaceLinks(session, machine, abort.signal, (failed) => {
+      failure = failed
+    })
     const link = new HostLink({
       ...routing.options,
       hostKey,
@@ -332,7 +306,6 @@ export function workspacePeers(
           publish()
           return
         }
-        welcomed = true
         finishRecovery(peer)
         peer.status = {
           ...peer.status,

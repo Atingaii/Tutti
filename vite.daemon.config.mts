@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import { csstreeInlineData } from './tools/build/csstree-inline-data'
 import { pageRuntime } from './tools/build/page-runtime'
+import { videoDecoderDefine } from './tools/build/rd-video'
 import { ssh2PureJs } from './tools/build/ssh2-pure-js'
 import {
   protocolBridgeNotice,
@@ -44,6 +45,7 @@ function pluginEngine(): Plugin {
 export default defineConfig({
   root,
   define: {
+    ...videoDecoderDefine(),
     __KETTU_DAEMON_VERSION__: JSON.stringify(
       process.env.TUTTI_DAEMON_BUILD_VERSION ?? process.env.KETTU_DAEMON_BUILD_VERSION ?? '',
     ),

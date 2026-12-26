@@ -42,6 +42,7 @@ export const OUTBOX_LIMITS: OutboxLimits = {
 
 /** 视为大块消息的字节阈值，高于该值的 JSON 回答排入低优大块通道。 */
 const BULK_MESSAGE_BYTES = 64 * 1024
+const SESSION_READS = new Set(['sessions.snapshot', 'sessions.list', 'sessions.page'])
 
 /** Stream bytes a device of version 2 may have on their way before downloads wait. */
 export const IN_FLIGHT_BYTES = 1024 * 1024
@@ -115,6 +116,7 @@ interface Entry {
   /** A JSON message's length as text, or a bytes message's bytes. */
   size: number
   stream: boolean
+  read: boolean
   /** 调度优先级：高优小消息可在遵守会话顺序前提下越过排队的普通/大块消息。 */
   priority: Priority
   /** 所属会话 ID（补丁或作用于某会话的回答），用于禁止同会话补丁越过自身回答。 */
@@ -166,6 +168,8 @@ export class Outbox {
   private acked = 0
   /** Stream bytes waiting or not acknowledged. */
   private streamBytes = 0
+  private readonly readStreams = new Set<number>()
+  private readonly readReserve: number
   private paceMs = 0
   private lastPatches = Number.NEGATIVE_INFINITY
   private paceTimer: ReturnType<typeof setTimeout> | null = null
@@ -179,6 +183,7 @@ export class Outbox {
 
   constructor(private readonly options: OutboxOptions) {
     this.limits = { ...OUTBOX_LIMITS, ...options.limits }
+    this.readReserve = Math.min(256 * 1024, Math.floor(this.limits.inFlightBytes / 2))
     this.now = options.now ?? Date.now
     this.overflowAt = this.limits.queued
     this.overflowBytesAt = this.limits.queuedBytes
@@ -258,9 +263,22 @@ export class Outbox {
       this.sending = sent.catch(() => {})
       return sent
     }
-    this.enqueue(
-      entryOf(message, size, trace ?? null, enqueuedAt, aheadBytes, this.limits.smallMessageBytes),
+    const entry = entryOf(
+      message,
+      size,
+      trace ?? null,
+      enqueuedAt,
+      aheadBytes,
+      this.limits.smallMessageBytes,
     )
+    if (message.kind === 'bytes') {
+      entry.read = this.readStreams.has(message.stream)
+    } else {
+      const value = message.value as { type?: unknown; stream?: number } | null
+      if (value?.type === 'stream.end' || value?.type === 'stream.cancel')
+        entry.read = value.stream !== undefined && this.readStreams.has(value.stream)
+    }
+    this.enqueue(entry)
     return Promise.resolve()
   }
 
@@ -303,9 +321,30 @@ export class Outbox {
     this.pump()
   }
 
-  /** Stream bytes on their way, as a transport's buffered says, which downloads pace on. */
-  buffered(): number {
-    if (this.options.acks) return this.streamBytes
+  trackRead(
+    method: string | undefined,
+    stream: number,
+    size: number,
+    finished: Promise<void>,
+  ): void {
+    if (
+      !method ||
+      !SESSION_READS.has(method) ||
+      !this.options.acks ||
+      size > this.readReserve ||
+      this.closed
+    )
+      return
+    this.readStreams.add(stream)
+    void finished.then(() => this.readStreams.delete(stream))
+  }
+
+  /** Let the producer enqueue the same bounded burst the ack window allows. */
+  buffered(stream?: number): number {
+    if (this.options.acks) {
+      const reserve = stream !== undefined && this.readStreams.has(stream) ? this.readReserve : 0
+      return Math.max(0, this.streamBytes - reserve)
+    }
     return this.connection?.transport.buffered() ?? 0
   }
 
@@ -345,6 +384,7 @@ export class Outbox {
     this.unackedHighBytes = 0
     this.writingBytes = 0
     this.streamBytes = 0
+    this.readStreams.clear()
     this.wake()
     this.flushed()
   }
@@ -507,11 +547,17 @@ export class Outbox {
       return i
     }
 
-    // 2. 没有可立即发出的高优消息时，按队首 FIFO 尝试发送普通/大块消息
     const head = this.queued[0]
     if (!head) return -1
     if (head.batch && paceBlocked) return 'pace'
     if (this.fitsByteWindow(head)) return 0
+    // A short session read may pass stalled file chunks only. Stop at the first JSON
+    // barrier or earlier read so its header, body and end stay in wire order.
+    for (let i = 0; i < this.queued.length; i++) {
+      const entry = this.queued[i]!
+      if (entry.read) return this.fitsByteWindow(entry) ? i : -1
+      if (!entry.stream) break
+    }
     return paceBlocked ? 'pace' : -1
   }
 
@@ -519,6 +565,12 @@ export class Outbox {
   private fitsByteWindow(entry: Entry): boolean {
     if (this.unacked.length === 0) return true
     if (this.unackedBytes + entry.size <= this.limits.inFlightBytes) return true
+    if (
+      entry.read &&
+      entry.size <= this.readReserve &&
+      this.unackedBytes + entry.size <= this.limits.inFlightBytes + this.readReserve
+    )
+      return true
     if (
       entry.priority === 'high' &&
       this.unackedHighBytes + entry.size <= this.limits.highPriorityReserveBytes
@@ -629,6 +681,7 @@ function entryOf(
     message,
     size,
     stream: message.kind === 'bytes',
+    read: isAnswer && trace?.kind === 'answer' && SESSION_READS.has(trace.method),
     priority: classifyPriority(message, size, batch, smallMessageBytes),
     sessionId,
     isAnswer,

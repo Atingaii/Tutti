@@ -45,10 +45,20 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check the Linux workspace helpers
         run: |
-          for helper in usage workspace-update; do
-            (cd "native/$helper" && go test ./... && go vet ./...)
+          for helper in usage workspace-update relay; do
+            (cd "native/$helper" && go mod verify && go test ./... && go vet ./...)
             sh "native/$helper/build.sh" "$RUNNER_TEMP/daemon"
           done
+          (cd native/account && go mod verify && go test ./... && go vet ./...)
+          sh native/account/build.sh "$RUNNER_TEMP/accounts"
+          node native/account/check-distribution.mjs "$RUNNER_TEMP/accounts/tutti-account"
+      - name: Verify the remote desktop decoder and assemble the Linux daemon
+        run: |
+          rustup target add wasm32-unknown-unknown
+          rustc --edition=2024 --test native/rd-video/lib.rs -o "$RUNNER_TEMP/rd-tests"
+          "$RUNNER_TEMP/rd-tests"
+          sh native/rd-video/build.sh "$RUNNER_TEMP"
+          TUTTI_RD_VIDEO_WASM="$RUNNER_TEMP/rd-video.wasm" pnpm exec vite build -c vite.daemon.config.mts
       - name: Verify account and marketplace boundaries
         run: node --test --test-concurrency=1 tools/workspace/account-service.test.mjs
       - name: Check the Web client

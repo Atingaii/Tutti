@@ -46,9 +46,10 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
   const change = stmt(
     'INSERT INTO workspace_audit(at,actor,action,target,detail) VALUES (?,?,?,?,?)',
   )
+  const currentPolicy = stmt('SELECT value FROM workspace_policy WHERE id=1')
   const policy = () => ({
     ...policyDefaults,
-    ...JSON.parse(stmt('SELECT value FROM workspace_policy WHERE id=1').get()?.value ?? '{}'),
+    ...JSON.parse(currentPolicy.get()?.value ?? '{}'),
   })
   const role = (id) => lookup.get(id)?.role ?? 'user'
   const disabled = (id) => !!lookup.get(id)?.disabled
@@ -94,13 +95,14 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
     stmt('UPDATE workspace_members SET last_login=? WHERE account_id=?').run(now(), account.id)
     audit(account.id, provider ? 'oauth_login' : 'login', null, provider ?? null)
   }
-  function seen(id, revision) {
+  const writeDevice =
     stmt(`INSERT INTO workspace_devices VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
-        seen=excluded.seen, revision=excluded.revision WHERE excluded.seen-seen>=60000 OR revision IS NOT excluded.revision`).run(
-      id,
-      now(),
-      revision,
-    )
+        seen=excluded.seen, revision=excluded.revision WHERE excluded.seen-seen>=60000 OR revision IS NOT excluded.revision`)
+  const writeActivity =
+    stmt(`INSERT INTO workspace_activity VALUES(?,?,?,?) ON CONFLICT(account_id,client)
+          DO UPDATE SET version=excluded.version,seen=excluded.seen WHERE excluded.seen-seen>=60000 OR version!=excluded.version`)
+  function seen(id, revision, time) {
+    return writeDevice.run(id, time, revision).changes
   }
   function activity(id, client, version) {
     if (
@@ -108,13 +110,7 @@ export function management({ db, now, fail, bootstrapAdmin, transaction, reports
       !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version ?? '')
     )
       return
-    stmt(`INSERT INTO workspace_activity VALUES(?,?,?,?) ON CONFLICT(account_id,client)
-          DO UPDATE SET version=excluded.version,seen=excluded.seen WHERE excluded.seen-seen>=60000 OR version!=excluded.version`).run(
-      id,
-      client,
-      version,
-      now(),
-    )
+    writeActivity.run(id, client, version, now())
   }
   function info(id) {
     const { announcement, maintenance } = policy()

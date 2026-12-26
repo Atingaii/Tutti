@@ -472,6 +472,60 @@ describe('private Bot item storage', () => {
     expect((await items.apply(query, { ...privateScope, localSearch })).items).toEqual([])
   })
 
+  it('drops indirect matches when a source loses access during search', async () => {
+    await items.apply({ kind: 'create', title: 'Alias moon landing', requestId: 'one' }, ctx)
+    const related = (await items.apply({ kind: 'create', title: 'Moon landing checklist' }, ctx))
+      .item!
+    const direct = (await items.apply({ kind: 'create', title: 'Alias' }, ctx)).item!
+    const action = { kind: 'search', query: 'Alias' } as const
+    ctx.semanticSearch = true
+    ctx.localSearch = items.localSearch
+    expect((await items.apply(action, ctx)).items.map((i) => i.id)).toContain(related.id)
+    let current = ctx
+    ctx.refreshSearch = () => current
+    ctx.localSearch = async (query, docs) => {
+      const scores = await items.localSearch(query, docs)
+      current = { ...ctx, requests: [], localSearch: items.localSearch }
+      return scores
+    }
+    expect((await items.apply(action, ctx)).items.map((i) => i.id)).toEqual([direct.id])
+    expect((await items.apply(action, current)).items.map((i) => i.id)).toEqual([direct.id])
+  })
+
+  it('rechecks deletion during the final source read of a local search', async () => {
+    const work = request('one')
+    work.acceptance!.messageId = 'source'
+    ctx.requests = [work]
+    const read = async (): Promise<BotItemMessage[]> => [
+      { sessionId: session, id: 'source', at: 1, text: 'Owner text', role: 'user' },
+    ]
+    ctx.readMessages = read
+    await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx)
+    ctx.semanticSearch = true
+    ctx.localSearch = async () => {
+      ctx.readMessages = async () => {
+        await new BotItems(folder).forget(botId, { requestId: 'one' })
+        return read()
+      }
+      return new Map()
+    }
+    expect((await items.apply({ kind: 'search', query: 'Pairing' }, ctx)).items).toEqual([])
+  })
+
+  it('discards all search hints after a concurrent correction to a different item', async () => {
+    const source = (await items.apply({ kind: 'create', title: 'Deployment' }, ctx)).item!
+    const related = (await items.apply({ kind: 'create', title: 'Release' }, ctx)).item!
+    const edit = { kind: 'edit', itemId: source.id, section: 'latest' } as const
+    const changed = (await items.apply({ ...edit, revision: source.revision, text: 'Alias' }, ctx))
+      .item!
+    ctx.semanticSearch = true
+    ctx.localSearch = async () => {
+      await new BotItems(folder).apply({ ...edit, revision: changed.revision, text: '' }, ctx)
+      return new Map([[related.id, 0.9]])
+    }
+    expect((await items.apply({ kind: 'search', query: 'Alias' }, ctx)).items).toEqual([])
+  })
+
   it('retains the delta if the original disappears while a checkpoint is being prepared', async () => {
     const work = request('one')
     work.acceptance!.messageId = 'source'

@@ -130,7 +130,8 @@ import {
 } from './plugin-stream-bus'
 import { PluginRemoteBridge } from './plugin-remote'
 import { attachRemoteDesktopViewerPort } from './rd-viewer-bridge'
-import { jsonOf, openRelaySocket, readRelayInfo, relayRequest } from './relay-net'
+import { jsonOf, openRelaySocket, readRelayInfo, relayRequest, workspaceFetch } from './relay-net'
+import { workspaceControl } from './native-relay'
 import { RemoteRegions } from './relay-regions'
 import { RelaySwitch } from './relay-switch'
 import { RemoteServer } from './server'
@@ -271,6 +272,7 @@ interface Serving {
   /** Requests from devices of the account to be added. */
   discovery: DiscoveryRequests
   workspace: WorkspaceTrust | null
+  edges?: WorkspaceRelays
   /** This computer as a host another one keeps, while it serves through the Tutti relay. */
   ownHost(): ReverseHost | null
   /** Sends the first status and every change after it. */
@@ -319,6 +321,10 @@ export function startRemoteHost(
   let relayEnabled = false
   let relayRegions: string[] | null = null
   let relayPreference = 'auto'
+  const preference = (raw: unknown): string =>
+    init?.workspace && typeof raw === 'string' && raw.startsWith('fixed:')
+      ? raw
+      : serializeRelayPreference(parseRelayPreference(raw))
   let relayToken: string | null = null
   let relayOnlyToken: string | null = null
   /** What the relays get: the relay token, or the access token where they take no other. */
@@ -908,6 +914,9 @@ export function startRemoteHost(
         id: relayId,
         key: relayKey,
         openSocket: relaySocket,
+        ...(workspace && {
+          openControlSocket: (url: string) => workspaceControl(relayAddress(url)),
+        }),
         fetchInfo: (url, pin) => fetchRelayInfo(relayAddress(url), pin),
         // Each device the relay joins is a connection like a direct one, which may also ask to be
         // added as a device of the account.
@@ -1015,26 +1024,30 @@ export function startRemoteHost(
         version: appVersion,
       }
     }
+    const primaryRtt = () => relay.current?.legs()[0]?.hostRtt
+    const edges = workspace
+      ? new WorkspaceRelays({
+          key: relayId === workspace.relayId ? relayKey : null,
+          binding: workspace,
+          primaryRtt,
+          openSocket: openRelaySocket,
+          openControlSocket: workspaceControl,
+          available: (ids) => client?.regionsChanged(false, ids),
+          accepted: acceptRelayDevice,
+          log,
+        })
+      : undefined
     if (workspace) {
       trust = new WorkspaceTrust({
-        primaryRtt: () => relay.current?.legs()[0]?.hostRtt,
-        edges:
-          relayKey && relayId
-            ? new WorkspaceRelays({
-                id: relayId,
-                key: relayKey,
-                openSocket: openRelaySocket,
-                accepted: acceptRelayDevice,
-                log,
-              })
-            : undefined,
+        primaryRtt,
+        edges,
         updater: workspaceUpdater(userDataPath),
         binding: workspace,
         key: encodeRelayBytes(staticKey.publicKey),
         token: () => (account === workspace.accountId ? relayToken : null),
         client: () => client,
         server,
-        fetch,
+        fetch: workspaceFetch,
         onRevoked: () => {
           if (relayOnlyToken) reportRelayUnauthorized(relayOnlyToken)
           send({ type: 'remote-host:account-check' })
@@ -1053,6 +1066,7 @@ export function startRemoteHost(
       notifications,
       discovery,
       workspace: trust,
+      edges,
       ownHost,
       report,
     }
@@ -1173,10 +1187,10 @@ export function startRemoteHost(
   async function connectOut(
     device: NonNullable<Init['device']>,
   ): Promise<{ client: HostClient; report(): void }> {
-    const { userDataPath, appVersion } = init!
+    const { userDataPath, appVersion, workspace } = init!
     const dataPeers = await peersReady
     const key = await importKeyPair(Buffer.from(device.privateKey, 'base64'))
-    const hosts = init!.workspace ? HostStore.workspace() : await HostStore.load(userDataPath, log)
+    const hosts = workspace ? HostStore.workspace() : await HostStore.load(userDataPath, log)
     let ready = false
     const started: HostClient = new HostClient({
       wslDaemonVersion: WSL_DAEMON_VERSION,
@@ -1199,6 +1213,14 @@ export function startRemoteHost(
               openSocket: relaySocket,
               fetchJson: (url, token, pin) => fetchRelayJson(relayAddress(url), token, pin),
               unauthorized: reportRelayUnauthorized,
+              ...(workspace
+                ? {
+                    workspace: () =>
+                      live?.workspace?.active && account === workspace.accountId
+                        ? (live.edges ?? null)
+                        : null,
+                  }
+                : {}),
               ...(regions ? { regions } : {}),
             },
           }
@@ -1316,7 +1338,7 @@ export function startRemoteHost(
       relayRegions = Array.isArray(message.relay.regions)
         ? message.relay.regions.filter((id): id is string => typeof id === 'string')
         : null
-      relayPreference = serializeRelayPreference(parseRelayPreference(message.relay.preference))
+      relayPreference = preference(message.relay.preference)
       relayToken = typeof message.relay.token === 'string' ? message.relay.token : null
       const relayOnly = message.relay.relayToken
       relayOnlyToken = relayToken && typeof relayOnly === 'string' ? relayOnly : null
@@ -1608,7 +1630,7 @@ export function startRemoteHost(
         break
       }
       case 'remote-host:relay-preference': {
-        const next = serializeRelayPreference(parseRelayPreference(message.preference))
+        const next = preference(message.preference)
         relayPreference = next
         withRunning(() => {
           if (client) client.setRelayPreference(next)

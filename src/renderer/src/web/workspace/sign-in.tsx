@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import {
-  ArrowRight02Icon,
-  Mail01Icon,
-  SquareLock02Icon,
-  UserIcon,
-  ViewIcon,
-  ViewOffIcon,
-} from '@hugeicons/core-free-icons/dist/esm/index'
+import ArrowRight02Icon from '@hugeicons/core-free-icons/ArrowRight02Icon'
+import Mail01Icon from '@hugeicons/core-free-icons/Mail01Icon'
+import SquareLock02Icon from '@hugeicons/core-free-icons/SquareLock02Icon'
+import UserIcon from '@hugeicons/core-free-icons/UserIcon'
+import ViewIcon from '@hugeicons/core-free-icons/ViewIcon'
+import ViewOffIcon from '@hugeicons/core-free-icons/ViewOffIcon'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { matchLocale } from '@shared/locale'
 import en from '@shared/locales/en/web.json'

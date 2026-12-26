@@ -230,7 +230,6 @@ export function relayPool({ db, now, fail, members, transaction }) {
       return
     }
     if (!values || typeof values !== 'object') return
-    if (!values || typeof values !== 'object') return
     const rtts = {}
     if (metric(values.main) !== null && values.main <= 60000) rtts.main = values.main
     for (const { id } of inventory)
@@ -248,11 +247,17 @@ export function relayPool({ db, now, fail, members, transaction }) {
   }
   // A node gets only its own verification key. Backdate by the relay's built-in five-minute
   // grace so that even an offline verifier stops accepting a ticket after 90 seconds.
-  function credential(id, account, family, cache) {
+  function credential(id, account, family, generation) {
     const slot = id + ':' + family + ':' + account
     const time = now()
     const cached = tickets.get(slot)
-    if (cache && cached && cached.until > time + 35000) return cached.token
+    if (
+      generation &&
+      cached?.generation === generation &&
+      time >= cached.until - TTL &&
+      cached.until > time + 35000
+    )
+      return cached.token
     let key = keys.get(id)
     if (!key) {
       key = createPrivateKey({
@@ -272,21 +277,28 @@ export function relayPool({ db, now, fail, members, transaction }) {
       '.' +
       sign(null, Buffer.from('kettu-relay-token/1\n' + message), key).toString('base64url')
     if (tickets.size >= 4096) tickets.clear()
-    if (cache) tickets.set(slot, { token, until: time + TTL })
+    if (generation) tickets.set(slot, { generation, token, until: time + TTL })
     return token
   }
-  function routes(account, family, machines) {
+  function routes(account, family, machines, generation) {
     const relays = []
     const mainLegs = {}
+    const time = now()
+    const peers = []
+    for (const { id, relayId } of machines) {
+      if (id === family) continue
+      const leg = legs.get(id)
+      if (!leg || time - leg.seen >= 20000) continue
+      if (leg.rtts.main !== undefined) mainLegs[relayId] = leg.rtts.main
+      peers.push([relayId, leg.rtts])
+    }
     for (const n of inventory) {
-      if (!n.enabled || !n.activated || (n.draining && machines)) continue
+      // A draining node keeps its authenticated control connection only.
+      if (!n.enabled || !n.activated || (n.draining && !generation)) continue
       const hosts = {}
-      if (machines)
-        for (const machine of machines) {
-          const leg = legs.get(machine.id)
-          if (!leg || now() - leg.seen >= 20000) continue
-          if (leg.rtts.main !== undefined) mainLegs[machine.relayId] = leg.rtts.main
-          if (leg.rtts[n.id] !== undefined) hosts[machine.relayId] = leg.rtts[n.id]
+      if (!n.draining)
+        for (const [relayId, rtts] of peers) {
+          if (rtts[n.id] !== undefined) hosts[relayId] = rtts[n.id]
         }
       relays.push({
         id: n.id,
@@ -295,11 +307,12 @@ export function relayPool({ db, now, fail, members, transaction }) {
         priority: n.priority,
         bulk: !!n.bulk,
         penaltyMs: penalty(n.id),
-        ...(machines && { hosts, online: online(n.id) }),
-        ...(family && { token: credential(n.id, account, family, !machines) }),
+        hosts,
+        online: !n.draining && online(n.id),
+        ...(family && { token: credential(n.id, account, family, generation) }),
       })
     }
-    return relays.length ? { relays, ...(machines && { mainLegs }) } : {}
+    return relays.length ? { relays, mainLegs } : {}
   }
   function networkPolicy() {
     const sources = inventory
@@ -314,5 +327,15 @@ export function relayPool({ db, now, fail, members, transaction }) {
     for (const [key, value] of tickets) if (value.until <= now()) tickets.delete(key)
     for (const [key, value] of legs) if (now() - value.seen >= 20000) legs.delete(key)
   }
-  return { manage, prepare, claim, heartbeat, report, routes, networkPolicy, sweep }
+  return {
+    manage,
+    prepare,
+    claim,
+    heartbeat,
+    report,
+    routes,
+    networkPolicy,
+    sweep,
+    forget: (id) => legs.delete(id),
+  }
 }

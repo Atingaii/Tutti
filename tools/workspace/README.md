@@ -17,12 +17,27 @@ sh tools/workspace/pack.sh https://tutti.example.com /absolute/path/to/web-root
 node tools/workspace/nginx-artifacts.mjs > /absolute/path/to/artifact-locations.conf
 ```
 
-To include the [usage scanner](../../native/usage/README.md) and [update helper](../../native/workspace-update/README.md), install Go 1.23 or later on the build machine.
+To include the [usage scanner](../../native/usage/README.md), [relay control worker](../../native/relay/README.md)
+and [update helper](../../native/workspace-update/README.md), install Go 1.26 or later on the build machine.
 Set `TUTTI_WORKSPACE_GO_HELPERS=1` when running `pack.sh` for each origin.
 The build creates static Linux binaries for ARM64 and AMD64 and includes them in the signed archive.
 The target machine needs no Go installation.
 Omit the variable to keep the original JavaScript and curl paths.
-The native helpers leave session pricing, signature verification, and restart decisions with the workspace.
+The workspace still owns the usage database, verifies releases and decides when it can restart.
+For the optional [account service worker](../../native/account/README.md), build and configure
+the executable on the account server only.
+
+For remote desktop video packet acceleration in the daemon and desktop main process, use
+Rust 1.85 or later with the `wasm32-unknown-unknown` target. Before building, run the following
+commands in the same shell.
+
+```sh
+sh native/rd-video/build.sh out/native
+export TUTTI_RD_VIDEO_WASM="$PWD/out/native/rd-video.wasm"
+```
+
+The browser uses the incremental TypeScript decoder. Node builds use it too when the module
+is omitted or unavailable. These choices leave the video codecs and access checks intact.
 
 For automatic updates, generate an Ed25519 signing key once on a protected release machine.
 Keep it outside the repository and web root, with a secure backup. Set the following environment
@@ -84,6 +99,11 @@ map $uri $tutti_content_encoding {
     ~\.br$ br;
 }
 ```
+
+On Nginx 1.25.1 or newer, enable `http2 on` in the HTTPS server block for concurrent
+asset downloads. Keep HTTP/1.1 and the existing Upgrade headers for the WebSocket proxy.
+On a computer that also runs the workspace origin, the [local route](../../native/relay/README.md)
+can avoid a trip through the public edge for its own roster and relay connections.
 
 In the HTTPS server block, revalidate the public HTML on each visit. Only the hashed assets
 are immutable. Keep account responses and installation files out of browser caches.

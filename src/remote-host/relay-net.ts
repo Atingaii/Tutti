@@ -72,19 +72,92 @@ function agentFor(url: URL, pin: string): PinnedAgent {
   return agent
 }
 
+// A machine running the account server can reach its own relay on loopback.
+// Only DNS resolution changes. TLS still verifies the public hostname.
+export function useLoopback(target: string, origin = process.env.TUTTI_WORKSPACE_LOCAL_ORIGIN) {
+  if (!origin?.startsWith('https://')) return false
+  const url = URL.parse(target)
+  if (!url || url.username || url.password || url.search || url.hash) return false
+  if (url.origin.replace(/^wss:/, 'https:') !== origin) return false
+  return url.protocol === 'wss:'
+    ? url.pathname.startsWith('/workspace/relay/v1/hosts/')
+    : url.protocol === 'https:' && url.pathname === '/api/workspace/roster'
+}
+
+const loopback = new https.Agent({
+  keepAlive: true,
+  maxFreeSockets: 2,
+  rejectUnauthorized: true,
+  lookup: (_, options, callback) => {
+    if (options.all) callback(null, [{ address: '127.0.0.1', family: 4 }])
+    else callback(null, '127.0.0.1', 4)
+  },
+})
+let publicUntil = 0
+
+function localFailure(): void {
+  publicUntil = Date.now() + 60_000
+}
+
+export const workspaceFetch: typeof fetch = async (input, init) => {
+  if (
+    typeof input !== 'string' ||
+    !useLoopback(input) ||
+    Date.now() < publicUntil ||
+    (init?.method && init.method !== 'GET') ||
+    init?.body
+  )
+    return fetch(input, init)
+  const timeout = AbortSignal.timeout(1200)
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+  try {
+    return await new Promise<Response>((resolve, reject) => {
+      const headers = Object.fromEntries(new Headers(init?.headers))
+      const req = https.get(input, { agent: loopback, headers, signal }, (response) => {
+        const chunks: Buffer[] = []
+        let bytes = 0
+        response.on('data', (chunk: Buffer) => {
+          bytes += chunk.byteLength
+          if (bytes > 1024 * 1024) req.destroy(new Error('Roster too large'))
+          else chunks.push(chunk)
+        })
+        response.on('error', reject)
+        response.on('end', () => {
+          const status = response.statusCode ?? 502
+          const tag = response.headers.etag
+          const body =
+            status === 304 || status === 204 || status === 205 ? null : Buffer.concat(chunks)
+          resolve(new Response(body, { status, headers: tag ? { etag: tag } : undefined }))
+        })
+      })
+      req.on('error', reject)
+    })
+  } catch (error) {
+    if (init?.signal?.aborted) throw error
+    localFailure()
+    return fetch(input, init)
+  }
+}
+
 /** Opens a WebSocket to a relay: a standard one, or one through the pin when there is one. */
 export function openRelaySocket(url: string, pin?: string): WebSocket {
-  if (!pin) return new WebSocket(url)
+  if (!pin && (Date.now() < publicUntil || !useLoopback(url))) return new WebSocket(url)
   const socket = new WsWebSocket(url, {
-    createConnection: ((options: tls.ConnectionOptions) =>
-      pinnedConnect(options, pin)) as unknown as typeof net.createConnection,
+    ...(pin
+      ? {
+          createConnection: ((options: tls.ConnectionOptions) =>
+            pinnedConnect(options, pin)) as unknown as typeof net.createConnection,
+        }
+      : { agent: loopback }),
     perMessageDeflate: false,
     maxPayload: MAX_RELAY_MESSAGE,
     handshakeTimeout: 15_000,
   })
   // ws emits `error` as an EventEmitter does, which throws without a listener; the close event
   // that follows it is what the callers listen for.
-  socket.on('error', () => {})
+  socket.on('error', () => {
+    if (!pin) localFailure()
+  })
   return socket as unknown as WebSocket
 }
 

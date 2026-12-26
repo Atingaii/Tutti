@@ -250,8 +250,17 @@ export interface BotSiblingBrief {
   brief: string
 }
 
+export interface BotWorkWait {
+  botId: string
+  sessionId: string
+  phase: 'waiting' | 'stopped'
+  /** Request IDs and review revisions captured at the end of the dispatch plan. */
+  revisions: Record<string, number>
+}
+
 /** What the coordinator holds between turns, kept so a restart loses none of it. */
 export interface BotRuntimeState {
+  workWaits: BotWorkWait[]
   /** Finished request IDs not yet reported to each Bot's main conversation. */
   pendingReports: Record<string, string[]>
   unattendedRounds: Record<string, number>
@@ -282,6 +291,7 @@ export interface BotRuntimeState {
 
 export function emptyBotRuntimeState(): BotRuntimeState {
   return {
+    workWaits: [],
     pendingReports: {},
     unattendedRounds: {},
     unattendedLimitNoticed: [],
@@ -402,6 +412,33 @@ function parseRuntime(raw: unknown): BotRuntimeState {
     <T>(parse: (item: unknown) => T | null) =>
     (value: unknown): T[] | null =>
       Array.isArray(value) ? value.map(parse).filter((item): item is T => item !== null) : null
+  if (Array.isArray(raw.workWaits)) {
+    for (const wait of raw.workWaits) {
+      if (
+        !isRecord(wait) ||
+        typeof wait.botId !== 'string' ||
+        !BOT_ID_RE.test(wait.botId) ||
+        typeof wait.sessionId !== 'string' ||
+        !wait.sessionId ||
+        (wait.phase !== 'waiting' && wait.phase !== 'stopped') ||
+        !isRecord(wait.revisions)
+      )
+        continue
+      const revisions = Object.fromEntries(
+        Object.entries(wait.revisions).filter(
+          (entry): entry is [string, number] =>
+            typeof entry[1] === 'number' && Number.isSafeInteger(entry[1]) && entry[1] >= 0,
+        ),
+      )
+      if (Object.keys(revisions).length)
+        state.workWaits.push({
+          botId: wait.botId,
+          sessionId: wait.sessionId,
+          phase: wait.phase,
+          revisions,
+        })
+    }
+  }
   state.pendingReports = botKeyed(raw.pendingReports, (v) =>
     Array.isArray(v) ? stringList(v) : null,
   )

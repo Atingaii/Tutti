@@ -61,9 +61,13 @@ export class WorkspaceSession {
   // share poll(), but slow presence checks never hold up access revocation.
   private readonly readers = new Set<(forced: boolean) => void>()
   private stopWatching?: () => void
+  private lastRead = performance.now()
 
-  watch(refresh: () => Promise<void>, interval = REFRESH_MS): () => void {
-    let next = performance.now() + interval
+  watch(
+    refresh: () => Promise<void>,
+    { interval = REFRESH_MS, immediate = true }: { interval?: number; immediate?: boolean } = {},
+  ): () => void {
+    let next = this.lastRead + interval
     let running = false
     let queued = false
     const check = (forced: boolean) => {
@@ -88,7 +92,7 @@ export class WorkspaceSession {
     this.stopWatching ??= watchWorkspace((forced) => {
       for (const read of this.readers) read(forced)
     })
-    check(true)
+    check(immediate)
     return () => {
       this.readers.delete(check)
       if (this.readers.size === 0) {
@@ -116,6 +120,7 @@ export class WorkspaceSession {
     // Rebuild the cached navigation and command list after a live role change.
     if (snapshot.admin !== this.identity.admin && !window.tutti?.workspaceRequest) location.reload()
     if (this.router.update(snapshot.relays ?? [], snapshot.mainLegs)) this.forgetRelayToken()
+    this.lastRead = performance.now()
     return snapshot
   }
 
@@ -130,7 +135,9 @@ export class WorkspaceSession {
           ? kept
           : await generateKeyPair()
       if (key !== kept) {
-        await this.snapshot()
+        // Reconfirm the owner before replacing an existing record. A first registration
+        // is already session-bound by the PUT and the same cross-tab lock.
+        if (old) await this.snapshot()
         await saveDevice({ sessionId: this.identity.sessionId, key })
       }
       await workspaceWrite(
@@ -147,15 +154,24 @@ export class WorkspaceSession {
   }
 
   relayToken(): Promise<string> {
+    if (this.signingOut) return Promise.reject(new WorkspaceError(401))
     if (this.token && this.token.expiresAt - TOKEN_RENEW_MS > Date.now()) {
       return Promise.resolve(this.token.token)
     }
-    return (this.issuing ??= locked(async () => {
-      this.token = await issueRelayToken(this.identity.sessionId)
-      return this.token.token
-    }).finally(() => {
-      this.issuing = null
-    }))
+    if (this.issuing) return this.issuing
+    // Issuing a session-bound grant never changes the shared device key. Let the two
+    // round trips overlap, but discard an answer after sign-out or a catalog change.
+    const pending = issueRelayToken(this.identity.sessionId)
+      .then((grant) => {
+        if (this.issuing !== pending || this.signingOut) throw new WorkspaceError(409)
+        this.token = grant
+        return grant.token
+      })
+      .finally(() => {
+        if (this.issuing === pending) this.issuing = null
+      })
+    this.issuing = pending
+    return pending
   }
 
   relayCredential(endpoint: { id: string; url: string }, token: string) {
@@ -163,8 +179,10 @@ export class WorkspaceSession {
     return workspaceCredential(this.router.primary, endpoint, token, this.token.relays)
   }
 
-  forgetRelayToken(): void {
+  forgetRelayToken(refused?: string): void {
+    if (refused && this.token?.token !== refused) return
     this.token = null
+    if (!refused) this.issuing = null
   }
 
   async onlineMachines(machines: WorkspaceMachine[]): Promise<Set<string>> {
@@ -200,7 +218,7 @@ export class WorkspaceSession {
         return present
       }
       if (response.status !== 401 || retry) break
-      if (this.token?.token === token) this.forgetRelayToken()
+      this.forgetRelayToken(token)
     }
     if (regional.size) return regional
     throw new Error('Workspace presence failed')
@@ -363,7 +381,7 @@ export class WorkspaceSession {
   private async clearDevice(): Promise<boolean> {
     this.router.network.update([])
     this.key = null
-    this.token = null
+    this.forgetRelayToken()
     if ((await loadDevice())?.sessionId !== this.identity.sessionId) return false
     await deleteDevice()
     return true

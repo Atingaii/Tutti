@@ -24,6 +24,12 @@ var (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "distribute" {
+		if distribute(os.Args[2], os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) != 2 || os.Args[1] != "refresh" {
 		os.Exit(2)
 	}

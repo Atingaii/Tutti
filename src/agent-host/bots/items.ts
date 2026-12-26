@@ -15,12 +15,12 @@ import {
   project,
   rank,
   recall,
-  searchText,
   sourceRefs,
   stage,
   taskKey,
   type Candidate,
 } from './items-recall'
+import { createItemSearch, documentsFor, type ItemSearch } from './item-semantic'
 import { ItemStore, type ItemEvent, type StoredItem } from './items-store'
 
 export interface BotItemContext {
@@ -35,10 +35,8 @@ export interface BotItemContext {
   briefMinutes?: number
   semanticSearch?: boolean
   readMessages?: (sessionId: string, messageId: string) => Promise<readonly BotItemMessage[]>
-  localSearch?: (
-    query: string,
-    documents: readonly { id: string; text: string; revision: number }[],
-  ) => Promise<ReadonlyMap<string, number>>
+  localSearch?: ItemSearch
+  refreshSearch?: () => BotItemContext | undefined
   windowTokens?: number
   remainingTokens?: number
   toolTokens?: number
@@ -300,12 +298,18 @@ function changeBrief({ item, requests }: Candidate, ctx: BotItemContext): string
 
 type Search = Extract<BotItemAction, { kind: 'list' | 'search' }>
 
-async function candidatesFor(store: ItemStore, action: Search, ctx: BotItemContext) {
+async function candidatesFor(
+  store: ItemStore,
+  action: Search,
+  ctx: BotItemContext,
+  previous?: Candidate[],
+) {
   if (!authorized(ctx)) return []
   const allowed = requestMap(ctx)
   const candidates: Candidate[] = []
   const search = action.kind === 'search' ? action : undefined
-  for (const item of await store.load(ctx.botId)) {
+  const items = previous?.map(({ item }) => item) ?? (await store.load(ctx.botId))
+  for (const item of items) {
     if (
       item.archived !== (action.archived ?? false) ||
       (search?.sessionId && !item.sessionIds.includes(search.sessionId)) ||
@@ -316,47 +320,86 @@ async function candidatesFor(store: ItemStore, action: Search, ctx: BotItemConte
     if (candidate && activeDuring(candidate, search?.since, search?.until))
       candidates.push(candidate)
   }
-  return candidates
+  if (!previous) return candidates
+  // Read revisions last. A correction or deletion can race the source checks too.
+  const revisions = new Map((await store.load(ctx.botId)).map((item) => [item.id, item.revision]))
+  return candidates.filter(({ item }) => revisions.get(item.id) === item.revision)
+}
+
+function currentScope(ctx: BotItemContext) {
+  const current = ctx.refreshSearch ? ctx.refreshSearch() : ctx
+  if (
+    current &&
+    current.botId === ctx.botId &&
+    current.sessionId === ctx.sessionId &&
+    authorized(current)
+  )
+    return current
+}
+
+function stillAllowed(candidates: Candidate[], scope: BotItemContext | undefined) {
+  if (!scope) return []
+  const allowed = requestMap(scope)
+  return candidates.filter(
+    ({ item, requests }) =>
+      item.sessionIds.every((id) => scope.sessionIds.includes(id)) &&
+      requests.every(
+        (r) =>
+          allowed.get(r.id) === r &&
+          proofSources(r).every(({ requestId }) => allowed.has(requestId)),
+      ),
+  )
 }
 
 async function find(store: ItemStore, action: Search, ctx: BotItemContext) {
   let candidates = await candidatesFor(store, action, ctx)
-  let scores: Map<string, number> | undefined
-  let semantic: BotItemResult['semantic'] = ctx.semanticSearch ? 'unavailable' : 'off'
-  if (
-    action.kind === 'search' &&
-    ctx.semanticSearch &&
-    ctx.localSearch &&
-    ctx.remainingTokens !== 0
-  ) {
-    const now = Date.now()
-    const revisions = new Map(candidates.map(({ item }) => [item.id, item.revision]))
-    try {
-      const result = await ctx.localSearch(
-        action.query,
-        candidates.map((c) => ({
-          id: c.item.id,
-          text: searchText(c, now),
-          revision: c.item.revision,
-        })),
-      )
-      scores = new Map()
-      for (const [id, value] of result) {
-        if (Number.isFinite(value) && value > 0) scores.set(id, Math.min(value, 1))
-      }
-      semantic = 'local'
-    } catch {
-      semantic = 'unavailable'
-    }
-    candidates = (await candidatesFor(store, action, ctx)).filter(
-      ({ item }) => revisions.get(item.id) === item.revision,
-    )
-  }
   const query = action.kind === 'search' ? action.query : ''
-  return { ...rank(candidates, query, ctx.sessionId, Date.now(), scores), semantic }
+  const exact = () => ({
+    ...rank(candidates, query, ctx.sessionId, Date.now()),
+    semantic: ctx.semanticSearch ? ('unavailable' as const) : ('off' as const),
+  })
+  if (!query || !ctx.semanticSearch || !ctx.localSearch || ctx.remainingTokens === 0) return exact()
+
+  const before = currentScope(ctx)
+  candidates = stillAllowed(candidates, before)
+  if (!before?.semanticSearch || before.remainingTokens === 0) return exact()
+  const documents = documentsFor(candidates, Date.now())
+  let scores: Map<string, number> | undefined
+  try {
+    const result = await ctx.localSearch(query, documents)
+    const hints = new Map<string, number>()
+    for (const { id } of documents) {
+      const value = result.get(id)
+      if (value && Number.isFinite(value) && value > 0)
+        hints.set(id, Math.min(value, 1 - Number.EPSILON))
+    }
+    scores = hints
+  } catch {
+    // Exact retrieval is independent of the optional local index.
+  }
+
+  const after = currentScope(ctx)
+  candidates = after ? await candidatesFor(store, action, after, candidates) : []
+  const current = currentScope(ctx)
+  candidates = stillAllowed(candidates, current)
+  if (!scores || !current?.semanticSearch || current.remainingTokens === 0) return exact()
+
+  // One changed source invalidates every score that learned from it.
+  const now = Date.now()
+  const fresh = documentsFor(candidates, now)
+  if (
+    fresh.length !== documents.length ||
+    fresh.some(({ id, text, revision }, i) => {
+      const prior = documents[i]!
+      return id !== prior.id || revision !== prior.revision || text !== prior.text
+    })
+  )
+    return exact()
+  return { ...rank(candidates, query, ctx.sessionId, now, scores), semantic: 'local' as const }
 }
 
 export class BotItems {
+  readonly localSearch = createItemSearch()
   private readonly store: ItemStore
   constructor(botFolder: string) {
     this.store = new ItemStore(botFolder)

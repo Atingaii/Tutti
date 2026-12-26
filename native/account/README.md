@@ -1,11 +1,90 @@
-# Account service market worker
+# Account service workers
+
+The Node.js account service keeps its HTTP listener, SQLite store, registration, login,
+grant signing, authorization and update jobs. The same Go executable has two independent
+modes. Neither mode requires a database driver, a new listener or a database migration.
+
+## Deploy the distribution worker
+
+Build from the repository root on Linux with a trusted Go 1.26.10 or newer toolchain.
+Use a private staging directory outside the web root.
+
+```sh
+stage=$(mktemp -d)
+sh native/account/build.sh "$stage"
+go version -m "$stage/tutti-account"
+node native/account/check-distribution.mjs "$stage/tutti-account"
+```
+
+The script prints SHA-256 checksums for the executable and Go's BSD license. It builds
+offline with cgo disabled, checks for unexpected dependencies and compares toolchain
+license notices. The default target is Linux on the build machine's architecture.
+For a different Linux target set `GOARCH=amd64` or `GOARCH=arm64` and run the check on
+that target. The check uses loopback, disposable accounts and a temporary installer.
+It suspends its own test worker during a burst and checks fallback and restart.
+
+Verify the staged checksums against the build output. Install `tutti-account` and
+`GO-LICENSE` together under a trusted directory. The executable must belong to root or
+the service user and must have no group or other write permission. Protect its parent
+directories and any symlink targets too. The worker runs as the service user and has
+that user's filesystem permissions.
+
+Deploy `account-service.mjs`, `management.mjs` and `relay-pool.mjs` together. Add the
+absolute executable path to the existing account unit's environment and restart it.
+
+```sh
+TUTTI_WORKSPACE_ACCOUNT_EXECUTABLE=/opt/tutti/accounts/tutti-account
+```
+
+Keep `TUTTI_WORKSPACE_INSTALLER` pointed at the published installer. Replace it atomically.
+Leave the existing HTTP and private verification routes in place. Keep proxy caching off.
+Pass through `If-None-Match`, `ETag` and `Accept-Encoding` on `/api/workspace/roster`.
+Disable dynamic proxy compression there to preserve strong validators.
+
+The first installer lookup or eligible compression request starts one persistent
+`distribute` child. The unit logs `Workspace distribution worker ready` or
+`Workspace distribution worker fallback` on state changes. Unset the variable and restart
+to run entirely in Node. The separate public directory fetcher below stays opt-in.
+
+## Distribution and authorization
+
+The child receives an empty environment, the installer path and private pipes. It reads
+the public installer revision, checks file identity and metadata before reusing it, and
+drops missing or invalid data. The installer limit is 1 MiB. Node still owns release
+decisions, signing keys and manual update claims. Concurrent installer reads share a
+pending lookup. Machine pollers also share a two-second check interval.
+
+Each pipe frame starts with a four-byte big-endian length. A zero-length request asks
+for the revision. A nonempty request contains one stable roster or a public directory
+projection. The child returns a framed decimal revision, gzip stream or empty result.
+Only one request can occupy the pipe. A busy worker leaves new work with Node.
+An absent, unsafe or failed worker falls back to Node. A stalled worker is killed
+after 750 ms. Restart attempts have a five-second cooldown.
+
+The first eligible read can return plain JSON while Go prepares gzip. Node compares
+the decompressed result to the exact input before reusing it for a client that accepts
+gzip. This applies to bodies from 4 KiB through 2 MiB. Machine-specific tickets,
+update jobs, account profiles, cookies and request headers stay out of the pipe.
+Roster projections contain tenant-scoped IDs, names and public keys.
+
+Every roster poll checks the current grant, active machine generation and account
+status, processes presence and update reports, and computes relay routes. Only
+signature verification of an exact token digest can be reused. A bounded tenant
+cache reuses machine rows and stable roster bytes until a local SQLite change, an
+external commit or browser expiry. The strong ETag covers the selected representation,
+including any current tickets and update request. A matching conditional GET returns
+304 with the same ETag and no body. The daemon may reuse a matching in-memory roster
+only for the same credential and live lease. A failed lookup or denial never renews it.
+Older clients continue receiving the full JSON response.
+
+## Optional public directory fetcher
 
 The optional Go worker fetches the public Kettu directory for one refresh. The account
-service still runs with Node.js. It starts no worker unless the operator sets
+service still runs with Node.js. It uses the Go fetcher only when the operator sets
 `TUTTI_WORKSPACE_MARKET_EXECUTABLE` to the absolute path of a trusted binary. Unset that
 variable and restart the account service to use its built-in fetcher with the same database.
 
-## Build and check locally
+### Check the fetcher locally
 
 Use Go 1.26.10 or newer and a Node.js version that supports `node:sqlite`. Run these commands
 at the repository root. The tests use loopback HTTP, disposable SQLite files and synthetic
@@ -43,9 +122,9 @@ done
 node native/account/benchmark.mjs "$work/account.test" "$work/base/account-service.mjs"
 ```
 
-## Ownership and failure behavior
+### Fetcher ownership and failure behavior
 
-The worker accepts one literal argument, `refresh`. It gets an empty environment and no
+The fetcher accepts one literal argument, `refresh`. It gets an empty environment and no
 account database path, caller URL, headers, tokens, or cookies. It runs under the service
 user. The executable and its parent directories must be protected from untrusted writes.
 An empty environment does not isolate the process from files accessible to that user.
@@ -70,13 +149,4 @@ owns the 45-second visible refresh interval, five-minute idle refresh, 1.5-secon
 fallback and exponential retries from 15 seconds to five minutes. Shutdown aborts the
 pending worker before the account store closes.
 
-## Scope
-
-A separate Go account server would need compatible password derivation, provider
-integrations, request handling and SQLite transactions. Machine grants, release and
-revocation checks, relay routes, and live update jobs depend on current rows and
-in-process state. Splitting those checks between authorities could leave a revoked
-machine or browser active. They stay together in the account service. The worker adds
-no database driver, listener, proxy, migration, or deployment change.
-
-[HTTP verification](./verification.md) lists observed results and the limits of the comparison.
+[HTTP verification](./verification.md) describes the synthetic comparison and its limits.

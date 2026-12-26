@@ -11,7 +11,7 @@ import { resolveThemeUiIcon } from '@shared/theme-icons'
 import { resolveThemeIcons } from '@shared/themes'
 import { useProtectedContainer } from '@renderer/components/ui/protected-surface-context'
 import { useDark } from '@renderer/hooks/use-dark'
-import { useThemesStore } from '@renderer/stores/themes'
+import { useThemesStore } from '@renderer/stores/theme-state'
 import { useThemeAssetUrl } from './theme-assets'
 import { themeIconNameOf } from './theme-icon-registry'
 

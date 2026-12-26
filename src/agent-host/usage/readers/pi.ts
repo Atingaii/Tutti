@@ -281,7 +281,7 @@ async function readLog(
       const row = readRecord(record, state, file, lineEnd, fallbackAt, agentId)
       if (row) rows.push(row)
     },
-    { signal, contains: ['"usage"', '"model_change"', '"session"'] },
+    { signal, filter: { kind: 'pi', terms: ['"usage"', '"model_change"', '"session"'] } },
   )
 
   return {

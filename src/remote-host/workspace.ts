@@ -184,6 +184,14 @@ export class WorkspaceTrust {
   private expiry: ReturnType<typeof setTimeout> | null = null
   private request: Promise<void> | null = null
   private nextJoinRefresh = 0
+  private snapshot: {
+    credential: string
+    tag: string
+    members: Roster
+    relays: unknown
+    mainLegs: unknown
+    update: unknown
+  } | null = null
 
   constructor(private readonly options: WorkspaceTrustOptions) {}
 
@@ -238,9 +246,11 @@ export class WorkspaceTrust {
     const legs = this.options.edges?.legs()
     const primaryRtt = this.options.primaryRtt?.()
     if (legs && primaryRtt != null) legs.main = Math.round(primaryRtt)
+    const previous = this.active && this.snapshot?.credential === credential ? this.snapshot : null
     const response = await this.options.fetch(`${binding.origin}/api/workspace/roster`, {
       headers: {
         ...extra,
+        ...(previous && { 'if-none-match': previous.tag }),
         ...(legs
           ? {
               'x-tutti-legs': JSON.stringify({
@@ -260,28 +270,51 @@ export class WorkspaceTrust {
       this.options.onRevoked()
       return
     }
-    if (!response.ok) {
+    if (response.status !== 304 && !response.ok) {
       if (response.status >= 500) throw new Error('Roster unavailable')
       return
     }
-    const responseBody: unknown = await response.json()
-    const next = roster(responseBody, binding, key)
-    if (this.stopped || credential !== token()) return
-    if (!next) return this.withdraw()
+    const tag = response.headers.get('etag')
+    let current
+    if (response.status === 304) {
+      if (!previous || this.snapshot !== previous || tag !== previous.tag || !this.active) {
+        this.snapshot = null
+        throw new Error('Roster needs a full refresh')
+      }
+      current = previous
+    } else {
+      const body = record(await response.json())
+      if (this.stopped || credential !== token()) return
+      const members = roster(body, binding, key)
+      if (!members || !body) return this.withdraw()
+      current = {
+        members,
+        relays: body.relays,
+        mainLegs: body.mainLegs,
+        update: body.updateRequest,
+      }
+      this.snapshot =
+        tag && /^"[A-Za-z0-9_-]{43}"$/.test(tag) ? { ...current, credential, tag } : null
+    }
 
     const wasActive = this.active
     this.until = Date.now() + LEASE_MS
     if (this.expiry) clearTimeout(this.expiry)
     this.expiry = setTimeout(() => void this.withdraw().catch(() => {}), LEASE_MS)
     this.expiry.unref()
-    this.options.edges?.update(record(responseBody)?.relays)
-    await this.reconcile(next)
-    if (extra?.['x-tutti-revision'] && this.active)
-      this.options.updater?.check(record(responseBody)?.updateRequest)
+    this.options.edges?.update(
+      current.relays,
+      current.mainLegs,
+      current.members.computers,
+      this.until,
+    )
+    await this.reconcile(current.members)
+    if (extra?.['x-tutti-revision'] && this.active) this.options.updater?.check(current.update)
     if (!wasActive) this.options.changed()
   }
 
   private async withdraw(): Promise<void> {
+    this.snapshot = null
     this.options.edges?.update([])
     const hadLease = this.until !== 0
     this.until = 0

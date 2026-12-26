@@ -110,6 +110,17 @@ export const RELAY_HOST_TIMINGS: RelayHostTimings = {
   rttSamples: 5,
 }
 
+/** Only the text control socket may run outside the process. Device sockets stay binary. */
+export interface RelayControlSocket {
+  readonly readyState: number
+  readonly OPEN: number
+  addEventListener(type: 'open', listener: () => void): void
+  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void
+  addEventListener(type: 'close', listener: (event: { code: number }) => void): void
+  send(text: string): void
+  close(code: number): void
+}
+
 export interface RelayHostOptions {
   /** The main relay's origin, which lists the regions. */
   main: string
@@ -118,6 +129,7 @@ export interface RelayHostOptions {
   key: RelayKey
   /** Opens a socket to a relay, checking its certificate by `pin` when it has one. */
   openSocket(url: string, pin?: string): WebSocket
+  openControlSocket?(url: string): RelayControlSocket
   /** Reads JSON from a relay's URL, through its pin when it has one; rejects when it cannot. */
   fetchInfo(url: string, pin?: string): Promise<unknown>
   /** A device's socket, open and joined by the relay, to become a device connection. */
@@ -156,7 +168,7 @@ export interface RelayHostOptions {
 /** One relay's control socket, signed in and kept up while the host has a token. */
 class Control {
   connection: RelayConnection = { state: 'connecting' }
-  private socket: WebSocket | null = null
+  private socket: RelayControlSocket | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private pingTimer: ReturnType<typeof setTimeout> | null = null
   private failures = 0
@@ -332,12 +344,15 @@ class Control {
 
   private open(): void {
     const url = relaySocketUrl(this.region.url, hostSocketPath(this.options.id))
-    let socket: WebSocket
+    let socket: RelayControlSocket
     this.ready = false
     this.sentToken = null
     this.openedAt = this.host.now()
     try {
-      socket = this.options.openSocket(url, this.region.pin)
+      socket =
+        !this.region.pin && this.options.openControlSocket
+          ? this.options.openControlSocket(url)
+          : this.options.openSocket(url, this.region.pin)
     } catch (error) {
       this.options.log('warn', `Cannot open the relay socket: ${(error as Error).message}`)
       return this.failed('unreachable')
@@ -396,7 +411,7 @@ class Control {
       this.sentToken = null
       this.clearTimer()
       this.stopPings()
-      const code = (event as CloseEvent).code
+      const code = event.code
       this.ended(opened ? (relayRefusal(code) ?? 'closed') : 'unreachable', code, refusedToken)
     })
   }
@@ -453,7 +468,7 @@ class Control {
     this.sendJson({ type: 'profile', profile: current })
   }
 
-  private async signIn(socket: WebSocket, nonce: string): Promise<void> {
+  private async signIn(socket: RelayControlSocket, nonce: string): Promise<void> {
     const token = this.host.token
     if (!token) return this.dropped(socket, 'closed')
     try {
@@ -562,7 +577,7 @@ class Control {
   }
 
   /** Ends a socket that misbehaved or went quiet; its close event tries again. */
-  private dropped(socket: WebSocket, error: RelayHostError): void {
+  private dropped(socket: RelayControlSocket, error: RelayHostError): void {
     if (this.socket !== socket) return
     const wasReady = this.ready
     this.socket = null
@@ -639,7 +654,7 @@ class Control {
   }
 }
 
-function closeSocket(socket: WebSocket, code: number): void {
+function closeSocket(socket: RelayControlSocket, code: number): void {
   try {
     socket.close(code)
   } catch {

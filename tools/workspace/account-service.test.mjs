@@ -69,7 +69,11 @@ async function start(t, options = {}) {
       },
       body: body === undefined || body instanceof URLSearchParams ? body : JSON.stringify(body),
     })
-    return { status: res.status, body: await res.json(), headers: res.headers }
+    return {
+      status: res.status,
+      body: res.status === 304 ? await res.text() : await res.json(),
+      headers: res.headers,
+    }
   }
 
   const browserWrite = (suffix, options = {}) =>
@@ -346,6 +350,59 @@ test('machine and browser rosters are tenant-scoped and browser keys are immutab
   assert.equal((await api.roster(aliceAccess)).body.machines[0].name, 'Renamed desktop')
   assert.equal((await api.browserWrite('/logout', { cookie: alice.cookie })).status, 200)
   assert.deepEqual((await api.roster(aliceAccess)).body.browsers, [])
+})
+
+test('a conditional roster still checks the caller, current keys and grant deadlines', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'tutti-roster-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const store = join(directory, 'workspace.sqlite')
+  let time = Date.now()
+  const api = await start(t, { store, now: () => time, release: async () => 100 })
+  const alice = await api.register('alice@example.test')
+  const host = identity('Desk')
+  const { access_token: token, familyId } = (
+    await api.enroll(host((await api.enrollment(alice.cookie)).token))
+  ).body
+  const poll = (etag, auth = token, revision = '100') =>
+    api.call(API + '/roster', {
+      token: auth,
+      headers: { 'x-tutti-revision': revision, ...(etag && { 'if-none-match': etag }) },
+    })
+  const first = await poll()
+  const tag = first.headers.get('etag')
+  assert.ok(tag)
+  const hit = await poll(tag)
+  assert.equal(hit.status, 304)
+  assert.equal(hit.body, '')
+  assert.equal(hit.headers.get('etag'), tag)
+  assert.equal(hit.headers.get('cache-control'), 'no-store')
+  assert.equal((await poll(tag, token + 'x')).status, 401)
+  assert.equal((await poll(tag, (await api.relayToken(token)).body.token)).status, 401)
+  assert.equal((await poll(tag, token, '99')).status, 200)
+  assert.equal((await poll(tag)).status, 304)
+
+  const key = publicX25519()
+  await api.browserWrite('/device-key', { method: 'PUT', cookie: alice.cookie, body: { key } })
+  const changed = await poll(tag)
+  assert.equal(changed.status, 200)
+  assert.deepEqual(changed.body.browsers, [{ id: alice.sessionId, key }])
+  const db = new DatabaseSync(store)
+  t.after(() => db.close())
+  db.prepare('UPDATE sessions SET expires_at=? WHERE id=?').run(time + 1000, alice.sessionId)
+  const fresh = changed.headers.get('etag')
+  assert.equal((await poll(fresh)).status, 304)
+  time += 1000
+  assert.deepEqual((await poll(fresh)).body.browsers, [])
+  db.prepare('UPDATE machines SET name=? WHERE id=?').run('New name', familyId)
+  const renamed = await poll(tag)
+  assert.equal(renamed.body.machines[0].name, 'New name')
+  const last = renamed.headers.get('etag')
+  db.prepare('UPDATE workspace_members SET disabled=1 WHERE account_id=?').run(alice.account.id)
+  assert.equal((await poll(last)).status, 401)
+  db.prepare('UPDATE workspace_members SET disabled=0 WHERE account_id=?').run(alice.account.id)
+  assert.equal((await poll(last)).status, 304)
+  time += 15 * 60_000
+  assert.equal((await poll(last)).status, 401)
 })
 
 test('browser session limits release expired sessions without restoring their credentials', async (t) => {
@@ -1243,6 +1300,36 @@ test('signed hosts automatically check newer releases without a browser or a ter
   assert.equal(await signal(90), undefined)
 })
 
+test('a failed installer read never delivers an outstanding update or a matching validator', async (t) => {
+  let time = Date.now()
+  let missing = false
+  const api = await start(t, {
+    now: () => time,
+    release: async () => {
+      if (missing) throw new Error('Unavailable')
+      return 100
+    },
+  })
+  const user = await api.register('account@example.test')
+  const host = (await api.enroll(identity('Linux')((await api.enrollment(user.cookie)).token))).body
+  const poll = (tag) =>
+    api.call(API + '/roster', {
+      token: host.access_token,
+      headers: { 'x-tutti-revision': '90', ...(tag && { 'if-none-match': tag }) },
+    })
+  const pending = await poll()
+  assert.match(pending.body.updateRequest, UUID)
+  const tag = pending.headers.get('etag')
+  missing = true
+  time += 6000
+  const outage = await poll(tag)
+  assert.equal(outage.status, 200)
+  assert.equal(outage.body.updateRequest, undefined)
+  missing = false
+  time += 6000
+  assert.equal((await poll()).body.updateRequest, pending.body.updateRequest)
+})
+
 test('only the owning session can claim a legacy update once and report its own failure', async (t) => {
   const api = await start(t, {
     release: async () => 100,
@@ -2068,7 +2155,8 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
     (await api.browserWrite('/relay-token', { cookie: user.cookie, body: {} })).body
   assert.equal((await grant()).relays, undefined)
   assert.equal((await beat(secret)).status, 200)
-  const proof = identity('Host')((await api.enrollment(member.cookie)).token)
+  const signHost = identity('Host')
+  const proof = signHost((await api.enrollment(member.cookie)).token)
   const machine = (await api.enroll(proof)).body
   const roster = await api.call(API + '/roster', {
     token: machine.access_token,
@@ -2083,6 +2171,22 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
   const statistics = (await manage(admin, { action: 'relayList' })).body
   assert.equal(statistics.nodes[0].active, 3)
   assert.equal(statistics.primaryActive, 1)
+  const sibling = (
+    await api.enroll(identity('Peer', false)((await api.enrollment(member.cookie)).token))
+  ).body
+  const isolated = (
+    await api.enroll(identity('Other', false)((await api.enrollment(admin.cookie)).token))
+  ).body
+  const peers = await api.roster(sibling.access_token)
+  assert.deepEqual(peers.body.mainLegs, { [proof.relayId]: 245 })
+  assert.deepEqual(peers.body.relays[0].hosts, { [proof.relayId]: 15 })
+  assert.equal(peers.body.relays[0].online, true)
+  assert.deepEqual(roster.body.relays[0].hosts, {})
+  assert.deepEqual(roster.body.mainLegs, {})
+  const foreign = await api.roster(isolated.access_token)
+  assert.deepEqual(foreign.body.relays[0].hosts, {})
+  assert.deepEqual(foreign.body.mainLegs, {})
+  assert.notEqual(peers.body.relays[0].token, roster.body.relays[0].token)
   assert.equal((await manage(member, { action: 'relayList' })).status, 403)
   assert.equal(
     (
@@ -2098,6 +2202,10 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
     200,
   )
   assert.equal((await grant()).relays, undefined)
+  const drain = await api.roster(sibling.access_token)
+  assert.deepEqual(drain.body.relays[0].hosts, {})
+  assert.equal(drain.body.relays[0].online, false)
+  assert.notEqual(drain.headers.get('etag'), peers.headers.get('etag'))
   assert.equal(
     (
       await manage(admin, {
@@ -2143,12 +2251,37 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
   assert.equal(panel.body.nodes[0].connections, 2)
   for (const v of [secret, token, relay.token, 'PRIVATE KEY'])
     assert.ok(!JSON.stringify(panel.body).includes(v))
+  const poll = (token, tag) =>
+    api.call(API + '/roster', {
+      token,
+      headers: {
+        'if-none-match': tag,
+        'x-tutti-legs': JSON.stringify({ [id]: 23, main: 56 }),
+      },
+    })
+  const current = await api.roster(machine.access_token)
+  const tag = current.headers.get('etag')
+  clock += 10_000
+  assert.equal((await poll(machine.access_token, tag)).status, 304)
+  assert.equal((await grant()).relays[0].hosts[proof.relayId], 23)
+  clock += 46_000
+  const rotated = await poll(machine.access_token, tag)
+  assert.equal(rotated.status, 200)
+  assert.notEqual(rotated.body.relays[0].token, current.body.relays[0].token)
+  clock += 1000
+  const next = (await api.enroll(signHost((await api.enrollment(member.cookie)).token))).body
+  assert.deepEqual((await grant()).relays[0].hosts, {})
+  const prior = rotated.headers.get('etag')
+  assert.equal((await poll(machine.access_token, prior)).status, 401)
+  const rebound = await poll(next.access_token, prior)
+  assert.equal(rebound.status, 200)
+  assert.notEqual(rebound.body.relays[0].token, rotated.body.relays[0].token)
   assert.equal(
     (await manage(admin, { action: 'relayUpdate', id, enabled: false, priority: 10 })).status,
     200,
   )
   assert.equal((await grant()).relays, undefined)
-  assert.equal((await api.roster(machine.access_token)).body.relays, undefined)
+  assert.equal((await api.roster(next.access_token)).body.relays, undefined)
   assert.equal((await manage(admin, { action: 'relayDelete', id })).status, 200)
   assert.equal((await beat(secret)).status, 401)
   const pending = (await manage(admin, add)).body
@@ -2368,6 +2501,35 @@ test('signed-in workspaces can read the public mirror without access to market a
     403,
   )
   assert.equal(calls, 1)
+})
+
+test('signing out during a market read withholds the pending response', async (t) => {
+  let resume
+  const pending = new Promise((resolve) => {
+    resume = resolve
+  })
+  let requested
+  const loading = new Promise((resolve) => {
+    requested = resolve
+  })
+  const api = await start(t, {
+    marketRequest: async () => {
+      requested()
+      await pending
+      return Response.json({ items: [], total: 0 })
+    },
+  })
+  const { sessionId, cookie } = await api.register('member@example.test')
+  const read = api.browserWrite('/market-directory', {
+    cookie,
+    headers: { 'x-tutti-session': sessionId },
+    body: {},
+  })
+  await loading
+  const logout = await api.browserWrite('/logout', { cookie })
+  resume()
+  assert.equal(logout.status, 200)
+  assert.equal((await read).status, 401)
 })
 
 test('a short directory or a changing total cannot replace the saved snapshot', async () => {

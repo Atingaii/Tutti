@@ -188,6 +188,7 @@ import {
 import { publicKeyBytes } from './devices'
 import { connectTransport } from './direct'
 import type { HostStore } from './hosts'
+import type { WorkspaceRelays } from './workspace-relays'
 import { LinkRequests, type RequestWire } from './link-requests'
 import {
   INSTALL_TIMEOUT_MS,
@@ -374,6 +375,8 @@ export interface RelayClient {
   openSocket(url: string, pin?: string): WebSocket
   /** The relay regions; without them, the relays of `GET /v1` in their order. */
   regions?: ClientRegions
+  /** Only managed daemons have a leased roster of sibling relay grants. */
+  workspace?(): WorkspaceRelays | null
   /** An official relay refused the active credential (4401); `token` is the credential refused. */
   unauthorized?(token: string): void
   /**
@@ -1994,7 +1997,8 @@ class HostLink {
     this.settleAside(resumed)
     // A session on a path without a relay keeps one on standby; one on the relay tries the rest.
     if (!('relay' in session.via)) void this.joinStandby(session)
-    else if (this.host?.addresses.length) {
+    else if (this.host?.addresses.length || (!moved && this.client.options.relay?.workspace)) {
+      // A workspace may have joined before its regional controls measured their first RTT.
       this.compareSoon(this.client.options.compareAfterMs ?? COMPARE_AFTER_MS)
     }
     // 对存量未登录且非纯自建中继的 daemon 执行后台静默补登，不阻塞也不踢掉既有连接。
@@ -4171,6 +4175,7 @@ export class HostClient {
   /** Discovered official relays cached for auto-healed offline hosts until they welcome again. */
   private readonly healedRelays = new Map<string, DiscoveredRelay[]>()
   private relayPreference: RelayPreference
+  private fixedWorkspaceRelay: string
   /** Desired patch pace (ms) requested from connected remote hosts; 0 for foreground streaming. */
   private paceMs = 0
   private stopped = false
@@ -4228,6 +4233,7 @@ export class HostClient {
           log: (level, message) => options.log(level, message),
         }))
     this.retryDelay = options.retryDelay ?? retryDelay
+    this.fixedWorkspaceRelay = this.workspacePreference(options.relayPreference)
     this.relayPreference =
       options.relayPreference !== undefined
         ? typeof options.relayPreference === 'string'
@@ -4247,6 +4253,13 @@ export class HostClient {
     })
   }
 
+  private workspacePreference(value?: RelayPreference | string): string {
+    if (!this.options.relay?.workspace) return ''
+    if (typeof value === 'string' && value.startsWith('fixed:')) return value
+    const parsed = typeof value === 'string' ? parseRelayPreference(value) : value
+    return parsed?.kind === 'official' ? 'fixed:' + parsed.id : ''
+  }
+
   /** Current client-side relay preference. */
   getRelayPreference(): RelayPreference {
     return this.relayPreference
@@ -4258,7 +4271,11 @@ export class HostClient {
    */
   setRelayPreference(next: RelayPreference | string): void {
     const parsed = typeof next === 'string' ? parseRelayPreference(next) : next
-    const same = serializeRelayPreference(parsed) === serializeRelayPreference(this.relayPreference)
+    const fixed = this.workspacePreference(next)
+    const same =
+      fixed === this.fixedWorkspaceRelay &&
+      serializeRelayPreference(parsed) === serializeRelayPreference(this.relayPreference)
+    this.fixedWorkspaceRelay = fixed
     this.relayPreference = parsed
     this.options.relay?.regions?.setPreference?.(parsed)
     if (same) return
@@ -4418,6 +4435,30 @@ export class HostClient {
     return endpoints
   }
 
+  private workspacePlan(
+    relay: HostRelay,
+    hostId: string,
+    drained?: RegionDrained,
+    times?: PathTimes,
+    data?: DataLaneRelayPolicy,
+  ) {
+    const client = this.options.relay
+    if (!client) return null
+    return client.workspace?.()?.plan({
+      client,
+      relayId: relay.id,
+      host: () => {
+        const host = this.options.hosts.get(hostId)
+        return host?.account === this.account() ? host : null
+      },
+      selection: () => this.fixedWorkspaceRelay,
+      timeoutMs: this.timeoutMs,
+      drained,
+      times,
+      data,
+    })
+  }
+
   /**
    * Target relay URL when a per-host route preference or global manual relay preference matches
    * an available route on `relay`, or null in automatic mode / when no matching route exists.
@@ -4425,6 +4466,11 @@ export class HostClient {
   preferredRelayUrl(relay: HostRelay | undefined, hostId: string): string | null {
     const client = this.options.relay
     if (!relay || !client) return null
+    if (client.workspace) {
+      return this.fixedWorkspaceRelay
+        ? (this.workspacePlan(relay, hostId)?.candidates[0]?.url ?? null)
+        : null
+    }
     const hostRoute = this.hostRelayRoutePreference(hostId)
     const pref = this.relayPreference
     if (hostRoute === 'own') {
@@ -4572,6 +4618,11 @@ export class HostClient {
   ): RelayRoute | RelayProblem | null {
     const client = this.options.relay
     if (!relay || !client) return null
+    if (client.workspace) {
+      if (!hostId) return null
+      if (!client.token()) return 'signed_out'
+      return this.workspacePlan(relay, hostId, drained, options?.times)?.route() ?? null
+    }
     const own = this.ownRelayFor(relay, hostId, client.main)
     const token = client.token()
     const hasOfficial = relay.urls.some((url) => trustedRelay(url, client.main))
@@ -4685,6 +4736,17 @@ export class HostClient {
   ): { url: string; rtt: number | null; penaltyMs: number; route: RelayRoute }[] {
     const client = this.options.relay
     if (!relay || !client) return []
+    if (client.workspace) {
+      const plan = this.workspacePlan(relay, hostId, drained, times)
+      return (
+        plan?.candidates.map((entry) => ({
+          url: entry.url,
+          rtt: entry.total ?? null,
+          penaltyMs: entry.penaltyMs,
+          route: plan.route(entry),
+        })) ?? []
+      )
+    }
     const token = client.token()
     const hasOfficial = relay.urls.some((url) => trustedRelay(url, client.main))
     const ranked = token && hasOfficial ? (this.relayRegions(hostId) ?? []) : []
@@ -4821,6 +4883,21 @@ export class HostClient {
    * access token and so only those of `GET /v1` are used.
    */
   relayRegions(hostId: string): RankedRegion[] | null {
+    if (this.options.relay?.workspace) {
+      const relay = this.options.hosts.get(hostId)?.relay
+      if (!relay) return null
+      return (
+        this.workspacePlan(relay, hostId)?.candidates.map(
+          ({ id, url, total, penaltyMs, bulk }) => ({
+            id,
+            url,
+            rtt: total ?? null,
+            penaltyMs,
+            bulk,
+          }),
+        ) ?? null
+      )
+    }
     return this.options.relay?.regions?.ranked(hostId) ?? null
   }
 
@@ -4837,8 +4914,13 @@ export class HostClient {
    * This computer's signed region list or RTTs changed: refreshes online relay metadata, pushes
    * updated preferences when `prefer` is set, and asks relay sessions to compare paths.
    */
-  regionsChanged(prefer: boolean): void {
+  regionsChanged(prefer: boolean, available?: ReadonlySet<string>): void {
     for (const link of this.links.values()) {
+      if (available) {
+        const id = this.options.hosts.get(link.id)?.relay?.id
+        if (!id || !available.has(id)) continue
+        link.retry()
+      }
       if (prefer) link.sendPreference()
       link.regionsChanged(false)
       this.options.regionsChanged?.(link.id)
@@ -4964,6 +5046,7 @@ export class HostClient {
       if (network === this.network) return
       this.network = network
       this.options.log('info', 'The network changed; comparing the paths to hosts again')
+      this.options.relay?.workspace?.()?.resume()
       for (const link of this.links.values()) link.wake()
     }, every)
     this.networkTimer.unref?.()
@@ -5719,6 +5802,7 @@ export class HostClient {
    */
   resume(): void {
     this.network = networkPrint()
+    this.options.relay?.workspace?.()?.resume()
     for (const link of this.links.values()) link.wake()
   }
 
@@ -5753,6 +5837,14 @@ export class HostClient {
     const client = this.options.relay
     if (!relay || !client) return null
     const relayPolicy = options?.relayPolicy ?? 'any'
+    if (client.workspace) {
+      if (relayPolicy === 'no-official') return 'official_relay_restricted'
+      if (!client.token()) return 'signed_out'
+      const plan = this.workspacePlan(relay, hostId, drained, undefined, relayPolicy)
+      if (!plan?.candidates.length)
+        return relayPolicy === 'no-main' ? 'main_relay_restricted' : null
+      return plan.route()
+    }
     const allowOfficialRelay = relayPolicy !== 'no-official'
     const allowMainRelay = relayPolicy === 'any'
     const own = this.ownRelayFor(relay, hostId, client.main)
@@ -5854,6 +5946,9 @@ export class HostClient {
 
   /** 判断官方中继 origin 是否属于 `bulk: true` 大流量节点。 */
   private isBulkOfficialRelay(url: string, hostId: string): boolean {
+    if (this.options.relay?.workspace) {
+      return this.relayRegions(hostId)?.some((path) => path.url === url && path.bulk) ?? false
+    }
     const regions = this.options.relay?.regions
     if (!regions) return false
     if (regions.regionBulk?.(url)) return true

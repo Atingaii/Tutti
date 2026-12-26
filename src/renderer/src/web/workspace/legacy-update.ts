@@ -97,7 +97,7 @@ export async function withUpdateLink<T>(
     return run(existing)
   }
   const abort = new AbortController()
-  const routing = workspaceLinks(session, machine, abort.signal, () => false)
+  const routing = workspaceLinks(session, machine, abort.signal)
   const link = new HostLink({
     ...routing.options,
     hostKey: decodeRelayBytes(machine.hostKey)!,

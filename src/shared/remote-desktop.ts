@@ -1050,141 +1050,174 @@ export function encodeRemoteDesktopVideoFrame(packet: RemoteDesktopVideoPacket):
   return out
 }
 
-/** Decodes a single exact-sized `rd/video` packet; returns null on malformed header or length mismatch. */
-export function decodeRemoteDesktopVideoFrame(bytes: Uint8Array): RemoteDesktopVideoPacket | null {
-  if (bytes.byteLength < REMOTE_DESKTOP_VIDEO_HEADER_BYTES) return null
-  if (bytes[0] !== REMOTE_DESKTOP_VIDEO_PROTOCOL_VERSION) return null
-  const kind = byteToFrameKind(bytes[1]!)
-  if (!kind) return null
-  const displayIndex = bytes[2]!
-  if (displayIndex > REMOTE_DESKTOP_MAX_DISPLAY_INDEX) return null
-  const flags = bytes[3]!
-  const view = new DataView(bytes.buffer, bytes.byteOffset, REMOTE_DESKTOP_VIDEO_HEADER_BYTES)
-  const seq = view.getUint32(4, false)
-  const tsBig = view.getBigUint64(8, false)
-  if (tsBig > BigInt(Number.MAX_SAFE_INTEGER)) return null
-  const width = view.getUint16(16, false)
-  const height = view.getUint16(18, false)
-  const payloadLength = view.getUint32(20, false)
-  if (payloadLength > REMOTE_DESKTOP_MAX_VIDEO_PAYLOAD_BYTES) return null
-  if (bytes.byteLength !== REMOTE_DESKTOP_VIDEO_HEADER_BYTES + payloadLength) return null
-  const payload =
-    payloadLength === 0
-      ? EMPTY_BYTES
-      : bytes.slice(
-          REMOTE_DESKTOP_VIDEO_HEADER_BYTES,
-          REMOTE_DESKTOP_VIDEO_HEADER_BYTES + payloadLength,
-        )
+type VideoDecodeError = {
+  ok: false
+  code: 'protocol_error' | 'frame_too_large'
+  message: string
+}
+
+export type RemoteDesktopVideoDecodeResult =
+  { ok: true; packets: RemoteDesktopVideoPacket[] } | VideoDecodeError
+
+/** A complete batch or null to process the original bytes with the incremental decoder. */
+export type RemoteDesktopVideoBatchDecoder = (
+  chunk: Uint8Array,
+) => RemoteDesktopVideoPacket[] | null
+
+function videoUint32(bytes: Uint8Array, offset: number): number {
+  return (
+    bytes[offset]! * 0x100_0000 +
+    ((bytes[offset + 1]! << 16) | (bytes[offset + 2]! << 8) | bytes[offset + 3]!)
+  )
+}
+
+function readVideoPacket(
+  bytes: Uint8Array,
+  offset: number,
+  body: Uint8Array,
+  start: number,
+): RemoteDesktopVideoPacket | VideoDecodeError {
+  const version = bytes[offset]!
+  if (version !== REMOTE_DESKTOP_VIDEO_PROTOCOL_VERSION) {
+    return {
+      ok: false,
+      code: 'protocol_error',
+      message: `Unsupported video packet version ${version}`,
+    }
+  }
+  const kind = byteToFrameKind(bytes[offset + 1]!)
+  if (!kind) {
+    return {
+      ok: false,
+      code: 'protocol_error',
+      message: `Unknown video frame kind ${bytes[offset + 1]!}`,
+    }
+  }
+  const displayIndex = bytes[offset + 2]!
+  if (displayIndex > REMOTE_DESKTOP_MAX_DISPLAY_INDEX) {
+    return { ok: false, code: 'protocol_error', message: `Invalid display index ${displayIndex}` }
+  }
+  const flags = bytes[offset + 3]!
+  const timestampUs =
+    videoUint32(bytes, offset + 8) * 0x1_0000_0000 + videoUint32(bytes, offset + 12)
+  if (!Number.isSafeInteger(timestampUs)) {
+    return {
+      ok: false,
+      code: 'protocol_error',
+      message: 'Video timestamp exceeds safe integer range',
+    }
+  }
+  const length = videoUint32(bytes, offset + 20)
+  if (length > REMOTE_DESKTOP_MAX_VIDEO_PAYLOAD_BYTES) {
+    return {
+      ok: false,
+      code: 'frame_too_large',
+      message: `Video payload ${length} exceeds maximum ${REMOTE_DESKTOP_MAX_VIDEO_PAYLOAD_BYTES}`,
+    }
+  }
   return {
     kind,
     displayIndex,
     cursorIncluded: (flags & REMOTE_DESKTOP_FLAG_CURSOR_INCLUDED) !== 0,
     hardwareEncoded: (flags & REMOTE_DESKTOP_FLAG_HARDWARE_ENCODED) !== 0,
-    seq,
-    timestampUs: Number(tsBig),
-    width,
-    height,
-    payload,
+    seq: videoUint32(bytes, offset + 4),
+    timestampUs,
+    width: (bytes[offset + 16]! << 8) | bytes[offset + 17]!,
+    height: (bytes[offset + 18]! << 8) | bytes[offset + 19]!,
+    // Buffer.slice() aliases the source in Node. Each packet must own its bytes.
+    payload:
+      length === 0
+        ? EMPTY_BYTES
+        : length <= body.length - start
+          ? new Uint8Array(body.subarray(start, start + length))
+          : new Uint8Array(length),
   }
 }
 
-export type RemoteDesktopVideoDecodeResult =
-  | { ok: true; packets: RemoteDesktopVideoPacket[] }
-  | { ok: false; code: 'protocol_error' | 'frame_too_large'; message: string }
+/** Decodes a single exact-sized `rd/video` packet; returns null on malformed header or length mismatch. */
+export function decodeRemoteDesktopVideoFrame(bytes: Uint8Array): RemoteDesktopVideoPacket | null {
+  if (bytes.byteLength < REMOTE_DESKTOP_VIDEO_HEADER_BYTES) return null
+  if (bytes.byteLength !== REMOTE_DESKTOP_VIDEO_HEADER_BYTES + videoUint32(bytes, 20)) return null
+  const packet = readVideoPacket(bytes, 0, bytes, REMOTE_DESKTOP_VIDEO_HEADER_BYTES)
+  return 'code' in packet ? null : packet
+}
 
 /** Streaming incremental decoder for 24-byte-header `rd/video` packets split across chunks. */
 export class RemoteDesktopVideoStreamDecoder {
-  private buffer: Uint8Array = EMPTY_BYTES
+  private readonly header = new Uint8Array(REMOTE_DESKTOP_VIDEO_HEADER_BYTES)
+  private pending: RemoteDesktopVideoPacket | null = null
+  // The cursor counts header bytes until a validated packet owns the payload.
+  private filled = 0
   private failed = false
+  private readonly batch?: RemoteDesktopVideoBatchDecoder
+
+  constructor(batch?: RemoteDesktopVideoBatchDecoder) {
+    this.batch = batch
+  }
 
   push(chunk: Uint8Array): RemoteDesktopVideoDecodeResult {
     if (this.failed) {
       return { ok: false, code: 'protocol_error', message: 'Video decoder is in failed state' }
     }
-    if (chunk.byteLength === 0) return { ok: true, packets: [] }
-
-    if (this.buffer.byteLength === 0) {
-      this.buffer = chunk.slice()
-    } else {
-      const merged = new Uint8Array(this.buffer.byteLength + chunk.byteLength)
-      merged.set(this.buffer, 0)
-      merged.set(chunk, this.buffer.byteLength)
-      this.buffer = merged
+    // Tiny packets benefit from batching. For larger frames, staging the
+    // payload in Wasm costs more than reading the header here.
+    if (
+      this.batch &&
+      !this.hasTrailingBytes() &&
+      chunk.byteLength >= this.header.length &&
+      videoUint32(chunk, 20) <= 64
+    ) {
+      const packets = this.batch(chunk)
+      if (packets) return { ok: true, packets }
     }
-
     const packets: RemoteDesktopVideoPacket[] = []
     let offset = 0
+    while (offset < chunk.byteLength) {
+      if (!this.pending) {
+        let packet: RemoteDesktopVideoPacket | VideoDecodeError
+        if (this.filled === 0 && chunk.byteLength - offset >= this.header.length) {
+          packet = readVideoPacket(chunk, offset, chunk, offset + this.header.length)
+          offset += this.header.length
+        } else {
+          const take = Math.min(this.header.length - this.filled, chunk.byteLength - offset)
+          this.header.set(chunk.subarray(offset, offset + take), this.filled)
+          this.filled += take
+          offset += take
+          if (this.filled < this.header.length) break
+          this.filled = 0
+          packet = readVideoPacket(this.header, 0, chunk, offset)
+        }
+        if ('code' in packet) {
+          this.failed = true
+          return packet
+        }
+        if (packet.payload.length <= chunk.length - offset) {
+          packets.push(packet)
+          offset += packet.payload.length
+          continue
+        }
+        this.pending = packet
+      }
 
-    while (this.buffer.byteLength - offset >= REMOTE_DESKTOP_VIDEO_HEADER_BYTES) {
-      const version = this.buffer[offset]!
-      if (version !== REMOTE_DESKTOP_VIDEO_PROTOCOL_VERSION) {
-        return this.fail('protocol_error', `Unsupported video packet version ${version}`)
+      const payload = this.pending.payload
+      const take = Math.min(payload.length - this.filled, chunk.byteLength - offset)
+      if (take > 0) {
+        const part =
+          offset === 0 && take === chunk.byteLength ? chunk : chunk.subarray(offset, offset + take)
+        payload.set(part, this.filled)
+        offset += take
+        this.filled += take
       }
-      const kind = byteToFrameKind(this.buffer[offset + 1]!)
-      if (!kind) {
-        return this.fail('protocol_error', `Unknown video frame kind ${this.buffer[offset + 1]!}`)
-      }
-      const displayIndex = this.buffer[offset + 2]!
-      if (displayIndex > REMOTE_DESKTOP_MAX_DISPLAY_INDEX) {
-        return this.fail('protocol_error', `Invalid display index ${displayIndex}`)
-      }
-      const flags = this.buffer[offset + 3]!
-      const view = new DataView(
-        this.buffer.buffer,
-        this.buffer.byteOffset + offset,
-        REMOTE_DESKTOP_VIDEO_HEADER_BYTES,
-      )
-      const seq = view.getUint32(4, false)
-      const tsBig = view.getBigUint64(8, false)
-      if (tsBig > BigInt(Number.MAX_SAFE_INTEGER)) {
-        return this.fail('protocol_error', 'Video timestamp exceeds safe integer range')
-      }
-      const width = view.getUint16(16, false)
-      const height = view.getUint16(18, false)
-      const payloadLength = view.getUint32(20, false)
-      if (payloadLength > REMOTE_DESKTOP_MAX_VIDEO_PAYLOAD_BYTES) {
-        return this.fail(
-          'frame_too_large',
-          `Video payload ${payloadLength} exceeds maximum ${REMOTE_DESKTOP_MAX_VIDEO_PAYLOAD_BYTES}`,
-        )
-      }
-      const total = REMOTE_DESKTOP_VIDEO_HEADER_BYTES + payloadLength
-      if (this.buffer.byteLength - offset < total) break
-      const payload =
-        payloadLength === 0
-          ? EMPTY_BYTES
-          : this.buffer.slice(offset + REMOTE_DESKTOP_VIDEO_HEADER_BYTES, offset + total)
-      packets.push({
-        kind,
-        displayIndex,
-        cursorIncluded: (flags & REMOTE_DESKTOP_FLAG_CURSOR_INCLUDED) !== 0,
-        hardwareEncoded: (flags & REMOTE_DESKTOP_FLAG_HARDWARE_ENCODED) !== 0,
-        seq,
-        timestampUs: Number(tsBig),
-        width,
-        height,
-        payload,
-      })
-      offset += total
-    }
-
-    if (offset > 0) {
-      this.buffer = offset === this.buffer.byteLength ? EMPTY_BYTES : this.buffer.slice(offset)
+      if (this.filled < payload.length) break
+      packets.push(this.pending)
+      this.pending = null
+      this.filled = 0
     }
     return { ok: true, packets }
   }
 
   hasTrailingBytes(): boolean {
-    return this.buffer.byteLength > 0
-  }
-
-  private fail(
-    code: 'protocol_error' | 'frame_too_large',
-    message: string,
-  ): RemoteDesktopVideoDecodeResult {
-    this.failed = true
-    this.buffer = EMPTY_BYTES
-    return { ok: false, code, message }
+    return this.pending !== null || this.filled > 0
   }
 }
 

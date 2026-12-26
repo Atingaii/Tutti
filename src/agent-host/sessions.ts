@@ -401,7 +401,7 @@ import {
   type UserContent,
 } from '@shared/thread'
 import { ProtocolConversionError, type ProtocolBridgeSupervisor } from './bridge'
-import { parseCodexResumeProviderError } from './codex/connection'
+import { CodexConnection, parseCodexResumeProviderError } from './codex/connection'
 import type { SessionBridgeLease, SessionProviderLaunchSpec } from './providers/adapters'
 import { managedProviderKey } from './providers/backup'
 import type { AgentProviderManager, PreparedSessionProviderLaunch } from './providers/manager'
@@ -1408,6 +1408,8 @@ export interface SessionManagerDeps {
   botMentionTargets?(sessionId: string, handles: readonly string[]): Promise<BotMentionTarget[]>
   /** Whether `sessionId` is a Bot main session with active in-flight dispatched work. */
   botMainHasActiveWork?(sessionId: string): boolean
+  botWorkWaiting?(sessionId: string): boolean
+  onBotTurnStarted?(sessionId: string): void
   /** Whether the owning Bot of a `bot_main` session is currently paused. */
   botPaused?(botId: string): boolean
   /** Max concurrent sessions auto-resumed after an update restart (defaults to 2). */
@@ -1566,6 +1568,7 @@ interface Turn {
   portId: string | null
   ended: boolean
   cancelRequested: boolean
+  botWait?: { callId: string; confirmed: boolean }
   /** Whether `connection.prompt(...)` has been dispatched for the current attempt (or an agent turn). */
   promptDispatched?: boolean
   /** 取消请求发出后的阶段耗时追踪记录，在 endTurn/failTurn 收敛时消费并输出日志。 */
@@ -14104,6 +14107,7 @@ export class SessionManager {
     if (
       record.origin === 'subagent' ||
       this.titling.has(sessionId) ||
+      this.deps.botWorkWaiting?.(sessionId) ||
       (failedAt !== undefined && this.now() - failedAt < SUMMARY_RETRY_MS)
     ) {
       return { titles: [] }
@@ -17146,6 +17150,7 @@ export class SessionManager {
       this.refreshContext(live)
       if (
         live.unreadSuggestTurnId !== null &&
+        !this.deps.botWorkWaiting?.(live.id) &&
         !live.turn &&
         !live.closing &&
         this.wantsPromptSuggestions(live.record) &&
@@ -27345,6 +27350,7 @@ export class SessionManager {
         requestCount: 0,
       },
     }
+    if (live.record.origin === 'bot_main') this.deps.onBotTurnStarted?.(live.id)
     live.turn = turn
     live.planProgressDirty = true
     live.cutNoticeId = null
@@ -27448,6 +27454,7 @@ export class SessionManager {
     },
   ): boolean {
     if (record.origin !== 'bot_main') return false
+    if (this.deps.botWorkWaiting?.(record.id)) return false
     if (!options?.ignoreSetting && !this.deps.settings().sessionTitles) return false
     if (this.isArchived(record)) return false
     if (record.bot?.sourceKind === 'channel') return false
@@ -29235,7 +29242,15 @@ export class SessionManager {
         if (!live.record.provider) {
           this.deps.agents.signedIn(live.record.agentId, { verified: true })
         }
-        this.endTurn(live, turn, result.stopReason, result.tokens, result.models)
+        if (turn.botWait && !turn.cancelRequested && result.stopReason === 'cancelled') {
+          // The interrupt ends the MCP exchange before Codex sends item/completed.
+          const id = live.scope.tools.get(turn.botWait.callId)
+          if (id && live.thread.byId[id]?.kind === 'tool') {
+            this.emit(live, [{ op: 'entry.update', id, changes: { status: 'completed' } }])
+          }
+          turn.botWait.confirmed = true
+          this.endTurn(live, turn, 'end_turn', result.tokens, result.models)
+        } else this.endTurn(live, turn, result.stopReason, result.tokens, result.models)
         return
       } catch (error) {
         this.disarmSilentStallTimer(turn)
@@ -31264,11 +31279,12 @@ export class SessionManager {
       this.pauseQueue(live)
       this.applyPendingSwitchAfterTurn(live)
     }
-    this.suggestNext(live, turn, stopReason)
+    if (!turn.botWait) this.suggestNext(live, turn, stopReason)
     this.followAgentTurn(live)
     // An agent that lists its titles sends none in the thread: the turn's end reads the session's.
     this.maybeReadListedTitle(live, this.userMessages(live) === 1)
     if (
+      !turn.botWait &&
       stopReason !== 'cancelled' &&
       (live.record.origin === 'bot_main' ||
         this.defersFallbackTitleToTurnEnd(live) ||
@@ -32963,6 +32979,76 @@ export class SessionManager {
         fallbackTriggered: trace.fallbackTriggered,
       },
     )
+  }
+
+  /** End only the requesting foreground turn. Never use the Stop fallback to force a wait. */
+  async parkBotTurn(sessionId: string): Promise<void> {
+    const live = this.live.get(sessionId)
+    const turn = live?.turn
+    const connection = live?.connection
+    if (!live || !turn || !(connection instanceof CodexConnection)) {
+      throw new HostError('busy', 'This session cannot safely wait. End the turn without retrying.')
+    }
+    const wait = { callId: '', confirmed: false }
+    const ended = Promise.withResolvers<void>()
+    turn.ends.push(ended.resolve)
+    const timer = setTimeout(
+      () =>
+        ended.reject(
+          new HostError('busy', 'Codex did not confirm the wait. End the turn without retrying.'),
+        ),
+      this.timings.cancelFallbackMs,
+    )
+    try {
+      void connection
+        .parkBotTurn(live.record.acpSessionId, (callId) => {
+          if (
+            live.turn !== turn ||
+            live.connection !== connection ||
+            turn.ended ||
+            turn.cancelRequested ||
+            turn.botWait ||
+            turn.byAgent ||
+            !turn.promptDispatched ||
+            live.closing ||
+            live.removing ||
+            live.channelTurn ||
+            live.record.origin !== 'bot_main' ||
+            isExternalBotSource(live.record.bot?.sourceKind) ||
+            !this.deps.botWorkWaiting?.(sessionId) ||
+            live.thread.session.status !== 'running' ||
+            live.thread.session.queue.length ||
+            live.pendingInterSession.length ||
+            live.deliveringInterSession ||
+            live.autoSteering ||
+            this.blockingWaitingCount(live) ||
+            this.backgroundWork(live) ||
+            live.titleWriting ||
+            this.titling.has(sessionId) ||
+            this.regeneratingTitles.has(sessionId) ||
+            this.sideRuns.has(sessionId) ||
+            this.sideQueues.has(sessionId)
+          ) {
+            throw new HostError(
+              'busy',
+              'This turn cannot safely wait. End the turn without retrying.',
+            )
+          }
+          wait.callId = callId
+          turn.botWait = wait
+          live.unreadSuggestTurnId = null
+          this.disarmSilentStall(turn)
+        })
+        .catch(ended.reject)
+      await ended.promise
+      if (!turn.ended || turn.cancelRequested || !wait.confirmed)
+        throw new HostError('busy', 'The turn did not end normally.')
+    } finally {
+      clearTimeout(timer)
+      const index = turn.ends.indexOf(ended.resolve)
+      if (index >= 0) turn.ends.splice(index, 1)
+      if (!turn.ended && turn.botWait === wait) delete turn.botWait
+    }
   }
 
   async cancel(sessionId: string): Promise<void> {
@@ -42459,6 +42545,7 @@ export class SessionManager {
     if (this.deps.workflowQuiet?.(sessionId)) return false
     const record = this.records.get(sessionId)
     if (!record) return false
+    if (this.deps.botWorkWaiting?.(sessionId)) return false
     if (record.origin !== 'user' && record.origin !== 'bot_main') return false
     if (this.isArchived(record) || this.isProjectArchived(record)) return false
     if (

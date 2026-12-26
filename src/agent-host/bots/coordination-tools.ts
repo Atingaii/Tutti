@@ -41,6 +41,17 @@ export const COORDINATION_START_FIELDS = {
   item_id: { ...id, description: 'Existing item from bot_items.' },
 }
 
+export const WAIT_FOR_BOT_WORK = 'wait_for_bot_work'
+const WAIT_FOR_BOT_WORK_TOOL: Tool = {
+  name: WAIT_FOR_BOT_WORK,
+  title: 'Wait for Bot work',
+  description:
+    'End this turn and let Tutti wake this chat when the batch reports or needs input. ' +
+    'Call once, alone, after all dispatches and verification links. On refusal, end the turn without retrying.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+}
+
 export const REVIEW_BOT_WORK = 'review_bot_work'
 export const BOT_ITEMS = 'bot_items'
 const itemActions = ['list', 'search', 'detail', 'return', 'original', 'create', 'link', 'decide']
@@ -122,10 +133,17 @@ export const COORDINATION_TOOLS: Tool[] = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
+  WAIT_FOR_BOT_WORK_TOOL,
 ]
 
+export function coordinationTools(workWait = false): Tool[] {
+  return workWait
+    ? COORDINATION_TOOLS
+    : COORDINATION_TOOLS.filter((tool) => tool !== WAIT_FOR_BOT_WORK_TOOL)
+}
+
 export function isCoordinationTool(name: string): boolean {
-  return name === REVIEW_BOT_WORK || name === BOT_ITEMS
+  return COORDINATION_TOOLS.some((tool) => tool.name === name)
 }
 
 export function itemAction(input: unknown, sessionId: string): BotItemAction | null {

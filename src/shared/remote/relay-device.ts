@@ -35,6 +35,8 @@ export interface RelayEndpoint {
   pin?: string
   /** Overrides `options.token` for this endpoint (e.g. `null` for an own relay). */
   token?: string | null
+  /** Resolve a leased credential when the socket opens. Null withdraws this attempt. */
+  credential?(): string | null
 }
 
 /** How one relay's try ended, for the day's report. */
@@ -130,8 +132,13 @@ export function dialRelay(options: RelayDialOptions): Promise<RelayDialResult> {
         finish({ kind: 'joined', socket, relay })
       }
       const onOpen = (): void => {
+        if (done) return
+        let endpointToken = endpoint.token !== undefined ? endpoint.token : token
+        if (endpoint.credential) {
+          endpointToken = endpoint.credential()
+          if (!endpointToken) return close(socket)
+        }
         opened = true
-        const endpointToken = endpoint.token !== undefined ? endpoint.token : token
         socket.send(JSON.stringify(connectMessage(endpointToken)))
       }
       const onClose = (event: CloseEvent): void => {

@@ -680,3 +680,77 @@ describe('Outbox order of terminal messages', () => {
     }
   })
 })
+
+describe('Session reads during a transfer', () => {
+  function busy() {
+    const conn = fakeConnection()
+    const outbox = new Outbox({ acks: true, dropped: () => {}, overflowed: () => {} })
+    outbox.attach(conn.connection)
+    const send = (stream: number, n: number) =>
+      outbox.push({ kind: 'bytes', stream, data: new Uint8Array(n) })
+    const snapshot = (id: number) =>
+      outbox.push(
+        { kind: 'json', value: { type: 'response', id, result: 's'.repeat(137800) } },
+        { kind: 'answer', method: 'sessions.snapshot', sessionId: 'chat', startedAt: 0 },
+      )
+    return { conn, outbox, send, snapshot }
+  }
+
+  it('lets one bounded snapshot through without an ack, then observes the window again', async () => {
+    const { conn, outbox, send, snapshot } = busy()
+    await send(2, 513861)
+    await snapshot(1)
+    await snapshot(2)
+    expect(conn.sent.map((item) => item.message.kind)).toEqual(['bytes', 'json'])
+    outbox.ack(1)
+    expect(conn.sent).toHaveLength(3)
+    outbox.close()
+  })
+
+  it('sends a short JSON stream in order around a stalled download, including on resume', async () => {
+    const { conn, outbox, send } = busy()
+    await send(2, 512 * 1024)
+    await send(2, 520 * 1024)
+    let finish!: () => void
+    const finished = new Promise<void>((done) => {
+      finish = done
+    })
+    outbox.trackRead('sessions.snapshot', 4, 120000, finished)
+    expect(outbox.buffered(4)).toBeLessThan(outbox.buffered())
+    await outbox.push(
+      { kind: 'json', value: { type: 'response.stream', stream: 4, id: 1, size: 120000 } },
+      { kind: 'answer', method: 'sessions.snapshot', sessionId: 'chat', startedAt: 0 },
+    )
+    await send(4, 60000)
+    await send(4, 60000)
+    await outbox.push({ kind: 'json', value: { type: 'stream.end', stream: 4 } })
+    finish()
+    await finished
+    expect(outbox.buffered(4)).toBe(outbox.buffered())
+    const order = (c: ReturnType<typeof fakeConnection>) =>
+      c.sent.map(({ message }) =>
+        message.kind === 'bytes' ? message.stream : (message.value as { type: string }).type,
+      )
+    expect(order(conn)).toEqual([2, 'response.stream', 4, 4, 'stream.end'])
+    outbox.detach()
+    const again = fakeConnection()
+    outbox.attach(again.connection, 2)
+    expect(order(again)).toEqual([4, 4, 'stream.end'])
+    outbox.ack(5)
+    expect(order(again)).toEqual([4, 4, 'stream.end', 2])
+    outbox.close()
+  })
+
+  it('keeps snapshots behind unrelated state barriers and limits oversized streams', async () => {
+    const { conn, outbox, send, snapshot } = busy()
+    await send(2, 512 * 1024)
+    outbox.trackRead('sessions.list', 8, 4 * 1024 * 1024, Promise.resolve())
+    await send(8, 2048)
+    await outbox.push({ kind: 'json', value: { type: 'event', event: { type: 'usage.status' } } })
+    await snapshot(3)
+    expect(conn.sent).toHaveLength(1)
+    outbox.ack(1)
+    expect(conn.sent).toHaveLength(4)
+    outbox.close()
+  })
+})

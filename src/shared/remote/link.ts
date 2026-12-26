@@ -73,6 +73,7 @@ const HIGH_WATER = 256 * 1024
 
 /** How long a known host has from the handshake to its welcome. */
 const WELCOME_TIMEOUT_MS = 15_000
+const WORKSPACE_HANDSHAKE_MS = 7_000
 
 /** How long a connection kept aside has to answer its promotion with a welcome. */
 const PROMOTE_TIMEOUT_MS = 5_000
@@ -144,6 +145,28 @@ export function retryDelay(failures: number, resuming = false): number {
   const attempt = resuming ? failures - 1 : failures
   const base = Math.min(MAX_RETRY_MS, 1000 * 2 ** Math.max(0, attempt - 1))
   return Math.round(base * (0.8 + Math.random() * 0.4))
+}
+
+// A relay can join the WebSocket but lose the host's first reply and close
+// notification. Bound this phase separately from dialing and the welcome.
+async function workspaceHandshake(
+  opened: Promise<DeviceChannel>,
+  signal: AbortSignal,
+): Promise<DeviceChannel> {
+  if (signal.aborted) throw aborted()
+  let cancel!: () => void
+  let timer!: ReturnType<typeof setTimeout>
+  const stopped = new Promise<never>((_, reject) => {
+    cancel = () => reject(aborted())
+    timer = setTimeout(() => reject(new HandshakeDropped()), WORKSPACE_HANDSHAKE_MS)
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+  try {
+    return await Promise.race([opened, stopped])
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', cancel)
+  }
 }
 
 /** Opens a transport to the host; tests give one of their own. */
@@ -359,6 +382,8 @@ export interface HostLinkOptions {
    * routes still win over relays) and move directly to it when on a different relay.
    */
   preferredRelay?: () => string | null
+  /** A signed-in workspace confirms removals via its roster, never by counting transport drops. */
+  managedRoster?: boolean
   /** Called whenever the active session's route changes (welcomed on a route or disconnected). */
   onRoute?: (route: LinkRoute | null) => void
   /** Called whenever a route drops unexpectedly, drains, or fails to take over. */
@@ -381,7 +406,8 @@ export class HostLink {
   private session: Session | null = null
   private current: LinkState = { kind: 'connecting' }
   private connecting = false
-  private dialing: { started: number; controller: AbortController } | null = null
+  private dialing: { started: number; controller: AbortController; routes: LinkRoute[] } | null =
+    null
   private stopped = false
   private generation = 0
   private readonly stopController = new AbortController()
@@ -591,8 +617,18 @@ export class HostLink {
     if (this.connecting || this.taking) {
       // Never cancel a hello that might already have spent its resume token.
       const routes = this.routes()
-      if (routes.length === 0 || routes.some((r) => r.tier !== undefined))
-        this.dialing?.controller.abort()
+      if (!this.dialing) return
+      // Newly discovered alternatives can wait for comparison. A revoked
+      // endpoint or an explicit change must end its pending handshake now.
+      if (
+        this.options.managedRoster &&
+        !reset &&
+        routes.length &&
+        this.dialing.routes.every((route) => routes.some((next) => next.key === route.key))
+      )
+        return
+      if (reset || routes.length === 0 || routes.some((r) => r.tier !== undefined))
+        this.dialing.controller.abort()
       return
     }
     if (this.session) {
@@ -661,6 +697,7 @@ export class HostLink {
     }
     if (this.session) {
       this.ping()
+      if (this.options.managedRoster) return this.compares.slow()
       return this.compareSoon(0)
     }
     if (this.timer) clearTimeout(this.timer)
@@ -670,7 +707,6 @@ export class HostLink {
 
   stop(): void {
     this.stopped = true
-    this.closeP2pOffers()
     this.generation++
     if (!this.stopController.signal.aborted) {
       this.stopController.abort()
@@ -695,6 +731,7 @@ export class HostLink {
     }
     this.aside?.close()
     this.aside = null
+    this.cancelRequests()
   }
 
   /** How often the host may send patches, in milliseconds; 0 as they come. */
@@ -837,7 +874,7 @@ export class HostLink {
     const gen = this.generation
     this.connecting = true
     const controller = new AbortController()
-    this.dialing = { started: Date.now(), controller }
+    this.dialing = { started: Date.now(), controller, routes: [] }
     let opened: Opened
     let route: LinkRoute
     const resume = this.resumeToken
@@ -845,6 +882,7 @@ export class HostLink {
       : null
     try {
       const routes = this.routes()
+      this.dialing.routes = routes
       const preferred = this.options.preferredRelay?.() ?? null
       const tiered = routes.some((route) => route.tier !== undefined)
       const preferredHealthy = !tiered && preferred !== null && !this.times.isCoolingDown(preferred)
@@ -890,11 +928,15 @@ export class HostLink {
       if (controller.signal.aborted) return void this.connect()
       if (this.isStale(gen)) return
       // The host took the WebSocket and dropped the handshake: it may not know this key now.
-      if (error instanceof HandshakeDropped && ++this.drops >= DROPS_UNKNOWN) {
+      if (
+        !this.options.managedRoster &&
+        error instanceof HandshakeDropped &&
+        ++this.drops >= DROPS_UNKNOWN
+      ) {
         return this.end('removed')
       }
       this.expireKept()
-      return this.retry()
+      return this.retry(null, this.options.managedRoster && error instanceof HandshakeDropped)
     }
     this.drops = 0
     this.times.sample(route.key, opened.channel.handshakeMs)
@@ -925,7 +967,7 @@ export class HostLink {
     this.retry(reason)
   }
 
-  private retry(reason: ClosingReason | null = null): void {
+  private retry(reason: ClosingReason | null = null, joined = false): void {
     if (this.stopped) return
     if (this.current.kind === 'connected' || this.current.kind === 'reconnecting') {
       this.setState({ kind: 'reconnecting', reason, kept: this.resumeToken !== null })
@@ -933,7 +975,7 @@ export class HostLink {
     if (this.options.visible && !this.options.visible()) return
     const delay = (this.options.retryDelay ?? retryDelay)(
       ++this.failures,
-      this.resumeToken !== null,
+      this.resumeToken !== null || joined,
     )
     this.timer = setTimeout(() => {
       this.timer = null
@@ -961,11 +1003,15 @@ export class HostLink {
     this.closePendingAttempts()
     this.aside?.close()
     this.aside = null
+    this.cancelRequests()
+    this.setState({ kind: 'stopped', reason })
+  }
+
+  private cancelRequests(): void {
     this.resumeToken = null
     const ended = linkError('host_restarted', 'This browser no longer connects to the host')
     this.lose(ended)
     for (const outgoing of [...this.outgoing]) this.settle(outgoing).reject(ended)
-    this.setState({ kind: 'stopped', reason })
   }
 
   /** `askedResume`: the hello named the last session, which the host may have kept. */
@@ -1165,7 +1211,10 @@ export class HostLink {
     if (others.length === 0) return false
     this.compares.started()
     const candidates = tiered ? others.slice(0, 3) : others
-    const probed = await Promise.all(candidates.map((route) => this.probe(route)))
+    const probed =
+      tiered && suspect && candidates.length > 1
+        ? await this.rescue(candidates)
+        : await Promise.all(candidates.map((route) => this.probe(route)))
     const opened = probed.flatMap(({ opened, ...route }) => (opened ? [{ ...route, opened }] : []))
     for (const path of probed) {
       if (path.opened) this.times.sample(path.key, path.opened.channel.handshakeMs)
@@ -1249,6 +1298,24 @@ export class HostLink {
       const moved = this.session === session && (await this.compare(true))
       if (!moved && this.session === session) leave()
     })()
+  }
+
+  // A silent route has only the rest of its keepalive deadline. Waiting on
+  // the slowest candidate can discard a perfectly usable resume token.
+  private async rescue(candidates: LinkRoute[]): Promise<(LinkRoute & { opened: Opened })[]> {
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    const timeout = setTimeout(abort, PROBE_TIMEOUT_MS)
+    this.stopController.signal.addEventListener('abort', abort, { once: true })
+    try {
+      const { opened, route } = await this.race(candidates, this.generation, controller.signal)
+      return [{ ...route, opened }]
+    } catch {
+      return []
+    } finally {
+      clearTimeout(timeout)
+      this.stopController.signal.removeEventListener('abort', abort)
+    }
   }
 
   /** A route's connection past its handshake, without a hello, or null within the probe's time. */
@@ -1398,7 +1465,9 @@ export class HostLink {
                 )
                 return
               }
-              const channel = await opened
+              const channel = this.options.managedRoster
+                ? await workspaceHandshake(opened, controller.signal)
+                : await opened
               if (done || this.isStale(gen)) {
                 channel.close()
                 transport.close()
@@ -1770,6 +1839,9 @@ export class HostLink {
     if (typeof id !== 'number') return null
     const outgoing = this.inFlight.get(id)
     if (!outgoing) return null
+    // A reply proves both directions work. Keep a small backoff for a flaky
+    // route, without carrying a long outage's retry budget into the next one.
+    if (this.options.managedRoster && this.failures > 1) this.failures = 1
     this.settle(outgoing)
     return outgoing
   }

@@ -28,7 +28,6 @@ import {
   REMOTE_DESKTOP_VIDEO_HEADER_BYTES,
   REMOTE_DESKTOP_VIDEO_PROTOCOL_VERSION,
   RemoteDesktopControlDecoder,
-  RemoteDesktopVideoStreamDecoder,
   sanitizeRemoteDesktopInputEvent,
   type RemoteDesktopCloseReason,
   type RemoteDesktopCodec,
@@ -48,8 +47,10 @@ import {
   type RemoteDesktopSettings,
   type RemoteDesktopTransportHint,
   type RemoteDesktopVideoPacket,
+  type RemoteDesktopVideoStreamDecoder,
 } from '@shared/remote-desktop'
 import type { DataLaneRouter, IncomingLaneRequest } from '../../remote-host/data-lane'
+import { createVideoStreamDecoder } from '../../remote-host/rd-video'
 import type { NativePluginDriver, NativePluginLogger } from '../native-plugins/host'
 import {
   LocalRemoteDesktopPluginBridge,
@@ -1571,7 +1572,7 @@ export class RemoteDesktopHostService {
       caller,
       portEntry,
       pluginStreams,
-      videoDecoder: new RemoteDesktopVideoStreamDecoder(),
+      videoDecoder: createVideoStreamDecoder(),
       mode: grantedMode,
       quality,
       codec,

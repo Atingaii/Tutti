@@ -73,6 +73,8 @@ const HIGH_WATER = 256 * 1024
 
 /** How long a known host has from the handshake to its welcome. */
 const WELCOME_TIMEOUT_MS = 15_000
+const DIAL_TIMEOUT_MS = 15_000
+const RELAY_DIAL_TIMEOUT_MS = 30_000
 const WORKSPACE_HANDSHAKE_MS = 7_000
 const RELAY_HEAD_START_MS = 1_800
 
@@ -184,24 +186,72 @@ export interface LinkRoute {
   dial: Dial
 }
 
-export function dialWebSocket(url: string, signal?: AbortSignal): Dial {
-  return async () => {
-    if (signal?.aborted) throw aborted()
-    const socket = new WebSocket(url)
-    const onAbort = (): void => {
-      try {
-        socket.close(1000)
-      } catch {
-        // Already closing.
-      }
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-    try {
-      return await webSocketTransport(socket)
-    } finally {
-      signal?.removeEventListener('abort', onAbort)
-    }
+async function untilAborted<T>(
+  start: () => Promise<T>,
+  signal: AbortSignal,
+  closeLate: (value: T) => void,
+): Promise<T> {
+  signal.throwIfAborted()
+  let onAbort!: () => void
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+      void start()
+        .then((value) => {
+          if (signal.aborted) closeLate(value)
+          else resolve(value)
+        }, reject)
+        .catch(reject)
+    })
+  } finally {
+    signal.removeEventListener('abort', onAbort)
   }
+}
+
+async function dialTransport(
+  dial: (signal: AbortSignal) => Promise<Transport>,
+  parent?: AbortSignal,
+  timeoutMs = DIAL_TIMEOUT_MS,
+): Promise<Transport> {
+  const deadline = new AbortController()
+  const signal = parent ? AbortSignal.any([parent, deadline.signal]) : deadline.signal
+  const timer = setTimeout(
+    () => deadline.abort(new Error('The connection attempt timed out')),
+    timeoutMs,
+  )
+  try {
+    return await untilAborted(
+      () => dial(signal),
+      signal,
+      (late) => late.close(),
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function dialWebSocket(url: string, signal?: AbortSignal): Dial {
+  return (attempt) =>
+    dialTransport(
+      async (opening) => {
+        const socket = new WebSocket(url)
+        const onAbort = (): void => {
+          try {
+            socket.close(1000)
+          } catch {
+            // Already closing.
+          }
+        }
+        opening.addEventListener('abort', onAbort, { once: true })
+        try {
+          return await webSocketTransport(socket)
+        } finally {
+          opening.removeEventListener('abort', onAbort)
+        }
+      },
+      signal && attempt ? AbortSignal.any([signal, attempt]) : (signal ?? attempt),
+    )
 }
 
 interface Pending {
@@ -1348,18 +1398,20 @@ export class HostLink {
     if (this.isStale(gen)) return { ...route, opened: null }
     let transport: Transport | null = null
     let untrackTransport: (() => void) | null = null
-    let late = false
     const probe = new AbortController()
     const onStop = (): void => {
       probe.abort()
-      late = true
       transport?.close()
     }
     this.stopController.signal.addEventListener('abort', onStop, { once: true })
     const timer = setTimeout(onStop, PROBE_TIMEOUT_MS)
     try {
-      transport = await route.dial(probe.signal)
-      if (late || this.isStale(gen)) throw new Error('Too late')
+      transport = await untilAborted(
+        () => route.dial(probe.signal),
+        probe.signal,
+        (late) => late.close(),
+      )
+      if (probe.signal.aborted || this.isStale(gen)) throw new Error('Too late')
       const dialed = transport
       untrackTransport = this.trackPending(() => dialed.close())
       const { opened } = await startDeviceChannel({
@@ -1368,15 +1420,19 @@ export class HostLink {
         key: this.options.key,
         hello: null,
       })
-      if (late || this.isStale(gen)) {
+      if (probe.signal.aborted || this.isStale(gen)) {
         void opened.then(
           (lateChannel) => lateChannel.close(),
           () => {},
         )
         throw new Error('Too late')
       }
-      const channel = await opened
-      if (late || this.isStale(gen)) {
+      const channel = await untilAborted(
+        () => opened,
+        probe.signal,
+        (late) => late.close(),
+      )
+      if (probe.signal.aborted || this.isStale(gen)) {
         channel.close()
         throw new Error('Too late')
       }
@@ -1494,7 +1550,11 @@ export class HostLink {
                 })
                 if (done || controller.signal.aborted) return
               }
-              transport = await route.dial(controller.signal)
+              transport = await dialTransport(
+                (signal) => route.dial(signal),
+                controller.signal,
+                route.relay ? RELAY_DIAL_TIMEOUT_MS : DIAL_TIMEOUT_MS,
+              )
               if (done || this.isStale(gen)) {
                 transport.close()
                 return

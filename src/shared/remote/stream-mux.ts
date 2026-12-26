@@ -314,6 +314,7 @@ class MuxStreamImpl implements MuxStream {
   /** 仅属于当前这一条流的发送队列与信用等待者，与其他流完全隔离。 */
   private writeQueue: Promise<void> = Promise.resolve()
   private readonly creditWaiters = new Set<CreditWaiter>()
+  private readonly closeController = new AbortController()
 
   private resolveDone!: () => void
   readonly done: Promise<void>
@@ -415,7 +416,8 @@ class MuxStreamImpl implements MuxStream {
           this.mux.transport.drained &&
           this.mux.transport.buffered() > TRANSPORT_HIGH_WATER
         ) {
-          await this.mux.transport.drained()
+          const closed = this.closeController.signal
+          await this.mux.waitForDrain(signal ? AbortSignal.any([signal, closed]) : closed)
           if (this._closed) {
             throw new PortRequestError(
               this.closeError ?? { code: 'unavailable', message: `Stream ${this.id} is closed` },
@@ -627,6 +629,7 @@ class MuxStreamImpl implements MuxStream {
       waiter.cleanup()
       waiter.reject(rejectError)
     }
+    this.closeController.abort(rejectError)
     this.mux.streamClosed(this.id)
     for (const listener of [...this.closeListeners]) listener(error)
     this.closeListeners.clear()
@@ -652,6 +655,11 @@ export class StreamMux {
   private readonly onActiveCountChange?: (count: number) => void
   private readonly onInvalidMessage?: (value: unknown, info: InvalidDataLaneMessageInfo) => void
 
+  private readonly drainWaiters = new Set<{
+    resolve(): void
+    reject(error: unknown): void
+  }>()
+  private draining = false
   private nextStreamId: number
   private closed = false
   private readonly streams = new Map<number, MuxStreamImpl>()
@@ -676,6 +684,43 @@ export class StreamMux {
     )
     this.rateLimiter = options.rateLimiter ?? null
     this.nextStreamId = options.role === 'initiator' ? 1 : 2
+  }
+
+  waitForDrain(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(abortError(signal.reason))
+    return new Promise<void>((resolve, reject) => {
+      const cleanup = (): void => {
+        this.drainWaiters.delete(waiter)
+        signal.removeEventListener('abort', onAbort)
+      }
+      const onAbort = (): void => waiter.reject(abortError(signal.reason))
+      const waiter = {
+        resolve: () => {
+          cleanup()
+          resolve()
+        },
+        reject: (error: unknown) => {
+          cleanup()
+          reject(error)
+        },
+      }
+      this.drainWaiters.add(waiter)
+      signal.addEventListener('abort', onAbort, { once: true })
+      if (!this.draining) void this.drain()
+    })
+  }
+
+  // Keep one carrier wait even when every stream waiting on it has cancelled.
+  private async drain(): Promise<void> {
+    this.draining = true
+    try {
+      await this.transport.drained?.()
+      for (const waiter of this.drainWaiters) waiter.resolve()
+    } catch (error) {
+      for (const waiter of this.drainWaiters) waiter.reject(error)
+    } finally {
+      this.draining = false
+    }
   }
 
   /** 当前活跃逻辑流数量（含已打开及正在等待 `lane.ack` / 入站审批的流）。 */

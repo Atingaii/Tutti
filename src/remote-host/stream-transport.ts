@@ -11,7 +11,11 @@ const HEADER_BYTES = 2
 
 /** The transport on one end of a connected socket or stream. */
 export function streamTransport(socket: Duplex): Transport {
-  let pending: Buffer = Buffer.alloc(0)
+  const pending: (Buffer | undefined)[] = []
+  let pendingBytes = 0
+  let head = 0
+  let offset = 0
+  let messageLength: number | null = null
   let open = true
   let closed = false
   let paused = false
@@ -19,22 +23,56 @@ export function streamTransport(socket: Duplex): Transport {
   const waiting: Uint8Array[] = []
   const closeListeners: (() => void)[] = []
 
+  const read = (length: number): Uint8Array => {
+    const bytes = new Uint8Array(length)
+    let copied = 0
+    while (copied < length) {
+      const chunk = pending[head]!
+      const count = Math.min(length - copied, chunk.length - offset)
+      bytes.set(chunk.subarray(offset, offset + count), copied)
+      copied += count
+      offset += count
+      if (offset === chunk.length) {
+        pending[head++] = undefined
+        offset = 0
+      }
+    }
+    pendingBytes -= length
+    if (head === pending.length) {
+      pending.length = 0
+      head = 0
+    } else if (head >= 64 && head * 2 >= pending.length) {
+      pending.splice(0, head)
+      head = 0
+    }
+    return bytes
+  }
+
   /** Hands over each whole message received, until the transport pauses or ends. */
   const deliver = (): void => {
-    while (open && !paused && pending.length >= HEADER_BYTES) {
-      const end = HEADER_BYTES + pending.readUInt16BE(0)
-      if (pending.length < end) return
-      // A copy, so a message keeps no larger chunk alive.
-      const message = new Uint8Array(pending.subarray(HEADER_BYTES, end))
-      pending = pending.subarray(end)
+    while (open && !paused) {
+      if (messageLength === null) {
+        if (pendingBytes < HEADER_BYTES) break
+        const header = read(HEADER_BYTES)
+        messageLength = (header[0]! << 8) | header[1]!
+      }
+      if (pendingBytes < messageLength) break
+      const message = read(messageLength)
+      messageLength = null
       if (listener) listener(message)
       else waiting.push(message)
+    }
+    const chunk = pending[head]
+    if (chunk && offset * 2 >= chunk.length) {
+      pending[head] = Buffer.from(chunk.subarray(offset))
+      offset = 0
     }
   }
 
   socket.on('data', (chunk: Buffer) => {
-    if (!open) return
-    pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk])
+    if (!open || chunk.length === 0) return
+    pending.push(chunk)
+    pendingBytes += chunk.length
     deliver()
   })
   // A reset or a broken pipe; 'close' follows it.
@@ -42,6 +80,7 @@ export function streamTransport(socket: Duplex): Transport {
   socket.on('close', () => {
     open = false
     closed = true
+    pending.length = 0
     for (const notify of closeListeners.splice(0)) notify()
   })
 

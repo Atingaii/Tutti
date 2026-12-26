@@ -133,7 +133,10 @@ const UNSHARED_READS = new Set(['watch', 'unwatch', 'waiting'])
 /** Params past this length are not compared, and such a read always runs. */
 const MAX_SHARED_KEY = 64 * 1024
 
-type Outcome = { ok: true; result: unknown } | { ok: false; error: unknown }
+type Outcome = ({ ok: true; result: unknown } | { ok: false; error: unknown }) & {
+  /** All replies to one shared read have the same wire size except for the numeric id. */
+  bytesWithoutId?: number
+}
 
 const PORT_CLOSED = new HostError('unavailable', 'The port closed')
 const QUEUE_TIMEOUT = new HostError('timeout', 'The request timed out waiting for the host.')
@@ -142,6 +145,7 @@ const QUEUE_TIMEOUT = new HostError('timeout', 'The request timed out waiting fo
 interface Lane {
   limit: number
   running: number
+  followers: number
   waiting: Set<(granted: boolean) => void>
 }
 
@@ -326,8 +330,8 @@ export class PortHub {
       this.devices.set(portId, device)
       this.loads.set(portId, {
         closed: false,
-        normal: { limit: DEVICE_RUNNING, running: 0, waiting: new Set() },
-        live: { limit: DEVICE_LIVE_RUNNING, running: 0, waiting: new Set() },
+        normal: { limit: DEVICE_RUNNING, running: 0, followers: 0, waiting: new Set() },
+        live: { limit: DEVICE_LIVE_RUNNING, running: 0, followers: 0, waiting: new Set() },
         shared: new Map(),
       })
     } else if (typeof windowId === 'number' && Number.isSafeInteger(windowId) && windowId > 0) {
@@ -578,22 +582,27 @@ export class PortHub {
       load && device
         ? this.throttled(load, device.id, method, message.params, run)
         : { outcome: run(), shared: false }
+    const settled = await outcome
     const answer = (response: FromPort<HostEvent>): void => {
       const sent = reply(response)
       if (!sent || !device) return
       const done = performance.now()
+      const idBytes = String(id).length
+      const bytes =
+        settled === 'busy'
+          ? responseBytes(sent)
+          : (settled.bytesWithoutId ??= responseBytes(sent) - idBytes) + idBytes
       withOperation(op, () =>
         logDeviceAnswer(method, {
           device: device.id,
           ms: Math.round(done - arrived),
           waitedMs: Math.round(ran - arrived),
-          bytes: responseBytes(sent),
+          bytes,
           shared,
           ...(sent.type === 'error' ? { error: sent.error.code } : {}),
         }),
       )
     }
-    const settled = await outcome
     if (settled === 'busy') {
       answer({
         type: 'error',
@@ -634,16 +643,20 @@ export class PortHub {
   ): { outcome: Promise<Outcome | 'busy'>; shared: boolean } {
     const key = sharedKey(method, params)
     const inFlight = key === null ? undefined : load.shared.get(key)
-    if (inFlight) {
-      logRequest(method, params, deviceId)
-      return { outcome: inFlight, shared: true }
-    }
     const timeoutMs = hostRequestLimit(method)
     if (timeoutMs === null) return { outcome: run(), shared: false }
     const lane = LIVE_METHODS.has(method) ? load.live : load.normal
     const queued = lane.running >= lane.limit
-    if (queued && lane.waiting.size >= DEVICE_WAITING) {
+    if ((queued || inFlight) && lane.waiting.size + lane.followers >= DEVICE_WAITING) {
       return { outcome: Promise.resolve('busy'), shared: false }
+    }
+    if (inFlight) {
+      logRequest(method, params, deviceId)
+      lane.followers++
+      const outcome = inFlight.finally(() => {
+        lane.followers--
+      })
+      return { outcome, shared: true }
     }
     const deadline = queued ? performance.now() + timeoutMs : null
     const outcome = this.slot(lane, timeoutMs).then(async (granted): Promise<Outcome> => {

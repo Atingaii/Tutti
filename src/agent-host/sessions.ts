@@ -158,6 +158,11 @@ import {
 } from '@shared/plan-limits'
 import { reachedLimit } from '@shared/session-groups'
 import { foldBulk, longEnough, queryWords } from '@shared/search-fold'
+import {
+  matchesSessionFields,
+  matchesSessionState,
+  type SessionSearchFilters,
+} from '@shared/session-search'
 import { findSkillTokens, mentionedSkills } from '@shared/slash'
 import { originLabel, type BrowserOriginAnswer, type BrowserOriginDecision } from '@shared/browser'
 import type {
@@ -442,6 +447,7 @@ import type { SettingsAnswer, SettingsAsk } from './settings/tools'
 import type { RoutineAnswer, RoutineAsk } from './routines/tools'
 import type { McpAnswer, McpAsk } from './marketplace/mcp-tools'
 import type { ExtensionAnswer, ExtensionAsk } from './marketplace/extension-tools'
+import { isBotReportId, type BotReport } from './bots/report-queue'
 import { chatTurnOrigin, quotedDataBlock, type ChatTurnOrigin } from './bots/channel-chats'
 import {
   checksPassed,
@@ -1001,6 +1007,8 @@ export const SESSION_TIMINGS: SessionTimings = {
 
 /** Bot 汇报/唤醒回合命中静默超时后允许自动执行的最多安全唤醒重试次数。 */
 const MAX_BOT_REPORT_SILENT_STALL_RETRIES = 1
+// Allow a single report coalescing interval for a disconnected coordinator to come back.
+const BOT_REPORT_ATTACH_RETRY_MS = 1_500
 
 /** Bot 主会话收到工作汇报后静默超时、且自动唤醒重试仍无有效响应时抛出的显式失败错误。 */
 class BotReportStallError extends HostError {
@@ -1409,6 +1417,12 @@ export interface SessionManagerDeps {
   /** Whether `sessionId` is a Bot main session with active in-flight dispatched work. */
   botMainHasActiveWork?(sessionId: string): boolean
   botWorkWaiting?(sessionId: string): boolean
+  botReport?(sessionId: string, id: string, claimed?: boolean): BotReport | null
+  claimBotReport?(sessionId: string, id: string): Promise<boolean>
+  finishBotReportClaim?(sessionId: string, id: string, dispatched: boolean): void
+  retryUnclaimedReport?(sessionId: string, id: string): void
+  botReportSent?(sessionId: string, id: string): void
+  stopBotReports?(sessionId: string): Promise<void>
   onBotTurnStarted?(sessionId: string): void
   /** Whether the owning Bot of a `bot_main` session is currently paused. */
   botPaused?(botId: string): boolean
@@ -1574,8 +1588,8 @@ interface Turn {
   /** 取消请求发出后的阶段耗时追踪记录，在 endTurn/failTurn 收敛时消费并输出日志。 */
   cancelTrace?: TurnCancelTrace
   fallback: ReturnType<typeof setTimeout> | null
-  /** Aborts an in-flight poisoned-process backoff timer immediately on cancel, close, or shutdown. */
-  agyPoisonRetryAbort?: (() => void) | null
+  /** Aborts an in-flight turn backoff timer immediately on cancel, close, or shutdown. */
+  turnRetryAbort?: (() => void) | null
   /** Bot 汇报/唤醒回合的保守型静默超时探针状态；普通回合或未启用时为 null。 */
   silentStall: SilentStallState | null
   /** The agent reported a request of the session's thread during the turn. */
@@ -4214,11 +4228,16 @@ export class SessionManager {
 
     const totalArchived = candidates.length
     const matchesQuery = (candidate: Candidate): boolean => {
-      if (words.length === 0) return true
       const { record } = candidate
+      if (params.filters && !this.matchesSearchFilters(record, params.filters)) return false
+      if (words.length === 0) return true
       const live = this.live.get(record.id)
       const title =
         record.customTitle ?? sanitizedTitle(live ? live.thread.session.title : record.title) ?? ''
+      if (params.titleOnly) {
+        const folded = foldBulk(title)
+        return words.every((word) => folded.includes(word))
+      }
       const botText = record.bot
         ? `${record.bot.botName ?? ''}\n${record.bot.botHandle ? `@${record.bot.botHandle}` : ''}`
         : ''
@@ -4305,6 +4324,7 @@ export class SessionManager {
       nextCursor,
       total,
       totalArchived,
+      ...((params.filters || params.titleOnly) && { filtersApplied: true as const }),
       projectFacets,
       agentFacets,
     }
@@ -10647,6 +10667,18 @@ export class SessionManager {
     return record.archivedAt !== undefined ? 'archived' : 'active'
   }
 
+  personalCodexChat(sessionId: string, botId: string): boolean {
+    const record = this.live.get(sessionId)?.record ?? this.records.get(sessionId)
+    return !!(
+      record &&
+      this.botChatState(sessionId, botId) === 'active' &&
+      record.bot?.role === 'main' &&
+      !record.bot.homeHostId &&
+      !isExternalBotSource(record.bot.sourceKind) &&
+      harnessOf(record.agentId) === 'codex'
+    )
+  }
+
   /** Takes a Bot's chat out of the archive and keeps it the Bot's, unlike `unarchive`. */
   async restoreBotChat(sessionId: string): Promise<void> {
     const record = this.recordOf(sessionId)
@@ -13886,16 +13918,19 @@ export class SessionManager {
    */
   async search(
     query: string,
-    options?: { includeArchived?: boolean },
+    options?: { includeArchived?: boolean; filters?: SessionSearchFilters },
   ): Promise<{ hits: ConversationHit[]; indexing: SearchIndexing | null }> {
     const words = queryWords(query)
     const threads = this.deps.threads
     if (!longEnough(words) || !threads) return { hits: [], indexing: null }
     const includeArchived = options?.includeArchived === true
     const { candidates, indexing } = await threads.search(words)
-    const picks = candidates
-      .filter((c) => this.searchable(c.sessionId, includeArchived))
-      .slice(0, SEARCH_SESSIONS)
+    const picks: (typeof candidates)[number][] = []
+    for (const candidate of candidates) {
+      if (!this.searchable(candidate.sessionId, includeArchived, options?.filters)) continue
+      picks.push(candidate)
+      if (picks.length === SEARCH_SESSIONS) break
+    }
     const found = new Map(
       (await threads.snippets(words, picks)).map((snippet) => [snippet.sessionId, snippet]),
     )
@@ -13946,7 +13981,11 @@ export class SessionManager {
    * Whether a session list shows the session: not a sub-agent's, not prepared or missing, and not
    * archived (itself, under an archived parent, or inside an archived project) unless requested.
    */
-  private searchable(sessionId: string, includeArchived = false): boolean {
+  private searchable(
+    sessionId: string,
+    includeArchived = false,
+    filters?: SessionSearchFilters,
+  ): boolean {
     const live = this.live.get(sessionId)
     const record = live?.record ?? this.records.get(sessionId)
     return (
@@ -13955,7 +13994,16 @@ export class SessionManager {
       !(record.origin === 'bot_work' && this.botWorkVisibilityOf(record) !== 'project') &&
       !live?.prepared &&
       !this.missing.has(sessionId) &&
-      (includeArchived || (!this.isArchived(record) && !this.isProjectArchived(record)))
+      (includeArchived || (!this.isArchived(record) && !this.isProjectArchived(record))) &&
+      (!filters || this.matchesSearchFilters(record, filters))
+    )
+  }
+
+  private matchesSearchFilters(record: SessionRecord, filters: SessionSearchFilters): boolean {
+    const updatedAt = this.live.get(record.id)?.thread.session.updatedAt ?? record.updatedAt
+    return (
+      matchesSessionFields(record, filters, updatedAt) &&
+      (!filters.state || matchesSessionState(this.summary(record.id), filters.state))
     )
   }
 
@@ -16090,8 +16138,13 @@ export class SessionManager {
     live.record.updatedAt = session.updatedAt
     if (session.queue.length > 0) live.record.queue = session.queue
     else delete live.record.queue
-    if (live.pendingInterSession.length > 0) {
-      live.record.pendingInterSession = live.pendingInterSession
+    // Keyed reports live in the request ledger. A second copy could outlive Stop or a claim.
+    const pending =
+      live.record.origin === 'bot_main'
+        ? live.pendingInterSession.filter((item) => !isBotReportId(item.id))
+        : live.pendingInterSession
+    if (pending.length > 0) {
+      live.record.pendingInterSession = pending
     } else {
       delete live.record.pendingInterSession
     }
@@ -21406,19 +21459,19 @@ export class SessionManager {
     )
   }
 
-  /** Clears any active poisoned-process backoff timer on `turn`. */
-  private abortAgyPoisonRetryWait(turn: Turn): void {
-    const abort = turn.agyPoisonRetryAbort
+  /** Clears any active retry timer on `turn`. */
+  private abortTurnRetryWait(turn: Turn): void {
+    const abort = turn.turnRetryAbort
     if (!abort) return
-    turn.agyPoisonRetryAbort = null
+    turn.turnRetryAbort = null
     abort()
   }
 
   /**
-   * Waits for `delayMs` before retrying a turn whose poisoned Antigravity process was evicted.
+   * Waits for `delayMs` before retrying a turn.
    * Resolves to `false` immediately if the turn is cancelled, ended, closed, or the host stops.
    */
-  private waitForAgyPoisonRetry(live: Live, turn: Turn, delayMs: number): Promise<boolean> {
+  private waitForTurnRetry(live: Live, turn: Turn, delayMs: number): Promise<boolean> {
     if (
       this.stopped ||
       turn.ended ||
@@ -21436,13 +21489,13 @@ export class SessionManager {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        if (turn.agyPoisonRetryAbort === abort) turn.agyPoisonRetryAbort = null
+        if (turn.turnRetryAbort === abort) turn.turnRetryAbort = null
         resolve(ok)
       }
       const abort = (): void => finish(false)
       const timer = setTimeout(() => finish(true), delayMs)
       timer.unref?.()
-      turn.agyPoisonRetryAbort = abort
+      turn.turnRetryAbort = abort
     })
   }
 
@@ -26133,6 +26186,7 @@ export class SessionManager {
     kettu?: true,
     language?: string,
     channel?: FromChannel,
+    reportId?: string,
   ): string {
     const isRealUserPrompt =
       kettu !== true && from === undefined && approval !== true && channel === undefined
@@ -26148,7 +26202,7 @@ export class SessionManager {
           !existing.channel
         )
       })
-    const entryId = this.nextId(live)
+    const entryId = reportId ?? this.nextId(live)
     const entry: ThreadEntry = {
       kind: 'user',
       id: entryId,
@@ -28863,7 +28917,21 @@ export class SessionManager {
     return { settled, detached: false }
   }
 
-  private async runTurn(live: Live, turn: Turn): Promise<void> {
+  private runTurn(live: Live, turn: Turn): Promise<void> {
+    if (!isBotReportId(turn.entryId)) return this.promptTurn(live, turn)
+    const report = { id: turn.entryId, claimed: false }
+    return this.promptTurn(live, turn, report).finally(() => {
+      // Never roll a claim back after a provider call, even if it rejected synchronously.
+      if (report.claimed && !turn.promptDispatched)
+        this.deps.finishBotReportClaim?.(live.id, report.id, false)
+    })
+  }
+
+  private async promptTurn(
+    live: Live,
+    turn: Turn,
+    handoff?: { id: string; claimed: boolean },
+  ): Promise<void> {
     const expectedAgentId = live.record.agentId
     const expectedGeneration = live.handoffGeneration ?? 0
     const isTurnStale = (): boolean =>
@@ -28894,6 +28962,12 @@ export class SessionManager {
       if (cancelledBeforePrompt()) return
     }
     let attempt = 0
+    const reportId = handoff?.id
+    if (reportId && !this.deps.botReport?.(live.id, reportId)) {
+      this.endTurn(live, turn, 'cancelled', null)
+      return
+    }
+    let retriedReportAttach = false
     let prePromptEvicted = false
     let agyPoisonRetries = 0
     let promptPrepared = false
@@ -28978,6 +29052,29 @@ export class SessionManager {
           }
         }
       } catch (error) {
+        // An ordinary retry cannot drain a session already in the failed state.
+        // Stay in the original turn until its one pre-submission retry settles.
+        if (reportId && !handoff?.claimed && !retriedReportAttach && !isTurnStale()) {
+          const failure = classifySessionFailure({
+            error,
+            mapped: agentError(error),
+            now: this.now(),
+          })
+          if (
+            failure?.reason === 'agent_stopped' ||
+            failure?.reason === 'network_error' ||
+            failure?.reason === 'timeout'
+          ) {
+            retriedReportAttach = true
+            const retry = await this.waitForTurnRetry(live, turn, BOT_REPORT_ATTACH_RETRY_MS)
+            if (cancelledBeforePrompt() || !retry) return
+            if (!this.deps.botReport?.(live.id, reportId)) {
+              this.endTurn(live, turn, 'cancelled', null)
+              return
+            }
+            continue
+          }
+        }
         if (!turn.ended && live.turn === turn) {
           if (attempt > 0) this.failTurn(live, turn, error)
           else this.failConnect(live, turn, error)
@@ -28986,6 +29083,21 @@ export class SessionManager {
       }
       if (cancelledBeforePrompt()) return
       try {
+        if (reportId && handoff) {
+          const report = this.deps.botReport?.(live.id, reportId, handoff.claimed)
+          if (!report) {
+            this.endTurn(live, turn, 'cancelled', null)
+            return
+          }
+          turn.content = [{ type: 'text', text: report.text }]
+          this.emit(live, [
+            {
+              op: 'entry.update',
+              id: reportId,
+              changes: { content: turn.content, from: report.from },
+            },
+          ])
+        }
         const resolved = await this.resolveAttachments(live, turn.content)
         if (cancelledBeforePrompt()) return
         if (!promptPrepared) {
@@ -29067,6 +29179,37 @@ export class SessionManager {
           wire = this.appendQuotedChannelBlock(wire, opening.channel)
         }
         if (cancelledBeforePrompt()) return
+        if (reportId && handoff) {
+          await this.flushed(live)
+          const stored = await this.deps.threads?.entry(live.id, reportId)
+          if (cancelledBeforePrompt()) return
+          if (
+            stored?.entry.kind !== 'user' ||
+            stored.entry.content[0]?.type !== 'text' ||
+            turn.content[0]?.type !== 'text' ||
+            stored.entry.content[0].text !== turn.content[0].text
+          ) {
+            throw new HostError('unavailable', 'Could not save the Bot report before sending.')
+          }
+          if (!handoff.claimed) {
+            // A worker may have stopped while the SQLite write was in flight.
+            // Rebuild a changed batch before reserving a round.
+            const queued = this.deps.botReport?.(live.id, reportId)
+            if (!queued) {
+              this.endTurn(live, turn, 'cancelled', null)
+              return
+            }
+            if (queued.text !== turn.content[0].text) continue
+            handoff.claimed = (await this.deps.claimBotReport?.(live.id, reportId)) === true
+            if (cancelledBeforePrompt()) return
+          }
+          const current = handoff.claimed && this.deps.botReport?.(live.id, reportId, true)
+          if (!current) {
+            this.endTurn(live, turn, 'cancelled', null)
+            return
+          }
+          if (current.text !== turn.content[0].text) continue
+        }
         const runtimeConnection = this.deps.agents.runtime(expectedAgentId)?.connection
         if (
           live.connection !== connection ||
@@ -29086,6 +29229,7 @@ export class SessionManager {
           return
         }
         turn.promptDispatched = true
+        if (reportId) this.deps.finishBotReportClaim?.(live.id, reportId, true)
         const entryId = turn.entryId
         const sent = (ref: string): void => {
           if (!entryId || live.thread.byId[entryId]?.kind !== 'user') return
@@ -29093,7 +29237,10 @@ export class SessionManager {
         }
         let triggerStall: (() => void) | null = null
         const stalledPromise =
-          live.record.origin === 'bot_main' && !turn.byAgent && turn.autoCompact === undefined
+          !reportId &&
+          live.record.origin === 'bot_main' &&
+          !turn.byAgent &&
+          turn.autoCompact === undefined
             ? new Promise<'stalled'>((resolve) => {
                 triggerStall = () => resolve('stalled')
               })
@@ -29220,6 +29367,7 @@ export class SessionManager {
           result = outcome.result
         } else {
           result = await sending
+          if (reportId) this.deps.botReportSent?.(live.id, reportId)
         }
         this.disarmSilentStallTimer(turn)
         if (turn.ended || live.turn !== turn) return
@@ -29255,6 +29403,8 @@ export class SessionManager {
       } catch (error) {
         this.disarmSilentStallTimer(turn)
         if (turn.ended || live.turn !== turn) return
+        if (reportId && !handoff?.claimed && !turn.promptDispatched && !turn.cancelRequested)
+          this.deps.retryUnclaimedReport?.(live.id, reportId)
         const backoffMs = this.timings.agyPoisonRetryBackoffMs
         if (
           !turn.hadOutput &&
@@ -29285,7 +29435,7 @@ export class SessionManager {
             this.endTurn(live, turn, 'cancelled', null)
             return
           }
-          const waited = await this.waitForAgyPoisonRetry(live, turn, delayMs)
+          const waited = await this.waitForTurnRetry(live, turn, delayMs)
           if (
             !waited ||
             turn.ended ||
@@ -30097,7 +30247,7 @@ export class SessionManager {
     for (const ended of turn.ends.splice(0)) ended()
     if (turn.fallback) clearTimeout(turn.fallback)
     turn.fallback = null
-    this.abortAgyPoisonRetryWait(turn)
+    this.abortTurnRetryWait(turn)
     this.disarmSilentStall(turn)
     if (live.turn === turn) live.turn = null
     this.releaseUpdateAutoResumeSlot(live.id)
@@ -32982,11 +33132,18 @@ export class SessionManager {
   }
 
   /** End only the requesting foreground turn. Never use the Stop fallback to force a wait. */
-  async parkBotTurn(sessionId: string): Promise<void> {
+  async parkBotTurn(sessionId: string, prepared?: Promise<void>): Promise<void> {
     const live = this.live.get(sessionId)
     const turn = live?.turn
     const connection = live?.connection
-    if (!live || !turn || !(connection instanceof CodexConnection)) {
+    if (prepared) await prepared
+    if (
+      !live ||
+      !turn ||
+      live.turn !== turn ||
+      live.connection !== connection ||
+      !(connection instanceof CodexConnection)
+    ) {
       throw new HostError('busy', 'This session cannot safely wait. End the turn without retrying.')
     }
     const wait = { callId: '', confirmed: false }
@@ -33084,7 +33241,7 @@ export class SessionManager {
       fallbackTriggered: false,
     }
     turn.cancelTrace = cancelTrace
-    this.abortAgyPoisonRetryWait(turn)
+    this.abortTurnRetryWait(turn)
     this.disarmSilentStall(turn)
     // Exclude user-cancelled turns from the persisted running snapshot immediately.
     this.syncRunningSnapshot()
@@ -38063,7 +38220,7 @@ export class SessionManager {
     if (stoppedSessionIds.size === 0) return 0
     const shouldDrop = (item: QueuedPrompt): boolean => {
       const from = item.from
-      if (!from?.ended) return false
+      if (!from?.ended || isBotReportId(item.id)) return false
       if (!stoppedSessionIds.has(from.sessionId)) return false
       if (hostId !== null) return from.hostId === hostId
       return from.hostId === undefined || from.hostId === null
@@ -38879,10 +39036,10 @@ export class SessionManager {
     const pending = live.pendingInterSession
     if (pending.length === 0) return []
     const first = pending[0]!
-    if (!first.from?.ended) return [first]
+    if (!first.from?.ended || isBotReportId(first.id)) return [first]
     const batch: QueuedPrompt[] = []
     for (const item of pending) {
-      if (!item.from?.ended) break
+      if (!item.from?.ended || isBotReportId(item.id)) break
       batch.push(item)
     }
     return batch
@@ -38898,6 +39055,38 @@ export class SessionManager {
         .trim(),
     )
     return [{ type: 'text', text: combineReportTexts(texts) }]
+  }
+
+  async queueBotReport(sessionId: string, id: string): Promise<void> {
+    this.assertRegistered(sessionId)
+    this.refuseIfCannotSend(sessionId)
+    const live = await this.revive(sessionId)
+    if (live.positions.has(id) && !live.thread.byId[id]) await this.ensureWhole(live)
+    if (
+      this.stopped ||
+      live.closing ||
+      live.removing ||
+      this.live.get(sessionId) !== live ||
+      !this.deps.agents.has(live.record.agentId) ||
+      this.deps.agents.isDisabled(live.record.agentId)
+    ) {
+      throw busyError(live.thread.session.status)
+    }
+    const report = this.deps.botReport?.(sessionId, id)
+    if (!report || live.turn?.entryId === id) return
+    if (!isBotReportId(id) || !this.deps.threads) {
+      throw new HostError('unavailable', 'The Bot report requires a thread store.')
+    }
+    if (!live.pendingInterSession.some((item) => item.id === id)) {
+      this.enqueueInterSession(live, {
+        id,
+        content: [{ type: 'text', text: report.text }],
+        from: report.from,
+        kettu: true,
+        at: this.now(),
+      })
+    }
+    this.scheduleInterSessionDelivery(live)
   }
 
   /** Appends (or prepends) an item to the independent inter-session channel and persists it. */
@@ -38962,12 +39151,24 @@ export class SessionManager {
     }
     const batch = this.takeInterSessionBatch(live)
     if (batch.length === 0) return false
+    const first = batch[0]!
+    const reportId = isBotReportId(first.id) ? first.id : undefined
+    if (reportId) {
+      const report = this.deps.botReport?.(live.id, reportId)
+      if (!report) {
+        live.pendingInterSession.shift()
+        this.syncPendingInterSessionView(live)
+        return this.drainInterSessionSync(live)
+      }
+      first.content = [{ type: 'text', text: report.text }]
+      first.from = report.from
+    }
     if (isContextWindowFull(live.thread.session.usage) && this.canAutoCompact(live)) {
       this.startAutoCompact(live, { chosenInterSession: true })
       return true
     }
     const batchIds = new Set(batch.map((item) => item.id))
-    const bot = batch[0]!.from?.bot
+    const bot = first.from?.bot
     const plan = bot ? this.botTurnPlan(live, bot.level) : null
     if (bot && plan === null) {
       // The agent or its modes changed since the Bot sent it: nothing can hold it to its level.
@@ -38993,6 +39194,10 @@ export class SessionManager {
     const now = this.now()
     let lastEntryId: string | null = null
     for (const item of batch) {
+      if (reportId && live.thread.byId[reportId]?.kind === 'user') {
+        lastEntryId = reportId
+        continue
+      }
       lastEntryId = this.addPrompt(
         live,
         item.content,
@@ -39001,6 +39206,9 @@ export class SessionManager {
         item.device,
         undefined,
         item.kettu,
+        undefined,
+        undefined,
+        reportId,
       )
     }
     const wireContent = this.interSessionWireContent(batch)
@@ -39138,7 +39346,7 @@ export class SessionManager {
     if (!this.canSteerInterSession(live)) return
     const batch = this.takeInterSessionBatch(live)
     // A Bot's message never joins the user's turn; it waits for a turn of its own.
-    if (batch.length === 0 || batch[0]!.from?.bot) return
+    if (batch.length === 0 || batch[0]!.from?.bot || isBotReportId(batch[0]!.id)) return
     live.deliveringInterSession = true
     let outcome: 'injected' | 'promptRequired' = 'promptRequired'
     try {
@@ -39584,6 +39792,12 @@ export class SessionManager {
       clearedQueue += this.clearQueuedForStop(item.id)
     }
 
+    // A journal failure must not leave the live turn running after Stop.
+    const reportStops = Promise.allSettled(
+      [...childSessionRecords, record]
+        .filter((item) => item.origin === 'bot_main')
+        .map(async (item) => this.deps.stopBotReports?.(item.id)),
+    )
     const needsDetach = new Set<string>()
     const stoppedSubagentRoots = new Set<string>()
 
@@ -39701,6 +39915,9 @@ export class SessionManager {
       this.refreshRelease(targetLive)
     }
 
+    for (const result of await reportStops) {
+      if (result.status === 'rejected') throw result.reason
+    }
     const alreadyIdle =
       !stoppedTurn &&
       clearedQueue === 0 &&
@@ -42876,7 +43093,7 @@ export class SessionManager {
         live.turn.fallback = null
       }
       if (live.turn) {
-        this.abortAgyPoisonRetryWait(live.turn)
+        this.abortTurnRetryWait(live.turn)
         this.disarmSilentStall(live.turn)
       }
       if (live.releaseTimer) {

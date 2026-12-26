@@ -123,8 +123,7 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
     (s) => s.settings.workflow.customModels ?? EMPTY_CUSTOM_MODELS,
   )
   const [apply, error] = useApply()
-  const [customInput, setCustomInput] = useState('')
-  const [effortInput, setEffortInput] = useState('')
+  const { pins, pending, failure, submit } = useWorkflowModelDraft()
   const { catalog, modelLabel } = useAutoPoolCatalog(hostId)
   const options = useAgentOptionsStore((s) => optionsOn(s, hostId))
   const firstReads = useAgentOptionsStore((s) => s.firstReads)
@@ -169,7 +168,9 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
 
   return (
     <>
-      <ControlError error={error ?? unavailable} />
+      <ControlError
+        error={(failure?.form === 'pin' ? failure.message : null) ?? error ?? unavailable}
+      />
       <DropdownMenu
         onOpenChange={(open) => {
           if (open) for (const agent of stepAgents) void readFirstOptions(hostId, agent.id)
@@ -216,6 +217,7 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
                   .filter((group) => group.models.length)
                 const sources = models.filter((m) => decodeProviderModelChoice(m.value))
                 const saved = customModels[agent.id] ?? []
+                const pin = pins(agent.id)
                 const manual = saved.filter(
                   (value) => !native.has(value) && !decodeProviderModelChoice(value),
                 )
@@ -308,8 +310,8 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
                       >
                         <input
                           type="text"
-                          value={customInput}
-                          onChange={(event) => setCustomInput(event.target.value)}
+                          value={pin.model}
+                          onChange={(event) => pin.edit({ model: event.target.value })}
                           placeholder={t('agents.workflow.defaultStepAgent.customModelPlaceholder')}
                           spellCheck={false}
                           className="h-7 w-full rounded-md border border-border bg-(--bg-surface) px-2 font-mono text-code text-foreground outline-none focus-visible:ring-1 focus-visible:ring-(--focus)"
@@ -317,38 +319,40 @@ export function DefaultStepAgentChoice({ label }: { label: string }) {
                         <div className="flex items-center gap-1.5">
                           <input
                             type="text"
-                            value={effortInput}
-                            onChange={(event) => setEffortInput(event.target.value)}
+                            value={pin.effort}
+                            onChange={(event) => pin.edit({ effort: event.target.value })}
                             placeholder={t('agents.workflow.defaultStepAgent.effortPlaceholder')}
                             spellCheck={false}
                             className="h-7 min-w-0 flex-1 rounded-md border border-border bg-(--bg-surface) px-2 text-hint text-foreground outline-none focus-visible:ring-1 focus-visible:ring-(--focus)"
                           />
                           <SetButton
-                            disabled={customInput.trim() === ''}
+                            disabled={pending || pin.model.trim() === ''}
                             onClick={() => {
-                              const model = customInput.trim()
-                              const effort = effortInput.trim() || null
+                              const model = pin.model.trim()
+                              const effort = pin.effort.trim() || null
                               if (!model) return
-                              apply({
-                                workflow: {
-                                  defaultStepAgent: {
-                                    mode: 'pinned',
-                                    agentId: agent.id,
-                                    model,
-                                    ...(effort ? { effort } : {}),
+                              void submit(
+                                'pin',
+                                {
+                                  workflow: {
+                                    defaultStepAgent: {
+                                      mode: 'pinned',
+                                      agentId: agent.id,
+                                      model,
+                                      ...(effort ? { effort } : {}),
+                                    },
+                                    ...(!saved.includes(model)
+                                      ? {
+                                          customModels: {
+                                            ...customModels,
+                                            [agent.id]: [...saved, model],
+                                          },
+                                        }
+                                      : {}),
                                   },
-                                  ...(!saved.includes(model)
-                                    ? {
-                                        customModels: {
-                                          ...customModels,
-                                          [agent.id]: [...saved, model],
-                                        },
-                                      }
-                                    : {}),
                                 },
-                              })
-                              setCustomInput('')
-                              setEffortInput('')
+                                pin.clearIfUnchanged,
+                              )
                             }}
                           >
                             {t('agents.workflow.defaultStepAgent.applyCustom')}
@@ -387,7 +391,8 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
     ),
   )
   const [apply, error] = useApply()
-  const { selectedAgent, setSelectedAgent, draft, setDraft } = useWorkflowModelDraft()
+  const { selectedAgent, setSelectedAgent, additions, pending, failure, submit } =
+    useWorkflowModelDraft()
   const [openScope, setOpenScope] = useState<string | null>(null)
   const highlightedRef = useRef<{ scope: string; choice: WorkflowCustomModelOption | undefined }>({
     scope: '',
@@ -401,7 +406,9 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
       : (stepAgents[0]?.id ?? null)
   const scopeKey = `${hostId ?? ''}\0${activeAgent ?? ''}`
   const open = openScope === scopeKey
-  const modelInput = draft.pickedScope !== null && draft.pickedScope !== scopeKey ? '' : draft.text
+  const draft = additions(activeAgent)
+  const modelInput = draft.model
+  const commitError = failure?.form === 'add' ? failure.message : error
 
   const loadAgentModels = (agentId: AgentId) => {
     if (hostId !== null && !optionsLoaded(useAgentOptionsStore.getState(), hostId)) {
@@ -449,9 +456,8 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
     if (!activeAgent) return
     const result = addWorkflowCustomModel(customModels, activeAgent, rawValue)
     if (!result.added) return
-    apply({ workflow: { customModels: result.next } })
+    void submit('add', { workflow: { customModels: result.next } }, draft.clearIfUnchanged)
     highlightedRef.current = { scope: scopeKey, choice: undefined }
-    setDraft({ text: '', pickedScope: null })
     setOpenScope(null)
   }
 
@@ -501,7 +507,7 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
 
   return (
     <>
-      <BlockLine text={text}>{error && <ControlError error={error} />}</BlockLine>
+      <BlockLine text={text}>{commitError && <ControlError error={commitError} />}</BlockLine>
       <div className="k-custom-models__form">
         <SettingSelect
           label={t('agents.workflow.customModels.agentLabel')}
@@ -514,7 +520,6 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
             setSelectedAgent(next as AgentId)
             setOpenScope(null)
             highlightedRef.current = { scope: '', choice: undefined }
-            if (draft.pickedScope !== null) setDraft({ text: '', pickedScope: null })
           }}
         />
         <Combobox<WorkflowCustomModelOption>
@@ -530,7 +535,7 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
           inputValue={modelInput}
           onInputValueChange={(nextValue, details) => {
             if (details.reason === 'input-change' || details.reason === 'clear-press') {
-              setDraft({ text: nextValue, pickedScope: null })
+              draft.edit({ model: nextValue })
             }
           }}
           onItemHighlighted={(choice) => {
@@ -543,7 +548,7 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
               addModel(choice.id)
               return
             }
-            setDraft({ text: choice.id, pickedScope: scopeKey })
+            draft.edit({ model: choice.id })
             setOpenScope(null)
           }}
           itemToStringLabel={(choice) => choice.id}
@@ -646,7 +651,7 @@ export function CustomModelsManager({ text }: { text: ReactNode }) {
         </Combobox>
         <SetButton
           size="lg"
-          disabled={!activeAgent || validation.issue !== null}
+          disabled={pending || !activeAgent || validation.issue !== null}
           onClick={() => addModel()}
         >
           {t('agents.workflow.customModels.add')}

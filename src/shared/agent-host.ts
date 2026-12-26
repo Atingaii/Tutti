@@ -11,6 +11,7 @@ import type {
   McpTerminalTarget,
 } from './mcp-terminal'
 import type { SessionFailureReason } from './session-failure'
+import type { SessionSearchFilters } from './session-search'
 import type { SkillTerminalRow } from './skill-terminal'
 // The contract between the renderer and the agent host, over the agent host port.
 
@@ -590,6 +591,8 @@ export interface ArchivedSessionItem {
 
 /** Cursor-paginated archived sessions page returned by `sessions.listArchived`. */
 export interface ArchivedSessionsPage {
+  /** Older hosts silently ignore the optional session filters. */
+  filtersApplied?: true
   items: ArchivedSessionItem[]
   /** Opaque cursor for fetching the next page, or null when no further pages exist. */
   nextCursor: string | null
@@ -2411,6 +2414,8 @@ export interface HostContract {
       projectPath?: string | null
       agentId?: AgentId
       query?: string
+      titleOnly?: boolean
+      filters?: SessionSearchFilters
       includeDescendants?: boolean
     }
     result: ArchivedSessionsPage
@@ -3156,7 +3161,7 @@ export interface HostContract {
   // sessions inside archived projects on demand. `indexing` is present while the index is built,
   // and the hits may then be fewer than there are.
   'sessions.search': {
-    params: { query: string; includeArchived?: boolean }
+    params: { query: string; includeArchived?: boolean; filters?: SessionSearchFilters }
     result: { hits: ConversationHit[]; indexing?: SearchIndexing | null }
   }
   // The messages of one session that hold every word of `query`, oldest first, for finding in the

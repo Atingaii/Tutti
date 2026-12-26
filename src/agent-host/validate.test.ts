@@ -1640,6 +1640,29 @@ describe('createValidators', () => {
     })
     rejects(() => sessionSearch({ query: 'needle', includeArchived: 'yes' }))
     rejects(() => sessionSearch({ query: 123 }))
+    const filters = { model: 'gpt-6', agent: 'codex', state: 'waiting', after: 1, before: 9000 }
+    for (const read of [sessionSearch, posix['sessions.listArchived']]) {
+      expect(read({ query: 'needle', filters: { ...filters, ignore: true } })).toEqual({
+        query: 'needle',
+        filters,
+      })
+      for (const invalid of [
+        null,
+        [],
+        { agent: '' },
+        { model: 'a'.repeat(201) },
+        { model: 'bad\0id' },
+        { state: 'any' },
+        { after: -1 },
+        { before: 'tomorrow' },
+        { before: Infinity },
+        { after: 1.2 },
+      ]) {
+        rejects(() => read({ query: 'needle', filters: invalid }))
+      }
+    }
+    expect(posix['sessions.listArchived']({ titleOnly: true })).toEqual({ titleOnly: true })
+    rejects(() => posix['sessions.listArchived']({ titleOnly: 1 }))
 
     const write = posix['files.write']
     expect(write({ projectPath: '/p', path: 'a.ts', text: 'x', version: 'v1', extra: 1 })).toEqual({

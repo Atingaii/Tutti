@@ -3,7 +3,7 @@ import type { TuttiApi } from '@shared/ipc'
 import { matchLocale } from '@shared/locale'
 import { devicePlatform, isWorkspacePair } from './browser-env'
 import { installStaleChunkReload, stripRefreshQueryParam } from './cache-refresh'
-import { browserDevice } from './device-name'
+import { browser, client } from './client'
 import { WebSettings } from './settings'
 
 export function storage(kind: 'localStorage' | 'sessionStorage'): Storage | null {
@@ -18,8 +18,6 @@ stripRefreshQueryParam()
 installStaleChunkReload()
 
 const settings = new WebSettings(storage('localStorage'))
-const browser = browserDevice(navigator.userAgent)
-const client = { kind: 'web', version: __KETTU_VERSION__, platform: browser.platform }
 const root = document.getElementById('root')!
 
 window.tutti = window.kettu = {

@@ -43,6 +43,10 @@ async function enter(): Promise<void> {
   }
 
   const access = isWorkspacePair ? undefined : loadWorkspace()
+  // On the workspace route, overlap the small link module with account lookup.
+  // It starts no network checks or key registration until the snapshot is accepted.
+  const network = location.pathname === '/' ? import('./prepare') : undefined
+  void network?.catch(() => {})
   // Account chunks are modulepreloaded in <head>, so evaluate them only when signed out or on error.
   let accountPromise: Promise<typeof import('./account-page') | null> | null = null
   const loadAccount = () => (accountPromise ??= import('./account-page').catch(() => null))
@@ -111,7 +115,7 @@ async function enter(): Promise<void> {
       activatePreloads('workspace-preloads')
       // Start the authenticated device and presence checks during the renderer download.
       const [prepared, { startWorkspace }] = await Promise.all([
-        import('./prepare').then(({ prepareWorkspace }) =>
+        (network ?? import('./prepare')).then(({ prepareWorkspace }) =>
           prepareWorkspace(snapshot, ready, () => activatePreloads('workspace-app-preloads')),
         ),
         ready.then(() => import('./start')),

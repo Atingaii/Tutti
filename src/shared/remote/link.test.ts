@@ -344,6 +344,68 @@ describe('Workspace relay tiers', () => {
     }
   })
 
+  it.each(['waiting', 'hidden', 'removed'] as const)(
+    'limits a stalled managed relay to one extra attempt, sharing its deadline (%s)',
+    async (state) => {
+      const sent = Promise.withResolvers<void>()
+      const lost: string[] = []
+      const attempts: number[] = []
+      const closed = new Set<number>()
+      let visible = true
+      let authorized = true
+      const dial = async (signal?: AbortSignal): Promise<Transport> => {
+        const id = attempts.push(attempts.length + 1)
+        if (id > 1) {
+          return new Promise((_, reject) => {
+            signal?.addEventListener('abort', () => {
+              closed.add(id)
+              reject(new Error('dial cancelled'))
+            })
+          })
+        }
+        return {
+          send: () => sent.resolve(),
+          buffered: () => 0,
+          drained: async () => {},
+          pause: () => {},
+          resume: () => {},
+          onMessage: () => {},
+          onClose: () => {},
+          close: () => void closed.add(id),
+        }
+      }
+      const link = new HostLink({
+        key: await generateKeyPair(),
+        hostKey: (await generateKeyPair()).publicKey,
+        hello: hello({ kind: 'web', version: '1', platform: 'linux' }),
+        managedRoster: true,
+        visible: () => visible,
+        dial,
+        routes: () => (authorized ? [{ key: 'fixed', tier: -1, relay: true, dial }] : []),
+        retryDelay: () => 60_000,
+        onRouteFailed: ({ key }) => lost.push(key),
+      })
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      try {
+        link.start()
+        await sent.promise
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(attempts).toEqual([1])
+        visible = state !== 'hidden'
+        authorized = state !== 'removed'
+        await vi.advanceTimersByTimeAsync(1500)
+        expect(attempts).toEqual(state === 'waiting' ? [1, 2] : [1])
+        expect(closed.size).toBe(0)
+        await vi.advanceTimersByTimeAsync(4600)
+        expect(closed).toEqual(new Set(attempts))
+        expect(lost).toEqual(['fixed'])
+      } finally {
+        link.stop()
+        vi.useRealTimers()
+      }
+    },
+  )
+
   it('keeps a valid handshake on catalog additions, but drops it on removal', async () => {
     let closes = 0
     let list = ['a']
@@ -453,7 +515,12 @@ describe('HostLink request delivery through a reconnect', () => {
   afterEach(() => void vi.useRealTimers())
 
   /** A host that keeps its session through drops and reads `read` requests of it. */
-  async function connected() {
+  async function connected(silentFirst = false) {
+    const helloOn: number[] = []
+    const closedDials = new Set<number>()
+    const held = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let dials = 0
     const hostKey = await generateKeyPair()
     const key = await generateKeyPair()
     let requests: { id: number; method: string; params: unknown }[] = []
@@ -468,6 +535,7 @@ describe('HostLink request delivery through a reconnect', () => {
     let open: Promise<void> = Promise.resolve()
     const retries: number[] = []
     const dial = async (): Promise<Transport> => {
+      const id = ++dials
       await open
       const handshake = await Handshake.create({
         role: 'responder',
@@ -498,6 +566,7 @@ describe('HostLink request delivery through a reconnect', () => {
                 if (value.type === 'request') requests.push(value)
                 if (value.type === 'stream.cancel') cancelled.push(value.stream)
                 if (value.type !== 'hello') return
+                helloOn.push(id)
                 features = value.features ?? []
                 const resumed = value.resume ? { resumed: { request: read } } : {}
                 const welcome = { ...makeWelcome(), resume: 'token', ...resumed }
@@ -505,13 +574,16 @@ describe('HostLink request delivery through a reconnect', () => {
               },
               end: () => {},
             })
-            setReply(channel)
+            if (silentFirst && id === 1) {
+              held.resolve()
+              await release.promise
+            } else setReply(channel)
             toDevice(reply)
           })()
         },
         onMessage: (listener) => void (toDevice = listener),
         onClose: (listener) => void (closed = listener),
-        close: () => {},
+        close: () => void closedDials.add(id),
         buffered: () => 0,
         drained: async () => {},
         pause: () => {},
@@ -520,6 +592,12 @@ describe('HostLink request delivery through a reconnect', () => {
     }
     const link = new HostLink({
       dial,
+      ...(silentFirst
+        ? {
+            managedRoster: true,
+            routes: () => [{ key: 'only', relay: true, tier: 0, dial }],
+          }
+        : {}),
       hostKey: hostKey.publicKey,
       key,
       hello: hello({ kind: 'web', version: '1.0.0-test', platform: 'linux' }),
@@ -528,7 +606,13 @@ describe('HostLink request delivery through a reconnect', () => {
         return 0
       },
     })
+    if (silentFirst) vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     link.start()
+    if (silentFirst) {
+      await held.promise
+      await vi.advanceTimersByTimeAsync(1_900)
+      vi.useRealTimers()
+    }
     await expect.poll(() => link.state.kind).toBe('connected')
     const type = (data: string) => {
       const answer = link.request('terminals.input', { id: 't1', data })
@@ -537,6 +621,9 @@ describe('HostLink request delivery through a reconnect', () => {
     }
     return {
       link,
+      releaseFirst: release.resolve,
+      helloOn,
+      closedDials,
       retries,
       type,
       features: () => features,
@@ -563,6 +650,23 @@ describe('HostLink request delivery through a reconnect', () => {
       },
     }
   }
+
+  it('sends a single hello and write after the second managed handshake wins', async () => {
+    const host = await connected(true)
+    try {
+      expect(host.closedDials).toEqual(new Set([1]))
+      host.releaseFirst()
+      void host.type('one')
+      await expect.poll(host.typed).toEqual(['one'])
+      await tick()
+      expect(host.helloOn).toEqual([2])
+      expect(host.typed()).toEqual(['one'])
+      expect(host.retries).toEqual([])
+    } finally {
+      host.releaseFirst()
+      host.link.stop()
+    }
+  })
 
   it.each([true, false])(
     'resumes the same response stream across a drop (deflated: %s)',

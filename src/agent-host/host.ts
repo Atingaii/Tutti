@@ -3528,6 +3528,13 @@ export class AgentHost {
       botMentionTargets: (sessionId, handles) =>
         this.bots?.mentionTargetsForSession(sessionId, handles) ?? Promise.resolve([]),
       botWorkWaiting: (sessionId) => this.bots?.isWaitingForBotWork(sessionId) ?? false,
+      botReport: (sessionId, id, claimed) => this.bots.botReport(sessionId, id, claimed),
+      claimBotReport: (sessionId, id) => this.bots.claimBotReport(sessionId, id),
+      finishBotReportClaim: (sessionId, id, dispatched) =>
+        this.bots.finishBotReportClaim(sessionId, id, dispatched),
+      retryUnclaimedReport: (sessionId, id) => this.bots.retryUnclaimedReport(sessionId, id),
+      botReportSent: (sessionId, id) => this.bots.botReportSent(sessionId, id),
+      stopBotReports: (sessionId) => this.bots.stopWaitingForBotWork(sessionId),
       onBotTurnStarted: (sessionId) => this.bots?.onBotTurnStarted(sessionId),
       botMainHasActiveWork: (sessionId) =>
         this.bots?.hasActiveWorkForMainSession(sessionId) ?? false,
@@ -3879,7 +3886,9 @@ export class AgentHost {
           )
         },
         markBotContextDirty: (sessionId) => this.sessions.markBotContextDirty(sessionId),
-        parkBotTurn: (sessionId) => this.sessions.parkBotTurn(sessionId),
+        parkBotTurn: (sessionId, prepared) => this.sessions.parkBotTurn(sessionId, prepared),
+        personalCodexChat: (sessionId, botId) => this.sessions.personalCodexChat(sessionId, botId),
+        queueBotReport: (sessionId, id) => this.sessions.queueBotReport(sessionId, id),
         coordinationChanged: (sessionId) => {
           void this.artifactService.notifySessionToolsChanged(sessionId)
         },
@@ -9690,8 +9699,8 @@ export class AgentHost {
         sessions.modelRequestsOverview(sessionId),
       'sessions.modelRequestRaw': ({ sessionId, raw, full }) =>
         sessions.modelRequestRaw(sessionId, raw, full === true),
-      'sessions.search': ({ query, includeArchived }) =>
-        sessions.search(query, { includeArchived: includeArchived === true }),
+      'sessions.search': ({ query, includeArchived, filters }) =>
+        sessions.search(query, { includeArchived: includeArchived === true, filters }),
       'sessions.find': ({ sessionId, query }) => sessions.find(sessionId, query),
       'sessions.outputs': ({ sessionId }) => sessions.outputs(sessionId),
       'sessions.outlineTitles': ({ sessionId }) => sessions.outlineTitles(sessionId),
@@ -9714,9 +9723,8 @@ export class AgentHost {
         return sessions.prompt(sessionId, content, portId, fromDevice(device), language)
       },
       'sessions.attachEarly': ({ sessionId }) => sessions.attachEarly(sessionId),
-      'sessions.cancel': ({ sessionId }) => {
-        this.bots.stopWaitingForBotWork(sessionId)
-        return sessions.cancel(sessionId)
+      'sessions.cancel': async ({ sessionId }) => {
+        await Promise.all([this.bots.stopWaitingForBotWork(sessionId), sessions.cancel(sessionId)])
       },
       'sessions.runningWork': ({ sessionIds }) => ({ sessions: sessions.runningWork(sessionIds) }),
       'sessions.usages': ({ sessionIds, since, splitAt }) =>
@@ -9971,7 +9979,6 @@ export class AgentHost {
         sessions.setBotWorkVisibility(sessionId, visibility)
       },
       'sessions.toolStop': async ({ sessionId, cascade }) => {
-        this.bots.stopWaitingForBotWork(sessionId)
         const effectiveCascade = cascade !== false
         const stopId = this.bots.beginSessionStop({
           callerSessionId: '',

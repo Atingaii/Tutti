@@ -104,6 +104,28 @@ export interface WorkspaceSnapshot extends WorkspaceIdentity {
   machines: WorkspaceMachine[]
 }
 
+interface DirectoryTags {
+  directoryTag: string
+  snapshotTag: string
+}
+
+const directoryTags = new WeakMap<WorkspaceSnapshot, DirectoryTags>()
+const isTag = (value: unknown): value is string =>
+  typeof value === 'string' && /^"[\w-]{43}"$/.test(value)
+
+// A caller must not be able to change a machine key or a preference under a live validator.
+function freezeSnapshot(value: unknown): void {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return
+  Object.freeze(value)
+  for (const child of Object.values(value)) freezeSnapshot(child)
+}
+
+function remember(snapshot: WorkspaceSnapshot, tags: DirectoryTags) {
+  freezeSnapshot(snapshot)
+  directoryTags.set(snapshot, tags)
+  return snapshot
+}
+
 export function computerLabels(machines: readonly WorkspaceMachine[]): Map<string, string> {
   const counts = new Map<string, number>()
   for (const { name } of machines) counts.set(name, (counts.get(name) ?? 0) + 1)
@@ -188,7 +210,7 @@ export async function workspaceGet(
 async function request(
   path: string,
   options:
-    | { method: 'GET'; initial: boolean }
+    | { method: 'GET'; initial: boolean; tags?: DirectoryTags }
     | { method: 'POST' | 'PUT' | 'DELETE'; body?: object; sessionId?: string },
 ): Promise<Response> {
   const { method } = options
@@ -207,6 +229,8 @@ async function request(
         Accept: 'application/json',
         'X-Tutti-Client': 'web',
         'X-Tutti-Version': __KETTU_VERSION__,
+        'X-Tutti-Directory': options.tags?.directoryTag ?? '1',
+        ...(options.tags && { 'If-None-Match': options.tags.snapshotTag }),
       },
     })
   }
@@ -292,12 +316,95 @@ function parseMachine(value: unknown): WorkspaceMachine {
   return { id, relayId, name, hostKey, deviceKey }
 }
 
-export async function readWorkspace({ initial = false } = {}): Promise<WorkspaceSnapshot | null> {
+function completeLegs(value: unknown, legs: Record<string, number>): boolean {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === Object.keys(legs).length
+  )
+}
+
+function routeChange(value: Record<string, unknown>, tags: DirectoryTags) {
+  const { directoryTag, snapshotTag, relays: rows } = value
+  if (
+    directoryTag !== tags.directoryTag ||
+    !isTag(snapshotTag) ||
+    snapshotTag === tags.snapshotTag ||
+    Object.keys(value).length !== 4 ||
+    !Array.isArray(rows)
+  )
+    return
+  const relays = workspaceRoutes(rows)
+  const mainLegs = workspaceLegs(value.mainLegs)
+  // The shared parsers can drop invalid entries. Never retain a validator for a partial update.
+  if (
+    !completeLegs(value.mainLegs, mainLegs) ||
+    relays.length !== rows.length ||
+    relays.some((relay, i) => !completeLegs(rows[i].hosts, relay.hosts))
+  )
+    return
+  return { relays, mainLegs, tags: { directoryTag, snapshotTag } }
+}
+
+export async function readWorkspace({
+  initial = false,
+  previous,
+}: { initial?: boolean; previous?: WorkspaceSnapshot } = {}): Promise<WorkspaceSnapshot | null> {
   const epoch = preferenceGeneration()
-  const response = await request('', { method: 'GET', initial })
+  const tags = previous && directoryTags.get(previous)
+  const response = await request('', { method: 'GET', initial, tags })
   if (response.status === 401) return null
-  if (!response.ok) throw new WorkspaceError(response.status)
-  const value = record(await response.json())
+  const directoryTag = response.headers.get('X-Tutti-Directory')
+  const snapshotTag = response.headers.get('ETag')
+  if (response.status === 304) {
+    if (
+      previous &&
+      tags &&
+      snapshotTag === tags.snapshotTag &&
+      directoryTag === tags.directoryTag
+    ) {
+      return previous.preferenceGeneration === epoch
+        ? previous
+        : remember({ ...previous, preferenceGeneration: epoch }, tags)
+    }
+  } else {
+    if (response.status !== 200) throw new WorkspaceError(response.status)
+    const weak = isTag(directoryTag) && snapshotTag?.startsWith('W/') && isTag(snapshotTag.slice(2))
+    const bytes = weak ? await response.arrayBuffer() : null
+    const value = record(
+      bytes ? JSON.parse(new TextDecoder().decode(bytes)) : await response.json(),
+    )
+    if ('machines' in value && !('directoryTag' in value || 'snapshotTag' in value)) {
+      const snapshot = parseSnapshot(value, epoch)
+      // An edge can mark a compressed response weak. Only the exact decoded
+      // representation can restore the origin validator for the next read.
+      if (bytes && isTag(directoryTag) && globalThis.crypto?.subtle) {
+        const hash = await crypto.subtle.digest('SHA-256', bytes).catch(() => null)
+        if (hash) {
+          const verified = '"' + encodeRelayBytes(new Uint8Array(hash)) + '"'
+          if (snapshotTag === 'W/' + verified)
+            return remember(snapshot, { directoryTag, snapshotTag: verified })
+        }
+      }
+      return isTag(directoryTag) && isTag(snapshotTag)
+        ? remember(snapshot, { directoryTag, snapshotTag })
+        : snapshot
+    }
+    if (previous && tags && snapshotTag === null && directoryTag === null) {
+      const change = routeChange(value, tags)
+      if (change) {
+        const { relays, mainLegs } = change
+        return remember({ ...previous, relays, mainLegs, preferenceGeneration: epoch }, change.tags)
+      }
+    }
+  }
+  // A missing or mismatched validator cannot authorize reuse. Ask once for a full snapshot.
+  if (previous) return readWorkspace()
+  throw new Error('Invalid workspace directory')
+}
+
+function parseSnapshot(value: Record<string, unknown>, epoch: number): WorkspaceSnapshot {
   if (!Array.isArray(value.machines)) throw new Error('Invalid workspace computer list')
   return {
     ...parseIdentity(value),

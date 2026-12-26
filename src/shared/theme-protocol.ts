@@ -1,6 +1,6 @@
 // Read-only URL scheme contract for active theme package assets and strict MIME allowlist.
 
-import { normalizePackageAssetPath } from './theme-css'
+import { normalizePackageAssetPath } from './theme-paths'
 import { BUILTIN_THEME_ID, THEME_ID } from './themes'
 
 export const THEME_SCHEME = 'kettu-theme'

@@ -1,17 +1,15 @@
-// Install the bridge before the renderer reads its locale and settings at module scope.
-import { webBase } from '../base'
+// The network checks can start before the settings and renderer modules arrive.
+import { client } from '../client'
 import { loadPlatformPrimitives } from '@shared/remote/primitives'
 import type { WorkspaceSnapshot } from './api'
 import { WorkspaceSession } from './session'
-
-export { webBase }
 
 export async function prepareWorkspace(
   snapshot: WorkspaceSnapshot,
   localeReady: Promise<void>,
   preload: () => void,
 ) {
-  const session = new WorkspaceSession(snapshot, webBase.client)
+  const session = new WorkspaceSession(snapshot, client)
   // Presence only needs HTTP requests, so overlap it with loading crypto primitives.
   const online = session.onlineMachines(snapshot.machines, { initial: true })
   // Avoid downloading the full workspace for account management or an offline computer.

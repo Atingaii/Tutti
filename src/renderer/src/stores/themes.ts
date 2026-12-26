@@ -1,5 +1,4 @@
 import { pluginOfTheme } from '@shared/plugin-themes'
-import { collectThemeCssAssetRefs, rewriteThemeCssUrls } from '@shared/theme-css'
 import { collectAllowedThemeIds, readThemeMix } from '@shared/theme-mix'
 import { hasThemeTweaks, resolveEffectiveTheme } from '@shared/theme-tweaks'
 import { BUILTIN_THEME_ID, type Theme, type ThemesState } from '@shared/themes'
@@ -49,6 +48,8 @@ async function syncActivePackageRuntime(
         applyCustomThemeStyle('')
         return
       }
+      const { collectThemeCssAssetRefs, rewriteThemeCssUrls } = await import('@shared/theme-css')
+      if (generation !== syncGeneration) return
       const refs = collectThemeCssAssetRefs(rawCss)
       const resolvedMap = new Map<string, string>()
       await Promise.all(

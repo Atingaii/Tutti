@@ -63,6 +63,12 @@ You can draft a task and adjust browser preferences before connecting a computer
 - **External logs** can be imported per computer in **Settings → Usage**. Expand the list to see Claude Code, Codex, OpenCode, Pi, Google Antigravity, Grok, ZCode, CodeBuddy Code, Qoder CLI, MiniMax Code and DeepSeek Harness. Tutti imports usage metadata and skips entries that report only credits. Conversation text stays out of the usage database.
 - **Project settings** can load hooks and MCP servers that run commands as your Linux user. Review project configuration permissions before opening an unfamiliar repository.
 
+## Find a session
+
+Use **Ctrl+K** (**Cmd+K** on Mac) to search the computers shown in this window. Try `in:title installer agent:codex` for a title or `in:messages timeout model:gpt-6` for a message. A title search skips the conversation index. Select **Include archived** to look in archived sessions too.
+
+Combine `is:waiting`, `is:running`, `is:unread` or `is:error` with a date range. For example, `is:waiting after:2026-12-01 before:2027-01-01` finds sessions that need your input and were last updated in December, using your local time. The first day is included and the last date is excluded. Escape a literal filter with a backslash, as in `\model:demo`.
+
 ## Ask a Bot to check a delivery
 
 Open the Bot’s settings, choose **Model** and turn on **Task coordination**. Each Bot starts with it off. If the setting is unavailable, update the Bot’s home computer first. In a personal chat, try asking for two checks and a follow-up that needs both.
@@ -74,6 +80,8 @@ Open **Tasks** to see what the worker delivered and which checks passed. With on
 Use the work record to link related requests, correct a decision or read the original message. Optional review can start a separate read-only session. Turning coordination off keeps the record and pauses work waiting for acceptance. Turn it back on to continue or cancel the waiting task. Ordinary conversations and tasks without acceptance criteria keep their existing behavior.
 
 When you group routine updates, you can set how long to wait for the rest of a batch. Approvals and blockers stay separate. If you enable return briefs, you can space them out. The next brief includes changes since the last one. No changes means no brief.
+
+In a personal Bot chat with Codex and **Group routine updates** enabled, ask the Bot to call `wait_for_bot_work` once after it assigns the work and links the checks. Once Codex confirms the wait, the computer tracks the batch without polling the model. A result that needs attention, a deadline or your next message can resume the chat. If a restart leaves a submission uncertain, check the work record before asking for a new run. Tutti won't automatically repeat that submission.
 
 ## Marketplace and workflows
 

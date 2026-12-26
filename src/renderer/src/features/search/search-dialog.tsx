@@ -87,6 +87,7 @@ import {
   type SearchKind,
   type SearchScope,
 } from './search-model'
+import { parseSessionQuery } from './session-query'
 import { useConversationHits } from './use-conversation-hits'
 import {
   useArchivedSessionMatchCount,
@@ -267,21 +268,27 @@ function SearchPalette() {
   )
   const [includeArchived, setIncludeArchived] = useState(() => init?.includeArchived === true)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-  const found = useSearchEntries({ includeArchived, query })
-  const conversations = useConversationHits(query, includeArchived)
+  const parsed = useMemo(() => parseSessionQuery(query), [query])
+  const found = useSearchEntries(parsed, includeArchived)
+  const conversations = useConversationHits(parsed, includeArchived)
   const others = useOtherHosts()
-  const said = useConversationEntries(conversations.hits, includeArchived)
+  const said = useConversationEntries(conversations.hits, includeArchived, parsed.filters)
   const entries = useMemo(() => [...found, ...said], [found, said])
   const results = useMemo(
-    () => runSearch(entries, query, scope, expanded),
-    [entries, query, scope, expanded],
+    () => runSearch(entries, parsed, scope, expanded),
+    [entries, parsed, scope, expanded],
   )
   const byKey = useMemo(() => new Map(entries.map((entry) => [entry.key, entry])), [entries])
   const trimmed = query.trim()
   const showArchivedToggle = scopeSupportsArchivedFilter(scope)
   const archivedSessionMatches = useArchivedSessionMatchCount(
-    query,
-    !includeArchived && showArchivedToggle && trimmed !== '' && results.groups.length === 0,
+    parsed,
+    !includeArchived &&
+      showArchivedToggle &&
+      scope !== 'conversations' &&
+      (scope === 'sessions' || !conversations.searching) &&
+      trimmed !== '' &&
+      results.groups.length === 0,
   )
   const { words } = results
   // Each word of the query is marked wherever it matches, as the matching reads them.
@@ -396,13 +403,19 @@ function SearchPalette() {
           </span>
         )}
         {!includeArchived &&
+          !(scope === 'conversations' && parsed.area === 'title') &&
+          !(scope === 'sessions' && parsed.area === 'messages') &&
           showArchivedToggle &&
           trimmed &&
-          (archivedSessionMatches > 0 ||
+          (archivedSessionMatches === null ||
+            archivedSessionMatches > 0 ||
             scope === 'conversations' ||
-            (scope === 'all' && !conversations.short)) && (
+            (scope === 'all' &&
+              parsed.area !== 'title' &&
+              !conversations.short &&
+              parsed.text.trim() !== '')) && (
             <div className="tutti-search-empty__archived">
-              {archivedSessionMatches > 0 && (
+              {archivedSessionMatches !== null && archivedSessionMatches > 0 && (
                 <span>{t('search.archivedMatches', { count: archivedSessionMatches })}</span>
               )}
               <Button

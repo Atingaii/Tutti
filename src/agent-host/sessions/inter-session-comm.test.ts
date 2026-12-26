@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,7 +15,10 @@ import {
 import { Diagnostics } from '../diagnostics'
 import { Projects } from '../projects'
 import { combineReportTexts } from '../session-tools'
-import { SessionManager, type SessionEvents } from '../sessions'
+import { newReportId } from '../bots/report-queue'
+import { inThreadWorker } from '../testing/thread-worker'
+import { ThreadStore } from '../threads/store'
+import { SessionManager, type SessionEvents, type SessionManagerDeps } from '../sessions'
 import { returnedFile, sessionsFile } from '../storage'
 import type { ScratchFolders } from '../scratch'
 
@@ -78,6 +81,7 @@ function createFakeConnection(steering: boolean) {
         ],
       }
     },
+    reopen() {},
     async resumeSession(acpSessionId: string) {
       return {
         sessionId: acpSessionId,
@@ -141,6 +145,7 @@ function createFakeConnection(steering: boolean) {
 
 let dir = ''
 const managers: SessionManager[] = []
+const stores: ThreadStore[] = []
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'tutti-inter-session-comm-'))
@@ -151,6 +156,7 @@ afterEach(async () => {
     mgr.shutdown()
     await mgr.flush()
   }
+  for (const store of stores.splice(0)) await store.close()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -161,7 +167,20 @@ function setup(
     reports: null,
     unarchived: null,
   },
-  extra?: { planLimits?: PlanLimit[]; now?: () => number },
+  extra?: {
+    planLimits?: PlanLimit[]
+    now?: () => number
+    reports?: Pick<
+      SessionManagerDeps,
+      | 'threads'
+      | 'botReport'
+      | 'claimBotReport'
+      | 'finishBotReportClaim'
+      | 'botReportSent'
+      | 'retryUnclaimedReport'
+      | 'stopBotReports'
+    >
+  },
 ) {
   const startedSessions = { ...limits }
   const planLimits: PlanLimit[] = extra?.planLimits ?? []
@@ -225,6 +244,7 @@ function setup(
     returned: returnedFile(dir, () => {}),
     portOpen: () => false,
     threads: null,
+    ...extra?.reports,
     reportsDir: path.join(dir, 'reports'),
     diagnostics: new Diagnostics(),
     git: () => null,
@@ -942,10 +962,7 @@ describe('read-only pendingInterSession exposure & live sync (#5015)', () => {
 })
 
 describe('user prompt priority over queued Bot subtask completion reports (#5475)', () => {
-  it('routes busy Bot work reports off session.queue, runs user prompts first, then coalesces pending reports', async () => {
-    const { sessions, fake } = setup(false)
-    await sessions.load()
-
+  async function createCoordinator(sessions: SessionManager) {
     const { sessionId: botMainId } = await sessions.createBotMainSession({
       bot: {
         id: 'bot-1',
@@ -973,6 +990,263 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
       title: 'Main chat',
       mode: 'default',
     })
+    return botMainId
+  }
+
+  function openThreads() {
+    const threads = new ThreadStore({
+      file: path.join(dir, 'state', 'threads.db'),
+      createWorker: inThreadWorker,
+      log: () => {},
+    })
+    stores.push(threads)
+    return threads
+  }
+
+  it('reuses the SQLite row after a crash between checkpoint and claim', async () => {
+    const threads = openThreads()
+    const id = newReportId()
+    const report = {
+      text: 'Recovered report',
+      from: {
+        sessionId: 'worker',
+        title: 'Result',
+        ended: { agent: 'Codex', stopReason: null, completedAt: 42 },
+      },
+    }
+    const claim = Promise.withResolvers<boolean>()
+    const first = setup(false, undefined, {
+      reports: { threads, botReport: () => report, claimBotReport: () => claim.promise },
+    })
+    await first.sessions.load()
+    const chat = await createCoordinator(first.sessions)
+    await first.sessions.queueBotReport(chat, id)
+    await vi.waitFor(async () => expect((await threads.entry(chat, id))?.entry.kind).toBe('user'))
+    expect(first.fake.prompts).toHaveLength(0)
+    await first.file.flushWritten()
+    const second = setup(false, undefined, {
+      reports: { threads, botReport: () => report, claimBotReport: async () => true },
+    })
+    await second.sessions.load()
+    await second.sessions.queueBotReport(chat, id)
+    await vi.waitFor(() => expect(second.fake.prompts).toHaveLength(1))
+    expect(second.fake.prompts[0]?.text).toBe(report.text)
+    expect(
+      (await second.sessions.open(chat)).entries.filter(isReport).map((entry) => entry.id),
+    ).toEqual([id])
+    second.fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
+    first.sessions.shutdown()
+    claim.resolve(false)
+  })
+
+  it.each(['closed', 'auth_required'] as const)(
+    'only retries transient pre-dispatch failures when reopening reports (%s)',
+    async (kind) => {
+      const threads = openThreads()
+      const id = newReportId()
+      const report = {
+        text: 'Work delivered',
+        from: {
+          sessionId: 'worker',
+          title: 'Result',
+          ended: { agent: 'Codex', stopReason: null, completedAt: 42 },
+        },
+      }
+      const first = setup(false, undefined, { reports: { threads } })
+      await first.sessions.load()
+      const chat = await createCoordinator(first.sessions)
+      await first.file.flushWritten()
+      first.sessions.shutdown()
+      const retry = vi.fn()
+      const { sessions, fake } = setup(false, undefined, {
+        reports: {
+          threads,
+          botReport: () => report,
+          claimBotReport: async () => true,
+          retryUnclaimedReport: retry,
+        },
+      })
+      await sessions.load()
+      const resume = vi.fn(fake.connection.resumeSession.bind(fake.connection))
+      resume.mockRejectedValueOnce(new AgentRequestError(kind, 'Could not attach'))
+      fake.connection.resumeSession = resume
+      await sessions.queueBotReport(chat, id)
+      await vi.waitFor(() => expect(resume).toHaveBeenCalled())
+      if (kind === 'closed') {
+        await vi.waitFor(() => expect(fake.prompts).toHaveLength(1), { timeout: 3500 })
+        expect(resume).toHaveBeenCalledTimes(2)
+        expect(fake.prompts[0]?.text).toBe(report.text)
+        fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
+      } else {
+        await vi.waitFor(() => expect(sessions.summary(chat).status).toBe('auth_required'))
+        expect(resume).toHaveBeenCalledTimes(1)
+        expect(fake.prompts).toHaveLength(0)
+      }
+      expect(retry).not.toHaveBeenCalled()
+    },
+  )
+
+  it('stops a live chat even if its report ledger write fails', async () => {
+    const { sessions, fake } = setup(false, undefined, {
+      reports: {
+        threads: openThreads(),
+        stopBotReports: async () => {
+          throw new Error('Ledger write failed')
+        },
+      },
+    })
+    await sessions.load()
+    const chat = await createCoordinator(sessions)
+    await sessions.queue(chat, [{ type: 'text', text: 'Plan' }])
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    await expect(sessions.stopFromTool(chat, false)).rejects.toThrow('Ledger write failed')
+    expect(fake.cancels).toHaveLength(1)
+    await vi.waitFor(() => expect(sessions.summary(chat).status).not.toBe('running'))
+  })
+
+  it('does not claim a report when its SQLite row failed to persist', async () => {
+    const threads = openThreads()
+    const id = newReportId()
+    const write = threads.write.bind(threads)
+    let refused = false
+    let claimed = false
+    const reattach = vi.fn()
+    threads.write = async (chat, change) => {
+      if (change.entries.some(({ entry }) => entry.id === id)) {
+        refused = true
+        throw new Error('Simulated storage failure')
+      }
+      await write(chat, change)
+    }
+    const { sessions, fake } = setup(false, undefined, {
+      reports: {
+        threads,
+        botReport: () => ({
+          text: 'Unwritten report',
+          from: {
+            sessionId: 'worker',
+            title: 'Result',
+            ended: { agent: 'Codex', stopReason: null, completedAt: 42 },
+          },
+        }),
+        retryUnclaimedReport: reattach,
+        claimBotReport: async () => {
+          claimed = true
+          return true
+        },
+      },
+    })
+    await sessions.load()
+    const chat = await createCoordinator(sessions)
+    await sessions.queueBotReport(chat, id)
+    await vi.waitFor(() => expect(refused).toBe(true))
+    await vi.waitFor(() => expect(sessions.summary(chat).status).not.toBe('running'))
+    expect(await threads.entry(chat, id)).toBeNull()
+    expect(claimed).toBe(false)
+    expect(reattach).toHaveBeenCalledExactlyOnceWith(chat, id)
+    expect(fake.prompts).toHaveLength(0)
+    threads.write = write
+  })
+
+  it('releases an unissued claim on a failed second SQLite checkpoint', async () => {
+    const threads = openThreads()
+    const id = newReportId()
+    const entry = threads.entry.bind(threads)
+    const ended = { agent: 'Codex', stopReason: null, completedAt: 42 }
+    const finish = vi.fn()
+    let claimed = false
+    threads.entry = async (chat, key) => {
+      if (key === id && claimed) throw new Error('Lost read after a worker stopped')
+      return entry(chat, key)
+    }
+    const { sessions, fake } = setup(true, undefined, {
+      reports: {
+        threads,
+        botReport: () => ({
+          text: claimed ? 'B' : 'A and B',
+          from: { sessionId: 'worker', title: 'Result', ended },
+        }),
+        claimBotReport: async () => {
+          claimed = true
+          return true
+        },
+        finishBotReportClaim: finish,
+      },
+    })
+    await sessions.load()
+    const chat = await createCoordinator(sessions)
+    await sessions.queueBotReport(chat, id)
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(chat, id, false))
+    expect(fake.prompts).toHaveLength(0)
+    threads.entry = entry
+  })
+
+  it('checks a keyed report at dispatch, after a user turn, and records just one row', async () => {
+    const threads = openThreads()
+    const id = newReportId()
+    let text = 'Private A and allowed B'
+    const finish = vi.fn()
+    let claims = 0
+    const { sessions, fake, file } = setup(true, undefined, {
+      reports: {
+        threads,
+        botReport: (_, key) =>
+          key === id
+            ? {
+                text,
+                from: {
+                  sessionId: 'work',
+                  title: text,
+                  ended: { agent: 'Codex', stopReason: 'end_turn', completedAt: 42 },
+                },
+              }
+            : null,
+        finishBotReportClaim: finish,
+        claimBotReport: async () => {
+          claims++
+          text = 'Only allowed B'
+          return true
+        },
+      },
+    })
+    await sessions.load()
+    const botMainId = await createCoordinator(sessions)
+    expect(sessions.personalCodexChat(botMainId, 'bot-1')).toBe(true)
+    expect(sessions.personalCodexChat(botMainId, 'bot-2')).toBe(false)
+    await sessions.queue(botMainId, [{ type: 'text', text: 'Start' }])
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    await Promise.all([
+      sessions.queueBotReport(botMainId, id),
+      sessions.queueBotReport(botMainId, id),
+    ])
+    await sessions.queue(botMainId, [{ type: 'text', text: 'First' }])
+    expect(sessions.pendingInterSessionOf(botMainId)).toHaveLength(1)
+    await file.flushWritten()
+    expect(await readFile(path.join(dir, 'state', 'sessions.json'), 'utf8')).not.toContain(id)
+    fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    expect(fake.prompts[1]!.text).toBe('First')
+    fake.prompts[1]!.done.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(3))
+    expect(fake.prompts[2]!.text).toBe('Only allowed B')
+    expect(fake.steers).toHaveLength(0)
+    expect(claims).toBe(1)
+    expect(finish).toHaveBeenCalledExactlyOnceWith(botMainId, id, true)
+    const stored = await threads.entry(botMainId, id)
+    expect(stored?.entry).toMatchObject({
+      kind: 'user',
+      content: [{ text: 'Only allowed B' }],
+      from: { title: 'Only allowed B' },
+    })
+    expect((await sessions.open(botMainId)).entries.filter(isReport)).toHaveLength(1)
+    fake.prompts[2]!.done.resolve({ stopReason: 'end_turn' })
+  })
+
+  it('routes busy Bot work reports off session.queue, runs user prompts first, then coalesces pending reports', async () => {
+    const { sessions, fake } = setup(false)
+    await sessions.load()
+
+    const botMainId = await createCoordinator(sessions)
 
     // Start an initial active turn in the Bot chat.
     await sessions.queue(botMainId, [{ type: 'text', text: 'Dispatch subtasks' }])

@@ -247,6 +247,65 @@ test('browser writes require the exact Origin and login replaces its cookie and 
   assert.equal((await api.verifyRelay(relay.body.token)).status, 401)
 })
 
+test('conditional workspace reads recheck session, activity, preferences and machine access', async (t) => {
+  const api = await start(t, { bootstrapAdmin: 'owner@example.test', release: async () => 100 })
+  const user = await api.register('owner@example.test')
+  const { cookie, sessionId } = user
+  const poll = (headers, auth = cookie) =>
+    api.call(API, { cookie: auth, headers: { 'x-tutti-client': 'web', ...headers } })
+  const read = (result) => ({
+    'x-tutti-directory': result.headers.get('x-tutti-directory'),
+    'if-none-match': result.headers.get('etag'),
+  })
+  const first = await poll({ 'x-tutti-directory': '1' })
+  const tags = read(first)
+  assert.match(tags['if-none-match'], /^"[\w-]{43}"$/)
+  assert.equal(tags['x-tutti-directory'], tags['if-none-match'])
+  const hit = await poll({ ...tags, 'x-tutti-version': '0.1.132' })
+  assert.equal(hit.status, 304)
+  assert.equal(hit.body, '')
+  assert.deepEqual(read(hit), tags)
+  assert.equal(hit.headers.get('cache-control'), 'no-store')
+  const headers = { 'x-tutti-session': sessionId }
+  const panel = await api.browserWrite('/manage', { cookie, headers, body: { action: 'overview' } })
+  assert.deepEqual(panel.body.versions, [{ client: 'web', version: '0.1.132', count: 1 }])
+  for (const invalid of [
+    { 'if-none-match': tags['if-none-match'] },
+    { ...tags, 'x-tutti-directory': '1' },
+    { ...tags, 'x-tutti-directory': 'other' },
+    { ...tags, 'if-none-match': '*' },
+    { ...tags, 'if-none-match': 'W/' + tags['if-none-match'] },
+    { ...tags, 'if-none-match': tags['if-none-match'] + ', "other"' },
+  ]) {
+    assert.deepEqual((await poll(invalid)).body, first.body)
+  }
+  assert.equal((await poll({ ...tags, 'x-tutti-session': 'other' })).status, 401)
+  const other = await api.browserWrite('/login', {
+    body: { identifier: user.account.email, password: PASSWORD },
+  })
+  const session = await poll(tags, other.headers.get('set-cookie').split(';')[0])
+  assert.equal(session.body.sessionId, other.body.sessionId)
+  assert.notEqual(read(session)['x-tutti-directory'], tags['x-tutti-directory'])
+
+  await api.browserWrite('/preferences', { method: 'PUT', cookie, headers, body: { fontSize: 12 } })
+  const prefs = await poll(tags)
+  assert.equal(prefs.body.preferences.fontSize, 12)
+  const machine = (await api.enroll(identity('Host')((await api.enrollment(cookie)).token))).body
+  const added = await poll(read(prefs))
+  assert.equal(added.body.machines[0].id, machine.familyId)
+  await api.call(API + '/roster', {
+    token: machine.access_token,
+    headers: { 'x-tutti-revision': '100' },
+  })
+  const updated = await poll(read(added))
+  assert.equal(updated.body.updates[machine.familyId].state, 'current')
+  await api.browserWrite('/machines/' + machine.familyId, { method: 'DELETE', cookie })
+  const removed = await poll(read(updated))
+  assert.deepEqual(removed.body.machines, [])
+  await api.browserWrite('/logout', { cookie })
+  assert.equal((await poll(read(removed))).status, 401)
+})
+
 test('machine and browser rosters are tenant-scoped and browser keys are immutable', async (t) => {
   const api = await start(t)
   const alice = await api.register('alice@example.test')
@@ -403,6 +462,58 @@ test('a conditional roster still checks the caller, current keys and grant deadl
   assert.equal((await poll(last)).status, 304)
   time += 15 * 60_000
   assert.equal((await poll(last)).status, 401)
+})
+
+test('only the exact current membership can omit keys while a daemon job changes', async (t) => {
+  let time = Date.now()
+  const api = await start(t, { now: () => time, release: async () => 100 })
+  const user = await api.register('account@example.test')
+  const host = (await api.enroll(identity('Linux')((await api.enrollment(user.cookie)).token))).body
+  const poll = (match, members, revision = '90') =>
+    api.call(API + '/roster', {
+      token: host.access_token,
+      headers: {
+        'x-tutti-revision': revision,
+        ...(match && { 'if-none-match': match }),
+        ...(members && { 'x-tutti-members': members }),
+      },
+    })
+  const first = await poll(null, null, '100')
+  const membersTag = first.headers.get('etag')
+  const [next, concurrent] = await Promise.all([
+    poll(membersTag, membersTag),
+    poll(membersTag, membersTag),
+  ])
+  const full = await poll(membersTag)
+  const rosterTag = full.headers.get('etag')
+  assert.match(full.body.updateRequest, UUID)
+  assert.equal(next.status, 200)
+  assert.equal(next.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(next.body, {
+    membersTag,
+    rosterTag,
+    changes: { updateRequest: full.body.updateRequest },
+  })
+  assert.deepEqual(concurrent.body, next.body)
+  assert.equal((await poll(rosterTag, membersTag)).status, 304)
+  assert.deepEqual((await poll(null, membersTag)).body, full.body)
+  assert.deepEqual((await poll('*', membersTag)).body, full.body)
+  assert.deepEqual((await poll(membersTag, 'invalid')).body, full.body)
+  assert.deepEqual((await poll(rosterTag, membersTag, '100')).body, {
+    membersTag,
+    rosterTag: membersTag,
+    changes: {},
+  })
+
+  const key = publicX25519()
+  await api.browserWrite('/device-key', { method: 'PUT', cookie: user.cookie, body: { key } })
+  const changed = await poll(membersTag, membersTag, '100')
+  assert.deepEqual(changed.body.browsers, [{ id: user.sessionId, key }])
+  const fresh = changed.headers.get('etag')
+  await api.browserWrite('/logout', { cookie: user.cookie })
+  assert.deepEqual((await poll(fresh, fresh, '100')).body.browsers, [])
+  time += 15 * 60_000
+  assert.equal((await poll(membersTag, membersTag)).status, 401)
 })
 
 test('browser session limits release expired sessions without restoring their credentials', async (t) => {
@@ -2158,6 +2269,15 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
   const signHost = identity('Host')
   const proof = signHost((await api.enrollment(member.cookie)).token)
   const machine = (await api.enroll(proof)).body
+  const directory = (previous) =>
+    api.call(API, {
+      cookie: member.cookie,
+      headers: {
+        'x-tutti-directory': previous?.headers.get('x-tutti-directory') ?? '1',
+        ...(previous && { 'if-none-match': previous.headers.get('etag') }),
+      },
+    })
+  const before = await directory()
   const roster = await api.call(API + '/roster', {
     token: machine.access_token,
     headers: {
@@ -2168,12 +2288,31 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
       }),
     },
   })
+  const delta = await directory(before)
+  const full = await directory()
+  const jsonTag = (value) =>
+    '"' + createHash('sha256').update(JSON.stringify(value)).digest('base64url') + '"'
+  const { relays, mainLegs, ...stable } = full.body
+  const directoryTag = jsonTag(stable)
+  const snapshotTag = jsonTag(full.body)
+  assert.equal(directoryTag, before.headers.get('x-tutti-directory'))
+  assert.equal(directoryTag, full.headers.get('x-tutti-directory'))
+  assert.equal(snapshotTag, full.headers.get('etag'))
+  assert.notEqual(snapshotTag, before.headers.get('etag'))
+  assert.deepEqual(mainLegs, { [proof.relayId]: 245 })
+  assert.equal(delta.status, 200)
+  assert.equal(delta.headers.has('etag'), false)
+  assert.equal(delta.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(delta.body, { directoryTag, snapshotTag, relays, mainLegs })
+  assert.equal((await directory(full)).status, 304)
   const statistics = (await manage(admin, { action: 'relayList' })).body
   assert.equal(statistics.nodes[0].active, 3)
   assert.equal(statistics.primaryActive, 1)
   const sibling = (
     await api.enroll(identity('Peer', false)((await api.enrollment(member.cookie)).token))
   ).body
+  const expanded = await directory(full)
+  assert.equal(expanded.body.machines.length, 2)
   const isolated = (
     await api.enroll(identity('Other', false)((await api.enrollment(admin.cookie)).token))
   ).body
@@ -2202,6 +2341,13 @@ test('relay admission is single-use, operator-only and scoped per node and tenan
     200,
   )
   assert.equal((await grant()).relays, undefined)
+  const cleared = await directory(expanded)
+  assert.deepEqual(cleared.body, {
+    directoryTag: expanded.headers.get('x-tutti-directory'),
+    snapshotTag: expanded.headers.get('x-tutti-directory'),
+    relays: [],
+    mainLegs: {},
+  })
   const drain = await api.roster(sibling.access_token)
   assert.deepEqual(drain.body.relays[0].hosts, {})
   assert.equal(drain.body.relays[0].online, false)

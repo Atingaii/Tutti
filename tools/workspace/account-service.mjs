@@ -420,6 +420,8 @@ function entityTag(body, prefix = '') {
 function sendRoster(request, response, roster, changes, distribution) {
   if (response.destroyed) return
   const match = header(request, 'if-none-match')
+  const reuseMembers =
+    header(request, 'x-tutti-members') === roster.tag && /^"[A-Za-z0-9_-]{43}"$/.test(match ?? '')
   let { body, tag } = roster
   let prefix
   let zipped
@@ -429,17 +431,23 @@ function sendRoster(request, response, roster, changes, distribution) {
     prefix = JSON.stringify(changes).slice(0, -1) + ','
     body = body.subarray(1)
     tag = entityTag(body, prefix)
-  } else if (match !== tag) {
+  } else if (match !== tag && !reuseMembers) {
     zipped = distribution.gzip(request, body)
     if (zipped) {
       body = zipped.body
       tag = zipped.tag
     }
   }
-  const headers = { ETag: tag, Vary: 'Accept-Encoding' }
+  const Vary = reuseMembers ? 'Accept-Encoding, X-Tutti-Members' : 'Accept-Encoding'
+  const headers = { ETag: tag, Vary }
   if (match === tag) {
     response.writeHead(304, { ...headers, 'Cache-Control': 'no-store' })
     response.end()
+    return
+  }
+  if (reuseMembers) {
+    // The next validator identifies the full roster, not this smaller response.
+    send(response, 200, { membersTag: roster.tag, rosterTag: tag, changes }, { Vary })
     return
   }
   if (prefix) body = Buffer.concat([Buffer.from(prefix), body])
@@ -1403,6 +1411,33 @@ export function createAccountService({
     }
   }
 
+  function sendDirectory(request, response, snapshot) {
+    const previous = header(request, 'x-tutti-directory')
+    if (!previous || response.destroyed) return snapshot
+    const body = JSON.stringify(snapshot)
+    const snapshotTag = entityTag(body)
+    // All fields except these two participate in the directory validator, including
+    // session identity, machine keys, access changes and time-sensitive update hints.
+    const { relays, mainLegs, ...stable } = snapshot
+    const directoryTag = relays || mainLegs ? entityTag(JSON.stringify(stable)) : snapshotTag
+    const Vary = 'X-Tutti-Directory, If-None-Match'
+    const headers = { Vary, ETag: snapshotTag, 'X-Tutti-Directory': directoryTag }
+    const match = header(request, 'if-none-match')
+    if (previous !== directoryTag || !/^"[\w-]{43}"$/.test(match ?? '')) {
+      send(response, 200, Buffer.from(body), headers)
+    } else if (match === snapshotTag) {
+      response.writeHead(304, { ...headers, 'Cache-Control': 'no-store' })
+      response.end()
+    } else {
+      send(
+        response,
+        200,
+        { directoryTag, snapshotTag, relays: relays ?? [], mainLegs: mainLegs ?? {} },
+        { Vary },
+      )
+    }
+  }
+
   const personalFields = new Map([
     ['fontSize', (v) => [12, 13, 14].includes(v)],
     [
@@ -1879,10 +1914,10 @@ export function createAccountService({
       if (!registration) fail(503, 'registration_unavailable')
       challengeFrame(response, registration.sitekey, 'reset')
     },
-    async 'GET /api/workspace'({ request }) {
+    async 'GET /api/workspace'({ request, response }) {
       browser(request)
       const target = await currentRelease()
-      return transaction(() => {
+      const snapshot = transaction(() => {
         const session = browser(request)
         members.activity(
           session.account.id,
@@ -1891,6 +1926,7 @@ export function createAccountService({
         )
         return directory(session, target)
       }, 'BEGIN')
+      return sendDirectory(request, response, snapshot)
     },
     'POST /api/workspace/enroll'({ body }) {
       const { tokenHash, relayId, relayKey, hostKey, deviceKey, name } = readEnrollment(body)

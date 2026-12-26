@@ -351,6 +351,10 @@ function stillAllowed(candidates: Candidate[], scope: BotItemContext | undefined
   )
 }
 
+function canSuggest(ctx: BotItemContext | undefined): boolean {
+  return ctx?.semanticSearch === true && ctx.remainingTokens !== 0
+}
+
 async function find(store: ItemStore, action: Search, ctx: BotItemContext) {
   let candidates = await candidatesFor(store, action, ctx)
   const query = action.kind === 'search' ? action.query : ''
@@ -358,11 +362,11 @@ async function find(store: ItemStore, action: Search, ctx: BotItemContext) {
     ...rank(candidates, query, ctx.sessionId, Date.now()),
     semantic: ctx.semanticSearch ? ('unavailable' as const) : ('off' as const),
   })
-  if (!query || !ctx.semanticSearch || !ctx.localSearch || ctx.remainingTokens === 0) return exact()
+  if (!query || !canSuggest(ctx) || !ctx.localSearch) return exact()
 
   const before = currentScope(ctx)
   candidates = stillAllowed(candidates, before)
-  if (!before?.semanticSearch || before.remainingTokens === 0) return exact()
+  if (!canSuggest(before)) return exact()
   const documents = documentsFor(candidates, Date.now())
   let scores: Map<string, number> | undefined
   try {
@@ -379,10 +383,11 @@ async function find(store: ItemStore, action: Search, ctx: BotItemContext) {
   }
 
   const after = currentScope(ctx)
+  if (!canSuggest(after)) scores = undefined
   candidates = after ? await candidatesFor(store, action, after, candidates) : []
   const current = currentScope(ctx)
   candidates = stillAllowed(candidates, current)
-  if (!scores || !current?.semanticSearch || current.remainingTokens === 0) return exact()
+  if (!scores || !canSuggest(current)) return exact()
 
   // One changed source invalidates every score that learned from it.
   const now = Date.now()

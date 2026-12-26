@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers/promises'
-import { effective, tokens, type Candidate } from './items-recall'
+import { effective, forEachToken, type Candidate } from './items-recall'
 
 interface ItemDocument {
   readonly id: string
@@ -16,6 +16,10 @@ const MAX_ITEMS = 512
 const MAX_CHARS = 1024
 const MAX_TERMS = 64
 const MAX_DECISIONS = 64
+const MAX_EXAMPLES = 8
+const MAX_SUGGESTIONS = 3
+const MIN_SIMILARITY = 0.25
+const MIN_RELATIVE_SCORE = 0.8
 
 // Only local journal fields participate. Host metadata, worker reports and proof
 // references remain available to exact search without training the index.
@@ -36,96 +40,167 @@ export function documentsFor(candidates: Candidate[], now: number): ItemDocument
 }
 
 interface Row {
+  original: string
   text: string
-  terms: Set<string>
+  positions: Map<string, number>
+  words: number
 }
 
-function words(text: string): Set<string> {
-  const terms = new Set<string>()
-  for (const term of tokens(text.toLowerCase())) {
-    if (term.length >= 2 && term.length <= 40 && /\p{L}/u.test(term)) terms.add(term)
-    if (terms.size >= MAX_TERMS) break
-  }
-  return terms
+function index(text: string, original = text): Row {
+  const positions = new Map<string, number>()
+  let words = 0
+  let end = 0
+  forEachToken(text.toLowerCase(), (term, start) => {
+    if (positions.size >= MAX_TERMS || positions.has(term)) return
+    if (term.length < 2 || term.length > 40 || !/\p{L}/u.test(term)) return
+    positions.set(term, start)
+    if (start >= end) {
+      end = start + term.length
+      words++
+    }
+  })
+  return { original, text, positions, words }
 }
 
-// A query's context is the weighted centroid of the items containing its words.
-// Compare other items with that context, omitting the query words themselves.
-function related(
-  rows: Map<string, Row>,
-  frequency: Map<string, number>,
-  query: Set<string>,
-): Map<string, number> {
-  // Repeated templates can outweigh a short title. Keep words with at least
-  // half a unique term's information, allowing a pair even in a small journal.
-  const limit = Math.max(2, Math.sqrt(rows.size))
-  const weight = (term: string) => {
-    const count = frequency.get(term)!
-    return count > limit ? 0 : Math.log(rows.size / count)
+function unchanged(documents: readonly ItemDocument[], rows: Map<string, Row>): boolean {
+  if (documents.length !== rows.size) return false
+  let i = 0
+  for (const [id, row] of rows) {
+    const document = documents[i++]!
+    // A decision may expire without changing the item's revision.
+    if (document.id !== id || document.text !== row.original) return false
   }
-  const context = new Map<string, number>()
-  const seeds = new Set<string>()
-  for (const [id, { terms }] of rows) {
-    let relevance = 0
-    for (const term of query) if (terms.has(term)) relevance += weight(term)
-    if (!relevance) continue
-    seeds.add(id)
-    for (const term of terms) {
-      if (!query.has(term) && frequency.get(term)! > 1)
-        context.set(term, (context.get(term) ?? 0) + relevance * weight(term))
+  return true
+}
+
+function noteKey(line: string): string {
+  return line.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function repeatedNotes(documents: readonly ItemDocument[]): Set<string> {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const { text } of documents) {
+    if (!text.includes('\n')) continue
+    for (const line of new Set(text.split(/\n+/).slice(1).map(noteKey))) {
+      if (seen.has(line)) repeated.add(line)
+      else seen.add(line)
     }
   }
-  let norm = 0
-  for (const value of context.values()) norm += value * value
-  const scores = new Map<string, number>()
-  if (!norm) return scores
-  for (const [id, { terms }] of rows) {
-    if (seeds.has(id)) continue
-    let shared = 0
-    let dot = 0
-    for (const term of terms) {
-      const value = context.get(term)
-      if (value) {
-        shared++
-        dot += weight(term) * value
+  return repeated
+}
+
+type Postings = Map<string, Map<string, number>>
+
+interface Overlap {
+  hits: number
+  end: number
+  starts: Set<number>
+  weight: number
+}
+
+function overlaps(
+  source: Row,
+  postings: Postings,
+  limit: number,
+  query?: Row,
+): Map<string, Overlap> {
+  const matches = new Map<string, Overlap>()
+  for (const [term, offset] of source.positions) {
+    const positions = postings.get(term)
+    if (!positions || positions.size > limit) continue
+    if (query && (query.positions.has(term) || positions.size < 2)) continue
+    for (const [id, start] of positions) {
+      let match = matches.get(id)
+      if (!match) {
+        match = { hits: 0, end: 0, starts: new Set(), weight: 0 }
+        matches.set(id, match)
       }
+      match.hits++
+      // Adjacent Han bigrams share a character. Require disjoint evidence on both sides.
+      if (offset < match.end || match.starts.has(start - 1) || match.starts.has(start + 1)) continue
+      match.end = offset + term.length
+      match.starts.add(start)
+      match.weight += Math.sqrt(2 / positions.size)
     }
-    // One incidental word is too weak to connect two otherwise unrelated items.
-    if (shared < 2) continue
-    let length = 0
-    for (const term of terms) length += weight(term) ** 2
-    scores.set(id, dot / Math.sqrt(norm * length))
   }
-  return scores
+  return matches
+}
+
+function related(rows: Map<string, Row>, postings: Postings, query: Row): Map<string, number> {
+  // Allow a pair even when the journal has fewer than four items.
+  const limit = Math.max(2, Math.sqrt(rows.size))
+  const direct = overlaps(query, postings, limit)
+  const examples = [...direct].filter(
+    ([, match]) => match.hits > query.positions.size / 2 && match.starts.size > query.words / 2,
+  )
+  const scores = new Map<string, number>()
+  if (examples.length > MAX_EXAMPLES) return scores
+
+  // A single example must explain at least half of the shorter context.
+  for (const [exampleId, evidence] of examples) {
+    const example = rows.get(exampleId)!
+    const size = Math.max(2, example.words - evidence.starts.size)
+    for (const [id, match] of overlaps(example, postings, limit, query)) {
+      if (direct.has(id)) continue
+      const words = rows.get(id)!.words
+      const shared = match.starts.size
+      if (shared < 2 || shared * 2 < Math.min(size, words)) continue
+      const score = match.weight / Math.sqrt(size * words)
+      if (score >= MIN_SIMILARITY) scores.set(id, Math.max(score, scores.get(id) ?? 0))
+    }
+  }
+  const best = Math.max(0, ...scores.values())
+  return new Map(
+    [...scores]
+      .filter(([, score]) => score >= best * MIN_RELATIVE_SCORE)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, MAX_SUGGESTIONS),
+  )
 }
 
 export function createItemSearch(): ItemSearch {
   let previous = new Map<string, Row>()
-  const frequency = new Map<string, number>()
-  function update(row: Row, delta: number) {
-    for (const term of row.terms) {
-      const count = (frequency.get(term) ?? 0) + delta
-      if (count) frequency.set(term, count)
-      else frequency.delete(term)
-    }
-  }
+  const postings: Postings = new Map()
   return async (query, documents) => {
+    if (unchanged(documents, previous)) return related(previous, postings, index(query))
     const rows = new Map<string, Row>()
+    const repeated = repeatedNotes(documents)
     let updates = 0
     for (const { id, text } of documents) {
+      const content =
+        repeated.size && text.includes('\n')
+          ? text
+              .split(/\n+/)
+              .filter((line, i) => i === 0 || !repeated.has(noteKey(line)))
+              .join('\n')
+          : text
       const row = previous.get(id)
-      // A decision may expire without changing the item's revision.
-      if (row?.text === text) rows.set(id, row)
+      if (row?.original === text && row.text === content) rows.set(id, row)
       else {
-        rows.set(id, { text, terms: words(text) })
+        rows.set(id, index(content, text))
         if (++updates % 32 === 0) await setImmediate()
       }
     }
     // Other queries may run while tokenizing. Reconcile against the last
     // complete snapshot without yielding between the update and scoring.
-    for (const [id, row] of previous) if (rows.get(id) !== row) update(row, -1)
-    for (const [id, row] of rows) if (previous.get(id) !== row) update(row, 1)
+    for (const [id, row] of previous) {
+      if (rows.get(id) === row) continue
+      for (const term of row.positions.keys()) {
+        const ids = postings.get(term)!
+        ids.delete(id)
+        if (!ids.size) postings.delete(term)
+      }
+    }
+    for (const [id, row] of rows) {
+      if (previous.get(id) === row) continue
+      for (const [term, offset] of row.positions) {
+        const ids = postings.get(term) ?? new Map<string, number>()
+        ids.set(id, offset)
+        postings.set(term, ids)
+      }
+    }
     previous = rows
-    return related(rows, frequency, words(query))
+    return related(rows, postings, index(query))
   }
 }

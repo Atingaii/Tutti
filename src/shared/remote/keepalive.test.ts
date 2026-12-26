@@ -19,6 +19,23 @@ afterEach(() => {
 })
 
 describe('two-tier waiting-request keepalive', () => {
+  it('counts a reply in the same clock tick only when it follows the ping', () => {
+    const silent = vi.fn()
+    const probe = new Keepalive({ ...DEVICE_RELAY_KEEPALIVE, ping: () => {}, silent })
+    probe.heard()
+    probe.pingNow()
+    expect(probe.pingPending).toBe(true)
+    probe.heard()
+    expect(probe.pingPending).toBe(false)
+    vi.advanceTimersByTime(5000)
+    expect(silent).not.toHaveBeenCalled()
+    probe.heard()
+    probe.pingNow()
+    vi.advanceTimersByTime(5000)
+    expect(silent).toHaveBeenCalledOnce()
+    probe.stop()
+  })
+
   it('keeps direct waiting keepalive at 2s quiet -> ping -> 3s answer (5s hard drop)', () => {
     expect(DIRECT_WAITING_QUIET_MS).toBe(2_000)
     expect(DIRECT_WAITING_ANSWER_MS).toBe(3_000)

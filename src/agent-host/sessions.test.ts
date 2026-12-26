@@ -1275,7 +1275,14 @@ describe('answering a problem report', () => {
       version: 1,
       sessions: [
         { ...record, id: 'active', projectPath: '/active-proj' },
-        { ...record, id: 'archived-self', projectPath: '/active-proj', archivedAt: 10 },
+        {
+          ...record,
+          id: 'archived-self',
+          projectPath: '/active-proj',
+          archivedAt: 10,
+          model: 'Test-XL',
+          updatedAt: 9,
+        },
         { ...record, id: 'archived-proj', projectPath: '/archived-proj' },
         { ...record, id: 'subagent-session', projectPath: '/active-proj', origin: 'subagent' },
       ],
@@ -1321,6 +1328,22 @@ describe('answering a problem report', () => {
       'archived-self',
       'archived-proj',
     ])
+    const filters = { model: 'test', agent: 'claude', after: 9, before: 10 }
+    const hits = async (options: Parameters<typeof sessions.search>[1]) =>
+      (await sessions.search('needle', options)).hits.map((h) => h.sessionId)
+    expect(await hits({ filters })).toEqual([])
+    expect(await hits({ filters, includeArchived: true })).toEqual(['archived-self'])
+    expect(await hits({ filters: { before: 9 }, includeArchived: true })).toEqual([
+      'active',
+      'archived-proj',
+    ])
+    expect(await hits({ filters: { state: 'waiting' }, includeArchived: true })).toEqual([])
+    expect(sessions.listArchived({ query: 'build', filters, titleOnly: true })).toMatchObject({
+      total: 1,
+      filtersApplied: true,
+    })
+    expect(sessions.listArchived({ query: 'active', filters, titleOnly: true }).total).toBe(0)
+    expect(sessions.listArchived({ filters: { ...filters, agent: 'codex' } }).total).toBe(0)
   })
 
   it('reads a page of a stopped session history without loading its whole thread', async () => {

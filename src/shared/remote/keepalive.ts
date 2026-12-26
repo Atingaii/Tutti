@@ -87,10 +87,9 @@ export interface KeepaliveOptions extends KeepaliveTimings {
  */
 export class Keepalive {
   private heardAt: number
-  private pingedAt: number | null = null
-  private pingAnswerMs = 0
-  private pingEarlyCompareMs: number | null = null
-  private earlyCompared = false
+  // The order of events matters even when the clock reports the same tick.
+  // Keep answered probes until their timer to coalesce wake and focus events.
+  private probe: { at: number; answerMs: number; earlyMs: number | null } | 'answered' | null = null
   private waiting = false
   private waitingSince: number | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -103,12 +102,13 @@ export class Keepalive {
 
   /** True while a ping is outstanding and nothing has been heard since it was sent. */
   get pingPending(): boolean {
-    return this.pingedAt !== null && this.heardAt < this.pingedAt
+    return this.probe !== null && this.probe !== 'answered'
   }
 
   /** Something came from the other side. */
   heard(): void {
     this.heardAt = this.now()
+    if (this.probe !== null) this.probe = 'answered'
   }
 
   /** Switches between idle keepalive and shorter waiting-for-request-answer keepalive timings. */
@@ -121,7 +121,7 @@ export class Keepalive {
     }
     const now = this.now()
     this.waitingSince = now
-    if (this.stopped || this.pingedAt !== null) return
+    if (this.stopped || this.probe !== null) return
     const nextAt = this.nextPingAt()
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
@@ -133,7 +133,7 @@ export class Keepalive {
    * then ends it as after any ping.
    */
   pingNow(): void {
-    if (this.stopped || this.pingedAt !== null) return
+    if (this.stopped || this.probe !== null) return
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.sendPing(this.now())
@@ -169,10 +169,7 @@ export class Keepalive {
       this.options.waitingEarlyCompareMs < answerMs
         ? this.options.waitingEarlyCompareMs
         : null
-    this.pingedAt = now
-    this.pingAnswerMs = answerMs
-    this.pingEarlyCompareMs = earlyMs
-    this.earlyCompared = false
+    this.probe = { at: now, answerMs, earlyMs }
     this.options.ping()
     this.schedule(earlyMs ?? answerMs)
   }
@@ -186,30 +183,17 @@ export class Keepalive {
     this.timer = null
     if (this.stopped) return
     const now = this.now()
-    if (this.pingedAt !== null) {
-      if (this.heardAt >= this.pingedAt) {
-        this.pingedAt = null
-        this.pingEarlyCompareMs = null
-        this.earlyCompared = false
-      } else {
-        const elapsed = now - this.pingedAt
-        if (elapsed >= this.pingAnswerMs) return this.options.silent()
-        if (
-          this.pingEarlyCompareMs !== null &&
-          !this.earlyCompared &&
-          elapsed >= this.pingEarlyCompareMs
-        ) {
-          this.earlyCompared = true
-          this.options.earlyCompare?.()
-          if (this.stopped) return
-        }
-        const nextDue =
-          this.pingEarlyCompareMs !== null && !this.earlyCompared
-            ? this.pingedAt + this.pingEarlyCompareMs
-            : this.pingedAt + this.pingAnswerMs
-        return this.schedule(nextDue - now)
+    const probe = this.probe
+    if (probe && probe !== 'answered') {
+      const elapsed = now - probe.at
+      if (elapsed >= probe.answerMs) return this.options.silent()
+      if (probe.earlyMs !== null && elapsed >= probe.earlyMs) {
+        probe.earlyMs = null
+        this.options.earlyCompare?.()
       }
+      return this.schedule((probe.earlyMs ?? probe.answerMs) - elapsed)
     }
+    this.probe = null
     const nextAt = this.nextPingAt()
     if (now < nextAt) return this.schedule(nextAt - now)
     this.sendPing(now)

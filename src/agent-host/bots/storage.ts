@@ -1,6 +1,7 @@
 // Local persistence for Bots: each Bot gets its own folder (bot.json, ROLE.md, avatar and
 // empty isolated workspace); the dispatch ledger lives in <userDataPath>/state/bots-requests.json.
 
+import { isBotReportId, type ReportLedger, type ReportMember } from './report-queue'
 import { heldOnDisk, storedReview, storedGate } from './review'
 import { parseBotCoordination } from '@shared/bot-review'
 import { createHash } from 'node:crypto'
@@ -251,9 +252,10 @@ export interface BotSiblingBrief {
 }
 
 export interface BotWorkWait {
+  id?: string
   botId: string
   sessionId: string
-  phase: 'waiting' | 'stopped'
+  phase: 'parking' | 'waiting' | 'stopped'
   /** Request IDs and review revisions captured at the end of the dispatch plan. */
   revisions: Record<string, number>
 }
@@ -432,6 +434,7 @@ function parseRuntime(raw: unknown): BotRuntimeState {
       )
       if (Object.keys(revisions).length)
         state.workWaits.push({
+          ...(typeof wait.id === 'string' && isBotReportId(wait.id) ? { id: wait.id } : {}),
           botId: wait.botId,
           sessionId: wait.sessionId,
           phase: wait.phase,
@@ -492,9 +495,54 @@ function parseMemoryProposal(raw: unknown): BotMemoryProposal | null {
   }
 }
 
+function parseReports(raw: unknown): ReportLedger | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.members)) return
+  const members: ReportMember[] = []
+  for (const m of raw.members) {
+    if (
+      !isRecord(m) ||
+      typeof m.requestId !== 'string' ||
+      typeof m.botId !== 'string' ||
+      !BOT_ID_RE.test(m.botId) ||
+      typeof m.sessionId !== 'string' ||
+      !m.sessionId ||
+      (m.hostId !== null && typeof m.hostId !== 'string') ||
+      (m.worker !== null && typeof m.worker !== 'string') ||
+      typeof m.revision !== 'number' ||
+      !Number.isSafeInteger(m.revision) ||
+      (m.phase !== 'watching' &&
+        m.phase !== 'collecting' &&
+        m.phase !== 'ready' &&
+        m.phase !== 'queued' &&
+        m.phase !== 'uncertain' &&
+        m.phase !== 'sent' &&
+        m.phase !== 'suppressed')
+    )
+      continue
+    const batchId =
+      typeof m.batchId === 'string' && isBotReportId(m.batchId) ? m.batchId : undefined
+    if ((m.phase === 'queued' || m.phase === 'uncertain' || m.phase === 'sent') && !batchId)
+      continue
+    members.push({
+      requestId: m.requestId,
+      botId: m.botId,
+      sessionId: m.sessionId,
+      hostId: m.hostId,
+      worker: m.worker,
+      revision: m.revision,
+      phase: m.phase,
+      ...(batchId ? { batchId } : {}),
+      ...(typeof m.since === 'number' && Number.isFinite(m.since) ? { since: m.since } : {}),
+    })
+  }
+  const state = parseRuntime({ workWaits: raw.waits, unattendedRounds: raw.rounds })
+  return { members, waits: state.workWaits.filter((w) => w.id), rounds: state.unattendedRounds }
+}
+
 /** On-disk dispatch ledger envelope. */
 interface RequestsEnvelope {
   version: 1
+  reports?: ReportLedger
   held?: BotRequest[]
   requests: BotRequest[]
 }
@@ -2418,11 +2466,15 @@ export class BotStorage {
 
   /** Loads the Home Host local dispatch ledger and offline pending queue. */
   async loadRequests(): Promise<BotRequest[]> {
+    return (await this.loadRequestLedger()).requests
+  }
+
+  async loadRequestLedger(): Promise<{ requests: BotRequest[]; reports?: ReportLedger }> {
     const text = await readText(this.requestsFile)
-    if (!text) return []
+    if (!text) return { requests: [] }
     try {
       const parsed = JSON.parse(text) as Partial<RequestsEnvelope>
-      if (!Array.isArray(parsed.requests)) return []
+      if (!Array.isArray(parsed.requests)) return { requests: [] }
       const requests = parsed.requests
         .map(parseRequest)
         .filter((item): item is BotRequest => item !== null)
@@ -2442,10 +2494,10 @@ export class BotStorage {
           requests.push(held)
         }
       }
-      return requests
+      return { requests, reports: parseReports(parsed.reports) }
     } catch (error) {
       this.log('warn', `Could not read bot requests ledger: ${(error as Error).message}`)
-      return []
+      return { requests: [] }
     }
   }
 
@@ -2453,6 +2505,7 @@ export class BotStorage {
   async saveRequests(
     requests: readonly BotRequest[],
     pinnedIds?: ReadonlySet<string>,
+    reports?: ReportLedger,
   ): Promise<void> {
     const active = requests.filter(
       (r) =>
@@ -2472,7 +2525,11 @@ export class BotStorage {
     const kept = [...active, ...rest].sort((a, b) => b.createdAt - a.createdAt)
     // Older hosts only drain requests. Never put unclaimed work in their queue.
     const held = kept.filter(heldOnDisk)
+    const ids = reports && new Set(kept.map((r) => r.id))
     const payload: RequestsEnvelope = {
+      ...(reports && ids
+        ? { reports: { ...reports, members: reports.members.filter((m) => ids.has(m.requestId)) } }
+        : {}),
       version: 1,
       requests: held.length ? kept.filter((r) => !heldOnDisk(r)) : kept,
       ...(held.length ? { held } : {}),

@@ -2081,6 +2081,586 @@ describe('Bot acceptance and execution order', () => {
     expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
   })
 
+  describe('durable Codex reports', () => {
+    const runtime = () => path.join(dir, 'state', 'bots-runtime.json')
+    const ledger = () => path.join(dir, 'state', 'bots-requests.json')
+
+    beforeEach(async () => {
+      h.bridge.parkBotTurn = async (_, prepared) => {
+        await prepared
+      }
+      h.bridge.personalCodexChat = (id, owner) => id === sessionId && owner === botId
+      h.bridge.queueBotReport = async (id, key) => {
+        if (!(await manager.claimBotReport(id, key))) return
+        const report = manager.botReport(id, key, true)
+        if (!report) return
+        await h.bridge.sendMessage(id, [{ type: 'text', text: report.text }], {
+          kettu: true,
+          from: report.from,
+        })
+        manager.botReportSent(id, key)
+      }
+      await manager.update(botId, {
+        agentId: 'codex',
+        coordination: { enabled: true, batchReports: true },
+        limits: { maxConcurrent: 3 },
+      })
+    })
+
+    async function restart() {
+      const state = await Promise.all([readFile(runtime()), readFile(ledger())])
+      await h.disposeAll()
+      await writeFile(runtime(), state[0])
+      await writeFile(ledger(), state[1])
+      manager = h.makeManager()
+      await manager.load()
+    }
+
+    async function heldBatch() {
+      const admitted = Promise.withResolvers<string>()
+      h.bridge.queueBotReport = async (_, id) => admitted.resolve(id)
+      const a = await manager.dispatch({
+        ...job('Checked'),
+        level: 'read',
+        acceptance: requirements,
+      })
+      const b = await manager.dispatch({ ...job('Plain'), level: 'read' })
+      await manager.waitForBotWork(sessionId)
+      await finish(b.sessionId!)
+      await finish(a.sessionId!)
+      const id = await admitted.promise
+      expect(manager.botReport(sessionId, id)?.text).toContain(a.id)
+      expect(manager.botReport(sessionId, id)?.text).toContain(b.id)
+      return { a, b, id }
+    }
+
+    it('keeps the ordinary peer in a single mixed report even without an explicit wait', async () => {
+      await h.disposeAll()
+      manager = h.makeManager({ reportDebounceMs: 200 })
+      await manager.load()
+      const a = await manager.dispatch({
+        ...job('Review'),
+        level: 'read',
+        acceptance: requirements,
+      })
+      const b = await manager.dispatch({ ...job('Plain'), level: 'read' })
+      const before = h.sentMessages.length
+      await Promise.all([finish(a.sessionId!), finish(b.sessionId!)])
+      await vi.waitFor(() => expect(h.sentMessages).toHaveLength(before + 1))
+      const report = h.sentMessages.at(-1)!.text
+      expect(report).toContain(a.id)
+      expect(report).toContain(b.id)
+      await restart()
+      expect(h.sentMessages).toHaveLength(before + 1)
+    })
+
+    it.each(['reply', 'proof'] as const)(
+      'releases the surviving report if its sibling is cancelled during %s collection',
+      async (phase) => {
+        const a = await manager.dispatch({ ...job('A'), level: 'read', acceptance: requirements })
+        const b = await manager.dispatch({ ...job('B'), level: 'read' })
+        const entered = Promise.withResolvers<void>()
+        const release = Promise.withResolvers<void>()
+        const hold = () => {
+          entered.resolve()
+          return release.promise
+        }
+        if (phase === 'proof') {
+          const read = h.bridge.readBotProof!
+          h.bridge.readBotProof = async (query) => {
+            await hold()
+            return read(query)
+          }
+        } else {
+          h.bridge.readLatestReply = async (id) => {
+            if (id !== a.sessionId) return 'Finished'
+            await hold()
+            return 'Cancelled'
+          }
+        }
+        await manager.waitForBotWork(sessionId)
+        const before = h.sentMessages.length
+        await finish(b.sessionId!)
+        const finishing = finish(a.sessionId!)
+        await entered.promise
+        try {
+          await manager.cancelRequest(a.id)
+        } finally {
+          release.resolve()
+        }
+        await finishing
+        await vi.waitFor(() => expect(h.sentMessages).toHaveLength(before + 1))
+        expect(h.sentMessages.at(-1)!.text).toContain(b.id)
+        expect(h.sentMessages.at(-1)!.text).not.toContain(a.id)
+        expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+      },
+    )
+
+    it('removes a stopped worker even when its batch has started writing the claim', async () => {
+      const { a, b, id } = await heldBatch()
+      const claim = manager.claimBotReport(sessionId, id)
+      const stop = { callerSessionId: sessionId, targetHostId: null, cascade: false }
+      const stopId = manager.beginSessionStop({ ...stop, sessionId: a.sessionId! })
+      await manager.finishSessionStop({ ...stop, stopId, sessionIds: [a.sessionId!] })
+      expect(await claim).toBe(true)
+      const report = manager.botReport(sessionId, id, true)
+      expect(report?.text).toContain(b.id)
+      expect(report?.text).not.toContain(a.id)
+    })
+
+    it('honors a worker stop between a durable claim and provider dispatch', async () => {
+      const { a, b, id } = await heldBatch()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      const stop = { callerSessionId: sessionId, targetHostId: null, cascade: false }
+      const stopId = manager.beginSessionStop({ ...stop, sessionId: a.sessionId! })
+      await manager.finishSessionStop({ ...stop, stopId, sessionIds: [a.sessionId!] })
+      const report = manager.botReport(sessionId, id, true)
+      expect(report?.text).toContain(b.id)
+      expect(report?.text).not.toContain(a.id)
+    })
+
+    async function rejectLedgerWrite(action: () => Promise<unknown>) {
+      const blocker = ledger() + '.tmp'
+      await mkdir(blocker)
+      try {
+        await expect(action()).rejects.toThrow()
+      } finally {
+        await rm(blocker, { recursive: true, force: true })
+      }
+    }
+
+    it.each(['stop', 'revoke'] as const)(
+      'persists a retried %s after a failed report invalidation',
+      async (operation) => {
+        const { id } = await heldBatch()
+        const cancel = () =>
+          operation === 'stop'
+            ? manager.stopWaitingForBotWork(sessionId)
+            : manager.update(botId, { grants: [] })
+        await rejectLedgerWrite(cancel)
+        await cancel()
+        if (operation === 'revoke') {
+          await manager.update(botId, {
+            grants: [
+              {
+                kind: 'project',
+                hostId: null,
+                path: '/Users/dev/app',
+                name: 'app',
+                level: 'commands',
+              },
+            ],
+          })
+        }
+        await restart()
+        expect(manager.botReport(sessionId, id)).toBeNull()
+      },
+    )
+
+    it('keeps the complete pending result when rework cannot be saved', async () => {
+      const { a, b, id } = await heldBatch()
+      await rejectLedgerWrite(() => manager.rearmForRework(null, a.sessionId!))
+      expect((await manager.workOf(botId)).find((r) => r.id === a.id)?.status).toBe('delivered')
+      const report = manager.botReport(sessionId, id)
+      expect(report?.text).toContain(a.id)
+      expect(report?.text).toContain(b.id)
+    })
+
+    it.each(['stop', 'rework'])(
+      'resumes a single parked report when %s fails during collection',
+      async (cause) => {
+        const a = await manager.dispatch({ ...job('A'), level: 'read', acceptance: requirements })
+        const b = await manager.dispatch({ ...job('B'), level: 'read' })
+        await manager.waitForBotWork(sessionId)
+        await finish(b.sessionId!)
+        const entered = Promise.withResolvers<void>()
+        const reply = Promise.withResolvers<string>()
+        h.bridge.readLatestReply = async () => {
+          entered.resolve()
+          return reply.promise
+        }
+        const finishing = finish(a.sessionId!)
+        await entered.promise
+        const stop =
+          cause === 'stop' &&
+          manager.beginSessionStop({
+            callerSessionId: sessionId,
+            targetHostId: null,
+            sessionId: a.sessionId!,
+            cascade: false,
+          })
+        const rework = !stop && (await manager.rearmForRework(null, a.sessionId!))
+        reply.resolve('Finished')
+        await finishing
+        if (stop) manager.cancelSessionStop(stop)
+        else if (rework) await rework.rollback()
+        await vi.waitFor(() => expect(h.sentMessages.at(-1)?.text).toContain(b.id))
+        expect(h.sentMessages.at(-1)?.text).toContain(a.id)
+        expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+      },
+    )
+
+    it('refunds a live unissued claim once and never refunds a submitted one', async () => {
+      await manager.update(botId, { limits: { maxUnattendedRounds: 1 } })
+      const { a, b, id } = await heldBatch()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      await manager.cancelRequest(a.id)
+      manager.finishBotReportClaim(sessionId, id, false)
+      manager.finishBotReportClaim(sessionId, id, false)
+      expect(manager.botReport(sessionId, id)?.text).toContain(b.id)
+      expect(manager.botReport(sessionId, id)?.text).not.toContain(a.id)
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      manager.finishBotReportClaim(sessionId, id, true)
+      manager.finishBotReportClaim(sessionId, id, false)
+      await restart()
+      expect(manager.botReport(sessionId, id)).toBeNull()
+      expect(JSON.parse(await readFile(ledger(), 'utf8')).reports.rounds[botId]).toBe(1)
+    })
+
+    it('reattaches the same ID on a transient claim failure without spending an extra round', async () => {
+      const { id } = await heldBatch()
+      const admissions: string[] = []
+      h.bridge.queueBotReport = async (_, key) => {
+        admissions.push(key)
+      }
+      await rejectLedgerWrite(() => manager.claimBotReport(sessionId, id))
+      await vi.waitFor(() => expect(admissions).toEqual([id]), { timeout: 3_000 })
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      expect(JSON.parse(await readFile(ledger(), 'utf8')).reports.rounds[botId]).toBe(1)
+    })
+
+    it('restores a summary on rollback but never carries it to a failed rework attempt', async () => {
+      h.bridge.readLatestReply = async () => 'Former result'
+      const a = await manager.dispatch({ ...job('A'), level: 'read', acceptance: requirements })
+      await finish(a.sessionId!)
+      await vi.waitFor(() => expect(h.sentMessages.at(-1)?.text).toContain('Former result'))
+      const rearm = await manager.rearmForRework(null, a.sessionId!)
+      await rearm!.rollback()
+      expect((await manager.workOf(botId)).find((r) => r.id === a.id)?.summary).toBe(
+        'Former result',
+      )
+      await manager.rearmForRework(null, a.sessionId!)
+      await manager.onLocalSessionUpdate({
+        sessionId: a.sessionId!,
+        status: 'failed',
+        permissionCount: 0,
+        error: 'Latest failure',
+        lastTurnEndedAt: Date.now() + 1,
+        lastTurnReason: 'failed',
+      })
+      await vi.waitFor(() => expect(h.sentMessages.at(-1)?.text).toContain('Latest failure'))
+      expect(h.sentMessages.at(-1)?.text).not.toContain('Former result')
+    })
+
+    it('restores only a confirmed park and never interrupts a replacement turn', async () => {
+      const a = await manager.dispatch({ ...job(), acceptance: requirements })
+      let interrupts = 0
+      let tentative = ''
+      h.bridge.parkBotTurn = async (_, prepared) => {
+        await prepared
+        tentative = await readFile(ledger(), 'utf8')
+        interrupts++
+      }
+      await manager.waitForBotWork(sessionId)
+      const confirmed = await readFile(ledger(), 'utf8')
+      const pending = JSON.parse(tentative).reports.waits[0]
+      expect(pending.phase).toBe('parking')
+      expect(JSON.parse(confirmed).reports.waits[0]).toMatchObject({
+        id: pending.id,
+        phase: 'waiting',
+      })
+      h.bridge.workState = () => ({
+        status: 'running',
+        permissionCount: 0,
+        error: null,
+        workPending: true,
+        lastTurnEndedAt: null,
+      })
+      await writeFile(ledger(), tentative)
+      await restart()
+      expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+      await writeFile(ledger(), confirmed)
+      await restart()
+      expect(manager.isWaitingForBotWork(sessionId)).toBe(true)
+      expect(interrupts).toBe(1)
+      await finish(a.sessionId!)
+    })
+
+    it('does not interrupt if parking cannot be written', async () => {
+      await manager.dispatch({ ...job(), acceptance: requirements })
+      const blocker = ledger() + '.tmp'
+      await mkdir(blocker)
+      let interrupted = false
+      h.bridge.parkBotTurn = async (_, prepared) => {
+        await prepared
+        interrupted = true
+      }
+      await expect(manager.waitForBotWork(sessionId)).rejects.toThrow()
+      expect(interrupted).toBe(false)
+      expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+      await rm(blocker, { recursive: true, force: true })
+    })
+
+    it('recovers a terminal peer interrupted during proof collection', async () => {
+      const a = await manager.dispatch({ ...job('A'), level: 'read', acceptance: requirements })
+      const b = await manager.dispatch({ ...job('B'), level: 'read' })
+      await manager.waitForBotWork(sessionId)
+      const count = h.sentMessages.length
+      const collecting = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const proof = h.bridge.readBotProof!
+      h.bridge.readBotProof = async (q) => {
+        collecting.resolve()
+        await release.promise
+        return proof(q)
+      }
+      const first = finish(a.sessionId!)
+      await collecting.promise
+      await finish(b.sessionId!)
+      const interrupted = await readFile(ledger())
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(h.sentMessages).toHaveLength(count)
+      release.resolve()
+      await first
+      await h.disposeAll()
+      await writeFile(ledger(), interrupted)
+      manager = h.makeManager()
+      await manager.load()
+      await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+      expect(h.sentMessages.at(-1)?.text).toContain(a.id)
+      expect(h.sentMessages.at(-1)?.text).toContain(b.id)
+      expect(
+        (await manager.workOf(botId)).find((r) => r.id === a.id)?.acceptance?.proof?.version,
+      ).toBe('A')
+    })
+
+    it('deduplicates lost admission acknowledgments and never reissues an uncertain claim', async () => {
+      await manager.update(botId, { limits: { maxUnattendedRounds: 1 } })
+      const { id } = await heldBatch()
+      const admissions: string[] = []
+      h.bridge.queueBotReport = async (_, key) => {
+        admissions.push(key)
+        throw new Error('Lost admission acknowledgment')
+      }
+      await restart()
+      await vi.waitFor(() => expect(admissions).toEqual([id]))
+      const results = await Promise.all([
+        manager.claimBotReport(sessionId, id),
+        manager.claimBotReport(sessionId, id),
+      ])
+      expect(results.filter(Boolean)).toHaveLength(1)
+      expect(manager.botReport(sessionId, id, true)).not.toBeNull()
+      await restart()
+      await restart()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(false)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      expect(admissions).toEqual([id])
+      const state = JSON.parse(await readFile(ledger(), 'utf8'))
+      expect(state.reports.rounds[botId]).toBe(1)
+      expect(state.reports.members.every((m: { phase: string }) => m.phase === 'uncertain')).toBe(
+        true,
+      )
+    })
+
+    it('persists Stop after transfer even if the waiting turn already ended', async () => {
+      const { id } = await heldBatch()
+      expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
+      await manager.stopWaitingForBotWork(sessionId)
+      manager.onMainUserMessage(sessionId)
+      await restart()
+      expect(manager.botReport(sessionId, id)).toBeNull()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(false)
+    })
+
+    it('does not resurrect a queued report after revoke, regrant and restart', async () => {
+      const { id } = await heldBatch()
+      await manager.update(botId, { grants: [] })
+      await manager.update(botId, {
+        grants: [
+          { kind: 'project', hostId: null, path: '/Users/dev/app', name: 'app', level: 'commands' },
+        ],
+      })
+      await restart()
+      expect(manager.botReport(sessionId, id)).toBeNull()
+    })
+
+    it.each(['owner', 'cancel', 'rework'] as const)(
+      'rebuilds a mixed batch after a member changes through %s',
+      async (cause) => {
+        const { a, b, id } = await heldBatch()
+        if (cause === 'owner') {
+          h.bridge.botRefOf = (worker) => ({
+            botId: worker === b.sessionId ? botId : 'foreign',
+            role: 'work',
+            requestId: worker === b.sessionId ? b.id : a.id,
+          })
+        } else if (cause === 'cancel') {
+          await manager.cancelRequest(a.id)
+        } else {
+          await manager.rearmForRework(null, a.sessionId!)
+          await manager.onLocalSessionUpdate({
+            sessionId: a.sessionId!,
+            status: 'failed',
+            error: 'late failure',
+            permissionCount: 0,
+            lastTurnEndedAt: 1,
+          })
+          expect((await manager.workOf(botId)).find((r) => r.id === a.id)?.status).toBe('running')
+        }
+        expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+        const report = manager.botReport(sessionId, id, true)
+        expect(report?.text).toContain(b.id)
+        expect(report?.text).not.toContain(a.id)
+        expect(report?.from.title).toBe('Plain')
+      },
+    )
+
+    it('does not charge or replace a batch when its claim fails to persist', async () => {
+      const { id } = await heldBatch()
+      const blocker = ledger() + '.tmp'
+      await mkdir(blocker)
+      await expect(manager.claimBotReport(sessionId, id)).rejects.toThrow()
+      await rm(blocker, { recursive: true, force: true })
+      expect(manager.botReport(sessionId, id)).toBeTruthy()
+      await restart()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      expect(JSON.parse(await readFile(ledger(), 'utf8')).reports.rounds[botId]).toBe(1)
+    })
+
+    it('honors a charged round after restart until a real user message resets it', async () => {
+      await manager.update(botId, { limits: { maxUnattendedRounds: 1 } })
+      const send = h.bridge.queueBotReport!
+      const { id } = await heldBatch()
+      await send(sessionId, id)
+      h.bridge.queueBotReport = send
+      await restart()
+      const count = h.sentMessages.length
+      const b = await manager.dispatch({ ...job('B'), acceptance: requirements })
+      await finish(b.sessionId!)
+      await vi.waitFor(() => expect(h.notices.length).toBeGreaterThan(0))
+      expect(h.sentMessages).toHaveLength(count)
+      manager.onMainUserMessage(sessionId)
+      const c = await manager.dispatch({ ...job('C'), acceptance: requirements })
+      await finish(c.sessionId!)
+      await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+      expect(h.sentMessages.at(-1)?.text).toContain(c.id)
+      expect(h.sentMessages.at(-1)?.text).not.toContain(b.id)
+    })
+
+    it('restores an unsent attempt on rework rollback and blocks untimed stale failures', async () => {
+      const { a, id } = await heldBatch()
+      const rearm = await manager.rearmForRework(null, a.sessionId!)
+      await manager.onLocalSessionUpdate({
+        sessionId: a.sessionId!,
+        status: 'failed',
+        permissionCount: 0,
+        error: 'late',
+      })
+      expect(manager.botReport(sessionId, id)?.text).not.toContain(a.id)
+      await rearm!.rollback()
+      await restart()
+      expect(manager.botReport(sessionId, id)?.text).toContain(a.id)
+    })
+
+    it('keeps a plain peer pinned across the 500-request history limit', async () => {
+      const { b, id } = await heldBatch()
+      await h.disposeAll()
+      const state = JSON.parse(await readFile(ledger(), 'utf8'))
+      const original = state.requests.find((r: { id: string }) => r.id === b.id)
+      state.requests.push(
+        ...Array.from({ length: 505 }, (_, i) => ({
+          ...original,
+          id: 'later-' + i,
+          sessionId: 'other-' + i,
+          updatedAt: original.updatedAt + i + 1,
+        })),
+      )
+      await writeFile(ledger(), JSON.stringify(state))
+      manager = h.makeManager()
+      await manager.load()
+      const another = await manager.dispatch({ ...job('New'), acceptance: requirements })
+      await manager.cancelRequest(another.id)
+      await restart()
+      expect(manager.botReport(sessionId, id)?.text).toContain(b.id)
+    })
+
+    it('keeps legacy after and non-Codex reports outside the durable queue', async () => {
+      const accepted: string[] = []
+      h.bridge.queueBotReport = async (_, id) => {
+        accepted.push(id)
+      }
+      const a = await manager.dispatch(job('A'))
+      const b = await manager.dispatch({ ...job('B'), after: a.id })
+      await finish(a.sessionId!)
+      await vi.waitFor(() => expect(b.sessionId).toBeTruthy())
+      await finish(b.sessionId!)
+      h.bridge.personalCodexChat = () => false
+      const c = await manager.dispatch({ ...job('C'), acceptance: requirements })
+      await finish(c.sessionId!)
+      await vi.waitFor(() =>
+        expect(h.sentMessages.some((row) => row.text.includes(c.id))).toBe(true),
+      )
+      expect(accepted).toEqual([])
+      expect(JSON.parse(await readFile(ledger(), 'utf8')).reports).toBeUndefined()
+    })
+
+    it('does not restore an obsolete batch on rollback after Stop or a peer claim', async () => {
+      const { a, id } = await heldBatch()
+      const rearm = await manager.rearmForRework(null, a.sessionId!)
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      manager.botReportSent(sessionId, id)
+      await rearm!.rollback()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(false)
+      const next = await heldBatch()
+      const interrupted = await manager.rearmForRework(null, next.a.sessionId!)
+      await manager.stopWaitingForBotWork(sessionId)
+      await interrupted!.rollback()
+      expect(await manager.claimBotReport(sessionId, next.id)).toBe(false)
+    })
+
+    it('does not replay a delivered report when the runtime write lags', async () => {
+      const a = await manager.dispatch({ ...job(), acceptance: requirements })
+      await manager.waitForBotWork(sessionId)
+      const stale = await readFile(runtime())
+      const count = h.sentMessages.length
+      await finish(a.sessionId!)
+      await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+      await writeFile(runtime(), stale)
+      await restart()
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      expect(h.sentMessages).toHaveLength(count + 1)
+    })
+
+    it('recovers a report if admission failed before the host crashed', async () => {
+      const a = await manager.dispatch({ ...job(), acceptance: requirements })
+      await manager.waitForBotWork(sessionId)
+      const send = h.bridge.queueBotReport!
+      let refused = false
+      h.bridge.queueBotReport = async () => {
+        refused = true
+        throw new Error('Chat queue unavailable')
+      }
+      const count = h.sentMessages.length
+      await finish(a.sessionId!)
+      await vi.waitFor(() => expect(refused).toBe(true))
+      h.bridge.queueBotReport = send
+      await restart()
+      await vi.waitFor(() => expect(h.sentMessages).toHaveLength(count + 1))
+      expect(h.sentMessages.at(-1)?.text).toContain(a.id)
+    })
+
+    it('keeps a stopped attempt silent after the next user message', async () => {
+      const a = await manager.dispatch({ ...job(), acceptance: requirements })
+      await manager.waitForBotWork(sessionId)
+      await manager.stopWaitingForBotWork(sessionId)
+      manager.onMainUserMessage(sessionId)
+      const count = h.sentMessages.length
+      await finish(a.sessionId!)
+      await new Promise((resolve) => setTimeout(resolve, 80))
+      expect(h.sentMessages).toHaveLength(count)
+    })
+  })
+
   it('parks only for authorized live work and persists one batch across a restart', async () => {
     const park = (h.bridge.parkBotTurn = vi.fn(async () => {}))
     await manager.update(botId, { coordination: { enabled: true, batchReports: true } })

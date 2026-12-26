@@ -492,6 +492,28 @@ describe('private Bot item storage', () => {
     expect((await items.apply(action, current)).items.map((i) => i.id)).toEqual([direct.id])
   })
 
+  it('cancels hints on opt-out even if access returns during source verification', async () => {
+    const work = request('one')
+    work.acceptance!.messageId = 'source'
+    ctx.requests = [work]
+    let enabled = true
+    ctx.readMessages = async () => {
+      enabled = true
+      return [{ sessionId: session, id: 'source', at: 1, text: 'Owner text', role: 'user' }]
+    }
+    const direct = (await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx))
+      .item!
+    const related = (await items.apply({ kind: 'create', title: 'Other' }, ctx)).item!
+    ctx.semanticSearch = true
+    ctx.refreshSearch = () => ({ ...ctx, semanticSearch: enabled })
+    ctx.localSearch = async () => {
+      enabled = false
+      return new Map([[related.id, 0.9]])
+    }
+    const result = await items.apply({ kind: 'search', query: 'Pairing' }, ctx)
+    expect(result.items.map((item) => item.id)).toEqual([direct.id])
+  })
+
   it('rechecks deletion during the final source read of a local search', async () => {
     const work = request('one')
     work.acceptance!.messageId = 'source'

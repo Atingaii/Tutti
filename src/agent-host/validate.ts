@@ -4,6 +4,7 @@ import type { McpImportChoice } from '@shared/mcp-discovery'
 // Hand-written guards for every request on the agent host port. A validator returns a fresh
 // params object with only the known fields, or throws `invalid_params` before anything runs.
 
+import { isSearchState, type SessionSearchFilters } from '@shared/session-search'
 import { START_MODE_CHARS } from '@shared/agents'
 import {
   isPinnedSessionSortMode,
@@ -386,6 +387,29 @@ function string(o: Fields, key: string, max: number): string {
   if (value.length === 0) throw invalidParams(t('validate.empty', { key }))
   if (value.length > max) throw invalidParams(t('validate.tooLong', { key, max }))
   return value
+}
+
+function searchFilters(value: unknown): SessionSearchFilters {
+  const fieldsIn = fields(value)
+  const filters: SessionSearchFilters = {}
+  for (const name of ['agent', 'model'] as const) {
+    if (fieldsIn[name] === undefined) continue
+    const part = string(fieldsIn, name, SEARCH_QUERY_CHARS)
+    if (!part.trim() || part.includes('\0')) throw invalidParams(name + ' is invalid')
+    filters[name] = part
+  }
+  for (const name of ['after', 'before'] as const) {
+    const time = fieldsIn[name]
+    if (time === undefined) continue
+    if (typeof time !== 'number' || !Number.isSafeInteger(time) || time < 0)
+      throw invalidParams(name + ' is invalid')
+    filters[name] = time
+  }
+  if (fieldsIn.state !== undefined) {
+    if (!isSearchState(fieldsIn.state)) throw invalidParams('state is invalid')
+    filters.state = fieldsIn.state
+  }
+  return filters
 }
 
 function roleSlug(o: Fields): string {
@@ -3960,6 +3984,9 @@ export function createValidators(platform: Platform): Validators {
     'sessions.listArchived': (params) => {
       const o = params === undefined || params === null ? {} : fields(params)
       const result: HostParams<'sessions.listArchived'> = {}
+      const titleOnly = optionalFlag(o, 'titleOnly')
+      if (titleOnly !== undefined) result.titleOnly = titleOnly
+      if (o.filters !== undefined) result.filters = searchFilters(o.filters)
       if (o.cursor !== undefined) {
         const cursor = string(o, 'cursor', ID_CHARS + 32)
         const sep = cursor.indexOf(':')
@@ -4202,6 +4229,7 @@ export function createValidators(platform: Platform): Validators {
       const includeArchived = optionalFlag(o, 'includeArchived')
       return {
         query: string(o, 'query', SEARCH_QUERY_CHARS),
+        ...(o.filters === undefined ? {} : { filters: searchFilters(o.filters) }),
         ...(includeArchived === undefined ? {} : { includeArchived }),
       }
     },

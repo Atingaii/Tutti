@@ -219,13 +219,18 @@ function searchText({ item, requests }: Candidate, now: number): string {
     .toLowerCase()
 }
 
-export function tokens(text: string): Set<string> {
-  const result = new Set<string>()
-  for (const [word] of text.matchAll(/\p{Script=Han}+|[\p{L}\p{N}_-]+/gu)) {
+export function forEachToken(text: string, add: (term: string, offset: number) => void): void {
+  for (const match of text.matchAll(/\p{Script=Han}+|[\p{L}\p{N}_-]+/gu)) {
+    const word = match[0]
     if (/^\p{Script=Han}/u.test(word) && word.length > 1) {
-      for (let i = 1; i < word.length; i++) result.add(word.slice(i - 1, i + 1))
-    } else result.add(word)
+      for (let i = 1; i < word.length; i++) add(word.slice(i - 1, i + 1), match.index + i - 1)
+    } else add(word, match.index)
   }
+}
+
+function tokens(text: string): Set<string> {
+  const result = new Set<string>()
+  forEachToken(text, (term) => result.add(term))
   return result
 }
 

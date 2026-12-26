@@ -1,6 +1,5 @@
 // Registry and async loader for lifted bundled Shiki themes and format 2 package TextMate themes.
 
-import { registerCustomTheme } from '@pierre/diffs'
 import type { BundledTheme, ThemeRegistration } from 'shiki'
 import { bundledThemes, bundledThemesInfo } from 'shiki/themes'
 import {
@@ -72,9 +71,11 @@ function bgSignature(bg: Rgba): string {
   return `${Math.round(bg.r * 255)}-${Math.round(bg.g * 255)}-${Math.round(bg.b * 255)}`
 }
 
-function registerLiftedTheme(id: string, registration: ThemeRegistration): void {
-  resolvedCustomThemes.set(id, registration)
+async function registerLiftedTheme(id: string, registration: ThemeRegistration): Promise<void> {
+  const { registerCustomTheme } = await import('@pierre/diffs')
+  if (resolvedCustomThemes.has(id)) return
   registerCustomTheme(id, () => Promise.resolve(registration))
+  resolvedCustomThemes.set(id, registration)
 }
 
 async function resolveModeCodeTheme(
@@ -97,7 +98,7 @@ async function resolveModeCodeTheme(
       const mod = await bundledThemes[code]()
       const lifted = liftBundledShikiTheme(mod.default, customId, mode, bg)
       if (!lifted) return code
-      registerLiftedTheme(customId, lifted)
+      await registerLiftedTheme(customId, lifted)
       return customId
     } catch {
       return code
@@ -114,7 +115,7 @@ async function resolveModeCodeTheme(
       const sanitized = sanitizePackageCodeTheme(parsed, customId, mode)
       if (!sanitized) return DEFAULT_CODE_THEMES[mode]
       const lifted = liftCodeThemeColors(sanitized, bg)
-      registerLiftedTheme(customId, lifted)
+      await registerLiftedTheme(customId, lifted)
       return customId
     } catch {
       return DEFAULT_CODE_THEMES[mode]

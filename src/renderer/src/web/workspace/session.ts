@@ -49,11 +49,14 @@ export class WorkspaceSession {
   updateLink?: (machine: WorkspaceMachine) => HostLink | undefined
 
   readonly router: WorkspaceRouter
+  private readId = 0
+  private directory: { readId: number; snapshot?: WorkspaceSnapshot }
 
   constructor(
     private readonly identity: WorkspaceSnapshot,
     private readonly client: Hello['client'],
   ) {
+    this.directory = { readId: 0, snapshot: identity }
     this.router = new WorkspaceRouter(identity.account.id, identity.relays ?? [], identity.mainLegs)
     void this.router.measure()
   }
@@ -111,15 +114,28 @@ export class WorkspaceSession {
   }
 
   async snapshot(): Promise<WorkspaceSnapshot> {
-    const snapshot = await readWorkspace()
+    const web = !window.tutti?.workspaceRequest
+    if (web && this.signingOut) throw new WorkspaceError(401)
+    const readId = ++this.readId
+    const snapshot = await readWorkspace({ previous: web ? this.directory.snapshot : undefined })
     if (
       snapshot?.sessionId !== this.identity.sessionId ||
-      snapshot.account.id !== this.identity.account.id
+      snapshot.account.id !== this.identity.account.id ||
+      (web && this.signingOut)
     ) {
+      this.directory = { readId: this.readId }
       throw new WorkspaceError(401)
     }
-    // Rebuild the cached navigation and command list after a live role change.
-    if (snapshot.admin !== this.identity.admin && !window.tutti?.workspaceRequest) location.reload()
+    if (web) {
+      // A direct read can finish ahead of a poll. Never restore older keys or routes.
+      if (readId <= this.directory.readId) {
+        if (!this.directory.snapshot) throw new WorkspaceError(401)
+        return this.directory.snapshot
+      }
+      this.directory = { readId, snapshot }
+      // Rebuild the cached navigation and command list after a live role change.
+      if (snapshot.admin !== this.identity.admin) location.reload()
+    }
     if (this.router.update(snapshot.relays ?? [], snapshot.mainLegs)) this.forgetRelayToken()
     this.lastRead = performance.now()
     return snapshot
@@ -335,6 +351,7 @@ export class WorkspaceSession {
   }
 
   signOut(): Promise<void> {
+    this.directory = { readId: this.readId }
     return (this.signingOut ??= this.revokeSession().catch((error: unknown) => {
       this.signingOut = null
       throw error
@@ -363,6 +380,7 @@ export class WorkspaceSession {
   returnToLogin(): void {
     // An explicit logout owns navigation. Its caller may still need to persist the cloud switch.
     if (this.signingOut) return
+    this.directory = { readId: this.readId }
     void this.discard()
       .catch(() => {})
       .finally(() => {
@@ -396,6 +414,16 @@ export const expiredSession = (error: unknown): boolean =>
 
 function watchWorkspace(tick: (forced: boolean) => void): () => void {
   const check = () => tick(true)
+  // A tab can receive pageshow, visibilitychange and online for the same wake.
+  // A cross-tab sign-out always bypasses this coalescing.
+  let wake: number | undefined
+  const resume = () => {
+    if (wake !== undefined) return
+    wake = window.setTimeout(() => {
+      wake = undefined
+      check()
+    }, 0)
+  }
   let last = Date.now()
   const timer = window.setInterval(() => {
     if (!document.hidden || Date.now() - last >= 60_000) {
@@ -404,18 +432,19 @@ function watchWorkspace(tick: (forced: boolean) => void): () => void {
     }
   }, REFRESH_MS)
   const visible = () => {
-    if (!document.hidden) check()
+    if (!document.hidden) resume()
   }
   const channel =
     typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(WORKSPACE_CHANNEL)
   channel?.addEventListener('message', check)
-  window.addEventListener('online', check)
+  window.addEventListener('online', resume)
   document.addEventListener('visibilitychange', visible)
   window.addEventListener('pageshow', visible)
   return () => {
+    window.clearTimeout(wake)
     window.clearInterval(timer)
     channel?.close()
-    window.removeEventListener('online', check)
+    window.removeEventListener('online', resume)
     document.removeEventListener('visibilitychange', visible)
     window.removeEventListener('pageshow', visible)
   }

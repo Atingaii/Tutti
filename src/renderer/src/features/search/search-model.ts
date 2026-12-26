@@ -19,6 +19,7 @@ import type { PluginViewIcon } from '@shared/plugin-views'
 import { queryWords } from '@shared/search-fold'
 import type { AgentId } from '@shared/thread'
 import type { ArtifactKind } from '@renderer/features/artifacts/model'
+import type { SessionQuery } from './session-query'
 import type { SettingsSection } from '@renderer/stores/view'
 
 export { haystackOf, markParts, scopeSupportsArchivedFilter }
@@ -233,12 +234,21 @@ function byRecency(a: SearchEntry, b: SearchEntry): number {
  */
 export function runSearch(
   entries: readonly SearchEntry[],
-  query: string,
+  query: SessionQuery,
   scope: SearchScope,
   expanded: ReadonlySet<string> = NO_GROUPS,
 ): SearchResults {
-  const words = queryWords(query)
-  const found = filterSearchEntries(entries, words)
+  const words = queryWords(query.text)
+  const filtered = !!(query.area || query.filters)
+  const eligible = filtered
+    ? entries.filter((entry) =>
+        entry.kind === 'session'
+          ? query.area !== 'messages'
+          : entry.kind === 'conversation' && query.area !== 'title',
+      )
+    : entries
+  const found = filterSearchEntries(eligible, words)
+  const empty = !filtered && words.length === 0
 
   const byKind = new Map<SearchKind, SearchEntry[]>()
   for (const entry of found) {
@@ -246,7 +256,7 @@ export function runSearch(
     if (list) list.push(entry)
     else byKind.set(entry.kind, [entry])
   }
-  for (const list of byKind.values()) sortSearchEntries(list, query, words)
+  for (const list of byKind.values()) sortSearchEntries(list, query.text, words)
 
   const counts: Record<SearchScope, number> = {
     all: found.length,
@@ -266,10 +276,10 @@ export function runSearch(
     const kind = GLOBAL_SCOPE_KIND[scope]
     const items = byKind.get(kind) ?? []
     if (items.length > 0) {
-      const limit = words.length === 0 ? SCOPE_EMPTY_LIMIT : SCOPE_LIMIT
+      const limit = empty ? SCOPE_EMPTY_LIMIT : SCOPE_LIMIT
       groups.push({ key: kind, items: items.slice(0, limit), total: items.length })
     }
-  } else if (words.length === 0) {
+  } else if (empty) {
     const recent = found.filter((entry) => GLOBAL_RECENT_KINDS.has(entry.kind)).sort(byRecency)
     if (recent.length > 0) {
       const items = recent.slice(0, RECENT_LIMIT)

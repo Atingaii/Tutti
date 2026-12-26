@@ -74,6 +74,7 @@ const HIGH_WATER = 256 * 1024
 /** How long a known host has from the handshake to its welcome. */
 const WELCOME_TIMEOUT_MS = 15_000
 const WORKSPACE_HANDSHAKE_MS = 7_000
+const RELAY_HEAD_START_MS = 1_800
 
 /** How long a connection kept aside has to answer its promotion with a welcome. */
 const PROMOTE_TIMEOUT_MS = 5_000
@@ -1376,7 +1377,7 @@ export class HostLink {
     return new Promise((resolve, reject) => {
       if (this.isStale(gen)) return reject(aborted())
       if (routes.length === 0) return reject(new Error('No route to the host'))
-      let failed = 0
+      let remaining = routes.length
       let dropped = false
       let done = false
       // Tier scheduling adapted from https://github.com/KettuAI/Kettu/blob/v0.1.83/src/shared/remote/relay-device.ts
@@ -1415,13 +1416,40 @@ export class HostLink {
       }
       if (signal.aborted) return onStop()
       signal.addEventListener('abort', onStop, { once: true })
+      const markFailed = (route: LinkRoute) => {
+        if (route.tier === undefined) return
+        this.times.failed(route.key)
+        this.options.onRouteFailed?.(route)
+      }
+      // A relay can join but never deliver the host's first frame. In a single-route
+      // workspace keep the slow transport viable and let one fresh handshake finish
+      // first. Neither carries a hello, a resume token or an application request.
+      const retrySilent = (route: LinkRoute) => {
+        const deadline = Date.now() + WORKSPACE_HANDSHAKE_MS
+        timer = setTimeout(() => {
+          if (done || this.options.visible?.() === false) return
+          const retry = this.routes().find((next) => next.key === route.key && next.relay)
+          const budget = deadline - Date.now()
+          if (!retry || budget <= 0) return
+          remaining++
+          tiers.push([retry])
+          advance()
+          if (done) return
+          timer = setTimeout(() => {
+            if (done) return
+            finish()
+            markFailed(route)
+            reject(new HandshakeDropped())
+          }, budget)
+        }, RELAY_HEAD_START_MS)
+      }
       const advance = () => {
         if (done || next >= tiers.length) return
         clearTimeout(timer)
         const index = next++
         const group = tiers[index]!
         let pending = group.length
-        if (next < tiers.length) timer = setTimeout(advance, 1800)
+        if (next < tiers.length) timer = setTimeout(advance, RELAY_HEAD_START_MS)
         for (const [rank, route] of group.entries()) {
           const controller = new AbortController()
           attempts.add(controller)
@@ -1465,6 +1493,16 @@ export class HostLink {
                 )
                 return
               }
+              if (
+                index === 0 &&
+                routes.length === 1 &&
+                this.options.managedRoster &&
+                this.failures === 0 &&
+                route.relay &&
+                route.tier !== undefined &&
+                this.dialing?.controller.signal === signal
+              )
+                retrySilent(route)
               const channel = this.options.managedRoster
                 ? await workspaceHandshake(opened, controller.signal)
                 : await opened
@@ -1479,12 +1517,10 @@ export class HostLink {
             } catch (error) {
               transport?.close()
               if (done) return
-              if (route.tier !== undefined) {
-                this.times.failed(route.key)
-                this.options.onRouteFailed?.(route)
-              }
+              remaining--
+              if (routes.length > 1 || remaining === 0) markFailed(route)
               if (error instanceof HandshakeDropped) dropped = true
-              if (++failed === routes.length) {
+              if (remaining === 0) {
                 finish()
                 reject(dropped ? new HandshakeDropped() : error)
               } else if (--pending === 0 && next === index + 1) advance()

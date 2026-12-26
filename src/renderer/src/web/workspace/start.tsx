@@ -1,4 +1,5 @@
-import { webBase, type WorkspacePreparation } from './prepare'
+import { webBase } from '../base'
+import type { WorkspacePreparation } from './prepare'
 import '../web.css'
 import { createRoot } from 'react-dom/client'
 import { deviceId } from '@shared/remote/device'

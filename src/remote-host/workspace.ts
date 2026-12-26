@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { normalizeDeviceName, type NewDevice } from '@shared/remote/device'
 import { isClientId } from '@shared/remote/protocol'
-import { decodeRelayBytes, encodeRelayBytes, RELAY_HOST_ID } from '@shared/remote/relay'
+import { RELAY_HOST_ID } from '@shared/remote/relay'
 import type { WorkspaceBinding } from '@shared/remote/workspace'
 import type { HostClient } from './client'
 import type { RemoteServer } from './server'
@@ -15,6 +16,8 @@ const JOIN_REFRESH_MS = 1_000
 const LEASE_MS = 20_000
 const REQUEST_MS = 4_000
 const MAX_ROSTER = 256
+const ROSTER_TAG = /^"[A-Za-z0-9_-]{43}"$/
+const UPDATE_JOB = /^[0-9a-f-]{36}$/
 
 interface Computer {
   id: string
@@ -34,10 +37,21 @@ interface Roster {
   browsers: Browser[]
 }
 
+interface Snapshot {
+  credential: string
+  tag: string
+  membersTag: string | null
+  unchanged: number
+  members: Roster
+  relays: unknown
+  mainLegs: unknown
+  update: unknown
+}
+
 function rawKey(value: unknown): value is string {
   if (typeof value !== 'string' || value.length !== 43) return false
-  const key = decodeRelayBytes(value)
-  return key?.length === 32 && encodeRelayBytes(key) === value
+  const key = Buffer.from(value, 'base64url')
+  return key.length === 32 && key.toString('base64url') === value
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -83,6 +97,58 @@ function roster(value: unknown, binding: WorkspaceBinding, key: string): Roster 
   const own = computers.find((computer) => computer.id === binding.familyId)
   if (own?.relayId !== binding.relayId || own.hostKey !== key) return null
   return { computers: computers.filter((computer) => computer !== own), browsers }
+}
+
+// With one peer, a quiet minute of membership hints costs more than resending
+// the keys on ticket rotation. Resume hints once two changes are close together.
+function worthSendingMembership(
+  members: Roster,
+  previous: Snapshot | null,
+  update: unknown,
+): boolean {
+  return (
+    !!update ||
+    members.computers.length > 1 ||
+    members.browsers.length > 2 ||
+    (previous?.unchanged ?? 0) < 2
+  )
+}
+
+// Use the same JSON projection as rosterView, including the local machine and its keys.
+function membershipTag({ accountId, machines, browsers }: Record<string, unknown>): string {
+  const body = JSON.stringify({ accountId, machines, browsers })
+  return '"' + createHash('sha256').update(body).digest('base64url') + '"'
+}
+
+function rosterChanges(previous: Snapshot, body: Record<string, unknown>): Snapshot | null {
+  const { membersTag, rosterTag: tag, changes: fields, ...extra } = body
+  const changes = record(fields)
+  if (
+    !previous.membersTag ||
+    membersTag !== previous.membersTag ||
+    typeof tag !== 'string' ||
+    !ROSTER_TAG.test(tag) ||
+    tag === previous.tag ||
+    Object.keys(extra).length ||
+    !changes
+  )
+    return null
+  const { relays, mainLegs, updateRequest: update, ...other } = changes
+  if (Object.keys(other).length) return null
+  if (relays !== undefined || mainLegs !== undefined) {
+    if (!Array.isArray(relays) || !record(mainLegs)) return null
+  }
+  if (update !== undefined && (typeof update !== 'string' || !UPDATE_JOB.test(update))) return null
+  return {
+    credential: previous.credential,
+    members: previous.members,
+    unchanged: 0,
+    membersTag: relays || update ? previous.membersTag : null,
+    tag,
+    relays,
+    mainLegs,
+    update,
+  }
 }
 
 // Only the managed Linux installation may start the preinstalled oneshot service.
@@ -134,7 +200,7 @@ export function workspaceUpdater(data: string) {
       if (
         busy ||
         typeof id !== 'string' ||
-        !/^[0-9a-f-]{36}$/.test(id) ||
+        !UPDATE_JOB.test(id) ||
         current === id ||
         Date.now() - last < 10_000
       )
@@ -182,16 +248,13 @@ export class WorkspaceTrust {
   private stopped = false
   private timer: ReturnType<typeof setTimeout> | null = null
   private expiry: ReturnType<typeof setTimeout> | null = null
-  private request: Promise<void> | null = null
-  private nextJoinRefresh = 0
-  private snapshot: {
-    credential: string
-    tag: string
-    members: Roster
-    relays: unknown
-    mainLegs: unknown
-    update: unknown
+  private request: {
+    credential: string | null
+    controller: AbortController
+    done: Promise<void>
   } | null = null
+  private nextJoinRefresh = 0
+  private snapshot: Snapshot | null = null
 
   constructor(private readonly options: WorkspaceTrustOptions) {}
 
@@ -205,20 +268,29 @@ export class WorkspaceTrust {
       this.nextJoinRefresh = Date.now() + JOIN_REFRESH_MS
       this.refresh()
     }
-    await this.request
+    await this.request?.done
   }
 
   refresh(): void {
-    if (this.stopped || this.request) return
+    if (this.stopped) return
+    const credential = this.options.token()
+    if (credential !== this.snapshot?.credential) this.snapshot = null
+    if (this.request) {
+      if (credential !== this.request.credential) this.request.controller.abort()
+      return
+    }
     if (this.timer) clearTimeout(this.timer)
+    const controller = new AbortController()
     let retry = false
-    this.request = this.read()
+    const done = this.read(credential, controller.signal)
       .catch(() => {
         retry = this.active
       })
       .finally(() => {
         this.request = null
         if (!this.stopped) {
+          if (controller.signal.aborted || credential !== this.options.token())
+            return this.refresh()
           // Retry transient failures within the existing lease, without extending trust.
           this.timer = setTimeout(
             () => this.refresh(),
@@ -227,30 +299,37 @@ export class WorkspaceTrust {
           this.timer.unref()
         }
       })
+    this.request = { credential, controller, done }
   }
 
   async stop(): Promise<void> {
     this.stopped = true
+    this.request?.controller.abort()
     if (this.timer) clearTimeout(this.timer)
     if (this.expiry) clearTimeout(this.expiry)
-    await this.request
+    await this.request?.done
     await this.withdraw()
   }
 
-  private async read(): Promise<void> {
+  private async read(credential: string | null, signal: AbortSignal): Promise<void> {
     const { binding, key, token } = this.options
-    const credential = token()
     if (!credential) return this.withdraw()
+    const stale = () => signal.aborted || credential !== token()
     const extra = await this.options.updater?.headers()
-    if (this.stopped || credential !== token()) return
+    if (stale()) return
     const legs = this.options.edges?.legs()
     const primaryRtt = this.options.primaryRtt?.()
     if (legs && primaryRtt != null) legs.main = Math.round(primaryRtt)
-    const previous = this.active && this.snapshot?.credential === credential ? this.snapshot : null
+    const previous = this.active ? this.snapshot : null
+    const hint =
+      previous?.membersTag && worthSendingMembership(previous.members, previous, previous.update)
+        ? previous.membersTag
+        : null
     const response = await this.options.fetch(`${binding.origin}/api/workspace/roster`, {
       headers: {
         ...extra,
         ...(previous && { 'if-none-match': previous.tag }),
+        ...(hint && { 'x-tutti-members': hint }),
         ...(legs
           ? {
               'x-tutti-legs': JSON.stringify({
@@ -262,29 +341,37 @@ export class WorkspaceTrust {
         authorization: `Bearer ${credential}`,
       },
       redirect: 'error',
-      signal: AbortSignal.timeout(REQUEST_MS),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]),
     })
-    if (this.stopped || credential !== token()) return
+    if (stale()) return
     if (response.status === 401 || response.status === 403) {
       await this.withdraw()
-      this.options.onRevoked()
+      if (!stale()) this.options.onRevoked()
       return
     }
     if (response.status !== 304 && !response.ok) {
       if (response.status >= 500) throw new Error('Roster unavailable')
       return
     }
-    const tag = response.headers.get('etag')
+    let tag = response.headers.get('etag')
+    let body: Record<string, unknown> | null = null
+    if (response.status === 200 && tag?.startsWith('W/') && ROSTER_TAG.test(tag.slice(2))) {
+      // Compression can weaken the origin's tag. Recover it only by hashing
+      // the decoded body. A 304 still requires an exact, strong match.
+      const bytes = Buffer.from(await response.arrayBuffer())
+      const digest = '"' + createHash('sha256').update(bytes).digest('base64url') + '"'
+      tag = tag === 'W/' + digest ? digest : null
+      body = record(JSON.parse(bytes.toString('utf8')))
+    } else if (response.status !== 304) body = record(await response.json())
+    if (stale() || (previous && (!this.active || this.snapshot !== previous))) return
     let current
     if (response.status === 304) {
-      if (!previous || this.snapshot !== previous || tag !== previous.tag || !this.active) {
-        this.snapshot = null
-        throw new Error('Roster needs a full refresh')
-      }
-      current = previous
+      current = previous && tag === previous.tag ? previous : null
+      if (current) current.unchanged++
+    } else if (body && 'membersTag' in body) {
+      current = hint && previous && response.status === 200 ? rosterChanges(previous, body) : null
+      this.snapshot = current
     } else {
-      const body = record(await response.json())
-      if (this.stopped || credential !== token()) return
       const members = roster(body, binding, key)
       if (!members || !body) return this.withdraw()
       current = {
@@ -293,8 +380,24 @@ export class WorkspaceTrust {
         mainLegs: body.mainLegs,
         update: body.updateRequest,
       }
-      this.snapshot =
-        tag && /^"[A-Za-z0-9_-]{43}"$/.test(tag) ? { ...current, credential, tag } : null
+      this.snapshot = null
+      if (tag && ROSTER_TAG.test(tag)) {
+        const dynamic = body.updateRequest || (body.relays && members.computers.length)
+        this.snapshot = {
+          ...current,
+          credential,
+          tag,
+          unchanged: 0,
+          membersTag:
+            dynamic && worthSendingMembership(members, previous, current.update)
+              ? membershipTag(body)
+              : null,
+        }
+      }
+    }
+    if (!current) {
+      this.snapshot = null
+      throw new Error('Roster needs a full refresh')
     }
 
     const wasActive = this.active
@@ -309,7 +412,8 @@ export class WorkspaceTrust {
       this.until,
     )
     await this.reconcile(current.members)
-    if (extra?.['x-tutti-revision'] && this.active) this.options.updater?.check(current.update)
+    if (stale() || !this.active) return
+    if (extra?.['x-tutti-revision']) this.options.updater?.check(current.update)
     if (!wasActive) this.options.changed()
   }
 

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ConversationHit, SearchIndexing } from '@shared/agent-host'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import type { ConversationHit, HostParams, SearchIndexing } from '@shared/agent-host'
 import { longEnough, queryWords } from '@shared/search-fold'
 import { errorMessage, hostAt } from '@renderer/lib/host'
-import { awayHosts, otherHosts, useHostsStore } from '@renderer/stores/hosts'
-import { windowHosts } from '@renderer/stores/window-host'
+import { isHostOnline, otherHosts, useHostsStore, useOtherHosts } from '@renderer/stores/hosts'
+import { useWebHostStore } from '@renderer/stores/web-host'
+import { useWindowHosts } from '@renderer/stores/window-host'
+import type { SessionQuery } from './session-query'
 
 /** How long the query rests before the hosts are asked. */
 const DEBOUNCE_MS = 120
@@ -13,7 +16,7 @@ const SLOW_MS = 150
 const WAITING_MS = 1_500
 
 export interface ConversationHits {
-  /** The latest answers; those of the query before stay until a host answers the new one. */
+  /** Only answers to the active query from hosts that are still available. */
   hits: ConversationHit[]
   /** The query is too short to ask for. */
   short: boolean
@@ -32,112 +35,139 @@ export interface ConversationHits {
   retry: () => void
 }
 
-interface Answers {
-  /** The request they answer. */
+interface Answer {
+  hits: ConversationHit[]
+  indexing?: SearchIndexing | null
+  failure?: string
+}
+
+interface Plan {
   key: string
-  byHost: Record<string, ConversationHit[]>
-  failed: Record<string, string>
-  building: Record<string, SearchIndexing>
+  hosts: (string | null)[]
+  params: HostParams<'sessions.search'>
 }
 
-const NO_ANSWERS: Answers = { key: '', byHost: {}, failed: {}, building: {} }
+interface Answers {
+  plan: Plan
+  byHost: Map<string | null, Answer>
+}
 
-/** The hosts the window shows that can be asked now, and the names of those that are offline. */
-function planHosts(): { hosts: (string | null)[]; away: string[] } {
-  const offline = new Set(awayHosts())
-  const names = new Map(otherHosts(useHostsStore.getState()).map((host) => [host.id, host.name]))
-  const shown = windowHosts()
-  return {
-    hosts: shown.filter((hostId) => hostId === null || !offline.has(hostId)),
-    away: shown.flatMap((hostId) =>
-      hostId !== null && offline.has(hostId) ? [names.get(hostId) ?? hostId] : [],
+interface Read {
+  key: string
+  result: Promise<Answer>
+}
+
+const NO_HITS: ConversationHit[] = []
+
+/** Keep unchanged hosts' reads in flight when another host drops out or rejoins. */
+export function useConversationHits(
+  query: SessionQuery,
+  includeArchived = false,
+): ConversationHits {
+  const words = useMemo(() => queryWords(query.text), [query.text])
+  const ready = query.area !== 'title' && longEnough(words)
+  const shown = useWindowHosts()
+  const others = useOtherHosts()
+  const primaryId = useWebHostStore((s) => s.host?.id)
+  const primaryName = useWebHostStore((s) => s.host?.name)
+  const connected = useWebHostStore((s) => !s.host || isHostOnline(s.host.connection))
+  const hosts = useHostsStore(
+    useShallow((s) =>
+      shown.filter((id) =>
+        id === null ? connected : isHostOnline(otherHosts(s).find((h) => h.id === id)?.connection),
+      ),
     ),
-  }
-}
-
-/**
- * What was said in the sessions of the hosts the window shows, found by each host as the query
- * rests. A host's answer shows as it comes, and one that comes after the query changed is dropped.
- */
-export function useConversationHits(query: string, includeArchived = false): ConversationHits {
-  const words = useMemo(() => queryWords(query.trim()), [query])
-  const ready = longEnough(words)
-  const text = words.join(' ')
-  const [rested, setRested] = useState('')
+  )
   const [attempt, setAttempt] = useState(0)
-  const [answers, setAnswers] = useState<Answers>(NO_ANSWERS)
-  // The request a slow or long wait was timed out for.
-  const [slowFor, setSlowFor] = useState<string | null>(null)
-  const [waitingFor, setWaitingFor] = useState<string | null>(null)
+  const [rested, setRested] = useState('')
+  const [answers, setAnswers] = useState<Answers | null>(null)
+  const [slowFor, setSlowFor] = useState<Plan | null>(null)
+  const [waitingFor, setWaitingFor] = useState<Plan | null>(null)
+  const reads = useRef(new Map<string | null, Read>())
+  const text = words.join(' ')
+  const { filters } = query
+  const key = ready ? JSON.stringify([primaryId, attempt, includeArchived, text, filters]) : ''
 
   useEffect(() => {
-    if (!ready) return
-    const timer = setTimeout(() => setRested(text), DEBOUNCE_MS)
+    if (!key) return
+    const timer = setTimeout(() => setRested(key), DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [ready, text])
+  }, [key])
 
-  const key = ready && rested === text ? `${attempt}:${includeArchived ? '1' : '0'}:${text}` : null
-  const plan = useMemo(() => (key === null ? null : planHosts()), [key])
+  const plan = useMemo<Plan | null>(() => {
+    if (!key || key !== rested) return null
+    const params: Plan['params'] = { query: text }
+    if (includeArchived) params.includeArchived = true
+    if (filters) params.filters = filters
+    return { key, hosts, params }
+  }, [key, rested, text, filters, includeArchived, hosts])
 
   useEffect(() => {
-    if (key === null || plan === null) return
+    const pending = reads.current
+    for (const [id, read] of pending) {
+      if (!plan || read.key !== plan.key || !plan.hosts.includes(id)) pending.delete(id)
+    }
+    if (!plan || !plan.hosts.length) return
     let live = true
-    const answer = (update: (current: Answers) => Answers): void => {
-      // The first answer to a request replaces what the one before had shown.
-      if (live)
-        setAnswers((current) => update(current.key === key ? current : { ...NO_ANSWERS, key }))
-    }
-    const params = includeArchived ? { query: text, includeArchived: true } : { query: text }
-    for (const hostId of plan.hosts) {
-      const from = hostId ?? ''
-      hostAt(hostId, 'sessions.search', params).then(
-        ({ hits, indexing }) =>
-          answer((current) => ({
-            ...current,
-            byHost: { ...current.byHost, [from]: hits },
-            building: indexing ? { ...current.building, [from]: indexing } : current.building,
+    for (const id of plan.hosts) {
+      let read = pending.get(id)
+      if (!read) {
+        read = {
+          key: plan.key,
+          result: hostAt(id, 'sessions.search', plan.params).catch((error: unknown) => ({
+            hits: NO_HITS,
+            failure: errorMessage(error),
           })),
-        (error: unknown) =>
-          answer((current) => ({
-            ...current,
-            failed: { ...current.failed, [from]: errorMessage(error) },
-          })),
-      )
+        }
+        pending.set(id, read)
+      }
+      void read.result.then((answer) => {
+        if (!live) return
+        setAnswers((current) => {
+          const byHost = new Map(current?.plan === plan ? current.byHost : [])
+          byHost.set(id, answer)
+          return { plan, byHost }
+        })
+      })
     }
-    const slow = setTimeout(() => setSlowFor(key), SLOW_MS)
-    const waiting = setTimeout(() => setWaitingFor(key), WAITING_MS)
+    const slow = setTimeout(() => setSlowFor(plan), SLOW_MS)
+    const waiting = setTimeout(() => setWaitingFor(plan), WAITING_MS)
     return () => {
       live = false
       clearTimeout(slow)
       clearTimeout(waiting)
     }
-  }, [key, plan, text, includeArchived])
+  }, [plan])
 
   const retry = useCallback(() => setAttempt((count) => count + 1), [])
-  const fresh = answers.key === key ? answers : NO_ANSWERS
-  const answered = new Set([...Object.keys(fresh.byHost), ...Object.keys(fresh.failed)])
-  const searching = ready && (plan === null || answered.size < plan.hosts.length)
-  const hits = useMemo(() => Object.values(answers.byHost).flat(), [answers.byHost])
-  const building = Object.values(answers.building)
+  const fresh = answers?.plan === plan ? answers.byHost : null
+  const hits = useMemo(
+    () => (fresh ? Array.from(fresh.values()).flatMap((item) => item.hits) : NO_HITS),
+    [fresh],
+  )
+  const searching = ready && (!plan || (fresh?.size ?? 0) < hosts.length)
+  const responses = fresh ? Array.from(fresh.values()) : []
+  const building = responses.flatMap((answer) => answer.indexing ?? [])
   return {
-    // Kept while the next query waits to be asked or answered, not once it is too short.
-    hits: ready ? hits : [],
-    short: query.trim() !== '' && !ready,
+    hits,
+    short: query.area !== 'title' && query.text.trim() !== '' && !ready,
     searching,
-    slow: searching && slowFor === key,
-    waiting:
-      searching && key !== null && waitingFor === key
-        ? (plan?.hosts ?? []).filter((hostId) => !answered.has(hostId ?? ''))
-        : [],
-    indexing:
-      ready && building.length > 0
-        ? {
-            done: building.reduce((sum, item) => sum + item.done, 0),
-            total: building.reduce((sum, item) => sum + item.total, 0),
-          }
-        : null,
-    failures: key === null ? [] : Object.values(fresh.failed),
-    away: plan?.away ?? [],
+    slow: searching && !!plan && slowFor === plan,
+    waiting: searching && plan && waitingFor === plan ? hosts.filter((id) => !fresh?.has(id)) : [],
+    indexing: building.length
+      ? {
+          done: building.reduce((sum, item) => sum + item.done, 0),
+          total: building.reduce((sum, item) => sum + item.total, 0),
+        }
+      : null,
+    failures: responses.flatMap((answer) => answer.failure ?? []),
+    away: plan
+      ? shown.flatMap((id) => {
+          if (hosts.includes(id)) return []
+          if (id === null) return primaryName ?? []
+          return others.find((h) => h.id === id)?.name ?? id
+        })
+      : [],
     retry,
   }
 }

@@ -198,14 +198,23 @@ function nativeControl() {
   return new ControlPool(path.join(path.dirname(entry), 'tutti-relay-' + arch))
 }
 
+export function requiresNodeTransport(env: NodeJS.ProcessEnv): boolean {
+  // The installed service sets NODE_USE_ENV_PROXY even when no proxy is configured.
+  return Boolean(
+    env.NODE_EXTRA_CA_CERTS ||
+    env.SSL_CERT_DIR ||
+    env.HTTPS_PROXY ||
+    env.https_proxy ||
+    env.HTTP_PROXY ||
+    env.http_proxy ||
+    env.ALL_PROXY ||
+    env.all_proxy,
+  )
+}
+
 const pool = nativeControl()
 export function workspaceControl(url: string): RelayControlSocket {
-  if (
-    !pool ||
-    !url.startsWith('wss://') ||
-    process.env.NODE_EXTRA_CA_CERTS ||
-    process.env.NODE_USE_ENV_PROXY === '1'
-  )
+  if (!pool || !url.startsWith('wss://') || requiresNodeTransport(process.env))
     return new WebSocket(url)
   return pool.open(url)
 }

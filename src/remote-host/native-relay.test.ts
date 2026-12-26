@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { WebSocketServer } from 'ws'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ControlPool } from './native-relay'
+import { ControlPool, requiresNodeTransport } from './native-relay'
 
 const cleanup: (() => Promise<unknown> | void)[] = []
 afterEach(async () => {
@@ -35,6 +35,31 @@ async function setup(script?: string) {
 }
 
 describe.runIf(process.platform === 'linux')('managed control channel', () => {
+  it('uses the control worker with the installed service defaults and no proxy', () => {
+    const service = { NODE_USE_ENV_PROXY: '1', NODE_USE_SYSTEM_CA: '1' }
+    expect(requiresNodeTransport(service)).toBe(false)
+    expect(requiresNodeTransport({ ...service, NO_PROXY: 'localhost', https_proxy: '' })).toBe(
+      false,
+    )
+  })
+
+  it('preserves Node proxy and trust settings for every managed control socket', () => {
+    for (const name of [
+      'HTTP_PROXY',
+      'HTTPS_PROXY',
+      'ALL_PROXY',
+      'http_proxy',
+      'https_proxy',
+      'all_proxy',
+    ]) {
+      const proxy = { [name]: 'http://proxy.test:3128' }
+      expect(requiresNodeTransport({ NODE_USE_ENV_PROXY: '1', ...proxy })).toBe(true)
+      expect(requiresNodeTransport(proxy)).toBe(true)
+    }
+    expect(requiresNodeTransport({ NODE_EXTRA_CA_CERTS: '/certs/custom.pem' })).toBe(true)
+    expect(requiresNodeTransport({ SSL_CERT_DIR: '/certs' })).toBe(true)
+  })
+
   it.each([undefined, 'console.log("invalid")'])(
     'falls back only before a connection is opened (%s)',
     async (script) => {

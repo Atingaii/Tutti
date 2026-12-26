@@ -10,8 +10,10 @@ heartbeats, leases, authorization and retry decisions.
 The worker receives control messages on anonymous pipes. It accepts only the
 host control path on a TLS origin, disables redirects and emits no request
 logs. Never supply a relay token on its command line. Connections with pinned
-certificates, custom Node trust or environment proxy mode use the original
-transport. Device data and terminal traffic never enter this worker.
+certificates, custom Node trust, a custom certificate directory or a configured
+proxy use the original transport. The service enables proxy discovery by default.
+Discovery alone leaves the worker enabled. Device data and terminal traffic
+never enter this worker.
 
 A failed worker can fall back before opening a socket. After opening it
 reports disconnection and leaves reconnection to the host. It does not resend

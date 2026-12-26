@@ -6033,6 +6033,145 @@ describe('inter-session notifications', () => {
     expect(opened.modelLevels?.[ultraModel.id]?.choices?.map((c) => c.value)).toEqual(['low'])
   })
 
+  it('keeps remote compaction billing out of the active context', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-codex-context-compaction-'))
+    const rolloutFile = path.join(dir, 'rollout.jsonl')
+    try {
+      const { server, connection } = await connect()
+      const base = threadResponse('thread-ctx-1')
+      server.on('thread/start', () => ({
+        ...base,
+        thread: { ...base.thread, path: rolloutFile },
+      }))
+      const opened = await connection.newSession('/project')
+      const t = threadTarget()
+      connection.register(opened.sessionId, t.target)
+      const at = { threadId: opened.sessionId, turnId: 'turn-1' }
+      const last = usage(39_979, 37_000, 37_000, 2_979)
+      const total = usage(66_680_000, 66_558_000, 66_435_000, 122_000)
+      const modelContextWindow = 876_000
+      const count = (input: number, output: number) => ({
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          info: {
+            model_context_window: modelContextWindow,
+            last_token_usage: {
+              input_tokens: input,
+              output_tokens: output,
+              total_tokens: input + output,
+            },
+          },
+        },
+      })
+      const toolOutput = {
+        type: 'response_item',
+        payload: { type: 'custom_tool_call_output', call_id: 'call', output: '1234' },
+      }
+      const lines = (...records: object[]) =>
+        records.map((line) => JSON.stringify(line)).join('\n') + '\n'
+      await writeFile(
+        rolloutFile,
+        lines(
+          { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [] } },
+          count(37_000, 2_979),
+          toolOutput,
+        ),
+      )
+      server.notify('turn/started', { ...at, turn: turn(at.turnId) })
+      server.notify('thread/tokenUsage/updated', {
+        ...at,
+        tokenUsage: { total, last, modelContextWindow },
+      })
+      // The extra tool output proves the first rollout sync ran.
+      await until(() => t.thread().session.usage?.used === 39_981)
+
+      await appendFile(
+        rolloutFile,
+        lines(
+          { type: 'compacted', payload: { replacement_history: [] } },
+          {
+            type: 'token_usage_record',
+            payload: {
+              response_id: 'compaction-request',
+              turn_id: at.turnId,
+              usage: { input_tokens: 2_820_000, output_tokens: 17_000, total_tokens: 2_837_000 },
+              thread_token_usage: { total_tokens: 66_680_000 },
+            },
+          },
+          count(0, 0),
+        ),
+      )
+      server.notify('thread/tokenUsage/updated', {
+        ...at,
+        tokenUsage: {
+          total,
+          last: { ...usage(0, 0, 0, 0), reasoningOutputTokens: 0 },
+          modelContextWindow,
+        },
+      })
+      server.notify('item/completed', {
+        ...at,
+        item: { type: 'contextCompaction', id: 'compact-1' },
+      })
+      await until(() => t.entries().some((entry) => entry.kind === 'compaction'))
+      await connection.prompt(opened.sessionId, [{ type: 'text', text: '/status' }])
+
+      expect(t.thread().session.lastRequest).toMatchObject({
+        input: 0,
+        cacheRead: 37_000,
+        output: 2_979,
+      })
+      expect(t.thread().session.usage).toMatchObject({ used: 39_981, size: modelContextWindow })
+
+      await appendFile(
+        rolloutFile,
+        lines(
+          { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [] } },
+          count(20_000, 1_000),
+          toolOutput,
+        ),
+      )
+      server.notify('thread/tokenUsage/updated', {
+        ...at,
+        tokenUsage: {
+          total: usage(66_701_000, 66_578_000, 66_453_000, 123_000),
+          last: usage(21_000, 20_000, 18_000, 1_000),
+          modelContextWindow,
+        },
+      })
+      await until(() => t.thread().session.usage?.used === 21_002)
+      expect(t.thread().session.lastRequest).toMatchObject({
+        input: 2_000,
+        cacheRead: 18_000,
+        output: 1_000,
+      })
+
+      server.notify('turn/completed', { ...at, turn: turn(at.turnId, 'completed') })
+      await until(() =>
+        t.effects.some((effect) => effect.kind === 'agentTurn' && effect.phase === 'ended'),
+      )
+      expect(t.effects).toContainEqual(
+        expect.objectContaining({
+          kind: 'agentTurn',
+          phase: 'ended',
+          result: expect.objectContaining({
+            tokens: {
+              total: 60_979,
+              input: 2_000,
+              output: 3_979,
+              thought: 8,
+              cacheRead: 55_000,
+              cacheWrite: 0,
+            },
+          }),
+        }),
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('calibrates session context usage from the rollout for historical reasoning and unreported tool outputs (#3315)', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-codex-conn-ctx-'))
     const rolloutFile = path.join(dir, 'rollout-test.jsonl')

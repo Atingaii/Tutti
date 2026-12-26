@@ -60,6 +60,8 @@ async function withPrintView<T>(
     height: 720,
     webPreferences: {
       session,
+      // The window-created hook moves live browser tabs into on-screen workbenches.
+      offscreen: true,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,

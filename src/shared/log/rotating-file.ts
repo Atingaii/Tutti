@@ -48,10 +48,13 @@ export class RotatingFile {
     if (this.retryAt > 0) return
     if (urgent || this.pendingBytes >= FLUSH_BYTES) {
       void this.flush()
-    } else if (!this.timer) {
-      this.timer = setTimeout(() => void this.flush(), FLUSH_DELAY_MS)
-      this.timer.unref?.()
-    }
+    } else this.schedule(FLUSH_DELAY_MS)
+  }
+
+  private schedule(delay: number): void {
+    if (this.timer || this.closed) return
+    this.timer = setTimeout(() => void this.flush(), delay)
+    this.timer.unref?.()
   }
 
   flush(): Promise<void> {
@@ -76,8 +79,8 @@ export class RotatingFile {
   }
 
   async close(): Promise<void> {
-    await this.flush()
     this.closed = true
+    await this.flush()
     const handle = this.handle
     this.handle = null
     await handle?.close().catch(() => undefined)
@@ -91,7 +94,12 @@ export class RotatingFile {
   }
 
   private async drain(): Promise<void> {
-    if (this.pending.length === 0 || Date.now() < this.retryAt) return
+    if (this.pending.length === 0) return
+    const remaining = this.retryAt - Date.now()
+    if (remaining > 0 && !this.closed) {
+      this.schedule(remaining)
+      return
+    }
     const data = this.take()
     try {
       if (!this.handle) await this.open()
@@ -100,6 +108,7 @@ export class RotatingFile {
       await this.handle!.write(data)
       this.size += bytes
       this.retryAt = 0
+      if (this.pending.length > 0) this.schedule(FLUSH_DELAY_MS)
     } catch {
       // A folder that cannot be written, as on a full disk, pauses this file; it holds what it
       // has for the next try, and the app runs on meanwhile.
@@ -110,10 +119,7 @@ export class RotatingFile {
       await handle?.close().catch(() => undefined)
       const wait = this.options.retryMs ?? RETRY_MS
       this.retryAt = Date.now() + wait
-      if (!this.timer && !this.closed) {
-        this.timer = setTimeout(() => void this.flush(), wait)
-        this.timer.unref?.()
-      }
+      this.schedule(wait)
     }
   }
 

@@ -7,7 +7,7 @@
 //   explicit target directory on the host using `.part` atomic writes and optional resume offset.
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { constants as fsConstants } from 'node:fs'
+import { constants as fsConstants, type Stats } from 'node:fs'
 import {
   link,
   lstat,
@@ -27,6 +27,7 @@ import { BYTES_PER_FRAME } from '@shared/remote/channel'
 import type { LaneTarget } from '@shared/remote/data-lane'
 import { formatCollisionFilename, sanitizeInboxFilename } from '@shared/remote/inbox'
 import type { MuxStream } from '@shared/remote/stream-mux'
+import { UPLOAD_IDLE_MS } from '@shared/remote/streams'
 import { DEFAULT_INBOX_DIR_NAME, type RemoteInboxSettings } from '@shared/settings'
 import type { LogFn } from '../agent-host/storage'
 import type { DataLaneRouter, IncomingLaneRequest, OpenDataStreamOptions } from './data-lane'
@@ -48,6 +49,7 @@ const MAX_COLLISION_ATTEMPTS = 10_000
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0
 const UPLOAD_FILE_MODE = 0o600
 const UPLOAD_RM_RETRY_OPTIONS = { force: true, maxRetries: 3, retryDelay: 50 } as const
+const STALLED_TRANSFER = { code: 'unavailable', message: 'File transfer stalled' } as const
 const HARDLINK_UNSUPPORTED_CODES = new Set(['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'])
 const HARDLINK_FALLBACK_CODES = new Set([
   'EPERM',
@@ -176,6 +178,65 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 function encodeNdjson(frame: unknown): Uint8Array<ArrayBuffer> {
   return textEncoder.encode(`${JSON.stringify(frame)}\n`)
+}
+
+class HostTransferProgress {
+  private readonly timer: ReturnType<typeof setTimeout>
+
+  constructor(private readonly stream: MuxStream) {
+    this.timer = setTimeout(() => void stream.cancel(STALLED_TRANSFER), UPLOAD_IDLE_MS).unref()
+    stream.onClose(() => clearTimeout(this.timer))
+  }
+
+  advance(): void {
+    if (!this.stream.closed) this.timer.refresh()
+  }
+
+  async write(data: Uint8Array): Promise<void> {
+    for (let offset = 0; offset < data.length;) {
+      // A write can span multiple credit grants. Let each successful frame renew the timeout.
+      const count = Math.min(
+        data.length - offset,
+        BYTES_PER_FRAME,
+        Math.max(1, this.stream.sendCredit),
+      )
+      await this.waitForSend(this.stream.write(data.subarray(offset, offset + count)))
+      this.advance()
+      offset += count
+    }
+  }
+
+  async end(): Promise<void> {
+    await this.waitForSend(this.stream.end())
+    this.advance()
+  }
+
+  private async waitForSend(sent: Promise<void>): Promise<void> {
+    const closed = Promise.withResolvers<void>()
+    const unsubscribe = this.stream.onClose((error) => {
+      if (error) closed.reject(new PortRequestError(error))
+      else closed.resolve()
+    })
+    try {
+      await Promise.race([sent, closed.promise])
+    } finally {
+      unsubscribe()
+    }
+  }
+}
+
+export async function verifyTransferFileUnchanged(
+  handle: FileHandle,
+  snapshot: Stats,
+): Promise<void> {
+  const current = await handle.stat()
+  if (
+    current.size !== snapshot.size ||
+    current.mtimeMs !== snapshot.mtimeMs ||
+    current.ctimeMs !== snapshot.ctimeMs
+  ) {
+    throw new Error('File changed during transfer. Retry the download.')
+  }
 }
 
 function expandAbsoluteOrHomeHostPath(targetPath: string): string | null {
@@ -351,12 +412,6 @@ export class HostFileTransferService {
       request.reject({ code: 'invalid_params', message: 'Target path is not a regular file' })
       return
     }
-    if (offset > info.size) {
-      request.reject({ code: 'invalid_params', message: 'offset exceeds file size' })
-      return
-    }
-    const length = Math.min(requestedLen ?? info.size - offset, info.size - offset)
-
     let handle: FileHandle
     try {
       handle = await open(targetPath, 'r')
@@ -365,50 +420,49 @@ export class HostFileTransferService {
       return
     }
 
-    const stream = request.accept()
-    let cancelled = false
-    stream.onClose(() => {
-      cancelled = true
-    })
-
+    let stream: MuxStream | undefined
     try {
+      const snapshot = await handle.stat()
+      if (!snapshot.isFile()) {
+        request.reject({ code: 'invalid_params', message: 'Target path is not a regular file' })
+        return
+      }
+      if (offset > snapshot.size) {
+        request.reject({ code: 'invalid_params', message: 'offset exceeds file size' })
+        return
+      }
+      const length = Math.min(requestedLen ?? snapshot.size - offset, snapshot.size - offset)
+      stream = request.accept()
+      const progress = new HostTransferProgress(stream)
+
       const ack: PullFileAck = {
         ok: true,
         filename: path.basename(resolved),
-        sizeBytes: info.size,
+        sizeBytes: snapshot.size,
         offset,
         length,
-        mtimeMs: info.mtimeMs,
+        mtimeMs: snapshot.mtimeMs,
       }
-      await stream.write(encodeNdjson(ack))
+      await progress.write(encodeNdjson(ack))
 
       const buf = Buffer.allocUnsafe(BYTES_PER_FRAME)
-      let remaining = length
-      let pos = offset
-      while (remaining > 0 && !cancelled && !stream.closed) {
-        const toRead = Math.min(buf.length, remaining)
-        const { bytesRead } = await handle.read(buf, 0, toRead, pos)
-        if (cancelled || stream.closed) break
+      let sent = 0
+      while (sent < length && !stream.closed) {
+        const toRead = Math.min(buf.length, length - sent)
+        const { bytesRead } = await handle.read(buf, 0, toRead, offset + sent)
+        if (stream.closed) return
         if (bytesRead === 0) {
-          throw new Error(
-            `File ended early while reading (sent ${length - remaining} of ${length} bytes)`,
-          )
+          throw new Error(`File ended early while reading (sent ${sent} of ${length} bytes)`)
         }
-        const chunk = new Uint8Array(bytesRead)
-        chunk.set(buf.subarray(0, bytesRead))
-        await stream.write(chunk)
-        pos += bytesRead
-        remaining -= bytesRead
+        await progress.write(Uint8Array.from(buf.subarray(0, bytesRead)))
+        sent += bytesRead
       }
-      if (!cancelled && !stream.closed) {
-        if (remaining !== 0) {
-          throw new Error(
-            `File ended early while reading (sent ${length - remaining} of ${length} bytes)`,
-          )
-        }
-        await stream.end()
+      if (!stream.closed) {
+        await verifyTransferFileUnchanged(handle, snapshot)
+        await progress.end()
       }
     } catch (error) {
+      if (!stream) throw error
       if (!stream.closed) {
         void stream.cancel({
           code: 'internal',
@@ -496,6 +550,7 @@ export class HostFileTransferService {
       : defaultArchiveFilename(targets.map((t) => t.fsPath))
 
     const stream = request.accept()
+    const progress = new HostTransferProgress(stream)
     stream.onClose(() => abort.abort())
 
     try {
@@ -504,13 +559,13 @@ export class HostFileTransferService {
         archiveName,
         entryCount: entries.length,
       }
-      await stream.write(encodeNdjson(ack))
+      await progress.write(encodeNdjson(ack))
       for await (const chunk of streamZipEntries(entries, abort.signal)) {
         if (abort.signal.aborted || stream.closed) break
-        await stream.write(chunk)
+        await progress.write(chunk)
       }
       if (!abort.signal.aborted && !stream.closed) {
-        await stream.end()
+        await progress.end()
       }
     } catch (error) {
       if (!stream.closed) {
@@ -590,6 +645,7 @@ export class HostFileTransferService {
 
     const partPath = path.join(targetRoot, `.kettu-upload-${transferId}-${randomUUID()}.part`)
     const stream = request.accept()
+    const progress = new HostTransferProgress(stream)
     let handle: TransferWriteHandle | null = null
     const hasher = createHash('sha256')
     let bytesReceived = 0
@@ -635,6 +691,7 @@ export class HostFileTransferService {
             if (upload.failure || signal.aborted) return
             hasher.update(copy)
             bytesWritten += written
+            progress.advance()
             stream.consume(written)
           } catch (err) {
             upload.failure = {
@@ -653,7 +710,7 @@ export class HostFileTransferService {
         finished.resolve()
       })
 
-      await stream.write(encodeNdjson({ ok: true, resumeOffset: 0 } satisfies PushFileAck))
+      await progress.write(encodeNdjson({ ok: true, resumeOffset: 0 } satisfies PushFileAck))
       await finished.promise
       await writeChain
 
@@ -665,9 +722,9 @@ export class HostFileTransferService {
         const frame = encodeNdjson({ done: false, error: code, message })
         // A sender blocked on our credit may never read another frame or send EOF.
         if (!stream.localEnded && stream.sendCredit >= frame.byteLength) {
-          await stream
+          await progress
             .write(frame)
-            .then(() => stream.end())
+            .then(() => progress.end())
             .catch(() => {})
         }
         if (!stream.closed) {
@@ -681,20 +738,20 @@ export class HostFileTransferService {
       if (bytesWritten !== sizeBytes) {
         await closeHandle()
         await rm(partPath, { force: true }).catch(() => {})
-        await stream.write(
+        await progress.write(
           encodeNdjson({ done: false, error: 'size_mismatch', message: 'Incomplete file upload' }),
         )
-        await stream.end()
+        await progress.end()
         return
       }
       const actualSha = hasher.digest('hex')
       if (expectedSha256 && actualSha !== expectedSha256) {
         await closeHandle()
         await rm(partPath, { force: true }).catch(() => {})
-        await stream.write(
+        await progress.write(
           encodeNdjson({ done: false, error: 'checksum_mismatch', message: 'SHA-256 mismatch' }),
         )
-        await stream.end()
+        await progress.end()
         return
       }
 
@@ -705,14 +762,14 @@ export class HostFileTransferService {
       } catch (err) {
         await rm(partPath, { force: true }).catch(() => {})
         if (stream.closed) return
-        await stream.write(
+        await progress.write(
           encodeNdjson({
             done: false,
             error: 'io_error',
             message: err instanceof Error ? err.message : 'Failed to persist uploaded file',
           }),
         )
-        await stream.end()
+        await progress.end()
         return
       }
 
@@ -722,17 +779,17 @@ export class HostFileTransferService {
       } catch (err) {
         await rm(partPath, UPLOAD_RM_RETRY_OPTIONS).catch(() => {})
         if (stream.closed) return
-        await stream.write(
+        await progress.write(
           encodeNdjson({
             done: false,
             error: 'io_error',
             message: err instanceof Error ? err.message : 'Failed to finalize uploaded file',
           }),
         )
-        await stream.end()
+        await progress.end()
         return
       }
-      await stream.write(
+      await progress.write(
         encodeNdjson({
           done: true,
           savedPath: final.savedPath,
@@ -741,7 +798,7 @@ export class HostFileTransferService {
           sha256: actualSha,
         } satisfies PushFileDone),
       )
-      await stream.end()
+      await progress.end()
     } catch (error) {
       cancellation.abort()
       await writeChain

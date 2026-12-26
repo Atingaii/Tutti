@@ -352,7 +352,22 @@ export async function installArchive(options: ArchiveInstallOptions): Promise<In
       }
       await removeTree(target)
     }
-    await renameWithRetry(partial, target, options.platform)
+    try {
+      await renameWithRetry(partial, target, options.platform)
+    } catch (error) {
+      // A concurrent install may have published the same archive since the existence check.
+      const winner = await readRecord(target)
+      if (
+        winner?.version !== record.version ||
+        winner.sha256 !== record.sha256 ||
+        winner.cmd !== record.cmd ||
+        !(await isFile(programPath(target, record.cmd, options.platform)))
+      ) {
+        throw error
+      }
+      await removeTree(partial)
+      return winner
+    }
     const installed = await readRecord(target)
     if (installed?.version !== options.version) {
       throw new Error(t('agent.incompleteInstall', { name: options.version }))

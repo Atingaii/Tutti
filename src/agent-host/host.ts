@@ -7939,9 +7939,10 @@ export class AgentHost {
     await this.sessions.respond(sessionId, requestId, answer, from)
   }
 
-  /** Allow once from a request's notification; a request already answered elsewhere is left. */
+  /** If the request has already ended, let the notification open its session instead. */
   answerPermission(sessionId: string, requestId: string, optionId: string): void {
     void this.respondPermission(sessionId, requestId, { optionId }).catch((error: unknown) => {
+      this.options.send({ type: 'host:notification-answer-failed', sessionId })
       this.diagnostics.log(
         'info',
         `A notification's answer was not taken: ${(error as Error).message}`,

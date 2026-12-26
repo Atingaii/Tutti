@@ -9,28 +9,92 @@ import type * as acp from '@agentclientprotocol/sdk/experimental/v2/unstable'
 import type { TaskLogResult } from '@shared/agent-host'
 import { sliceTextAsTaskLog, type TaskLogReadOptions } from '../agy-task-log'
 
-/** Maximum decoded text retained per terminal so long-running commands stay bounded in memory. */
+/** Maximum UTF-16 code units retained per terminal. */
 const TERMINAL_TEXT_LIMIT = 256 * 1024
+const TERMINAL_BUFFER_BYTES = TERMINAL_TEXT_LIMIT * 2
+const MAX_EXITED_TERMINALS = 32
 /** Tail limit for `AgentConnection.taskOutput` (8 KiB). */
 export const TASK_OUTPUT_BYTES = 8 * 1024
 
-export interface V2TerminalState {
-  readonly terminalId: string
-  command: string | null
-  cwd: string | null
-  size: { cols: number; rows: number } | null
-  exitStatus: { exitCode: number | null; signal: string | null } | null
-  canCancel: boolean
-  startedAt: number
-  endedAt: number | null
-  /** Decoded output text accumulated since the latest snapshot. */
-  text: string
-  /** True when earlier text was trimmed to stay under `TERMINAL_TEXT_LIMIT`. */
-  truncated: boolean
+class TerminalText {
+  private buffer = Buffer.alloc(0)
+  private end = 0
+  private length = 0
+  truncated = false
+
+  append(text: string): void {
+    if (text === '') return
+    this.truncated ||= this.length + text.length * 2 > TERMINAL_BUFFER_BYTES
+    if (text.length > TERMINAL_TEXT_LIMIT) text = text.slice(-TERMINAL_TEXT_LIMIT)
+    const bytes = text.length * 2
+    const length = Math.min(this.length + bytes, TERMINAL_BUFFER_BYTES)
+    if (length > this.buffer.length) {
+      const capacity = Math.min(TERMINAL_BUFFER_BYTES, Math.max(length, this.buffer.length * 2))
+      const next = Buffer.allocUnsafe(capacity)
+      // The buffer only wraps after it reaches its final capacity.
+      this.buffer.copy(next, 0, 0, this.length)
+      this.buffer = next
+      this.end = this.length
+    }
+
+    const first = Math.min(bytes, this.buffer.length - this.end)
+    this.buffer.write(text, this.end, first, 'utf16le')
+    if (first < bytes) this.buffer.write(text.slice(first / 2), 0, 'utf16le')
+    this.end = (this.end + bytes) % this.buffer.length
+    this.length = length
+  }
+
+  replace(text: string | null): void {
+    this.buffer = Buffer.alloc(0)
+    this.end = 0
+    this.length = 0
+    if (text === null) this.truncated = false
+    else this.append(text)
+  }
+
+  toString(): string {
+    const start = this.end - this.length
+    if (start >= 0) return this.buffer.toString('utf16le', start, this.end)
+    return (
+      this.buffer.toString('utf16le', this.buffer.length + start) +
+      this.buffer.toString('utf16le', 0, this.end)
+    )
+  }
+}
+
+export class V2TerminalState {
+  command: string | null = null
+  cwd: string | null = null
+  size: { cols: number; rows: number } | null = null
+  exitStatus: { exitCode: number | null; signal: string | null } | null = null
+  canCancel = false
+  endedAt: number | null = null
   /** Tool call IDs referencing this terminal through a `terminal` ToolCallContent item. */
-  readonly toolCallIds: Set<string>
-  meta: Record<string, unknown> | null
-  decoder: InstanceType<typeof TextDecoder>
+  readonly toolCallIds = new Set<string>()
+  meta: Record<string, unknown> | null = null
+  decoder = new TextDecoder('utf-8', { fatal: false })
+  private readonly output = new TerminalText()
+
+  constructor(
+    readonly terminalId: string,
+    readonly startedAt: number,
+  ) {}
+
+  get text(): string {
+    return this.output.toString()
+  }
+
+  get truncated(): boolean {
+    return this.output.truncated
+  }
+
+  appendOutput(text: string): void {
+    this.output.append(text)
+  }
+
+  replaceOutput(text: string | null): void {
+    this.output.replace(text)
+  }
 }
 
 /**
@@ -83,45 +147,43 @@ export interface TerminalChunkResult {
   appended: string
 }
 
+interface SessionTerminals {
+  active: Map<string, V2TerminalState>
+  exited: Map<string, V2TerminalState>
+}
+
 /** Tracks ACP v2 agent-owned display terminals per session. */
 export class V2TerminalTracker {
-  private readonly sessions = new Map<string, Map<string, V2TerminalState>>()
+  private readonly sessions = new Map<string, SessionTerminals>()
 
-  private sessionMap(sessionId: string): Map<string, V2TerminalState> {
-    let map = this.sessions.get(sessionId)
-    if (!map) {
-      map = new Map()
-      this.sessions.set(sessionId, map)
+  private sessionTerminals(sessionId: string): SessionTerminals {
+    let session = this.sessions.get(sessionId)
+    if (!session) {
+      session = { active: new Map(), exited: new Map() }
+      this.sessions.set(sessionId, session)
     }
-    return map
+    return session
   }
 
   private ensure(sessionId: string, terminalId: string, now: number): V2TerminalState {
-    const map = this.sessionMap(sessionId)
-    let state = map.get(terminalId)
-    if (!state) {
-      state = {
-        terminalId,
-        command: null,
-        cwd: null,
-        size: null,
-        exitStatus: null,
-        canCancel: false,
-        startedAt: now,
-        endedAt: null,
-        text: '',
-        truncated: false,
-        toolCallIds: new Set(),
-        meta: null,
-        decoder: new TextDecoder('utf-8', { fatal: false }),
-      }
-      map.set(terminalId, state)
-    }
+    const existing = this.get(sessionId, terminalId)
+    if (existing) return existing
+    const state = new V2TerminalState(terminalId, now)
+    this.sessionTerminals(sessionId).active.set(terminalId, state)
     return state
   }
 
   get(sessionId: string, terminalId: string): V2TerminalState | undefined {
-    return this.sessions.get(sessionId)?.get(terminalId)
+    const session = this.sessions.get(sessionId)
+    if (!session) return undefined
+    const active = session.active.get(terminalId)
+    if (active) return active
+    const exited = session.exited.get(terminalId)
+    if (exited) {
+      session.exited.delete(terminalId)
+      session.exited.set(terminalId, exited)
+    }
+    return exited
   }
 
   /** Associates a tool call with a terminal so output updates can mirror to its entry. */
@@ -145,15 +207,24 @@ export class V2TerminalTracker {
       state.size = update.size ? { cols: update.size.cols, rows: update.size.rows } : null
     }
     if (update.exitStatus !== undefined) {
+      const session = this.sessionTerminals(sessionId)
       if (update.exitStatus === null) {
         state.exitStatus = null
         state.endedAt = null
+        if (session.exited.delete(state.terminalId)) session.active.set(state.terminalId, state)
       } else {
         state.exitStatus = {
           exitCode: update.exitStatus.exitCode ?? null,
           signal: update.exitStatus.signal ?? null,
         }
         state.endedAt ??= now
+        if (session.active.delete(state.terminalId)) {
+          session.exited.set(state.terminalId, state)
+          if (session.exited.size > MAX_EXITED_TERMINALS) {
+            const oldest = session.exited.keys().next()
+            if (!oldest.done) session.exited.delete(oldest.value)
+          }
+        }
       }
     }
     if (update.capabilities !== undefined) {
@@ -166,12 +237,11 @@ export class V2TerminalTracker {
       outputReplaced = true
       state.decoder = new TextDecoder('utf-8', { fatal: false })
       if (update.output === null) {
-        state.text = ''
-        state.truncated = false
+        state.replaceOutput(null)
       } else {
         const bytes = decodeBase64(update.output.data)
         const decoded = sanitizeTerminalText(state.decoder.decode(bytes, { stream: true }))
-        this.setText(state, decoded)
+        state.replaceOutput(decoded)
       }
     }
     return { state, outputReplaced }
@@ -182,9 +252,7 @@ export class V2TerminalTracker {
     const state = this.ensure(sessionId, chunk.terminalId, now)
     const bytes = decodeBase64(chunk.data)
     const appended = sanitizeTerminalText(state.decoder.decode(bytes, { stream: true }))
-    if (appended !== '') {
-      this.setText(state, state.text + appended)
-    }
+    state.appendOutput(appended)
     return { state, appended }
   }
 
@@ -192,9 +260,10 @@ export class V2TerminalTracker {
   readTail(sessionId: string, terminalId: string): { output: string; truncated: boolean } | null {
     const state = this.get(sessionId, terminalId)
     if (!state) return null
-    const buf = Buffer.from(state.text, 'utf8')
+    const text = state.text
+    const buf = Buffer.from(text, 'utf8')
     if (buf.length <= TASK_OUTPUT_BYTES) {
-      return { output: state.text, truncated: state.truncated }
+      return { output: text, truncated: state.truncated }
     }
     const tail = buf.subarray(buf.length - TASK_OUTPUT_BYTES).toString('utf8')
     return { output: tail, truncated: true }
@@ -224,14 +293,5 @@ export class V2TerminalTracker {
 
   clearAll(): void {
     this.sessions.clear()
-  }
-
-  private setText(state: V2TerminalState, text: string): void {
-    if (text.length > TERMINAL_TEXT_LIMIT) {
-      state.text = text.slice(text.length - TERMINAL_TEXT_LIMIT)
-      state.truncated = true
-    } else {
-      state.text = text
-    }
   }
 }

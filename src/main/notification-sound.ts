@@ -3,7 +3,8 @@
 // native audio utility so background and windowless notifications stay audible.
 
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
-import { mkdir, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from 'electron'
@@ -204,14 +205,27 @@ export class NotificationSoundPlayer {
     const dir = this.cacheDir()
     await mkdir(dir, { recursive: true })
     const filePath = join(dir, `kettu-sound-${preset}-v${NOTIFICATION_SOUND_VERSION}.wav`)
+    const bytes = synthesizeNotificationSoundWav(preset)
     try {
       const info = await stat(filePath)
-      if (info.isFile() && info.size > 44) return filePath
+      if (
+        info.isFile() &&
+        info.size === bytes.byteLength &&
+        (await readFile(filePath)).equals(bytes)
+      ) {
+        return filePath
+      }
     } catch {
-      // Missing or unreadable cache file: synthesize and write fresh bytes below.
+      // Regenerate a missing or incomplete cache entry.
     }
-    const bytes = synthesizeNotificationSoundWav(preset)
-    await writeFile(filePath, bytes)
+    const temp = `${filePath}.${randomUUID()}.tmp`
+    try {
+      await writeFile(temp, bytes, { flag: 'wx' })
+      await rename(temp, filePath)
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => {})
+      throw error
+    }
     return filePath
   }
 

@@ -231,6 +231,7 @@ export interface AgentHostDeps {
   /** 处理插件发起的远程数据原语调用（`remote.*`）。 */
   pluginRemote?: (pluginId: string, call: PluginRemoteCall) => Promise<PluginRemoteAnswer>
   onAttention(message: Extract<HostToMain, { type: 'host:attention' }>): void
+  onNotificationAnswerFailed?(sessionId: string): void
   onSound?(scenario: NotificationSoundScenario): void
   /** What waits for the user by session, and a session seen, for the devices' notifications. */
   onWaiting?(sessions: Record<string, string[]>): void
@@ -747,8 +748,8 @@ export class AgentHost {
   }
 
   /** Allow once from a request's notification, which the host answers as its own window would. */
-  answerPermission(sessionId: string, requestId: string, optionId: string): void {
-    this.host.post({ type: 'host:permission-answer', sessionId, requestId, optionId })
+  answerPermission(sessionId: string, requestId: string, optionId: string): boolean {
+    return this.host.post({ type: 'host:permission-answer', sessionId, requestId, optionId })
   }
 
   /** The computer slept or woke, for the routines' schedule timer. */
@@ -1701,6 +1702,11 @@ export class AgentHost {
       }
       case 'host:attention':
         this.deps.onAttention(message)
+        break
+      case 'host:notification-answer-failed':
+        if (typeof message.sessionId === 'string' && message.sessionId) {
+          this.deps.onNotificationAnswerFailed?.(message.sessionId)
+        }
         break
       case 'host:sound':
         if (isNotificationSoundScenario(message.scenario)) this.deps.onSound?.(message.scenario)

@@ -122,6 +122,15 @@ function place(message: unknown, path: unknown, buffer: ArrayBuffer): unknown {
   return message
 }
 
+// A bad handler must not strand the remaining frames or prevent another client's cleanup.
+function deliver<T>(listener: (value: T) => void, value: T): void {
+  try {
+    listener(value)
+  } catch {
+    console.error('A local socket listener failed')
+  }
+}
+
 /** The port on one end of a connected socket. */
 export function socketPort<Out = unknown>(socket: Socket): PortChannel<Out> {
   const chunks: Buffer[] = []
@@ -182,7 +191,7 @@ export function socketPort<Out = unknown>(socket: Socket): PortChannel<Out> {
       } catch {
         return fail()
       }
-      if (listener) listener(message)
+      if (listener) deliver(listener, message)
       else waiting.push(message)
       if (!open) return
     }
@@ -192,7 +201,7 @@ export function socketPort<Out = unknown>(socket: Socket): PortChannel<Out> {
   socket.on('close', () => {
     open = false
     closed = true
-    for (const notify of closeListeners.splice(0)) notify()
+    for (const notify of closeListeners.splice(0)) deliver(notify, undefined)
   })
 
   return {
@@ -201,10 +210,10 @@ export function socketPort<Out = unknown>(socket: Socket): PortChannel<Out> {
     },
     onMessage: (next) => {
       listener = next
-      for (const message of waiting.splice(0)) next(message)
+      for (const message of waiting.splice(0)) deliver(next, message)
     },
     onClose: (next) => {
-      if (closed) queueMicrotask(next)
+      if (closed) queueMicrotask(() => deliver(next, undefined))
       else closeListeners.push(next)
     },
     close: () => {

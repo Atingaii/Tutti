@@ -31,7 +31,7 @@ import {
   isSafeAgyAppDataDir,
   isSafeAgySessionId,
 } from '../../acp/agy-store'
-import { normalizeLocalPath } from '../../paths'
+import { normalizeLocalPath, pathKey } from '../../paths'
 import { eachLine, openLog, resumeOffset, tailHash, unchanged, type OpenedLog } from '../lines'
 import {
   normalizeModel,
@@ -81,6 +81,11 @@ interface GeminiBaseEntry {
 interface ProductRoot {
   agentId: AgentId
   root: string
+}
+
+interface ScanDirectory {
+  agentId: AgentId
+  dir: string
 }
 
 function pathModule(platform: Platform): path.PlatformPath {
@@ -304,6 +309,24 @@ async function productRoots(
   rawRoots.push(...(await thirdPartyRoots(env, home, platform)))
   rawRoots.push(...expandExtraRootsSync(extraPaths, home, platform))
   return dedupeProductRoots(rawRoots, platform)
+}
+
+async function scanDirectories(
+  roots: readonly ProductRoot[],
+  name: 'conversations' | 'brain',
+  platform: Platform,
+): Promise<Iterable<ScanDirectory>> {
+  const p = pathModule(platform)
+  const directories = new Map<string, ScanDirectory>()
+  for (const { agentId, root } of roots) {
+    const dir = p.join(root, name)
+    const resolved = p.resolve(dir)
+    const key = pathKey(await realpath(resolved).catch(() => resolved), platform)
+    // The last alias owns the imported rows. Keep its path for existing cursors.
+    directories.delete(key)
+    directories.set(key, { agentId, dir })
+  }
+  return directories.values()
 }
 
 function isMissing(error: unknown): boolean {
@@ -1588,8 +1611,8 @@ export const antigravityReader: LogReader = {
     const dbSessionsWithUsage = new Set<string>()
 
     // 1. 收集各产品目录下已就绪的 conversations/*.db 文件。
-    for (const { agentId, root } of roots) {
-      const convDir = path.join(root, 'conversations')
+    const conversations = await scanDirectories(roots, 'conversations', context.platform)
+    for (const { agentId, dir: convDir } of conversations) {
       const entries = await safeReaddir(convDir, context.log)
       if (entries !== null) foundAnyRoot = true
       if (!entries) continue
@@ -1686,9 +1709,9 @@ export const antigravityReader: LogReader = {
 
     // 2. 对没有可用或未产出用量的 `.db` 会话，回退检查 brain/<id>/.system_generated/logs/transcript.jsonl。
     const pendingTranscripts: PendingTranscript[] = []
-    for (const { agentId, root } of roots) {
+    const brains = await scanDirectories(roots, 'brain', context.platform)
+    for (const { agentId, dir: brainDir } of brains) {
       if (context.signal.aborted) break
-      const brainDir = path.join(root, 'brain')
       const entries = await safeReaddir(brainDir, context.log)
       if (entries !== null) foundAnyRoot = true
       if (!entries) continue

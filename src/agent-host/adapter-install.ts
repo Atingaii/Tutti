@@ -250,6 +250,9 @@ function stopTree(
   void exited.then(() => clearTimeout(timer))
 }
 
+// Query results are parsed as a whole. Never present a partial document as a complete result.
+const MAX_STDOUT_CHARS = 1024 * 1024
+
 /** Runs a tool such as npm or brew to its end, its time limit, or the signal's abort. */
 export function runProgram(options: ProgramOptions): Promise<ProgramRun> {
   const { platform } = options
@@ -262,6 +265,7 @@ export function runProgram(options: ProgramOptions): Promise<ProgramRun> {
   })
   const output = new TextRing(16 * 1024)
   let stdout = ''
+  let overflow = false
   let timedOut = false
   let aborted = false
   return new Promise((resolve) => {
@@ -295,7 +299,10 @@ export function runProgram(options: ProgramOptions): Promise<ProgramRun> {
       options.onOutput?.(text)
     }
     child.stdout.setEncoding('utf8').on('data', (text: string) => {
-      stdout += text
+      if (!overflow) {
+        overflow = stdout.length + text.length > MAX_STDOUT_CHARS
+        stdout = overflow ? '' : stdout + text
+      }
       take(text)
     })
     child.stderr.setEncoding('utf8').on('data', take)

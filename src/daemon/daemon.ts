@@ -87,6 +87,7 @@ import { SettingsStore } from '../main/settings'
 import { answerSettingsCall } from '../main/settings-call'
 import { answerThemeCall } from '../main/theme-call'
 import {
+  changeDaemonSettings,
   flushDaemonSettings,
   requireWritableDaemonSettings,
   saveDaemonSettings,
@@ -288,15 +289,14 @@ async function launchDaemon(
   let relaySelected = false
   // Set once the settings and the keys are read: checks the owner's relay and switches to it.
   let ownRelay: ((input: OwnRelayInput) => Promise<OwnRelayCheck>) | null = null
-  const useOwn = (input: OwnRelayInput): Promise<OwnRelayCheck> => {
+  const useOwn = async (input: OwnRelayInput): Promise<OwnRelayCheck> => {
     if (workspace) throw new ControlError('unavailable', 'The workspace manages this relay')
     if (lifetime.stopping) throw new ControlError('unavailable', 'The daemon is stopping')
     if (!ownRelay) throw new ControlError('unavailable', 'The daemon is starting')
-    requireWritableDaemonSettings(settings)
-    return ownRelay(input).then(async (result) => {
-      if (result.ok) await flushDaemonSettings(settings)
-      return result
-    })
+    await requireWritableDaemonSettings(settings)
+    const result = await ownRelay(input)
+    if (result.ok) await flushDaemonSettings(settings)
+    return result
   }
   // Only the connection that opened a code may answer for it.
   const codeOwners = new Map<number, ControlConnection>()
@@ -432,9 +432,12 @@ async function launchDaemon(
     },
     'direct.port': async ({ port }) => {
       const running = starting()
-      const before = running.directStatus()
-      const samePort = port === settings.get().remote.direct.port
-      await saveDaemonSettings(settings, { remote: { direct: { port } } })
+      const { before, samePort } = await changeDaemonSettings(settings, () => {
+        const before = running.directStatus()
+        const samePort = port === settings.get().remote.direct.port
+        settings.update({ remote: { direct: { port } } })
+        return { before, samePort }
+      })
       if (samePort) {
         if (before?.state === 'listening') return directReport()
         running.retryDirect()
@@ -444,24 +447,31 @@ async function launchDaemon(
     },
     'direct.add': async (address) => {
       starting()
-      const own = settings.get().remote.direct.addresses
-      if (own.some((kept) => addressKey(kept) === addressKey(address))) {
-        throw new ControlError('invalid_params', 'This address is already in the list')
-      }
-      if (own.length >= MAX_OWN_ADDRESSES) {
-        throw new ControlError('invalid_params', `You can add up to ${MAX_OWN_ADDRESSES} addresses`)
-      }
-      await saveDaemonSettings(settings, { remote: { direct: { addresses: [...own, address] } } })
+      await changeDaemonSettings(settings, () => {
+        const own = settings.get().remote.direct.addresses
+        if (own.some((kept) => addressKey(kept) === addressKey(address))) {
+          throw new ControlError('invalid_params', 'This address is already in the list')
+        }
+        if (own.length >= MAX_OWN_ADDRESSES) {
+          throw new ControlError(
+            'invalid_params',
+            `You can add up to ${MAX_OWN_ADDRESSES} addresses`,
+          )
+        }
+        settings.update({ remote: { direct: { addresses: [...own, address] } } })
+      })
       return directReport()
     },
     'direct.remove': async (address) => {
       starting()
-      const own = settings.get().remote.direct.addresses
-      const kept = own.filter((entry) => addressKey(entry) !== addressKey(address))
-      if (kept.length === own.length) {
-        throw new ControlError('not_found', 'This address is not in the list')
-      }
-      await saveDaemonSettings(settings, { remote: { direct: { addresses: kept } } })
+      await changeDaemonSettings(settings, () => {
+        const own = settings.get().remote.direct.addresses
+        const kept = own.filter((entry) => addressKey(entry) !== addressKey(address))
+        if (kept.length === own.length) {
+          throw new ControlError('not_found', 'This address is not in the list')
+        }
+        settings.update({ remote: { direct: { addresses: kept } } })
+      })
       return directReport()
     },
     'direct.web': async ({ enabled }) => {
@@ -570,16 +580,22 @@ async function launchDaemon(
     },
     'mcp.external.set': async (patch) => {
       const running = starting()
-      const previous = resolveExternalMcpSettings(settings.get().mcp.kettu.external)
+      let previous = resolveExternalMcpSettings(settings.get().mcp.kettu.external)
       if (Object.keys(patch).length > 0) {
-        const save = saveDaemonSettings(settings, { mcp: { kettu: { external: patch } } })
-        const applied = settings.get().mcp.kettu.external
+        let rollback: (() => void) | undefined
         try {
-          await save
+          await changeDaemonSettings(settings, () => {
+            previous = resolveExternalMcpSettings(settings.get().mcp.kettu.external)
+            settings.update({ mcp: { kettu: { external: patch } } })
+            const applied = settings.get().mcp.kettu.external
+            rollback = () => {
+              if (settings.get().mcp.kettu.external === applied) {
+                settings.update({ mcp: { kettu: { external: previous } } })
+              }
+            }
+          })
         } catch (error) {
-          if (!settings.cannotSaveReason && settings.get().mcp.kettu.external === applied) {
-            settings.update({ mcp: { kettu: { external: previous } } })
-          }
+          rollback?.()
           throw error
         }
       }

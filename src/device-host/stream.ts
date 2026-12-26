@@ -57,6 +57,7 @@ export class FrameFanout {
   }
 
   add(port: string): void {
+    if (this.watchers.has(port)) return
     const watcher: Watcher = { acked: this.seq, sent: this.seq, unacked: [], waiting: true }
     this.watchers.set(port, watcher)
     if (this.description) this.send(port, watcher, this.description)

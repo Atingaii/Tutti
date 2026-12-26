@@ -1418,15 +1418,15 @@ async function start(): Promise<void> {
         if (island.shows(message)) {
           playAttentionSound(message, settings.get())
         } else {
-          notifyAttention(message, settings.get(), (sessionId, requestId, optionId) => {
-            agentHost.answerPermission(sessionId, requestId, optionId)
-            return true
-          })
+          notifyAttention(message, settings.get(), (sessionId, requestId, optionId) =>
+            agentHost.answerPermission(sessionId, requestId, optionId),
+          )
         }
       }
       hostAdmin?.attention(message)
       remoteHost.attention(message)
     },
+    onNotificationAnswerFailed: (sessionId) => sendCommand({ kind: 'open-session', sessionId }),
     onSound: (scenario) => playScenarioSound(scenario, settings.get()),
     onWaiting: (sessions) => remoteHost.setWaiting(sessions),
     onLiveActivity: (activity) => remoteHost.setLiveActivity(activity),

@@ -28,8 +28,9 @@ export function watchRequests(
 ): Promise<number> {
   return new Promise((resolve, reject) => {
     let settled = false
-    let prompting = false
     let activeId: number | null = null
+    type Confirmation = Extract<DiscoveryRequestEvent['request'], { state: 'confirm' }>
+    const queued = new Map<number, Confirmation>()
     let addedCount = 0
     const seen = new Set<number>()
     const closed = new Set<number>()
@@ -50,11 +51,7 @@ export function watchRequests(
       reject(error)
     }
 
-    const promptRequest = async (
-      requestId: number,
-      request: Extract<DiscoveryRequestEvent['request'], { state: 'confirm' }>,
-    ): Promise<void> => {
-      prompting = true
+    const promptRequest = async (requestId: number, request: Confirmation): Promise<void> => {
       activeId = requestId
       const { device, code, deviceConfirmed } = request
       terminal.write(
@@ -66,59 +63,67 @@ export function watchRequests(
           (device.known ? 'This device was added before.\n' : '') +
           '\n',
       )
-      try {
-        const answer = await terminal.ask('Add this device? [y/N] ')
-        if (settled) return
-        if (answer === null) {
-          finish(addedCount > 0 ? 0 : 1, '\nStopped watching.')
-          return
-        }
-        if (closed.has(requestId)) {
-          terminal.write('That request ended before it was answered.\n')
-          return
-        }
-        if (!/^y(es)?$/i.test(answer.trim())) {
-          const outcome = await client.call('requests.answer', {
-            requestId,
-            add: false,
-            name: '',
-          })
-          if (outcome === 'gone') {
-            terminal.write('The request was already answered or ended.\n')
-          } else {
-            terminal.write(`Turned down ${device.name}.\n`)
-          }
-          return
-        }
-        const typed = await terminal.ask('Name: ', device.name)
-        if (settled) return
-        if (typed === null) {
-          finish(addedCount > 0 ? 0 : 1, '\nStopped watching.')
-          return
-        }
-        if (closed.has(requestId)) {
-          terminal.write('That request ended before it was answered.\n')
-          return
-        }
-        const name = normalizeDeviceName(typed) ?? device.name
-        // Record before sending `requests.answer` because the daemon may emit `closed` (`added`)
-        // before the RPC response resolves when the device already confirmed the code.
-        approved.set(requestId, name)
-        const outcome = await client.call('requests.answer', { requestId, add: true, name })
+      const answer = await terminal.ask('Add this device? [y/N] ')
+      if (settled) return
+      if (answer === null) {
+        finish(addedCount > 0 ? 0 : 1, '\nStopped watching.')
+        return
+      }
+      if (closed.has(requestId)) {
+        terminal.write('That request ended before it was answered.\n')
+        return
+      }
+      if (!/^y(es)?$/i.test(answer.trim())) {
+        const outcome = await client.call('requests.answer', {
+          requestId,
+          add: false,
+          name: '',
+        })
         if (outcome === 'gone') {
-          approved.delete(requestId)
           terminal.write('The request was already answered or ended.\n')
-          return
+        } else {
+          terminal.write(`Turned down ${device.name}.\n`)
         }
-        if (settled || closed.has(requestId)) return
-        terminal.write(
-          deviceConfirmed
-            ? `Adding ${name}…\n`
-            : `Approved ${name}. Waiting for ${device.name} to confirm the code…\n`,
-        )
+        return
+      }
+      const typed = await terminal.ask('Name: ', device.name)
+      if (settled) return
+      if (typed === null) {
+        finish(addedCount > 0 ? 0 : 1, '\nStopped watching.')
+        return
+      }
+      if (closed.has(requestId)) {
+        terminal.write('That request ended before it was answered.\n')
+        return
+      }
+      const name = normalizeDeviceName(typed) ?? device.name
+      // Record before sending `requests.answer` because the daemon may emit `closed` (`added`)
+      // before the RPC response resolves when the device already confirmed the code.
+      approved.set(requestId, name)
+      const outcome = await client.call('requests.answer', { requestId, add: true, name })
+      if (outcome === 'gone') {
+        approved.delete(requestId)
+        terminal.write('The request was already answered or ended.\n')
+        return
+      }
+      if (settled || closed.has(requestId)) return
+      terminal.write(
+        deviceConfirmed
+          ? `Adding ${name}…\n`
+          : `Approved ${name}. Waiting for ${device.name} to confirm the code…\n`,
+      )
+    }
+
+    const promptQueued = async (): Promise<void> => {
+      try {
+        for (const [id, request] of queued) {
+          if (settled) return
+          queued.delete(id)
+          seen.add(id)
+          await promptRequest(id, request)
+        }
       } finally {
-        if (activeId === requestId) activeId = null
-        prompting = false
+        activeId = null
       }
     }
 
@@ -127,8 +132,9 @@ export function watchRequests(
       alreadyAdded = false,
       addedName?: string,
     ): void => {
-      if (settled) return
+      if (settled || closed.has(event.requestId)) return
       if (event.request.state === 'closed') {
+        queued.delete(event.requestId)
         closed.add(event.requestId)
         const approvedName = approved.get(event.requestId)
         approved.delete(event.requestId)
@@ -145,15 +151,16 @@ export function watchRequests(
         return
       }
       if (alreadyAdded) {
+        queued.delete(event.requestId)
         seen.add(event.requestId)
         const name = addedName ?? event.request.device.name
         approved.set(event.requestId, name)
         terminal.write(`Already approved ${name}; waiting for it to confirm the code…\n`)
         return
       }
-      if (seen.has(event.requestId) || prompting) return
-      seen.add(event.requestId)
-      void promptRequest(event.requestId, event.request).catch(fail)
+      if (seen.has(event.requestId)) return
+      queued.set(event.requestId, event.request)
+      if (activeId === null) void promptQueued().catch(fail)
     }
 
     signal.addEventListener(

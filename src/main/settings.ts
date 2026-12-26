@@ -131,7 +131,7 @@ export async function inspectSettingsFile(userDataPath: string) {
   return { read, loaded, warning }
 }
 
-/** Owns settings.json: read once at startup, validated on every change, written atomically. */
+/** Owns settings.json: loaded at startup, validated on every change, written atomically. */
 export class SettingsStore {
   private readonly listeners = new Set<SettingsListener>()
   private runtimePort?: number
@@ -150,7 +150,7 @@ export class SettingsStore {
     const path = join(userDataPath, 'settings.json')
     const { read, loaded, warning } = await inspectSettingsFile(userDataPath)
     if (read.kind === 'missing') {
-      return new SettingsStore(loaded.settings, writer())
+      return new SettingsStore(loaded.settings, writer(null))
     }
     if (read.kind === 'unreadable') loaded.problems.push(read.reason)
     // A file saved before the first start was recorded belongs to a host already set up by hand.
@@ -250,7 +250,6 @@ export class SettingsStore {
         migratedFigmaMcp = true
       }
     }
-    const store = new SettingsStore(settings, writer())
     if (loaded.problems.length > 0) {
       log.warn(`settings.json is invalid: ${loaded.problems.join('; ')}`)
       try {
@@ -263,8 +262,13 @@ export class SettingsStore {
           'Could not move the invalid settings.json aside. Changes cannot be saved.',
         )
       }
-      store.save()
-    } else if (
+    }
+    const store = new SettingsStore(
+      settings,
+      writer(loaded.problems.length === 0 && read.kind === 'ok' ? read.contents : null),
+    )
+    if (
+      loaded.problems.length > 0 ||
       settings !== loaded.settings ||
       needsRegistration ||
       needsDirect ||
@@ -278,8 +282,8 @@ export class SettingsStore {
     if (needsRegistration) await store.flush()
     return store
 
-    function writer(): JsonFileWriter {
-      return new JsonFileWriter(path, log)
+    function writer(contents: Buffer | null): JsonFileWriter {
+      return new JsonFileWriter(path, log, undefined, undefined, contents)
     }
   }
 
@@ -369,6 +373,10 @@ export class SettingsStore {
   onChange(listener: SettingsListener): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  async assertFileUnchanged(): Promise<void> {
+    await this.writer?.assertUnchanged()
   }
 
   async flush(options?: { throwOnError?: boolean }): Promise<void> {

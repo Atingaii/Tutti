@@ -2487,7 +2487,7 @@ class DeviceSession {
       const ownedHandle = handle
       handle = null
       const { stream, finished } = this.downloads.open(
-        fileSource(ownedHandle, range.offset, length),
+        fileSource(ownedHandle, range.offset, length, statInfo),
       )
       streaming = true
       void finished.then(() => this.fileReads--)

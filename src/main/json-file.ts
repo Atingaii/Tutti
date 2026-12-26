@@ -1,23 +1,24 @@
-import { mkdir, open, readFile, rename } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { describeError, type Logger } from './log'
 
 export type JsonReadResult =
   | { kind: 'missing' }
-  | { kind: 'ok'; value: unknown }
+  | { kind: 'ok'; value: unknown; contents: Buffer }
   | { kind: 'unreadable'; reason: string; invalidJson?: true }
 
 /** Reads and parses a JSON file. A missing file is not an error; a malformed one is reported. */
 export async function readJsonFile(path: string): Promise<JsonReadResult> {
-  let text: string
+  let contents: Buffer
   try {
-    text = await readFile(path, 'utf8')
+    contents = await readFile(path)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }
     return { kind: 'unreadable', reason: describeError(error) }
   }
   try {
-    return { kind: 'ok', value: JSON.parse(text) as unknown }
+    return { kind: 'ok', value: JSON.parse(contents.toString('utf8')) as unknown, contents }
   } catch (error) {
     return {
       kind: 'unreadable',
@@ -37,33 +38,60 @@ export async function quarantineFile(path: string, now = Date.now()): Promise<st
 
 const RENAME_RETRIES = 5
 
+export class JsonFileConflictError extends Error {}
+
+async function assertFileUnchanged(path: string, expected: Buffer | null): Promise<void> {
+  let contents: Buffer | null
+  try {
+    contents = await readFile(path)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    contents = null
+  }
+  if (expected === null ? contents !== null : !contents?.equals(expected)) {
+    throw new JsonFileConflictError(`${basename(path)} changed outside Tutti`)
+  }
+}
+
 /**
- * Writes through `<file>.tmp`, fsync and rename, so a crash mid-write keeps the previous file.
+ * Writes through a temporary file, fsync and rename, so a crash mid-write keeps the previous file.
  * With `mode`, as 0o600 for a file only the user may read, the file has it before any data does.
  */
-export async function writeFileAtomic(path: string, data: string, mode?: number): Promise<void> {
+export async function writeFileAtomic(
+  path: string,
+  data: string,
+  mode?: number,
+  expectedContents?: Buffer | null,
+): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
-  const temporary = `${path}.tmp`
-  const handle = await open(temporary, 'w', mode)
+  const guarded = expectedContents !== undefined
+  const temporary = guarded ? `${path}.${randomUUID()}.tmp` : `${path}.tmp`
+  const handle = await open(temporary, guarded ? 'wx' : 'w', mode)
   try {
-    // A temporary file left by a crash keeps its own mode, which open does not change.
-    if (mode !== undefined) await handle.chmod(mode)
-    await handle.writeFile(data, 'utf8')
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-  for (let attempt = 0; ; attempt++) {
     try {
-      await rename(temporary, path)
-      return
-    } catch (error) {
-      // Windows refuses the rename while a scanner or indexer briefly holds the target open.
-      const code = (error as NodeJS.ErrnoException).code
-      const transient = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
-      if (!transient || attempt >= RENAME_RETRIES) throw error
-      await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)))
+      // A temporary file left by a crash keeps its own mode, which open does not change.
+      if (mode !== undefined) await handle.chmod(mode)
+      await handle.writeFile(data, 'utf8')
+      await handle.sync()
+    } finally {
+      await handle.close()
     }
+    for (let attempt = 0; ; attempt++) {
+      if (guarded) await assertFileUnchanged(path, expectedContents)
+      try {
+        await rename(temporary, path)
+        return
+      } catch (error) {
+        // Windows refuses the rename while a scanner or indexer briefly holds the target open.
+        const code = (error as NodeJS.ErrnoException).code
+        const transient = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
+        if (!transient || attempt >= RENAME_RETRIES) throw error
+        await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)))
+      }
+    }
+  } catch (error) {
+    if (guarded) await rm(temporary, { force: true }).catch(() => {})
+    throw error
   }
 }
 
@@ -87,6 +115,7 @@ export class JsonFileWriter {
     private readonly log: Logger,
     private readonly delayMs = 500,
     private readonly retryMs = 5_000,
+    private expectedContents?: Buffer | null,
   ) {}
 
   schedule(value: unknown): void {
@@ -108,6 +137,18 @@ export class JsonFileWriter {
     if (options?.throwOnError && this.writeError) throw this.writeError
   }
 
+  async assertUnchanged(): Promise<void> {
+    if (this.expectedContents === undefined) return
+    while (this.running) await this.running
+    const check = assertFileUnchanged(this.path, this.expectedContents)
+    this.running = check
+      .catch(() => {})
+      .finally(() => {
+        this.running = null
+      })
+    await check
+  }
+
   private async drain(): Promise<void> {
     while (this.running) await this.running
     const pending = this.pending
@@ -117,9 +158,11 @@ export class JsonFileWriter {
       clearTimeout(this.retryTimer)
       this.retryTimer = null
     }
-    this.running = writeFileAtomic(this.path, `${JSON.stringify(pending.value, null, 2)}\n`)
+    const data = `${JSON.stringify(pending.value, null, 2)}\n`
+    this.running = writeFileAtomic(this.path, data, undefined, this.expectedContents)
       .then(
         () => {
+          if (this.expectedContents !== undefined) this.expectedContents = Buffer.from(data)
           this.failures = 0
           this.writeError = null
         },

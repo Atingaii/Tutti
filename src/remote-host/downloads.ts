@@ -2,12 +2,14 @@
 // media files it reads. Each goes a frame at a time, so the channel's JSON slips in between, and
 // waits while the transport holds more than a little, so a device that stops reading stops it.
 
+import type { Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import { words } from '@shared/hosts-text'
 import type { PortError } from '@shared/port-rpc'
 import { BYTES_PER_FRAME, type Channel } from '@shared/remote/channel'
 import type { StreamCancel, StreamEnd } from '@shared/remote/streams'
 import type { Transport } from '@shared/remote/transport'
+import { verifyTransferFileUnchanged } from './file-transfer'
 import { isZipGrownError } from './zip-stream'
 
 /** What the transport may hold before a stream waits for it to drain. */
@@ -56,7 +58,12 @@ export function bytesSource(data: Uint8Array): DownloadSource {
 }
 
 /** `length` bytes of an open file from `start`, read as they go; the file closes with it. */
-export function fileSource(handle: FileHandle, start: number, length: number): DownloadSource {
+export function fileSource(
+  handle: FileHandle,
+  start: number,
+  length: number,
+  snapshot?: Stats,
+): DownloadSource {
   return {
     size: length,
     read: async (offset, count) => {
@@ -72,6 +79,8 @@ export function fileSource(handle: FileHandle, start: number, length: number): D
         if (bytesRead === 0) break
         filled += bytesRead
       }
+      if (snapshot && offset + filled === length)
+        await verifyTransferFileUnchanged(handle, snapshot)
       return buffer.subarray(0, filled)
     },
     close: () => handle.close(),

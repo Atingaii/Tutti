@@ -703,6 +703,8 @@ export function checkThemeText(text: string, file = 'theme.json'): ThemeReadResu
 
 const SHA256 = /^[0-9a-f]{64}$/
 const DOWNLOAD_PARALLEL = 4
+// Icon packs can contain hundreds of small files, each fetched in a separate round trip.
+const LARGE_THEME_PARALLEL = 8
 
 /** Checks files downloaded from a Marketplace theme listing as a package, zip, or single JSON. */
 async function checkMarketplaceThemeFiles(
@@ -1785,9 +1787,9 @@ export class ThemeStore {
         downloaded[index] = { path: file.path, data }
       }
     }
-    await Promise.all(
-      Array.from({ length: Math.min(DOWNLOAD_PARALLEL, versionFiles.files.length) }, worker),
-    )
+    const count = versionFiles.files.length
+    const parallel = count >= 64 ? LARGE_THEME_PARALLEL : DOWNLOAD_PARALLEL
+    await Promise.all(Array.from({ length: Math.min(parallel, count) }, worker))
     if (downloadError) return { status: 'failed', error: downloadError }
 
     const read = await checkMarketplaceThemeFiles(downloaded)

@@ -653,6 +653,7 @@ export type HostToMain =
     }
   /** Sound-only notification cue (such as a background subagent finishing without a banner). */
   | { type: 'host:sound'; scenario: NotificationSoundScenario }
+  | { type: 'host:notification-answer-failed'; sessionId: string }
   | { type: 'host:badge'; count: number } // pending permission requests across sessions
   // What waits for the user, by session: the ids of the requests, new sites, apps and setups.
   | { type: 'host:waiting'; sessions: Record<string, string[]> }

@@ -82,7 +82,16 @@ export class FrameFanout {
     watcher.acked = seq
     watcher.unacked = watcher.unacked.filter((sent) => sent > seq)
     // A port that caught up resumes at a keyframe, which a still screen may never send by itself.
-    if (watcher.waiting && watcher.unacked.length < this.window) this.wantKeyframe()
+    if (!watcher.waiting) return
+    // Metadata can arrive while the port is full. Replay only its latest values in sequence order.
+    const pending = [this.description, this.seed]
+      .filter((frame): frame is StreamFrame => frame !== null && frame.seq > watcher.sent)
+      .sort((a, b) => a.seq - b.seq)
+    for (const frame of pending) {
+      if (watcher.unacked.length >= this.window) return
+      this.send(port, watcher, frame)
+    }
+    if (watcher.unacked.length < this.window) this.wantKeyframe()
   }
 
   push(kind: FrameKind, data: Uint8Array): void {
@@ -104,17 +113,13 @@ export class FrameFanout {
     }
     let behind = false
     for (const [port, watcher] of this.watchers) {
-      if (kind === 'description' || kind === 'seed') {
-        this.send(port, watcher, frame)
-        continue
-      }
-      if (watcher.waiting && kind !== 'key') continue
+      if (watcher.waiting && kind === 'delta') continue
       if (watcher.unacked.length >= this.window) {
         watcher.waiting = true
         behind = true
         continue
       }
-      watcher.waiting = false
+      if (kind === 'key') watcher.waiting = false
       this.send(port, watcher, frame)
     }
     if (behind) this.wantKeyframe()

@@ -66,6 +66,7 @@ function connectOnce(port: number): Promise<Socket> {
 }
 
 export class AndroidDriver implements DeviceDriver {
+  private static readonly CONTROL_LIMIT = 256 * 1024
   private server: ChildProcess | null = null
   private video: Socket | null = null
   private control: Socket | null = null
@@ -154,7 +155,11 @@ export class AndroidDriver implements DeviceDriver {
 
   requestKeyframe(): void {
     // The server's capture starts with a keyframe; a reset before it exists kills its control thread.
-    if (this.codec) this.write(resetVideoMessage())
+    if (!this.codec || !this.control || this.control.writableNeedDrain) return
+    const reset = resetVideoMessage()
+    if (this.control.writableLength + reset.byteLength <= AndroidDriver.CONTROL_LIMIT) {
+      this.write(reset)
+    }
   }
 
   send(input: DeviceInput): void {
@@ -182,7 +187,7 @@ export class AndroidDriver implements DeviceDriver {
       case 'text':
         // Injected text goes through the keyboard's character map, which has no CJK; those paste.
         if (/^[\x20-\x7e\n]*$/.test(input.text)) {
-          for (const chunk of textChunks(input.text)) this.write(textMessage(chunk))
+          this.write(...textChunks(input.text).map((chunk) => textMessage(chunk)))
         } else {
           this.write(clipboardMessage(this.clipboardSequence++, input.text, true))
         }
@@ -190,13 +195,11 @@ export class AndroidDriver implements DeviceDriver {
       case 'button':
         if (input.button === 'rotate') this.write(rotateMessage())
         else if (input.button === 'back') {
-          this.write(backMessage('down'))
-          this.write(backMessage('up'))
+          this.write(backMessage('down'), backMessage('up'))
         } else {
           const keycode = BUTTON_KEYCODE[input.button]
           if (keycode === undefined) break
-          this.write(keycodeMessage('down', keycode))
-          this.write(keycodeMessage('up', keycode))
+          this.write(keycodeMessage('down', keycode), keycodeMessage('up', keycode))
         }
         break
     }
@@ -217,8 +220,15 @@ export class AndroidDriver implements DeviceDriver {
     return { x: x * size.width, y: y * size.height, width: size.width, height: size.height }
   }
 
-  private write(message: Uint8Array): void {
-    if (this.control && !this.control.destroyed) this.control.write(message)
+  private write(...messages: Uint8Array[]): void {
+    const socket = this.control
+    if (!socket || socket.destroyed) return
+    // Accept the full input or none of it, including a paste split across text packets.
+    const bytes = messages.reduce((n, msg) => n + msg.byteLength, 0)
+    if (socket.writableLength + bytes > AndroidDriver.CONTROL_LIMIT) {
+      throw new DriverError('busy', t('devices.tooMany'))
+    }
+    for (const message of messages) socket.write(message)
   }
 
   /** The forward tunnel accepts before the server listens; its dummy byte says it does. */

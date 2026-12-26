@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { access, readlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { mapLimit } from '../agent-host/map-limit'
 import { findCommand, getEnv, isExecutableFile, type Env } from '../agent-host/find-command'
 import type { DeviceKind, DevicePlatform, DeviceProblem, DeviceState } from '@shared/device-host'
 import type { Platform } from '@shared/platform'
@@ -236,41 +237,73 @@ export async function listPhysicalIos(xcrun: string, env: Env): Promise<FoundDev
   )
 }
 
+interface AdbDevice {
+  serial: string
+  state: string
+  model: string | null
+  transportId?: string
+}
+
 /** `adb devices -l`: a serial, its state and `key:value` details per line. */
-export function parseAdbDevices(
-  text: string,
-): { serial: string; state: string; model: string | null }[] {
-  const rows: { serial: string; state: string; model: string | null }[] = []
+export function parseAdbDevices(text: string): AdbDevice[] {
+  const rows: AdbDevice[] = []
   for (const line of text.split(/\r?\n/)) {
     const match = /^(\S+)\s+(device|unauthorized|offline|authorizing|connecting)\b(.*)$/.exec(line)
     if (!match) continue
     const model = /\bmodel:(\S+)/.exec(match[3]!)?.[1]?.replace(/_/g, ' ') ?? null
-    rows.push({ serial: match[1]!, state: match[2]!, model })
+    const transportId = /\btransport_id:(\d+)/.exec(match[3]!)?.[1]
+    rows.push({ serial: match[1]!, state: match[2]!, model, ...(transportId && { transportId }) })
   }
   return rows
 }
+
+// Retain only the currently connected devices, scoped to the tool set of this host.
+const androidProperties = new WeakMap<Tools, Map<string, { text: string; until: number }>>()
+const ANDROID_PROPERTY_TTL_MS = 60_000
 
 export async function listAndroid(tools: Tools, env: Env): Promise<FoundDevice[]> {
   const found: FoundDevice[] = []
   const runningAvds = new Set<string>()
   if (tools.adb) {
-    const rows = parseAdbDevices(await run(tools.adb, ['devices', '-l'], env).catch(() => ''))
-    for (const row of rows) {
+    const adb = tools.adb
+    const rows = parseAdbDevices(await run(adb, ['devices', '-l'], env).catch(() => ''))
+    const previous = androidProperties.get(tools)
+    const cache = new Map<string, { text: string; until: number }>()
+    androidProperties.set(tools, cache)
+    const server = [
+      adb,
+      env.ADB_SERVER_SOCKET,
+      env.ANDROID_ADB_SERVER_ADDRESS,
+      env.ANDROID_ADB_SERVER_PORT,
+    ]
+    const properties = await mapLimit(rows, 2, async (row) => {
+      if (row.state !== 'device') return ''
+      const key = JSON.stringify([...server, row.serial, row.transportId, row.model])
+      const prior = previous?.get(key)
+      if (prior && prior.until > Date.now()) {
+        cache.set(key, prior)
+        return prior.text
+      }
+      const text = await run(
+        adb,
+        [
+          '-s',
+          row.serial,
+          'shell',
+          'getprop ro.build.version.release; getprop ro.boot.qemu.avd_name',
+        ],
+        env,
+        5_000,
+      ).catch(() => '')
+      if (text.trim()) cache.set(key, { text, until: Date.now() + ANDROID_PROPERTY_TTL_MS })
+      return text
+    })
+    for (const [index, row] of rows.entries()) {
       const emulator = row.serial.startsWith('emulator-')
       let name = row.model ?? row.serial
       let osVersion: string | null = null
       if (row.state === 'device') {
-        const props = await run(
-          tools.adb,
-          [
-            '-s',
-            row.serial,
-            'shell',
-            'getprop ro.build.version.release; getprop ro.boot.qemu.avd_name',
-          ],
-          env,
-          5_000,
-        ).catch(() => '')
+        const props = properties[index]!
         const [release, avd] = props.split(/\r?\n/).map((value) => value.trim())
         osVersion = release || null
         if (emulator && avd) {

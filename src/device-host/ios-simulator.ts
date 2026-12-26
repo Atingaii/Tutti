@@ -21,6 +21,8 @@ import { freePort, nodeCommand, packageRoot } from './runtime'
 import { stopOrphanedServeSims } from './serve-sim-orphans'
 
 const START_TIMEOUT_MS = 60_000
+// Give a cold encoder more than one of the host's one-second keyframe polls.
+const FIRST_KEYFRAME_MS = 10_000
 /** How long `simctl bootstatus` may take; a first boot migrates data for minutes, so gets longer. */
 const BOOT_WAIT_MS = 180_000
 const MIGRATING_BOOT_WAIT_MS = 600_000
@@ -57,6 +59,7 @@ export class IosSimulatorDriver implements DeviceDriver {
   private started: Started | null = null
   private events: DriverEvents | null = null
   private video: AbortController | null = null
+  private firstFrameDeadline = 0
   private socket: WebSocket | null = null
   private admitted = false
   private stopped = false
@@ -164,7 +167,7 @@ export class IosSimulatorDriver implements DeviceDriver {
 
   requestKeyframe(): void {
     // A new stream starts with a description and a keyframe from the shared encoder.
-    if (!this.started || this.stopped) return
+    if (!this.started || this.stopped || Date.now() < this.firstFrameDeadline) return
     this.video?.abort()
     void this.readVideo()
   }
@@ -395,6 +398,14 @@ export class IosSimulatorDriver implements DeviceDriver {
     if (!started) return
     const controller = new AbortController()
     this.video = controller
+    this.firstFrameDeadline = Date.now() + FIRST_KEYFRAME_MS
+    const retry = (ms: number): void => {
+      if (controller.signal.aborted || this.stopped) return
+      this.firstFrameDeadline = 0
+      setTimeout(() => {
+        if (this.video === controller) this.requestKeyframe()
+      }, ms)
+    }
     try {
       const response = await fetch(`${started.url}/helper/${this.udid}/stream.avcc`, {
         headers: { authorization: `Bearer ${started.token}` },
@@ -403,9 +414,11 @@ export class IosSimulatorDriver implements DeviceDriver {
       if (!response.ok || !response.body) throw new Error(`stream.avcc answered ${response.status}`)
       const reader = new FrameReader()
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        if (controller.signal.aborted || this.stopped) return
         for (const frame of reader.push(chunk)) {
           const kind = KIND_BY_TAG[frame.tag]
           if (!kind) continue
+          if (kind === 'key') this.firstFrameDeadline = 0
           if (kind === 'description') {
             this.codec = codecOf(frame.payload)
             this.emitScreen()
@@ -413,11 +426,11 @@ export class IosSimulatorDriver implements DeviceDriver {
           this.events?.frame(kind, frame.payload)
         }
       }
-      if (!controller.signal.aborted && !this.stopped) setTimeout(() => this.requestKeyframe(), 500)
+      retry(500)
     } catch (error) {
       if (controller.signal.aborted || this.stopped) return
       this.log(`Simulator video stopped: ${String(error)}`)
-      setTimeout(() => this.requestKeyframe(), 1_000)
+      retry(1_000)
     }
   }
 

@@ -145,35 +145,84 @@ export class WorkspaceError extends Error {
   }
 }
 
+// A reset or a gateway failure on the first read otherwise strands the startup
+// page. Both attempts share one timeout. Regular polls already have a retry cadence.
+export async function workspaceGet(
+  url: string,
+  options: {
+    credentials: 'same-origin' | 'omit'
+    headers: Record<string, string>
+    timeoutMs: number
+    initial: boolean
+  },
+): Promise<Response> {
+  const { credentials, headers, timeoutMs, initial } = options
+  const signal = AbortSignal.timeout(timeoutMs)
+  const read = () =>
+    fetch(url, {
+      method: 'GET',
+      credentials,
+      headers,
+      signal,
+      redirect: 'error',
+      cache: 'no-store',
+    })
+  if (!initial) return read()
+  try {
+    const response = await read()
+    if (
+      ![502, 503, 504, 520, 521, 522, 524].includes(response.status) ||
+      response.headers.has('retry-after') ||
+      !navigator.onLine
+    )
+      return response
+    void response.body?.cancel().catch(() => {})
+  } catch (error) {
+    if (!(error instanceof TypeError) || signal.aborted || !navigator.onLine) throw error
+  }
+  await new Promise((resolve) => setTimeout(resolve, 150 + Math.random() * 150))
+  signal.throwIfAborted()
+  return read()
+}
+
 async function request(
   path: string,
-  method: string,
-  body?: object,
-  sessionId?: string,
+  options:
+    | { method: 'GET'; initial: boolean }
+    | { method: 'POST' | 'PUT' | 'DELETE'; body?: object; sessionId?: string },
 ): Promise<Response> {
+  const { method } = options
   if (window.tutti?.workspaceRequest) {
-    const { status, text } = await window.tutti.workspaceRequest({ path, method, body, sessionId })
+    const { status, text } = await window.tutti.workspaceRequest(
+      method === 'GET' ? { path, method } : { path, ...options },
+    )
     return new Response(text || null, { status })
   }
-  return fetch(`${API}${path}`, {
+  if (method === 'GET') {
+    return workspaceGet(API + path, {
+      initial: options.initial,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'X-Tutti-Client': 'web',
+        'X-Tutti-Version': __KETTU_VERSION__,
+      },
+    })
+  }
+  const { sessionId, body } = options
+  return fetch(API + path, {
     method,
     credentials: 'same-origin',
     redirect: 'error',
     cache: 'no-store',
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    headers:
-      method === 'GET'
-        ? {
-            Accept: 'application/json',
-            'X-Tutti-Client': 'web',
-            'X-Tutti-Version': __KETTU_VERSION__,
-          }
-        : {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            ...(sessionId ? { 'X-Tutti-Session': sessionId } : {}),
-          },
-    ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...(sessionId ? { 'X-Tutti-Session': sessionId } : {}),
+    },
+    body: JSON.stringify(body ?? {}),
   })
 }
 
@@ -183,7 +232,7 @@ export async function workspaceWrite(
   body?: object,
   sessionId?: string,
 ): Promise<Response> {
-  const response = await request(path, method, body, sessionId)
+  const response = await request(path, { method, body, sessionId })
   if (!response.ok) {
     const problem: unknown = await response.json().catch(() => null)
     const code =
@@ -243,9 +292,9 @@ function parseMachine(value: unknown): WorkspaceMachine {
   return { id, relayId, name, hostKey, deviceKey }
 }
 
-export async function readWorkspace(): Promise<WorkspaceSnapshot | null> {
+export async function readWorkspace({ initial = false } = {}): Promise<WorkspaceSnapshot | null> {
   const epoch = preferenceGeneration()
-  const response = await request('', 'GET')
+  const response = await request('', { method: 'GET', initial })
   if (response.status === 401) return null
   if (!response.ok) throw new WorkspaceError(response.status)
   const value = record(await response.json())

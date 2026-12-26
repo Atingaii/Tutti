@@ -10,6 +10,7 @@ import {
   issueEnrollment,
   issueRelayToken,
   readWorkspace,
+  workspaceGet,
   WorkspaceError,
   workspaceWrite,
   type WorkspaceMachine,
@@ -185,7 +186,10 @@ export class WorkspaceSession {
     if (!refused) this.issuing = null
   }
 
-  async onlineMachines(machines: WorkspaceMachine[]): Promise<Set<string>> {
+  async onlineMachines(
+    machines: WorkspaceMachine[],
+    { initial = false } = {},
+  ): Promise<Set<string>> {
     if (machines.length === 0) return new Set()
     const regional = new Set(machines.filter((m) => this.router.online(m.relayId)).map((m) => m.id))
     if (regional.size === machines.length) return regional
@@ -195,11 +199,10 @@ export class WorkspaceSession {
     for (const retry of [false, true]) {
       const token = await this.relayToken()
       try {
-        response = await fetch(endpoint, {
+        response = await workspaceGet(endpoint, {
           credentials: 'omit',
-          redirect: 'error',
-          cache: 'no-store',
-          signal: AbortSignal.timeout(regional.size ? 1800 : 10_000),
+          initial: initial && !retry && !regional.size,
+          timeoutMs: regional.size ? 1800 : 10_000,
           headers: { Authorization: `Bearer ${token}` },
         })
       } catch (error) {

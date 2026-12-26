@@ -13,7 +13,7 @@ export async function prepareWorkspace(
 ) {
   const session = new WorkspaceSession(snapshot, webBase.client)
   // Presence only needs HTTP requests, so overlap it with loading crypto primitives.
-  const online = session.onlineMachines(snapshot.machines)
+  const online = session.onlineMachines(snapshot.machines, { initial: true })
   // Avoid downloading the full workspace for account management or an offline computer.
   const params = new URLSearchParams(location.search)
   const target = params.get('computer')

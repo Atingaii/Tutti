@@ -64,7 +64,7 @@ export function computerPage(id: string): string {
 
 export function loadWorkspace(): Promise<WorkspaceSnapshot | null> {
   return locked(async () => {
-    const snapshot = await readWorkspace()
+    const snapshot = await readWorkspace({ initial: true })
     if (!snapshot && (await loadDevice().catch(() => null))) {
       clearBrowserState()
       await deleteDevice().catch(() => {})

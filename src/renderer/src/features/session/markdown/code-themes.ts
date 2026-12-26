@@ -9,7 +9,7 @@ import {
   type CodeThemes,
   type TuttiCodeTheme,
 } from '@renderer/lib/theme-code-registry'
-import { useThemesStore } from '@renderer/stores/themes'
+import { useThemesStore } from '@renderer/stores/theme-state'
 
 export { DEFAULT_CODE_THEMES, KETTU_CODE_THEMES, type CodeTheme, type CodeThemes }
 

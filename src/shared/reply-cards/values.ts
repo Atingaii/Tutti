@@ -1,3 +1,5 @@
+import type { ReplyCard } from './types'
+
 // What the cells of a card's table say: numbers with their units, and states in the words models use.
 
 /** The first number in `text`, or NaN. */
@@ -27,6 +29,23 @@ export function isCurrency(unit: string): boolean {
 export function withUnit(value: string, unit = ''): string {
   if (isCurrency(unit)) return value.startsWith('-') ? `-${unit}${value.slice(1)}` : unit + value
   return unit === '' || unit === '%' ? value + unit : `${value} ${unit}`
+}
+
+export function scatterColumns(card: ReplyCard): readonly [x: number, y: number] {
+  return card.head?.length === 2 ? [0, 1] : [1, 2]
+}
+
+/** Formats bare values that take the chart's unit. */
+export function mapChartNumbers(
+  card: ReplyCard,
+  format: (cell: string) => string,
+): ReplyCard['rows'] {
+  const y = card.set.kind === 'scatter' ? scatterColumns(card)[1] : undefined
+  return card.rows.map((row) =>
+    row.map((cell, i) =>
+      (y === undefined ? i > 0 : i === y) && /^-?[\d,]*\.?\d+$/.test(cell) ? format(cell) : cell,
+    ),
+  )
 }
 
 /** What follows the number in `text`, such as `ms` in "180 ms". */

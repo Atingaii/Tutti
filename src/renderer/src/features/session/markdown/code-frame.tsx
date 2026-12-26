@@ -28,7 +28,7 @@ import { BlockAction, BlockCopy, BlockFrame, BlockSpacer } from './block-frame'
 import { fenceFileName, fenceLanguage, fenceStartLine } from './code-meta'
 import { CommandBar } from './command-bar'
 import { isCommandLanguage, useSessionPlatform } from './command'
-import { ReplyContext } from './live'
+import { ReplyBlockPosition, ReplyContext } from './live'
 import { SvgBlock } from './svg-block'
 
 let loadedMermaidBlock: ComponentType<BlockProps> | null = null
@@ -82,7 +82,7 @@ export function BlockCode({ node, className, children }: ComponentProps<'code'> 
   }
   if (language === 'svg') return <SvgBlock {...props} />
   if (language.toLowerCase() === REPLY_CARD_LANGUAGE) {
-    return <ReplyCardBlock {...props} sessionId={reply} />
+    return <ReplyCardBlock {...props} sessionId={reply} line={node?.position?.start.line ?? 0} />
   }
   // Windows takes the most languages, so a block no host runs skips the host lookup.
   if (reply !== null && isCommandLanguage(language, 'win32')) {
@@ -100,12 +100,18 @@ export function BlockCode({ node, className, children }: ComponentProps<'code'> 
   return <CodeFrame {...props} />
 }
 
-function ReplyCardBlock({ sessionId, ...block }: BlockProps & { sessionId: string | null }) {
+function ReplyCardBlock({
+  sessionId,
+  line,
+  ...block
+}: BlockProps & { sessionId: string | null; line: number }) {
+  const position = useContext(ReplyBlockPosition)
   const hostId = sessionId === null ? null : sessionHost(sessionId)
   const scope = hostId === null ? LOCAL_SCOPE : hostScope(hostId)
   const off = scope.useSettingsStore((s) => s.settings.general.replyCards === 'off')
   const props: ReplyCardProps = {
     name: replyCardName(block.meta),
+    position: `${position}:${line}`,
     source: block.code,
     done: !block.isIncomplete,
     sessionId,

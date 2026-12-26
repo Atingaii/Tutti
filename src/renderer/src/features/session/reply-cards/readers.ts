@@ -3,8 +3,17 @@ import { isStateColumn, type ColumnKind } from './series'
 
 // What the cards read out of the tables agents write, whose columns seldom are quite as asked for.
 
-const MANY = /多选|複数|multiple|pick (?:many|any)|select all/i
+const MANY_HINT =
+  '可?多选|複数|multiple|pick (?:many|any)(?: that apply)?|select all(?: that apply)?'
+const MANY_SUFFIX = new RegExp(
+  `(?:\\s*[（(]\\s*(?:${MANY_HINT})\\s*[)）]|(?<=[?？])\\s+(?:${MANY_HINT})[.!。]?)\\s*$`,
+  'i',
+)
+const MANY_DETAIL = new RegExp(`^\\s*(?:${MANY_HINT})[.!。]?\\s*$`, 'i')
 const RECOMMENDED = /\s*[（(](?:推荐|建议|おすすめ|recommended)[)）]/i
+
+export const isManyChoice = (card: ReplyCard): boolean =>
+  /^(?:many|multi|multiple|多选|yes|true)$/i.test(card.set.pick ?? '')
 
 /** The options of a question, split at the strongest separator the cell uses. */
 export function optionsOf(cell: string): string[] {
@@ -33,7 +42,9 @@ interface Question {
 
 export function readQuestions(card: ReplyCard): Question[] {
   return card.rows.map(([asked = '', offered = '', suggested = '', detail = '']) => {
-    const many = MANY.test(asked + detail)
+    const text = asked.replace(MANY_SUFFIX, '')
+    const note = detail.replace(MANY_SUFFIX, '').replace(MANY_DETAIL, '')
+    const many = text !== asked || note !== detail
     const options = optionsOf(offered)
     const plain = options.map((option) => option.replace(RECOMMENDED, ''))
     const said = [
@@ -45,14 +56,11 @@ export function readQuestions(card: ReplyCard): Question[] {
         .map((o) => o.replace(RECOMMENDED, '')),
     ]
     return {
-      text: asked.replace(
-        /\s*[（(]?\s*可?(?:多选|multiple|pick (?:many|any)|select all that apply)\s*[)）]?/i,
-        '',
-      ),
+      text,
       many,
       options: plain,
       suggested: plain.filter((option) => said.includes(option)).slice(0, many ? undefined : 1),
-      detail: MANY.test(detail) && detail.length < 12 ? '' : detail,
+      detail: note,
     }
   })
 }

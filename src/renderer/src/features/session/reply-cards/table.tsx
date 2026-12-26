@@ -1,13 +1,20 @@
 import { useMemo, type CSSProperties } from 'react'
 import { ArrowDown02Icon, ArrowUp02Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { listOf, type ReplyCard } from '@shared/reply-cards'
+import { listOf, mapChartNumbers, toNumber, type ReplyCard } from '@shared/reply-cards'
 import { GlideList } from '@renderer/components/glide-list'
 import { useCard } from './card-context'
 import { px } from './measure'
 import { CardText, Icon, More, StateCell, WaitRows } from './parts'
 import { comparableValues } from './quantities'
 import { columnKinds } from './readers'
+import { showNumber } from './series'
+
+export function ChartTable({ card }: { card: ReplyCard }) {
+  const show = showNumber(card)
+  const rows = mapChartNumbers(card, (cell) => show(toNumber(cell)))
+  return <DataTable card={{ ...card, rows }} plain />
+}
 
 /** The card's table: sorted by a press on a column's name, with states and bars drawn in it. */
 export function DataTable({ card, plain = false }: { card: ReplyCard; plain?: boolean }) {

@@ -1,6 +1,7 @@
 import { joinCodeNotes, mayHoldReplyCards, replyCardFences } from './fences'
 import { parseReplyCard, replyCardName } from './parse'
 import type { ReplyCard } from './types'
+import { mapChartNumbers, withUnit } from './values'
 
 // A card where none can be drawn: a chat channel, a copied or exported reply, a notification. It
 // is its title over the table the agent wrote.
@@ -25,7 +26,10 @@ function table(card: ReplyCard): string {
       })
       .join('\n')
   }
-  return [row(head), `|${head.map(() => '---').join('|')}|`, ...rows.map(row)].join('\n')
+  const unit = card.set.unit
+  const values =
+    card.type === 'chart' && unit ? mapChartNumbers(card, (cell) => withUnit(cell, unit)) : rows
+  return [row(head), `|${head.map(() => '---').join('|')}|`, ...values.map(row)].join('\n')
 }
 
 /** A card as plain Markdown. */

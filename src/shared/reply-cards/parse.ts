@@ -244,10 +244,12 @@ function settle(card: Draft): void {
   if (card.type === 'choice') {
     set.title ??= set.question ?? ''
     if (set.title === '') delete set.title
-    for (const row of rows) {
-      if (row.slice(1).some((cell) => cell !== '')) continue
-      const said = /^(.{1,24}?)[：:]\s*(.+)$/.exec(row[0] ?? '')
-      if (said) row.splice(0, 2, said[1]!, said[2]!)
+    if (card.list) {
+      for (const row of rows) {
+        if (row.slice(1).some((cell) => cell !== '')) continue
+        const said = /^(.{1,24}?)[：:]\s*(.+)$/.exec(row[0] ?? '')
+        if (said) row.splice(0, 2, said[1]!, said[2]!)
+      }
     }
     const own = rows.filter((row) => SAYS_RECOMMENDED.test(row[1] ?? ''))
     if (own.length === 1) {

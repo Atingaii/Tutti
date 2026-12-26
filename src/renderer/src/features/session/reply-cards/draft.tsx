@@ -2,29 +2,34 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { listOf, type ReplyCard } from '@shared/reply-cards'
 import { useCard } from './card-context'
+import { draftConfirmation, draftPrompt } from './draft-submission'
 import { CardButton, CardFooter, CardText, WaitRows } from './parts'
 import { draftBody } from './readers'
 import { useCopyCardText } from './use-copy-card-text'
 
 /** Words that go out in the user's name. A press on them edits; what goes on is the edited text. */
-export function Draft({ card }: { card: ReplyCard }) {
+export function Draft({
+  card,
+  reference,
+  submittedBody,
+}: {
+  card: ReplyCard
+  reference: string | null
+  submittedBody: string | null
+}) {
   const { t } = useTranslation('session')
   const { sessionId, memory, remember, send } = useCard()
   const [editing, setEditing] = useState(false)
   const { copied, copy } = useCopyCardText()
   const written = draftBody(card)
-  const body = memory.body ?? written
+  const body = memory.body ?? submittedBody ?? written
   const { to, cc, subject, kind = '' } = card.set
   const mono = /^(?:commit|提交)/i.test(kind)
   const edited = body.trim() !== written
   const editable = card.done && sessionId !== null
 
   const submit = () => {
-    const say = to ? t('cards.draft.saySend') : t('cards.draft.sayUse')
-    send(
-      edited ? `${t('cards.draft.sayEdited')}\n\n${body.trim()}` : say,
-      to ? t('cards.draft.sent') : t('cards.draft.used'),
-    )
+    if (reference !== null) send(draftPrompt(card, reference, body, t), draftConfirmation(card, t))
   }
   const change = (how: string) =>
     send(t('cards.draft.sayChange', { how }) + (edited ? `\n\n${body.trim()}` : ''), how)

@@ -5,7 +5,10 @@ import { REPLY_CARD_LANGUAGE } from './types'
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/
 const TABLE_ROW = /^ {0,3}\|/
-const OPENS = new RegExp(`^ {0,3}(\`{3,}|~{3,})[ \\t]*${REPLY_CARD_LANGUAGE}(?:[ \\t]+(.*))?$`, 'i')
+const OPENS = new RegExp(
+  `^ {0,3}(\`{3,}|~{3,})[ \\t]*${REPLY_CARD_LANGUAGE}(?:[ \\t]+(.*))?\\r?$`,
+  'i',
+)
 /** A quick no for the replies without any card. */
 const MAY_HOLD = new RegExp(`(?:\`{3}|~{3})[ \\t]*${REPLY_CARD_LANGUAGE}(?:[ \\t]|$)`, 'im')
 
@@ -58,7 +61,7 @@ export function replyCardFences(lines: readonly string[]): ReplyCardFence[] {
     const mark = other[1]!
     // Backticks in the info string make this an inline example, not a fenced block.
     if (mark[0] === '`' && lines[i]!.includes('`', other[0].length)) continue
-    const closes = new RegExp(`^ {0,3}${mark[0] === '`' ? '`' : '~'}{${mark.length},}[ \\t]*$`)
+    const closes = new RegExp(`^ {0,3}${mark[0] === '`' ? '`' : '~'}{${mark.length},}[ \\t]*\\r?$`)
     let end = i + 1
     while (end < lines.length && !closes.test(lines[end]!)) end++
     const card = OPENS.exec(lines[i]!)
@@ -74,7 +77,10 @@ export function replyCardFences(lines: readonly string[]): ReplyCardFence[] {
       }
       fences.push({
         meta,
-        source: lines.slice(i + 1, end).join('\n'),
+        source: lines
+          .slice(i + 1, end)
+          .join('\n')
+          .replace(/\r(?=\n|$)/g, ''),
         closed: end < lines.length,
         start: i,
         end: Math.min(lines.length, end + 1),

@@ -6,6 +6,9 @@ export const LiveContext = createContext(false)
 /** The session of the agent's reply the markdown shows, whose shell blocks run; null elsewhere. */
 export const ReplyContext = createContext<string | null>(null)
 
+/** Identical fences in the same reply still have independent actions. */
+export const ReplyBlockPosition = createContext('0:0')
+
 /**
  * Set within an outer Markdown link's text, where nested links or inline-code enhancements stay
  * plain so only the outer link handles pointer and keyboard interaction.

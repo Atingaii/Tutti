@@ -22,7 +22,6 @@ import {
   isReplyCardKind,
   parseReplyCard,
   replyCardMarkdown,
-  toNumber,
   type ReplyCard,
 } from '@shared/reply-cards'
 import {
@@ -47,6 +46,7 @@ import { Choice } from './choice'
 import { Code } from './code'
 import { Compare } from './compare'
 import { Draft } from './draft'
+import { draftConfirmation, legacyDraftBody, submittedDraftBody } from './draft-submission'
 import { Facts } from './facts'
 import { Files, FilesTotal } from './files'
 import { Form } from './form'
@@ -61,10 +61,9 @@ import { Points } from './points'
 import { comparableValues } from './quantities'
 import { columnKinds, draftBody, hasNumbers, readFiles, stepStates } from './readers'
 import { sendFromCard } from './send'
-import { showNumber } from './series'
 import { Stats } from './stats'
 import { Steps } from './steps'
-import { DataTable } from './table'
+import { ChartTable, DataTable } from './table'
 import { Timeline, TimelineTotal } from './timeline'
 import { Todo } from './todo'
 import { Usage } from './usage'
@@ -74,6 +73,7 @@ export interface ReplyCardProps {
   /** The card the fence names, as `replyCardName` reads it. */
   name: string
   source: string
+  position?: string
   done: boolean
   /** The session of the reply it stands in; null elsewhere, where it only shows. */
   sessionId: string | null
@@ -100,6 +100,7 @@ function textKey(text: string): string {
 export default function ReplyCardView({
   name,
   source,
+  position,
   done,
   sessionId,
   plain = false,
@@ -112,10 +113,17 @@ export default function ReplyCardView({
   )
   const entryId = useContext(EntryIdContext)
   const ownId = useId()
+  const draftRef = useMemo(
+    () =>
+      card.type === 'draft' && card.done
+        ? textKey(JSON.stringify([entryId, position, card.set, card.raw]))
+        : null,
+    [card, entryId, position],
+  )
   // Rows and marks move in only on a card seen being written, not each time it scrolls into view.
   const [live] = useState(!done)
   const key = done
-    ? `${sessionId ?? ownId}\0${entryId ?? ''}\0${name}\0${textKey(source)}`
+    ? `${sessionId ?? ownId}\0${entryId ?? ''}\0${name}\0${draftRef ?? textKey(source)}`
     : `${ownId}\0writing`
   return (
     <ErrorBoundary
@@ -125,6 +133,7 @@ export default function ReplyCardView({
     >
       <CardSection
         card={card}
+        draftRef={draftRef}
         memoryKey={key}
         sessionId={sessionId}
         entryId={entryId}
@@ -185,6 +194,7 @@ function usePlace(
 
 function CardSection({
   card,
+  draftRef,
   memoryKey,
   sessionId,
   entryId,
@@ -194,6 +204,7 @@ function CardSection({
   page = null,
 }: {
   card: ReplyCard
+  draftRef: string | null
   memoryKey: string
   sessionId: string | null
   entryId: string | null
@@ -207,8 +218,13 @@ function CardSection({
   const box = useRef<HTMLElement>(null)
   const place = usePlace(memoryKey, sessionId, entryId, box, large, page)
   const { memory, remember } = place
-  const said = useSaidAfter(WAITS.has(card.type) ? sessionId : null, entryId)
-  const answer = memory.sent ?? answerOf(card, said, t)
+  const said = useSaidAfter(WAITS.has(card.type) ? sessionId : null, entryId, draftRef)
+  const submitted =
+    draftRef === null || said === null
+      ? null
+      : (submittedDraftBody(said, draftRef) ?? legacyDraftBody(card, said, t))
+  const answer =
+    memory.sent ?? (submitted === null ? answerOf(card, said, t) : draftConfirmation(card, t))
   const folded = answer !== null && !memory.open && !large && !plain && card.done
   const [enlarged, setEnlarged] = useState(false)
   if (card.text) {
@@ -261,7 +277,7 @@ function CardSection({
                 onEnlarge={() => setEnlarged(true)}
               />
             )}
-            <Body card={card} plain={plain} />
+            <Body card={card} plain={plain} draftRef={draftRef} submittedDraft={submitted} />
             {card.set.note && !WAITS.has(type) && (
               <p className="rc-note">
                 <CardText>{card.set.note}</CardText>
@@ -282,6 +298,7 @@ function CardSection({
             </DialogHeader>
             <CardSection
               card={card}
+              draftRef={draftRef}
               memoryKey={memoryKey}
               sessionId={sessionId}
               entryId={entryId}
@@ -370,17 +387,6 @@ function chartOf(card: ReplyCard) {
   return values && { name: card.head[column]!, values, labels }
 }
 
-/** The card with its bare numbers as its chart writes them. */
-function withUnits(card: ReplyCard): ReplyCard {
-  const show = showNumber(card)
-  return {
-    ...card,
-    rows: card.rows.map((row) =>
-      row.map((cell, i) => (i > 0 && /^-?[\d,]*\.?\d+$/.test(cell) ? show(toNumber(cell)) : cell)),
-    ),
-  }
-}
-
 const NO_TOOLS: ReadonlySet<string> = new Set(['choice', 'ask', 'form', 'todo', 'draft'])
 
 function Head({
@@ -453,7 +459,17 @@ function Head({
   )
 }
 
-function Body({ card, plain }: { card: ReplyCard; plain: boolean }) {
+function Body({
+  card,
+  plain,
+  draftRef,
+  submittedDraft,
+}: {
+  card: ReplyCard
+  plain: boolean
+  draftRef: string | null
+  submittedDraft: string | null
+}) {
   const { memory } = useCard()
   if (plain) return <DataTable card={card} plain />
   if (card.type.includes('/')) {
@@ -462,11 +478,7 @@ function Body({ card, plain }: { card: ReplyCard; plain: boolean }) {
   switch (card.type) {
     case 'chart':
       if (card.rows.length > 0 && !hasNumbers(card)) return <DataTable card={card} plain />
-      return memory.view === 'table' ? (
-        <DataTable card={withUnits(card)} plain />
-      ) : (
-        <Chart card={card} />
-      )
+      return memory.view === 'table' ? <ChartTable card={card} /> : <Chart card={card} />
     case 'stats':
       return memory.view === 'table' ? <DataTable card={card} plain /> : <Stats card={card} />
     case 'table': {
@@ -504,7 +516,7 @@ function Body({ card, plain }: { card: ReplyCard; plain: boolean }) {
     case 'todo':
       return <Todo card={card} />
     case 'draft':
-      return <Draft card={card} />
+      return <Draft card={card} reference={draftRef} submittedBody={submittedDraft} />
     case 'app':
       return <AppCard card={card} />
     default:

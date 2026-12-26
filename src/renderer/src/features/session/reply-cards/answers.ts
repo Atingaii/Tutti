@@ -1,15 +1,24 @@
 import type { TFunction } from 'i18next'
-import { plainCell, type ReplyCard } from '@shared/reply-cards'
-import type { ThreadState } from '@shared/thread'
+import { plainCell, replyCardFences, replyCardName, type ReplyCard } from '@shared/reply-cards'
+import type { ThreadEntry, ThreadState } from '@shared/thread'
 import { useThreadsStore } from '@renderer/stores/threads'
+import { submittedDraftBody } from './draft-submission'
 import { readFields } from './read-fields'
-import { readQuestions } from './readers'
+import { isManyChoice, readQuestions } from './readers'
 
-// What became of a card is read from the thread itself: the user's next message. So a card is
-// answered on every computer that shows the thread, and after a restart.
+// The thread records what the user sent from a card, even after a restart.
 
 /** The user's next message after each entry of a thread, by the thread's order. */
 const nextByOrder = new WeakMap<readonly string[], Map<string, string | null>>()
+
+function isUser(entry: ThreadEntry | undefined): entry is Extract<ThreadEntry, { kind: 'user' }> {
+  return entry?.kind === 'user' && !entry.kettu && !entry.shown && !entry.from
+}
+
+function userText(entry: ThreadEntry | undefined): string | null {
+  if (!isUser(entry)) return null
+  return entry.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
+}
 
 function saidAfter(state: ThreadState, entryId: string): string | null {
   let known = nextByOrder.get(state.order)
@@ -18,24 +27,39 @@ function saidAfter(state: ThreadState, entryId: string): string | null {
   if (next === undefined) {
     const from = state.order.indexOf(entryId)
     next =
-      from < 0
-        ? null
-        : (state.order.slice(from + 1).find((id) => {
-            const entry = state.byId[id]
-            return entry?.kind === 'user' && !entry.kettu && !entry.shown && !entry.from
-          }) ?? null)
+      from < 0 ? null : (state.order.slice(from + 1).find((id) => isUser(state.byId[id])) ?? null)
     known.set(entryId, next)
   }
-  const entry = next === null ? undefined : state.byId[next]
-  if (entry?.kind !== 'user') return null
-  return entry.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
+  return next === null ? null : userText(state.byId[next])
 }
 
-/** What the user said next after the reply `entryId`; null while they said nothing. */
-export function useSaidAfter(sessionId: string | null, entryId: string | null): string | null {
+function draftSaidAfter(state: ThreadState, entryId: string, reference: string): string | null {
+  const from = state.order.indexOf(entryId)
+  if (from < 0) return null
+  for (let i = state.order.length - 1; i > from; i--) {
+    const said = userText(state.byId[state.order[i]!])
+    if (said !== null && submittedDraftBody(said, reference) !== null) return said
+  }
+  const said = saidAfter(state, entryId)
+  const reply = state.byId[entryId]
+  if (said === null || reply?.kind !== 'agent') return null
+  // Older prompts name no draft. They can only identify the sole draft of a reply.
+  const drafts = replyCardFences(reply.markdown.split('\n')).filter(
+    (fence) => fence.closed && replyCardName(fence.meta) === 'draft',
+  )
+  return drafts.length === 1 ? said : null
+}
+
+/** The user's next message, or the latest submission of a named draft. */
+export function useSaidAfter(
+  sessionId: string | null,
+  entryId: string | null,
+  draftRef: string | null = null,
+): string | null {
   return useThreadsStore((s) => {
     const state = sessionId === null ? null : s.replicas[sessionId]?.state
-    return state && entryId !== null ? saidAfter(state, entryId) : null
+    if (!state || entryId === null) return null
+    return draftRef === null ? saidAfter(state, entryId) : draftSaidAfter(state, entryId, draftRef)
   })
 }
 
@@ -61,6 +85,7 @@ function answered(card: ReplyCard, said: string, t: TFunction<'session'>): strin
   const names = card.rows.map((row) => plainCell(row[0] ?? ''))
   switch (card.type) {
     case 'choice': {
+      if (!isManyChoice(card)) return names.find((name) => name === said) ?? null
       const parts = new Set([said, ...said.split(/\s*[、,，;；\n]\s*/)])
       const picked = names.filter((name) => parts.has(name))
       return picked.length > 0 ? picked.join(t('cards.listSeparator')) : null
@@ -91,12 +116,6 @@ function answered(card: ReplyCard, said: string, t: TFunction<'session'>): strin
         ? t('cards.todo.all', { count: names.length })
         : t('cards.todo.some', { count: done.length })
     }
-    case 'draft':
-      if (said === t('cards.draft.saySend')) return t('cards.draft.sent')
-      if (said === t('cards.draft.sayUse')) return t('cards.draft.used')
-      return said.startsWith(t('cards.draft.sayEdited'))
-        ? t(card.set.to ? 'cards.draft.sent' : 'cards.draft.used')
-        : null
     default:
       return null
   }

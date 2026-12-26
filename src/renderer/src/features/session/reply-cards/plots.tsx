@@ -1,5 +1,5 @@
 import { useId, useState, type PointerEvent, type ReactNode } from 'react'
-import { markOf, toNumber, type ReplyCard } from '@shared/reply-cards'
+import { markOf, scatterColumns, toNumber, type ReplyCard } from '@shared/reply-cards'
 import { useCard, type CardPlace } from './card-context'
 import { px } from './measure'
 import { Wait } from './parts'
@@ -15,6 +15,7 @@ import {
   ticks,
   type Point,
 } from './series'
+import { ChartTable } from './table'
 
 // The charts with axes. Pointing at one opens nothing over it: the numbers it already shows change
 // to those of the point under the pointer.
@@ -172,11 +173,15 @@ export function Lines({ card }: { card: ReplyCard }) {
             : colorOf(i, series.length),
     }
   })
-  const limit = card.set.ref
-    ? { value: toNumber(card.set.ref), name: card.set.ref.replace(/^\S+\s*/, '') }
-    : null
+  const reference = card.set.ref
+  const referenceValue = toNumber(reference)
+  const limit =
+    reference && Number.isFinite(referenceValue)
+      ? { value: referenceValue, name: reference.replace(/^\S+\s*/, '') }
+      : null
   const all = series.flatMap(({ values }) => values).filter(Number.isFinite)
-  const marks = ticks(Math.min(0, ...all), Math.max(...all, limit?.value ?? 0), 3.6)
+  const bound = limit?.value ?? 0
+  const marks = ticks(Math.min(0, bound, ...all), Math.max(bound, ...all), 3.6)
   const [low, high] = [marks[0]!, marks.at(-1)!]
   const several = series.length > 1
   const right =
@@ -221,7 +226,7 @@ export function Lines({ card }: { card: ReplyCard }) {
     >
       <Grid marks={marks} y={y} width={end} show={show} />
       <Names names={names} x={x} right={end + 14} y={height - 5} />
-      {limit && Number.isFinite(limit.value) && (
+      {limit && (
         <>
           <line
             x1={0}
@@ -585,14 +590,16 @@ export function Scatter({ card }: { card: ReplyCard }) {
   const { width, measure } = place
   const [at, setAt] = useState<number | null>(null)
   const height = heightOf(card, 226, place)
+  const [xColumn, yColumn] = scatterColumns(card)
   const dots = card.rows
     .map((row) => ({
       name: (row[0] ?? '').replaceAll('`', ''),
-      x: toNumber(row[1]),
-      y: toNumber(row[2]),
+      x: toNumber(row[xColumn]),
+      y: toNumber(row[yColumn]),
     }))
     .filter((dot) => Number.isFinite(dot.x) && Number.isFinite(dot.y))
-  if (!card.done || dots.length === 0) return <PlotWait height={height} />
+  if (!card.done) return <PlotWait height={height} />
+  if (dots.length === 0) return <ChartTable card={card} />
 
   const show = showNumber(card)
   const across = ticks(
@@ -625,7 +632,7 @@ export function Scatter({ card }: { card: ReplyCard }) {
         </text>
       ))}
       <text x={width} y={height - 4} textAnchor="end" className="rc-tick">
-        {card.head?.[1]} →
+        {card.head?.[xColumn]} →
       </text>
       {dots.map((dot, i) => {
         const flip = x(dot.x) > width * 0.62

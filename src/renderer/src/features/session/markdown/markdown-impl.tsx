@@ -31,6 +31,7 @@ import {
 import { githubIssueUrl } from '@shared/git'
 import { parseInlineCodeWebUrl } from '@shared/inline-code-url'
 import { syncMarkdownChunkAttributes } from '@shared/markdown-chunks'
+import { mayHoldReplyCards } from '@shared/reply-cards'
 import type { IconGapProps } from '@shared/markdown-icon-link-gap'
 import { Kbd } from '@renderer/components/ui/kbd'
 import { AgentFileLink, FileLink } from '@renderer/features/files/file-link'
@@ -74,7 +75,7 @@ import { rehypePlugins } from './rehype'
 import { cjkPlugin, remarkDocumentPlugins, remarkPlugins } from './remark'
 import { BlockCode } from './code-frame'
 import { MarkdownTable } from './markdown-table'
-import { InsideLink, LiveContext } from './live'
+import { InsideLink, LiveContext, ReplyBlockPosition } from './live'
 import type { MarkdownProps } from './index'
 
 // KaTeX, its styles and fonts load with the first formula, not with every reply.
@@ -577,16 +578,17 @@ function MarkdownImpl({
           return (
             // By position: when the tail settles, the chunk in its place keeps its rendered blocks.
             // Disable per-word span wrapping at high TPS, with reduced motion, or during concurrent splits.
-            <Chunk
-              key={i}
-              markdown={chunk}
-              live={live && isTail}
-              reveal={allowReveal && isTail}
-              plugins={plugins}
-              components={customComponents}
-              remarkPlugins={customRemarkPlugins}
-              hardBreaks={hardBreaks}
-            />
+            <ChunkIndex key={i} value={i}>
+              <Chunk
+                markdown={chunk}
+                live={live && isTail}
+                reveal={allowReveal && isTail}
+                plugins={plugins}
+                components={customComponents}
+                remarkPlugins={customRemarkPlugins}
+                hardBreaks={hardBreaks}
+              />
+            </ChunkIndex>
           )
         })}
       </NamedMediaContext>
@@ -608,6 +610,7 @@ const REVEAL = {
 
 /** Whether the chunk still shows the text it mounted with, which was there before it. */
 const MountedTextContext = createContext(false)
+const ChunkIndex = createContext(0)
 
 /**
  * Streamdown's block. Streamdown reveals every word of a block it first renders with the reveal
@@ -616,6 +619,7 @@ const MountedTextContext = createContext(false)
  */
 const RevealBlock = memo(function RevealBlock(props: BlockProps) {
   const mountedText = useContext(MountedTextContext)
+  const chunk = useContext(ChunkIndex)
   const plugin = props.animatePlugin ?? null
   const [born] = useState(plugin)
   const [seeded, setSeeded] = useState<typeof plugin>(null)
@@ -623,7 +627,12 @@ const RevealBlock = memo(function RevealBlock(props: BlockProps) {
     plugin.setPrevContentLength(Number.MAX_SAFE_INTEGER)
     setSeeded(plugin)
   }
-  return <Block {...props} />
+  const block = <Block {...props} />
+  return mayHoldReplyCards(props.content) ? (
+    <ReplyBlockPosition value={`${chunk}:${props.index}`}>{block}</ReplyBlockPosition>
+  ) : (
+    block
+  )
 })
 
 /** `reveal`: the chunk the stream is writing, whose new words rise in; settled ones stay plain. */

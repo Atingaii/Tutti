@@ -3,9 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { namesOf, plainCell, type ReplyCard } from '@shared/reply-cards'
 import { useCard } from './card-context'
 import { CardButton, CardFooter, CardText, Icon, Pill, WaitRows } from './parts'
-
-const manyOf = (card: ReplyCard) =>
-  /^(?:many|multi|multiple|多选|yes|true)$/i.test(card.set.pick ?? '')
+import { isManyChoice } from './readers'
 
 /** The options picked now: what the user pressed, else what the card starts with. */
 function usePicked(card: ReplyCard): [string[], (next: string[]) => void] {
@@ -13,7 +11,7 @@ function usePicked(card: ReplyCard): [string[], (next: string[]) => void] {
   const names = card.rows.map((row) => row[0] ?? '')
   const picked =
     memory.picked?.options ??
-    namesOf(card.set.checked ?? (manyOf(card) ? undefined : card.set.best), names)
+    namesOf(card.set.checked ?? (isManyChoice(card) ? undefined : card.set.best), names)
   return [
     // In the card's order, whatever order they were pressed in.
     names.filter((name) => picked.includes(name)),
@@ -25,7 +23,7 @@ function usePicked(card: ReplyCard): [string[], (next: string[]) => void] {
 export function Choice({ card }: { card: ReplyCard }) {
   const { t } = useTranslation('session')
   const { sessionId, send } = useCard()
-  const many = manyOf(card)
+  const many = isManyChoice(card)
   const names = card.rows.map((row) => row[0] ?? '')
   const best = namesOf(card.set.best, names)
   const [picked, pick] = usePicked(card)

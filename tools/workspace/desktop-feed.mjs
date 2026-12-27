@@ -60,5 +60,8 @@ const latest = join(dest, 'latest', 'download')
 await mkdir(archive, { recursive: true })
 await mkdir(latest, { recursive: true })
 for (const name of files) await copyFile(join(source, name), join(archive, name))
-for (const name of manifests) await copyFile(join(archive, name), join(latest, name))
+for (const name of manifests) {
+  await copyFile(join(archive, name), join(latest, name))
+  await copyFile(join(archive, name + '.sig'), join(latest, name + '.sig'))
+}
 console.log('Verified and staged Tutti ' + version + ' for macOS and Windows, x64 and arm64.')

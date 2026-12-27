@@ -218,6 +218,12 @@
   }
   .rc:is(:hover, :focus-within) > .rc-head > .rc-head-aside:has(~ .rc-tools) {
     opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (hover: none) {
+  .rc[data-card='code'] > .rc-head > h4 {
+    flex-basis: min(100%, 12ch);
   }
 }
 .rc-note {

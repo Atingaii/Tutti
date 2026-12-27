@@ -139,7 +139,11 @@ jobs:
           if-no-files-found: error
       - name: Build and verify the Web and Linux workspace
         run: |
-          pnpm build:workspace
+          rustup target add wasm32-unknown-unknown
+          rustc --edition=2024 --test native/rd-video/lib.rs -o "$RUNNER_TEMP/rd-tests"
+          "$RUNNER_TEMP/rd-tests"
+          sh native/rd-video/build.sh "$RUNNER_TEMP"
+          TUTTI_RD_VIDEO_WASM="$RUNNER_TEMP/rd-video.wasm" pnpm build:workspace
           node --check out/daemon/workspace-update.cjs
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
@@ -149,6 +153,8 @@ jobs:
           sh -n "$work/web/workspace/install.sh"
           test -s "$work/web/workspace/install.sh.sig"
           tar -tzf "$work"/web/workspace/daemon-*.tar.gz | grep -Fx 'daemon/workspace-update.cjs'
+          # Reuse the checked compression variants. Keep the test installer out of the artifact.
+          cp -Rp "$work/web/assets/." out/web-workspace/assets/
       - name: Save verified workspace for signing on the release host
         run: tar -cf out/Tutti-workspace.tar -C out daemon web-workspace
       - uses: actions/upload-artifact@v7

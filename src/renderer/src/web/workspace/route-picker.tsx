@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDown01Icon, ArrowUp01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -35,6 +35,7 @@ function RouteMenu({
   onChange: (value: string) => void
 }) {
   const { t } = useTranslation('web')
+  const trigger = useRef<HTMLButtonElement>(null)
   const label = t(perComputer ? 'workspace.routing.override' : 'workspace.routing.label')
   const offline = t('workspace.routing.offline')
   const defaults: { value: string; label: string; offline?: boolean }[] = [
@@ -62,10 +63,18 @@ function RouteMenu({
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
       <span className="shrink-0 text-row font-medium">{label}</span>
-      <DropdownMenu>
+      <DropdownMenu
+        onItemHighlighted={(item, { reason }) => {
+          // The next arrow can arrive before Base UI's scheduled first focus.
+          if (item && reason !== 'pointer' && item.ownerDocument.activeElement === trigger.current) {
+            item.focus({ preventScroll: true })
+          }
+        }}
+      >
         <DropdownMenuTrigger
           render={
             <Button
+              ref={trigger}
               size="sm"
               variant="quiet"
               className="-mx-2 min-w-0 max-w-full shrink font-normal"

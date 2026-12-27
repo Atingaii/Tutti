@@ -181,6 +181,7 @@ function setup(
     reports?: Pick<
       SessionManagerDeps,
       | 'threads'
+      | 'remoteReportPending'
       | 'routine'
       | 'botReport'
       | 'claimBotReport'
@@ -289,7 +290,7 @@ describe('combineReportTexts', () => {
 })
 
 describe('routine child reports', () => {
-  async function run(reports: number | null = null) {
+  async function run(reports: number | null = null, remoteReportPending?: () => boolean) {
     const signal = new AbortController()
     const turnEnded = vi.fn()
     const hooks = {
@@ -302,7 +303,7 @@ describe('routine child reports', () => {
     const { sessions, fake } = setup(
       false,
       { working: null, reports, unarchived: null },
-      { reports: { threads: null, routine: { current: hooks } } },
+      { reports: { threads: null, routine: { current: hooks }, remoteReportPending } },
     )
     await sessions.load()
     const { id } = await sessions.createRun({
@@ -387,6 +388,30 @@ describe('routine child reports', () => {
     await parentIdle()
     expect(hooks.turnEnded).toHaveBeenCalledTimes(1)
     expect(hooks.turnEnded.mock.calls[0]![1].output).toBe('Reviewed')
+  })
+
+  it('keeps the owner open while a remote completion is in transit', async () => {
+    let pending = true
+    const { id, fake, sessions, hooks, finish, parentIdle } = await run(null, () => pending)
+    finish(0)
+    await parentIdle()
+    expect(hooks.turnEnded).not.toHaveBeenCalled()
+    await sessions.deliverCrossHostReport({
+      originSessionId: id,
+      targetHostId: 'peer',
+      targetHostName: 'Peer',
+      targetSessionId: 'peer-child',
+      targetTitle: 'Remote step',
+      targetAgentName: 'Codex',
+      stopReason: 'end_turn',
+      round: 1,
+    })
+    pending = false
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    finish(1, 'Received remote work')
+    await parentIdle()
+    expect(hooks.turnEnded).toHaveBeenCalledTimes(1)
+    expect(hooks.turnEnded.mock.calls[0]![1].output).toBe('Received remote work')
   })
 
   it('does not hold a run open for work started without a report', async () => {

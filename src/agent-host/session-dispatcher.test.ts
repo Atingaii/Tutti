@@ -237,14 +237,18 @@ describe('SessionDispatcher remote follow-up tracking (#5985)', () => {
 
     // Neither the pre-send cache nor a duplicate stale ready summary settles the follow-up.
     expect(env.reports).toHaveLength(1)
+    expect(env.dispatcher.hasPendingReport('origin')).toBe(true)
+    expect(env.dispatcher.hasPendingReport('other')).toBe(false)
     env.emitSummary(makeSummary('ready', 100))
     await new Promise((res) => setImmediate(res))
     expect(env.reports).toHaveLength(1)
 
     // A fresh turn completion settles the follow-up.
     env.emitSummary(makeSummary('ready', 200))
+    expect(env.dispatcher.hasPendingReport('origin')).toBe(true)
     await new Promise((res) => setImmediate(res))
     expect(env.reports).toHaveLength(2)
+    expect(env.dispatcher.hasPendingReport('origin')).toBe(false)
   })
 
   it('releases bridge event demand when send_session fails', async () => {

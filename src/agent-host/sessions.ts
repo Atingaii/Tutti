@@ -33570,7 +33570,8 @@ ${bounded}
   ): boolean {
     const hooks = this.deps.routine?.current
     if (!hooks || live.record.origin !== 'routine' || live.routineTurnEnded) return false
-    if (live.routineReportsClosed && !result.error && result.stopReason === 'end_turn') {
+    const reportDropped = live.routineReportsClosed
+    if (reportDropped && !result.error && result.stopReason === 'end_turn') {
       result = { ...result, stopReason: null, error: { message: t('notice.reportsPaused.title') } }
     }
     const prior = live.routineProgress
@@ -33622,7 +33623,7 @@ ${bounded}
     hooks.turnEnded(live.id, {
       stopReason: result.stopReason,
       error,
-      output: result.turn ? this.turnAnswer(live, result.turn) : null,
+      output: result.turn && !reportDropped ? this.turnAnswer(live, result.turn) : null,
       usage,
       changedFiles,
       ...(hadIssue && { hadIssue: true }),

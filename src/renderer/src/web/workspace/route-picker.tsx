@@ -66,7 +66,11 @@ function RouteMenu({
       <DropdownMenu
         onItemHighlighted={(item, { reason }) => {
           // The next arrow can arrive before Base UI's scheduled first focus.
-          if (item && reason !== 'pointer' && item.ownerDocument.activeElement === trigger.current) {
+          if (
+            item &&
+            reason !== 'pointer' &&
+            item.ownerDocument.activeElement === trigger.current
+          ) {
             item.focus({ preventScroll: true })
           }
         }}

@@ -467,7 +467,30 @@ describe('routine child reports', () => {
     finish(0, 'Missing child results')
     await vi.waitFor(() => expect(hooks.turnEnded).toHaveBeenCalledTimes(1))
     expect(hooks.turnEnded.mock.calls[0]![1].error).toBeTruthy()
+    expect(hooks.turnEnded.mock.calls[0]![1].output).toBeNull()
     expect(fake.prompts).toHaveLength(2)
+  })
+
+  it('keeps a partial summary out of the final result if the next report is blocked', async () => {
+    const { id, fake, sessions, hooks, start, finish, parentIdle } = await run(1)
+    await start('first')
+    await start('second')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(3))
+    finish(0)
+    await parentIdle()
+    finish(1)
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(4))
+    finish(2)
+    await vi.waitFor(async () => {
+      const { entries } = await sessions.open(id)
+      expect(entries.some((e) => e.kind === 'notice' && e.cause === 'reports_paused')).toBe(true)
+    })
+    finish(3, 'Need the second report')
+    await parentIdle()
+    expect(hooks.turnEnded).toHaveBeenCalledTimes(1)
+    expect(hooks.turnEnded.mock.calls[0]![1].error).toBeTruthy()
+    expect(hooks.turnEnded.mock.calls[0]![1].output).toBeNull()
+    expect(fake.prompts).toHaveLength(4)
   })
 
   it('fails a waiting run if the report cap blocks the result instead of hanging', async () => {
@@ -479,6 +502,7 @@ describe('routine child reports', () => {
     finish(1)
     await vi.waitFor(() => expect(hooks.turnEnded).toHaveBeenCalledTimes(1))
     expect(hooks.turnEnded.mock.calls[0]![1].error).toBeTruthy()
+    expect(hooks.turnEnded.mock.calls[0]![1].output).toBeNull()
     expect(fake.prompts).toHaveLength(2)
   })
 })

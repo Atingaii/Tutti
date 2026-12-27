@@ -74,7 +74,7 @@ import { Spinner } from '@renderer/components/ui/spinner'
 import { SettingsGlyph } from '@renderer/features/account/avatar'
 import { harnessProblem } from '@renderer/features/agents/harness-problem'
 import { EffortAmbientGlow, EffortControl } from '@renderer/features/agents/effort-control'
-import { effortGlowRank } from '@renderer/features/agents/effort-rank'
+import { effortGlowRank, kimiEffortLabel } from '@renderer/features/agents/effort-rank'
 import { openHarnessPage } from '@renderer/features/agents/problem-fix'
 import { usesModelProviders } from '@renderer/features/agents/readiness'
 import { dialStops, type SelectOption } from '@renderer/features/session/composer/levels'
@@ -762,7 +762,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   const triggerEffortLabel = (() => {
     if (!triggerDial) return null
     const stop = triggerDial.stops.find((s) => s.value === triggerDial.shown)
-    return stop && !stop.isDefault ? stop.name : null
+    return stop && !stop.isDefault ? kimiEffortLabel(activeHarnessId, stop.name) : null
   })()
 
   const triggerFlags = useMemo(
@@ -1427,7 +1427,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
     !isRolesView && !reading && shownDial
       ? shownDial.stops.map((s) => ({
           id: s.value,
-          label: s.name,
+          label: kimiEffortLabel(shownHarnessId, s.name),
           ...(s.isDefault ? { trigger: false as const } : {}),
         }))
       : []

@@ -90,6 +90,7 @@ export function ChangeRow({
   nested = false,
   fromPanel = false,
   panelProjectPath,
+  current = false,
   onOpened,
 }: {
   status: GitStatus
@@ -101,6 +102,7 @@ export function ChangeRow({
   fromPanel?: boolean
   /** Owning panel project folder when `status.projectPath` is a nested or added repository. */
   panelProjectPath?: string
+  current?: boolean
   onOpened: () => void
 }) {
   const { t } = useTranslation('git')
@@ -115,9 +117,10 @@ export function ChangeRow({
       type="button"
       tabIndex={-1}
       data-git-row=""
-      className={cn(ROW, 'h-7.5 gap-2.25', nested && 'pl-8')}
+      className={cn(ROW, 'h-7.5 gap-2.25', nested && 'pl-8', current && 'bg-selected')}
       title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
       aria-label={t('timeline.openDiff', { name })}
+      aria-current={current || undefined}
       onKeyDown={nested ? kidKeys : undefined}
       onClick={() => {
         openChangeDiff(status, file, commit, { preview: true, ...diffOptions })

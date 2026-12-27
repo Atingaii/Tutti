@@ -392,6 +392,14 @@ async function showApp(
   paired: Paired | null,
 ): Promise<void> {
   const accountId = account.accountId!
+  const pushSync = new AbortController()
+  account.onChanged((status) => {
+    if (status.state !== 'signed-in' || status.account.id !== accountId) pushSync.abort()
+  })
+  account.onOtherTab(() => {
+    pushSync.abort()
+    location.reload()
+  })
   let kept = hosts
   let shown = host
   const keep = (next: AccountHosts): void => {
@@ -426,6 +434,7 @@ async function showApp(
       return status
     },
     signOutAndClear: async () => {
+      pushSync.abort()
       clearing = true
       await clearBrowser({
         link: linked,
@@ -498,9 +507,11 @@ async function showApp(
         has: (id) => id !== shown.relay.id && kept.hosts.some((h) => h.relay.id === id),
         open,
       },
-      pushSynced: () =>
+      pushSignal: pushSync.signal,
+      syncPushOthers: () =>
         void handPushToOthers({
-          shown,
+          accountId,
+          signal: pushSync.signal,
           others: kept.hosts.filter((h) => h.relay.id !== shown.relay.id),
           relays,
           key: device.key,

@@ -77,6 +77,43 @@ describe('settings persistence', () => {
     expect(await readFile(join(folder, 'marker'), 'utf8')).toBe('kept')
   })
 
+  it('recovers an unreadable file once valid settings return and retains startup overrides', async () => {
+    const file = join(dir, 'settings.json')
+    await mkdir(file)
+    const store = await SettingsStore.load(dir, { preserveInvalid: true })
+    store.setStartupRemote(4200, true)
+    await rm(file, { recursive: true })
+    await expect(store.retryUnread()).resolves.toBe(false)
+    await save('{broken')
+    await expect(store.retryUnread()).resolves.toBe(false)
+    expect(await readFile(file, 'utf8')).toBe('{broken')
+    await save({
+      version: DEFAULT_SETTINGS.version,
+      agentRegistrationVersion: 1,
+      remoteDirectVersion: 1,
+      startedSessionsLimitsVersion: 1,
+      remote: { webRemoteAdmin: false, direct: { port: 4100 } },
+      proxy: { mode: 'off' },
+    })
+    const observed: string[] = []
+    store.onChange((value) => observed.push(value.proxy.mode))
+
+    await expect(Promise.all([store.retryUnread(), store.retryUnread()])).resolves.toEqual([
+      true,
+      true,
+    ])
+    expect(observed).toEqual(['off'])
+    expect(store.cannotSaveReason).toBeNull()
+    expect(store.get().remote).toMatchObject({ direct: { port: 4200 }, webRemoteAdmin: true })
+    store.update({ remote: { name: 'recovered' } })
+    await store.flush({ throwOnError: true })
+    expect(JSON.parse(await readFile(file, 'utf8')).remote).toMatchObject({
+      name: 'recovered',
+      direct: { port: 4100 },
+      webRemoteAdmin: false,
+    })
+  })
+
   it('keeps startup overrides out of unrelated writes and honors later explicit changes', async () => {
     const store = await SettingsStore.load(dir)
     store.update({ remote: { direct: { port: 4100 }, webRemoteAdmin: false } })
@@ -109,6 +146,7 @@ describe('settings persistence', () => {
     store.update({ proxy: { mode: 'off' } })
     await store.flush({ throwOnError: true })
 
+    const saved = await readFile(join(dir, 'settings.json'), 'utf8')
     store.update({ appearance: { codeSize: 'large' } })
     const external = '{ "version": 99999 }'
     await save(external)
@@ -118,6 +156,9 @@ describe('settings persistence', () => {
     )
     expect(await readFile(join(dir, 'settings.json'), 'utf8')).toBe(external)
     expect(store.get().appearance.codeSize).toBe('large')
+    await save(saved)
+    await store.flush({ throwOnError: true })
+    expect((await SettingsStore.load(dir)).get().appearance.codeSize).toBe('large')
   })
 })
 

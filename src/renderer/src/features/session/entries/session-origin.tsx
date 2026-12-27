@@ -35,6 +35,7 @@ import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { BrandIcon } from '@renderer/components/brand'
 import { useClock } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
+import { sessionEventText } from './session-event-text'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { useBotsStore } from '@renderer/stores/bots'
 import { hostOfSession } from '@renderer/stores/sessions'
@@ -156,30 +157,7 @@ export function TuttiResumeDivider({
     .join('\n\n')
     .trim()
   const expandable = promptText.length > 0
-  const label =
-    event.kind === 'file_access_reopened'
-      ? t('kettuEvent.fileAccessReopened')
-      : event.kind === 'file_access_allowed'
-        ? t('kettuEvent.fileAccessAllowed', { label: event.label })
-        : (() => {
-            const prefix =
-              event.kind === 'retried'
-                ? t('kettuEvent.resumeDivider.prefix.retry')
-                : event.reason === 'update'
-                  ? event.version
-                    ? t('kettuEvent.resumeDivider.prefix.update', { version: event.version })
-                    : t('kettuEvent.resumeDivider.prefix.updateBare')
-                  : event.reason === 'crash'
-                    ? t('kettuEvent.resumeDivider.prefix.crash')
-                    : t('kettuEvent.resumeDivider.prefix.restart')
-            const suffix =
-              event.kind === 'retried' || event.waiting === undefined
-                ? t('kettuEvent.resumeDivider.suffix.default')
-                : event.waiting === 'background'
-                  ? t('kettuEvent.resumeDivider.suffix.background')
-                  : t('kettuEvent.resumeDivider.suffix.user')
-            return t('kettuEvent.resumeDivider.label', { prefix, suffix })
-          })()
+  const label = sessionEventText(event, t)
 
   return (
     <Collapsible open={expandable && open} onOpenChange={setOpen} className={className}>
@@ -236,12 +214,13 @@ export function TuttiEventLine({
   className?: string
 }) {
   const { t } = useTranslation('session')
+  const text = sessionEventText(event, t)
   const sender = useSender(event.kind === 'work_asks' ? from.sessionId : '')
   if (event.kind === 'resumed') {
     return (
       <div className={cn('ks-botevent', className)} data-selectable="">
         <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.9} aria-hidden className="size-3.5" />
-        <span className="min-w-0 truncate">{t(`kettuEvent.resumed.${event.reason}`)}</span>
+        <span className="min-w-0 truncate">{text}</span>
       </div>
     )
   }
@@ -252,23 +231,6 @@ export function TuttiEventLine({
         : event.answer === 'revise'
           ? RefreshIcon
           : CancelCircleIcon
-    const text =
-      event.answer === 'pick'
-        ? event.note
-          ? t('kettuEvent.decisionAnswer.pickWithNote', {
-              label: event.optionLabel ?? event.optionId ?? '',
-              note: event.note,
-            })
-          : t('kettuEvent.decisionAnswer.pick', {
-              label: event.optionLabel ?? event.optionId ?? '',
-            })
-        : event.answer === 'revise'
-          ? event.note
-            ? t('kettuEvent.decisionAnswer.revise', { note: event.note })
-            : t('kettuEvent.decisionAnswer.reviseBare')
-          : event.note
-            ? t('kettuEvent.decisionAnswer.noneWithNote', { note: event.note })
-            : t('kettuEvent.decisionAnswer.none')
     return (
       <div className={cn('ks-botevent', className)} data-selectable="">
         <HugeiconsIcon icon={icon} strokeWidth={1.9} aria-hidden className="size-3.5" />
@@ -282,18 +244,11 @@ export function TuttiEventLine({
     return (
       <div className={cn('ks-botevent', className)} data-selectable="">
         <HugeiconsIcon icon={Undo02Icon} strokeWidth={1.9} aria-hidden className="size-3.5" />
-        <span className="min-w-0 truncate">{t('kettuEvent.decisionUndo')}</span>
+        <span className="min-w-0 truncate">{text}</span>
       </div>
     )
   }
   if (event.kind === 'inbox_answer') {
-    const text = event.label
-      ? event.note
-        ? t('kettuEvent.inboxAnswer.withLabelAndNote', { label: event.label, note: event.note })
-        : t('kettuEvent.inboxAnswer.withLabel', { label: event.label })
-      : event.note
-        ? t('kettuEvent.inboxAnswer.withNote', { note: event.note })
-        : t('kettuEvent.inboxAnswer.bare')
     return (
       <div className={cn('ks-botevent', className)} data-selectable="">
         <HugeiconsIcon
@@ -316,12 +271,6 @@ export function TuttiEventLine({
       : event.ask === 'question' || event.ask === 'elicitation'
         ? HelpCircleIcon
         : SquareLock02Icon
-  const sentence =
-    event.ask === 'plan'
-      ? t('kettuEvent.workAsks.plan')
-      : event.label
-        ? t(`kettuEvent.workAsks.${event.ask}`, { label: event.label })
-        : t(`kettuEvent.workAsks.${event.ask}Bare`)
   return (
     <div className={cn('ks-botevent', className)} data-selectable="">
       <HugeiconsIcon icon={icon} strokeWidth={1.9} aria-hidden className="size-3.5" />
@@ -339,7 +288,7 @@ export function TuttiEventLine({
         <b className="max-w-[60%] shrink-0 truncate">{displayTitle}</b>
       )}
       <span className="min-w-0 truncate" title={event.label || undefined}>
-        {sentence}
+        {text}
       </span>
     </div>
   )

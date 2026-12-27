@@ -65,16 +65,83 @@ export interface RoutineRef {
   runId: string
   trigger: RunTrigger
   scheduledFor: number | null // the scheduled time it stands for; null for Run now
+  personalFollowUp?: true
 }
 
-export type ReportMode = 'always' | 'errors' | 'never'
+export type ReportMode = 'always' | 'errors' | 'never' | 'changes'
 export function isReportMode(value: unknown): value is ReportMode {
-  return value === 'always' || value === 'errors' || value === 'never'
+  return value === 'always' || value === 'errors' || value === 'never' || value === 'changes'
+}
+
+export const FOLLOW_UP_QUOTE_CHARS = 1_000
+export const FOLLOW_UP_FILE_CHARS = 1_024
+export const FOLLOW_UP_GRACE_MS = 60 * 60_000
+
+export type RoutineFollowUpCheck =
+  { kind: 'item' } | { kind: 'file'; path: string } | { kind: 'agent' }
+
+export function isRoutineFollowUpCheck(value: unknown): value is RoutineFollowUpCheck {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const check = value as Record<string, unknown>
+  if (check.kind === 'item' || check.kind === 'agent') return Object.keys(check).length === 1
+  return (
+    check.kind === 'file' &&
+    Object.keys(check).every((key) => key === 'kind' || key === 'path') &&
+    typeof check.path === 'string' &&
+    check.path.length > 0 &&
+    check.path.length <= FOLLOW_UP_FILE_CHARS &&
+    !/[:\\]/.test(check.path) &&
+    !check.path.includes('\0') &&
+    check.path.split('/').every((part) => !!part && part !== '.' && part !== '..')
+  )
+}
+
+/** The owner-approved origin and read boundary of a personal Bot schedule. */
+export type RoutineFollowUp = {
+  botId: string
+  botName: string
+  sessionId: string
+  messageId: string
+  ownerQuote: string
+  itemId: string
+  itemTitle: string
+  projectPath: string | null // null means the Bot's own workspace
+  purpose: string
+  check: RoutineFollowUpCheck
+  baseline: string | null
+} & ({ kind: 'check-in'; expiresAt: number } | { kind: 'recurring'; expiresAt: null })
+
+export function isRoutineFollowUp(value: unknown): value is RoutineFollowUp {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const binding = value as Record<string, unknown>
+  const text = (field: unknown, max: number): boolean =>
+    typeof field === 'string' && !!field.trim() && field.length <= max && !field.includes('\0')
+  return (
+    text(binding.botId, 256) &&
+    text(binding.botName, 256) &&
+    text(binding.sessionId, 256) &&
+    text(binding.messageId, 256) &&
+    text(binding.ownerQuote, FOLLOW_UP_QUOTE_CHARS) &&
+    text(binding.itemId, 256) &&
+    text(binding.itemTitle, 1_000) &&
+    (binding.projectPath === null || text(binding.projectPath, ROUTINE_PATH_CHARS)) &&
+    text(binding.purpose, PROMPT_CHARS) &&
+    isRoutineFollowUpCheck(binding.check) &&
+    (binding.check.kind === 'agent'
+      ? binding.kind === 'recurring' && binding.baseline === null
+      : typeof binding.baseline === 'string' && /^[0-9a-f]{64}$/.test(binding.baseline)) &&
+    ((binding.kind === 'recurring' && binding.expiresAt === null) ||
+      (binding.kind === 'check-in' &&
+        typeof binding.expiresAt === 'number' &&
+        Number.isSafeInteger(binding.expiresAt) &&
+        binding.expiresAt > 0))
+  )
 }
 
 export interface Routine {
-  /** Affects automatic Bot wakeups only, never approvals, alerts or history. */
+  /** Controls automatic reports in the Bot chat. Run history and permission requests stay available. */
   reportMode?: ReportMode
+  followUp?: RoutineFollowUp
   id: string // 'r-' and 12 hex digits
   name: string // the user's, or the prompt's first line cut to 60 characters
   prompt: string // sent as written
@@ -127,7 +194,7 @@ export type RoutineDraft = Omit<
   'id' | 'createdAt' | 'updatedAt' | 'checkedThrough' | 'enabled'
 > & { enabled?: boolean }
 
-export type RoutineChanges = Partial<RoutineDraft>
+export type RoutineChanges = Partial<Omit<RoutineDraft, 'followUp'>>
 
 export type RunStatus =
   | 'queued' // due, waiting for a free slot
@@ -177,6 +244,8 @@ export interface RoutineRun {
   error: { message: string; detail?: string } | null
   output: string | null // the turn's answer, up to 64 KB
   usage: TokenTotals | null
+  completion?: 'no-material-change'
+  observation?: string
   changedFiles: string[] // paths its edits touched, relative to the project
   seen: boolean
 }
@@ -368,6 +437,9 @@ export function isRoutineRun(value: unknown): value is RoutineRun {
         typeof (run.error as { message?: unknown }).message === 'string')) &&
     (run.output === null || typeof run.output === 'string') &&
     (run.usage === null || typeof run.usage === 'object') &&
+    (run.completion === undefined || run.completion === 'no-material-change') &&
+    (run.observation === undefined ||
+      (typeof run.observation === 'string' && /^[0-9a-f]{64}$/.test(run.observation))) &&
     Array.isArray(run.changedFiles) &&
     run.changedFiles.every((path) => typeof path === 'string') &&
     typeof run.seen === 'boolean'

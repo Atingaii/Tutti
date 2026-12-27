@@ -1,5 +1,94 @@
 {
+  "taskUsage": {
+    "title": "Task usage",
+    "loading": "Reading recorded usage…",
+    "noTotal": "No recorded token count available",
+    "recordedTokens": "{{tokens}} recorded tokens",
+    "included_one": "Includes 1 linked session.",
+    "included_other": "Includes {{count}} linked sessions.",
+    "partial": "This is a partial count.",
+    "missing_one": "No usage record for 1 session.",
+    "missing_other": "No usage records for {{count}} sessions.",
+    "unattributed_one": "Usage from 1 session could not be attributed to this task.",
+    "unattributed_other": "Usage from {{count}} sessions could not be attributed to this task.",
+    "offline_one": "The computer for 1 session is offline.",
+    "offline_other": "{{count}} sessions are on offline computers.",
+    "hidden_one": "Access to usage for 1 session is restricted.",
+    "hidden_other": "Access to usage for {{count}} sessions is restricted.",
+    "unavailable_one": "The computer could not provide a usage record for 1 session.",
+    "unavailable_other": "Usage records are unavailable for {{count}} sessions.",
+    "incompleteHistory": "Some attempts or linked checks are missing from the task history.",
+    "scope": "Counts recorded use in linked work, checks and reviews, including compaction and rework when recorded. The coordinator's shared session is outside this count.",
+    "refresh": "Refresh usage"
+  },
+  "taskControl": {
+    "group": "Paused tasks",
+    "actions": {
+      "pause": "Pause task",
+      "resume": "Resume task",
+      "cancel": "Cancel task",
+      "take_over": "Take over"
+    },
+    "states": {
+      "stop_unconfirmed": "Stop unconfirmed",
+      "paused": "Paused by you",
+      "resume_unconfirmed": "Resume unconfirmed. Pause again before resuming.",
+      "takeover_unconfirmed": "Takeover unconfirmed. Open the session to check ownership.",
+      "taken_over": "Taken over by you",
+      "cancelled": "Cancelled by you"
+    },
+    "offline": "Task controls are unavailable while the computer is offline.",
+    "confirmTitle": "Take over this task?",
+    "confirmBody": "Tutti will stop the Bot’s work on {{task}} and give you the existing session, including its conversation and files. The Bot will leave the task under your control."
+  },
+  "workDigest": {
+    "cardUnavailable": "Could not locate the card.",
+    "title": "Work summary",
+    "needsYou": "Needs you",
+    "results": "Results",
+    "resultsToday": "Today's results",
+    "ongoing": "In progress",
+    "refer": "Refer in chat",
+    "openCard": "Open card",
+    "renameItem": "Rename item",
+    "moveItem": "Move to item",
+    "moveTo": "Move to {{title}}",
+    "noMoveTarget": "No other items on this page.",
+    "offline": "Last known status",
+    "inConversation_one": "{{count}} request in this conversation",
+    "inConversation_other": "{{count}} requests in this conversation",
+    "conversationInterrupted": "This conversation was interrupted",
+    "more_one": "View {{count}} more",
+    "more_other": "View {{count}} more",
+    "taskReference": "{{title}} (task {{id}})",
+    "itemReference": "Item {{id}}",
+    "status": {
+      "waiting_user": "Waiting for your reply",
+      "approval_timeout": "Approval expired",
+      "failed": "Failed",
+      "delivered": "Waiting for a delivery decision",
+      "running": "Working",
+      "received": "Starting",
+      "queued": "Queued",
+      "paused": "Paused",
+      "cancelled": "Cancelled",
+      "expired": "Expired",
+      "waiting_host": "Waiting for the computer"
+    }
+  },
   "title": "Bots",
+  "dailyBot": {
+    "title": "Daily Bot",
+    "set": "Set as daily Bot",
+    "clear": "Remove daily Bot shortcut",
+    "saved": "{{name}} is your daily Bot on this device.",
+    "saveFailed": "Could not save the daily Bot shortcut on this device.",
+    "open": "Open daily Bot",
+    "openNamed": "Open daily Bot {{name}}",
+    "chatWith": "Chat with {{name}}",
+    "offline": "The daily Bot’s home computer is unavailable.",
+    "unavailable": "Could not open the daily Bot’s personal main chat."
+  },
   "newBot": "New Bot",
   "editBot": "Edit Bot",
   "delete": {
@@ -106,6 +195,7 @@
     "paused": "Paused"
   },
   "requestStatus": {
+    "paused": "Paused",
     "received": "Received",
     "queued": "Queued",
     "waiting_host": "Waiting for computer",
@@ -319,7 +409,7 @@
     "savedToast": "Memory saved",
     "createdToast": "Memory added",
     "docLayerBadge": "Bot memory",
-    "docLayerHint": "Shared across every chat with {{name}}",
+    "docLayerHint": "For your personal chats with {{name}}",
     "docModeEdit": "Edit",
     "docModePreview": "Preview",
     "copy": "Copy Markdown",
@@ -333,6 +423,21 @@
     "searchPlaceholder": "Search {{name}}’s memory",
     "clearSearch": "Clear search",
     "addOne": "Remember something",
+    "reviewSuggestion": "Review",
+    "rejectSuggestion": "Dismiss",
+    "laterSuggestion": "Later",
+    "suggestionPreference": "From a preference you confirmed",
+    "suggestionRuns_one": "{{kind}} suggestion from {{count}} verified run",
+    "suggestionRuns_other": "{{kind}} suggestion from {{count}} verified runs",
+    "suggestionTitle": "Review {{kind}} suggestion",
+    "suggestionPrivate": "Save your edits as private memory for this Bot.",
+    "suggestionProcedure": "Save a private draft to revisit when creating a Skill or Workflow.",
+    "suggestionGone": "This suggestion is no longer available. Check the latest suggestions.",
+    "suggestionKind": {
+      "preference": "preference",
+      "skill": "Skill",
+      "workflow": "Workflow"
+    },
     "pendingGroup": "Waiting for your OK",
     "savedGroup": "Remembered",
     "matchCount_one": "{{count}} match",
@@ -351,11 +456,11 @@
     "addDetails": "Add details",
     "editorKeys": "{{mod}}+Enter to {{action}} · Esc to cancel",
     "gone": "This memory is no longer listed.",
-    "countShared_one": "{{count}} entry · shared by every chat",
-    "countShared_other": "{{count}} entries · shared by every chat",
+    "countShared_one": "{{count}} entry · for your personal chats",
+    "countShared_other": "{{count}} entries · for your personal chats",
     "countShort_one": "{{count}} entry",
     "countShort_other": "{{count}} entries",
-    "sharedByChats": "Shared by every chat",
+    "sharedByChats": "For your personal chats",
     "layers": "Project › Bot › Global",
     "layersShort": "Project › {{name}} › Global",
     "layersButton": "Layers",
@@ -494,6 +599,23 @@
     "maxGrantLevel": "Up to {{level}}",
     "starter1": "Summarize recent activity across my projects",
     "starter2": "Run tests and review pending changes"
+  },
+  "oneAssignment": {
+    "create": "Create a private specialist and assign one task",
+    "reuse": "Assign one task",
+    "askCreate": "<bold>{{proposer}}</bold> wants to create a private specialist and assign one task",
+    "askReuse": "<bold>{{proposer}}</bold> wants to assign one task",
+    "allow": "Allow once",
+    "source": "Your request",
+    "role": "Responsibility",
+    "project": "Source project",
+    "noProject": "Provided material only",
+    "task": "Assignment",
+    "expected": "Required result",
+    "constraints": "Current requirements",
+    "limits": "Limits",
+    "scope": "The specialist gets the text shown here in its own workspace. This grants no access to the source project. One read-only run on the selected model, up to {{minutes}} minutes. No network or Tutti tools. Codex can still read outside the workspace. Future assignments need separate authorization.",
+    "sent": "Assignment recorded for {{name}}"
   },
   "changeCard": {
     "title_create": "Create Bot",
@@ -765,11 +887,97 @@
     "badHandle": "A handle uses lowercase letters, digits, - and _",
     "noAgent": "No agent on this computer can run a Bot"
   },
+  "delegation": {
+    "title": "Specialist delegation",
+    "granted": "Granted",
+    "off": "Off",
+    "scope": "Your main Bot can assign ongoing duties within your grant, from your personal main chat. Its existing project workers continue to do project work. Specialists receive selected inputs in their own read-only workspaces.",
+    "sandbox": "Codex can read files outside its workspace. Network access, native plugins and remote MCP are off.",
+    "offline": "Reconnect to the Bot’s home computer to change this grant.",
+    "stale": "The grant or its assigned roles changed. Review the latest state before making changes.",
+    "reloadDraftHint": "Reloading discards your unsaved edits.",
+    "reloadHint": "Reload the grant to check which changes were applied.",
+    "reload": "Reload grant",
+    "setUp": "Set up grant",
+    "edit": "Edit grant",
+    "save": "Save grant",
+    "clear": "Clear grant",
+    "cancel": "Cancel",
+    "policySummary": "{{model}} · {{roles}} max specialists · {{concurrent}} at once · {{daily}} starts per UTC day · {{duration}} per assignment",
+    "categories": "Responsibility categories",
+    "categoriesHint": "Enter one label per line. Your main Bot will define the duties for each assignment.",
+    "categoriesExample": "Upstream compatibility",
+    "categoriesError": "Enter up to {{count}} unique labels, each at most {{chars}} characters.",
+    "projects": "Projects that can provide inputs",
+    "loadingProjects": "Loading authorized projects…",
+    "noProjects": "No authorized projects are available. You can still grant work without a project.",
+    "projectsError": "Could not load authorized projects.",
+    "retryProjects": "Reload projects",
+    "projectUnavailable": "{{name}} is no longer available for this grant.",
+    "removeProject": "Remove {{name}}",
+    "model": "Fixed model",
+    "specialists": "Specialists",
+    "chooseModel": "Choose a specific Codex model.",
+    "noAgent": "No eligible Codex agent is available on the home computer.",
+    "tools": "Tutti tools",
+    "noTools": "No Tutti tools",
+    "artifactOnly": "Create documents only",
+    "limits": "Unattended work limits",
+    "limitsHint": "Limits apply across all specialists for this Bot. Daily starts reset at 00:00 UTC.",
+    "maxRoles": "Max specialists",
+    "maxConcurrent": "Concurrent assignments",
+    "maxDaily": "Starts per UTC day",
+    "duration": "Time per assignment",
+    "roles": "Assigned roles",
+    "usage": "Running: {{active}} · Started today (UTC): {{today}}",
+    "noRoles": "Your Bot has not assigned any roles yet.",
+    "runningHint": "These controls affect future assignments. To stop work already running, use the original task.",
+    "manageRole": "Manage {{name}}",
+    "pause": "Pause",
+    "resume": "Resume",
+    "reassign": "Reassign",
+    "revoke": "Revoke",
+    "alternative": "Choose a replacement Bot",
+    "confirmUnavailable": "Close this dialog and review the latest state before continuing.",
+    "state": {
+      "active": "Active",
+      "paused": "Paused",
+      "revoked": "Revoked"
+    },
+    "last": {
+      "none": "No handoff yet",
+      "pending": "Latest handoff pending",
+      "running": "Latest handoff running",
+      "completed": "Latest handoff completed",
+      "failed": "Latest handoff failed",
+      "uncertain": "Latest handoff unconfirmed"
+    },
+    "confirm": {
+      "clear": {
+        "title": "Clear specialist grant?",
+        "body": "This blocks future assignments and keeps role history. To stop work already running, use the original task."
+      },
+      "revoke": {
+        "title": "Revoke the role held by {{name}}?",
+        "body": "This blocks future assignments for this role and keeps its history. To stop work already running, use the original task."
+      },
+      "reassign": {
+        "title": "Reassign the role held by {{name}}?",
+        "body": "The replacement receives future assignments. Previous handoffs stay in the role’s history."
+      }
+    }
+  },
   "coordination": {
     "title": "Task coordination",
-    "hint": "In personal chats, set acceptance criteria and track related work in the work record.",
+    "on": "On",
+    "off": "Off",
+    "hint": "Track task evidence against acceptance criteria and let follow-up work wait for acceptance.",
+    "cost": "Optional independent review uses a separate agent session and can increase model usage.",
+    "nextStep": "In a personal Bot chat, describe the task, what must pass, and what evidence to show. Open the task in Tasks to see its acceptance progress.",
     "unsupported": "Update the Bot’s home computer to use task coordination.",
     "offline": "Reconnect to the Bot’s computer to change these settings.",
+    "increase": "Increase {{label}}",
+    "decrease": "Decrease {{label}}",
     "maxSupplements": "Evidence requests per task",
     "maxRework": "Rework requests per task",
     "batchReports": "Group routine updates",
@@ -860,6 +1068,7 @@
     "disabled": "Read-only. Turn coordination back on to resume acceptance, or cancel waiting tasks."
   },
   "items": {
+    "delegations": "Specialist assignments ({{total}})",
     "title": "Work items",
     "linked": "Linked work item",
     "offline": "Reconnect to read work items.",
@@ -1636,6 +1845,7 @@
   "notice": {
     "fromChannel": "{{channel}} started work",
     "fromWebhook": "Webhook “{{name}}” started work",
+    "followUpResult": "Check complete · {{name}}",
     "fromRoutine": "Routine “{{name}}” started work",
     "asked": "{{who}} asked",
     "askedNoOne": "Asked",
@@ -1790,6 +2000,34 @@
       "workflow": "Workflow",
       "chat": "Chat"
     }
+  },
+  "results": {
+    "version": "Result version {{revision}}",
+    "reference": "Result version {{revision}} of request {{requestId}}",
+    "reportedChecks": "Reported checks",
+    "artifactVersion": "{{title}} · version {{version}}",
+    "worktree": "Worktree {{branch}} · merge unconfirmed",
+    "unsavedFile": "Save or close the file’s unsaved edits before opening the reported version.",
+    "roles": {
+      "final": "Final materials",
+      "evidence": "Evidence files",
+      "process": "Process files"
+    },
+    "availability": {
+      "missing": "File or version is missing",
+      "changed": "File changed since this report",
+      "unreadable": "Could not read this version",
+      "too_large": "Exceeds the verification limit",
+      "unverified": "This version could not be verified",
+      "offline": "Source computer is offline"
+    },
+    "checks": {
+      "verified": "Reported materials verified. Acceptance requires a review of the results.",
+      "failed": "A reported check failed.",
+      "unverified": "Recheck the missing or changed materials before accepting this work."
+    },
+    "truncated": "Some evidence is outside the retained turn or output limit.",
+    "versionMismatch": "The other computer checked a different snapshot."
   },
   "openTarget": {
     "diffReadOnly": "Read-only",

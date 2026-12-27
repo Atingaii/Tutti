@@ -3,7 +3,7 @@
 // SessionManager.isUserBotMainTurn gating.
 
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,11 +11,14 @@ import type { AgentOptions, AgentStatus } from '@shared/agent-host'
 import type { AgentId } from '@shared/agents'
 import { botChatOfSession, botChats, botRequestChatSession } from '@shared/bots'
 import { botChannelKey } from '@shared/plugin-bot-channels'
+import type { Routine, RoutineRun } from '@shared/routines'
 import { DEFAULT_SETTINGS, type HostSettings } from '@shared/settings'
 import type { FromChannel, FromSession, UserContent } from '@shared/thread'
 import type { InstalledBotChannel } from '../plugins/service'
 import { SessionManager } from '../sessions'
+import { estimatedTokens } from './context-budget'
 import { BotManager, type BotManagerDeps, type BotSessionBridge } from './manager'
+import { BotStorage } from './storage'
 
 const TG_PLUGIN = 'p111111111111'
 const TG_KEY = botChannelKey(TG_PLUGIN, 'telegram')
@@ -1644,6 +1647,235 @@ describe('Bot acceptance and execution order', () => {
     expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
   })
 
+  it('persists a task pause without disturbing other work and resumes only the same session', async () => {
+    const control = vi.fn<NonNullable<BotSessionBridge['controlBotWork']>>(async ({ action }) => ({
+      action,
+      lastTurnEndedAt: 10,
+    }))
+    h.bridge.controlBotWork = control
+    h.bridge.personalCodexChat = (chat) => chat === sessionId
+    await manager.update(botId, { coordination: { enabled: true, batchReports: true } })
+    const storage = new BotStorage(dir, () => {})
+    const task = await manager.dispatch({ ...job(), level: 'read', acceptance: requirements })
+    const other = await manager.dispatch({
+      ...job('Other'),
+      level: 'read',
+      acceptance: requirements,
+    })
+    const { id, updatedAt, sessionId: worker } = task
+    const paused = await manager.controlTask({ requestId: id, updatedAt, action: 'pause' })
+    expect(paused).toMatchObject({ status: 'paused', taskControl: 'paused', sessionId: worker })
+    expect(other.status).toBe('running')
+    await expect(
+      manager.controlTask({ requestId: id, updatedAt, action: 'resume' }),
+    ).rejects.toThrow()
+    await expect(manager.retryPending(id)).rejects.toThrow()
+    await expect(manager.sendToWorkSession(id, 'Keep going')).rejects.toThrow()
+    await finish(worker!)
+    expect(task.status).toBe('paused')
+    await h.disposeAll()
+    manager = h.makeManager()
+    const restored = (await manager.list()).requests.find((request) => request.id === id)!
+    expect(restored).toMatchObject({ status: 'paused', taskControl: 'paused', sessionId: worker })
+    expect(
+      (await storage.loadRequestLedger()).reports?.members.find((member) => member.requestId === id)
+        ?.phase,
+    ).toBe('watching')
+    const resumed = await manager.controlTask({
+      requestId: id,
+      updatedAt: restored.updatedAt,
+      action: 'resume',
+    })
+    expect(resumed).toMatchObject({ status: 'running', sessionId: worker })
+    expect(resumed.taskControl).toBeUndefined()
+    expect(control.mock.calls.map(([params]) => [params.action, params.sessionId])).toEqual([
+      ['check', worker],
+      ['stop', worker],
+      ['check', worker],
+      ['resume', worker],
+    ])
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+  })
+
+  it('requires a confirmed stop before adoption and never restarts or reports adopted work', async () => {
+    let unconfirmed = true
+    const control = vi.fn<NonNullable<BotSessionBridge['controlBotWork']>>(async ({ action }) => {
+      if (action === 'stop' && unconfirmed) throw new Error('stop receipt lost')
+      return { action, lastTurnEndedAt: 10 }
+    })
+    h.bridge.controlBotWork = control
+    await manager.update(botId, { coordination: { enabled: true } })
+    const task = await manager.dispatch({ ...job(), acceptance: requirements })
+    const takeOver = () =>
+      manager.controlTask({
+        requestId: task.id,
+        updatedAt: task.updatedAt,
+        action: 'take_over',
+        confirmed: true,
+      })
+    await expect(takeOver()).rejects.toThrow('stop receipt lost')
+    expect(task).toMatchObject({ taskControl: 'stop_unconfirmed', status: 'paused' })
+    await expect(takeOver()).rejects.toThrow()
+    await expect(
+      manager.controlTask({ requestId: task.id, updatedAt: task.updatedAt, action: 'resume' }),
+    ).rejects.toThrow()
+    expect(control.mock.calls.map(([params]) => params.action)).toEqual(['check', 'stop'])
+    unconfirmed = false
+    await manager.controlTask({ requestId: task.id, updatedAt: task.updatedAt, action: 'pause' })
+    await takeOver()
+    expect(task).toMatchObject({ taskControl: 'taken_over', status: 'cancelled' })
+    await finish(task.sessionId!)
+    expect(task).toMatchObject({ taskControl: 'taken_over', status: 'cancelled' })
+    await expect(manager.retryPending(task.id)).rejects.toThrow()
+    await expect(manager.dispatch({ ...job(), retryOf: task.id })).rejects.toThrow()
+    await expect(manager.sendToWorkSession(task.id, 'Resume')).rejects.toThrow()
+    expect(manager.authorizeBotWork(sessionId, task.sessionId!, null, true)).toBe(false)
+    expect(h.workReports).toEqual([])
+    expect((await manager.cleanupRequests([task.id])).requests).toEqual([])
+    expect(control.mock.calls.filter(([params]) => params.action === 'take_over')).toHaveLength(1)
+  })
+
+  it('leaves a paired task unchanged if its worker is offline or a grant changes during preflight', async () => {
+    await h.disposeAll()
+    let online = true
+    let revoke = false
+    const controls: string[] = []
+    manager = h.makeManager({
+      remote: async (call) => {
+        if (call.kind === 'list_targets')
+          return {
+            ok: true,
+            data: [
+              {
+                hostId: 'worker-box',
+                name: 'Worker Box',
+                platform: 'linux',
+                online,
+                self: false,
+                projects: [{ path: '/srv/app', name: 'app' }],
+                agents: [{ id: 'claude-code', name: 'Claude Code', ready: true, mcp: true }],
+              },
+            ],
+          }
+        if (call.kind === 'dispatch_session')
+          return { ok: true, data: { sessionId: 'paired-work', branch: null } }
+        if (call.kind === 'control_work_session') {
+          controls.push(call.action)
+          if (!online) return { ok: false, code: 'offline', message: 'Worker Box is offline.' }
+          if (revoke) await manager.update(botId, { grants: [] })
+          return { ok: true, data: { action: call.action, lastTurnEndedAt: null } }
+        }
+        return { ok: false, code: 'failed', message: 'unsupported fixture call' }
+      },
+    })
+    await manager.update(botId, {
+      coordination: { enabled: true },
+      grants: [
+        { kind: 'project', hostId: 'worker-box', path: '/srv/app', name: 'app', level: 'commands' },
+      ],
+    })
+    const task = await manager.dispatch({
+      ...job(),
+      targetHostId: 'worker-box',
+      projectPath: '/srv/app',
+      acceptance: requirements,
+    })
+    expect(task).toMatchObject({ status: 'running', sessionId: 'paired-work' })
+    const { id, updatedAt } = task
+    const pause = () => manager.controlTask({ requestId: id, updatedAt, action: 'pause' })
+    online = false
+    await expect(pause()).rejects.toThrow('offline')
+    await expect(manager.cancelRequest(id)).rejects.toThrow('offline')
+    await expect(manager.cleanupRequests([id])).rejects.toThrow('offline')
+    expect(task).toMatchObject({ updatedAt, status: 'running' })
+    expect(task.taskControl).toBeUndefined()
+    online = true
+    revoke = true
+    await expect(pause()).rejects.toThrow('authorization changed')
+    expect(task.taskControl).toBeUndefined()
+    expect(controls).toEqual(['check', 'check', 'check', 'check'])
+  })
+
+  it('loads a delivery missed while the worker was offline before settling the saved task', async () => {
+    await h.disposeAll()
+    let ended = false
+    let now = Date.now()
+    const calls: string[] = []
+    manager = h.makeManager({
+      now: () => now,
+      remote: async (call) => {
+        if (call.kind === 'list_targets')
+          return {
+            ok: true,
+            data: [
+              {
+                hostId: 'worker-box',
+                name: 'Worker Box',
+                platform: 'linux',
+                online: true,
+                self: false,
+                projects: [{ path: '/srv/app', name: 'app' }],
+                agents: [{ id: 'claude-code', name: 'Claude Code', ready: true, mcp: true }],
+              },
+            ],
+          }
+        if (call.kind === 'dispatch_session')
+          return { ok: true, data: { sessionId: 'paired-work', branch: 'bot/enroll' } }
+        if (call.kind === 'session_state')
+          return {
+            ok: true,
+            data: {
+              status: ended ? 'ready' : 'running',
+              error: null,
+              permissionCount: 0,
+              workPending: false,
+              lastTurnEndedAt: ended ? now : null,
+              ...(ended ? { lastTurnReason: 'end_turn', deliveryAt: now - 1 } : {}),
+            },
+          }
+        if (call.kind === 'work_delivery' && call.op === 'read') {
+          calls.push(call.sessionId)
+          return {
+            ok: true,
+            data: { delivery: { summary: 'Delivered while offline', reportedAt: now - 1 } },
+          }
+        }
+        return { ok: false, code: 'failed', message: 'unsupported fixture call' }
+      },
+    })
+    await manager.update(botId, {
+      coordination: { enabled: true },
+      grants: [
+        { kind: 'project', hostId: 'worker-box', path: '/srv/app', name: 'app', level: 'commands' },
+      ],
+    })
+    const task = await manager.dispatch({
+      ...job(),
+      targetHostId: 'worker-box',
+      projectPath: '/srv/app',
+      acceptance: requirements,
+    })
+    expect(task.status).toBe('running')
+    now += 60_000
+    await manager.onRemoteEvent({ kind: 'host_offline', hostId: 'worker-box' })
+    ended = true
+    now += 60_000
+    await manager.onRemoteEvent({
+      kind: 'host_online',
+      hostId: 'worker-box',
+      hostName: 'Worker Box',
+    })
+    expect(calls).toEqual(['paired-work'])
+    expect(task).toMatchObject({
+      status: 'delivered',
+      delivery: { summary: 'Delivered while offline' },
+    })
+    const disk = await new BotStorage(dir, () => {}).loadRequestLedger()
+    expect(disk.requests.find((request) => request.id === task.id)?.delivery?.summary).toBe(
+      'Delivered while offline',
+    )
+  })
+
   it.each([false, true])(
     'allows one concurrent retry of the current reviewed attempt (workspace %s)',
     async (workspace) => {
@@ -2462,6 +2694,202 @@ describe('Bot acceptance and execution order', () => {
       )
     })
 
+    it('reconciles an interrupted report against its stored turn and leaves its card available', async () => {
+      const { id, a, b } = await heldBatch()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      const check = vi.fn(async () => ({ delivered: true, reviewed: false }))
+      h.bridge.botReportReceipt = check
+      const originalCards = h.dispatchCards.length
+      const sent = h.sentMessages.length
+      await restart()
+      await vi.waitFor(() => expect(check).toHaveBeenCalledExactlyOnceWith(sessionId, id))
+      await vi.waitFor(() => {
+        expect(h.dispatchCards.slice(originalCards)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ requestId: a.id, status: 'delivered' }),
+            expect.objectContaining({ requestId: b.id, status: 'delivered' }),
+          ]),
+        )
+      })
+      const pending = JSON.parse(await readFile(ledger(), 'utf8')).reports.members
+      expect(pending).toHaveLength(2)
+      for (const m of pending) {
+        expect(m.deliveredAt).toEqual(expect.any(Number))
+        expect(m.reviewedAt).toBeUndefined()
+        expect(m.ownerSeenAt).toBeUndefined()
+      }
+      expect(await manager.claimBotReport(sessionId, id)).toBe(false)
+      expect(h.sentMessages).toHaveLength(sent)
+    })
+
+    it('drops a stored receipt that returns after the project grant is revoked', async () => {
+      const { id, a } = await heldBatch()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      const reading = Promise.withResolvers<void>()
+      const receipt = Promise.withResolvers<{ delivered: boolean; reviewed: boolean }>()
+      h.bridge.botReportReceipt = () => {
+        reading.resolve()
+        return receipt.promise
+      }
+      await restart()
+      await reading.promise
+      await manager.update(botId, { grants: [] })
+      receipt.resolve({ delivered: true, reviewed: true })
+      await receipt.promise
+      await restart()
+      const state = JSON.parse(await readFile(ledger(), 'utf8'))
+      const saved = state.reports.members.find((m: { requestId: string }) => m.requestId === a.id)
+      expect(saved.phase).toBe('suppressed')
+      expect(saved.deliveredAt).toBeUndefined()
+      expect(saved.reviewedAt).toBeUndefined()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(false)
+    })
+
+    it('reconciles an explicit view against the exact stored opening even when the provider never replied', async () => {
+      const { id, a, b } = await heldBatch()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      const read = vi.fn(async () => ({ delivered: false, reviewed: false, requestIds: [a.id] }))
+      h.bridge.botReportReceipt = read
+      await manager.onSessionSeen(sessionId)
+      expect(read.mock.calls).toEqual([[sessionId, id]])
+      await vi.waitFor(async () => {
+        const state = JSON.parse(await readFile(ledger(), 'utf8'))
+        const marks = state.reports.members.filter(
+          (m: { ownerSeenAt?: number }) => m.ownerSeenAt !== undefined,
+        )
+        expect(marks.map((m: { requestId: string }) => m.requestId)).toEqual([a.id])
+        expect(marks[0].reviewedAt).toBeUndefined()
+        expect(marks[0].deliveredAt).toBeUndefined()
+        expect(b.id).not.toEqual(a.id)
+      })
+    })
+
+    it('reserves the full current input when no optional context will fit', async () => {
+      const turn = { sessionId, messageId: 'owner-now', text: 'Please keep the original file.' }
+      expect(await manager.mainTurnContext(botId, turn, 0)).toBeNull()
+      expect(await manager.mainTurnContext(botId, turn, 1)).toBeNull()
+      h.bridge.botContextBudget = () => ({ remainingTokens: estimatedTokens(turn.text) })
+      expect(await manager.mainTurnContext(botId, turn)).toBeNull()
+    })
+
+    it('bounds optional owner references before dropping the owner message identity', async () => {
+      const turn = {
+        sessionId,
+        messageId: 'owner-now',
+        text: 'Please keep the original file.',
+        references: ['Report.xlsx', '附件'.repeat(4096), 'Chart.md'],
+      }
+      const packed = await manager.mainTurnContext(botId, turn, 192)
+      expect(packed).toContain('owner-now')
+      expect(packed).toContain('Report.xlsx')
+      expect(estimatedTokens(packed!)).toBeLessThanOrEqual(192)
+      expect(packed).not.toContain('附件')
+      expect(
+        await manager.mainTurnContext(botId, { ...turn, references: ['Report.xlsx'] }, 512),
+      ).toContain('Report.xlsx')
+    })
+
+    it('keeps visibility, delivery and review separate for the exact report members', async () => {
+      const { id, a, b } = await heldBatch()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      manager.botReportSeen('other', [id], [b.id])
+      manager.botReportSeen(sessionId, [id], [a.id])
+      manager.botReportDelivered(sessionId, id, [b.id])
+      const watermark = async (requestId: string) => {
+        const state = JSON.parse(await readFile(ledger(), 'utf8'))
+        return state.reports.members.find((m: { requestId: string }) => m.requestId === requestId)
+      }
+      await vi.waitFor(async () => {
+        const seen = await watermark(a.id)
+        expect(seen.ownerSeenAt).toEqual(expect.any(Number))
+        expect(seen.deliveredAt).toBeUndefined()
+        expect(seen.reviewedAt).toBeUndefined()
+        const delivered = await watermark(b.id)
+        expect(delivered.deliveredAt).toEqual(expect.any(Number))
+        expect(delivered.ownerSeenAt).toBeUndefined()
+        expect(delivered.reviewedAt).toBeUndefined()
+      })
+      h.bridge.botReportReceipt = vi.fn(async () => ({
+        delivered: true,
+        reviewed: true,
+        requestIds: [b.id],
+      }))
+      const sent = h.sentMessages.length
+      await restart()
+      await vi.waitFor(async () => {
+        expect((await watermark(b.id)).reviewedAt).toEqual(expect.any(Number))
+      })
+      expect((await watermark(a.id)).reviewedAt).toBeUndefined()
+      expect((await watermark(b.id)).ownerSeenAt).toBeUndefined()
+      const pending = await manager.mainTurnContext(botId, {
+        sessionId,
+        messageId: 'next-owner-message',
+        text: 'What is still waiting?',
+      })
+      expect(pending?.split('Unreviewed background results')[1]).toContain(a.id)
+      expect(pending?.split('Unreviewed background results')[1]).not.toContain(b.id)
+      h.bridge.botContextBudget = () => ({ remainingTokens: 100 })
+      expect(
+        await manager.mainTurnContext(botId, {
+          sessionId,
+          messageId: 'another-owner-message',
+          text: 'Keep the Ubuntu instruction in this turn.',
+        }),
+      ).not.toContain('Unreviewed background results')
+      expect(h.sentMessages).toHaveLength(sent)
+    })
+
+    it('keeps a restarted report dormant with batching disabled', async () => {
+      const { id, a } = await heldBatch()
+      expect(await manager.claimBotReport(sessionId, id)).toBe(true)
+      const check = vi.fn(async () => ({ delivered: true, reviewed: true }))
+      h.bridge.botReportReceipt = check
+      await manager.update(botId, { coordination: { enabled: true, batchReports: false } })
+      const sent = h.sentMessages.length
+      await restart()
+      expect(check).not.toHaveBeenCalled()
+      expect(
+        await manager.mainTurnContext(botId, {
+          sessionId,
+          messageId: 'next-owner-message',
+          text: 'What is still waiting?',
+        }),
+      ).not.toContain('Unreviewed background results')
+      expect((await manager.workOf(botId)).find((r) => r.id === a.id)?.status).toBe('delivered')
+      expect(await manager.claimBotReport(sessionId, id)).toBe(false)
+      expect(h.sentMessages).toHaveLength(sent)
+    })
+
+    it('splits a large completion batch and gives failed work the first available slots', async () => {
+      await h.disposeAll()
+      manager = h.makeManager({ reportDebounceMs: 60_000 })
+      await manager.load()
+      const completed = []
+      for (let i = 0; i < 8; i++) {
+        const request = await manager.dispatch({ ...job(`Job ${i}`), acceptance: requirements })
+        completed.push(request)
+        await finish(request.sessionId!)
+      }
+      const failed = await manager.dispatch({ ...job('Failed'), acceptance: requirements })
+      await manager.onLocalSessionUpdate({
+        sessionId: failed.sessionId!,
+        status: 'failed',
+        permissionCount: 0,
+        lastTurnEndedAt: Date.now(),
+        lastTurnReason: 'failed',
+        error: 'fixture failure',
+      })
+      const sent = h.sentMessages.length
+      await restart()
+      await vi.waitFor(() => expect(h.sentMessages).toHaveLength(sent + 2))
+      const [first, second] = h.sentMessages.slice(sent)
+      expect(first!.text).toContain(failed.id)
+      expect(second!.text).not.toContain(failed.id)
+      for (const { id } of completed) {
+        expect(Number(first!.text.includes(id)) + Number(second!.text.includes(id))).toBe(1)
+      }
+    })
+
     it('persists Stop after transfer even if the waiting turn already ended', async () => {
       const { id } = await heldBatch()
       expect(manager.isWaitingForBotWork(sessionId)).toBe(false)
@@ -2595,7 +3023,10 @@ describe('Bot acceptance and execution order', () => {
       await vi.waitFor(() => expect(b.sessionId).toBeTruthy())
       await finish(b.sessionId!)
       h.bridge.personalCodexChat = () => false
+      const park = (h.bridge.parkBotTurn = vi.fn(async () => {}))
       const c = await manager.dispatch({ ...job('C'), acceptance: requirements })
+      await expect(manager.waitForBotWork(sessionId)).rejects.toThrow('This chat cannot wait')
+      expect(park).not.toHaveBeenCalled()
       await finish(c.sessionId!)
       await vi.waitFor(() =>
         expect(h.sentMessages.some((row) => row.text.includes(c.id))).toBe(true),
@@ -2691,7 +3122,7 @@ describe('Bot acceptance and execution order', () => {
     await manager.load()
     expect(manager.isWaitingForBotWork(sessionId)).toBe(true)
     await new Promise((resolve) => setTimeout(resolve, 35))
-    expect(h.sentMessages).toHaveLength(count)
+    expect(h.sentMessages.slice(count)).toEqual([])
     const worker = (await manager.workOf(botId)).find((r) => r.id === b.id)!.sessionId!
     expect(worker).toBeTruthy()
     await finish(worker)
@@ -3028,6 +3459,236 @@ describe('Bot acceptance and execution order', () => {
     expect(h.sentMessages.at(-1)?.text).not.toContain(a.id)
   })
 
+  async function specialistFixture() {
+    await h.disposeAll()
+    let opening = 'ask-1'
+    const original = 'Please give compatibility review to a permanent specialist.'
+    h.bridge.ownerInput = (id) =>
+      id === sessionId && opening ? { sessionId, messageId: opening, text: original } : undefined
+    const deps: Partial<BotManagerDeps> = {
+      agentOptions: (agentId) => ({
+        agentId,
+        config: [
+          {
+            id: 'model',
+            name: 'Model',
+            category: 'model',
+            type: 'select',
+            value: 'model-a',
+            choices: [{ name: 'Model A', value: 'model-a' }],
+          },
+        ],
+        levels: {},
+        remembered: {},
+        observedAt: Date.now(),
+      }),
+    }
+    manager = h.makeManager(deps)
+    await manager.load()
+    await manager.update(botId, { coordination: { enabled: true }, chatLevel: 'commands' })
+    const item = (await manager.items(botId, { kind: 'create', title: 'Review compatibility' }))
+      .item!
+    const policy = {
+      categories: ['Compatibility'],
+      projects: [{ hostId: null, projectPath: '/Users/dev/app' }],
+      agentId: 'codex',
+      model: 'model-a',
+      tools: 'none',
+      maxRoles: 2,
+      maxConcurrent: 1,
+      maxDaily: 2,
+      timeLimitMinutes: 15,
+    } as const
+    const assignment = {
+      category: 'Compatibility',
+      responsibility: 'Review compatibility',
+      ownerQuote: original,
+      task: 'Compare the provided results.',
+      expected: 'List any incompatibilities.',
+      project: null,
+      itemId: item.id,
+      itemRevision: item.revision,
+    }
+    const grant = async () =>
+      manager.delegation({
+        action: 'save',
+        botId,
+        revision: (await manager.get(botId)).delegation!.revision,
+        policy: { ...policy, projects: [...policy.projects], categories: [...policy.categories] },
+      })
+    return {
+      grant,
+      assignment,
+      next: (id: string) => {
+        opening = id
+      },
+      restart: async () => {
+        await h.disposeAll()
+        manager = h.makeManager(deps)
+        await manager.load()
+      },
+    }
+  }
+
+  it('reserves one specialist and one job across simultaneous delegation and owner retries', async () => {
+    const { grant, assignment, next } = await specialistFixture()
+    await grant()
+    const delegate = () => manager.assignSpecialist(botId, sessionId, assignment)
+    const [one, two] = await Promise.all([delegate(), delegate()])
+    expect(one).toEqual(two)
+    if (one.kind !== 'assigned') throw Error('Expected an in-scope assignment')
+    expect((await manager.list()).bots).toHaveLength(2)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    const first = vi.mocked(h.bridge.createWorkSession).mock.calls[0]![0]
+    expect(first).toMatchObject({
+      agentId: 'codex',
+      model: 'model-a',
+      level: 'read',
+      bot: { role: 'work', sourceKind: 'handoff', specialist: 'none' },
+    })
+    expect(first.prompt).toContain(assignment.expected)
+    expect(first.prompt).not.toContain('# Keep me')
+    const member = await manager.get(one.botId)
+    expect(member).toMatchObject({
+      grants: [],
+      chatLevel: 'read',
+      collab: { private: true, exceptions: [botId] },
+    })
+    expect(member.delegation).toBeUndefined()
+    await expect(
+      manager.handoff({ sessionId, botId: one.botId, text: 'Other job' }),
+    ).rejects.toThrow()
+    await expect(
+      manager.assignSpecialist(botId, sessionId, { ...assignment, task: 'Replacement' }),
+    ).rejects.toThrow()
+    expect(await delegate()).toMatchObject({ handoffId: one.handoffId })
+    next('ask-2')
+    await expect(delegate()).rejects.toThrow()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    const request = (await manager.list()).requests.find((r) => r.botId === one.botId)!
+    await finish(request.sessionId!)
+    const linked = (
+      await manager.items(botId, { kind: 'detail', itemId: assignment.itemId }, sessionId)
+    ).item!
+    expect(linked.delegations).toMatchObject([
+      { handoffId: one.handoffId, sessionId, status: 'completed', roleId: one.roleId },
+    ])
+    expect(linked.requestIds).not.toContain(request.id)
+    expect(JSON.stringify(linked.delegations)).not.toContain(request.sessionId)
+    const secondAssignment = await delegate()
+    expect(secondAssignment).toMatchObject({ kind: 'assigned', botId: one.botId })
+    expect(secondAssignment).not.toMatchObject({ handoffId: one.handoffId })
+    expect((await manager.list()).bots).toHaveLength(2)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+    expect((await manager.get(botId)).delegation?.today).toBe(2)
+  })
+
+  it('binds a one-off confirmation to the request without authorizing any later job', async () => {
+    const { assignment, next } = await specialistFixture()
+    const original = { ...assignment, agentId: 'codex' as const, model: 'model-a' }
+    const propose = (key?: string) => manager.assignSpecialist(botId, sessionId, original, key)
+    const card = await propose()
+    if (card.kind !== 'approval') throw Error('Expected a card')
+    await expect(propose('stale')).rejects.toThrow()
+    const assigned = await propose(card.key)
+    if (assigned.kind !== 'assigned') throw Error('Expected a one-time job')
+    const request = (await manager.list()).requests.find((r) => r.botId === assigned.botId)!
+    await finish(request.sessionId!)
+    expect((await manager.get(botId)).delegation?.policy).toBeNull()
+    next('another')
+    expect(await propose()).toMatchObject({ kind: 'approval', target: assigned.botId })
+    await expect(propose(card.key)).rejects.toThrow()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not attach different responsibilities to one specialist within an approved category', async () => {
+    const { grant, assignment, next } = await specialistFixture()
+    await grant()
+    const a = await manager.assignSpecialist(botId, sessionId, assignment)
+    if (a.kind !== 'assigned') throw Error('Expected an assignment')
+    await finish((await manager.list()).requests.find((r) => r.botId === a.botId)!.sessionId!)
+    next('another')
+    const b = await manager.assignSpecialist(botId, sessionId, {
+      ...assignment,
+      responsibility: 'Assess migration blockers',
+    })
+    if (b.kind !== 'assigned') throw Error('Expected a second role')
+    expect(b.botId).not.toBe(a.botId)
+    expect((await manager.get(botId)).delegation?.roles).toHaveLength(2)
+  })
+
+  it('checks personal delegation against the real opening and stops future assignments on revocation', async () => {
+    const { grant, assignment, next, restart } = await specialistFixture()
+    const only = { ...assignment, agentId: 'codex' as const, model: 'model-a' }
+    const proposal = await manager.assignSpecialist(botId, sessionId, only)
+    if (proposal.kind !== 'approval') throw Error('Expected one-off approval')
+    expect(h.bridge.createWorkSession).not.toHaveBeenCalled()
+    next('changed')
+    await expect(manager.assignSpecialist(botId, sessionId, only, proposal.key)).rejects.toThrow()
+    const view = await grant()
+    await expect(
+      manager.assignSpecialist(botId, sessionId, { ...assignment, ownerQuote: 'compatibility' }),
+    ).rejects.toThrow()
+    await expect(
+      manager.assignSpecialist(botId, sessionId, {
+        ...assignment,
+        project: { hostId: null, projectPath: '/other' },
+      }),
+    ).rejects.toThrow()
+    next('')
+    await expect(manager.assignSpecialist(botId, sessionId, assignment)).rejects.toThrow()
+    next('ask-3')
+    const one = await manager.assignSpecialist(botId, sessionId, assignment)
+    if (one.kind !== 'assigned') throw Error('Expected a grant')
+    await expect(
+      manager.delegation({ botId, revision: view.delegation!.revision, action: 'clear' }),
+    ).rejects.toThrow()
+    const role = (await manager.get(botId)).delegation!
+    expect(role.roles[0]?.active).toBe(1)
+    const paused = await manager.delegation({
+      botId,
+      revision: role.revision,
+      action: 'pause',
+      roleId: one.roleId,
+    })
+    next('ask-4')
+    await expect(manager.assignSpecialist(botId, sessionId, assignment)).rejects.toThrow()
+    await manager.delegation({
+      botId,
+      revision: paused.delegation!.revision,
+      action: 'revoke',
+      roleId: one.roleId,
+    })
+    await restart()
+    expect((await manager.get(botId)).delegation?.roles[0]).toMatchObject({
+      status: 'revoked',
+      botId: one.botId,
+    })
+    await expect(manager.assignSpecialist(botId, sessionId, assignment)).rejects.toThrow()
+    expect((await manager.list()).bots).toHaveLength(2)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('reuses the durable specialist reservation after its first handoff failed before sending', async () => {
+    const { grant, assignment, restart } = await specialistFixture()
+    await grant()
+    const send = vi
+      .spyOn(manager, 'handoff')
+      .mockRejectedValueOnce(new Error('Preflight unavailable'))
+    await expect(manager.assignSpecialist(botId, sessionId, assignment)).rejects.toThrow()
+    const created = (await manager.get(botId)).delegation!.roles[0]!
+    expect(created.lastStatus).toBe('pending')
+    expect(h.bridge.createWorkSession).not.toHaveBeenCalled()
+    send.mockRestore()
+    await restart()
+    expect(await manager.assignSpecialist(botId, sessionId, assignment)).toMatchObject({
+      kind: 'assigned',
+      botId: created.botId,
+    })
+    expect((await manager.list()).bots).toHaveLength(2)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
   it('does not turn missing or unrelated execution results into a pass', async () => {
     await manager.update(botId, { coordination: { enabled: true } })
     for (const invalid of [
@@ -3150,6 +3811,55 @@ describe('Bot acceptance and execution order', () => {
     expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
   })
 
+  it('binds only the requested original sentences to work and preserves negations', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    h.bridge.readBotMessages = async () => [
+      {
+        role: 'user',
+        text: 'Keep old clients. Do not merge.\nPrivate budget discussion.',
+        at: 33,
+        sessionId,
+        id: 'owner',
+      },
+    ]
+    const start = (source_quotes: string[]) =>
+      manager.dispatch({
+        ...job(),
+        acceptance: { ...requirements, message_id: 'owner', source_quotes },
+      })
+    await expect(start(['merge.'])).rejects.toThrow()
+    await expect(start(['Remove old clients.'])).rejects.toThrow()
+    expect(h.bridge.createWorkSession).not.toHaveBeenCalled()
+    await start(['Keep old clients.', 'Do not merge.'])
+    const prompt = vi.mocked(h.bridge.createWorkSession).mock.calls[0]![0].prompt
+    expect(prompt).toContain('Keep old clients.')
+    expect(prompt).toContain('Do not merge.')
+    expect(prompt).not.toContain('Private budget')
+  })
+
+  it('stops a stale item revision before launching work', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const item = (await manager.items(botId, { kind: 'create', title: 'Compatibility' })).item!
+    const args = {
+      ...job(),
+      itemId: item.id,
+      itemRevision: item.revision,
+      acceptance: requirements,
+    }
+    await manager.items(botId, {
+      kind: 'decide',
+      itemId: item.id,
+      revision: item.revision,
+      state: 'constraint',
+      text: 'Linux only',
+    })
+    await expect(manager.dispatch(args)).rejects.toThrow()
+    expect(h.bridge.createWorkSession).not.toHaveBeenCalled()
+    const latest = (await manager.items(botId, { kind: 'detail', itemId: item.id })).item!
+    await manager.dispatch({ ...args, itemRevision: latest.revision })
+    expect(vi.mocked(h.bridge.createWorkSession).mock.calls[0]![0].prompt).toContain('Linux only')
+  })
+
   it('does not accept a forged message when revising or release after the original has been deleted', async () => {
     await manager.update(botId, { coordination: { enabled: true } })
     let present = true
@@ -3184,6 +3894,176 @@ describe('Bot acceptance and execution order', () => {
     await expect(approveBoth(r.id)).rejects.toThrow()
     await manager.retryPending(d.id)
     expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('rechecks scoped pending rules before a queued assignment and a later follow-up', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const item = (await manager.items(botId, { kind: 'create', title: 'Enroll safely' })).item!
+    const a = await manager.dispatch({
+      ...job(),
+      itemId: item.id,
+      itemRevision: item.revision,
+      acceptance: requirements,
+    })
+    const linked = (await manager.items(botId, { kind: 'detail', itemId: item.id })).item!
+    const b = await manager.dispatch({
+      ...job('Independent report'),
+      after: a.id,
+      itemId: item.id,
+      itemRevision: linked.revision,
+      acceptance: requirements,
+    })
+    expect(b.status).toBe('queued')
+    const withQueue = (await manager.items(botId, { kind: 'detail', itemId: item.id })).item!
+    await manager.items(botId, {
+      kind: 'decide',
+      itemId: item.id,
+      revision: withQueue.revision,
+      state: 'pending',
+      text: 'Which target should be used?',
+    })
+    await finish(a.sessionId!)
+    await vi.waitFor(() => expect(b.status).not.toBe('queued'))
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    expect(b.status).toBe('failed')
+    expect(b.launch).toBeUndefined()
+    await expect(manager.sendToWorkSession(a.id, 'Just continue.')).rejects.toThrow(
+      /outstanding|pending/,
+    )
+    expect(h.sentMessages.filter((m) => m.sessionId === a.sessionId)).toHaveLength(0)
+    expect(a.status).toBe('delivered')
+  })
+
+  it('invalidates a correction before attempting delivery and never releases stale proof after a lost receipt', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const item = (
+      await manager.items(botId, { kind: 'create', title: 'Preserve existing pairing' })
+    ).item!
+    const r = await manager.dispatch({
+      ...job(),
+      itemId: item.id,
+      itemRevision: item.revision,
+      acceptance: requirements,
+    })
+    const linked = (await manager.items(botId, { kind: 'detail', itemId: item.id })).item!
+    let text = ''
+    vi.mocked(h.bridge.sendMessage).mockImplementationOnce(async (_, blocks) => {
+      text = blocks.map((b) => (b.type === 'text' ? b.text : '')).join('')
+      throw new Error('Lost receipt')
+    })
+    await expect(
+      manager.items(botId, {
+        kind: 'decide',
+        itemId: item.id,
+        revision: linked.revision,
+        state: 'constraint',
+        text: 'Check only on Ubuntu, no merge.',
+      }),
+    ).rejects.toThrow()
+    expect(r.acceptance?.revision).toBe(2)
+    expect(text).toContain('Check only on Ubuntu, no merge.')
+    expect(r.acceptance?.pendingReceipt?.fingerprint).toBe(
+      createHash('sha256').update(text).digest('hex'),
+    )
+    await finish(r.sessionId!)
+    await expect(
+      manager.reviewWork(botId, { kind: 'recheck', requestId: r.id, revision: 2 }),
+    ).rejects.toThrow(/confirm/i)
+    expect(r.acceptance?.state).not.toBe('passed')
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists an identified owner action once across simultaneous calls, replies and restart', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    let messageId = 'user-turn-1'
+    h.bridge.ownerInput = () => ({ sessionId, messageId, text: 'Enroll without merging' })
+    const args = { ...job(), actionId: 'enroll', acceptance: requirements, level: 'read' as const }
+    const create = vi.mocked(h.bridge.createWorkSession)
+    let prepared = false
+    create.mockImplementationOnce(async ({ bot }) => {
+      const data = JSON.parse(await readFile(path.join(dir, 'state', 'bots-requests.json'), 'utf8'))
+      prepared =
+        data.held?.some(
+          (r: { id: string; launch?: string }) => r.id === bot.requestId && r.launch === 'claiming',
+        ) === true
+      return { sessionId: 'enroll-work', branch: null }
+    })
+    const [a, replay] = await Promise.all([manager.dispatch(args), manager.dispatch({ ...args })])
+    expect(prepared).toBe(true)
+    expect(replay.id).toBe(a.id)
+    expect(create).toHaveBeenCalledTimes(1)
+    await finish(a.sessionId!)
+    expect((await manager.dispatch(args)).id).toBe(a.id)
+    await expect(manager.dispatch({ ...args, prompt: 'Do something else' })).rejects.toThrow(
+      /changed|different/,
+    )
+    await h.disposeAll()
+    manager = h.makeManager()
+    await manager.load()
+    expect((await manager.dispatch(args)).id).toBe(a.id)
+    expect(create).toHaveBeenCalledTimes(1)
+    messageId = 'user-turn-2'
+    const other = await manager.dispatch(args)
+    expect(other.id).not.toBe(a.id)
+    expect(create).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not repeat ordinary coordinated work after the launch reply is lost', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    const args = { ...job(), acceptance: requirements }
+    h.bridge.ownerInput = () => ({ sessionId, messageId: 'input', text: 'Keep legacy enrollment' })
+    const create = vi.mocked(h.bridge.createWorkSession)
+    create.mockRejectedValueOnce(new Error('transport lost'))
+    const unknown = await manager.dispatch(args)
+    expect(unknown.launch).toBe('unknown')
+    expect(unknown.status).toBe('failed')
+    expect((await manager.dispatch(args)).id).toBe(unknown.id)
+    await expect(manager.retryPending(unknown.id)).rejects.toThrow()
+    await expect(manager.dispatch({ ...job('Redo'), retryOf: unknown.id })).rejects.toThrow()
+    expect(create).toHaveBeenCalledTimes(1)
+    await h.disposeAll()
+    h.bridge.readBotReceipt = async (query) => ({
+      ...query,
+      sessionId: 'work-after-loss',
+      branch: null,
+    })
+    h.bridge.workState = () => ({
+      status: 'running',
+      permissionCount: 0,
+      error: null,
+      lastTurnEndedAt: null,
+      workPending: true,
+    })
+    manager = h.makeManager()
+    await manager.load()
+    await vi.waitFor(async () => {
+      const recovered = (await manager.list()).requests.find((r) => r.id === unknown.id)!
+      expect(recovered.sessionId).toBe('work-after-loss')
+      expect(recovered.status).toBe('running')
+      expect(recovered.launch).toBeUndefined()
+    })
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(h.sentMessages.filter((m) => m.sessionId === 'work-after-loss')).toHaveLength(0)
+  })
+
+  it('rejects a stale source input when an approval finishes after an owner correction', async () => {
+    await manager.update(botId, { coordination: { enabled: true } })
+    let messageId = 'original'
+    h.bridge.ownerInput = () => ({ sessionId, messageId, text: 'Please run' })
+    const result = manager.checkDispatchTarget.bind(manager)
+    const checked = vi.spyOn(manager, 'checkDispatchTarget')
+    checked.mockImplementationOnce(async (p) => {
+      const response = await result(p)
+      messageId = 'correction'
+      return response
+    })
+    const outcome = await manager.dispatchAsking(
+      { ...job(), acceptance: requirements },
+      sessionId,
+      async () => ({ kind: 'granted', once: true, level: 'read' }),
+    )
+    expect(outcome.ok).toBe(false)
+    expect(h.bridge.createWorkSession).not.toHaveBeenCalled()
   })
 
   it('resolves one attributable interrupted launch without sending the instruction again', async () => {
@@ -3694,5 +4574,150 @@ describe('Bot acceptance and execution order', () => {
     ).rejects.toThrow()
     await manager.update(botId, { grants: [] })
     expect((await manager.items(botId, { kind: 'search', query: 'Machine' })).items).toHaveLength(0)
+  })
+})
+
+describe('personal Routine binding', () => {
+  it('requires the owner source and grant on every run and reports locally without waking the model', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-routine-'))
+    const h = createHarness(dir)
+    try {
+      const project = await realpath(dir)
+      const manager = h.makeManager({
+        projects: () => [{ path: project, name: 'Release', missing: false, lastOpenedAt: 1 }],
+      })
+      const bot = await manager.create({
+        name: 'Ops',
+        handle: 'ops',
+        agentId: 'codex',
+        roleMarkdown: '# Ops',
+        grants: [{ kind: 'project', hostId: null, path: project, name: 'Release', level: 'read' }],
+      })
+      const { sessionId } = await manager.sendMain({ botId: bot.id, text: 'Release check' })
+      await manager.update(bot.id, { coordination: { enabled: true } })
+      const item = (await manager.items(bot.id, { kind: 'create', title: 'Release' }, sessionId))
+        .item!
+      const author = {
+        sessionId,
+        messageId: 'owner-1',
+        text: 'Check the release file every Friday.',
+      }
+      h.bridge.ownerInput = () => author
+      h.bridge.readBotMessages = async () => [
+        { id: author.messageId, sessionId, role: 'user', at: 1, text: author.text },
+      ]
+      const file = path.join(project, 'manifest.txt')
+      await writeFile(file, 'version 1')
+      const proposal = {
+        kind: 'recurring',
+        itemId: item.id,
+        projectPath: project,
+        ownerQuote: author.text,
+        check: { kind: 'file', path: 'manifest.txt' },
+      } as const
+      expect(
+        await manager.bindRoutineFollowUp(sessionId, { ...proposal, ownerQuote: 'every Friday.' }),
+      ).toBeNull()
+      expect(await manager.bindRoutineFollowUp('external-chat', proposal)).toBeNull()
+      const owner = await manager.bindRoutineFollowUp(sessionId, proposal)
+      expect(owner).toMatchObject({ botId: bot.id, messageId: author.messageId, itemId: item.id })
+      const routine: Routine = {
+        id: 'r-0123456789ab',
+        name: 'Release file',
+        prompt: 'Check the approved file',
+        botId: bot.id,
+        agentId: 'codex',
+        projectPath: project,
+        options: [],
+        trigger: {
+          kind: 'schedule',
+          schedule: { kind: 'weekly', days: [5], time: '09:00', timeZone: 'UTC' },
+        },
+        scope: { level: 'read', web: false },
+        reportMode: 'changes',
+        timeLimitMinutes: 15,
+        keptRunSessions: 100,
+        enabled: true,
+        createdAt: 1,
+        updatedAt: 1,
+        checkedThrough: 1,
+        followUp: {
+          ...owner!,
+          sessionId,
+          kind: 'recurring',
+          purpose: 'Check the approved file',
+          ownerQuote: author.text,
+          check: proposal.check,
+          expiresAt: null,
+        },
+      }
+      const first = await manager.prepareRoutineRun(bot.id, routine)
+      expect(first).toMatchObject({ ok: true, observation: { fingerprint: owner!.baseline } })
+      await writeFile(file, 'version 2 is available')
+      const next = await manager.prepareRoutineRun(bot.id, routine)
+      expect(next).toMatchObject({
+        ok: true,
+        observation: { output: expect.stringContaining('manifest.txt') },
+      })
+      expect(next).not.toMatchObject({ observation: { fingerprint: owner!.baseline } })
+
+      const card = vi.fn()
+      h.bridge.upsertRequestCard = card
+      const run: RoutineRun = {
+        id: 'run-aaaaaaaaaaaa',
+        routineId: routine.id,
+        trigger: 'schedule',
+        scheduledFor: 2,
+        count: 1,
+        status: 'succeeded',
+        reason: null,
+        sessionId: null,
+        startedAt: 2,
+        endedAt: 3,
+        workingMs: 1,
+        stopReason: 'end_turn',
+        error: null,
+        output: 'Release file changed.',
+        usage: null,
+        changedFiles: [],
+        seen: false,
+      }
+      const sentBefore = h.sentMessages.length
+      await manager.notifyRoutineRunEnded(bot.id, routine, {
+        ...run,
+        completion: 'no-material-change',
+      })
+      expect(card).not.toHaveBeenCalled()
+      await manager.notifyRoutineRunEnded(bot.id, routine, run)
+      await manager.notifyRoutineRunEnded(bot.id, routine, run)
+      expect(card).toHaveBeenCalledTimes(1)
+      expect(card).toHaveBeenCalledWith(
+        sessionId,
+        expect.objectContaining({
+          kind: 'bot_notice',
+          sourceKind: 'routine',
+          asked: 'Release file changed.',
+        }),
+      )
+      expect(h.sentMessages).toHaveLength(sentBefore)
+      expect(h.workReports).toHaveLength(0)
+
+      h.bridge.readBotMessages = async () => []
+      expect(await manager.prepareRoutineRun(bot.id, routine)).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('owner message'),
+      })
+      h.bridge.readBotMessages = async () => [
+        { id: author.messageId, sessionId, role: 'user', at: 1, text: author.text },
+      ]
+      await manager.update(bot.id, { grants: [] })
+      expect(await manager.prepareRoutineRun(bot.id, routine)).toMatchObject({
+        ok: false,
+        reason: expect.stringContaining('project'),
+      })
+    } finally {
+      await h.disposeAll()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

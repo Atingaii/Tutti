@@ -1,3 +1,4 @@
+import { isArtifactCommentDelivery, type ArtifactCommentDelivery } from '@shared/artifact-comments'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { useSyncExternalStore } from 'react'
 import type { Project } from '@shared/agent-host'
@@ -158,6 +159,7 @@ export interface DraftComment {
 export interface DraftQuote {
   id: string
   text: string
+  artifactComments?: ArtifactCommentDelivery
   /** Source thread entry ID, when quoted from an agent message in the session thread. */
   entryId?: string
   /** Character start offset inside the source entry's text content, for jumping back to it. */
@@ -256,6 +258,7 @@ export function isDraftQuote(value: unknown): value is DraftQuote {
     /^[A-Za-z0-9_-]+$/.test(value.id) &&
     typeof value.text === 'string' &&
     value.text.trim().length > 0 &&
+    (value.artifactComments === undefined || isArtifactCommentDelivery(value.artifactComments)) &&
     (value.entryId === undefined || typeof value.entryId === 'string') &&
     (value.start === undefined ||
       (typeof value.start === 'number' && Number.isFinite(value.start))) &&

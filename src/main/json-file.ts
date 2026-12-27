@@ -1,18 +1,46 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { mkdir, open, rename, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { describeError, type Logger } from './log'
 
 export type JsonReadResult =
   | { kind: 'missing' }
   | { kind: 'ok'; value: unknown; contents: Buffer }
-  | { kind: 'unreadable'; reason: string; invalidJson?: true }
+  | { kind: 'unreadable'; reason: string; invalidJson?: never }
+  | { kind: 'unreadable'; reason: string; invalidJson: true; contents: Buffer }
+
+const MAX_JSON_BYTES = 64 * 1024 * 1024
+const READ_CHUNK_BYTES = 64 * 1024
+
+async function readJsonContents(path: string): Promise<Buffer> {
+  // A FIFO can block at open, before the handle can be checked. Nonblocking has no effect on
+  // regular files.
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new Error('Expected a regular JSON file')
+    if (info.size > MAX_JSON_BYTES) throw new Error('JSON file exceeds 64 MiB')
+    const chunks: Buffer[] = []
+    let size = 0
+    for (;;) {
+      const buffer = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, MAX_JSON_BYTES - size + 1))
+      const { bytesRead } = await handle.read(buffer)
+      if (bytesRead === 0) return Buffer.concat(chunks, size)
+      size += bytesRead
+      if (size > MAX_JSON_BYTES) throw new Error('JSON file exceeds 64 MiB')
+      chunks.push(buffer.subarray(0, bytesRead))
+    }
+  } finally {
+    await handle.close()
+  }
+}
 
 /** Reads and parses a JSON file. A missing file is not an error; a malformed one is reported. */
 export async function readJsonFile(path: string): Promise<JsonReadResult> {
   let contents: Buffer
   try {
-    contents = await readFile(path)
+    contents = await readJsonContents(path)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }
     return { kind: 'unreadable', reason: describeError(error) }
@@ -24,6 +52,7 @@ export async function readJsonFile(path: string): Promise<JsonReadResult> {
       kind: 'unreadable',
       reason: `Invalid JSON: ${(error as Error).message}`,
       invalidJson: true,
+      contents,
     }
   }
 }
@@ -43,7 +72,7 @@ export class JsonFileConflictError extends Error {}
 async function assertFileUnchanged(path: string, expected: Buffer | null): Promise<void> {
   let contents: Buffer | null
   try {
-    contents = await readFile(path)
+    contents = await readJsonContents(path)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     contents = null
@@ -99,8 +128,7 @@ const MAX_RETRY_MS = 60_000
 
 /**
  * Debounces writes of one JSON file and serializes them, so only the latest value lands. A write
- * that fails is kept and tried again, each wait twice the last, until it lands or a newer value
- * replaces it.
+ * that fails is kept for retry. A conflicting edit requires a new save or explicit flush.
  */
 export class JsonFileWriter {
   private pending: { value: unknown } | null = null
@@ -171,14 +199,21 @@ export class JsonFileWriter {
           this.log.error(`Could not write ${this.path}`, error)
           // Kept for the next try, unless a later value has replaced it.
           this.pending ??= pending
-          this.retryLater()
+          // A stale base cannot converge through retries. Do not keep writing temporary files.
+          if (!(error instanceof JsonFileConflictError)) this.retryLater()
         },
       )
       .finally(() => {
         this.running = null
       })
     await this.running
-    if (this.pending && !this.timer && !this.retryTimer) await this.drain()
+    if (
+      this.pending &&
+      !this.timer &&
+      !this.retryTimer &&
+      !(this.writeError instanceof JsonFileConflictError)
+    )
+      await this.drain()
   }
 
   private retryLater(): void {

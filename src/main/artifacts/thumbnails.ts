@@ -1,7 +1,7 @@
 // Card thumbnails: each version rendered once in an offscreen window, in a session of its own with
 // the window session's protocol and guards, and kept on disk named by its hash.
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { app, BrowserWindow, type NativeImage, type Session, type WebContents } from 'electron'
@@ -274,11 +274,15 @@ export class Thumbnails {
   /** `artifact:thumbnail`: the version's image as a `data:` URL, or null when it cannot render. */
   thumbnail(id: string, version: number, layout: ThumbnailPage[] | null): Promise<string | null> {
     const key = `${id}\0${version}\0${JSON.stringify(layout)}`
+    return this.makeOnce(key, () => this.make(id, version, layout))
+  }
+
+  private makeOnce(key: string, make: () => Promise<string | null>): Promise<string | null> {
     const made = this.making.get(key)
     if (made) return made
-    const run = this.slot(() => this.make(id, version, layout)).finally(() =>
-      this.making.delete(key),
-    )
+    const run = this.slot(make).finally(() => {
+      if (this.making.get(key) === run) this.making.delete(key)
+    })
     this.making.set(key, run)
     return run
   }
@@ -304,13 +308,7 @@ export class Thumbnails {
    */
   part(id: string, version: number, part: ThumbnailPart): Promise<string | null> {
     const key = `${id}\0${version}\0${JSON.stringify(part)}`
-    const made = this.making.get(key)
-    if (made) return made
-    const run = this.slot(() => this.makePart(id, version, part)).finally(() =>
-      this.making.delete(key),
-    )
-    this.making.set(key, run)
-    return run
+    return this.makeOnce(key, () => this.makePart(id, version, part))
   }
 
   private async makePart(id: string, version: number, part: ThumbnailPart): Promise<string | null> {
@@ -331,7 +329,7 @@ export class Thumbnails {
     })
     if (!plan) return null
     const file = path.join(this.deps.dir, `${plan.name}.jpg`)
-    const cached = await readFile(file).catch(() => null)
+    const cached = await readCachedThumbnail(file, 'jpeg')
     if (cached) return dataUrl('jpeg', cached)
     const origin = this.deps.serve(id)
     const document =
@@ -429,7 +427,7 @@ export class Thumbnails {
       ? createHash('sha256').update(`${found.key}\0${app.getVersion()}`).digest('hex')
       : createHash('sha256').update(`${found.key}\0look${CAPTURE_LOOK}`).digest('hex')
     const file = path.join(this.deps.dir, `${name}.${layout ? 'png' : 'jpg'}`)
-    const cached = await readFile(file).catch(() => null)
+    const cached = await readCachedThumbnail(file, type)
     if (cached) return dataUrl(type, cached)
     const view = found.type ? 'thumbnail' : null
     const image = await this.render(
@@ -595,9 +593,14 @@ export class Thumbnails {
 
   private async keep(file: string, image: Buffer): Promise<void> {
     await mkdir(this.deps.dir, { recursive: true })
-    const temporary = `${file}.${process.pid}.tmp`
-    await writeFile(temporary, image)
-    await rename(temporary, file)
+    const temporary = `${file}.${randomUUID()}.tmp`
+    try {
+      await writeFile(temporary, image)
+      await rename(temporary, file)
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => {})
+      throw error
+    }
     // 后台合流清理超限缩略图，避免阻塞当次缩略图返回，也防止并发写入重复全目录 stat。
     if (!this.pruning) {
       this.pruning = this.pruneIfNeeded()
@@ -795,7 +798,28 @@ async function captureJpegViaCdp(contents: WebContents, size: Size): Promise<Buf
   }
 }
 
-function dataUrl(type: 'png' | 'jpeg', image: Buffer): string {
+type ThumbnailFormat = 'png' | 'jpeg'
+
+const THUMBNAIL_MARKERS = {
+  png: {
+    start: Buffer.from('89504e470d0a1a0a', 'hex'),
+    end: Buffer.from('0000000049454e44ae426082', 'hex'),
+  },
+  jpeg: { start: Buffer.from('ffd8ff', 'hex'), end: Buffer.from('ffd9', 'hex') },
+}
+
+async function readCachedThumbnail(file: string, type: ThumbnailFormat): Promise<Buffer | null> {
+  const image = await readFile(file).catch(() => null)
+  if (!image) return null
+  const { start, end } = THUMBNAIL_MARKERS[type]
+  return image.length > start.length + end.length &&
+    image.subarray(0, start.length).equals(start) &&
+    image.subarray(-end.length).equals(end)
+    ? image
+    : null
+}
+
+function dataUrl(type: ThumbnailFormat, image: Buffer): string {
   return `data:image/${type};base64,${image.toString('base64')}`
 }
 

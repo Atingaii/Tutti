@@ -266,6 +266,8 @@ export function runStatus(run: RoutineRun): string {
 export function runSummary(run: RoutineRun): string {
   // A failed run's partial answer says less than its error.
   if (run.status === 'failed' || run.status === 'timed_out') return runStatus(run)
+  if (run.completion === 'no-material-change') return i18n.t('routines:followUp.noChange')
+  if (run.error && run.status === 'skipped') return run.error.message
   const output = run.output ? firstLine(run.output) : ''
   return output || runStatus(run)
 }

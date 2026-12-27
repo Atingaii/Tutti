@@ -50,7 +50,7 @@ export interface FileCursor {
   agentId: AgentId
   size: number
   mtimeNs: bigint
-  /** Bytes of complete lines read. */
+  /** Processed byte prefix, including any oversized record currently being skipped. */
   offset: number
   /** 32 bits of a hash of the 4 KB before `offset`; null at offset 0. */
   tail: number | null

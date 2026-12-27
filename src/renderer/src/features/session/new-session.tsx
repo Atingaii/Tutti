@@ -14,6 +14,7 @@ import {
   ArrowTurnBackwardIcon,
   GitBranchIcon,
   GitCommitIcon,
+  Home01Icon,
   PlayIcon,
   SparklesIcon,
 } from '@hugeicons/core-free-icons'
@@ -102,6 +103,7 @@ import { useClock, useNow } from '@renderer/lib/use-now'
 import { ThemeRegionBackground } from '@renderer/components/theme-region-background'
 import { cn } from '@renderer/lib/utils'
 import { useAccountStore } from '@renderer/stores/account'
+import { openDailyBot, useDailyBotShortcut } from '@renderer/stores/daily-bot'
 import { draftAttachments } from '@renderer/stores/attachments'
 import {
   agentKey,
@@ -183,6 +185,7 @@ import { StartStyles, TrayStyles } from './composer/affect-styles'
 import { COMPOSER_EDITOR_SIZE } from './composer/box-height'
 import { PromptBox, type SlashNote } from './composer/prompt-box'
 import { formatPromptReferences } from './composer/prompt-references'
+import { artifactCommentBlocks, draftQuotes } from './composer/draft-quotes'
 import { usePromptStash } from './composer/use-prompt-stash'
 import { useBlockedEnter } from './composer/use-blocked-enter'
 import { useSlashCommands } from './composer/use-slash-commands'
@@ -397,6 +400,7 @@ export function NewSessionView({
             parent={parent}
             onInput={handleInput}
           >
+            {!parentId && <DailyBotEntry />}
             {!inWorkflowMode && <StartList hidden={holdsMessage} />}
           </DraftComposer>
         </section>
@@ -404,6 +408,26 @@ export function NewSessionView({
       {!parent && !inWorkflowMode && <StarLine hidden={holdsMessage} />}
       <DropOverlay shown={drop.over} starting={false} agentName="" />
     </div>
+  )
+}
+
+function DailyBotEntry() {
+  const { t } = useTranslation('bots')
+  const dailyBot = useDailyBotShortcut()
+  if (!dailyBot) return null
+  const label = dailyBot.name ? t('dailyBot.chatWith', { name: dailyBot.name }) : t('dailyBot.open')
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      className="mt-2 max-w-full"
+      onClick={() => void openDailyBot()}
+    >
+      <Glyph icon={Home01Icon} />
+      <span className="truncate" title={label}>
+        {label}
+      </span>
+    </Button>
   )
 }
 
@@ -1176,7 +1200,7 @@ function DraftComposer({
       }
       const preparedId = prepared?.summary?.id ?? null
       const rawText = editor.current?.text() ?? box.source.text
-      const expanded = formatPromptReferences(rawText, draftKey)
+      const expanded = formatPromptReferences(rawText, draftKey, true, false)
       const withBrowser = formatBrowserAnnotationsPrompt(expanded, browserAnnotations)
       const baseText = formatAttachedArtifactsPrompt(withBrowser, artifacts)
       const text = aiGenerateMode
@@ -1194,6 +1218,7 @@ function DraftComposer({
       const surfaces = mentionSurfacesOf(sidePanel)
       const content: UserContent[] = [
         ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+        ...artifactCommentBlocks(rawText, draftQuotes(draftKey)),
         ...attachmentContent(attachments),
         ...surfaceRefs(rawText, mentionResolver([], null, surfaces)).map((ref) => ({
           type: 'ref' as const,

@@ -325,6 +325,8 @@ export function CommitRow({
   onOpened,
   pane = false,
   panelProjectPath,
+  currentFile,
+  onFileOpened,
 }: {
   status: GitStatus
   commit: CommitSummary
@@ -334,6 +336,8 @@ export function CommitRow({
   pane?: boolean
   /** Owning panel project folder when `status.projectPath` is a nested or added repository. */
   panelProjectPath?: string
+  currentFile?: string
+  onFileOpened?: (path: string) => void
 }) {
   const { t } = useTranslation('git')
   const sessionId = useLinkSessionId()
@@ -363,7 +367,12 @@ export function CommitRow({
                   type="button"
                   tabIndex={-1}
                   data-git-row=""
-                  className={cn(ROW, TREE_GRID, pane ? 'items-start py-1.25' : 'min-h-7')}
+                  className={cn(
+                    ROW,
+                    TREE_GRID,
+                    pane ? 'items-start py-1.25' : 'min-h-7',
+                    currentFile !== undefined && 'bg-selected',
+                  )}
                   aria-expanded={open}
                   onClick={toggle}
                   onKeyDown={(event) => {
@@ -482,7 +491,11 @@ export function CommitRow({
                 nested
                 fromPanel={pane}
                 panelProjectPath={panelProjectPath}
-                onOpened={onOpened}
+                current={currentFile === file.path}
+                onOpened={() => {
+                  onFileOpened?.(file.path)
+                  onOpened()
+                }}
               />
             ))
           ) : details.error ? (

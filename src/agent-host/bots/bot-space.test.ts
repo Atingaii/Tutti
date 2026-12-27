@@ -85,6 +85,21 @@ describe('BotStorage space', () => {
     ).rejects.toMatchObject({ code: 'invalid_params' })
   })
 
+  it('does not recreate a removed workspace during temporary cleanup', async () => {
+    await rm(root, { recursive: true })
+
+    expect(await storage.sweepTemp(BOT, Date.now(), BOT_SPACE_TEMP_KEEP_MS, 'darwin')).toBe(0)
+    await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('leaves missing workspace folders alone when sweeping an existing space', async () => {
+    await rm(path.join(root, 'inbox'), { recursive: true })
+    await rm(path.join(root, 'tmp'), { recursive: true })
+
+    expect(await storage.sweepTemp(BOT, Date.now(), BOT_SPACE_TEMP_KEEP_MS, 'darwin')).toBe(0)
+    expect(await readdir(root)).toEqual(['notes'])
+  })
+
   it('clears the temporary part of what lay there longer than a week', async () => {
     const now = Date.now()
     const temp = path.join(root, 'tmp')

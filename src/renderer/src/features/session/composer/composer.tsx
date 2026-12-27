@@ -30,6 +30,7 @@ import { cacheExpiry, knownExpiry, shouldShowCacheDropNotice } from '@shared/pro
 import { DEFAULT_SETTINGS } from '@shared/settings'
 import type { SwarmMemberInfo } from '@shared/swarm'
 import {
+  canSteerArtifactComments,
   QUEUED_COMMENTS_TEXT,
   type AgentId,
   type QueuedPrompt,
@@ -57,9 +58,12 @@ import { useAccountStore } from '@renderer/stores/account'
 import { optionsOn, useAgentOptionsStore } from '@renderer/stores/agent-options'
 import { reloadHostProvidersList, useAgentProviderConfig } from '@renderer/stores/agent-providers'
 import {
+  handoffParams,
+  setPendingProviderHandoff,
   setPendingSwitch,
   updatePendingSwitch,
   useAgentSwitchStore,
+  type PendingProviderHandoff,
 } from '@renderer/stores/agent-switch'
 import { agentsOn, usableAgents, useAgentsStore, usePlanReadings } from '@renderer/stores/agents'
 import { useHostsStore } from '@renderer/stores/hosts'
@@ -75,7 +79,7 @@ import {
 } from '@renderer/features/agents/agent-model-picker'
 import { readFirstOptions } from '@renderer/features/session/new-session/prepared'
 import { menuAgents, startConfig } from '@renderer/features/session/new-session/start-options'
-import { runningWorkOf, workItems, type WorkItem } from '@renderer/features/sidebar/running-work'
+import { runningWorkOf, workItems } from '@renderer/features/sidebar/running-work'
 import { setPaneSelection, useArtifactsStore } from '@renderer/stores/artifacts'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { showSending, suppressSuggestion, useThreadsStore } from '@renderer/stores/threads'
@@ -117,7 +121,7 @@ import {
 } from './cross-host-delegation'
 import { canOfferDelegation, isDelegatableAgentStatus, setDraftDelegateTarget } from './delegation'
 import { formatPromptReferences, formatPromptMentions } from './prompt-references'
-import { draftQuotes, serializeComposerQuotes } from './draft-quotes'
+import { artifactCommentBlocks, draftQuotes, serializeComposerQuotes } from './draft-quotes'
 import { mentionSurfacesOf } from './mention-surfaces'
 import { OptionMenu } from './control-row'
 import { useModeControl } from './mode-control'
@@ -152,9 +156,10 @@ import {
   ProviderSwitchNotice,
 } from './cache-notice'
 import { QueueButton, SendButton, StopButton } from './send-button'
+import { registerHandoffSender } from './session-handoff'
 import { SessionPlace } from './session-place'
 import { useTrayFold } from './tray-fold'
-import { SwitchConfirm } from './switch-confirm'
+import { SwitchConfirm, type SwitchWorkCheck } from './switch-confirm'
 import { SwitchStrip } from './switch-strip'
 import { WorkflowEditStrip } from './workflow-edit-strip'
 import { SpeedButton } from './speed'
@@ -175,6 +180,7 @@ import { botByHandle, useBotsStore } from '@renderer/stores/bots'
 
 const ATTACH_AGAIN_MS = 60_000
 const attachAsked = new Map<string, number>()
+const checkingHandoff = new Set<string>()
 
 /**
  * Asks the host to attach a session whose agent was let go, as the user starts writing to it, so
@@ -351,7 +357,15 @@ export const Composer = memo(function Composer({
   const [trustingGeminiFolder, setTrustingGeminiFolder] = useState(false)
   const hasTurns = useThreadsStore((s) => (s.replicas[sessionId]?.state?.order.length ?? 0) > 0)
   const [providerSessionKey, setProviderSessionKey] = useState(sessionId)
-  const [providerSwitch, setProviderSwitch] = useState<PendingProviderSwitch | null>(null)
+  const providerHandoff = useAgentSwitchStore((s) => s.providers[sessionId] ?? null)
+  const [providerNotice, setProviderNotice] = useState<PendingProviderSwitch | null>(null)
+  const providerSwitch = providerHandoff ?? providerNotice
+  const setProviderSwitch = (
+    next: (PendingProviderSwitch & { mode: 'same-protocol' }) | PendingProviderHandoff | null,
+  ) => {
+    setProviderNotice(next?.mode === 'same-protocol' ? next : null)
+    setPendingProviderHandoff(sessionId, next?.mode === 'handoff' ? next : null)
+  }
   const [optimisticProvider, setOptimisticProvider] = useState<
     SessionProviderView | null | undefined
   >(undefined)
@@ -366,7 +380,7 @@ export const Composer = memo(function Composer({
   }, [sessionId])
   if (providerSessionKey !== sessionId) {
     setProviderSessionKey(sessionId)
-    setProviderSwitch(null)
+    setProviderNotice(null)
     setOptimisticProvider(undefined)
     setDismissedPendingNoticeKey(null)
     setProviderDown(null)
@@ -506,6 +520,10 @@ export const Composer = memo(function Composer({
     setCrossHostInitialTask(formatPromptReferences(raw, sessionId, !isBotMain))
     setCrossHostOpen(true)
   }
+  const handoffStaged = pending !== null || providerHandoff !== null
+  const handoffWaiting = handoffStaged && (activeRunning || waitingBackground)
+  const handoffWaitingLabel = handoffWaiting ? t('switchAgent.betweenTurns') : null
+
   /** Whether a message can go now, as it is or into the queue. */
   const can = (holds: boolean, blocked: AttachmentsBlock | null) => ({
     canDelegateSend:
@@ -524,7 +542,7 @@ export const Composer = memo(function Composer({
       (activeRunning || (waitingBackground && !heldOutside)) &&
       holds &&
       !blocked &&
-      pending === null &&
+      !handoffStaged &&
       !mustSwitch,
   })
   // Comments on passages go with the message, so with one, Send works on an empty box.
@@ -583,7 +601,7 @@ export const Composer = memo(function Composer({
       ? tSession('newSession.chooseAgentFirst')
       : starting
         ? t('prompt.waitForStart', { agent: agentName })
-        : (blocked?.message ?? null)
+        : (handoffWaitingLabel ?? blocked?.message ?? null)
   const primaryKey = sendKey === 'enter' ? 'Enter' : 'Mod+Enter'
   const secondaryKey = sendKey === 'enter' ? 'Mod+Enter' : 'Mod+Shift+Enter'
   const queueKey = steerDefault ? secondaryKey : primaryKey
@@ -909,17 +927,8 @@ export const Composer = memo(function Composer({
     }
     if (askBeside()) return
     if (handoffToBot()) return
-    if (pending && now.canSend) handOver()
-    else if (providerSwitch?.mode === 'handoff') {
-      if (now.canSend) {
-        providerHandoffNow()
-      } else {
-        // 空闲态暂存的交接若在发送瞬间遇到会话进入运行中，明确提示拦截而非静默排进旧会话。
-        const targetLabel = providerSwitch.targetModel
-          ? `${providerSwitch.targetProviderName} · ${providerSwitch.targetModel}`
-          : providerSwitch.targetProviderName
-        showBlockedHandoffToast(providerSwitch.reason ?? 'official-boundary', targetLabel)
-      }
+    if (handoffStaged && now.canSend) {
+      void handOver()?.catch((reason: unknown) => setConfigError(errorMessage(reason)))
     } else if (now.canSend || now.canQueue) {
       queue(
         now.canQueue && !waitingBackground && effectiveSteerDefault,
@@ -938,7 +947,7 @@ export const Composer = memo(function Composer({
   // The comments stay in the composer until the message is sent, and with it when it fails.
   const takeContent = () => {
     const taken = box.take()
-    const expandedPrompt = serializeComposerQuotes(taken.prompt, taken.quotes)
+    const expandedPrompt = serializeComposerQuotes(taken.prompt, taken.quotes, false)
     const withSessions = formatPromptMentions(expandedPrompt, taken, !isBotMain)
     const comments = commentsOf(sessionId)
     keepComments(sessionId)
@@ -958,6 +967,7 @@ export const Composer = memo(function Composer({
         : null
     const content: UserContent[] = [
       ...(text.trim() ? [{ type: 'text' as const, text }] : []),
+      ...artifactCommentBlocks(taken.prompt, taken.quotes),
       ...attachmentContent(taken.held),
       // A terminal, tab or device the text mentions goes with it, which lets the agent use it.
       ...surfaceRefs(taken.prompt, mentionResolver([], null, mentionSurfacesOf(sessionId))).map(
@@ -978,65 +988,106 @@ export const Composer = memo(function Composer({
     return { taken, sent, content, commentIds, summary }
   }
 
-  // The background work the session's agent would stop by switching, while the user is asked.
-  const [switchWork, setSwitchWork] = useState<{ items: WorkItem[]; unverified: boolean } | null>(
-    null,
-  )
-  const checkingSwitch = useRef(false)
-  const handOver = () => {
-    if (!pending || checkingSwitch.current) return
-    checkingSwitch.current = true
-    void runningWorkOf([sessionId])
-      .then((work) => {
-        // A turn or a request in wait already keeps the message from going; sub-sessions go on.
-        const items = work.sessions
-          .filter((item) => item.sessionId === sessionId)
-          .flatMap((item) => workItems(item, true))
-        const unverified = work.failures.length > 0
-        if (items.length > 0 || unverified) setSwitchWork({ items, unverified })
-        else switchNow()
-      })
-      .catch(() => {
-        setSwitchWork({ items: [], unverified: true })
-      })
-      .finally(() => {
-        checkingSwitch.current = false
-      })
+  const [switchWork, setSwitchWork] = useState<SwitchWorkCheck | null>(null)
+  const answerSwitch = useRef<((go: boolean) => void) | null>(null)
+  const finishSwitch = (go: boolean) => {
+    answerSwitch.current?.(go)
+    answerSwitch.current = null
+    setSwitchWork(null)
   }
 
-  // Reads the pending switch again: the user may have changed it while the work was read.
-  const switchNow = () => {
-    const now = useAgentSwitchStore.getState().pending[sessionId]
-    if (!now) return
-    const { taken, sent, content, commentIds } = takeContent()
-    const trackedId = trackComposerSend(sessionId, { taken, content, hostId })
-    useSuggestionsStore.getState().stopEditing(sessionId)
-    const releaseSuggestion = suppressSuggestion(sessionId)
-    const options = Object.keys(now.values).length > 0 ? { options: now.values } : {}
-    const language = i18n.language || undefined
-    host('sessions.switchAgent', {
-      sessionId,
-      agentId: now.agentId,
-      content,
-      ...options,
-      ...(now.provider !== undefined ? { provider: now.provider } : {}),
-      ...(now.summarize ? { summarize: true } : {}),
-      ...(language ? { language } : {}),
-    })
-      .then(() => {
+  const handOver = (message?: UserContent[]): Promise<boolean> | null => {
+    const initial = useAgentSwitchStore.getState()
+    const nextAgent = initial.pending[sessionId]
+    const nextProvider = initial.providers[sessionId]
+    const selection = nextAgent ?? nextProvider
+    if (!selection) return null
+    if (checkingHandoff.has(sessionId)) return Promise.resolve(false)
+
+    const maySwitch = () => {
+      const live = useThreadsStore.getState().replicas[sessionId]?.state?.session ?? session
+      if (live.agentId !== session.agentId || !composerRunState(live).canSwitchAgent) {
+        throw new Error(t('switchAgent.betweenTurns'))
+      }
+    }
+
+    const run = async () => {
+      maySwitch()
+      const work = await runningWorkOf([sessionId])
+      const current = () => {
+        const latest = useAgentSwitchStore.getState()
+        return (
+          root.current?.dataset.composerSession === sessionId &&
+          root.current.checkVisibility({ visibilityProperty: true }) &&
+          latest.pending[sessionId] === nextAgent &&
+          latest.providers[sessionId] === nextProvider
+        )
+      }
+      if (!current()) return false
+      const items = work.sessions
+        .filter((item) => item.sessionId === sessionId)
+        .flatMap((item) => workItems(item, true))
+      const unverified = work.failures.length > 0
+      if (items.length > 0 || unverified) {
+        const confirmed = await new Promise<boolean>((answer) => {
+          answerSwitch.current = answer
+          setSwitchWork({ items, unverified })
+        })
+        if (!confirmed || !current()) return false
+      }
+      maySwitch()
+
+      const handoff = handoffParams(selection, session.agentId, model?.id, i18n.language)
+      if (!handoff) throw new Error(t('controls.noModels'))
+      const dispatch = async (content: UserContent[]) => {
+        await hostAt(hostId, 'sessions.switchAgent', { sessionId, content, ...handoff })
+        const latest = useAgentSwitchStore.getState()
+        if (nextAgent && latest.pending[sessionId] === nextAgent) setPendingSwitch(sessionId, null)
+        if (latest.providers[sessionId] === nextProvider) setProviderSwitch(null)
+        if (!nextAgent) setProviderDown(null)
+      }
+      if (message) {
+        await dispatch(message)
+        return true
+      }
+
+      const { taken, sent, content, commentIds } = takeContent()
+      const trackedId = trackComposerSend(sessionId, { taken, content, hostId })
+      useSuggestionsStore.getState().stopEditing(sessionId)
+      const releaseSuggestion = suppressSuggestion(sessionId)
+      try {
+        await dispatch(content)
         releaseSuggestion(false)
-        setPendingSwitch(sessionId, null)
-        setProviderSwitch(null)
         removeComments(sessionId, commentIds)
-      })
-      .catch((reason: unknown) => {
+        return true
+      } catch (reason: unknown) {
         untrackComposerSend(sessionId, trackedId)
         releaseSuggestion(true)
         if (sent) setPaneSelection(sent)
         captureProviderDownError(reason)
         box.restore(taken)(reason)
-      })
+        return false
+      }
+    }
+
+    checkingHandoff.add(sessionId)
+    return run().finally(() => checkingHandoff.delete(sessionId))
   }
+
+  const handOverExternalMessage = useEffectEvent(handOver)
+  useEffect(() => {
+    const composer = root.current
+    if (!composer) return
+    const unregister = registerHandoffSender(composer, (message) =>
+      handOverExternalMessage(message),
+    )
+    return () => {
+      unregister()
+      answerSwitch.current?.(false)
+      answerSwitch.current = null
+      setSwitchWork(null)
+    }
+  }, [sessionId])
 
   const captureProviderDownError = (reason: unknown): void => {
     const message = errorMessage(reason)
@@ -1054,48 +1105,6 @@ export const Composer = memo(function Composer({
         message,
       })
     }
-  }
-
-  const providerHandoffNow = () => {
-    if (!providerSwitch || providerSwitch.mode !== 'handoff') return
-    const { taken, sent, content, commentIds } = takeContent()
-    const trackedId = trackComposerSend(sessionId, { taken, content, hostId })
-    useSuggestionsStore.getState().stopEditing(sessionId)
-    const releaseSuggestion = suppressSuggestion(sessionId)
-    const language = i18n.language || undefined
-    const targetProvider: SessionProviderView | null =
-      providerSwitch.target.kind === 'provider'
-        ? {
-            providerId: providerSwitch.target.providerId,
-            protocol: providerSwitch.target.protocol,
-            model: providerSwitch.targetModel,
-          }
-        : null
-    const options =
-      targetProvider === null && model && providerSwitch.targetModel
-        ? { options: { [model.id]: providerSwitch.targetModel } }
-        : {}
-    host('sessions.switchAgent', {
-      sessionId,
-      agentId: session.agentId,
-      content,
-      provider: targetProvider,
-      ...options,
-      ...(language ? { language } : {}),
-    })
-      .then(() => {
-        releaseSuggestion(false)
-        setProviderSwitch(null)
-        setProviderDown(null)
-        removeComments(sessionId, commentIds)
-      })
-      .catch((reason: unknown) => {
-        untrackComposerSend(sessionId, trackedId)
-        releaseSuggestion(true)
-        if (sent) setPaneSelection(sent)
-        captureProviderDownError(reason)
-        box.restore(taken)(reason)
-      })
   }
 
   const handleSelectProvider = (selection: ProviderModelSelection): void => {
@@ -1212,11 +1221,11 @@ export const Composer = memo(function Composer({
 
     if (decision.action === 'apply-same-protocol') {
       const reqSeq = ++providerReqSeq.current
-      const nextNotice: PendingProviderSwitch = {
+      const nextNotice = {
         target,
         targetProviderName,
         targetModel: nextView ? nextView.model : selection.modelName,
-        mode: 'same-protocol',
+        mode: 'same-protocol' as const,
         previousTarget,
         previousModelValue,
       }
@@ -1249,6 +1258,7 @@ export const Composer = memo(function Composer({
       targetProviderName,
       targetModel: nextView ? nextView.model : selection.modelName,
       mode: 'handoff',
+      ...(nextView === null ? { officialModelValue: selection.modelId } : {}),
       reason: decision.reason,
       previousTarget,
       previousModelValue,
@@ -1454,7 +1464,7 @@ export const Composer = memo(function Composer({
         // It waits in the queue after all, which shows it there.
         if (itemId) unshow?.()
         // Once queued, a failed steer leaves the message in the queue, not lost.
-        if (steer && itemId) {
+        if (steer && itemId && canSteerArtifactComments(session.agentId, content)) {
           host('sessions.steer', { sessionId, itemId })
             .then(() => markComposerSendQueued(sessionId, trackedId, null))
             .catch((e: unknown) => setError(errorMessage(e)))
@@ -1632,14 +1642,8 @@ export const Composer = memo(function Composer({
     }
     if (activeRunning && steering && secondary) {
       event.preventDefault()
-      if (providerSwitch?.mode === 'handoff') {
-        const targetLabel = providerSwitch.targetModel
-          ? `${providerSwitch.targetProviderName} · ${providerSwitch.targetModel}`
-          : providerSwitch.targetProviderName
-        showBlockedHandoffToast(providerSwitch.reason ?? 'official-boundary', targetLabel)
-        return
-      }
       if (now.canQueue) queue(!effectiveSteerDefault && !hasPendingModelSwitch)
+      else if (now.holds) blockedEnter.enter()
       return
     }
     if (!primary && !secondary) return
@@ -1664,37 +1668,40 @@ export const Composer = memo(function Composer({
       ? t('delegation.placeholder', { agent: delegateName })
       : mustSwitch && !pending
         ? t('prompt.placeholder.pickAgent')
-        : awaiting
-          ? t(asked ? 'prompt.placeholder.awaitingAnswer' : 'prompt.placeholder.awaiting')
-          : !activeRunning && reached?.resetsAt
-            ? t(
-                reached.extraUsage
-                  ? 'prompt.placeholder.limitExtraUsage'
-                  : typeof continuesAt === 'number'
-                    ? 'prompt.placeholder.limitReachedContinue'
-                    : 'prompt.placeholder.limitReached',
-                {
-                  limit: limitPhrase(reached),
-                  time: resetTime(typeof continuesAt === 'number' ? continuesAt : reached.resetsAt),
-                },
-              )
-            : !activeRunning && editingSuggestion
-              ? t('prompt.placeholder.editWorkflow', { agent: agentName })
-              : !activeRunning && rejected
-                ? t('prompt.placeholder.denied')
-                : activeRunning
-                  ? t(
-                      steerDefault
-                        ? phone || !effectiveEscapeCancels
-                          ? 'prompt.placeholder.runningSteerTouch'
-                          : 'prompt.placeholder.runningSteer'
-                        : phone || !effectiveEscapeCancels
-                          ? 'prompt.placeholder.runningTouch'
-                          : 'prompt.placeholder.runningQueue',
-                    )
-                  : taskRunning
-                    ? t('prompt.placeholder.taskRunning')
-                    : idleLine
+        : (handoffWaitingLabel ??
+          (awaiting
+            ? t(asked ? 'prompt.placeholder.awaitingAnswer' : 'prompt.placeholder.awaiting')
+            : !activeRunning && reached?.resetsAt
+              ? t(
+                  reached.extraUsage
+                    ? 'prompt.placeholder.limitExtraUsage'
+                    : typeof continuesAt === 'number'
+                      ? 'prompt.placeholder.limitReachedContinue'
+                      : 'prompt.placeholder.limitReached',
+                  {
+                    limit: limitPhrase(reached),
+                    time: resetTime(
+                      typeof continuesAt === 'number' ? continuesAt : reached.resetsAt,
+                    ),
+                  },
+                )
+              : !activeRunning && editingSuggestion
+                ? t('prompt.placeholder.editWorkflow', { agent: agentName })
+                : !activeRunning && rejected
+                  ? t('prompt.placeholder.denied')
+                  : activeRunning
+                    ? t(
+                        steerDefault
+                          ? phone || !effectiveEscapeCancels
+                            ? 'prompt.placeholder.runningSteerTouch'
+                            : 'prompt.placeholder.runningSteer'
+                          : phone || !effectiveEscapeCancels
+                            ? 'prompt.placeholder.runningTouch'
+                            : 'prompt.placeholder.runningQueue',
+                      )
+                    : taskRunning
+                      ? t('prompt.placeholder.taskRunning')
+                      : idleLine))
   // A phone has no Tab to take it with.
   const suggestion =
     !isSwarmWorker && placeholder === idleLine && idle && !phone
@@ -1778,33 +1785,19 @@ export const Composer = memo(function Composer({
       queueKey={queueKey}
       steerKey={steerKey}
       onQueue={() => {
-        if (providerSwitch?.mode === 'handoff') {
-          const targetLabel = providerSwitch.targetModel
-            ? `${providerSwitch.targetProviderName} · ${providerSwitch.targetModel}`
-            : providerSwitch.targetProviderName
-          showBlockedHandoffToast(providerSwitch.reason ?? 'official-boundary', targetLabel)
-          return
-        }
         if (!openSwarmBoardLocally()) queue(false)
       }}
       onSteer={() => {
-        if (providerSwitch?.mode === 'handoff') {
-          const targetLabel = providerSwitch.targetModel
-            ? `${providerSwitch.targetProviderName} · ${providerSwitch.targetModel}`
-            : providerSwitch.targetProviderName
-          showBlockedHandoffToast(providerSwitch.reason ?? 'official-boundary', targetLabel)
-          return
-        }
         if (!openSwarmBoardLocally()) queue(!hasPendingModelSwitch)
       }}
     />
-  ) : blocked && holdsMessage ? (
+  ) : unsendable && holdsMessage ? (
     // A disabled button takes no pointer, so the tooltip says why from around it.
     <Tooltip>
       <TooltipTrigger render={<span key="send" className="tutti-send-wrap" />}>
         <SendButton disabled label={t('prompt.send')} />
       </TooltipTrigger>
-      <TooltipContent>{blocked.message}</TooltipContent>
+      <TooltipContent>{unsendable}</TooltipContent>
     </Tooltip>
   ) : (
     <SendButton
@@ -2152,6 +2145,7 @@ export const Composer = memo(function Composer({
             />
           ) : (
             <AgentModelPicker
+              className="tutti-session-model-picker"
               surface="session"
               hostId={hostId}
               agentId={pending?.agentId ?? (mustSwitch ? null : session.agentId)}
@@ -2273,12 +2267,9 @@ export const Composer = memo(function Composer({
       />
       <SwitchConfirm
         work={switchWork}
-        agentName={agentName}
+        agentName={pending ? agentName : (providerSwitch?.targetProviderName ?? agentName)}
         currentName={ownName}
-        onAnswer={(go) => {
-          setSwitchWork(null)
-          if (go) switchNow()
-        }}
+        onAnswer={finishSwitch}
       />
       {crossHostOpen && (
         <CrossHostDelegateDialog

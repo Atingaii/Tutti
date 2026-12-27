@@ -162,6 +162,43 @@ cancels commands issued in that session. Changing the password cancels all unuse
 replaces the current cookie and signs out all other sessions. Revoke a computer separately to
 withdraw its access. The owner binding remains reserved even after revocation.
 
+### Optional Cloudflare caching for the public shell
+
+The public HTML is a static file. It contains no account, machine or session data.
+Keep the origin and browser on `Cache-Control: no-cache`. A Cloudflare Cache Rule
+can additionally cache anonymous requests at the edge without running a Worker.
+Use this only for a static shell on a proxied site. The generator targets
+`tutti.sparkon.cn`. Review the host before using it elsewhere.
+
+```sh
+node tools/workspace/public-shell.mjs trial map
+node tools/workspace/public-shell.mjs trial rule
+node tools/workspace/public-shell.mjs trial purge
+```
+
+1. Put the generated map in the Nginx HTTP context. Add
+   `add_header Cloudflare-CDN-Cache-Control $tutti_public_shell;` beside the
+   existing HTML cache header. Check `nginx -t` before reloading. Only matching
+   requests receive a 90-second edge lifetime. Keep the origin headers in effect
+   and do not override the TTL in the rule.
+2. Append the generated rule to the zone's `http_request_cache_settings` phase.
+   On later runs update the single rule identified by `tutti_public_shell_v1`.
+   Leave every other rule intact. The trial covers only `/index.html`, so `/`
+   remains a control. Both documents must have the same SHA-256 after decoding.
+3. Alternate the two URLs from each target network. Check total time, time after
+   TLS to first byte, status, cache status and connection reuse. Repeat GETs of
+   the anonymous trial URL at one location should return `HIT`. Requests with a
+   cookie, authorization, query, range or upgrade must bypass this rule. Check
+   that login pages, account requests, the relay and installers remain uncached.
+4. After verifying the benefit, repeat with `live` for both URLs. On release
+   or rollback, send the generated purge body to the zone's purge endpoint
+   after switching the origin. Check both served hashes and their referenced
+   assets before retiring anything. Keep older hashed chunks for open tabs.
+
+To disable the trial, disable only its rule, purge the two URLs and confirm
+that both return the current origin file without an edge hit. Remove the
+extra header and map together, validate Nginx and reload. Never purge the zone.
+
 ## Account sign-in
 
 The service enables each provider when its server-side pair is present. Load credentials

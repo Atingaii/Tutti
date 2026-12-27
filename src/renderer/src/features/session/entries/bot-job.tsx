@@ -31,6 +31,13 @@ export function JobState({
   request: BotRequest | undefined
 }) {
   const { t } = useTranslation('bots')
+  if (request?.taskControl || status === 'paused') {
+    return (
+      <span className="ks-botst" data-tone="muted">
+        {t(`taskControl.states.${request?.taskControl ?? 'paused'}`)}
+      </span>
+    )
+  }
   if (status === 'running' || status === 'received') {
     return (
       <span className="ks-botst" data-tone="run">

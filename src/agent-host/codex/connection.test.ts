@@ -3191,6 +3191,64 @@ describe('side questions', () => {
     await result
   })
 
+  it('keeps a read-only specialist limited to its assigned Tutti document bridge', async () => {
+    const { server, connection } = await connect()
+    server.on('config/read', () => ({ config: { mcp_servers: { local: { command: 'example' } } } }))
+    const opened = await connection.newSession('/assignment', {
+      personalFollowUp: true,
+      specialistArtifacts: true,
+      mcpServers: [
+        {
+          type: 'http',
+          name: 'kettu',
+          url: 'http://127.0.0.1:1/mcp',
+          headers: [],
+          autoAllow: ['create_artifact'],
+          prompt: 'Create an assignment document.',
+        },
+      ],
+    })
+    const start = server.sent('thread/start').at(-1) as {
+      config: { mcp_servers: Record<string, { enabled?: boolean }> }
+    }
+    expect(start).toMatchObject({
+      approvalPolicy: 'never',
+      sandbox: 'read-only',
+      config: {
+        mcp_servers: { local: { enabled: false } },
+        web_search: 'disabled',
+        features: { multi_agent: false, plugins: false, apps: false, memories: false },
+      },
+    })
+    expect(start.config.mcp_servers.kettu).toBeDefined()
+    expect(start.config.mcp_servers.kettu?.enabled).not.toBe(false)
+    await expect(
+      connection.setConfigOption(opened.sessionId, 'mode', 'agent-full-access'),
+    ).rejects.toThrow()
+  })
+
+  it('opens a scheduled personal check with network, native tools and delegation fenced', async () => {
+    const { server, connection } = await connect()
+    server.on('config/read', () => ({
+      config: { mcp_servers: { local: { command: 'example' } } },
+    }))
+    const opened = await connection.newSession('/project', { personalFollowUp: true })
+    expect(server.sent('thread/start').at(-1)).toMatchObject({
+      approvalPolicy: 'never',
+      sandbox: 'read-only',
+      ephemeral: false,
+      config: {
+        mcp_servers: { local: { command: 'example', enabled: false } },
+        features: { multi_agent: false, apps: false, plugins: false, memories: false },
+        web_search: 'disabled',
+      },
+    })
+    await expect(
+      connection.setConfigOption(opened.sessionId, 'mode', 'agent-full-access'),
+    ).rejects.toThrow()
+    expect(server.sent('thread/settings/update')).toEqual([])
+  })
+
   it('forks read-only with MCP and delegation disabled even for servers outside Tutti', async () => {
     const { server, connection } = await connect()
     const opened = await connection.newSession('/project')

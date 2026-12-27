@@ -79,11 +79,11 @@ export function routineMenu(
         onSelect: onViewLastRun,
       })
     }
-    if (onRunNow) {
+    if (!routine.followUp && onRunNow) {
       items.push({ label: t('routine.runNow'), icon: PlayIcon, onSelect: onRunNow })
     }
   }
-  if (onDuplicate) {
+  if (!routine.followUp && onDuplicate) {
     items.push({ label: t('routine.duplicate'), icon: Copy01Icon, onSelect: onDuplicate })
   }
   if (onToggle)

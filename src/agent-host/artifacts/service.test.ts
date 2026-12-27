@@ -1461,6 +1461,25 @@ describe('MCP tool exposure by session role', () => {
     expect(service.externalTools().map((tool) => tool.name)).not.toContain(name)
   })
 
+  it('limits a specialist to its checked artifact permission over the assignment lifetime', async () => {
+    let choice: 'none' | 'create_artifact' = 'none'
+    const service = new ArtifactService({
+      log: () => {},
+      plan: {},
+      specialistTool: () => choice,
+      sessions: { info: () => ({ origin: 'bot_work', startedBy: null }) },
+    } as unknown as ArtifactServiceDeps)
+    services.push(service)
+    await service.start()
+    const names = async () =>
+      (await rpc<{ tools: Tool[] }>(service, 'tools/list', {})).tools.map((t) => t.name)
+    expect(await names()).toEqual([])
+    choice = 'create_artifact'
+    expect(await names()).toEqual(['create_artifact'])
+    choice = 'none'
+    expect(await names()).toEqual([])
+  })
+
   it('scopes coordination schemas, direct calls and gateway calls to the live owner role', async () => {
     let role = { origin: 'bot_main', startedBy: null as string | null }
     let enabled = false
@@ -1479,6 +1498,7 @@ describe('MCP tool exposure by session role', () => {
       plan: {},
       sessions: {
         info: () => role,
+        coordinatedWork: () => role.origin === 'bot_work',
         coordination,
         botIdOfSession,
         botDispatch,
@@ -1495,7 +1515,7 @@ describe('MCP tool exposure by session role', () => {
     await service.start()
     const list = async () => (await rpc<{ tools: Tool[] }>(service, 'tools/list', {})).tools
     const fields = (tools: Tool[]) =>
-      Object.keys(tools.find((t) => t.name === 'start_session')!.inputSchema.properties ?? {})
+      Object.keys(tools.find((t) => t.name === 'start_session')?.inputSchema.properties ?? {})
     const actions = [
       { name: 'review_bot_work', arguments: { kind: 'inspect', requestId: 'job', revision: 1 } },
       { name: 'bot_items', arguments: { kind: 'list' } },
@@ -1513,9 +1533,18 @@ describe('MCP tool exposure by session role', () => {
     expect(fields(active)).toEqual([
       ...fields(before),
       'acceptance',
+      'action_id',
       'after_requirement',
       'item_id',
+      'item_revision',
     ])
+    expect(before.map((t) => t.name)).toContain('browser_navigate')
+    expect(active.map((t) => t.name)).not.toContain('browser_navigate')
+    const openPage = { name: 'browser_navigate', arguments: { url: 'https://fixture.test/' } }
+    expect((await rpc<CallToolResult>(service, 'tools/call', openPage)).isError).toBe(true)
+    expect(
+      (await viaGateway(service, { tool: openPage.name, arguments: openPage.arguments })).isError,
+    ).toBe(true)
     expect(active.map((t) => t.name)).toEqual(
       expect.arrayContaining(['review_bot_work', 'bot_items']),
     )
@@ -1535,7 +1564,17 @@ describe('MCP tool exposure by session role', () => {
       role = current
       enabled = role.origin !== 'bot_main' || role.startedBy !== null
       const hidden = await list()
-      for (const key of ['acceptance', 'after_requirement', 'item_id']) {
+      if (current.origin === 'bot_work') {
+        expect(hidden.map((t) => t.name)).not.toContain('start_session')
+        expect(hidden.map((t) => t.name)).toContain('browser_navigate')
+      }
+      for (const key of [
+        'acceptance',
+        'action_id',
+        'after_requirement',
+        'item_id',
+        'item_revision',
+      ]) {
         expect(fields(hidden)).not.toContain(key)
       }
       for (const action of actions) {

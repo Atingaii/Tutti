@@ -6,6 +6,25 @@ import type { BotWorkWait } from './storage'
 export interface BotReport {
   text: string
   from: FromSession
+  requestIds?: readonly string[]
+}
+
+export interface BotReportReceipt {
+  delivered: boolean
+  reviewed: boolean
+  requestIds?: readonly string[]
+}
+
+export const REPORT_BATCH_SIZE = 6
+
+function priority(r: BotRequest): number {
+  if (r.status === 'failed' || r.cutAt !== undefined || r.acceptance?.state === 'blocked') return 0
+  if (r.acceptance || r.delivery) return 1
+  return 2
+}
+
+export function compareReportPriority(a: BotRequest, b: BotRequest): number {
+  return priority(a) - priority(b) || (a.endedAt ?? a.updatedAt) - (b.endedAt ?? b.updatedAt)
 }
 
 export function newReportId(): string {
@@ -26,6 +45,9 @@ export interface ReportMember {
   phase: 'watching' | 'collecting' | 'ready' | 'queued' | 'uncertain' | 'sent' | 'suppressed'
   batchId?: string
   since?: number
+  deliveredAt?: number
+  reviewedAt?: number
+  ownerSeenAt?: number
 }
 
 export interface ReportLedger {

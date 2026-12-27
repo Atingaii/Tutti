@@ -118,6 +118,7 @@ import {
   registerKettuProtocolClient,
 } from './deep-link'
 import { findKettuDeepLinkInArgv } from '@shared/provider-links'
+import { Editors } from './editors'
 import { broadcast, sendCommand } from './events'
 import { GlobalToggleShortcut, toggleMainWindow } from './global-shortcut'
 import { HostAdmin } from './host-admin'
@@ -2516,6 +2517,7 @@ async function start(): Promise<void> {
   }
   let windowsSessionEnd: WindowsSessionEndWatcher | null = null
   let clockJump: ClockJumpWatcher | null = null
+  const editors = new Editors({ file: join(userDataPath, 'editors.json') })
   quit = new QuitFlow({
     settings: () => settings.get(),
     busySessions: (timeoutMs) => agentHost.busy(timeoutMs),
@@ -2550,6 +2552,7 @@ async function start(): Promise<void> {
         settings.flush(),
         windowState.flush(),
         appState.flush(),
+        editors.flush(),
         updater.flush(),
         sharing.flush(),
         marketKeys.flush(),
@@ -2973,6 +2976,7 @@ async function start(): Promise<void> {
 
   registerIpcHandlers({
     settings,
+    editors,
     account,
     accountBase,
     accountFetch,

@@ -19,6 +19,7 @@ import {
 } from '@shared/remote/web-push'
 import { DeviceStore } from './devices'
 import { DeviceNotifications } from './notifications'
+import type { PushRetry } from './push-sender'
 import {
   encryptWebPush,
   isUsableSubscription,
@@ -235,7 +236,10 @@ describe("a browser's notifications", () => {
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   })
 
-  async function setup(answers: number[] = []) {
+  async function setup(
+    answers: (number | Promise<number>)[] = [],
+    retry: PushRetry = { firstMs: 1, maxMs: 5, attempts: 3 },
+  ) {
     const dir = await mkdtemp(path.join(tmpdir(), 'tutti-web-push-'))
     cleanups.push(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
     const logs: string[] = []
@@ -270,7 +274,7 @@ describe("a browser's notifications", () => {
       storeKey,
       log,
       mergeMs: 1,
-      retry: { firstMs: 1, maxMs: 5, attempts: 3 },
+      retry,
       fetch: async (input, init) => {
         requests.push({
           url: String(input),
@@ -278,7 +282,7 @@ describe("a browser's notifications", () => {
           body: init!.body as Uint8Array,
         })
         heard()
-        return new Response(null, { status: answers.shift() ?? 201 })
+        return new Response(null, { status: (await answers.shift()) ?? 201 })
       },
     })
     cleanups.push(() => notifications.stop())
@@ -380,6 +384,69 @@ describe("a browser's notifications", () => {
     await again
     expect(t.notifications.state(t.browser.id).web?.withdrawn).toEqual([])
     t.notifications.stop()
+  })
+
+  it('withdraws a queued alert and still accepts a later alert of the same subject', async () => {
+    const gate = Promise.withResolvers<number>()
+    const t = await setup([gate.promise])
+    cleanups.push(() => gate.resolve(201))
+    const { subscription: given, ua } = await subscription()
+    await t.notifications.update(t.browser.id, { web: given })
+    const first = t.request()
+    t.notifications.attention(attention('first'))
+    await first
+    t.notifications.attention({ ...attention('s1'), body: 'Withdraw this alert.' })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    t.notifications.seen('s1')
+    const tag = await pushTag(t.browserKey.publicKey, t.hostId, 's1')
+    await expect.poll(() => t.told).toEqual([{ type: 'notifications.withdrawn', tags: [tag] }])
+    gate.resolve(201)
+    t.notifications.attention({ ...attention('s1'), body: 'Show the new alert.' })
+    await expect.poll(() => t.requests.some((request) => request.headers.Topic === tag)).toBe(true)
+    const alerts = await Promise.all(
+      t.requests
+        .filter((request) => request.headers.Topic === tag)
+        .map(async (request) => {
+          const payload = await decryptAsBrowser(request.body, ua, bytes(given.auth))
+          return openWebPush(payload, ua.publicKey, () => t.key.publicKey)
+        }),
+    )
+    expect(alerts.map((alert) => alert?.body)).toEqual(['Show the new alert.'])
+    expect(t.notifications.state(t.browser.id).web?.withdrawn).toEqual([])
+  })
+
+  it('does not retry an alert withdrawn while the push request was in flight', async () => {
+    const gate = Promise.withResolvers<number>()
+    const t = await setup([gate.promise])
+    cleanups.push(() => gate.resolve(503))
+    const { subscription: given } = await subscription()
+    await t.notifications.update(t.browser.id, { web: given })
+    const first = t.request()
+    t.notifications.attention(attention('s1'))
+    await first
+    t.notifications.seen('s1')
+    const tag = await pushTag(t.browserKey.publicKey, t.hostId, 's1')
+    await expect.poll(() => t.told).toEqual([{ type: 'notifications.withdrawn', tags: [tag] }])
+    gate.resolve(503)
+    t.notifications.attention(attention('next'))
+    const nextTag = await pushTag(t.browserKey.publicKey, t.hostId, 'next')
+    await expect.poll(() => t.requests.at(-1)?.headers.Topic).toBe(nextTag)
+    expect(t.requests.map((request) => request.headers.Topic)).toEqual([tag, nextTag])
+  })
+
+  it('lets the next alert through when a withdrawal interrupts a retry delay', async () => {
+    const t = await setup([503], { firstMs: 10_000, maxMs: 10_000, attempts: 3 })
+    const { subscription: given } = await subscription()
+    await t.notifications.update(t.browser.id, { web: given })
+    const first = t.request()
+    t.notifications.attention(attention('s1'))
+    await first
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    t.notifications.seen('s1')
+    t.notifications.attention(attention('next'))
+    const nextTag = await pushTag(t.browserKey.publicKey, t.hostId, 'next')
+    await expect.poll(() => t.requests.at(-1)?.headers.Topic, { timeout: 1000 }).toBe(nextTag)
+    expect(t.requests).toHaveLength(2)
   })
 
   it('end the subscription once the push service says it is gone', async () => {

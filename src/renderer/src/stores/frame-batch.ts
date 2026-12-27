@@ -188,6 +188,15 @@ export function cancelPendingSummariesWhere(predicate: (summary: SessionSummary)
   }
 }
 
+// A subscriber can throw after its store has committed. Continue the frame without replaying it.
+function commitFramePart<T>(commit: (value: T) => void, value: T): void {
+  try {
+    commit(value)
+  } catch (error) {
+    console.error('Session frame callback failed', error)
+  }
+}
+
 function flushSummaries(fallbackCommit?: (summary: SessionSummary) => void): void {
   clearHiddenSummaryTimer()
   const fallback = fallbackCommit ?? pendingFallbackCommit
@@ -200,13 +209,13 @@ function flushSummaries(fallbackCommit?: (summary: SessionSummary) => void): voi
 
   if (summaries.length > 0) {
     if (summaryCommit) {
-      summaryCommit(summaries)
+      commitFramePart(summaryCommit, summaries)
     } else if (fallback) {
-      for (const summary of summaries) fallback(summary)
+      for (const summary of summaries) commitFramePart(fallback, summary)
     }
   }
   for (const item of ended) {
-    item.callback(item.summary)
+    commitFramePart(item.callback, item.summary)
   }
 }
 
@@ -223,6 +232,6 @@ export function flushFrame(mode: ThreadFlushMode = 'all'): void {
   clearGapTimer()
   clearHiddenSummaryTimer()
   if (powerSaving) lastFlushAt = performance.now()
-  threadFlush?.(mode)
+  if (threadFlush) commitFramePart(threadFlush, mode)
   flushSummaries()
 }

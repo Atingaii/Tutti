@@ -11,7 +11,7 @@ import {
   type Candidate,
   type IndexLog,
   SearchIndex,
-  type SessionMatch,
+  type SessionMatches,
   type Snippet,
   type SnippetPick,
 } from './index'
@@ -22,10 +22,7 @@ export interface SearchAnswer {
   indexing: BuildProgress | null
 }
 
-export interface FindAnswer {
-  matches: SessionMatch[]
-  /** There are more matches than were kept, the oldest being left out. */
-  capped: boolean
+export interface FindAnswer extends SessionMatches {
   indexing: BuildProgress | null
 }
 
@@ -53,13 +50,16 @@ export class IndexReads {
 
   findIn(sessionId: string, words: readonly string[], limit: number): FindAnswer {
     const index = this.index()
-    if (!index) return { matches: [], capped: false, indexing: this.unbuilt() }
-    try {
-      return { ...index.findIn(sessionId, words, limit), indexing: index.build() }
-    } catch (error) {
-      this.failed(error)
-      return { matches: [], capped: false, indexing: this.unbuilt() }
+    const state = index ? this.db.threadState(sessionId) : null
+    if (index && state) {
+      try {
+        const matches = index.findInCurrent(sessionId, state.updatedAt, words, limit)
+        if (matches) return { ...matches, indexing: index.build() }
+      } catch (error) {
+        this.failed(error)
+      }
     }
+    return { ...this.db.findMessages(sessionId, words, limit), indexing: null }
   }
 
   snippets(words: readonly string[], picks: readonly SnippetPick[]): Snippet[] {

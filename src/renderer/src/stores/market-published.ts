@@ -21,34 +21,62 @@ export interface PublishedStore {
 
 export type PublishedStoreHook = UseBoundStore<StoreApi<PublishedStore>>
 
+function sameAccount(known: MarketAccount | null | undefined, account: MarketAccount | null) {
+  return known !== undefined && known?.email === account?.email && known?.name === account?.name
+}
+
 function createPublishedStore(request: HostRequest): PublishedStoreHook {
   // Each read answers only if no later one of its kind started meanwhile.
   let accountRead = 0
   let read = 0
-  return create<PublishedStore>()((set) => ({
+  return create<PublishedStore>()((set, get) => ({
     account: undefined,
     published: null,
     error: null,
     loading: false,
     async loadAccount() {
       const id = ++accountRead
+      const apply = (account: MarketAccount | null) => {
+        if (id !== accountRead) return
+        const known = get().account
+        if (known !== undefined && known?.email !== account?.email) {
+          read++
+          set({ account, published: null, error: null, loading: false })
+        } else if (!sameAccount(known, account)) {
+          set({ account })
+        }
+      }
       try {
         const { account } = await request('market.account', undefined)
-        if (id === accountRead) set({ account })
+        apply(account)
       } catch (error) {
         // A host from before Published, or one away, shows no tab.
         if (id !== accountRead) return
-        if (errorCode(error) === 'unknown_method') set({ account: null })
+        if (errorCode(error) === 'unknown_method') apply(null)
         else console.warn(`Could not read the Marketplace account: ${errorMessage(error)}`)
       }
     },
     async load() {
       const id = ++read
-      accountRead++
+      const accountId = ++accountRead
       set({ loading: true, error: null })
       try {
         const published = await request('market.published', undefined)
-        if (id === read) set({ published, account: published.account, loading: false })
+        if (id !== read) return
+        const known = get().account
+        if (
+          accountId !== accountRead &&
+          known !== undefined &&
+          known?.email !== published.account?.email
+        ) {
+          set({ loading: false })
+          return
+        }
+        set({
+          published,
+          account: sameAccount(known, published.account) ? known : published.account,
+          loading: false,
+        })
       } catch (error) {
         if (id === read) set({ error: errorMessage(error), loading: false })
       }

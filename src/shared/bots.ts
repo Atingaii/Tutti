@@ -2,6 +2,7 @@
 // avatars, cross-computer targets, plugin-provided external channels, Routines,
 // 6-step dispatch ledger, confirmation cards and starter templates.
 
+import type { BotDelegationView } from './bot-delegation'
 import type { BotAcceptance, BotCoordination, BotGate, BotProof } from './bot-review'
 import { AVATAR_RIG_MAX_ASSETS, isAvatarRigAsset, isAvatarRigFile } from './avatar-rig'
 import { harnessOf, isAgentId, isFullAccessMode, type AgentId } from './agents'
@@ -1439,6 +1440,8 @@ export function normalizeBotChats(
 
 /** Bot configuration persisted in <userData>/bots/<botId>/bot.json. */
 export interface Bot {
+  /** A managed role cannot in turn create or assign a specialist. */
+  specialistOf?: string
   coordination?: BotCoordination
   id: string
   name: string
@@ -1493,6 +1496,7 @@ export interface Bot {
 
 /** Full Bot view sent to clients, combining bot.json, ROLE.md and live aggregate counts. */
 export interface BotView extends Bot {
+  delegation?: BotDelegationView
   coordinationSupported?: true
   roleMarkdown: string
   /** ROLE.md 磁盘内容的 SHA-256 十六进制哈希，供客户端与工具写回时进行冲突保护。 */
@@ -1670,6 +1674,7 @@ export type BotRequestStatus =
   | 'waiting_user'
   /** Waited too long for the user's answer: its slot was given up, its card is still open. */
   | 'approval_timeout'
+  | 'paused'
   | 'delivered'
   | 'failed'
   | 'cancelled'
@@ -1759,10 +1764,14 @@ export function botTurnState(
  * Whether work holds one of its Bot's concurrent slots: it runs, or waits for the user's answer
  * without having given its slot up yet (work that did is `approval_timeout` or queued again).
  */
-export function holdsBotSlot(request: Pick<BotRequest, 'status' | 'continuesAt'>): boolean {
+export function holdsBotSlot(
+  request: Pick<BotRequest, 'status' | 'continuesAt' | 'taskControl'>,
+): boolean {
   return (
     (request.status === 'running' && !isBotRequestWaitingLimit(request)) ||
-    request.status === 'waiting_user'
+    request.status === 'waiting_user' ||
+    request.taskControl === 'stop_unconfirmed' ||
+    request.taskControl === 'resume_unconfirmed'
   )
 }
 
@@ -1813,7 +1822,10 @@ export interface BotRequestSource {
 /** Single work dispatch / offline pending item recorded in the Home Host ledger. */
 export interface BotRequest {
   acceptance?: BotAcceptance
+  taskControl?: BotTaskControlState
   gate?: BotGate
+  /** An ungated coordinated launch must be reconciled by its original request ID. */
+  launch?: 'claiming' | 'unknown'
   itemId?: string
   itemConstraints?: string[]
   reviewOf?: { requestId: string; revision: number; version: string }
@@ -1929,12 +1941,99 @@ export interface BotRequest {
   delivery?: BotDelivery
 }
 
+export const BOT_TASK_CONTROL_STATES = [
+  'stop_unconfirmed',
+  'paused',
+  'resume_unconfirmed',
+  'takeover_unconfirmed',
+  'taken_over',
+  'cancelled',
+] as const
+
+export type BotTaskControlState = (typeof BOT_TASK_CONTROL_STATES)[number]
+
+export const BOT_TASK_ACTIONS = ['pause', 'resume', 'cancel', 'take_over'] as const
+export const BOT_WORK_CONTROL_ACTIONS = ['check', 'stop', 'resume', 'take_over'] as const
+
+type BotTaskAction = (typeof BOT_TASK_ACTIONS)[number]
+export type BotTaskControlParams = { requestId: string; updatedAt: number } & (
+  { action: Exclude<BotTaskAction, 'take_over'> } | { action: 'take_over'; confirmed: true }
+)
+
+export interface BotWorkControlParams {
+  botId: string
+  requestId: string
+  sessionId: string
+  action: (typeof BOT_WORK_CONTROL_ACTIONS)[number]
+}
+
+export interface BotWorkControlReceipt {
+  action: BotWorkControlParams['action']
+  lastTurnEndedAt: number | null
+}
+
+export function isCoordinatedBotWork(request: BotRequest): boolean {
+  return Boolean(
+    request.launch ||
+    request.dedupKey?.startsWith('assignment:') ||
+    request.acceptance ||
+    request.itemId ||
+    request.reviewOf ||
+    request.checkFor ||
+    request.gate,
+  )
+}
+
+export function botTaskControlActions(request: BotRequest): readonly BotTaskAction[] {
+  if (
+    request.source.kind !== 'main' ||
+    request.source.hostId != null ||
+    !request.source.sessionId ||
+    request.archivedAt !== null ||
+    (request.taskControl && request.status !== 'paused') ||
+    request.supersededBy ||
+    request.handedOff ||
+    request.parentRequestId ||
+    request.reviewOf ||
+    request.checkFor ||
+    request.delivery ||
+    request.acceptance?.pendingSend ||
+    !isCoordinatedBotWork(request) ||
+    request.launch ||
+    request.gate?.phase === 'claiming' ||
+    request.gate?.phase === 'unknown'
+  )
+    return []
+  const canTakeOver = request.sessionId && !request.workspace && !request.extraFolder
+  switch (request.taskControl) {
+    case 'paused':
+      return canTakeOver ? ['resume', 'cancel', 'take_over'] : ['resume', 'cancel']
+    case 'stop_unconfirmed':
+    case 'resume_unconfirmed':
+      return ['pause', 'cancel']
+    case undefined:
+      if (
+        request.status === 'running' ||
+        request.status === 'waiting_user' ||
+        request.status === 'approval_timeout' ||
+        request.status === 'queued' ||
+        request.status === 'waiting_host'
+      )
+        return canTakeOver ? ['pause', 'take_over'] : ['pause']
+  }
+  return []
+}
+
 /**
  * Whether a Bot work request has ended and may be permanently deleted along with its work
  * session(s). Queued, running, waiting, approval-pending, or actively delivering requests stay
  * protected.
  */
-export function canDeleteBotRequest(request: Pick<BotRequest, 'status' | 'delivery'>): boolean {
+export function canDeleteBotRequest(
+  request: Pick<BotRequest, 'status' | 'delivery' | 'taskControl'>,
+): boolean {
+  if (request.taskControl === 'taken_over' || request.taskControl === 'takeover_unconfirmed')
+    return false
   if (!BOT_TERMINAL_STATUSES.has(request.status)) return false
   if (request.delivery?.steps?.some((step) => step.state === 'running')) return false
   return true
@@ -1988,7 +2087,8 @@ export function isActiveBotRequest(
   return (
     request.status === 'received' ||
     request.status === 'running' ||
-    request.status === 'waiting_user'
+    request.status === 'waiting_user' ||
+    request.status === 'paused'
   )
 }
 
@@ -2183,6 +2283,9 @@ export interface BotSessionRef {
   homeHostId?: string | null
   botName?: string
   botHandle?: string
+  /** A coordinator-owned leaf cannot start another layer of work. */
+  coordinated?: true
+  specialist?: 'none' | 'create_artifact'
   /** Source kind of this Bot session (external sessions trigger memory write confirmation). */
   sourceKind?: BotRequestSourceKind
   /** Visibility state for `bot_work` sessions (`bot_private` vs `project`). */
@@ -2318,15 +2421,18 @@ export interface BotSpaceList {
   temp: BotWorkspaceEntry[]
 }
 
-/** A Bot memory an outside session proposed, waiting for the user's answer. */
+/** A Bot memory or private suggestion waiting for the owner. */
 export interface BotMemoryProposal {
-  /** The session whose thread holds the card. */
+  /** The source conversation, or the session whose thread holds a legacy memory card. */
   sessionId: string
-  /** The card's entry id in that thread. */
+  /** The suggestion version or the legacy card's entry id. */
   entryId: string
   title: string
   description: string
   createdAt: number
+  suggestion?:
+    | { kind: 'preference'; draft: import('./memory').MemoryDraft }
+    | { kind: 'skill' | 'workflow'; draft: import('./memory').MemoryDraft; verifiedRuns: number }
 }
 
 /** One segment in a Bot space subfolder breadcrumb trail. */
@@ -2451,6 +2557,7 @@ export type BotRemoteCall =
   | { kind: 'delete_session'; hostId: string; sessionId: string }
   | { kind: 'detach_session'; hostId: string; sessionId: string }
   | { kind: 'stop_session'; hostId: string; sessionId: string }
+  | ({ kind: 'control_work_session'; hostId: string } & BotWorkControlParams)
   | { kind: 'read_session_reply'; hostId: string; sessionId: string }
   | { kind: 'read_work_requests'; hostId: string; sessionId: string }
   | {
@@ -2486,7 +2593,7 @@ export type BotWorkDeliveryParams =
  */
 export type BotWorkDeliveryOp =
   | { op: 'proof'; requestId: string; botId: string; project: string; since: number }
-  | { op: 'read' }
+  | { op: 'read'; revision?: number; materialKey?: string }
   | { op: 'sync'; delivery: BotDelivery }
   | { op: 'clean'; why: 'merged' | 'discarded' }
   | { op: 'recheck_gone'; turnEndedAt?: number }
@@ -2617,6 +2724,7 @@ export type BotRemoteEvent =
 /** What a session looks like to the Bot that started it, read again after its computer came back. */
 export interface BotWorkSessionState {
   status: string
+  deliveryAt?: number | null
   permissionCount: number
   error: string | null
   lastTurnEndedAt: number | null
@@ -3278,6 +3386,8 @@ export function isBotSessionRef(value: unknown): value is BotSessionRef {
     'botHandle',
     'sourceKind',
     'visibility',
+    'coordinated',
+    'specialist',
   ])
   for (const key of Object.keys(o)) {
     if (!knownKeys.has(key)) return false
@@ -3297,6 +3407,11 @@ export function isBotSessionRef(value: unknown): value is BotSessionRef {
     (o.botName === undefined ||
       (typeof o.botName === 'string' && o.botName.length <= BOT_NAME_CHARS)) &&
     (o.botHandle === undefined || isBotHandle(o.botHandle)) &&
+    (o.coordinated === undefined || (o.coordinated === true && o.role === 'work')) &&
+    (o.specialist === undefined ||
+      (o.role === 'work' &&
+        o.sourceKind === 'handoff' &&
+        (o.specialist === 'none' || o.specialist === 'create_artifact'))) &&
     (o.sourceKind === undefined || isBotRequestSourceKind(o.sourceKind)) &&
     (o.visibility === undefined || isBotWorkVisibility(o.visibility))
   )

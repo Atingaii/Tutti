@@ -13,7 +13,8 @@ export interface RunTurnResult {
   error: { message: string; detail?: string } | null
   output: string | null // the turn's answer, up to 64 KB
   usage: TokenTotals | null // the turn's token counts
-  changedFiles: string[] // the locations of its edits, relative to the project
+  changedFiles: string[]
+  hadIssue?: true // the locations of its edits, relative to the project
 }
 
 /** What the routines manager hears of the sessions its runs use. */
@@ -61,6 +62,7 @@ export interface RoutineSessionStart {
   bot?: BotSessionRef
   /** Aborted if the routine run is cancelled, timed out, or deleted before its first prompt runs. */
   signal?: AbortSignal
+  beforePrompt?(): Promise<void>
 }
 
 /** What the routines manager needs of the sessions manager. */

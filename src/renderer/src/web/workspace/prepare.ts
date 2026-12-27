@@ -11,7 +11,7 @@ export async function prepareWorkspace(
 ) {
   const session = new WorkspaceSession(snapshot, client)
   // Presence only needs HTTP requests, so overlap it with loading crypto primitives.
-  const online = session.onlineMachines(snapshot.machines, { initial: true })
+  const { confirmed, online } = session.presence(snapshot.machines, { initial: true })
   // Avoid downloading the full workspace for account management or an offline computer.
   const params = new URLSearchParams(location.search)
   const target = params.get('computer')
@@ -19,7 +19,12 @@ export async function prepareWorkspace(
     !params.has('manage') &&
     !params.has('notice') &&
     (target === null ? hosts.size > 0 : hosts.has(target))
-  void online
+  // A preferred computer may already be confirmed by a regional relay. Keep the
+  // full roster request running, but don't delay its modules behind other hosts.
+  const available = canLaunch(confirmed) ? Promise.resolve(confirmed) : online
+  // The full request can reject before the workbench takes it.
+  if (available !== online) void online.catch(() => {})
+  void available
     .then((hosts) => {
       if (!canLaunch(hosts)) return
       preload()
@@ -32,14 +37,14 @@ export async function prepareWorkspace(
   const device = session.deviceKey()
   // Either request may fail before React mounts. Keep the original promises so the workbench
   // still handles expired sessions, key conflicts and retries through its usual paths.
-  void Promise.allSettled([online, device, localeReady]).then(([presence, key, language]) => {
+  void Promise.allSettled([available, device, localeReady]).then(([presence, key, language]) => {
     if (language.status !== 'fulfilled') return
     if (presence.status !== 'fulfilled' || key.status !== 'fulfilled') return
     if (!canLaunch(presence.value)) return
     // Only warm modules. The workbench still validates the target before opening the link.
     void Promise.allSettled([import('../launch'), import('../virtual-frames')])
   })
-  return { session, online, device }
+  return { session, online, device, confirmed }
 }
 
 export type WorkspacePreparation = Awaited<ReturnType<typeof prepareWorkspace>>

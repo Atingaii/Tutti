@@ -175,7 +175,8 @@
       },
       "routine": {
         "gone": "This Routine card is no longer waiting for an answer",
-        "answered": "This Routine card was already answered"
+        "answered": "This Routine card was already answered",
+        "reviewFollowUp": "To confirm this check, open the request on a client that shows its schedule and read access."
       },
       "mcpChange": {
         "gone": "This MCP server card is no longer waiting for an answer",
@@ -191,7 +192,8 @@
       },
       "bot": {
         "gone": "This Bot confirmation card is no longer waiting for an answer",
-        "answered": "This Bot confirmation card was already answered"
+        "answered": "This Bot confirmation card was already answered",
+        "reviewAssignment": "Review this assignment on a client that shows its complete scope."
       },
       "botTarget": {
         "gone": "This Bot target authorization card is no longer waiting for an answer",
@@ -456,6 +458,11 @@
     "noRun": "No such run",
     "notFound": "No such routine",
     "unnamed": "Routine",
+    "followUpFileMissing": "{{file}} is absent.",
+    "followUpFileStatus": "{{file}} · {{size}} bytes · modified {{modified}}",
+    "followUpNeedsReview": "The check needs review. Open the run to see its actions, failures or questions.",
+    "followUpMoreOutput": "The check returned additional information. Open the run to read its full answer.",
+    "followUpInterrupted": "Routine interrupted.",
     "ended": "Finished",
     "failed": "{{name}} failed",
     "timedOut": "The run reached its time limit",
@@ -1819,6 +1826,7 @@
     "noHtmlFile": "{{id}} has no HTML file {{path}}",
     "notUtf8": "{{path}} is not UTF-8 text",
     "fileTooLarge": "The file is too large",
+    "commentsAlreadyQueued": "These artifact comments are queued or sending.",
     "noArtifact": "No artifact {{id}}",
     "noVersion": "{{id}} has no version {{version}}",
     "notDeleted": "{{id}} is not in Recently deleted",
@@ -1831,6 +1839,8 @@
     "canvasInvalid": "{{file}} of {{id}} is not valid: {{reason}}",
     "pptxNoBytes": "PowerPoint export gave no bytes",
     "importedFrom": "Imported from {{file}}",
+    "officeVersionAlreadySynced": "A newer version is already synced. Reopen the save dialog to save the current version.",
+    "xlsxWriteBackBlocked": "The import converts Excel error values to text. Saving back is unavailable for this file.",
     "importedPictures_one": "{{count}} element as a picture",
     "importedPictures_other": "{{count}} elements as pictures",
     "importedTables_one": "{{count}} chart as a table",

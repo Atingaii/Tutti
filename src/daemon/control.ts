@@ -82,6 +82,8 @@ export interface DaemonStatus {
   version: string
   pid: number
   startedAt: number
+  /** It has claimed the socket and is still initializing its hosts. */
+  starting?: boolean
   /** It got a signal to stop and is stopping its hosts. */
   stopping: boolean
   dataPath: string
@@ -822,7 +824,7 @@ export async function connectControl(socketPath: string): Promise<ControlClient>
     if (code === 'ENOENT' || code === 'ECONNREFUSED') throw new NotRunning()
     throw error
   }
-  const pending = new Map<number, (reply: Reply | null) => void>()
+  const pending = new Map<number, (reply: Record<string, unknown> | null) => void>()
   const eventListeners: ((event: ControlEvent) => void)[] = []
   let nextId = 1
   let closed = false
@@ -831,11 +833,13 @@ export async function connectControl(socketPath: string): Promise<ControlClient>
     for (const settle of [...pending.values()]) settle(null)
   })
   port.onMessage((data) => {
-    const reply = data as Reply
-    if (reply?.type === 'event') {
-      for (const listener of eventListeners) listener(reply.event)
-    } else if (reply && pending.has(reply.id)) {
-      pending.get(reply.id)!(reply)
+    if (typeof data !== 'object' || data === null) return
+    const reply = data as Record<string, unknown>
+    const settle = typeof reply.id === 'number' ? pending.get(reply.id) : undefined
+    if (settle) {
+      settle(reply)
+    } else if (reply.type === 'event' && reply.id === undefined && reply.event) {
+      for (const listener of eventListeners) listener(reply.event as ControlEvent)
     }
   })
   return {
@@ -849,10 +853,24 @@ export async function connectControl(socketPath: string): Promise<ControlClient>
         pending.set(id, (reply) => {
           clearTimeout(timer)
           pending.delete(id)
-          if (!reply) reject(new ConnectionLost())
-          else if (reply.type === 'response') resolve(reply.result as Result<typeof method>)
-          else if (reply.type === 'error') {
-            reject(new ControlError(reply.error.code, reply.error.message))
+          if (!reply) {
+            reject(new ConnectionLost())
+          } else if (reply.type === 'response' && Object.hasOwn(reply, 'result')) {
+            resolve(reply.result as Result<typeof method>)
+          } else {
+            const error = reply.type === 'error' ? reply.error : null
+            if (
+              typeof error === 'object' &&
+              error !== null &&
+              'code' in error &&
+              typeof error.code === 'string' &&
+              'message' in error &&
+              typeof error.message === 'string'
+            ) {
+              reject(new ControlError(error.code as ControlErrorCode, error.message))
+            } else {
+              reject(new Error('The daemon sent a malformed control reply'))
+            }
           }
         })
         if (closed) pending.get(id)!(null)

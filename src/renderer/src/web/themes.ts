@@ -40,8 +40,8 @@ export type AdminCall = <M extends HostAdminMethod>(
 export interface WebThemesDeps {
   admin: AdminCall
   onHostChanged(listener: (themes: HostThemes) => void): () => void
-  /** Each connection, after which the host's list is read again. */
-  onConnected(listener: () => void): () => void
+  /** Reports the current state immediately, then each link transition. */
+  onConnection(listener: (connected: boolean) => void): () => void
   settings: {
     current(): SettingsFile
     update(patch: SettingsPatch): Promise<SettingsFile>
@@ -131,7 +131,8 @@ function kept(storage: WebThemesDeps['storage']): HostThemes {
 
 export function webThemes(deps: WebThemesDeps): TuttiApi['themes'] {
   let host = kept(deps.storage)
-  // Whether the host's list was read since the page loaded, or only kept from last time.
+  let connected = false
+  let reading: Promise<HostThemes> | undefined
   let fresh = false
   let safeMode: ThemeSafeModeState | null = hasSafeThemeQueryParam()
     ? { active: true, reason: 'flag' }
@@ -153,6 +154,7 @@ export function webThemes(deps: WebThemesDeps): TuttiApi['themes'] {
     for (const listener of listeners) listener(next)
   }
   const take = (next: HostThemes): void => {
+    reading = undefined
     host = next
     fresh = true
     try {
@@ -162,12 +164,25 @@ export function webThemes(deps: WebThemesDeps): TuttiApi['themes'] {
     }
     publish()
   }
-  const read = async (): Promise<ThemesState> => {
-    take(await deps.admin('themes.get'))
-    return state()
+  const read = async (): Promise<void> => {
+    if (!connected || reading || fresh) return
+    const request = deps.admin('themes.get')
+    reading = request
+    try {
+      const next = await request
+      // A push, a local edit or a reconnect supersedes the pending snapshot.
+      if (reading === request) take(next)
+    } finally {
+      if (reading === request) reading = undefined
+    }
   }
   deps.onHostChanged(take)
-  deps.onConnected(() => {
+  deps.onConnection((online) => {
+    if (online === connected) return
+    connected = online
+    fresh = false
+    reading = undefined
+    if (!online) return
     read().catch((error: unknown) => console.error("Could not read the host's themes", error))
   })
   deps.settings.onChanged((file) => {

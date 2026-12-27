@@ -3,6 +3,7 @@
 
 /** No message on these streams comes near this; a longer length means the stream is broken. */
 export const MAX_FRAME_BYTES = 32 * 1024 * 1024
+const INITIAL_BUFFER_BYTES = 64 * 1024
 
 export const FRAME_TAG = {
   description: 0x01,
@@ -27,7 +28,7 @@ export class FramingError extends Error {}
 
 /** Splits a byte stream into frames, keeping a partial frame until the rest arrives. */
 export class FrameReader {
-  private buffer = new Uint8Array(64 * 1024)
+  private buffer = new Uint8Array(INITIAL_BUFFER_BYTES)
   private length = 0
 
   push(bytes: Uint8Array): Frame[] {
@@ -50,14 +51,24 @@ export class FrameReader {
       offset += 4 + size
     }
     if (offset > 0) {
-      this.buffer.copyWithin(0, offset, this.length)
-      this.length -= offset
+      const remaining = this.length - offset
+      if (this.buffer.length > 4 * INITIAL_BUFFER_BYTES && remaining <= this.buffer.length / 4) {
+        const compacted = new Uint8Array(Math.max(INITIAL_BUFFER_BYTES, remaining * 2))
+        compacted.set(this.buffer.subarray(offset, this.length))
+        this.buffer = compacted
+      } else {
+        this.buffer.copyWithin(0, offset, this.length)
+      }
+      this.length = remaining
     }
     return frames
   }
 
   reset(): void {
     this.length = 0
+    if (this.buffer.length !== INITIAL_BUFFER_BYTES) {
+      this.buffer = new Uint8Array(INITIAL_BUFFER_BYTES)
+    }
   }
 
   private reserve(extra: number): void {

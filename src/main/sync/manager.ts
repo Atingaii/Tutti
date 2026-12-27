@@ -2,7 +2,6 @@
 // 细粒度合并与本地备份、可执行资产确认门禁、可插拔存储后端以及在线主机热推通知。
 
 import { join } from 'node:path'
-import type { SyncUnavailableScope } from '@shared/config-sync-bridge'
 import {
   CONFIG_SYNC_COLLECTION_DOMAINS,
   CONFIG_SYNC_DOMAINS,
@@ -60,6 +59,7 @@ import {
   sanitizeThemeTweakItem,
   type ExportedSyncItems,
   type LocalSyncInput,
+  type LocalSyncUnavailableScope,
   type PortableRoutineItem,
   type PortableThemeItem,
   type SyncProviderOptions,
@@ -574,10 +574,17 @@ function optionalDomainKeyOf(itemId: string, value?: unknown): keyof SyncOptiona
 export function isScopeUnavailable(
   domain: Exclude<ConfigSyncDomain, 'settings'>,
   itemId: string,
-  unavailableScopes: ReadonlySet<SyncUnavailableScope>,
+  unavailableScopes: ReadonlySet<LocalSyncUnavailableScope>,
   value?: unknown,
 ): boolean {
   if (unavailableScopes.size === 0) return false
+  if (domain === 'commands-roles' || domain === 'workflows') {
+    const kind = hasSyncPrefixToken(itemId, 'role:') ? 'role' : 'command'
+    const scope = domain === 'workflows' ? domain : (`commands-roles.${kind}` as const)
+    return (
+      unavailableScopes.has(scope) || unavailableScopes.has(`${scope}:${encodeSyncItemId(itemId)}`)
+    )
+  }
   if (domain === 'plugins') return unavailableScopes.has('plugins')
   if (domain === 'skills' && hasSyncPrefixToken(itemId, 'custom:')) {
     return unavailableScopes.has('skills.custom')
@@ -1226,7 +1233,7 @@ export class ConfigSyncManager {
           this.providerOptions,
         )
       }
-      const unavailableScopes = new Set<SyncUnavailableScope>(exportedLocal.unavailableScopes ?? [])
+      const unavailableScopes = new Set(exportedLocal.unavailableScopes)
       const now = this.now()
       const isBootstrapSync = this.state.lastSyncAt === null && this.state.cursor === 0
       const dirtyGroups = isBootstrapSync
@@ -2060,7 +2067,7 @@ export class ConfigSyncManager {
 
   private reconcileLocalCollections(exported: ExportedSyncItems, now: number): Set<string> {
     const dirtyKeys = new Set<string>()
-    const unavailableScopes = new Set<SyncUnavailableScope>(exported.unavailableScopes ?? [])
+    const unavailableScopes = new Set(exported.unavailableScopes)
     const failedThemeIds = new Set<string>(exported.failedThemeIds ?? [])
 
     for (const domain of CONFIG_SYNC_COLLECTION_DOMAINS) {

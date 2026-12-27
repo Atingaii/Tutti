@@ -106,6 +106,7 @@ export interface BotTaskLists {
   queued: BotRequest[]
   /** Waiting for its computer to come online. */
   host: BotRequest[]
+  paused: BotRequest[]
   /** Gave its slot up waiting for an answer, or failed or expired today. */
   notDone: BotRequest[]
   /** Delivered today, newest first. */
@@ -212,6 +213,7 @@ export function botTaskLists(requests: readonly BotRequest[], now: number): BotT
     running: [],
     queued: [],
     host: [],
+    paused: [],
     notDone: [],
     today: [],
     weekCount: 0,
@@ -236,6 +238,9 @@ export function botTaskLists(requests: readonly BotRequest[], now: number): BotT
         break
       case 'waiting_host':
         lists.host.push(request)
+        break
+      case 'paused':
+        lists.paused.push(request)
         break
       case 'approval_timeout':
         lists.notDone.push(request)
@@ -348,7 +353,7 @@ export function botDeliveryOutcome(
   delivery: BotDelivery | null | undefined,
 ): BotDeliveryOutcome | null {
   // Work that changed nothing has nothing to deliver, so it shows as plain done work.
-  if (!delivery || delivery.empty) return null
+  if (!delivery || delivery.empty || delivery.resultOnly) return null
   const pr = botDeliveryPr(delivery)
   if (delivery.choice === 'discard') return { kind: 'discarded' }
   if (botDeliveryMerged(delivery)) return { kind: 'merged', pr }

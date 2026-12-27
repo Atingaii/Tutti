@@ -1882,7 +1882,7 @@ const css = /* css */ `
   transition: clip-path 260ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 .ui-ccc__menu-panel > * { transition: opacity 220ms ease-out 100ms, transform 360ms var(--ui-ccc-ease) 60ms; }
-.ui-ccc__menu[data-open="false"] .ui-ccc__menu-panel > * { opacity: 0; transition: opacity 120ms ease-in; }
+.ui-ccc__menu[data-open="false"] .ui-ccc__menu-panel > :where(.ui-ccc__menu-fill, .ui-ccc__menu-head, .ui-ccc__menu-section) { opacity: 0; transition: opacity 120ms ease-in; }
 .ui-ccc__menu[data-open="false"] .ui-ccc__option { transform: translateY(4px); }
 .ui-ccc__menu[data-open="false"][data-up="false"] .ui-ccc__option { transform: translateY(-4px); }
 .ui-ccc__menu-panel:focus-visible { outline: none; }

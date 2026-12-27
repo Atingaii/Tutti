@@ -233,7 +233,7 @@ describe('storage-cleanup', () => {
     })
     await store.flush()
 
-    // Add obsolete search-2.db beside the active search-3.db
+    // Add obsolete search-2.db beside the active index
     const obsoleteSearchPath = path.join(userDataPath, 'state', 'search-2.db')
     const obsoleteBytes = writeSized(obsoleteSearchPath, 'O'.repeat(64 * 1024))
 
@@ -286,7 +286,7 @@ describe('storage-cleanup', () => {
     expect(readFileSync(cookiesFile, 'utf8')).toBe('cookies-must-survive')
     expect(readFileSync(newerDmg, 'utf8')).toBe('N'.repeat(2048))
 
-    // Active search-3.db was rebuilt online and still answers full-text search queries
+    // The active search index was rebuilt online and still answers full-text search queries
     expect(existsSync(path.join(userDataPath, 'state', INDEX_FILE))).toBe(true)
     const searchAnswer = await store.search(['needle-unique-storage-phrase'])
     expect(searchAnswer.candidates.map((c) => c.sessionId)).toEqual(['session-keep'])

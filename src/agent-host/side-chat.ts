@@ -540,6 +540,7 @@ export async function answerHiddenWithUsage(
   runtime: HiddenRuntime,
   request: HiddenAnswerRequest,
 ): Promise<SideAnswer> {
+  request.signal.throwIfAborted()
   const { connection } = runtime
   const timeoutMs = request.timeoutMs ?? SIDE_TIMEOUT_MS
   const blocks = sidePromptBlocks(request.prompt, request.images)

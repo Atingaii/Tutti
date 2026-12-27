@@ -153,7 +153,7 @@ export interface LiveTab {
   live: boolean
   /** When the pane last showed it, in ms since the epoch. */
   lastShown: number
-  /** On screen, the agent's in a turn that uses it, or the one being made: never released. */
+  /** Whether this tab must stay live during automatic release. */
   keep: boolean
 }
 

@@ -26,6 +26,7 @@ export const useWorkspaceStore = create(() => ({
   email: '',
   displayName: '',
   avatarUrl: undefined as string | undefined,
+  desktopLocal: false,
   desktopSignOut: null as (() => Promise<void>) | null,
   updateNotice: null as UpdateNotice | null,
   historyScope: null as { browser: string; primary: string } | null,

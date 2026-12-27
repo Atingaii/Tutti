@@ -240,7 +240,11 @@ export interface EventData {
   'session.step.streamed': OfMessage
   'session.step.ended': OfMessage & { finish?: string; tokens?: TokenUsage; cost?: number }
   'session.step.failed': OfMessage & { error?: StructuredError; tokens?: TokenUsage }
-  'session.retry.scheduled': OfSession & { attempt?: number; error?: StructuredError }
+  'session.retry.scheduled': OfSession & {
+    assistantMessageID?: string
+    attempt?: number
+    error?: StructuredError
+  }
   'session.text.started': OfPart
   'session.text.delta': OfPart & { delta: string }
   'session.text.ended': OfPart & { text: string }

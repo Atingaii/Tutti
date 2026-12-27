@@ -712,7 +712,7 @@ export class MarketApi {
   }
 
   async mine(): Promise<MarketMine> {
-    const body = await this.json('/mine', { method: 'GET' })
+    const body = await this.json('/mine', { method: 'GET', cache: 'no-store' })
     const storage = record(body?.storage)
     if (!Array.isArray(body?.listings) || !storage) throw unexpected('mine')
     return {

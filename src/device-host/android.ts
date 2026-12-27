@@ -365,7 +365,9 @@ export async function bootEmulator(
           env,
           5_000,
         ).catch(() => '')
-        if (booted.trim() === '1') return row.serial
+        if (booted.trim() === '1' && (await matchesAvd(adb, row.serial, avd, env))) {
+          return row.serial
+        }
       }
     }
     throw new Error(t('devices.emulatorBoot'))
@@ -373,6 +375,12 @@ export async function bootEmulator(
     if (!launch.exited) await stopLaunched(child, adb, avd, appeared, env)
     throw error
   }
+}
+
+async function matchesAvd(adb: string, serial: string, avd: string, env: Env): Promise<boolean> {
+  // The console answers with the AVD's name, then OK. It may not be ready yet.
+  const name = await run(adb, ['-s', serial, 'emu', 'avd', 'name'], env, 5_000).catch(() => '')
+  return name.split(/\r?\n/)[0]?.trim() === avd
 }
 
 /**
@@ -389,9 +397,7 @@ async function stopLaunched(
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   let killed = false
   for (const serial of serials) {
-    // The console answers with the AVD's name, then OK.
-    const name = await run(adb, ['-s', serial, 'emu', 'avd', 'name'], env, 5_000).catch(() => '')
-    if (name.split(/\r?\n/)[0]?.trim() !== avd) continue
+    if (!(await matchesAvd(adb, serial, avd, env))) continue
     await run(adb, ['-s', serial, 'emu', 'kill'], env, 5_000).catch(() => undefined)
     killed = true
   }

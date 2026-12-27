@@ -1,27 +1,43 @@
 import { randomUUID } from 'node:crypto'
+import { estimatedTokens } from './context-budget'
 import { setImmediate } from 'node:timers/promises'
 import {
   parseBotItemAction,
+  parseBotItemDispatchRef,
   type BotItemAction,
   type BotItemDecision,
+  type BotItemDispatchRef,
   type BotItemMessage,
+  type BotItemRef,
   type BotItemResult,
+  type BotItemTurn,
 } from '@shared/bot-items'
 import type { BotRequest } from '@shared/bots'
 import {
   activeDuring,
+  blocked,
   effective,
   history,
   project,
   rank,
   recall,
+  reference,
   sourceRefs,
   stage,
   taskKey,
+  turnQueries,
   type Candidate,
+  type RecallMatch,
 } from './items-recall'
+import { listDigest, listDisplay, shownList } from './items-conversation'
 import { createItemSearch, documentsFor, type ItemSearch } from './item-semantic'
-import { ItemStore, type ItemEvent, type StoredItem } from './items-store'
+import {
+  ItemStore,
+  rememberList,
+  type ItemEvent,
+  type StoredItem,
+  type StoredList,
+} from './items-store'
 
 export interface BotItemContext {
   botId: string
@@ -31,6 +47,7 @@ export interface BotItemContext {
   user?: boolean
   requests: readonly BotRequest[]
   query?: string
+  turn?: BotItemTurn
   briefs?: boolean
   briefMinutes?: number
   semanticSearch?: boolean
@@ -39,6 +56,7 @@ export interface BotItemContext {
   refreshSearch?: () => BotItemContext | undefined
   windowTokens?: number
   remainingTokens?: number
+  contextTokens?: number
   toolTokens?: number
   replayTokens?: number
 }
@@ -79,6 +97,15 @@ async function original(
     .slice(Math.max(0, index - 2), index + 3)
     .filter((m) => m.sessionId === sessionId && (m.role === 'user' || m.role === 'assistant'))
     .map(({ id, role, text, at }) => ({ sessionId, id, role, text, at }))
+}
+
+async function ownerTurn(ctx: BotItemContext): Promise<BotItemMessage | undefined> {
+  const turn = ctx.turn
+  if (turn?.sessionId !== ctx.sessionId || !currentOwnerTurn(ctx)) return
+  const source = (await original(ctx, turn.sessionId, turn.messageId)).find(
+    (message) => message.id === turn.messageId && message.role === 'user',
+  )
+  if (currentOwnerTurn(ctx)) return source
 }
 
 function proofSources(request: BotRequest) {
@@ -132,11 +159,18 @@ async function visible(
         return null
     }
   }
+  const originals = new Map<string, BotItemMessage>()
   const candidate = { item, requests }
   for (const ref of sourceRefs(candidate)) {
-    if (!(await original(ctx, ref.sessionId, ref.messageId)).length) return null
+    const key = JSON.stringify([ref.sessionId, ref.messageId])
+    if (originals.has(key)) continue
+    const source = (await original(ctx, ref.sessionId, ref.messageId)).find(
+      (message) => message.id === ref.messageId && message.role === 'user',
+    )
+    if (!source) return null
+    originals.set(key, source)
   }
-  return candidate
+  return { ...candidate, originals: [...originals.values()] }
 }
 
 function touch(item: StoredItem): void {
@@ -197,6 +231,59 @@ function newItem(title: string, sessionId: string): StoredItem {
     drafts: [],
     detached: [],
   }
+}
+
+function detach({ item, requests }: Candidate, ids: ReadonlySet<string>): void {
+  item.requestIds = item.requestIds.filter((id) => !ids.has(id))
+  for (const id of ids) if (!item.detached.includes(id)) item.detached.push(id)
+  item.events = item.events.filter((event) => !ids.has(event.requestId))
+  if (item.checkpoint)
+    item.checkpoint.events = item.checkpoint.events.filter((event) => !ids.has(event.requestId))
+  item.decisions = item.decisions.filter(
+    (decision) => !decision.requestId || !ids.has(decision.requestId),
+  )
+  for (const decision of item.decisions)
+    decision.affectedRequestIds = decision.affectedRequestIds.filter((id) => !ids.has(id))
+  item.sessionIds = [
+    ...new Set([
+      item.sessionIds[0]!,
+      ...requests.filter((r) => !ids.has(r.id)).map((r) => r.source.sessionId!),
+      ...item.decisions.map((decision) => decision.sessionId),
+    ]),
+  ]
+  touch(item)
+}
+
+function moveWork(from: Candidate, to: StoredItem, requestId: string): string[] {
+  const root = from.requests.find((request) => request.id === requestId)
+  if (!root) throw new Error('Unlinked work')
+  const attempts = from.requests.filter((request) => taskKey(request) === taskKey(root))
+  const ids = new Set(attempts.map((request) => request.id))
+  if (to.requestIds.some((id) => ids.has(id))) throw new Error('Work is already linked')
+  const events = history(from.item).filter((event) => ids.has(event.requestId))
+  const decisions = from.item.decisions.filter(
+    (decision) => decision.requestId && ids.has(decision.requestId),
+  )
+  detach(from, ids)
+  touch(to)
+  to.detached = to.detached.filter((id) => !ids.has(id))
+  for (const id of ids) to.requestIds.push(id)
+  to.sessionIds = [
+    ...new Set([
+      ...to.sessionIds,
+      ...attempts.map((r) => r.source.sessionId!),
+      ...decisions.map((d) => d.sessionId),
+    ]),
+  ]
+  to.events.push(...events.map((event) => ({ ...event, revision: to.revision })))
+  to.decisions.push(
+    ...decisions.map((decision) => ({
+      ...decision,
+      revision: to.revision,
+      affectedRequestIds: decision.affectedRequestIds.filter((id) => ids.has(id)),
+    })),
+  )
+  return [...ids]
 }
 
 async function decide(
@@ -287,8 +374,7 @@ function changeBrief({ item, requests }: Candidate, ctx: BotItemContext): string
     .join('\n')
     .slice(0, 2000)
   if (
-    Buffer.byteLength(text) >
-    Math.min(ctx.remainingTokens ?? Infinity, ctx.windowTokens ?? Infinity)
+    estimatedTokens(text) > Math.min(ctx.remainingTokens ?? Infinity, ctx.windowTokens ?? Infinity)
   )
     return
   item.readRevision = item.revision
@@ -337,6 +423,10 @@ function currentScope(ctx: BotItemContext) {
     return current
 }
 
+function currentOwnerTurn(ctx: BotItemContext): boolean {
+  return !!ctx.turn && ctx.turn.messageId === currentScope(ctx)?.turn?.messageId
+}
+
 function stillAllowed(candidates: Candidate[], scope: BotItemContext | undefined) {
   if (!scope) return []
   const allowed = requestMap(scope)
@@ -349,6 +439,20 @@ function stillAllowed(candidates: Candidate[], scope: BotItemContext | undefined
           proofSources(r).every(({ requestId }) => allowed.has(requestId)),
       ),
   )
+}
+
+async function currentItem(
+  items: StoredItem[],
+  ref: BotItemRef,
+  ctx: BotItemContext,
+  allowed: Map<string, BotRequest>,
+): Promise<Candidate> {
+  const item = items.find((i) => i.id === ref.itemId && !i.archived)
+  const candidate = item && (await visible(item, ctx, allowed))
+  if (!candidate || !stillAllowed([candidate], currentScope(ctx)).length)
+    throw new Error('Item unavailable')
+  if (candidate.item.revision !== ref.revision) throw new Error('Item changed. Refresh and retry.')
+  return candidate
 }
 
 function canSuggest(ctx: BotItemContext | undefined): boolean {
@@ -418,7 +522,11 @@ export class BotItems {
     botId: string,
     source: { requestId: string } | { sessionId: string },
   ): Promise<void> {
-    await this.store.update(botId, async (items) => {
+    await this.store.update(botId, async (items, conversations) => {
+      if ('sessionId' in source) {
+        const index = conversations.findIndex(({ sessionId }) => sessionId === source.sessionId)
+        if (index !== -1) conversations.splice(index, 1)
+      }
       for (let i = items.length - 1; i >= 0; i--) {
         const item = items[i]!
         if (
@@ -440,6 +548,15 @@ export class BotItems {
     const { item } = await this.apply({ kind: 'detail', itemId }, ctx)
     if (!item || item.archived) throw new Error('Item unavailable')
     const now = Date.now()
+    if (
+      item.decisions.some(
+        (d) =>
+          d.state === 'pending' &&
+          (d.expiresAt ?? Infinity) > now &&
+          (!d.requestId || logicalRequestIds?.includes(d.requestId)),
+      )
+    )
+      throw new Error('Resolve outstanding item requirements before continuing.')
     return [
       ...new Set(
         item.decisions
@@ -449,6 +566,48 @@ export class BotItems {
           .map((d) => d.text),
       ),
     ]
+  }
+
+  async dispatch(
+    ref: BotItemDispatchRef,
+    ctx: BotItemContext,
+  ): Promise<BotItemRef & { constraints: string[] }> {
+    if (!authorized(ctx) || !parseBotItemDispatchRef(ref)) throw new Error('Item unavailable')
+    return this.store.update(ctx.botId, async (items) => {
+      const { item, requests } = await currentItem(items, ref, ctx, requestMap(ctx))
+      const target = ref.requestId && requests.find((request) => request.id === ref.requestId)
+      if (ref.requestId && (!target || target.supersededBy))
+        throw new Error('Linked work changed. Refresh and retry.')
+      if (
+        target &&
+        items.some((other) => other.id !== item.id && other.requestIds.includes(target.id))
+      )
+        throw new Error('Work has conflicting item links.')
+      const attempts = new Set(
+        target
+          ? requests
+              .filter((request) => taskKey(request) === taskKey(target))
+              .map((request) => request.id)
+          : [],
+      )
+      const scoped = item.decisions.filter((d) => !d.requestId || attempts.has(d.requestId))
+      const now = Date.now()
+      if (
+        (target && target.acceptance?.conflict) ||
+        scoped.some((d) => d.state === 'pending' && (d.expiresAt ?? Infinity) > now)
+      )
+        throw new Error('Resolve the outstanding item requirements before dispatching.')
+      return {
+        itemId: item.id,
+        revision: item.revision,
+        constraints: [
+          ...new Set([
+            ...(target ? (target.acceptance?.constraints ?? []) : []),
+            ...scoped.filter((d) => effective(d, now)).map((d) => d.text),
+          ]),
+        ],
+      }
+    })
   }
 
   async record(request: BotRequest, ctx: BotItemContext): Promise<void> {
@@ -470,11 +629,98 @@ export class BotItems {
     for (const item of changed) this.checkBudget(item, ctx)
   }
 
+  private async present(
+    action: Extract<BotItemAction, { kind: 'publish' | 'focus' }>,
+    ctx: BotItemContext,
+  ): Promise<BotItemResult> {
+    const source = await ownerTurn(ctx)
+    if (!source) throw new Error('An active owner message is required.')
+    return this.store.update(ctx.botId, async (items, conversations) => {
+      const candidates: Candidate[] = []
+      const allowed = requestMap(ctx)
+      for (const ref of action.items) candidates.push(await currentItem(items, ref, ctx, allowed))
+      if (stillAllowed(candidates, currentScope(ctx)).length !== candidates.length)
+        throw new Error('Item unavailable')
+      if (!currentOwnerTurn(ctx)) throw new Error('Foreground changed.')
+      let conversation = conversations.find(({ sessionId }) => sessionId === ctx.sessionId)
+      if (!conversation) {
+        conversation = { sessionId: ctx.sessionId, lists: [] }
+        conversations.push(conversation)
+      }
+      if (action.kind === 'focus') {
+        if ((conversation.focus?.at ?? 0) > source.at) throw new Error('Foreground changed.')
+        conversation.focus = { messageId: source.id, at: source.at, items: action.items }
+        return { items: [] }
+      }
+      const labels = candidates.map(({ item, requests }) => {
+        const locations = new Set(
+          requests
+            .filter((r) => !r.supersededBy)
+            .map((r) =>
+              [r.projectPath || r.projectName, r.targetHostName || r.targetHostId]
+                .filter(Boolean)
+                .join(' @ '),
+            ),
+        )
+        return (item.title + (locations.size ? ' (' + [...locations].join(', ') + ')' : '')).slice(
+          0,
+          400,
+        )
+      })
+      const repeat = conversation.lists.find(
+        (list) =>
+          list.messageId === source.id &&
+          list.items.length === action.items.length &&
+          list.items.every(
+            (ref, i) =>
+              ref.itemId === action.items[i]!.itemId && ref.revision === action.items[i]!.revision,
+          ) &&
+          list.digest === listDigest(listDisplay(list, labels)),
+      )
+      const orderedList = {
+        id: repeat?.id ?? randomUUID(),
+        revision: repeat?.revision ?? (conversation.lists.at(-1)?.revision ?? 0) + 1,
+        items: action.items,
+      }
+      const display = listDisplay(orderedList, labels)
+      if (!repeat)
+        rememberList(conversation, {
+          ...orderedList,
+          messageId: source.id,
+          digest: listDigest(display),
+        })
+      return { items: [], orderedList, display }
+    })
+  }
+
+  private async resolve(
+    action: Extract<BotItemAction, { kind: 'resolve' }>,
+    ctx: BotItemContext,
+  ): Promise<BotItemResult> {
+    return this.store.update(ctx.botId, async (items, conversations) => {
+      const conversation = conversations.find(({ sessionId }) => sessionId === ctx.sessionId)
+      const list = conversation && (await shownList(conversation, ctx.readMessages, action.listId))
+      const ref =
+        list?.revision === action.listRevision ? list.items[action.position - 1] : undefined
+      if (!ref) return { items: [], unavailable: true }
+      const item = items.find((i) => i.id === ref.itemId && !i.archived)
+      const candidate = item && (await visible(item, ctx, requestMap(ctx)))
+      if (!candidate || !stillAllowed([candidate], currentScope(ctx)).length)
+        return { items: [], unavailable: true }
+      return {
+        items: [],
+        item: project(candidate.item, candidate.requests, Date.now()),
+        shownRevision: ref.revision,
+      }
+    })
+  }
+
   async apply(action: BotItemAction, ctx: BotItemContext): Promise<BotItemResult> {
     if (!parseBotItemAction(action)) throw new Error('Invalid Bot item action')
     if (!authorized(ctx)) {
       if (action.kind === 'list' || action.kind === 'search') return { items: [] }
-      if (action.kind === 'original') return { items: [], unavailable: true }
+      if (action.kind === 'original' || action.kind === 'resolve')
+        return { items: [], unavailable: true }
       throw new Error('Item unavailable')
     }
     if (action.kind === 'list' || action.kind === 'search') {
@@ -488,6 +734,8 @@ export class BotItems {
         semantic,
       }
     }
+    if (action.kind === 'publish' || action.kind === 'focus') return this.present(action, ctx)
+    if (action.kind === 'resolve') return this.resolve(action, ctx)
     const allowed = requestMap(ctx)
     if (action.kind === 'original' || action.kind === 'detail' || action.kind === 'return') {
       const read = async (items: StoredItem[]): Promise<BotItemResult> => {
@@ -529,7 +777,8 @@ export class BotItems {
         ctx.user !== true &&
         action.kind !== 'create' &&
         action.kind !== 'link' &&
-        action.kind !== 'decide'
+        action.kind !== 'decide' &&
+        (action.kind !== 'rename' || !(await ownerTurn(ctx)))
       ) {
         throw new Error('Owner confirmation required')
       }
@@ -542,6 +791,8 @@ export class BotItems {
             const request = allowed.get(action.requestId)
             if (!request || (!ctx.user && item.detached.includes(request.id)))
               throw new Error('Work unavailable')
+            if (items.some((other) => other !== item && other.requestIds.includes(request.id)))
+              throw new Error('Work is already linked to another item.')
             item.detached = item.detached.filter((id) => id !== request.id)
             observe(item, request)
           }
@@ -550,17 +801,32 @@ export class BotItems {
         case 'unlink': {
           const id = action.requestId
           if (!item.requestIds.includes(id)) throw new Error('Unlinked work')
-          item.requestIds = item.requestIds.filter((ref) => ref !== id)
-          item.detached.push(id)
-          item.events = item.events.filter((e) => e.requestId !== id)
-          if (item.checkpoint)
-            item.checkpoint.events = item.checkpoint.events.filter((e) => e.requestId !== id)
-          item.decisions = item.decisions.filter((d) => d.requestId !== id)
-          for (const d of item.decisions)
-            d.affectedRequestIds = d.affectedRequestIds.filter((r) => r !== id)
-          touch(item)
+          detach(candidate, new Set([id]))
           break
         }
+        case 'move': {
+          const target = await currentItem(
+            items,
+            { itemId: action.targetItemId, revision: action.targetRevision },
+            ctx,
+            allowed,
+          )
+          const ids = moveWork(candidate, target.item, action.requestId)
+          const moved = await visible(target.item, ctx, allowed)
+          if (!moved || !stillAllowed([moved], currentScope(ctx)).length)
+            throw new Error('Source unavailable')
+          return {
+            items: [],
+            item: project(moved.item, moved.requests, Date.now()),
+            affectedRequestIds: ids,
+          }
+        }
+        case 'rename':
+          if (item.title !== action.title.trim()) {
+            item.title = action.title.trim()
+            touch(item)
+          }
+          break
         case 'archive':
         case 'restore':
           item.archived = action.kind === 'archive'
@@ -588,7 +854,10 @@ export class BotItems {
         }
       }
       const result = await visible(item, ctx, allowed)
-      if (!result) throw new Error('Source unavailable')
+      if (!result || !stillAllowed([result], currentScope(ctx)).length)
+        throw new Error('Source unavailable')
+      if (action.kind === 'rename' && !ctx.user && !currentOwnerTurn(ctx))
+        throw new Error('Foreground changed.')
       return { items: [], item: project(item, result.requests, Date.now()), affectedRequestIds }
     })
   }
@@ -604,9 +873,8 @@ export class BotItems {
   private checkBudget(item: StoredItem, ctx: BotItemContext, text = ''): void {
     const { windowTokens, remainingTokens } = ctx
     if (!windowTokens || remainingTokens === undefined || !item.events.length) return
-    // Bytes upper-bound token counts for byte-level tokenizers when the host lacks usage data.
-    const tools = ctx.toolTokens ?? Buffer.byteLength(text)
-    const replay = ctx.replayTokens ?? Buffer.byteLength(JSON.stringify(item.events))
+    const tools = ctx.toolTokens ?? estimatedTokens(text)
+    const replay = ctx.replayTokens ?? estimatedTokens(JSON.stringify(item.events))
     if (tools + replay > Math.min(windowTokens, remainingTokens)) {
       void this.compact(item, ctx).catch(() => {})
     }
@@ -634,14 +902,38 @@ export class BotItems {
 
   async context(ctx: BotItemContext): Promise<string> {
     if (!authorized(ctx)) return ''
-    const query = ctx.query?.trim().slice(0, 500)
-    const limit = Math.min(4096, ctx.windowTokens ?? Infinity, ctx.remainingTokens ?? Infinity)
-    let selection: Awaited<ReturnType<typeof find>>
+    const maxBytes = 4096
+    const limit = Math.min(
+      ctx.contextTokens ?? Infinity,
+      ctx.remainingTokens ?? ctx.windowTokens ?? Infinity,
+    )
+    if (limit <= 0) return ''
+    const turn = ctx.turn?.sessionId === ctx.sessionId ? ctx.turn : undefined
+    let candidates: Candidate[]
+    let shown: StoredList | undefined
+    let focused: BotItemRef[] = []
     try {
-      selection = await find(this.store, query ? { kind: 'search', query } : { kind: 'list' }, ctx)
+      const action = { kind: 'list' } as const
+      candidates = await candidatesFor(this.store, action, ctx)
+      const { conversations } = await this.store.loadState(ctx.botId)
+      const conversation = conversations.find(({ sessionId }) => sessionId === ctx.sessionId)
+      if (conversation) {
+        shown = await shownList(conversation, ctx.readMessages)
+        if (
+          conversation.focus &&
+          (await original(ctx, ctx.sessionId, conversation.focus.messageId)).length
+        )
+          focused = conversation.focus.items
+      }
+      const scope = currentScope(ctx)
+      if (!scope) return ''
+      candidates = await candidatesFor(this.store, action, scope, candidates)
+      const current = currentScope(ctx)
+      if (!current) return ''
+      candidates = stillAllowed(candidates, current)
     } catch {
       const warning = 'Private item storage unavailable. Check authorized work history.'
-      if (Buffer.byteLength(warning) > limit) return ''
+      if (estimatedTokens(warning) > limit) return ''
       const current = [...requestMap(ctx).values()]
         .filter((r) => !r.supersededBy && !r.acceptance?.messageId)
         .sort((a, b) => b.updatedAt - a.updatedAt)[0]
@@ -650,13 +942,74 @@ export class BotItems {
         warning +
         ' ' +
         JSON.stringify({ request: current.id, session: current.sessionId, status: current.status })
-      return Buffer.byteLength(text) <= limit ? text : warning
+      return estimatedTokens(text) <= limit && Buffer.byteLength(text) <= maxBytes ? text : warning
     }
-    const { hits, ambiguous, requestId } = selection
-    const best = hits[0]
-    if (!best) return ''
-    const text = recall(best, Date.now(), limit, ambiguous ? hits : [], requestId)
-    this.checkBudget(best.item, ctx, text)
+    const now = Date.now()
+    const byId = new Map(candidates.map((candidate) => [candidate.item.id, candidate]))
+    const queries = turnQueries(turn?.text ?? ctx.query ?? '')
+    const matches = new Map<string, RecallMatch>()
+    const add = (candidate: Candidate | undefined, via: RecallMatch['via'], requestId?: string) => {
+      if (!candidate) return
+      const id = candidate.item.id
+      let match = matches.get(id)
+      if (!match) {
+        if (matches.size >= 6) return
+        match = { candidate, via, requestIds: new Set() }
+        matches.set(id, match)
+      }
+      if (requestId) match.requestIds.add(requestId)
+    }
+    const references = [...(turn?.references?.slice(0, 12) ?? []), ...queries]
+    const input = turn?.text.toLowerCase()
+    if (input) {
+      // An explicit locator is authoritative even in the middle of a long pasted message.
+      const refs = [...input.matchAll(/[a-z0-9_-]{8,}/g)].map((m) => m[0])
+      const identifiers = new Set(refs)
+      for (const candidate of candidates) {
+        if (identifiers.has(candidate.item.id.toLowerCase())) add(candidate, 'reference')
+        for (const request of candidate.requests)
+          if (
+            [request.id, request.taskId, request.sessionId, request.acceptance?.messageId].some(
+              (id) => id && identifiers.has(id.toLowerCase()),
+            )
+          )
+            add(candidate, 'reference', request.id)
+      }
+    }
+    for (const ref of references) {
+      for (const candidate of candidates) {
+        const found = reference(candidate, ref.trim().toLowerCase())
+        if (found) add(candidate, 'reference', found.requestId)
+      }
+    }
+    for (const { itemId } of focused) add(byId.get(itemId), 'focus')
+    const searches = queries
+      .filter((query) => query && query !== '*')
+      .map((query) => rank(candidates, query, ctx.sessionId, now))
+    for (const { hits } of searches) add(hits[0], 'search')
+    const blockers = candidates.filter(
+      ({ item, requests }) =>
+        requests.some(blocked) ||
+        item.decisions.some(
+          (decision) => decision.state === 'pending' && (decision.expiresAt ?? Infinity) > now,
+        ),
+    )
+    for (const candidate of blockers.sort((a, b) => b.item.updatedAt - a.item.updatedAt))
+      add(candidate, 'blocker')
+    for (const { hits, ambiguous } of searches) if (ambiguous) add(hits[1], 'search')
+    if (!turn && !queries.some(Boolean))
+      for (const candidate of rank(candidates, '', ctx.sessionId, now).hits.slice(0, 3))
+        add(candidate, 'recent')
+    const text = recall(
+      [...matches.values()],
+      now,
+      maxBytes,
+      turn,
+      shown,
+      new Set(byId.keys()),
+      limit,
+    )
+    for (const { candidate } of matches.values()) this.checkBudget(candidate.item, ctx, text)
     return text
   }
 }

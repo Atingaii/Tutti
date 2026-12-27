@@ -17,6 +17,31 @@ export interface BotItemMessage {
   at: number
 }
 
+export interface BotItemTurn {
+  sessionId: string
+  messageId: string
+  text: string
+  references?: readonly string[]
+}
+
+export interface BotItemRef {
+  itemId: string
+  revision: number
+}
+
+export interface BotItemDispatchRef extends BotItemRef {
+  requestId?: string
+}
+
+export interface BotItemOrderedList {
+  id: string
+  revision: number
+  items: BotItemRef[]
+}
+
+export const BOT_ITEM_LIST_LIMIT = 12
+export const BOT_ITEM_FOCUS_LIMIT = 6
+
 export interface BotItemDecision {
   id: string
   revision: number
@@ -46,7 +71,19 @@ export interface BotItemSuggestion {
   requestIds: string[]
 }
 
+export interface BotItemDelegation {
+  roleId: string
+  handoffId: string
+  sessionId: string
+  entryId?: string
+  title: string
+  at: number
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'uncertain'
+}
+
 export interface BotItem {
+  /** Derived from this chat's outbound assignments. Never the recipient's private requests. */
+  delegations?: BotItemDelegation[]
   id: string
   title: string
   revision: number
@@ -65,6 +102,8 @@ export interface BotItem {
 type BotItemChange =
   | { kind: 'archive' | 'restore' }
   | { kind: 'link' | 'unlink'; requestId: string }
+  | { kind: 'move'; requestId: string; targetItemId: string; targetRevision: number }
+  | { kind: 'rename'; title: string }
   | { kind: 'edit'; section: BotBriefSection; text: string }
   | {
       kind: 'decide'
@@ -95,7 +134,10 @@ export type BotItemAction =
   | { kind: 'return'; itemId: string }
   | { kind: 'original'; itemId: string; sessionId: string; messageId: string }
   | { kind: 'create'; title: string; requestId?: string }
-  | ({ itemId: string; revision: number } & BotItemChange)
+  | { kind: 'publish'; items: BotItemRef[] }
+  | { kind: 'focus'; items: BotItemRef[] }
+  | { kind: 'resolve'; listId: string; listRevision: number; position: number }
+  | (BotItemRef & BotItemChange)
 
 export interface BotItemResult {
   items: BotItem[]
@@ -107,6 +149,9 @@ export interface BotItemResult {
   unavailable?: boolean
   affectedRequestIds?: string[]
   brief?: string
+  orderedList?: BotItemOrderedList
+  display?: string
+  shownRevision?: number
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -136,6 +181,35 @@ function time(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
+function revision(value: unknown): value is number {
+  return time(value) && value > 0
+}
+
+function itemRef(value: Record<string, unknown>): value is Record<string, unknown> & BotItemRef {
+  return id(value.itemId) && revision(value.revision)
+}
+
+export function parseBotItemDispatchRef(value: unknown): BotItemDispatchRef | null {
+  if (
+    !record(value) ||
+    !fields(value, ['itemId', 'revision', 'requestId']) ||
+    !itemRef(value) ||
+    (value.requestId !== undefined && !id(value.requestId))
+  )
+    return null
+  return { itemId: value.itemId, revision: value.revision, requestId: value.requestId }
+}
+
+function itemRefs(value: unknown, limit: number): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= limit &&
+    value.every((ref) => record(ref) && fields(ref, ['itemId', 'revision']) && itemRef(ref)) &&
+    new Set(value.map(({ itemId }) => itemId)).size === value.length
+  )
+}
+
 export function isBotItemDraft(value: unknown): value is BotItemDraft {
   const keys = ['trigger', 'parameters', 'steps', 'permissions', 'criteria']
   return (
@@ -150,11 +224,7 @@ function validAction(
   value: Record<string, unknown>,
 ): value is Record<string, unknown> & BotItemAction {
   const only = (...keys: string[]) => fields(value, ['kind', ...keys])
-  const change = (...keys: string[]) =>
-    id(value.itemId) &&
-    time(value.revision) &&
-    value.revision > 0 &&
-    only('itemId', 'revision', ...keys)
+  const change = (...keys: string[]) => itemRef(value) && only('itemId', 'revision', ...keys)
   const page = () =>
     (value.archived === undefined || typeof value.archived === 'boolean') &&
     (value.offset === undefined || time(value.offset))
@@ -184,12 +254,36 @@ function validAction(
         id(value.sessionId) &&
         id(value.messageId)
       )
+    case 'publish':
+    case 'focus':
+      return (
+        only('items') &&
+        itemRefs(value.items, value.kind === 'publish' ? BOT_ITEM_LIST_LIMIT : BOT_ITEM_FOCUS_LIMIT)
+      )
+    case 'resolve':
+      return (
+        only('listId', 'listRevision', 'position') &&
+        id(value.listId) &&
+        revision(value.listRevision) &&
+        revision(value.position) &&
+        value.position <= BOT_ITEM_LIST_LIMIT
+      )
     case 'archive':
     case 'restore':
       return change()
     case 'link':
     case 'unlink':
       return change('requestId') && id(value.requestId)
+    case 'move':
+      return (
+        change('requestId', 'targetItemId', 'targetRevision') &&
+        id(value.requestId) &&
+        id(value.targetItemId) &&
+        value.targetItemId !== value.itemId &&
+        revision(value.targetRevision)
+      )
+    case 'rename':
+      return change('title') && text(value.title, 200)
     case 'edit':
       return (
         change('section', 'text') &&

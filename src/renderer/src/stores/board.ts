@@ -6,6 +6,7 @@ import {
   type BoardSectionId,
   type BoardStatusTone,
 } from '@shared/board'
+import type { SessionPullRequest } from '@shared/agent-host'
 import { githubReferenceOf } from '@shared/git'
 import { host } from '@renderer/lib/host'
 import { readJson, writeJson } from '@renderer/lib/storage'
@@ -219,6 +220,14 @@ function referenceKey(url: string): string | null {
   return `${ref.kind === 'stack' ? 'stack:' : ''}${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase()
 }
 
+interface OptimisticReferences {
+  keys: Set<string>
+  pulls?: { original: SessionPullRequest[]; visible: SessionPullRequest[] }
+}
+
+// Host snapshots have their own dismissal arrays, without rollback data for local edits.
+const optimisticReferences = new WeakMap<string[], OptimisticReferences>()
+
 /**
  * Detaches a GitHub reference from `sessionId` immediately via an optimistic summary update and
  * persists the change on the host, rolling back if the host request fails.
@@ -230,13 +239,19 @@ export async function dismissSessionReference(sessionId: string, url: string): P
   const store = useSessionsStore.getState()
   const prev = store.byId[sessionId]
 
-  if (prev && key) {
-    const existing = prev.dismissedReferences ?? []
-    const nextDismissed = existing.some((item) => referenceKey(item) === key)
-      ? existing
-      : [...existing, canonicalUrl]
-    const dropMainPr = prev.pr ? referenceKey(prev.pr.url) === key : false
+  const existing = prev?.dismissedReferences ?? []
+  const added = key !== null && !existing.some((item) => referenceKey(item) === key)
+  const dropMainPr = !!(prev?.pr && key && referenceKey(prev.pr.url) === key)
+  if (prev && key && added) {
+    const nextDismissed = [...existing, canonicalUrl]
+    const previous = optimisticReferences.get(existing)
+    const keys = new Set(previous?.keys).add(key)
     const nextPrs = prev.prs?.filter((item) => referenceKey(item.url) !== key)
+    const originalPrs = previous?.pulls?.visible === prev.prs ? previous?.pulls?.original : prev.prs
+    optimisticReferences.set(nextDismissed, {
+      keys,
+      ...(originalPrs && nextPrs ? { pulls: { original: originalPrs, visible: nextPrs } } : {}),
+    })
     store.upsert({
       ...prev,
       dismissedReferences: nextDismissed,
@@ -248,9 +263,40 @@ export async function dismissSessionReference(sessionId: string, url: string): P
 
   try {
     await host('sessions.dismissReference', { sessionId, url: canonicalUrl })
+    const current = useSessionsStore.getState().byId[sessionId]?.dismissedReferences
+    if (current && key) {
+      const edit = optimisticReferences.get(current)
+      if (edit?.keys.delete(key) && edit.keys.size === 0) optimisticReferences.delete(current)
+    }
     invalidateSessionOutputs(sessionId)
   } catch (error) {
-    if (prev) useSessionsStore.getState().upsert(prev)
+    const currentStore = useSessionsStore.getState()
+    const current = currentStore.byId[sessionId]
+    const dismissed = current?.dismissedReferences
+    const edit = dismissed && optimisticReferences.get(dismissed)
+    if (prev && added && key && current && dismissed && edit?.keys.delete(key)) {
+      const dismissedReferences = dismissed.filter((item) => referenceKey(item) !== key)
+      const { pulls } = edit
+      const kept = new Set(dismissedReferences.map(referenceKey))
+      const prs =
+        pulls && current.prs === pulls.visible
+          ? pulls.original.filter((item) => !kept.has(referenceKey(item.url)))
+          : current.prs
+      if (edit.keys.size > 0) {
+        optimisticReferences.set(dismissedReferences, {
+          keys: edit.keys,
+          ...(pulls && prs && current.prs === pulls.visible
+            ? { pulls: { original: pulls.original, visible: prs } }
+            : {}),
+        })
+      }
+      currentStore.upsert({
+        ...current,
+        dismissedReferences,
+        pr: dropMainPr && current.pr === null ? prev.pr : current.pr,
+        ...(prs ? { prs } : {}),
+      })
+    }
     invalidateSessionOutputs(sessionId)
     throw error
   }

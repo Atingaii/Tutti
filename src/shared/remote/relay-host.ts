@@ -224,13 +224,13 @@ class Control {
     this.open()
   }
 
-  /** Tries now, after a conflict or while it waits. */
+  /** Tries now unless the relay has already signed in. */
   retry(): void {
     if (this.closed) return
-    this.clearTimer()
     this.replacedAt = []
     this.failures = 0
-    if (this.socket) return
+    if (this.socket && this.ready) return
+    this.end()
     this.set({ state: 'connecting' })
     this.start()
   }

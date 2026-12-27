@@ -6,6 +6,7 @@
 
 import { fork, type ChildProcess } from 'node:child_process'
 import { rm } from 'node:fs/promises'
+import { DAEMON_NODE_FLAGS } from './debug'
 import { isInspectorMessage } from '@shared/log/debug-inspector'
 import { privateSocketPath, type SocketPath } from '@shared/socket-port'
 import type { Logger } from '../main/log'
@@ -277,7 +278,7 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
       child = fork(this.config.modulePath, [], {
         env: this.config.env,
         // Never the daemon's own flags, such as --inspect, which a second process cannot take.
-        execArgv: [],
+        execArgv: DAEMON_NODE_FLAGS,
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         // A group of its own, so Ctrl+C in the daemon's terminal reaches the daemon alone, which
         // stops the host in order; without the daemon the host stops when its IPC disconnects.

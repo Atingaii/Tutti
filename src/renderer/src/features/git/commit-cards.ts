@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 
 /** Which commits show their files, and whether a card is on screen, shared by every row. */
-export function useCommitCards() {
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
+export function useCommitCards(initialOpen?: ReadonlySet<string>) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => initialOpen ?? new Set())
   // Once one commit's card shows, the next opens at once.
   const [warm, setWarm] = useState(false)
   const cooling = useRef<ReturnType<typeof setTimeout> | null>(null)

@@ -53,6 +53,7 @@ function host(
   commandLine: (pty: PtyProcess) => Promise<string[] | null> = async () => null,
   projectPaths: string[] = ['/work/app'],
   failRestart = false,
+  ttyModes: () => Promise<TtyModes | null> = async () => modes,
 ) {
   const ptys: FakePty[] = []
   const infos: TerminalInfo[] = []
@@ -84,7 +85,7 @@ function host(
     },
     handedBack: (sessionId, ms) => handedBack.push([sessionId, ms]),
     commandLine,
-    ttyModes: async () => modes,
+    ttyModes,
   })
   return { manager, ptys, infos, handedBack, cwds }
 }
@@ -677,6 +678,72 @@ describe('用户一键运行的项目自定义脚本终端', () => {
 describe('a terminal waiting for a password', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it('rechecks unchanged prompt text if output invalidates an in-flight terminal reading', async () => {
+    const held = Promise.withResolvers<TtyModes | null>()
+    const inspect = vi.fn(async (): Promise<TtyModes | null> => ({ echo: false, icanon: true }))
+    const { manager, ptys } = host(null, undefined, undefined, false, inspect)
+    const id = terminalOf(await replyRun(manager, ptys))
+    inspect.mockClear()
+    inspect.mockImplementationOnce(() => held.promise)
+    await prompts(ptys[0]!, 'test-program', '\r\nWaiting: ')
+    expect(inspect).toHaveBeenCalledOnce()
+    ptys[0]!.emit('\r\nWaiting: ')
+    held.resolve({ echo: false, icanon: true })
+    await vi.advanceTimersByTimeAsync(1)
+    expect((await manager.list())[0]?.waiting).toBeNull()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(inspect).toHaveBeenCalledTimes(2)
+    expect((await manager.list())[0]).toMatchObject({ id, waiting: 'password' })
+  })
+
+  it('does not carry delayed terminal input into a replacement shell', async () => {
+    const { manager, ptys } = host({ echo: false, icanon: true })
+    const id = terminalOf(await manager.agentCall(RUN))
+    await promptShown(ptys[0]!)
+    await prompts(ptys[0]!, 'test-program', 'Waiting: ')
+    const typing = manager.agentCall({
+      kind: 'input',
+      sessionId: 's1',
+      terminalId: id,
+      text: 'stale job',
+      enter: false,
+    })
+    await manager.restart(id)
+    await vi.advanceTimersByTimeAsync(1000)
+    const answer = await typing
+    expect(ptys[1]!.written).toEqual([])
+    expect(answer).not.toMatchObject({ result: { kind: 'terminal' } })
+  })
+
+  it('does not type after the user takes over during hand-back', async () => {
+    const { manager, ptys } = host()
+    const id = terminalOf(await manager.agentCall(RUN))
+    await promptShown(ptys[0]!)
+    expect(manager.takeOver(id)).toBe(true)
+    const typing = manager.agentCall({
+      kind: 'input',
+      sessionId: 's1',
+      terminalId: id,
+      text: 'pending',
+      enter: false,
+    })
+    expect(manager.handBack(id)).toBe(true)
+    expect(manager.takeOver(id)).toBe(true)
+    expect(await typing).toEqual({ result: { kind: 'held' } })
+    expect(ptys[0]!.written).toEqual(['pnpm dev\r'])
+  })
+
+  it('retries an inconclusive reading on matching output', async () => {
+    const inspect = vi.fn(async (): Promise<TtyModes | null> => ({ echo: false, icanon: true }))
+    const { manager, ptys } = host(null, undefined, undefined, false, inspect)
+    const id = terminalOf(await replyRun(manager, ptys))
+    inspect.mockResolvedValueOnce(null)
+    await prompts(ptys[0]!, 'test-program', '\r\nWaiting: ')
+    expect((await manager.list())[0]?.waiting).toBeNull()
+    await prompts(ptys[0]!, 'test-program', '\r\nWaiting: ')
+    expect((await manager.list())[0]).toMatchObject({ id, waiting: 'password' })
+  })
 
   it('is told when a program reads one, and no longer once output goes on', async () => {
     const { manager, ptys } = host({ echo: false, icanon: true })
@@ -1666,5 +1733,25 @@ describe('agent terminal reuse, caps, idle control release, shell caching and de
     ptys[0]!.emit('\x1b[6n')
     await vi.advanceTimersByTimeAsync(20)
     expect(ptys[0]!.written).toEqual(['\x1b[3;5R'])
+  })
+
+  it('keeps long split control sequences out of headless cursor replies (#12384)', async () => {
+    const { manager, ptys, projectPath } = limitedHost()
+    const { id } = await manager.create('win:1', { projectPath, cols: 80, rows: 24 })
+    manager.detachTerminal('win:1', id)
+    const pty = ptys[0]!
+
+    for (const chunk of [
+      '\x1b]8;' + 'x'.repeat(3000),
+      '\x1b[6n\x1b',
+      '\\' + '\x1b[' + '1;'.repeat(1500),
+      '2m\ud83d',
+      '\ude03漢\x1b[6n',
+    ]) {
+      pty.emit(chunk)
+      await vi.advanceTimersByTimeAsync(20)
+    }
+
+    expect(pty.written).toEqual(['\x1b[1;5R'])
   })
 })

@@ -97,6 +97,7 @@ function challengeHeaders(
 export interface BrowserPolicyDeps {
   /** A page asked to download; the pane tells the user and points at the system browser. */
   downloadBlocked(contents: WebContents): void
+  uploadFinished(): void
 }
 
 /** The partition's rules, set once for every page. */
@@ -104,6 +105,7 @@ export class BrowserPolicy {
   private servicePort: number | null = null
   private externalServicePort: number | null = null
   private installed = false
+  private readonly uploads = new Map<number, number>()
 
   constructor(
     private readonly session: Session,
@@ -128,13 +130,32 @@ export class BrowserPolicy {
       event.preventDefault()
       this.deps.downloadBlocked(contents)
     })
-    refuseRequests(this.session, (details) =>
-      isForbiddenRequest(
+    refuseRequests(this.session, (details) => {
+      const forbidden = isForbiddenRequest(
         details.url,
         this.servicePort,
         this.externalServicePort === null ? undefined : [this.externalServicePort],
-      ),
-    )
+      )
+      if (!forbidden && details.webContentsId !== undefined && details.uploadData?.length) {
+        this.uploads.set(details.id, details.webContentsId)
+      }
+      return forbidden
+    })
+    const finish = ({ id }: { id: number }): void => {
+      if (this.uploads.delete(id)) this.deps.uploadFinished()
+    }
+    this.session.webRequest.onCompleted(finish)
+    this.session.webRequest.onErrorOccurred(finish)
+  }
+
+  uploadingContents(): ReadonlySet<number> {
+    return new Set(this.uploads.values())
+  }
+
+  forgetUploads(contentsId: number): void {
+    for (const [id, owner] of this.uploads) {
+      if (owner === contentsId) this.uploads.delete(id)
+    }
   }
 
   /** The artifacts service's port (and optional external MCP HTTP port), which a page must never reach. */

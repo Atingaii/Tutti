@@ -130,7 +130,8 @@ export async function officeSummary(file: string, bytes: Uint8Array): Promise<Of
   }
   if (extension === '.xlsx') {
     const { xlsxWorkbook } = await import('./types/xlsx')
-    const counts = workbookCounts(await xlsxWorkbook(bytes))
+    const { book } = await xlsxWorkbook(bytes)
+    const counts = workbookCounts(book)
     const drawn = await xlsxDrawings(bytes)
     return {
       format: 'xlsx',

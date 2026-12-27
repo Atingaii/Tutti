@@ -8,6 +8,7 @@ import { startHostLog } from '@shared/log/process-log'
 import type { MessagePortMain } from 'electron'
 import type { MainToRemoteHost, RemoteHostToMain } from '@shared/host-control'
 import type { PortChannel } from '@shared/port-channel'
+import { requestPort } from './request-port'
 import { startRemoteHost } from './start'
 
 startHostLog('remote-host')
@@ -32,12 +33,12 @@ const waiting = new Map<number, (port: PortChannel | null) => void>()
 let nextRequest = 1
 
 /** Asks main for a port, which its answer under the same request id carries. */
-function askPort(request: (requestId: number) => RemoteHostToMain): Promise<PortChannel | null> {
-  return new Promise((resolve) => {
-    const requestId = nextRequest++
-    waiting.set(requestId, resolve)
-    parentPort.postMessage(request(requestId))
-  })
+function askPort(
+  request: (requestId: number) => RemoteHostToMain,
+  signal?: AbortSignal,
+): Promise<PortChannel | null> {
+  const requestId = nextRequest++
+  return requestPort(waiting, requestId, () => parentPort.postMessage(request(requestId)), signal)
 }
 
 const started = startRemoteHost(
@@ -68,7 +69,6 @@ const started = startRemoteHost(
           return listener(message)
         }
         const resolve = waiting.get(message.requestId)
-        waiting.delete(message.requestId)
         const port = ports[0]
         if (resolve) resolve(port ? channel(port) : null)
         else port?.close()
@@ -77,8 +77,11 @@ const started = startRemoteHost(
   {
     openAgentPort: (device) =>
       askPort((requestId) => ({ type: 'remote-host:open-port', requestId, device })),
-    openTerminalPort: (device) =>
-      askPort((requestId) => ({ type: 'remote-host:open-terminal-port', requestId, device })),
+    openTerminalPort: (device, signal) =>
+      askPort(
+        (requestId) => ({ type: 'remote-host:open-terminal-port', requestId, device }),
+        signal,
+      ),
     openDevicePort: (device) =>
       askPort((requestId) => ({ type: 'remote-host:open-device-port', requestId, device })),
     openRemoteDesktopPort: (device, via) =>

@@ -356,7 +356,10 @@ export function mergeUpstreamModels(
     if (base.missingUpstream !== undefined) delete base.missingUpstream
     if (!model.userModified && model.source !== 'custom') {
       if (match.name !== undefined) base.name = match.name
-      if (match.contextWindow !== null) base.contextWindow = match.contextWindow
+      if (match.contextWindow !== null) {
+        base.contextWindow = match.contextWindow
+        delete base.contextFilled
+      }
       if (match.maxOutputTokens !== undefined) base.maxOutputTokens = match.maxOutputTokens
       if (match.reasoning !== undefined) base.reasoning = match.reasoning
       if (match.reasoningLevels !== undefined) base.reasoningLevels = [...match.reasoningLevels]
@@ -996,6 +999,19 @@ export class ProviderLibrary implements ProviderLibraryService {
         : cloneBalanceSpec(current.balanceSpec)
     const balanceSpecChanged = !sameBalanceSpec(current.balanceSpec, nextBalanceSpec)
 
+    const inferredWindows =
+      patch.models &&
+      new Map(
+        current.models
+          .filter((model) => model?.contextFilled === true)
+          .map((model) => [model.id, model.contextWindow]),
+      )
+    const models = patch.models?.map((model) =>
+      inferredWindows?.get(model.id) === model.contextWindow
+        ? { ...model, contextFilled: true }
+        : model,
+    )
+
     const updated: StoredProvider = {
       ...cloneProvider(current),
       ...(patch.name !== undefined ? { name: patch.name } : {}),
@@ -1011,7 +1027,7 @@ export class ProviderLibrary implements ProviderLibraryService {
       ...(patch.headers !== undefined ? { headers: { ...patch.headers } } : {}),
       ...(patch.currency !== undefined ? { currency: patch.currency } : {}),
       ...(patch.budget !== undefined ? { budget: patch.budget ? { ...patch.budget } : null } : {}),
-      ...(patch.models !== undefined ? { models: structuredClone([...patch.models]) } : {}),
+      ...(models !== undefined ? { models: structuredClone(models) } : {}),
       kind:
         isLocal && current.kind !== 'plugin'
           ? 'local'

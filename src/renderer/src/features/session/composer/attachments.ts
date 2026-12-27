@@ -18,7 +18,9 @@ import {
   resolveRemoteFolderAttachmentPath,
 } from '@shared/composer-attachments'
 import { resolveProjectRelativeAttachmentPath } from '@shared/composer-restore'
+import { MAX_UPLOADS } from '@shared/remote/streams'
 import type { Attachment, UserContent } from '@shared/thread'
+import { createConcurrencyQueue, type ConcurrencyQueue } from '@renderer/lib/async-queue'
 import { fileUrlPath } from '@renderer/lib/format'
 import {
   attachmentHost,
@@ -73,6 +75,40 @@ function rememberAttachmentSourceHint(id: string, hint: AttachmentSourceHint): v
 /** A request on the host named, null being this computer's, which `host` routes to. */
 const on: typeof hostAt = (hostId, method, params) =>
   hostId === null ? host(method, params) : hostAt(hostId, method, params)
+
+// The host counts open uploads across a device's connections. Leave room for other transfers.
+const uploads = new Map<string | null, { queue: ConcurrencyQueue; outstanding: number }>()
+
+async function uploadBytes(
+  hostId: string | null,
+  source: { bytes: ArrayBuffer | File; mimeType: string; name: string },
+  thumb: string | null,
+  wanted?: () => boolean,
+): Promise<Attachment | null> {
+  const send = async () => {
+    if (wanted && !wanted()) return null
+    const bytes = source.bytes instanceof File ? await source.bytes.arrayBuffer() : source.bytes
+    if (wanted && !wanted()) return null
+    return on(hostId, 'attachments.add', { source: { ...source, bytes }, thumb })
+  }
+  if (hostId === null && !onWeb()) return send()
+  let batch = uploads.get(hostId)
+  if (!batch) {
+    batch = { queue: createConcurrencyQueue(MAX_UPLOADS / 2), outstanding: 0 }
+    uploads.set(hostId, batch)
+  }
+  batch.outstanding++
+  try {
+    return await batch.queue.enqueue(send).promise
+  } catch (error) {
+    if (errorCode(error) === 'invalid_params') {
+      throw new Error(i18n.t('composer:attachments.uploadFailed'), { cause: error })
+    }
+    throw error
+  } finally {
+    if (--batch.outstanding === 0) uploads.delete(hostId)
+  }
+}
 
 /** The images a paste carries, unless it is table or multi-line text that also has a picture. */
 export function pastedImages(data: DataTransfer, plainText?: string): File[] {
@@ -178,14 +214,17 @@ async function addImage(
       pixels: { width: image.width, height: image.height },
       scaled: image.scaled,
     })
-    const attachment = await on(hostId, 'attachments.add', {
-      source: { bytes: image.bytes, mimeType: image.mimeType, name: item.name },
-      thumb: image.thumb,
-    })
+    const attachment = await uploadBytes(
+      hostId,
+      { bytes: image.bytes, mimeType: image.mimeType, name: item.name },
+      image.thumb,
+      () => !!resolveAttachmentDraft(currentDraft, item.key),
+    )
+    if (!attachment) return
     // Removed while it was being added: the host's record goes too.
     const latestDraft = resolveAttachmentDraft(currentDraft, item.key)
     if (!latestDraft) {
-      void host('attachments.remove', { id: attachment.id }).catch(() => {})
+      void on(hostId, 'attachments.remove', { id: attachment.id }).catch(() => {})
       return
     }
     patchDraftAttachment(latestDraft, item.key, { status: 'ready', attachment })
@@ -255,19 +294,22 @@ function addText(
 async function addBytes(
   draft: string,
   item: DraftAttachment,
-  bytes: ArrayBuffer | Promise<ArrayBuffer>,
+  bytes: ArrayBuffer | File,
   mimeType: string,
   hostId: string | null,
 ): Promise<void> {
   try {
-    const attachment = await on(hostId, 'attachments.add', {
-      source: { bytes: await bytes, mimeType, name: item.name },
-      thumb: null,
-    })
+    const attachment = await uploadBytes(
+      hostId,
+      { bytes, mimeType, name: item.name },
+      null,
+      () => !!resolveAttachmentDraft(draft, item.key),
+    )
+    if (!attachment) return
     // Removed while it was being added: the host's record goes too.
     const latestDraft = resolveAttachmentDraft(draft, item.key)
     if (!latestDraft) {
-      void host('attachments.remove', { id: attachment.id }).catch(() => {})
+      void on(hostId, 'attachments.remove', { id: attachment.id }).catch(() => {})
       return
     }
     // 同步主机端最终判定的类型与缩略图（例如超过内联阈值的粘贴文本或大文本文件会转为 file 链接）。
@@ -463,14 +505,14 @@ export async function attachFiles(
       // An image dragged out of a page has no file on disk; it is added as a pasted one is.
       patchDraftAttachment(latestDraft, item.key, { kind: 'image' })
       void addImage(latestDraft, item, file, hostId)
-    } else if (hostId !== null && file.size > ATTACHMENT_BYTES) {
+    } else if ((hostId !== null || onWeb()) && file.size > ATTACHMENT_BYTES) {
       const error = i18n.t('composer:attachments.tooLargeOtherHost', {
         limit: `${ATTACHMENT_BYTES / 1024 / 1024} MB`,
       })
       patchDraftAttachment(latestDraft, item.key, { status: 'failed', error })
     } else if (onWeb() || hostId !== null) {
       const type = file.type || 'application/octet-stream'
-      void addBytes(latestDraft, item, file.arrayBuffer(), type, hostId)
+      void addBytes(latestDraft, item, file, type, hostId)
     } else {
       const error = i18n.t('composer:attachments.notOnDisk')
       patchDraftAttachment(latestDraft, item.key, { status: 'failed', error })
@@ -1001,11 +1043,12 @@ async function cloneSentAttachment(
         data.mimeType ||
         attachment.mimeType ||
         (attachment.type === 'text' ? 'text/plain' : 'image/png')
-      const fresh = await on(targetHostId, 'attachments.add', {
-        source: { bytes: data.bytes, mimeType, name: attachment.name },
-        thumb: imageThumbOf(attachment),
-      })
-      return wrapFresh(fresh)
+      const fresh = await uploadBytes(
+        targetHostId,
+        { bytes: data.bytes, mimeType, name: attachment.name },
+        imageThumbOf(attachment),
+      )
+      return fresh && wrapFresh(fresh)
     }
 
     if (hint?.kind === 'mention') {
@@ -1051,15 +1094,16 @@ async function cloneSentAttachment(
       () => null,
     )
     if (storedBytes) {
-      const fresh = await on(targetHostId, 'attachments.add', {
-        source: {
+      const fresh = await uploadBytes(
+        targetHostId,
+        {
           bytes: storedBytes.bytes,
           mimeType: storedBytes.mimeType || attachment.mimeType || 'application/octet-stream',
           name: attachment.name,
         },
-        thumb: null,
-      })
-      return wrapFresh(fresh)
+        null,
+      )
+      return fresh && wrapFresh(fresh)
     }
 
     if (hint?.kind === 'file') {
@@ -1072,15 +1116,16 @@ async function cloneSentAttachment(
         })
         return wrapFresh(fresh, hint)
       }
-      const fresh = await on(targetHostId, 'attachments.add', {
-        source: {
-          bytes: await hint.file.arrayBuffer(),
+      const fresh = await uploadBytes(
+        targetHostId,
+        {
+          bytes: hint.file,
           mimeType: hint.file.type || attachment.mimeType || 'application/octet-stream',
           name: attachment.name,
         },
-        thumb: null,
-      })
-      return wrapFresh(fresh, hint)
+        null,
+      )
+      return fresh && wrapFresh(fresh, hint)
     }
 
     if (attachment.uri) {

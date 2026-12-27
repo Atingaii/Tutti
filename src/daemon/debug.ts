@@ -5,6 +5,13 @@
 import { rm, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
+// Only the explicit debug run should open an inspector. Older user-provided runtimes
+// may lack the flag, while the bundled Node.js supports it.
+export const DAEMON_NODE_FLAGS =
+  process.platform !== 'win32' && process.allowedNodeEnvironmentFlags.has('--disable-sigusr1')
+    ? ['--disable-sigusr1']
+    : []
+
 const MARKER = 'debug-next-run'
 
 export async function markDebugRun(data: string): Promise<void> {

@@ -1186,10 +1186,40 @@ export class ClaudeMapper {
   private system(message: SystemMessage): Delivery[] | null {
     const parent = this.sessionId
     switch (message.subtype) {
-      case 'api_retry':
-        // The request goes out again, so its first token is timed from the retry.
-        this.lastSentAt = Date.now()
-        return []
+      case 'api_retry': {
+        const agent = typeof message.agent_id === 'string' ? message.agent_id : undefined
+        const call =
+          typeof message.parent_tool_use_id === 'string' ? message.parent_tool_use_id : undefined
+        const lane = agent ?? call ?? ''
+        if (!lane) this.lastSentAt = Date.now()
+        const messageId = this.lanes.get(lane)
+        if (!messageId) return []
+        // A dropped stream still gets block_stop and message_stop. Only a full assistant
+        // message confirms the block and removes its key from streamed.
+        const pending = (['agent', 'thought'] as const).filter((kind) =>
+          this.streamed.delete(messageId + ':' + kind),
+        )
+        if (!pending.length) return []
+        this.lanes.delete(lane)
+        return [
+          {
+            sessionId: this.route({ agent_id: agent, parent_tool_use_id: call }),
+            map(ctx) {
+              const out = output()
+              const ids: string[] = []
+              for (const kind of pending) {
+                const id = findMessageEntryId(ctx, kind, messageId)
+                if (!id) continue
+                ids.push(id)
+                ctx.scope.thoughts.delete(id)
+                ctx.scope.thoughtStarts.delete(id)
+              }
+              if (ids.length) out.effects.push({ kind: 'retract', ids })
+              return out
+            },
+          },
+        ]
+      }
       case 'init':
       case 'session_state_changed':
       case 'hook_started':

@@ -2,13 +2,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { queryWords } from '@shared/search-fold'
 import type { ThreadEntry } from '@shared/thread'
 import { ThreadDb } from '../threads/db'
 import type { ThreadHead, ThreadWrite } from '../threads/model'
 import { INDEX_FILE, SearchIndex } from './index'
 import { Indexer } from './indexer'
+import { IndexReads } from './reads'
 
 const dirs: string[] = []
 const head: ThreadHead = { agentId: 'claude-code', acpSessionId: 'acp-1' }
@@ -117,6 +118,99 @@ function readWriteAudit(indexFile: string): {
   }
 }
 
+describe('Find in a stored thread during index recovery', () => {
+  it.each([
+    { description: 'no mark', mark: null, legacy: false },
+    { description: 'a stale mark', mark: 999, legacy: false },
+    { description: 'a legacy mark left current by a partial rebuild', mark: 1_000, legacy: true },
+  ])(
+    'returns all matches after restarting with a partial index and $description',
+    ({ mark, legacy }) => {
+      const { threadFile, indexFile } = tempPaths()
+      const log = () => {}
+      const db = ThreadDb.open(threadFile, log, () => 1_000)
+      const entries = Array.from({ length: 101 }, (_, pos) => ({
+        pos,
+        entry: user(`u${pos}`, pos % 100 === 0 ? 'Blúeberry blueberry' : 'Peach'),
+      }))
+      db.write('s1', { head, entries })
+      const savedIndex = legacy ? path.join(path.dirname(indexFile), 'search-3.db') : indexFile
+      const index = SearchIndex.open(savedIndex, log)
+      index.add('s1', db.messagesIn('s1', 0, 100))
+      if (mark !== null) index.setMark('s1', mark)
+      index.close()
+      if (legacy) {
+        const metadata = new DatabaseSync(savedIndex)
+        metadata.exec("UPDATE meta SET value = '3' WHERE key = 'format'")
+        metadata.close()
+      }
+      db.close()
+
+      const reader = ThreadDb.openReader(threadFile, log)
+      const reads = new IndexReads(indexFile, reader, log, null)
+      const words = queryWords('BLUEBERRY')
+      const first = { pos: 0, entryId: 'u0', role: 'user', occurrences: 2 }
+      const last = { ...first, pos: 100, entryId: 'u100' }
+      try {
+        const complete = reads.findIn('s1', words, 10)
+        const capped = reads.findIn('s1', words, 1)
+        expect(complete).toEqual({ matches: [first, last], capped: false, indexing: null })
+        expect(capped).toEqual({ matches: [last], capped: true, indexing: null })
+      } finally {
+        reads.close()
+        reader.close()
+      }
+    },
+  )
+
+  it('keeps a session searchable if a write replaces it while it waits for a rebuild', async () => {
+    const { threadFile, indexFile } = tempPaths()
+    const log = () => {}
+    let now = 1_000
+    const db = ThreadDb.open(threadFile, log, () => now++)
+    const index = SearchIndex.open(indexFile, log)
+    let idle = false
+    const indexer = new Indexer(db, index, indexFile, log, {
+      startDelayMs: 0,
+      sliceRestMs: 100,
+      onIdle: () => {
+        idle = true
+      },
+    })
+    const reader = ThreadDb.openReader(threadFile, log)
+    const reads = new IndexReads(indexFile, reader, log, null)
+    const entries = Array.from({ length: 101 }, (_, pos) => ({
+      pos,
+      entry: user(`u${pos}`, pos % 100 === 0 ? 'Blueberry' : 'Peach'),
+    }))
+    const words = queryWords('blueberry')
+    try {
+      db.write('queued', { head, entries })
+      db.write('building', { head, entries })
+      indexer.start()
+      await vi.waitFor(() => expect(index.findIn('building', words, 10).matches).toHaveLength(1), {
+        interval: 5,
+      })
+      commitWrite(db, indexer, 'queued', { head, entries, replace: true })
+      const incomplete = new Set<string>()
+      await vi.waitFor(
+        () => {
+          const positions = reads.findIn('queued', words, 10).matches.map((match) => match.pos)
+          if (positions.join(',') !== '0,100') incomplete.add(positions.join(','))
+          expect(idle).toBe(true)
+        },
+        { interval: 5 },
+      )
+      expect([...incomplete]).toEqual([])
+    } finally {
+      indexer.stop()
+      reads.close()
+      reader.close()
+      db.close()
+    }
+  })
+})
+
 describe('Indexer streaming deferral and crash recovery', () => {
   it('defers streaming agent, thought, and running tool checkpoints without FTS churn and settles cleanly', async () => {
     const { threadFile, indexFile } = tempPaths()
@@ -167,7 +261,7 @@ describe('Indexer streaming deferral and crash recovery', () => {
         })
       }
 
-      // Zero rows written or updated in search-3.db during all 20 streaming checkpoints.
+      // Zero index rows written or updated during all 20 streaming checkpoints.
       expect(readWriteAudit(indexFile)).toEqual(afterUser)
       // source.updated_at stays behind threads.updated_at so a crash mid-stream is detectable.
       expect(index.mark('s1')).toBe(baseMark)
@@ -439,7 +533,7 @@ describe('Indexer streaming deferral and crash recovery', () => {
       expect(index.mark('s-sync')).toBe(db.threadState('s-sync')!.updatedAt)
 
       // Direct non-cut write placing a non-searchable entry at an already-indexed position must
-      // also drop any stale row in search-3.db so search never outpaces committed entries.
+      // also drop any stale index row so search never outpaces committed entries.
       now += 1_000
       commitWrite(db, indexer, 's-sync', {
         head,

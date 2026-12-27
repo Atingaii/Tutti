@@ -807,6 +807,8 @@ class MuxLineReader {
   private readonly chunks: Uint8Array[] = []
   private bufferedBytes = 0
   private readonly readyLines: string[] = []
+  // The only two replies are the offer and completion, including lines already read.
+  private replies = 0
   private readonly waiters: Array<{
     resolve: (line: string) => void
     reject: (error: Error) => void
@@ -822,6 +824,7 @@ class MuxLineReader {
       this.failWaiters(new Error('Inbox control stream ended before reply'))
     })
     stream.onClose((error) => {
+      if (this.closedError) return
       this.ended = true
       const err = error
         ? new PortRequestError(error)
@@ -870,15 +873,14 @@ class MuxLineReader {
   }
 
   private push(chunk: Uint8Array): void {
-    this.stream.consume(chunk.length)
+    if (this.ended || this.closedError) return
     let start = 0
     for (let i = 0; i < chunk.length; i++) {
+      if (this.replies >= 2) return this.fail('Unexpected inbox control reply')
       if (chunk[i] === 0x0a) {
         const tail = chunk.subarray(start, i)
         if (this.bufferedBytes + tail.length > INBOX_MAX_CONTROL_FRAME_BYTES) {
-          this.closedError = new Error('Inbox control frame exceeded maximum length')
-          this.failWaiters(this.closedError)
-          return
+          return this.fail('Inbox control frame exceeded maximum length')
         }
         const combined = this.takeBuffered(tail)
         this.deliverLine(textDecoder.decode(combined))
@@ -888,13 +890,19 @@ class MuxLineReader {
     if (start < chunk.length) {
       const rest = chunk.subarray(start)
       if (this.bufferedBytes + rest.length > INBOX_MAX_CONTROL_FRAME_BYTES) {
-        this.closedError = new Error('Inbox control frame exceeded maximum length')
-        this.failWaiters(this.closedError)
-        return
+        return this.fail('Inbox control frame exceeded maximum length')
       }
       this.chunks.push(rest.slice())
       this.bufferedBytes += rest.length
     }
+    this.stream.consume(chunk.length)
+  }
+
+  private fail(message: string): void {
+    this.closedError = new Error(message)
+    this.readyLines.length = this.chunks.length = this.bufferedBytes = 0
+    this.failWaiters(this.closedError)
+    void this.stream.cancel().catch(() => {})
   }
 
   private flushTailIfAny(): void {
@@ -918,6 +926,7 @@ class MuxLineReader {
   }
 
   private deliverLine(line: string): void {
+    this.replies++
     const waiter = this.waiters.shift()
     if (waiter) waiter.resolve(line)
     else this.readyLines.push(line)

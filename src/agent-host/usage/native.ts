@@ -27,14 +27,16 @@ function executable(): string | null {
 const helper = executable()
 const MIN_BYTES = 8 << 20
 const MIN_SESSION_BYTES = 16 << 20
+export const MIN_SINGLE_LITERAL_BYTES = 128 << 20
 const MAX_REPLY = 16 << 20
 
-// Avoid launching a helper just to reject a dense session. The sample can
+// Avoid launching a helper just to reject a dense log. The sample can
 // only choose the reader. Both readers start at the original cursor.
-async function denseSession(
+async function denseSample(
   file: FileHandle,
   start: number,
   terms: readonly string[],
+  ratio: number,
 ): Promise<boolean> {
   const sample = Buffer.alloc(64 << 10)
   const { bytesRead } = await file.read(sample, 0, sample.length, start)
@@ -46,7 +48,7 @@ async function denseSession(
     if (end < 0) break
     const line = bytes.subarray(from, end)
     if (needles.some((needle) => line.includes(needle))) selected += line.length
-    if (selected * 32 > bytesRead) return true
+    if (selected * ratio > bytesRead) return true
     from = end + 1
   }
   return false
@@ -95,9 +97,16 @@ export async function selectLines(
   try {
     const handle = await open(file, 'r')
     try {
-      if (filter.kind === 'session' && (await denseSession(handle, start, filter.terms)))
+      if (filter.kind === 'session' && (await denseSample(handle, start, filter.terms, 32)))
         return null
-      const args = [String(start), String(end), filter.kind]
+      if (
+        filter.kind === 'contains' &&
+        filter.terms.length === 1 &&
+        (await denseSample(handle, start, filter.terms, 8))
+      )
+        return null
+      // Older workers and helpers must fall back if they disagree about mid-line offsets.
+      const args = [String(start), String(end), '--bounded', filter.kind]
       if (filter.kind !== 'timeline') args.push(...filter.terms)
       const child = spawn(helper, args, {
         stdio: ['pipe', 'pipe', 'ignore', handle.fd],

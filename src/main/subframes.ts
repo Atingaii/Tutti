@@ -25,6 +25,7 @@ export interface SubframeOptions {
 
 interface Guard {
   revoked: boolean
+  generation: number
   /** Frames of the main frame that have not committed a document yet, by frame tree node. */
   pending: Map<number, NodeJS.Timeout>
   /** Frames of the main frame whose document is on an artifact origin the page opened. */
@@ -63,6 +64,7 @@ function branchOf(frame: WebFrameMain): WebFrameMain {
 export function watchSubframes(contents: WebContents, options: SubframeOptions): void {
   const guard: Guard = {
     revoked: false,
+    generation: 0,
     pending: new Map(),
     artifacts: new Set(),
     isolated: new Set(),
@@ -72,13 +74,20 @@ export function watchSubframes(contents: WebContents, options: SubframeOptions):
   guards.set(contents, guard)
   const timeoutMs = options.commitTimeoutMs ?? COMMIT_TIMEOUT_MS
 
+  const drainWaiters = (): void => {
+    const waiters = guard.waiters
+    guard.waiters = []
+    for (const resolve of waiters) resolve()
+  }
   const settle = (): void => {
     if (guard.pending.size > 0) return
     if (guard.poll) clearInterval(guard.poll)
     guard.poll = null
-    const waiters = guard.waiters
-    guard.waiters = []
-    for (const resolve of waiters) resolve()
+    drainWaiters()
+  }
+  const invalidateDocument = (): void => {
+    guard.generation++
+    drainWaiters()
   }
   const release = (id: number): void => {
     clearTimeout(guard.pending.get(id))
@@ -168,6 +177,7 @@ export function watchSubframes(contents: WebContents, options: SubframeOptions):
   })
   // A new document replaces the frames of the old one; one that still has frames stays refused.
   contents.on('did-navigate', () => {
+    invalidateDocument()
     if (contents.mainFrame.frames.length > 0) return
     const wasRevoked = guard.revoked
     guard.revoked = false
@@ -177,7 +187,12 @@ export function watchSubframes(contents: WebContents, options: SubframeOptions):
       options.onRestored?.()
     }
   })
-  contents.once('destroyed', forget)
+  const pageGone = (): void => {
+    invalidateDocument()
+    forget()
+  }
+  contents.on('render-process-gone', pageGone)
+  contents.once('destroyed', pageGone)
 }
 
 /** Whether the page in `contents` lost its access through a frame since its main frame loaded. */
@@ -190,9 +205,15 @@ export function hasPendingFrame(contents: WebContents): boolean {
   return (guards.get(contents)?.pending.size ?? 0) > 0
 }
 
-/** Resolves once no frame of the page is pending, or null when none is now. */
-export function framesSettled(contents: WebContents): Promise<void> | null {
+/** Waits for pending frames or for the caller's document to go away. */
+export function afterFramesSettle<T>(
+  contents: WebContents,
+  run: (currentDocument: boolean) => T,
+): Promise<T> | null {
   const guard = guards.get(contents)
   if (!guard || guard.pending.size === 0) return null
-  return new Promise((resolve) => guard.waiters.push(resolve))
+  const generation = guard.generation
+  return new Promise<void>((resolve) => guard.waiters.push(resolve)).then(() =>
+    run(guard.generation === generation),
+  )
 }

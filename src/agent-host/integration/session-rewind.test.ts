@@ -2837,3 +2837,94 @@ it('preserves concrete Fable 5.2 across rewind when default drifted to Haiku 5.5
     ),
   ).toBe(true)
 })
+
+it('retracts only a retried OpenCode answer from the live and saved thread', async () => {
+  dir = await tempFolder('tutti-retry-')
+  const { server, driver } = openCode()
+  const start = async () => {
+    const h = await startTestHost({
+      userDataPath: dir!,
+      fakeAs: ['opencode'],
+      programVersions: { opencode: '2.6.7' },
+      drivers: { 'opencode-server': driver },
+      sessionTimings: { checkpointMs: 10 },
+    })
+    hosts.push(h)
+    return h
+  }
+  const first = await start()
+  const window = first.connect()
+  const { id } = await window.request('sessions.create', {
+    agentId: 'opencode',
+    projectPath: first.project,
+  })
+  await window.open(id)
+  await window.untilStatus(id, 'ready')
+  server.on('POST', /\/prompt$/, ({ path }) => ({
+    data: { id: 'prompt', sessionID: path.split('/')[3]!, type: 'user' },
+  }))
+  await window.request('sessions.queue', {
+    sessionId: id,
+    content: [{ type: 'text', text: 'continue' }],
+  })
+  await window.until(() => server.posts(/\/prompt$/).length === 1)
+  const sessionID = server.posts(/\/prompt$/)[0]!.path.split('/')[3]!
+  const old = { sessionID, assistantMessageID: 'failed', ordinal: 0 }
+  const next = { sessionID, assistantMessageID: 'answer', ordinal: 0 }
+  const previous = { sessionID, assistantMessageID: 'previous', ordinal: 0 }
+  server.push(
+    { type: 'session.execution.started', data: { sessionID } },
+    { type: 'session.step.started', data: previous },
+    { type: 'session.text.ended', data: { ...previous, text: 'finished earlier' } },
+    { type: 'session.step.ended', data: { ...previous, finish: 'tool-calls' } },
+    { type: 'session.step.started', data: old },
+    { type: 'session.reasoning.ended', data: { ...old, text: 'discarded thought' } },
+    { type: 'session.text.delta', data: { ...old, delta: 'discarded partial' } },
+    { type: 'session.text.ended', data: { ...old, text: 'discarded partial' } },
+    { type: 'session.tool.input.started', data: { ...old, name: 'read', id: 'kept' } },
+    { type: 'session.tool.called', data: { ...old, id: 'kept', input: { filePath: 'note.txt' } } },
+    {
+      type: 'session.tool.success',
+      data: { ...old, id: 'kept', content: [{ type: 'text', text: 'kept result' }] },
+    },
+  )
+  await window.until(() => JSON.stringify(window.entries(id)).includes('discarded partial'))
+  expect((await first.host.sessions.find(id, 'discarded partial')).matches).toHaveLength(1)
+  const failed = { type: 'server_error', message: 'Local stream ended early' }
+  server.push(
+    { type: 'session.step.failed', data: { ...old, error: failed } },
+    { type: 'session.retry.scheduled', data: { ...old, attempt: 2, error: failed } },
+    { type: 'session.step.started', data: next },
+    { type: 'session.text.ended', data: { ...next, text: 'complete answer' } },
+    { type: 'session.step.ended', data: { ...next, finish: 'stop' } },
+    { type: 'session.execution.succeeded', data: { sessionID } },
+  )
+  await window.until(
+    () =>
+      window.summary(id)?.status === 'ready' &&
+      JSON.stringify(window.entries(id)).includes('complete answer'),
+  )
+  const live = window.entries(id)
+  const history = (host: TestHost) => host.host.sessions.historyTurnPage(id, undefined, 5)
+  const hot = await history(first)
+  const afterRetry = await first.host.sessions.find(id, 'discarded partial')
+  await first.stop()
+  hosts.splice(0)
+  const second = await start()
+  const cold = await history(second)
+  const resumed = await second.connect().open(id)
+  expect(afterRetry.matches).toEqual([])
+  expect((await second.host.sessions.find(id, 'discarded partial')).matches).toEqual([])
+  for (const entries of [live, resumed.entries]) {
+    expect(entries.filter((e) => e.kind === 'tool')).toHaveLength(1)
+    expect(entries.filter((e) => e.kind === 'agent').map((e) => e.markdown)).toEqual([
+      'finished earlier',
+      'complete answer',
+    ])
+  }
+  for (const data of [live, hot, cold, resumed.entries]) {
+    const text = JSON.stringify(data)
+    expect(text).toContain('complete answer')
+    expect(text).not.toContain('discarded')
+  }
+})

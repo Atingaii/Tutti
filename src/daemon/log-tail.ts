@@ -123,9 +123,10 @@ export class LogTail {
    * Streams whole lines written since the last call to `onLine`, bounded by the active file's
    * initial snapshot size and the batch byte/line caps. Returns `true` when more unread data
    * remains ready in the current snapshot or rotations for an immediate follow-up batch.
+   * An absent log name still gets a final drain if the open file was unlinked.
    */
   async readBatch(
-    rotations: number,
+    rotations: number | undefined,
     onLine: (line: string) => void,
     options?: LogTailReadOptions,
   ): Promise<boolean> {
@@ -137,14 +138,20 @@ export class LogTail {
       signal: options?.signal,
     }
     if (budget.signal?.aborted) return false
-    const newer = (await this.newer(rotations)).reverse()
+    const own = (await this.handle?.stat({ bigint: true }).catch(() => null)) ?? null
+    const unlinked = rotations === undefined && own?.nlink === 0n
+    const newer = (await this.newer(rotations ?? 0, own)).reverse()
     let taken = 0
     try {
       // When newer files exist, the open file has already rotated away and is written to no more,
       // so drain it to true EOF before switching; otherwise stop at the initial snapshot size.
-      const first = await this.drain(onLine, newer.length > 0, budget)
+      const first = await this.drain(onLine, unlinked || newer.length > 0, budget)
       if (first.aborted) return false
       if (!first.finished) return first.hasMore
+      if (unlinked && newer.length === 0) {
+        this.flushTail(onLine)
+        await this.close()
+      }
 
       for (let i = 0; i < newer.length; i++) {
         if (budget.signal?.aborted) return false
@@ -172,6 +179,10 @@ export class LogTail {
     const lines: string[] = []
     await this.readBatch(rotations, (line) => void lines.push(line), options)
     return lines
+  }
+
+  get isOpen(): boolean {
+    return this.handle !== null
   }
 
   async close(): Promise<void> {
@@ -205,8 +216,7 @@ export class LogTail {
    * The files that came after the open one, the newest first. A rotation moves files to a higher
    * index, so going up meets each of them, some twice, even while one is under way.
    */
-  private async newer(rotations: number): Promise<OpenFile[]> {
-    const own = (await this.handle?.stat({ bigint: true }).catch(() => null)) ?? null
+  private async newer(rotations: number, own: BigIntStats | null): Promise<OpenFile[]> {
     const found: (OpenFile & { index: number })[] = []
     // One more than was listed, as another rotation may have happened since.
     for (let index = 0; index <= rotations + 1; index++) {

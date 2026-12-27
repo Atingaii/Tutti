@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FakeRelays } from './fake-relay'
-import { encodeRelayBytes, importRelayKey, newRelaySeed, relayHostId } from './relay'
+import {
+  SIGN_IN_TIMEOUT_MS,
+  encodeRelayBytes,
+  importRelayKey,
+  newRelaySeed,
+  relayHostId,
+} from './relay'
 import { parseRelayStatuses, RelayHost } from './relay-host'
 
 const MAIN = 'https://relay.test'
@@ -13,6 +19,40 @@ afterEach(() => {
 })
 
 describe('RelayHost auth refusal and resume recovery', () => {
+  it('restarts a stalled sign-in on retry with a new deadline', async () => {
+    const relays = new FakeRelays()
+    const relay = relays.relay(MAIN)
+    relay.mode = 'silent'
+    const key = await importRelayKey(await newRelaySeed())
+    const id = await relayHostId(key.publicKey)
+    vi.useFakeTimers()
+    const host = new RelayHost({
+      main: MAIN,
+      id,
+      key,
+      openSocket: relays.openSocket,
+      fetchInfo: relays.fetchInfo,
+      accepted: () => {},
+      changed: () => {},
+      log,
+    })
+    cleanups.push(() => host.stop())
+
+    host.start()
+    host.setToken('token-1')
+    await vi.advanceTimersByTimeAsync(SIGN_IN_TIMEOUT_MS)
+    expect(host.status[0]?.connection.state).toBe('connecting')
+
+    host.retry()
+    expect(relay.sockets).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(2 * SIGN_IN_TIMEOUT_MS - 1)
+    expect(relay.sockets[0]?.closeCode).toBe(1000)
+    expect(host.status[0]?.connection.state).toBe('connecting')
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.status[0]?.connection).toEqual({ state: 'retrying', error: 'no_answer' })
+  })
+
   it('reports unauthorized (4401) and reconnects immediately when a fresh token is supplied', async () => {
     const relays = new FakeRelays()
     const key = await importRelayKey(await newRelaySeed())

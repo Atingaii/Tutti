@@ -42,6 +42,7 @@ import {
   BOT_ROLE_CHARS,
   BOT_SPACE_ADD_MAX_BYTES,
   BOT_SPACE_FOLDERS,
+  BOT_TASK_CONTROL_STATES,
   BOT_WORKSPACE_READ_MAX_BYTES,
   DEFAULT_BOT_LIMITS,
   authorizedHostsFromLegacy,
@@ -560,6 +561,9 @@ function parseReports(raw: unknown): ReportLedger | undefined {
       phase: m.phase,
       ...(batchId ? { batchId } : {}),
       ...(typeof m.since === 'number' && Number.isFinite(m.since) ? { since: m.since } : {}),
+      ...(batchId && isTime(m.deliveredAt) ? { deliveredAt: m.deliveredAt } : {}),
+      ...(batchId && isTime(m.reviewedAt) ? { reviewedAt: m.reviewedAt } : {}),
+      ...(batchId && isTime(m.ownerSeenAt) ? { ownerSeenAt: m.ownerSeenAt } : {}),
     })
   }
   const state = parseRuntime({ workWaits: raw.waits, unattendedRounds: raw.rounds })
@@ -1326,6 +1330,9 @@ function parseBotJson(raw: unknown): Bot | null {
     ...(roleChangedAt !== undefined ? { roleChangedAt } : {}),
     ...(o.unread === true ? { unread: true } : {}),
     ...(createdBy ? { createdBy } : {}),
+    ...(typeof o.specialistOf === 'string' && o.specialistOf
+      ? { specialistOf: o.specialistOf }
+      : {}),
     ...(lastWorkAt !== undefined ? { lastWorkAt } : {}),
     ...(idleDismissedAt !== undefined ? { idleDismissedAt } : {}),
     createdAt,
@@ -1385,6 +1392,7 @@ function parseRequest(raw: unknown): BotRequest | null {
       : 'darwin'
   const scope = isPermissionScope(o.scope) ? o.scope : { level: 'edit' as const, web: true }
   const delivery = parseBotDelivery(o.delivery)
+  const taskControl = BOT_TASK_CONTROL_STATES.find((state) => state === o.taskControl)
   const gate = storedGate(o.gate) ? o.gate : null
   const acceptance = storedReview(o.acceptance) ? o.acceptance : null
   if ((o.gate !== undefined && !gate) || (o.acceptance !== undefined && !acceptance)) return null
@@ -1398,8 +1406,10 @@ function parseRequest(raw: unknown): BotRequest | null {
   )
     return null
   return {
+    ...(taskControl ? { taskControl } : {}),
     ...(acceptance ? { acceptance } : {}),
     ...(gate ? { gate } : {}),
+    ...(o.launch === 'claiming' || o.launch === 'unknown' ? { launch: o.launch } : {}),
     ...(reviewOf ? { reviewOf } : {}),
     ...(typeof o.checkFor === 'string' && o.checkFor.length && o.checkFor.length <= 256
       ? { checkFor: o.checkFor }
@@ -1994,7 +2004,14 @@ export class BotStorage {
     platform: Platform,
     options?: SweepTempOptions,
   ): Promise<number> {
-    const rootReal = await realpath(await this.ensureWorkspace(botId))
+    // A startup sweep can outlive the Bot. Never create directories while cleaning them.
+    let rootReal: string
+    try {
+      rootReal = await realpath(this.workspaceDir(botId))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+      throw error
+    }
     const tempPath = path.join(rootReal, BOT_SPACE_FOLDERS.temp)
     const tempInfo = await lstat(tempPath).catch(() => null)
     // 绝不跟随被替换为符号链接的 tmp 目录，防止越界删除外部数据。
@@ -2502,9 +2519,10 @@ export class BotStorage {
         const known = new Set(requests.map((r) => r.id))
         for (const raw of parsed.held) {
           const held = parseRequest(raw)
-          if (!held || !held.gate || !heldOnDisk(held) || known.has(held.id)) continue
-          if (held.gate.phase === 'claiming') {
-            held.gate.phase = 'unknown'
+          if (!held || !heldOnDisk(held) || known.has(held.id)) continue
+          if (held.gate?.phase === 'claiming' || held.launch === 'claiming') {
+            if (held.gate?.phase === 'claiming') held.gate.phase = 'unknown'
+            if (held.launch === 'claiming') held.launch = 'unknown'
             if (held.status !== 'cancelled') {
               held.status = 'failed'
               held.error = 'Launch interrupted. Check the original session before retrying.'

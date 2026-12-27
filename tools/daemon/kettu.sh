@@ -18,4 +18,4 @@ if [ "${1:-}" = mcp ] && [ "${2:-}" = connect ] && [ -x "$package/helpers/kettu-
   exec "$package/helpers/kettu-mcp-bridge" "$@"
 fi
 
-exec "$package/node/bin/node" "$package/daemon/main.cjs" "$@"
+exec "$package/node/bin/node" --disable-sigusr1 "$package/daemon/main.cjs" "$@"

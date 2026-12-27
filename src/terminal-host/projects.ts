@@ -5,6 +5,7 @@ import type { Platform } from '@shared/platform'
 export type Canonicalize = (path: string) => Promise<string>
 
 const nativeRealpath: Canonicalize = (path) => realpath(path)
+const REALPATH_TIMEOUT_MS = 3000
 
 /** How two canonical paths compare: case-insensitively on Windows, as they are on its volumes. */
 export function pathKey(canonical: string, platform: Platform): string {
@@ -16,12 +17,18 @@ export interface ProjectMatch {
   cwd: string // canonical, for the shell
 }
 
+interface ProjectTable {
+  matches: Map<string, { project: ProjectMatch; index: number }>
+  pending: number
+  waiters: Set<() => void>
+}
+
 /**
  * The project folders a terminal may open in, from the list the agent host keeps. Paths are
  * compared after `path.resolve` and `realpath`, never as raw strings.
  */
 export class ProjectRegistry {
-  private known: Promise<Map<string, ProjectMatch>> = Promise.resolve(new Map())
+  private known: ProjectTable = { matches: new Map(), pending: 0, waiters: new Set() }
 
   constructor(
     private readonly platform: Platform,
@@ -30,30 +37,48 @@ export class ProjectRegistry {
 
   set(paths: string[]): void {
     const resolve = this.platform === 'win32' ? win32.resolve : posix.resolve
-    this.known = Promise.all(
-      paths.map(async (projectPath) => {
-        try {
-          const cwd = await this.canonicalize(resolve(projectPath))
-          return [pathKey(cwd, this.platform), { projectPath, cwd }] as const
-        } catch {
-          return null // a missing folder cannot host a terminal
+    const previous = this.known
+    const known: ProjectTable = { matches: new Map(), pending: paths.length, waiters: new Set() }
+    this.known = known
+    for (const wake of previous.waiters) wake()
+    for (const [index, projectPath] of paths.entries()) {
+      void this.realpath(resolve(projectPath)).then((cwd) => {
+        if (cwd !== null) {
+          const key = pathKey(cwd, this.platform)
+          if (index > (known.matches.get(key)?.index ?? -1)) {
+            known.matches.set(key, { project: { projectPath, cwd }, index })
+          }
         }
-      }),
-    ).then((entries) => new Map(entries.filter((entry) => entry !== null)))
+        known.pending--
+        for (const wake of known.waiters) wake()
+      })
+    }
   }
 
-  /** The known project a path names, or null when it is not one or no longer exists. */
+  /** The known project a path names, or null when it cannot be resolved to one. */
   async match(path: string): Promise<ProjectMatch | null> {
-    const isAbsolute = this.platform === 'win32' ? win32.isAbsolute : posix.isAbsolute
-    if (!isAbsolute(path)) return null
-    const resolve = this.platform === 'win32' ? win32.resolve : posix.resolve
-    let canonical: string
-    try {
-      canonical = await this.canonicalize(resolve(path))
-    } catch {
-      return null
+    const paths = this.platform === 'win32' ? win32 : posix
+    if (!paths.isAbsolute(path)) return null
+    const cwd = await this.realpath(paths.resolve(path))
+    if (cwd === null) return null
+    const key = pathKey(cwd, this.platform)
+    for (;;) {
+      const known = this.known
+      const project = known.matches.get(key)?.project
+      if (project || known.pending === 0) return project ?? null
+      await new Promise<void>((resolve) => {
+        const wake = (): void => {
+          if (this.known === known && known.pending > 0 && !known.matches.has(key)) return
+          known.waiters.delete(wake)
+          resolve()
+        }
+        known.waiters.add(wake)
+      })
     }
-    return (await this.known).get(pathKey(canonical, this.platform)) ?? null
+  }
+
+  isCurrent(project: ProjectMatch): boolean {
+    return this.known.matches.get(pathKey(project.cwd, this.platform))?.project === project
   }
 
   /**
@@ -62,15 +87,25 @@ export class ProjectRegistry {
    */
   async folderIn(project: ProjectMatch, folder: string): Promise<string | null> {
     const paths = this.platform === 'win32' ? win32 : posix
-    let canonical: string
-    try {
-      canonical = await this.canonicalize(paths.resolve(project.cwd, folder))
-    } catch {
-      return null
-    }
+    const canonical = await this.realpath(paths.resolve(project.cwd, folder))
+    if (canonical === null) return null
     const top = pathKey(project.cwd, this.platform)
     const key = pathKey(canonical, this.platform)
     const prefix = top.endsWith(paths.sep) ? top : top + paths.sep
     return key === top || key.startsWith(prefix) ? canonical : null
+  }
+
+  private async realpath(path: string): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), REALPATH_TIMEOUT_MS)
+    })
+    try {
+      return await Promise.race([this.canonicalize(path), timeout])
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
   }
 }

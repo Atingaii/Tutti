@@ -4,6 +4,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import WebSocket from 'ws'
 import type { Env } from '../agent-host/find-command'
 import { t } from '@shared/hosts-text'
 import type {
@@ -29,6 +30,8 @@ const MIGRATING_BOOT_WAIT_MS = 600_000
 const INPUT_ADMITTED = 0x83
 const SCREEN_CONFIG = 0x82
 const PASTE = 0x12
+// A full ASCII paste can produce four key messages per character.
+const INPUT_BUFFER_LIMIT = 512 * 1024
 const MAX_FRAME_IMAGE_BYTES = 4 * 1024 * 1024
 const ORIENT_WAIT_MS = 5_000
 const ORIENT_POLL_MS = 100
@@ -186,9 +189,11 @@ export class IosSimulatorDriver implements DeviceDriver {
           Math.min(1, Math.max(0, input.x - input.dx * 0.002)),
           Math.min(1, Math.max(0, input.y - input.dy * 0.002)),
         )
-        this.post(taggedJson(FRAME_TAG.touch, { type: 'begin', ...from }))
-        this.post(taggedJson(FRAME_TAG.touch, { type: 'move', ...to }))
-        this.post(taggedJson(FRAME_TAG.touch, { type: 'end', ...to }))
+        this.post(
+          taggedJson(FRAME_TAG.touch, { type: 'begin', ...from }),
+          taggedJson(FRAME_TAG.touch, { type: 'move', ...to }),
+          taggedJson(FRAME_TAG.touch, { type: 'end', ...to }),
+        )
         break
       }
       case 'key': {
@@ -337,19 +342,29 @@ export class IosSimulatorDriver implements DeviceDriver {
   private typeText(text: string): void {
     const keys = [...text].map(asciiKey)
     if (keys.every((key) => key !== null)) {
+      const messages: Uint8Array<ArrayBuffer>[] = []
       for (const key of keys) {
-        if (key!.shift) this.post(taggedJson(FRAME_TAG.key, { type: 'down', usage: 0xe1 }))
-        this.post(taggedJson(FRAME_TAG.key, { type: 'down', usage: key!.usage }))
-        this.post(taggedJson(FRAME_TAG.key, { type: 'up', usage: key!.usage }))
-        if (key!.shift) this.post(taggedJson(FRAME_TAG.key, { type: 'up', usage: 0xe1 }))
+        if (key.shift) messages.push(taggedJson(FRAME_TAG.key, { type: 'down', usage: 0xe1 }))
+        messages.push(taggedJson(FRAME_TAG.key, { type: 'down', usage: key.usage }))
+        messages.push(taggedJson(FRAME_TAG.key, { type: 'up', usage: key.usage }))
+        if (key.shift) messages.push(taggedJson(FRAME_TAG.key, { type: 'up', usage: 0xe1 }))
       }
+      this.post(...messages)
       return
     }
     this.post(taggedJson(PASTE, { requestId: this.nextPaste++, text }))
   }
 
-  private post(message: Uint8Array<ArrayBuffer>): void {
-    if (this.socket?.readyState === WebSocket.OPEN && this.admitted) this.socket.send(message)
+  private post(...messages: Uint8Array<ArrayBuffer>[]): void {
+    const socket = this.socket
+    if (socket?.readyState !== WebSocket.OPEN || !this.admitted) return
+    const bytes = messages.reduce((sum, message) => sum + message.byteLength, 0)
+    if (socket.bufferedAmount + bytes > INPUT_BUFFER_LIMIT) {
+      // A graceful close would flush the pending input to the helper.
+      socket.terminate()
+      throw new DriverError('busy', t('devices.tooMany'))
+    }
+    for (const message of messages) socket.send(message)
   }
 
   private openInput(): void {
@@ -360,6 +375,9 @@ export class IosSimulatorDriver implements DeviceDriver {
     socket.binaryType = 'arraybuffer'
     this.socket = socket
     this.admitted = false
+    socket.onerror = ({ message }) => {
+      if (!this.stopped) this.log(`Simulator input socket failed: ${message}`)
+    }
     socket.onmessage = (event) => {
       const bytes = new Uint8Array(event.data as ArrayBuffer)
       if (bytes[0] === INPUT_ADMITTED) {
@@ -382,6 +400,7 @@ export class IosSimulatorDriver implements DeviceDriver {
     }
     socket.onclose = () => {
       if (this.socket !== socket) return
+      this.admitted = false
       this.events?.input(false)
       if (!this.stopped) setTimeout(() => this.openInput(), 1_000)
     }

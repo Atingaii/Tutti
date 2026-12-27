@@ -169,6 +169,8 @@ vi.mock('electron', () => ({
       webRequest: {
         onBeforeSendHeaders: () => {},
         onBeforeRequest: () => {},
+        onCompleted: () => {},
+        onErrorOccurred: () => {},
       },
       setPermissionRequestHandler: () => {},
       setPermissionCheckHandler: () => {},

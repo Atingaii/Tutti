@@ -45,6 +45,18 @@ interface ActiveWebLane {
   close(): void
 }
 
+type LaneDialResult = { lane: ActiveWebLane } | { error: unknown }
+
+interface LaneWaiter {
+  bypassBackoff: boolean
+  settle(result: LaneDialResult): void
+}
+
+interface PendingWebLane {
+  controller: AbortController
+  waiters: Set<LaneWaiter>
+}
+
 export interface OpenedWebDataStream {
   stream: MuxStream
   routeKind: WebDataLaneRouteKind
@@ -53,7 +65,7 @@ export interface OpenedWebDataStream {
 /** A lazy authenticated file lane. It shares neither request IDs nor backpressure with control. */
 export class WebDataLane {
   private active: ActiveWebLane | null = null
-  private pending: Promise<ActiveWebLane> | null = null
+  private pending: PendingWebLane | null = null
   private disposed = false
 
   constructor(private readonly options: WebDataLaneOptions) {}
@@ -101,35 +113,102 @@ export class WebDataLane {
 
   close(): void {
     this.disposed = true
+    const pending = this.pending
+    if (pending) {
+      const error = new PortRequestError({
+        code: 'unavailable',
+        message: 'Web data lane is closed',
+      })
+      this.finishDial(pending, { error })
+      pending.controller.abort(error)
+    }
     this.active?.close()
     this.active = null
   }
 
   private async acquire(signal?: AbortSignal, bypassBackoff = false): Promise<ActiveWebLane> {
+    signal?.throwIfAborted()
     if (this.active && !this.active.closed) return this.active
-    if (!this.pending) {
-      this.pending = this.dial(signal, bypassBackoff).finally(() => {
-        this.pending = null
-      })
-      this.pending.catch(() => {})
+    const pending = this.pending ?? {
+      controller: new AbortController(),
+      waiters: new Set<LaneWaiter>(),
     }
-    return this.pending
+    const opened = new Promise<ActiveWebLane>((resolve, reject) => {
+      const waiter: LaneWaiter = {
+        bypassBackoff,
+        settle(result) {
+          signal?.removeEventListener('abort', onAbort)
+          if ('lane' in result) resolve(result.lane)
+          else reject(result.error)
+        },
+      }
+      const onAbort = (): void => {
+        pending.waiters.delete(waiter)
+        waiter.settle({ error: signal?.reason })
+        if (pending.waiters.size === 0 && this.pending === pending) {
+          this.pending = null
+          pending.controller.abort()
+        }
+      }
+      pending.waiters.add(waiter)
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    if (this.pending !== pending) {
+      this.pending = pending
+      void this.dial(pending).then(
+        (lane) => this.finishDial(pending, { lane }),
+        (error) => this.finishDial(pending, { error }),
+      )
+    }
+    return opened
   }
 
-  private async dial(signal?: AbortSignal, bypassBackoff = false): Promise<ActiveWebLane> {
+  private finishDial(pending: PendingWebLane, result: LaneDialResult): void {
+    if (this.pending !== pending) {
+      if ('lane' in result) result.lane.close()
+      return
+    }
+    this.pending = null
+    if ('lane' in result) this.active = result.lane
+    for (const waiter of pending.waiters) waiter.settle(result)
+    pending.waiters.clear()
+  }
+
+  private async dial(pending: PendingWebLane): Promise<ActiveWebLane> {
+    const { signal } = pending.controller
     const { link } = this.options
     const creds = link.dataCredentials
     const viewer = this.options.direct
     if ((viewer === undefined && !link.dataDial) || link.state.kind !== 'connected')
       throw new Error('Workspace is offline')
-    const connect = async (routeKind: WebDataLaneRouteKind, stop?: AbortSignal) => {
+    const bypassRequested = () => [...pending.waiters].some((waiter) => waiter.bypassBackoff)
+    const openP2p = async (stop: AbortSignal): Promise<Transport> => {
+      const bypassBackoff = bypassRequested()
+      try {
+        return await link.openP2pDataTransport(stop, { bypassBackoff })
+      } catch (error) {
+        // Only the local cooldown supplies retryAfterMs.
+        if (
+          stop.aborted ||
+          bypassBackoff ||
+          !(error instanceof P2pPunchError) ||
+          error.reason !== 'rate_limited' ||
+          !('retryAfterMs' in error) ||
+          !bypassRequested()
+        ) {
+          throw error
+        }
+        return link.openP2pDataTransport(stop, { bypassBackoff: true })
+      }
+    }
+    const connect = async (routeKind: WebDataLaneRouteKind, stop: AbortSignal) => {
       const dial = () =>
         routeKind === 'p2p'
-          ? link.openP2pDataTransport(stop, { bypassBackoff })
+          ? openP2p(stop)
           : routeKind === 'workspace'
             ? link.dataDial!(stop)
             : viewer!.dial(stop)
-      const opened = await openChannel(dial, { ...creds, ...(stop ? { signal: stop } : {}) })
+      const opened = await openChannel(dial, { ...creds, signal: stop })
       const answer = await awaitWelcome(opened, WELCOME_TIMEOUT_MS, stop)
       if (
         !('welcome' in answer) ||
@@ -146,7 +225,7 @@ export class WebDataLane {
         })
       }
 
-      if (this.disposed || signal?.aborted) {
+      if (signal.aborted) {
         opened.channel.close()
         throw new PortRequestError({ code: 'unavailable', message: 'Web data lane aborted' })
       }
@@ -162,9 +241,9 @@ export class WebDataLane {
         return null
       const deadline = AbortSignal.timeout(2500)
       try {
-        return await connect('p2p', signal ? AbortSignal.any([deadline, signal]) : deadline)
+        return await connect('p2p', AbortSignal.any([deadline, signal]))
       } catch (error) {
-        if (this.disposed || signal?.aborted) throw error
+        if (signal.aborted) throw error
         if (deadline.aborted) link.peerTimedOut()
         return null
       }
@@ -175,7 +254,7 @@ export class WebDataLane {
       try {
         return await connect('p2p', signal)
       } catch (error) {
-        if (signal?.aborted || this.disposed || error instanceof PortRequestError) throw error
+        if (signal.aborted || error instanceof PortRequestError) throw error
         throw new PortRequestError({
           code: 'restricted',
           message: 'Remote desktop needs a direct connection',
@@ -290,8 +369,6 @@ export class WebDataLane {
       else handleBytes(item.stream, item.data)
     }
 
-    this.active?.close()
-    this.active = lane
     armIdle()
     return lane
   }

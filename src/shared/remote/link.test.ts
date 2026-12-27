@@ -843,6 +843,52 @@ describe('HostLink request delivery through a reconnect', () => {
     }
   })
 
+  it('reports a field download that ends before the advertised byte count', async () => {
+    const { link, json, bytes, requestId } = await connected()
+    try {
+      const answer = link.request('artifacts.file', {})
+      const result = answer.catch((error: unknown) => error)
+      await expect.poll(requestId).toBe(1)
+      await json({ type: 'response', id: 1, result: { bytes: { $stream: 2, size: 4 } } })
+      await bytes(2, Uint8Array.of(1, 2))
+      await json({ type: 'stream.end', stream: 2 })
+      expect(await result).toMatchObject({ code: 'internal' })
+
+      const next = link.request('file.archive', { paths: ['example'] })
+      await expect.poll(requestId).toBe(2)
+      await json({ type: 'response', id: 2, result: { bytes: { $stream: 4 } } })
+      await bytes(4, Uint8Array.of(3, 4))
+      await json({ type: 'stream.end', stream: 4 })
+      await expect(next).resolves.toEqual({ bytes: Uint8Array.of(3, 4).buffer })
+    } finally {
+      link.stop()
+    }
+  })
+
+  it('releases a field download after the host stops sending bytes', async () => {
+    const { link, json, requestId, cancelled } = await connected()
+    try {
+      let error: unknown
+      void link.request('artifacts.file', {}).catch((reason: unknown) => {
+        error = reason
+      })
+      await expect.poll(requestId).toBe(1)
+      vi.useRealTimers()
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      const registered = Promise.withResolvers<void>()
+      link.onDeviceEvent(() => registered.resolve())
+      await json({ type: 'response', id: 1, result: { bytes: { $stream: 2, size: 2 } } })
+      await json({ type: 'event', event: { type: 'device.test' } })
+      await registered.promise
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(error).toMatchObject({ code: 'timeout' })
+      vi.useRealTimers()
+      await expect.poll(() => cancelled).toEqual([2])
+    } finally {
+      link.stop()
+    }
+  })
+
   it('sends it after a short drop', async () => {
     const { link, type, typed, away } = await connected()
     const back = await away(0)

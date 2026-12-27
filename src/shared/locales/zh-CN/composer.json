@@ -350,6 +350,7 @@
     "adding": "正在添加…",
     "removeFailed": "请先移除未能添加的附件",
     "cannotRead": "无法读取",
+    "uploadFailed": "上传失败，请移除文件后重新添加。",
     "unavailable": "已不可用",
     "unavailableLong": "为这份草稿保存的副本已不在，请移除后重新添加。",
     "imageTooLarge": "这张图片太大，缩小后仍无法发送",

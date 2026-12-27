@@ -76,7 +76,9 @@ function rows(entries: [string, string][]): string {
 /** `account`: the line `accountLine` gives. */
 export function runningReport(status: DaemonStatus, account: string): string {
   const how = status.service ? 'as a service' : 'in the foreground'
-  const state = status.stopping ? 'is stopping' : `is running ${how}`
+  const state = status.stopping
+    ? 'is stopping'
+    : `is running ${how}${status.starting ? ', starting up' : ''}`
   const key =
     status.key.private === null
       ? `not made yet, it goes in ${status.key.path}`

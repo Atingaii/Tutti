@@ -10,6 +10,7 @@ import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type Ref,
 } from 'react'
 import {
   Add01Icon,
@@ -92,7 +93,11 @@ import { onHost } from '@renderer/lib/host-paths'
 import { fileManagerName, isWeb } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
 import { useBackLayersStore } from '@renderer/stores/back-layers'
-import { openBotColumn } from '@renderer/stores/bot-panel'
+import {
+  openBotColumn,
+  takeBotCoordinationFocus,
+  useBotPanelStore,
+} from '@renderer/stores/bot-panel'
 import { useBotsStore } from '@renderer/stores/bots'
 import { useResolvedHostLabel, useResolveHostLabel } from '@renderer/stores/hosts'
 import { useOverlayStore } from '@renderer/stores/overlays'
@@ -109,6 +114,8 @@ import { AgentModelPicker, type AgentChoice } from './agent-model-picker'
 import { supportsReview } from './bot-tasks'
 import { AvatarPicker, type PendingAvatarUpload } from './avatar-picker'
 import { BotAvatar } from './bot-avatar'
+import { BotDelegation } from './bot-delegation'
+import { CoordinationCount } from './coordination-count'
 import {
   mergeGrants,
   summaryOf,
@@ -182,12 +189,15 @@ export default function BotSettings({
   const targets = useBotTargets(home)
   const entryCount = useEntryCount(bot)
   const initialSection = resolveBotSettingsSection(page)
+  const coordinationFocus = useBotPanelStore((s) => s.coordinationFocus === botId)
 
   const [activeSection, setActiveSection] = useState<BotSettingsSectionId>(initialSection)
   const [entryView, setEntryView] = useState<EntryView>({ kind: 'list' })
   const [madeSecret, setMadeSecret] = useState<MadeSecret | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const tocRef = useRef<HTMLElement>(null)
+  const coordinationRef = useRef<HTMLElement>(null)
   const sectionRefs = useRef<Partial<Record<BotSettingsSectionId, HTMLElement | null>>>({})
   const scrollLockRef = useRef<{ target: BotSettingsSectionId; until: number } | null>(null)
 
@@ -198,23 +208,41 @@ export default function BotSettings({
     [],
   )
 
-  const scrollToSection = useCallback((id: BotSettingsSectionId, instant = false) => {
-    setActiveSection(id)
-    const node = sectionRefs.current[id]
-    const scroller = scrollRef.current
-    if (!node || !scroller) return
-    const behavior: ScrollBehavior = instant || prefersReducedMotion() ? 'auto' : 'smooth'
-    scrollLockRef.current = { target: id, until: Date.now() + (behavior === 'smooth' ? 500 : 80) }
-    const scrollerRect = scroller.getBoundingClientRect()
-    const nodeRect = node.getBoundingClientRect()
-    const targetTop = Math.max(0, scroller.scrollTop + (nodeRect.top - scrollerRect.top) - 16)
-    scroller.scrollTo({ top: targetTop, behavior })
-  }, [])
+  const scrollToSection = useCallback(
+    (id: BotSettingsSectionId, instant = false, anchor: HTMLElement | null = null) => {
+      setActiveSection(id)
+      const node = anchor ?? sectionRefs.current[id]
+      const scroller = scrollRef.current
+      if (!node || !scroller) return
+      const behavior: ScrollBehavior = instant || prefersReducedMotion() ? 'auto' : 'smooth'
+      scrollLockRef.current = { target: id, until: Date.now() + (behavior === 'smooth' ? 500 : 80) }
+      const scrollerRect = scroller.getBoundingClientRect()
+      const nodeRect = node.getBoundingClientRect()
+      const tocRect = anchor ? tocRef.current?.getBoundingClientRect() : undefined
+      const obstruction = tocRect && tocRect.right > nodeRect.left ? tocRect.height : 0
+      const targetTop = Math.max(
+        0,
+        scroller.scrollTop + nodeRect.top - scrollerRect.top - obstruction - 16,
+      )
+      scroller.scrollTo({ top: targetTop, behavior })
+    },
+    [],
+  )
 
   // Honor external `openBotManage(botId, page)` navigation by scrolling straight to the mapped section.
   const prevPageRef = useRef<{ botId: string; page: BotManagePage } | null>(null)
   useEffect(() => {
     if (entryView.kind !== 'list') return
+    if (coordinationFocus && coordinationRef.current) {
+      const anchor = coordinationRef.current
+      prevPageRef.current = { botId, page }
+      const raf = window.requestAnimationFrame(() => {
+        scrollToSection('model', true, anchor)
+        anchor.querySelector<HTMLButtonElement>('[role="switch"]')?.focus({ preventScroll: true })
+        takeBotCoordinationFocus(botId)
+      })
+      return () => window.cancelAnimationFrame(raf)
+    }
     const target = resolveBotSettingsSection(page)
     const prev = prevPageRef.current
     prevPageRef.current = { botId, page }
@@ -223,7 +251,7 @@ export default function BotSettings({
     if (target === 'role' && !prev) return
     const raf = window.requestAnimationFrame(() => scrollToSection(target, !prev))
     return () => window.cancelAnimationFrame(raf)
-  }, [botId, page, entryView.kind, scrollToSection])
+  }, [botId, page, entryView.kind, coordinationFocus, scrollToSection])
 
   // Track the visible section on scroll for live left-TOC highlight.
   useEffect(() => {
@@ -345,7 +373,11 @@ export default function BotSettings({
       <BotSettingsStyles />
       <div className="tutti-settings kbs kbs--onepage">
         <div className="ui-as-page ui-sg ui-ss ui-sm ui-spf kbs-shell kbm">
-          <aside className="kbs-toc" aria-label={t('manage.title', { name: bot.name })}>
+          <aside
+            ref={tocRef}
+            className="kbs-toc"
+            aria-label={t('manage.title', { name: bot.name })}
+          >
             <button type="button" className="kbs-back kbs-toc__back" onClick={closeBotManage}>
               <Icon icon={ArrowLeft01Icon} size={15} />
               <span>{t('manage.backToChat')}</span>
@@ -407,7 +439,12 @@ export default function BotSettings({
               subtitle={t('manage.sectionSubs.model')}
             >
               <ModelSection bot={bot} home={home} />
-              <CoordinationSection bot={bot} home={home} offline={offline} />
+              <CoordinationSection
+                bot={bot}
+                home={home}
+                offline={offline}
+                sectionRef={coordinationRef}
+              />
             </SettingsAnchorSection>
 
             <SettingsAnchorSection
@@ -976,10 +1013,12 @@ function CoordinationSection({
   bot,
   home,
   offline,
+  sectionRef,
 }: {
   bot: BotView
   home: string | null
   offline: boolean
+  sectionRef: Ref<HTMLElement>
 }) {
   const { t } = useTranslation('bots')
   const save = useSave(bot.id)
@@ -1003,16 +1042,18 @@ function CoordinationSection({
   }
 
   return (
-    <section aria-busy={saving} data-bot-coordination="">
+    <section ref={sectionRef} aria-busy={saving} data-bot-coordination="">
       <RowGroup label={t('coordination.title')}>
         <PlainRow
           name={t('coordination.title')}
           line={
-            !bot.coordinationSupported
-              ? t('coordination.unsupported')
-              : offline
-                ? t('coordination.offline')
-                : t('coordination.hint')
+            !bot.coordinationSupported ? (
+              t('coordination.unsupported')
+            ) : offline ? (
+              t('coordination.offline')
+            ) : (
+              <span className="whitespace-normal">{t('coordination.hint')}</span>
+            )
           }
         >
           <SettingSwitch
@@ -1022,19 +1063,25 @@ function CoordinationSection({
             onChange={(enabled) => void change({ enabled })}
           />
         </PlainRow>
-        {bot.coordinationSupported && settings.enabled && (
-          <>
+      </RowGroup>
+      {!unavailable && (
+        <GroupNote>
+          {t('coordination.cost')}
+          {settings.enabled && <span className="mt-1 block">{t('coordination.nextStep')}</span>}
+        </GroupNote>
+      )}
+      {bot.coordinationSupported && settings.enabled && (
+        <>
+          <RowGroup>
             {(['maxSupplements', 'maxRework'] as const).map((key) => (
               <PlainRow key={key} name={t(`coordination.${key}`)}>
-                <span inert={unavailable || saving}>
-                  <LevelMenu
-                    label={t(`coordination.${key}`)}
-                    value={String(settings[key] ?? 2)}
-                    levels={Array.from({ length: 11 }, (_, n) => String(n))}
-                    words={(n) => n}
-                    onChange={(n) => void change({ [key]: Number(n) })}
-                  />
-                </span>
+                <CoordinationCount
+                  label={t(`coordination.${key}`)}
+                  value={settings[key] ?? 2}
+                  disabled={unavailable}
+                  busy={saving}
+                  save={(n) => change({ [key]: n })}
+                />
               </PlainRow>
             ))}
             {COORDINATION_OPTIONS.map((key) => {
@@ -1158,12 +1205,11 @@ function CoordinationSection({
                 </PlainRow>
               )
             })}
-          </>
-        )}
-      </RowGroup>
-      {settings.enabled && bot.coordinationSupported && (
-        <GroupNote>{t('coordination.note')}</GroupNote>
+          </RowGroup>
+          <GroupNote>{t('coordination.note')}</GroupNote>
+        </>
       )}
+      {bot.delegation && <BotDelegation key={bot.id} bot={bot} view={bot.delegation} home={home} />}
     </section>
   )
 }
@@ -1776,13 +1822,15 @@ function CallersSection({
               disabled={!!routinePending}
               onChange={(on) => void changeRoutine(routine.id, on)}
             />
-            <SetButton
-              variant="ghost"
-              disabled={!!routinePending || !!routine.activeRun}
-              onClick={() => void changeRoutine(routine.id)}
-            >
-              {t('manage.runRoutine')}
-            </SetButton>
+            {!routine.followUp && (
+              <SetButton
+                variant="ghost"
+                disabled={!!routinePending || !!routine.activeRun}
+                onClick={() => void changeRoutine(routine.id)}
+              >
+                {t('manage.runRoutine')}
+              </SetButton>
+            )}
             <SetButton
               variant="ghost"
               onClick={() => {

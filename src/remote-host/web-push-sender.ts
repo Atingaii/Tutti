@@ -5,6 +5,7 @@
 // subscription is gone ends it. The log says which device and why, never the content or the
 // subscription.
 
+import { setTimeout as delay } from 'node:timers/promises'
 import { logDevicePush } from '@shared/log/requests'
 import { MAX_PUSH_BODY_TEXT, MAX_PUSH_TITLE, pushTag, type PushContent } from '@shared/remote/push'
 import { decodeRelayBytes, type RelayKey } from '@shared/remote/relay'
@@ -53,19 +54,18 @@ interface Entry {
   job: WebAlert
   /** 推送入队时刻（毫秒），用于统计从入队到推送服务接收的总耗时。 */
   queuedAt: number
-  cancelled: boolean
+  abort: AbortController
 }
 
 type Failure = { retry: true; afterMs: number | null; reason: string } | { retry: false }
 
 export class WebPushSender {
   private readonly queues = new Map<string, Entry[]>()
-  private readonly running = new Set<string>()
+  private readonly active = new Map<string, Entry>()
   private readonly retry: PushRetry
   private readonly now: () => number
   private readonly fetch: typeof fetch
   private stopped = false
-  private readonly timers = new Set<NodeJS.Timeout>()
 
   constructor(private readonly options: WebPushSenderOptions) {
     this.retry = { ...RETRY, ...options.retry }
@@ -75,39 +75,47 @@ export class WebPushSender {
 
   send(job: WebAlert): void {
     if (this.stopped || !this.options.device(job.deviceId)) return
+    this.cancel(job.deviceId, job.subject)
     const queue = this.queues.get(job.deviceId) ?? []
-    for (const entry of queue) if (entry.job.subject === job.subject) entry.cancelled = true
-    queue.push({ job, queuedAt: this.now(), cancelled: false })
+    queue.push({ job, queuedAt: this.now(), abort: new AbortController() })
     this.queues.set(job.deviceId, queue)
     void this.run(job.deviceId)
+  }
+
+  cancel(deviceId: string, subject: string): void {
+    const active = this.active.get(deviceId)
+    if (active?.job.subject === subject) active.abort.abort()
+    for (const entry of this.queues.get(deviceId) ?? []) {
+      if (entry.job.subject === subject) entry.abort.abort()
+    }
   }
 
   /** Ends every wait; what is queued is dropped. */
   stop(): void {
     this.stopped = true
-    for (const timer of this.timers) clearTimeout(timer)
-    this.timers.clear()
+    for (const entry of this.active.values()) entry.abort.abort()
     this.queues.clear()
   }
 
   private async run(deviceId: string): Promise<void> {
-    if (this.running.has(deviceId)) return
-    this.running.add(deviceId)
+    if (this.active.has(deviceId)) return
     try {
       for (;;) {
         const entry = this.queues.get(deviceId)?.shift()
         if (!entry) break
-        if (!entry.cancelled) await this.deliver(deviceId, entry)
+        this.active.set(deviceId, entry)
+        await this.deliver(deviceId, entry)
       }
     } finally {
-      this.running.delete(deviceId)
+      this.active.delete(deviceId)
       if (this.queues.get(deviceId)?.length === 0) this.queues.delete(deviceId)
     }
   }
 
   private async deliver(deviceId: string, entry: Entry): Promise<void> {
+    const { signal } = entry.abort
     for (let attempt = 1; ; attempt++) {
-      if (entry.cancelled || this.stopped) return
+      if (signal.aborted || this.stopped) return
       const failure = await this.attempt(deviceId, entry, attempt).catch(
         (error: unknown): Failure => ({
           retry: true,
@@ -115,7 +123,7 @@ export class WebPushSender {
           reason: (error as Error)?.name === 'TimeoutError' ? 'no answer' : 'unreachable',
         }),
       )
-      if (!failure?.retry) return
+      if (!failure?.retry || signal.aborted) return
       if (attempt >= this.retry.attempts) {
         this.options.log(
           'warn',
@@ -124,19 +132,11 @@ export class WebPushSender {
         return
       }
       const backoff = Math.min(this.retry.maxMs, this.retry.firstMs * 2 ** (attempt - 1))
-      await this.wait(Math.min(this.retry.maxMs, failure.afterMs ?? backoff))
+      await delay(Math.min(this.retry.maxMs, failure.afterMs ?? backoff), undefined, {
+        ref: false,
+        signal,
+      }).catch(() => {})
     }
-  }
-
-  private wait(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.timers.delete(timer)
-        resolve()
-      }, ms)
-      timer.unref?.()
-      this.timers.add(timer)
-    })
   }
 
   /** One try: null once the push service took it, or why not. */
@@ -159,6 +159,7 @@ export class WebPushSender {
     }
     const tag = await pushTag(devicePublicKey, this.options.hostId, job.subject)
     const payload = await this.payload(job, tag, device.details, p256dh)
+    if (entry.abort.signal.aborted) return { retry: false }
     if (!payload) {
       this.options.log('warn', `A notification for device ${deviceId} is too long to send`)
       return { retry: false }

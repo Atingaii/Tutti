@@ -1,11 +1,22 @@
 import { useMemo, type ReactElement, type ReactNode } from 'react'
-import { MoreHorizontalIcon, PencilEdit02Icon } from '@hugeicons/core-free-icons'
+import {
+  Cancel01Icon,
+  Home01Icon,
+  MoreHorizontalIcon,
+  PencilEdit02Icon,
+} from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { SidebarPage } from '@shared/settings'
 import { isHiddenSidebarPageActive, partitionSidebarPages } from '@shared/sidebar-nav-hidden'
 import { newSession, resolveCurrentNewSessionDraft } from '@renderer/app/actions'
 import type { AppShellProps, ShellNavItem } from '@renderer/components/affect/app-shell'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@renderer/components/ui/context-menu'
 import { useOverviewBadge } from '@renderer/features/overview/use-overview'
 import { useRemoteDesktopAvailability } from '@renderer/features/remote-desktop/remote-desktop-availability'
 import {
@@ -15,7 +26,9 @@ import {
 } from '@renderer/features/routines/model'
 import { useShownRoutines } from '@renderer/features/routines/window-routines'
 import { useHasSessionDraft } from '@renderer/features/session/composer/drafts'
+import { MenuGlyph } from '@renderer/features/shell/glyph'
 import { formatShortcut } from '@renderer/lib/platform'
+import { clearDailyBot, openDailyBot, useDailyBotShortcut } from '@renderer/stores/daily-bot'
 import { usePendingSession } from '@renderer/stores/pending-sessions'
 import { useProjectsStore } from '@renderer/stores/projects'
 import { useSessionsStore } from '@renderer/stores/sessions'
@@ -43,6 +56,9 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
   const { t } = useTranslation('sidebar')
   const { t: tu } = useTranslation('usage')
   const { t: trd } = useTranslation('remoteDesktop')
+  const { t: tb } = useTranslation('bots')
+  const dailyBot = useDailyBotShortcut()
+  const dailyBotLabel = tb('dailyBot.title')
   const labels = {
     newSession: t('nav.newSession'),
     more: t('nav.more'),
@@ -128,6 +144,28 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
       ariaLabel: hasNewSessionDraft ? `${labels.newSession} — ${t('row.draftTooltip')}` : undefined,
       wrap: (row) => <NavMenu row={row} tooltip={newSessionTooltip} />,
     },
+    ...(dailyBot
+      ? [
+          {
+            label: dailyBotLabel,
+            icon: Home01Icon,
+            ariaLabel: dailyBot.name
+              ? tb('dailyBot.openNamed', { name: dailyBot.name })
+              : tb('dailyBot.open'),
+            wrap: (row: ReactElement) => (
+              <ContextMenu>
+                <ContextMenuTrigger render={row} />
+                <ContextMenuContent>
+                  <ContextMenuItem onClick={() => clearDailyBot()}>
+                    <MenuGlyph icon={Cancel01Icon} />
+                    {tb('dailyBot.clear')}
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            ),
+          },
+        ]
+      : []),
     ...visiblePages.map((page) => ({
       label: labels[page],
       icon: PAGE_ICON[page],
@@ -158,6 +196,7 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
     active: moreActive ? labels.more : active ? labels[active] : undefined,
     onNavigate: (label) => {
       if (label === labels.newSession) return newSession()
+      if (dailyBot && label === dailyBotLabel) return void openDailyBot()
       const page = order.find((p) => availablePage(p) && labels[p] === label)
       if (page) OPEN_PAGE[page]()
     },

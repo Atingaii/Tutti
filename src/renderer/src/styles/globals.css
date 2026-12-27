@@ -719,6 +719,7 @@ span[data-slot='spinner'] {
     --tw-exit-scale: 1 !important;
     --tw-enter-rotate: 0 !important;
     --tw-exit-rotate: 0 !important;
+    transition-duration: 0ms !important;
   }
   .animate-pulse,
   .animate-spin,
@@ -809,21 +810,26 @@ span[data-slot='spinner'] {
   }
 }
 
-/* Theme no-motion switch (--motion-none: on) disables movement and looping animations. */
-@container style(--motion-none: on) {
-  *,
-  ::before,
-  ::after {
-    --tw-enter-translate-x: 0 !important;
-    --tw-enter-translate-y: 0 !important;
-    --tw-exit-translate-x: 0 !important;
-    --tw-exit-translate-y: 0 !important;
-    --tw-enter-scale: 1 !important;
-    --tw-exit-scale: 1 !important;
-    --tw-enter-rotate: 0 !important;
-    --tw-exit-rotate: 0 !important;
-    transition-duration: 0ms !important;
+/* The OS rule already resets every transform and transition. Only consult the theme's
+   per-element motion setting when the OS has left that choice to the app. */
+@media (prefers-reduced-motion: no-preference) {
+  @container style(--motion-none: on) {
+    *,
+    ::before,
+    ::after {
+      --tw-enter-translate-x: 0 !important;
+      --tw-enter-translate-y: 0 !important;
+      --tw-exit-translate-x: 0 !important;
+      --tw-exit-translate-y: 0 !important;
+      --tw-enter-scale: 1 !important;
+      --tw-exit-scale: 1 !important;
+      --tw-enter-rotate: 0 !important;
+      --tw-exit-rotate: 0 !important;
+      transition-duration: 0ms !important;
+    }
   }
+}
+@container style(--motion-none: on) {
   .animate-pulse,
   .animate-spin,
   .animate-attention,
@@ -855,6 +861,10 @@ span[data-slot='spinner'] {
 /* Pause infinite decorative animations while the page is hidden (minimized / another Space / hidden
    panel) or another app has the focus. */
 :root:is([data-page-hidden], [data-window-blurred]) {
+  & .ks-answer .ui-ansc[data-phase='writing'] .markdown-chunk[data-chunk-last] {
+    --ks-caret-play-state: paused;
+  }
+
   & .animate-pulse,
   & .motion-safe\:animate-pulse,
   & .motion-safe\:animate-ping,
@@ -863,34 +873,22 @@ span[data-slot='spinner'] {
   & .animate-breathe,
   & .shimmer,
   & [data-caret],
-  & [data-jump-dots] circle,
-  &
-    .ks-answer
-    .ui-ansc[data-phase='writing']
-    .markdown-chunk[data-chunk-last]
-    > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
-  &
-    .ks-answer
-    .ui-ansc[data-phase='writing']
-    .markdown-chunk[data-chunk-last]
-    > :is(ul, ol):last-child
-    > li:last-child::after,
+  & [data-jump-dots] circle[data-cell],
   & .ui-ansc__glint,
   & .ui-ansc__glint::after,
   & .ui-ansc__mark-big,
   & .ui-ansc__mark-small,
   & .ui-ansc__caret,
   & .ui-tcc__glint,
-  & .ui-tcc__glint > span,
   & .ui-tcc__spinner,
   & .ui-thinkc__glint,
   & .ui-thinkc__glint::after,
-  & .ui-thinkc__mark i,
+  & .ui-thinkc__mark,
   & .ui-thinkc__dot,
   & .ui-stc__glint,
   & .ui-stc__glint::after,
   & .ui-stc__pulse::after,
-  & .ui-stc__step-icon[data-status='active'] svg,
+  & .ui-stc__step-icon[data-status='active'],
   & .ui-cwc__glint,
   & .ui-cwc__glint::after,
   & .ui-cwc__spinner,
@@ -899,7 +897,6 @@ span[data-slot='spinner'] {
   & .ui-shm::after,
   & .ui-shm-text__glint,
   & .ui-shm-text__glint::after,
-  & .ui-shm-text__glint > span,
   & .tutti-host-mark__dot[data-state='connecting'],
   & .tutti-wave__front,
   & .tutti-wave__back,
@@ -917,6 +914,14 @@ span[data-slot='spinner'] {
   & .ui-gf-bleed {
     animation-play-state: paused !important;
   }
+}
+
+/* Scope window-driven invalidation to the containers of these animated children. */
+.ui-tcc__glint > span,
+.ui-thinkc__mark > i,
+.ui-stc__step-icon[data-status='active'] > svg,
+.ui-shm-text__glint > span {
+  animation-play-state: inherit !important;
 }
 
 /* Another color mode (lib/color-mode.ts): every color changes in the same frame, so elements' own

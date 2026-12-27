@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	maxLine     = 64 << 20
 	maxText     = 8 << 20
 	maxRecords  = 65536
 	sampleBytes = 1 << 20
@@ -43,12 +44,12 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) < 4 {
+	if len(os.Args) < 5 || os.Args[3] != "--bounded" {
 		return retry
 	}
 	start, e1 := strconv.ParseInt(os.Args[1], 10, 64)
 	end, e2 := strconv.ParseInt(os.Args[2], 10, 64)
-	mode := os.Args[3]
+	mode := os.Args[4]
 	if e1 != nil || e2 != nil || start < 0 || end < start {
 		return retry
 	}
@@ -62,8 +63,8 @@ func run() error {
 		return retry
 	}
 	var needles [][]byte
-	for _, arg := range os.Args[4:] {
-		if len(arg) == 0 || arg[len(arg)-1] != '"' || (mode == "session" && (len(arg) < 3 || arg[0] != '"')) {
+	for _, arg := range os.Args[5:] {
+		if len(arg) == 0 || len(arg) > 4096 || arg[len(arg)-1] != '"' || (mode == "session" && (len(arg) < 3 || arg[0] != '"')) {
 			return retry
 		}
 		needles = append(needles, []byte(arg))
@@ -77,7 +78,15 @@ func run() error {
 	default:
 		return retry
 	}
-	result, err := scan(io.NewSectionReader(file, start, end-start), start, end, mode, needles)
+	var discardFirst bool
+	if start > 0 {
+		var previous [1]byte
+		if _, err := file.ReadAt(previous[:], start-1); err != nil {
+			return err
+		}
+		discardFirst = previous[0] != '\n'
+	}
+	result, err := scan(io.NewSectionReader(file, start, end-start), start, end, mode, needles, discardFirst)
 	if err != nil {
 		return err
 	}
@@ -120,6 +129,9 @@ func skippedTime(line []byte) (time.Time, bool) {
 
 // Every literal ends in a quote. Search each payload once, even for several fields.
 func containsAny(line []byte, needles [][]byte) bool {
+	if len(needles) == 1 && !bytes.HasPrefix(needles[0], []byte{'"'}) {
+		return bytes.Contains(line, needles[0])
+	}
 	for start := 0; start < len(line); {
 		next := bytes.IndexByte(line[start:], '"')
 		if next < 0 {
@@ -194,7 +206,42 @@ func piMetadata(line []byte) []byte {
 	return line
 }
 
-func scan(input io.Reader, start, end int64, mode string, needles [][]byte) (*selection, error) {
+// Keep records that fit in the reply. For larger records, only their eligibility matters.
+func readLong(
+	reader *bufio.Reader,
+	part []byte,
+	ignore bool,
+	match func([]byte) bool,
+	overlap int,
+) (line []byte, size int64, matched bool, err error) {
+	var tail []byte
+	err = bufio.ErrBufferFull
+	for {
+		size += int64(len(part))
+		if !ignore && size <= maxLine+1 {
+			if size <= maxText+1 {
+				line = append(line, part...)
+			} else if !matched {
+				if line != nil {
+					matched = match(line)
+					tail = append(tail, line[max(0, len(line)-overlap):]...)
+					line = nil
+				}
+				if !matched {
+					edge := append(tail, part[:min(overlap, len(part))]...)
+					matched = match(edge) || match(part)
+					tail = append(tail[:0], part[max(0, len(part)-overlap):]...)
+				}
+			}
+		}
+		if err != bufio.ErrBufferFull {
+			return
+		}
+		part, err = reader.ReadSlice('\n')
+	}
+}
+
+func scan(input io.Reader, start, end int64, mode string, needles [][]byte, discardFirst bool) (*selection, error) {
 	result := &selection{Offset: start, Records: []record{}}
 	reader := bufio.NewReaderSize(input, 256<<10)
 	var latest time.Time
@@ -203,41 +250,54 @@ func scan(input io.Reader, start, end int64, mode string, needles [][]byte) (*se
 	if mode == "session" {
 		minRatio = 32
 	}
+	match := func(line []byte) bool {
+		if mode == "session" {
+			return sessionCandidate(line, needles)
+		}
+		return len(needles) == 0 || containsAny(line, needles)
+	}
+	overlap := 0
+	for _, needle := range needles {
+		width := len(needle) - 1
+		if mode == "session" {
+			width = (len(needle)-2)*6 + 2
+		}
+		overlap = max(overlap, width)
+	}
 	pos := start
 	for {
 		line, err := reader.ReadSlice('\n')
-		pos += int64(len(line))
+		size := int64(len(line))
 		var at time.Time
 		var skip bool
-		if mode == "codex" || mode == "timeline" {
+		if !discardFirst && (mode == "codex" || mode == "timeline") {
 			at, skip = skippedTime(line)
 		}
+		var matched bool
 		if err == bufio.ErrBufferFull {
-			var parts []byte
-			for err == bufio.ErrBufferFull {
-				if !skip {
-					if len(parts)+len(line) > maxText {
-						return nil, retry
-					}
-					parts = append(parts, line...)
-				}
-				line, err = reader.ReadSlice('\n')
-				pos += int64(len(line))
-			}
-			if !skip {
-				line = append(parts, line...)
-			}
+			line, size, matched, err = readLong(reader, line, skip || discardFirst, match, overlap)
 		}
+		pos += size
 		if err == io.EOF {
 			if pos != end {
 				return nil, retry
+			}
+			if discardFirst || size > maxLine {
+				result.Offset = pos
 			}
 			return result, nil
 		}
 		if err != nil {
 			return nil, err
 		}
+		if pos > end {
+			return nil, retry
+		}
 		result.Offset = pos
+		if discardFirst || size > maxLine+1 {
+			discardFirst = false
+			continue
+		}
 		if skip {
 			if mode == "timeline" && (result.Latest == "" || at.After(latest)) {
 				latest = at
@@ -245,15 +305,17 @@ func scan(input io.Reader, start, end int64, mode string, needles [][]byte) (*se
 			}
 			continue
 		}
+		if line == nil {
+			if matched {
+				return nil, retry
+			}
+			continue
+		}
 		line = line[:len(line)-1]
 		if len(line) == 0 {
 			continue
 		}
-		if mode == "session" {
-			if !sessionCandidate(line, needles) {
-				continue
-			}
-		} else if len(needles) > 0 && !containsAny(line, needles) {
+		if !match(line) {
 			continue
 		}
 		if len(line) > maxText || len(result.Records) >= maxRecords || !utf8.Valid(line) {

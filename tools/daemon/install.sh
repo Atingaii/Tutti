@@ -132,6 +132,58 @@ esac
 versions=$share/kettu/versions
 bin=$HOME/.local/bin
 link=$bin/kettu
+install_lock=$bin/.kettu-install.lock
+work=''
+target=''
+link_work=''
+staged=0
+keep_replaced=0
+
+keep_installation() {
+  keep_replaced=1
+  staged=0
+}
+rollback() {
+  staged=0
+  if [ -n "$target" ]; then
+    rm -rf "$target"
+    if [ -e "$work/replaced" ] || [ -L "$work/replaced" ]; then mv "$work/replaced" "$target"; fi
+  fi
+}
+cleanup() {
+  if [ "$staged" = 1 ]; then rollback; fi
+  if [ -n "$link_work" ]; then rm -rf "$link_work" || true; fi
+  if [ "$keep_replaced" = 1 ] && { [ -e "$work/replaced" ] || [ -L "$work/replaced" ]; }; then
+    recovery=$versions/.install-recovery.${work##*.}
+    if mv "$work" "$recovery"; then work=$recovery; fi
+    say "The previous installation is saved in $work/replaced" >&2
+  elif [ -n "$work" ]; then
+    rm -rf "$work"
+  fi
+}
+
+# The link identifies the installation even if concurrent shells use different XDG paths.
+mkdir -p "$bin" || fail "Could not create $bin; nothing was installed"
+if ! mkdir "$install_lock" 2>/dev/null; then
+  if [ -d "$install_lock" ]; then
+    fail "Another installation is running. If it was interrupted, remove the empty $install_lock directory once the installer has stopped"
+  fi
+  fail "Could not lock the installation at $install_lock"
+fi
+finish() {
+  status=$?
+  set +e
+  (set -e; cleanup)
+  cleanup_status=$?
+  # Offline installers may have a minimal PATH. Only remove an empty lock.
+  command -p rmdir "$install_lock" || cleanup_status=1
+  if [ "$status" = 0 ]; then status=$cleanup_status; fi
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # A link of ours, or nothing: another program's kettu stays where it is.
 previous=''
@@ -159,22 +211,6 @@ fi
 mkdir -p "$versions"
 # Unpacked beside the versions, so the package moves into place with a rename.
 work=$(mktemp -d "$versions/.install.XXXXXX")
-target=''
-staged=0
-rollback() {
-  staged=0
-  if [ -n "$target" ]; then
-    rm -rf "$target"
-    if [ -e "$work/replaced" ] || [ -L "$work/replaced" ]; then mv "$work/replaced" "$target"; fi
-  fi
-}
-cleanup() {
-  if [ "$staged" = 1 ]; then rollback; fi
-  rm -rf "$work"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 file=kettu-daemon-$os-$arch.tar.gz
 # Set, even to nothing, the checksums are the caller's, who verified them; an empty list names no
@@ -236,13 +272,21 @@ use_local_package() {
 # checks the package, or sets why not.
 fetch() {
   has_fallback=${2:-0}
+  releases_base=$1
+  while [ "$releases_base" != "${releases_base%/}" ]; do
+    releases_base=${releases_base%/}
+  done
+  if [ -z "$releases_base" ]; then
+    why='The release URL has no base'
+    return 1
+  fi
   if [ -n "$wanted" ]; then
-    from=$1/download/v$wanted
+    from=$releases_base/download/v$wanted
   else
-    from=$1/latest/download
+    from=$releases_base/latest/download
   fi
   rm -f "$work/$file"
-  say "Downloading $file from $1"
+  say "Downloading $file from $releases_base"
   if ! download "$from/$file" "$work/$file" "$has_fallback"; then
     rm -f "$work/$file"
     why="Could not download $from/$file"
@@ -300,10 +344,10 @@ if [ -n "$wanted" ] && [ "$version" != "$wanted" ]; then
 fi
 
 activate() {
-  mkdir -p "$bin"
-  ln -s "$target/bin/kettu" "$work/link"
-  mv -f "$work/link" "$link"
-  staged=0
+  keep_installation
+  if ! mv -f "$link_work/link" "$link"; then
+    fail "The daemon is installed in $target, but could not update $link. Fix access to $bin and run the installer again"
+  fi
   keep_previous=''
   if [ -n "$previous" ] && [ "$previous" != "$target" ]; then
     keep_previous=$previous
@@ -327,6 +371,7 @@ activate() {
       esac
     done
   fi
+  keep_replaced=0
 }
 
 say_installed() {
@@ -362,6 +407,10 @@ if [ -n "$previous" ]; then
     previous_version=$(basename "$previous")
   fi
 fi
+link_work=$(mktemp -d "$bin/.kettu-link.XXXXXX") ||
+  fail "Could not write in $bin; nothing was installed"
+ln -s "$target/bin/kettu" "$link_work/link" ||
+  fail "Could not prepare $link; nothing was installed"
 before_status=''
 if [ "$service" = 1 ] && [ -n "$previous" ] && [ -x "$link" ]; then
   before_status=$("$link" status 2>/dev/null | sed -n '1p' || true)
@@ -386,7 +435,8 @@ if [ "$service" = 1 ]; then
       export DBUS_SESSION_BUS_ADDRESS
     fi
   fi
-  # Set up the service before switching ~/.local/bin/kettu so a failed upgrade rolls back cleanly.
+  # The service can bind to the new package before its install command returns.
+  keep_installation
   if "$target/bin/kettu" service install; then
     activate
     say_installed

@@ -8,6 +8,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SyncKeyHandoffEnvelope, SyncPeerChangeNotification } from '@shared/config-sync'
 import { generateKeyPair } from '@shared/remote/noise'
+import type { MuxStream } from '@shared/remote/stream-mux'
 import { generateMasterKey, masterKeyFingerprint } from '../main/sync/crypto'
 import { ActivityLog } from './activity'
 import { HostClient } from './client'
@@ -17,6 +18,7 @@ import { HostStore } from './hosts'
 import { PairingCodes } from './pairing'
 import { RemoteServer } from './server'
 import {
+  DataLaneSyncPeerNotifier,
   SyncRelayService,
   type SyncKeyHandoffConfirmRequest,
   type SyncRelayServiceOptions,
@@ -145,6 +147,56 @@ async function setupSyncEnv(
 }
 
 describe('在线配置同步对端热推中继 (core:sync notify)', () => {
+  it.each(['write', 'end'])(
+    'settles sync notify when local transport %s takes too long',
+    async (phase) => {
+      const pending = Promise.withResolvers<void>()
+      const cancel = vi.fn(async () => {})
+      const onDeliveryError = vi.fn()
+      const notifier = new DataLaneSyncPeerNotifier({
+        listPeerHostIds: () => ['test-host'],
+        openDataStream: async () =>
+          ({
+            write: async () => {
+              if (phase === 'write') await pending.promise
+            },
+            end: async () => {
+              if (phase === 'end') await pending.promise
+            },
+            onData: () => () => {},
+            onEnd: () => () => {},
+            onClose: () => () => {},
+            cancel,
+          }) as unknown as MuxStream,
+        timeoutMs: 25,
+        onDeliveryError,
+      })
+      let settled = false
+      const sent = notifier
+        .notify({
+          accountId: 'test-account',
+          sourceDeviceId: 'test-device',
+          vaultGeneration: 1,
+          sentAt: Date.now(),
+          changes: [],
+        })
+        .then(() => {
+          settled = true
+        })
+      try {
+        await vi.waitFor(() => expect(settled).toBe(true), { timeout: 250 })
+        expect(onDeliveryError).toHaveBeenCalledWith(
+          'test-host',
+          expect.objectContaining({ code: 'timeout' }),
+        )
+        expect(cancel).toHaveBeenCalledTimes(1)
+      } finally {
+        pending.resolve()
+        await sent
+      }
+    },
+  )
+
   it('经真实 Data Lane 将含密文条目的变更通知送达在线对端订阅者', async () => {
     const env = await setupSyncEnv()
     const received: SyncPeerChangeNotification[] = []

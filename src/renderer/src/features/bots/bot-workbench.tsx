@@ -209,6 +209,7 @@ import { useBotChannels } from './bot-page-model'
 import { BotProfileColumn } from './bot-panel'
 import { BotColumnResizer } from './bot-panel-resizer'
 import { useBotColumnCounts } from './bot-task-extras'
+import { BotWorkDigest } from './bot-work-digest'
 import { BotWorkRecord } from './bot-work-record'
 import { BotLockedComposer, BotStateBanner } from './bot-state-banner'
 import { ChannelMark } from './channel-mark'
@@ -707,6 +708,12 @@ export default function BotWorkbench({ botId }: { botId: string }) {
         sessionId={chatSessionId}
         awayBar={awayBar}
         lockedBar={lockedBar}
+        aboveComposer={
+          bot.coordination?.enabled &&
+          isBotDefaultChat(bot, chat) && (
+            <BotWorkDigest bot={bot} sessionId={chatSessionId} offline={offline} />
+          )
+        }
         header={
           <>
             {topBar}

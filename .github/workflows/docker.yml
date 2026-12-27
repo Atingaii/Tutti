@@ -44,14 +44,27 @@ jobs:
             echo "'$version' is not X.Y.Z" >&2
             exit 1
           fi
-          # An earlier release published again must not take latest back.
+          # A replay or a prerelease must never move a stable tag backward.
+          minor="${version%.*}"
+          current=false
           latest=false
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$version" ]; then
-            latest=true
+          if tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name'); then
+            newest=$(awk -F. -v prefix="v$minor" 'NF == 3 && $1 "." $2 == prefix && $3 ~ /^[0-9]+$/ { print $0 }' \
+              <<< "$tags" | sort -V | tail -n 1)
+            if [ "$newest" = "v$version" ]; then
+              current=true
+              if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "v$version" ]; then
+                latest=true
+              fi
+            fi
+          else
+            echo "::warning::Release list unavailable. Publishing only the exact version."
           fi
           {
             echo "version=$version"
-            echo "minor=${version%.*}"
+            echo "minor=$minor"
+            echo "current=$current"
             echo "latest=$latest"
           } >> "$GITHUB_OUTPUT"
       - id: meta
@@ -61,7 +74,7 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=${{ steps.version.outputs.version }}
-            type=raw,value=${{ steps.version.outputs.minor }}
+            type=raw,value=${{ steps.version.outputs.minor }},enable=${{ steps.version.outputs.current }}
             type=raw,value=latest,enable=${{ steps.version.outputs.latest }}
           labels: |
             org.opencontainers.image.title=Tutti daemon

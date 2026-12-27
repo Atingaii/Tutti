@@ -4,7 +4,13 @@ import type { AddressInfo } from 'node:net'
 import tls from 'node:tls'
 import { afterEach, describe, expect, it } from 'vitest'
 import { encodeRelayBytes, MAX_RELAY_MESSAGE } from '@shared/remote/relay'
-import { PinMismatch, certificatePin, openRelaySocket, relayRequest } from './relay-net'
+import {
+  PinMismatch,
+  certificatePin,
+  createPinnedRelayFetch,
+  openRelaySocket,
+  relayRequest,
+} from './relay-net'
 
 // A self-signed P-256 certificate, made here so the test holds no key: DER by hand.
 function der(tag: number, ...parts: Buffer[]): Buffer {
@@ -63,8 +69,10 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => new Promise((done) => s.close(done))))
 })
 
-/** A TLS server that answers any HTTP request with 204 and keeps the connection. */
-async function server(credentials: { key: string; cert: string }): Promise<Server> {
+async function server(
+  credentials: { key: string; cert: string },
+  reply = 'HTTP/1.1 204 No Content\r\nConnection: keep-alive\r\n\r\n',
+): Promise<Server> {
   const received: Buffer[] = []
   const s = tls.createServer(credentials, (socket) => {
     sockets.add(socket)
@@ -74,7 +82,7 @@ async function server(credentials: { key: string; cert: string }): Promise<Serve
       text += data.toString('latin1')
       while (text.includes('\r\n\r\n')) {
         text = text.slice(text.indexOf('\r\n\r\n') + 4)
-        socket.write('HTTP/1.1 204 No Content\r\nConnection: keep-alive\r\n\r\n')
+        socket.write(reply)
       }
     })
     socket.on('error', () => {})
@@ -107,6 +115,24 @@ describe('a relay at an IP address, reached by its pin', () => {
 
   it('pins the SHA-256 of the certificate’s SubjectPublicKeyInfo', () => {
     expect(certificatePin(new X509Certificate(credentials.cert))).toBe(pin)
+  })
+
+  it('checks pinned sync response length before waiting for the body', async () => {
+    const s = await server(credentials, 'HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\n\r\n')
+    const read = createPinnedRelayFetch(pin)
+    await expect(
+      read('https://127.0.0.1:' + s.port + '/', { signal: AbortSignal.timeout(1500) }),
+    ).rejects.toThrow(/too long/)
+  })
+
+  it('keeps pinned binary response bytes and respects a cancelled request', async () => {
+    const s = await server(credentials, 'HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na\0b')
+    const url = 'https://127.0.0.1:' + s.port + '/'
+    const read = createPinnedRelayFetch(pin)
+    await expect(read(new Request(url, { signal: AbortSignal.abort() }))).rejects.toThrow()
+    expect(s.received).toHaveLength(0)
+    const response = await read(url)
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(Uint8Array.of(97, 0, 98))
   })
 
   it('takes a self-signed certificate whose key is the pinned one', async () => {

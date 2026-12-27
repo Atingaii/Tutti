@@ -1,4 +1,6 @@
 import { create } from 'zustand'
+import type { RetrySwitchAgentParams } from '@shared/agent-host'
+import type { PendingProviderSwitch } from '@shared/agent-providers'
 import type { AgentId, SessionProviderView } from '@shared/thread'
 import type { OptionValues } from '@renderer/stores/agent-options'
 
@@ -13,12 +15,67 @@ export interface PendingSwitch {
   provider?: SessionProviderView | null
 }
 
-interface AgentSwitchStore {
-  /** By session id. */
-  pending: Record<string, PendingSwitch>
+export interface PendingProviderHandoff extends PendingProviderSwitch {
+  mode: 'handoff'
+  officialModelValue?: string
 }
 
-export const useAgentSwitchStore = create<AgentSwitchStore>(() => ({ pending: {} }))
+// Sending, answering a card and retrying must hand the host the same selection.
+export function handoffParams(
+  selection: PendingSwitch | PendingProviderHandoff,
+  currentAgent: AgentId | undefined,
+  modelOptionId: string | undefined,
+  language: string,
+): RetrySwitchAgentParams | null {
+  const locale = language ? { language } : {}
+  if ('agentId' in selection) {
+    const { agentId, values, provider, summarize } = selection
+    return {
+      agentId,
+      ...(Object.keys(values).length ? { options: values } : {}),
+      ...(provider !== undefined ? { provider } : {}),
+      ...(summarize ? { summarize: true } : {}),
+      ...locale,
+    }
+  }
+
+  if (!currentAgent) return null
+  const { target, officialModelValue } = selection
+  if (target.kind === 'provider') {
+    const { providerId, protocol, model } = target
+    return { agentId: currentAgent, provider: { providerId, protocol, model }, ...locale }
+  }
+  if (officialModelValue && !modelOptionId) return null
+  return {
+    agentId: currentAgent,
+    provider: null,
+    ...(officialModelValue && modelOptionId
+      ? { options: { [modelOptionId]: officialModelValue } }
+      : {}),
+    ...locale,
+  }
+}
+
+interface AgentSwitchStore {
+  /** By session id. */
+  pending: Partial<Record<string, PendingSwitch>>
+  providers: Partial<Record<string, PendingProviderHandoff>>
+}
+
+export const useAgentSwitchStore = create<AgentSwitchStore>(() => ({ pending: {}, providers: {} }))
+
+export function setPendingProviderHandoff(
+  sessionId: string,
+  next: PendingProviderHandoff | null,
+): void {
+  useAgentSwitchStore.setState((state) => {
+    if ((state.providers[sessionId] ?? null) === next) return state
+    const providers = { ...state.providers }
+    if (next) providers[sessionId] = next
+    else delete providers[sessionId]
+    return { providers }
+  })
+}
 
 export function setPendingSwitch(sessionId: string, next: PendingSwitch | null): void {
   useAgentSwitchStore.setState((s) => {

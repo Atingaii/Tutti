@@ -3,14 +3,24 @@ import { constants, type Stats } from 'node:fs'
 import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util'
+import { ARTIFACT_ENTRY } from '@shared/artifact-files'
+import {
+  BOT_RESULT_PREVIEW_LIMIT,
+  botMaterialKey,
+  type BotMaterial,
+  type BotMaterialReference,
+  type BotResultBatch,
+} from '@shared/bot-delivery'
 import type { BotEvidence, BotProof } from '@shared/bot-review'
 import type { BotSessionRef } from '@shared/bots'
 import { redactLogText } from '@shared/log/process-log'
 import { TOOL_OUTPUT_LIMIT, type ThreadEntry, type ToolEntry } from '@shared/thread'
+import type { ArtifactStore } from '../artifacts/store'
 import { createExec } from '../git/exec'
 import { canonicalizePath, isAbsolutePath, isInside, pathKey, samePath } from '../paths'
 import type { SessionManager } from '../sessions'
 import { PAGE_LIMIT } from '../threads/model'
+import type { BotDeliveryReport } from './delivery'
 
 type Query = Pick<BotProof, 'sessionId' | 'requestId' | 'project' | 'hostId'> & {
   botId: string
@@ -20,6 +30,9 @@ type Query = Pick<BotProof, 'sessionId' | 'requestId' | 'project' | 'hostId'> & 
 const MAX_FILES = 8192
 const MAX_BYTES = 64 * 1024 * 1024
 const MAX_DOCUMENT = 256 * 1024
+const MAX_RESULT_BYTES = 4 * 1024 * 1024
+const MAX_RESULT_ARTIFACT_FILES = 128
+type CapturePreview = (bytes: Buffer, truncated: boolean, fingerprint: string) => void
 const { platform } = process
 
 function owns(bot: BotSessionRef | null | undefined, query: Query, callerId: string | null) {
@@ -74,6 +87,227 @@ function target(sessions: SessionManager, query: Query, callerId: string | null)
 
 function digest(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function resultSession(sessions: SessionManager, sessionId: string, callerId: string | null) {
+  const ref = sessions.botRefOf(sessionId)
+  if (
+    !ref?.requestId ||
+    ref.sourceKind !== 'main' ||
+    ref.role !== 'work' ||
+    (ref.homeHostId ?? null) !== callerId
+  )
+    return null
+  const session = sessions.summary(sessionId)
+  if (
+    session.id !== sessionId ||
+    session.origin !== 'bot_work' ||
+    session.missing ||
+    !isDeepStrictEqual(ref, session.bot) ||
+    session.agentWorktree ||
+    (session.worktree && (session.worktree.repositories?.length || session.worktree.kept?.length))
+  )
+    return null
+  const root = sessions.sessionFolder(sessionId)
+  if (!root || !path.isAbsolute(root)) return null
+  return {
+    requestId: ref.requestId,
+    project: session.projectPath,
+    root,
+    worktree: session.worktree?.branch ?? undefined,
+  }
+}
+
+async function resultFile(
+  root: string,
+  material: Extract<BotMaterialReference, { kind: 'file' }>,
+  preview?: CapturePreview,
+): Promise<BotMaterial> {
+  const file = path.join(root, material.path)
+  try {
+    if (!isInside(file, root, platform) || !samePath(await canonical(root), root, platform))
+      return { ...material, state: 'unverified' }
+    const stat = await statIfPresent(file)
+    if (!stat) return { ...material, state: 'missing' }
+    if (!stat.isFile() || !samePath(await canonical(file), file, platform))
+      return { ...material, state: 'unverified' }
+    if (stat.size > MAX_RESULT_BYTES) return { ...material, state: 'too_large' }
+    const handle = await open(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    )
+    try {
+      const before = stamp(stat)
+      if (stamp(await handle.stat()) !== before) return { ...material, state: 'changed' }
+      const hash = createHash('sha256')
+      const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, stat.size))
+      const sample = preview ? Buffer.alloc(Math.min(stat.size, BOT_RESULT_PREVIEW_LIMIT)) : null
+      for (let left = stat.size; left > 0;) {
+        const { bytesRead } = await handle.read(buffer, 0, Math.min(left, buffer.length), null)
+        if (!bytesRead) return { ...material, state: 'changed' }
+        hash.update(buffer.subarray(0, bytesRead))
+        const offset = stat.size - left
+        if (sample && offset < sample.length)
+          buffer.copy(sample, offset, 0, Math.min(bytesRead, sample.length - offset))
+        left -= bytesRead
+      }
+      const after = await statIfPresent(file)
+      if (!after || stamp(after) !== before || !samePath(await canonical(file), file, platform))
+        return { ...material, state: 'changed' }
+      const fingerprint = hash.digest('hex')
+      if (sample) preview?.(sample, stat.size > sample.length, fingerprint)
+      return { ...material, state: 'available', fingerprint }
+    } finally {
+      await handle.close()
+    }
+  } catch (cause) {
+    return {
+      ...material,
+      state: (cause as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable',
+    }
+  }
+}
+
+async function resultMaterial(
+  store: Pick<ArtifactStore, 'get' | 'content'>,
+  source: Pick<BotResultBatch, 'sessionId' | 'project' | 'root'>,
+  ref: BotMaterialReference,
+  preview?: CapturePreview,
+): Promise<BotMaterial> {
+  if (ref.kind === 'file')
+    return resultFile(
+      source.root,
+      ref,
+      /\.(?:md|mdx|rst|adoc|txt|csv|json|html?|log)$/i.test(ref.path) ? preview : undefined,
+    )
+  try {
+    const found = await store.get(ref.id, { project: source.project, version: ref.version })
+    if (found.artifact.deletedAt !== null) return { ...ref, state: 'missing' }
+    if (
+      found.version.version !== ref.version ||
+      found.version.author !== source.sessionId ||
+      !samePath(found.artifact.project, source.project, platform)
+    )
+      return { ...ref, state: 'unverified' }
+    if (found.files.length > MAX_RESULT_ARTIFACT_FILES) return { ...ref, state: 'too_large' }
+    const content = await store.content(ref.id, ref.version)
+    if (
+      content.version !== ref.version ||
+      !content.files.length ||
+      content.files.length !== found.files.length
+    )
+      return { ...ref, state: 'unverified' }
+    for (const file of content.files) {
+      const stat = await statIfPresent(file.file)
+      if (!stat) return { ...ref, state: 'missing' }
+      if (!stat.isFile() || stat.size !== file.size) return { ...ref, state: 'unreadable' }
+    }
+    if (preview && !found.type) {
+      const entry = content.files.find((file) => file.path === ARTIFACT_ENTRY)
+      const expected = found.files.find((file) => file.path === ARTIFACT_ENTRY)?.hash
+      if (entry && expected && entry.size <= MAX_RESULT_BYTES) {
+        const captured = await resultFile(
+          path.dirname(entry.file),
+          {
+            kind: 'file',
+            role: ref.role,
+            path: path.basename(entry.file),
+          },
+          (bytes, truncated, fingerprint) => {
+            if (fingerprint === expected) preview(bytes, truncated, content.key)
+          },
+        )
+        if (captured.state !== 'available' || captured.fingerprint !== expected)
+          return { ...ref, state: captured.state === 'available' ? 'changed' : captured.state }
+      }
+    }
+    const title = found.artifact.title.replace(/\s+/g, ' ').trim().slice(0, 200)
+    return { ...ref, state: 'available', fingerprint: content.key, ...(title ? { title } : {}) }
+  } catch (cause) {
+    const code = (cause as { code?: unknown }).code
+    return { ...ref, state: code === 'not_found' || code === 'deleted' ? 'missing' : 'unreadable' }
+  }
+}
+
+export async function recordBotResult(
+  sessions: SessionManager,
+  store: Pick<ArtifactStore, 'get' | 'content'>,
+  sessionId: string,
+  callerId: string | null,
+  report: BotDeliveryReport,
+  revision: number,
+  reportedAt: number,
+): Promise<BotResultBatch | null> {
+  const source = resultSession(sessions, sessionId, callerId)
+  if (!source || !report.materials?.length) return null
+  const batch = { ...source, sessionId, revision, reportedAt, checks: report.checks }
+  const materials = await Promise.all(
+    report.materials.map((ref) => resultMaterial(store, batch, ref)),
+  )
+  return isDeepStrictEqual(source, resultSession(sessions, sessionId, callerId))
+    ? { ...batch, materials }
+    : null
+}
+
+export async function recheckBotResult(
+  sessions: SessionManager,
+  store: Pick<ArtifactStore, 'get' | 'content'>,
+  batch: BotResultBatch,
+  callerId: string | null,
+  materialKey?: string,
+): Promise<BotResultBatch> {
+  const { requestId, project, root, worktree, sessionId } = batch
+  const source = resultSession(sessions, sessionId, callerId)
+  const matches =
+    source && source.requestId === requestId && samePath(source.project, project, platform)
+  let preview: BotResultBatch['preview']
+  const materials = matches
+    ? await Promise.all(
+        batch.materials.map(async (previous): Promise<BotMaterial> => {
+          if (
+            previous.kind === 'file' &&
+            (!samePath(source.root, root, platform) || source.worktree !== worktree)
+          )
+            return { ...previous, state: 'missing' }
+          const current = await resultMaterial(
+            store,
+            batch,
+            previous,
+            materialKey && materialKey === botMaterialKey(previous)
+              ? (bytes, truncated, fingerprint) => {
+                  if (previous.fingerprint !== fingerprint || bytes.includes(0)) return
+                  try {
+                    const text = redactLogText(
+                      new TextDecoder('utf-8', { fatal: true }).decode(bytes, {
+                        stream: truncated,
+                      }),
+                    )
+                    preview = {
+                      key: materialKey,
+                      text: text.slice(0, BOT_RESULT_PREVIEW_LIMIT),
+                      truncated: truncated || text.length > BOT_RESULT_PREVIEW_LIMIT,
+                    }
+                  } catch {
+                    return
+                  }
+                }
+              : undefined,
+          )
+          if (current.state !== 'available') return { ...previous, state: current.state }
+          if (!previous.fingerprint) return { ...previous, state: 'unverified' }
+          return {
+            ...previous,
+            state: current.fingerprint === previous.fingerprint ? 'available' : 'changed',
+          }
+        }),
+      )
+    : null
+  if (materials && isDeepStrictEqual(source, resultSession(sessions, sessionId, callerId)))
+    return { ...batch, materials, ...(preview ? { preview } : {}) }
+  return {
+    ...batch,
+    materials: batch.materials.map((material) => ({ ...material, state: 'unverified' })),
+  }
 }
 
 async function canonical(file: string): Promise<string> {
@@ -546,6 +780,7 @@ function checks(
   let sent: string | undefined
   let followUp: string | undefined
   let at: number | undefined
+  let truncated = false
   for (const entry of entries) {
     if (entry.kind === 'user') {
       turn.length = 0
@@ -605,9 +840,15 @@ function checks(
       if (started === null) continue
       const output = outputOf(entry)
       if (output) turn.push({ tool: entry, promptId, at: started, output })
+      else if (
+        entry.content.some(
+          (item) => item.type === 'markdown' && item.markdown.length > TOOL_OUTPUT_LIMIT,
+        )
+      )
+        truncated = true
     }
   }
-  return { candidates: tools.slice(-64), followUp }
+  return { candidates: tools.slice(-64), followUp, truncated: truncated || tools.length > 64 }
 }
 
 export async function readBotProof(
@@ -633,7 +874,7 @@ export async function readBotProof(
       snapshot.entries.length > PAGE_LIMIT
     )
       return null
-    const { candidates, followUp } = checks(
+    const { candidates, followUp, truncated } = checks(
       snapshot.entries,
       query,
       callerId,
@@ -648,6 +889,11 @@ export async function readBotProof(
     const tree = await workspace(source.root, await canonical(project), source.branch, documents)
     if (!tree || !isDeepStrictEqual(source, target(sessions, query, callerId))) return null
     const { version } = tree
+    const missingStart =
+      snapshot.older != null &&
+      !snapshot.entries.some(
+        (entry) => entry.kind === 'user' && entry.at !== undefined && entry.at <= query.since,
+      )
     const evidence: BotEvidence[] = []
     for (const { tool, promptId, at, output } of candidates) {
       if (tree.latest > at) continue
@@ -699,6 +945,7 @@ export async function readBotProof(
       hostId,
       version,
       evidence,
+      ...(truncated || missingStart ? { coverage: 'truncated' as const } : {}),
       ...(followUp ? { followUp } : {}),
     }
   } catch {

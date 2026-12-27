@@ -12,6 +12,12 @@
     "cancelled": "Cancelled"
   },
   "drawing": {
+    "timedOut": "The image request timed out",
+    "network": "Could not connect to the image service",
+    "credits": "Not enough credits",
+    "none": "No images were generated ({{count}} requested)",
+    "details": "View step",
+    "showAll": "Show all {{count}} images",
     "make": "Generate image",
     "making": "Generating image",
     "made_one": "Generated {{count}} image",

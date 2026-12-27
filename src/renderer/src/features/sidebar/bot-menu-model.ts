@@ -26,6 +26,7 @@ export const BOT_SIDEBAR_DENSITIES: readonly BotSidebarDensity[] = [
 /** 侧边栏 Bot 行的菜单项标识。 */
 export type BotMenuItem =
   | 'newChat'
+  | 'dailyBot'
   | 'edit'
   | 'toggleChats'
   | 'rowSize'
@@ -36,6 +37,7 @@ export type BotMenuItem =
 
 /** 决定侧边栏 Bot 菜单展示哪些分组与禁用状态的上下文。 */
 export interface BotMenuContext {
+  dailyBot: 'set' | 'clear' | null
   /** 是否存在多条开放对话（仅多对话时展示展开/收起入口）。 */
   hasMultipleChats: boolean
   /** 当前客户端是否能直接在系统文件管理器中打开该 Bot 的本地工作区。 */
@@ -49,7 +51,7 @@ export interface BotMenuContext {
  */
 export function botMenuGroups(ctx: BotMenuContext): BotMenuItem[][] {
   const groups: BotMenuItem[][] = [
-    ['newChat', 'edit'],
+    ['newChat', ...(ctx.dailyBot ? (['dailyBot'] as const) : []), 'edit'],
     [...(ctx.hasMultipleChats ? (['toggleChats'] as const) : []), 'rowSize'],
     [...(ctx.revealable ? (['showInFileManager'] as const) : []), 'export'],
     ['togglePause', 'delete'],
@@ -63,7 +65,7 @@ export function botMenuGroups(ctx: BotMenuContext): BotMenuItem[][] {
  */
 export function isBotMenuItemDisabled(
   item: BotMenuItem,
-  ctx: Pick<BotMenuContext, 'away'>,
+  ctx: Pick<BotMenuContext, 'away' | 'dailyBot'>,
 ): boolean {
   switch (item) {
     case 'newChat':
@@ -72,6 +74,8 @@ export function isBotMenuItemDisabled(
     case 'togglePause':
     case 'delete':
       return ctx.away
+    case 'dailyBot':
+      return ctx.away && ctx.dailyBot !== 'clear'
     case 'edit':
     case 'toggleChats':
     case 'rowSize':

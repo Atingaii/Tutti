@@ -23,7 +23,7 @@ export const PLUGIN_MESSAGE_LIMIT_CHARS = 1024 * 1024
 /** 同步后端钩子（`sync.*`）跨沙箱 JSON 载荷上限（3 MiB，可完整承载 2 MiB 密文 Base64 与元数据）。 */
 export const PLUGIN_SYNC_MESSAGE_LIMIT_CHARS = 3 * 1024 * 1024
 export const PLUGIN_SCRIPT_LIMIT_BYTES = 8 * 1024 * 1024
-/** Timers and unanswered host calls one plugin may hold at a time. */
+/** Per-plugin limit for each of timers, outbound calls and unanswered incoming requests. */
 export const PLUGIN_PENDING_LIMIT = 256
 export const PLUGIN_LOG_LINE_CHARS = 8 * 1024
 /** This many crashes within the window disable a plugin until it is enabled again. */

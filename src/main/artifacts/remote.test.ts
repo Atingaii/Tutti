@@ -33,25 +33,27 @@ function remoteIn(folder: string, maxBytes?: number): RemoteArtifacts {
 }
 
 const fileCalls = () => calls.filter((c) => c.method === 'artifacts.file')
+const fixtureBytes = (hostId: string, file: string, version: number) =>
+  new TextEncoder().encode(`${hostId[0]}:${file}:v${version}`)
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(os.tmpdir(), 'tutti-remote-'))
   calls = []
   answer = ({ hostId, method, params }) => {
+    const version = (params.version as number | undefined) ?? 2
     if (method === 'artifacts.read') {
       return {
         title: `On ${hostId[0]}`,
-        version: (params.version as number | undefined) ?? 2,
+        version,
         html: '',
-        files: [
-          { path: 'index.html', size: 1, type: 'text/html' },
-          { path: 'img/a.png', size: 1, type: 'image/png' },
-        ],
+        files: ['index.html', 'img/a.png'].map((file) => ({
+          path: file,
+          size: fixtureBytes(hostId, file, version).byteLength,
+        })),
       }
     }
     if (method === 'artifacts.file') {
-      const text = `${hostId[0]}:${String(params.path)}:v${String(params.version)}`
-      return { type: '', bytes: new TextEncoder().encode(text) }
+      return { type: '', bytes: fixtureBytes(hostId, String(params.path), version) }
     }
     if (method === 'artifacts.openFrame') return { path: FRAME }
     throw { code: 'unknown_method', message: method }
@@ -185,6 +187,37 @@ describe("another host's artifacts in main", () => {
     expect(fileCalls()).toHaveLength(3)
     expect(next.files[0]!.file).not.toBe(kept.files[0]!.file)
     expect(readFileSync(next.files[0]!.file, 'utf8')).toBe('a:index.html:v3')
+  })
+
+  it('refetches a truncated cached file and reuses the repaired copy', async () => {
+    const found = await remote.content(HOST_A, ID, 2)
+    if (found.kind !== 'found') throw new Error('not found')
+    const cached = found.files[0]!.file
+    await remote.fetch(HOST_A, ID, 2, ['index.html'])
+    writeFileSync(cached, 'a:in')
+
+    const again = remoteIn(path.join(dir, 'remote'))
+    await again.prune()
+    await again.fetch(HOST_A, ID, 2, ['index.html'])
+    expect(readFileSync(cached, 'utf8')).toBe('a:index.html:v2')
+    again.changed()
+    await again.fetch(HOST_A, ID, 2, ['index.html'])
+    expect(fileCalls()).toHaveLength(2)
+  })
+
+  it.each([4, 16])('rejects a %i-byte reply for a 15-byte file and allows retry', async (size) => {
+    const found = await remote.content(HOST_A, ID, 2)
+    if (found.kind !== 'found') throw new Error('not found')
+    const base = answer
+    answer = (call) =>
+      call.method === 'artifacts.file' ? { bytes: new Uint8Array(size) } : base(call)
+
+    await expect(remote.fetch(HOST_A, ID, 2, ['index.html'])).rejects.toThrow()
+    expect(existsSync(found.files[0]!.file)).toBe(false)
+    answer = base
+    await remote.fetch(HOST_A, ID, 2, ['index.html'])
+    expect(readFileSync(found.files[0]!.file, 'utf8')).toBe('a:index.html:v2')
+    expect(fileCalls()).toHaveLength(2)
   })
 
   it('fetches again a file a run left unfinished', async () => {

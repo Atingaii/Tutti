@@ -4,7 +4,12 @@
 // strings. Every value crosses as JSON text of a bounded size, and every entry into the script
 // runs against a deadline.
 
-import type { QuickJSContext, QuickJSHandle, QuickJSRuntime } from 'quickjs-emscripten-core'
+import type {
+  QuickJSContext,
+  QuickJSHandle,
+  QuickJSRuntime,
+  QuickJSWASMModule,
+} from 'quickjs-emscripten-core'
 import type { LogLevel } from '@shared/log/process-log'
 import {
   PLUGIN_ANSWER_TIMEOUT_MS,
@@ -21,7 +26,6 @@ import {
   type PluginDeadline,
   type PluginHookReply,
 } from '@shared/plugin-host'
-import type { Engine } from './engine'
 
 export interface EnvironmentLimits {
   callMs: number
@@ -44,7 +48,6 @@ export const DEFAULT_LIMITS: EnvironmentLimits = {
 }
 
 export interface EnvironmentOptions {
-  engine: Engine
   /** Answers a host function the script calls; a rejection reaches the script as an error. */
   callHost(name: string, args: unknown[]): unknown
   log(level: LogLevel, text: string): void
@@ -265,12 +268,15 @@ export class PluginEnvironment {
   }
 
   /**
-   * A new engine with `source` run in it. Rejects when the script throws as it loads; when it
-   * passes a limit it also reports the crash.
+   * Start the runtime synchronously after the manager confirms the activation is current.
    */
-  static async create(options: EnvironmentOptions, source: string): Promise<PluginEnvironment> {
+  static create(
+    engine: QuickJSWASMModule,
+    options: EnvironmentOptions,
+    source: string,
+  ): PluginEnvironment {
     const limits = { ...DEFAULT_LIMITS, ...options.limits }
-    const runtime = (await options.engine.instantiate()).newRuntime()
+    const runtime = engine.newRuntime()
     runtime.setMemoryLimit(limits.memoryBytes)
     runtime.setMaxStackSize(limits.stackBytes)
     const vm = runtime.newContext()
@@ -342,6 +348,9 @@ export class PluginEnvironment {
     quick: boolean,
   ): Promise<unknown> {
     if (this.disposed) return Promise.reject(failure('crashed', 'The plugin has stopped'))
+    if (this.calls.size >= this.limits.pending) {
+      return Promise.reject(failure('unavailable', 'The plugin has too many pending requests'))
+    }
     // `sync.*` 同步后端钩子需支持传输最大 2 MiB 的密文 Base64 载荷，其他调用保持默认 1 MiB 限制。
     const maxChars =
       kind === 'hook' && name.startsWith('sync.')

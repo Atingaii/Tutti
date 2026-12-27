@@ -496,11 +496,17 @@ function loadSessionState(): Promise<unknown> {
   return Promise.allSettled([
     useProjectsStore.getState().refresh(),
     useSessionsStore.getState().refresh(),
+    loadAgentOptions(),
+  ])
+}
+
+/** Independent lists can finish after the first session is usable. */
+function loadActivity(): Promise<unknown> {
+  return Promise.allSettled([
     useRoutinesStore.getState().load(),
     useBotsStore.getState().load(),
     useTasksStore.getState().load(),
     useAgentInboxStore.getState().load(null),
-    loadAgentOptions(),
   ])
 }
 
@@ -522,6 +528,7 @@ export async function loadHostState(): Promise<void> {
   refreshLocalArtifacts()
   await Promise.allSettled([
     loadSessionState(),
+    loadActivity(),
     loadAgents(),
     loadGitTools(),
     loadAutoFixSnapshot(null),
@@ -1021,6 +1028,7 @@ export function bootstrap(): Promise<unknown> {
   void removeEmptySessions()
   refreshLocalArtifacts()
   const sessionState = loadSessionState()
+  void loadActivity()
   void loadAgents()
   void loadUsageStatus()
   void loadGitTools()

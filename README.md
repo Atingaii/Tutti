@@ -71,7 +71,7 @@ Combine `is:waiting`, `is:running`, `is:unread` or `is:error` with a date range.
 
 ## Ask a Bot to check a delivery
 
-Open the Bot’s settings, choose **Model** and turn on **Task coordination**. Each Bot starts with it off. If the setting is unavailable, update the Bot’s home computer first. In a personal chat, try asking for two checks and a follow-up that needs both.
+In a personal Bot’s **Tasks** tab, select **Task coordination** to go to the switch. It starts off for each Bot. If the option is unavailable, update the Bot’s home computer. After turning it on, type a limit from 0 to 10 for evidence requests or rework. You can also use the plus and minus buttons or the arrow keys. In the personal chat, try asking for two checks and a follow-up that needs both.
 
 > Keep this work under “Client setup”. Test the new installer and the old pairing flow separately. Keep the test results for this version. Only draft the release notes once both checks pass. Do not merge or publish.
 
@@ -83,6 +83,23 @@ When you group routine updates, you can set how long to wait for the rest of a b
 
 In a personal Bot chat with Codex and **Group routine updates** enabled, ask the Bot to call `wait_for_bot_work` once after it assigns the work and links the checks. Once Codex confirms the wait, the computer tracks the batch without polling the model. A result that needs attention, a deadline or your next message can resume the chat. If a restart leaves a submission uncertain, check the work record before asking for a new run. Tutti won't automatically repeat that submission.
 
+### Return to your daily Bot
+
+Select **Set as daily Bot** in a personal Bot’s sidebar menu. Select **Daily Bot** from another project or the empty home screen to open its current main chat. The shortcut is saved for your account on this client. Removing it keeps the Bot and its conversations. If the home computer is offline, wait for it to reconnect.
+
+Expand **Work summary** above the message box to see decisions, results and ongoing tasks. Add a task reference to your draft or correct its item in the work record. Task details show delivery versions and recorded usage. Unmerged files stay in their original worktree. If the file has changed, ask for a new delivery.
+
+Pause, resume and take over apply to the selected task. Confirming takeover lets you continue in the same session and ends the Bot’s automatic follow-up. If the stop is unconfirmed, wait for the worker to reconnect. Acceptance satisfies a task dependency. Merging and publishing still need separate authorization.
+
+### Confirm future work
+
+Upgrading keeps your existing Bot settings and project permissions. Specialist delegation starts off, even for a Bot that already coordinates tasks. A daily shortcut grants no permissions. Approving a single assignment only authorizes that assignment. Save a delegation policy to allow future assignments within its limits.
+
+- In **Memory**, edit, save or dismiss private suggestions. Only saved suggestions become long-term memories.
+- Ask the Bot to check once by a deadline or specify a schedule and reporting conditions. Check your quoted request and the scope on the confirmation card. Checks without changes can stay in the run history. Reschedule or disable them in **Routines**.
+- For ongoing work, open **Task coordination → Specialist delegation**. Choose responsibility categories, source projects, a fixed Codex model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
+- Specialists work on supplied text in their own workspace. Selecting a source project grants no access to it. Native read-only Codex can still read files outside the workspace. Check this before approving a specialist or a scheduled model check. Revoking a grant stops future assignments. Stop active work in task details.
+
 ## Marketplace and workflows
 
 In **Settings → Workflows**, choose the computer, set the default step agent and concurrency, and review which models Auto may use. To keep manual workflows without suggestions in chat, turn off suggestions only. New sessions remember the last Chat or Workflow mode for each project. The same page links to the template catalog and installed workflows.
@@ -91,7 +108,7 @@ In **Settings → Roles**, create a personal role, use a starter template, or co
 
 Open **Marketplace** on the selected computer to browse the public catalog and manage installed extensions. Check what a plugin or MCP server can access before installing it. In the workflow editor, select the step's role and tools under advanced settings. Files attached at launch go to the first agent step on the current computer. To try a failed scheduled task again, expand the failed run and choose **Run again**. This uses the current settings and leaves the schedule unchanged.
 
-Under **Marketplace → Appearance → Bot avatars**, hover over a pack or select an expression to preview it before installing. Packs with motion respond to the Bot's activity. Power saving and reduced motion keep the expressions still. An applied avatar stays with the Bot if you remove its pack.
+Under **Marketplace → Appearance → Bot avatars**, hover over a pack or select an expression to preview it before installing. Animated packs change expression as the Bot works. Previously saved single images in the sidebar now nod during work and move differently when a task needs you or finishes. You can keep the existing avatar. Power saving and reduced motion still show the current state. Removing a pack keeps the applied avatar.
 
 To publish a pack, provide an image or a distinct pose for each of the five states. A local pack only needs the idle image.
 

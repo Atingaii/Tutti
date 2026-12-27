@@ -263,7 +263,11 @@ export function useDeletedGitPaths(projectPath: string): ReadonlySet<string> {
 }
 
 // 单个 commit 的详情缓存（限制 LRU 64 条，避免深度代码审查无限累积）。
-const details = new BoundedMap<string, Promise<CommitDetails>>(64)
+interface CachedCommit {
+  load: Promise<CommitDetails>
+  data?: CommitDetails
+}
+const details = new BoundedMap<string, CachedCommit>(64)
 
 // Immutable commit file diffs, bounded so inspecting large histories stays light.
 interface CachedCommitFileDiff {
@@ -385,12 +389,19 @@ export function useCommitFileDiff(
 
 export function loadCommit(projectPath: string, oid: string): Promise<CommitDetails> {
   const key = `${projectPath}\0${oid}`
-  let load = details.get(key)
-  if (!load) {
-    load = host('git.commit', { projectPath, oid })
-    load.catch(() => details.delete(key))
-    details.set(key, load)
-  }
+  const cached = details.get(key)
+  if (cached) return cached.load
+  const load = host('git.commit', { projectPath, oid })
+  const entry: CachedCommit = { load }
+  details.set(key, entry)
+  load.then(
+    (data) => {
+      entry.data = data
+    },
+    () => {
+      if (details.get(key) === entry) details.delete(key)
+    },
+  )
   return load
 }
 
@@ -399,21 +410,22 @@ export function useCommit(
   oid: string,
   enabled: boolean,
 ): Loaded<CommitDetails> {
-  const [state, setState] = useState<Loaded<CommitDetails> & { oid: string }>({
-    data: null,
+  const key = `${projectPath}\0${oid}`
+  const [state, setState] = useState<Loaded<CommitDetails> & { key: string }>(() => ({
+    data: enabled ? (details.get(key)?.data ?? null) : null,
     error: null,
-    oid,
-  })
+    key,
+  }))
   useEffect(() => {
     if (!enabled) return
     let live = true
     loadCommit(projectPath, oid).then(
-      (data) => live && setState({ data, error: null, oid }),
-      (error: unknown) => live && setState({ data: null, error: errorMessage(error), oid }),
+      (data) => live && setState({ data, error: null, key }),
+      (error: unknown) => live && setState({ data: null, error: errorMessage(error), key }),
     )
     return () => {
       live = false
     }
-  }, [enabled, projectPath, oid])
-  return state.oid === oid ? state : { data: null, error: null }
+  }, [enabled, projectPath, oid, key])
+  return state.key === key ? state : { data: null, error: null }
 }

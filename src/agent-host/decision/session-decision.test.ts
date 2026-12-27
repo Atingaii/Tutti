@@ -939,6 +939,56 @@ describe('SessionManager cross-session entry-id waiter isolation (#7478)', () =>
     expect(await waitUpdA.answer).toMatchObject({ kind: 'answered', optionThen: 'A-upd' })
   })
 
+  it('requires a follow-up approval to identify the owner message without consuming a stale answer', async () => {
+    const h = createHarness()
+    await h.sessions.load()
+    const session = await h.sessions.create({ agentId: 'codex', projectPath: '/repo-a' })
+    const ask = {
+      action: 'create' as const,
+      routineId: null,
+      routine: {
+        name: 'Release check',
+        prompt: 'Inspect the review status',
+        schedule: { kind: 'cron' as const, expression: '0 9 * * *' },
+        projectPath: null,
+        agentId: 'codex' as const,
+        model: null,
+        effort: null,
+        scope: { level: 'read' as const, web: false },
+        timeLimitMinutes: 15 as const,
+        enabled: true,
+        followUp: {
+          kind: 'recurring' as const,
+          botId: 'bot-a',
+          botName: 'Release desk',
+          sessionId: session.id,
+          messageId: 'm-1',
+          ownerQuote: 'Check the release status every day.',
+          itemId: 'review',
+          itemTitle: 'Review status',
+          projectPath: null,
+          purpose: 'Check for changes',
+          check: { kind: 'agent' as const },
+          baseline: null,
+          expiresAt: null,
+        },
+      },
+      before: null,
+      sessions: null,
+    }
+    const card = h.sessions.routineAsked(session.id, ask, 5_000)!
+    const confirm = (source?: string) =>
+      h.sessions.answerRoutine(session.id, card.entryId, 'confirm', undefined, source)
+    expect(() => confirm()).toThrow(expect.objectContaining({ code: 'conflict' }))
+    expect(() => confirm('m-2')).toThrow(expect.objectContaining({ code: 'conflict' }))
+    confirm('m-1')
+    expect(await card.answer).toEqual({ decision: 'confirm' })
+    expect(() => confirm('m-1')).toThrow(expect.objectContaining({ code: 'not_found' }))
+    const next = h.sessions.routineAsked(session.id, ask, 5_000)!
+    h.sessions.answerRoutine(session.id, next.entryId, 'decline')
+    expect(await next.answer).toEqual({ decision: 'decline' })
+  })
+
   it('isolates sibling per-session entry-id waiter maps across sessions with colliding entry ids', async () => {
     const h = createHarness()
     await h.sessions.load()

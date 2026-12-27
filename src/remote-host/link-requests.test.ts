@@ -65,3 +65,39 @@ it('never sends it late, and says so', () => {
   type('ls\r')
   expect(typed).toEqual(['ls\r'])
 })
+
+it('releases waiting state when a field download stops making progress', () => {
+  const answers: unknown[] = []
+  const sent: unknown[] = []
+  const waiting: boolean[] = []
+  const links = new LinkRequests({
+    toMain: (answer) => answers.push(answer),
+    nextStream: () => 1,
+    waitingChanged: (active) => waiting.push(active),
+    log: () => {},
+  })
+  links.attach(
+    {
+      send: (value) => sent.push(value),
+      sendBytes: async () => {},
+      buffered: () => 0,
+      drained: async () => {},
+      bytes: true,
+    },
+    0,
+  )
+  links.request({ type: 'request', id: 10, method: 'artifacts.file' })
+  links.received({ type: 'response', id: 1, result: { bytes: { $stream: 2, size: 2 } } })
+  vi.advanceTimersByTime(90_000)
+  links.bytes(2, Uint8Array.of(1))
+  vi.advanceTimersByTime(90_000)
+  expect(answers).toEqual([])
+  vi.advanceTimersByTime(35_000)
+  expect(answers).toEqual([
+    { type: 'error', id: 10, error: expect.objectContaining({ code: 'timeout' }) },
+  ])
+  expect(sent).toContainEqual({ type: 'stream.cancel', stream: 2 })
+  expect(waiting).toEqual([true, false])
+  links.received({ type: 'stream.end', stream: 2 })
+  expect(answers).toHaveLength(1)
+})

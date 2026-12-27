@@ -26,10 +26,10 @@ import type { OpenDataStreamOptions } from './data-lane'
 import { computeFileSha256, InboxTransferError, sendFileToInbox } from './inbox'
 import { PluginForwardsManager } from './plugin-forwards'
 import type { PluginPermissionChecker, PluginStreamBus } from './plugin-stream-bus'
+import { withSendDeadline } from './send-deadline'
 import { discoverRemoteLoopbackPorts } from './user-forwards'
 
-/** `stream.send` 在发送端半关闭后等待对端流结束的保护超时（毫秒）。 */
-const STREAM_SEND_CLOSE_WAIT_MS = 10_000
+const STREAM_SEND_TIMEOUT_MS = 10_000
 
 export interface PluginRemoteInboundMessage {
   pluginId: string
@@ -331,17 +331,25 @@ export class PluginRemoteBridge {
           }
           const channel = await this.bus.openMessageChannel(pluginId, call.hostId, call.channel)
           try {
-            await channel.send(call.payload)
-            await channel.end()
+            await withSendDeadline(
+              STREAM_SEND_TIMEOUT_MS,
+              'Plugin message send timed out',
+              async (signal) => {
+                await channel.send(call.payload, signal)
+                signal?.throwIfAborted()
+                await channel.end()
+              },
+            )
             // 等待对端确认完成或超时保护，避免发送端过早忽略底层写失败。
             await new Promise<void>((resolve) => {
-              const timer = setTimeout(resolve, STREAM_SEND_CLOSE_WAIT_MS)
+              const timer = setTimeout(resolve, STREAM_SEND_TIMEOUT_MS)
               timer.unref?.()
               void channel.done.finally(() => {
                 clearTimeout(timer)
                 resolve()
               })
             })
+            if (!channel.closed) void channel.cancel().catch(() => {})
           } catch (error) {
             if (!channel.closed) void channel.cancel().catch(() => {})
             throw error

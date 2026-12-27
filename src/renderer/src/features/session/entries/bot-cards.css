@@ -184,6 +184,12 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+.ks-botnotice__asked[data-selectable] {
+  display: block;
+  overflow: visible;
+  white-space: pre-wrap;
+  user-select: text;
+}
 .ks-botnotice__asked b {
   font-weight: var(--weight-medium);
   color: var(--text-primary);

@@ -53,6 +53,7 @@ import {
   type MapperOutput,
 } from '../session-updates'
 import { assistantMessageId, partMessageKey, SessionMapper, tokenTotals } from './mapper'
+import { OpenCodeShells } from './shells'
 import {
   CONFIG,
   DEFAULT_EFFORT,
@@ -548,11 +549,33 @@ function agentTurn(
 export class OpenCodeConnection implements AgentConnection {
   readonly closed: Promise<void>
   readonly ownInstructions = true
+  readonly reportsBack = true
   private resolveClosed!: () => void
   private done = false
   private exiting = false
   private server: RunningServer | null = null
   private readonly sessions = new Map<string, Session>()
+  private readonly shells = new OpenCodeShells({
+    api: () => this.api,
+    session: (id) => {
+      const session = this.sessions.get(id)
+      if (!this.done && session && !session.hidden && !session.listed) return session
+    },
+    root: (id) => this.rootOf(id),
+    publish: (id, tasks, ended) => {
+      const root = this.sessions.get(id)
+      if (!root || root.hidden || this.done) return
+      const active = tasks.some((task) => task.status === 'running')
+      if (ended && !active && !root.running && !root.turn) this.armHandoff(root)
+      this.deliver(id, {
+        patches: [],
+        effects: [
+          { kind: 'tasks', tasks },
+          { kind: 'backgroundRunning', running: active || root.handoff, listed: active },
+        ],
+      })
+    },
+  })
   private readonly targets = new Map<string, SessionTarget>()
   private readonly pending = new Map<string, Deferred[]>()
   private readonly unregistered = new Set<string>()
@@ -1315,6 +1338,7 @@ export class OpenCodeConnection implements AgentConnection {
     const session = this.open(sessionId, cwd, options, null)
     session.hidden = options.hidden !== undefined
     this.choose(session, info.data)
+    if (!session.hidden) this.refreshShells(cwd)
     return session
   }
 
@@ -1337,8 +1361,11 @@ export class OpenCodeConnection implements AgentConnection {
   ): Promise<SessionSetup> {
     const session = await this.existing(sessionId, cwd, options)
     await this.applyProviderModel(session, options)
-    for (const message of await this.messages(sessionId)) {
-      this.deliver(sessionId, (ctx) => session.mapper.message(message, ctx))
+    const messages = await this.messages(sessionId)
+    for (const [index, message] of messages.entries()) {
+      this.deliver(sessionId, (ctx) =>
+        session.mapper.message(message, ctx, false, messages[index + 1]),
+      )
     }
     const config = await this.attach(session, options, false)
     void this.waiting(session)
@@ -1519,18 +1546,45 @@ export class OpenCodeConnection implements AgentConnection {
     throw new RewindPointMissingError(t('rewind.noPoint'))
   }
 
+  private refreshShells(cwd: string): void {
+    const scope = [...this.sessions.values()].filter(
+      (session) => !session.listed && !session.hidden && this.sameFolder(cwd, session.cwd),
+    )
+    if (scope.length) void this.shells.refresh(cwd, scope)
+  }
+
+  stopTask(sessionId: string, taskId: string) {
+    return this.shells.stop(sessionId, taskId)
+  }
+
+  taskLog(
+    sessionId: string,
+    taskId: string,
+    options?: { maxBytes?: number; beforeOffset?: number },
+  ) {
+    return this.shells.log(sessionId, taskId, options)
+  }
+
+  async taskOutput(sessionId: string, taskId: string) {
+    const log = await this.taskLog(sessionId, taskId)
+    return { output: log.output, truncated: log.hasEarlier }
+  }
+
   async closeSession(sessionId: string): Promise<void> {
     const session = this.sessions.get(sessionId)
     if (!session) return
     if (session.running && !session.listed) {
       await this.api.request('POST', `/api/session/${sessionId}/interrupt`).catch(() => {})
     }
-    this.forget(sessionId)
+    if (this.sessions.get(sessionId) !== session) return
+    await this.shells.close(sessionId)
+    if (this.sessions.get(sessionId) === session) this.forget(sessionId)
   }
 
   private forget(sessionId: string): void {
     const session = this.sessions.get(sessionId)
     if (!session) return
+    this.shells.forget(sessionId)
     this.clearHandoff(session, false)
     this.withdraw(session, 'The session closed')
     if (session.parentId) {
@@ -1546,8 +1600,11 @@ export class OpenCodeConnection implements AgentConnection {
   }
 
   async deleteSession(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId)
+    await this.shells.close(sessionId)
+    if (this.sessions.get(sessionId) !== session) return
     await this.call('DELETE', `/api/session/${sessionId}`)
-    this.forget(sessionId)
+    if (this.sessions.get(sessionId) === session) this.forget(sessionId)
   }
 
   async removeHidden(sessionId: string, log: (message: string) => void): Promise<void> {
@@ -2136,9 +2193,12 @@ export class OpenCodeConnection implements AgentConnection {
     this.streamIsUp()
     if (!again) return
     this.refresh(null)
+    const folders = new Set<string>()
     for (const session of [...this.sessions.values()]) {
+      if (!session.hidden && !session.listed) folders.add(session.cwd)
       if (!session.listed) void this.resync(session, seenAt - CLOCK_SLACK_MS)
     }
+    for (const cwd of folders) this.refreshShells(cwd)
   }
 
   /**
@@ -2171,14 +2231,16 @@ export class OpenCodeConnection implements AgentConnection {
       if (!session.hidden) {
         // Only what was not whole when the stream was last heard: the thread has the rest, some
         // of it under ids an earlier connection gave it.
-        for (const message of messages) {
+        for (const [index, message] of messages.entries()) {
           const missed =
             message.type === 'assistant'
               ? (message.time?.completed ?? Infinity) >= since
               : message.type === 'compaction' &&
                 (message.status === 'running' || (message.time?.created ?? 0) >= since)
           if (!missed) continue
-          this.deliver(session.id, (ctx) => session.mapper.message(message, ctx, true))
+          this.deliver(session.id, (ctx) =>
+            session.mapper.message(message, ctx, true, messages[index + 1]),
+          )
         }
       }
       for (const message of messages) {
@@ -2255,6 +2317,10 @@ export class OpenCodeConnection implements AgentConnection {
   }
 
   private onEvent(event: ServerEvent): void {
+    if (event.type.startsWith('shell.')) {
+      this.shells.event(event)
+      return
+    }
     switch (event.type) {
       case 'model.updated':
       case 'agent.updated':
@@ -2341,6 +2407,9 @@ export class OpenCodeConnection implements AgentConnection {
       case 'session.agent.selected':
         session.chosen = { ...session.chosen, agent: data<'session.agent.selected'>().agent }
         this.publishConfig(session)
+        break
+      case 'session.tool.success':
+        this.shells.event(event)
         break
       case 'session.tool.progress':
         this.progress(session, data<'session.tool.progress'>())
@@ -2468,7 +2537,7 @@ export class OpenCodeConnection implements AgentConnection {
   }
 
   private holdHandoff(session: Session): void {
-    if (this.armHandoff(session)) {
+    if (this.armHandoff(session) && !this.shells.running(session.id)) {
       this.deliver(session.id, backgroundRunning(true))
     }
   }
@@ -2480,7 +2549,7 @@ export class OpenCodeConnection implements AgentConnection {
     }
     if (!session.handoff) return
     session.handoff = false
-    if (notify && !this.done) {
+    if (notify && !this.done && !this.shells.running(session.id)) {
       this.deliver(session.id, backgroundRunning(false))
     }
   }

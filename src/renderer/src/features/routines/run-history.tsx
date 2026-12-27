@@ -136,7 +136,7 @@ export function RunHistory({
     return (
       <RunsCard>
         {routine.nextRunAt !== null && <NextRun at={routine.nextRunAt} now={now} />}
-        <RunsEmpty hint={runsHint(routine, now)} />
+        <RunsEmpty hint={routine.followUp ? t('followUp.scheduled') : runsHint(routine, now)} />
       </RunsCard>
     )
   }
@@ -149,7 +149,7 @@ export function RunHistory({
         <RunRow
           key={entry.run.id}
           entry={entry}
-          retry={retry}
+          {...(!routine.followUp ? { retry } : {})}
           blocked={blocked}
           now={now}
           active={entry.run.id === activeId}
@@ -184,7 +184,7 @@ function RunRow({
   fresh,
 }: {
   entry: RunEntry
-  retry: () => void
+  retry?: () => void
   blocked: boolean
   now: number
   /** The run at work or waiting, which the card shows lit. */
@@ -223,7 +223,13 @@ function RunRow({
     'data-active': active || undefined,
     'data-fresh': fresh || undefined,
   }
-  if (run.status === 'failed' || run.status === 'timed_out' || run.status === 'interrupted')
+  if (
+    run.status === 'failed' ||
+    run.status === 'timed_out' ||
+    run.status === 'interrupted' ||
+    (run.status === 'skipped' && run.error) ||
+    (!session && run.observation)
+  )
     return (
       <div>
         <button
@@ -238,15 +244,22 @@ function RunRow({
         {expanded && (
           <div className="mx-3 mb-3 grid min-w-0 gap-2 rounded-lg bg-subtle p-3 text-small">
             <div className="max-h-44 overflow-auto whitespace-pre-wrap break-words select-text">
-              {[run.error?.message || runSummary(run), run.error?.detail]
+              {[
+                run.error?.message || (run.observation && run.output) || runSummary(run),
+                run.error?.detail,
+              ]
                 .filter(Boolean)
                 .join('\n')}
             </div>
-            <span className="text-secondary">{t('run.retryHelp')}</span>
+            <span className="text-secondary">
+              {t(retry ? 'run.retryHelp' : 'followUp.scheduled')}
+            </span>
             <div className="flex flex-wrap gap-2">
-              <Button size="md" variant="secondary" disabled={blocked} onClick={retry}>
-                {t('run.retryOne')}
-              </Button>
+              {retry && (
+                <Button size="md" variant="secondary" disabled={blocked} onClick={retry}>
+                  {t('run.retryOne')}
+                </Button>
+              )}
               {session && (
                 <Button
                   size="md"

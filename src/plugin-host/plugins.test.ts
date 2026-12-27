@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { PluginRequestError, type PluginScript, type PluginStatus } from '@shared/plugin-host'
 import { loadEngine, type Engine } from './engine'
 import type { EnvironmentLimits } from './environment'
@@ -30,14 +30,14 @@ interface Setup {
   wake(id: string, source: string): Promise<void>
 }
 
-function setup(): Setup {
+function setup(runtime: Engine = engine, limits: Partial<EnvironmentLimits> = {}): Setup {
   const scripts = new Map<string, string>()
   const logs: Setup['logs'] = []
   const statuses: PluginStatus[][] = []
   const forwarded: Setup['forwarded'] = []
   const clock = { now: 1_000_000 }
   const manager = new PluginManager({
-    engine,
+    engine: runtime,
     functions: HOST_FUNCTIONS,
     forward: async (pluginId, name, args) => {
       forwarded.push({ pluginId, name, args })
@@ -48,7 +48,7 @@ function setup(): Setup {
     log: (pluginId, level, text) => logs.push({ pluginId, level, text }),
     onStatus: (plugins) => statuses.push(plugins),
     now: () => clock.now,
-    limits: LIMITS,
+    limits: { ...LIMITS, ...limits },
   })
   const plugin = (id: string): PluginScript => ({
     id,
@@ -158,6 +158,60 @@ describe('what a plugin can reach', () => {
 })
 
 describe('activation', () => {
+  it('shares a pending request limit across calls and hooks and frees it on completion', async () => {
+    const { manager, wake } = setup(engine, { pending: 1 })
+    await wake(
+      'first',
+      `
+      let release
+      exports.wait = () => new Promise(resolve => { release = resolve })
+      exports.read = () => 42
+      kettu.on('complete', () => release(7))
+    `,
+    )
+    await wake('other', 'exports.read = () => 8')
+    const pending = manager.call('first', 'wait', [], 'call')
+    const second = await code(manager.call('first', 'read', [], 'call'))
+    const hook = await code(manager.hook('first', 'before-send', {}))
+    expect(await manager.call('other', 'read', [], 'call')).toBe(8)
+    manager.event('first', 'complete', {})
+    expect(await pending).toBe(7)
+    expect(await manager.call('first', 'read', [], 'call')).toBe(42)
+    expect([second, hook]).toEqual(['unavailable', 'unavailable'])
+  })
+
+  it('drops a pending read when deactivated and allows a fresh activation', async () => {
+    const instantiate = vi.fn(() => engine.instantiate())
+    const { manager, wake } = setup({ instantiate })
+    const pending = code(wake('quiet', ''))
+    manager.deactivate('quiet')
+    await wake('quiet', '')
+    expect(await pending).toBe('not_active')
+    expect(instantiate).toHaveBeenCalledTimes(1)
+    expect(state(manager, 'quiet')?.state).toBe('active')
+  })
+
+  it('does not allocate a runtime after the manager was cleared', async () => {
+    const started = Promise.withResolvers<void>()
+    const ready = Promise.withResolvers<void>()
+    const instance = await engine.instantiate()
+    const allocate = vi.spyOn(instance, 'newRuntime')
+    const { manager, wake } = setup({
+      async instantiate() {
+        started.resolve()
+        await ready.promise
+        return instance
+      },
+    })
+    const pending = code(wake('quiet', ''))
+    await started.promise
+    manager.clear()
+    ready.resolve()
+    expect(await pending).toBe('not_active')
+    expect(allocate).not.toHaveBeenCalled()
+    expect(manager.status()).toEqual([])
+  })
+
   it('loads a plugin only for something its manifest declares', async () => {
     const { manager } = setup()
     const plugin = { id: 'quiet', scriptPath: '/quiet.js', activation: ['command:go'] }

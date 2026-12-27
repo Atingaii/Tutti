@@ -382,10 +382,7 @@ export function webApi(link: HostLink, settings: WebSettings, context: WebHostCo
   const themesApi = webThemes({
     admin,
     onHostChanged: (listener) => adminEvent('themes.changed', ({ themes }) => listener(themes)),
-    onConnected: (listener) =>
-      link.onState((state) => {
-        if (state.kind === 'connected') listener()
-      }),
+    onConnection: (listener) => link.onState((state) => listener(state.kind === 'connected')),
     settings,
     storage: context.storage,
     pickFile: pickThemeFile,

@@ -63,6 +63,11 @@ export function pressWaitingCard(sessionId: string, key: CardKey): boolean {
     [...document.querySelectorAll<HTMLElement>(selector)].find((el) => !el.closest('[inert]')) ??
     queryProtectedEntryControl(id, controlSelector)
   if (!target) return false
+  // A blank composer must never consent to a new delegation or a scheduled check.
+  if ((key === 'enter' || key === 'confirm') && target.closest('.ks-permission--explicit')) {
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    return true
+  }
   // A card busy with an answer takes the key and does nothing more.
   if (
     (target instanceof HTMLButtonElement && target.disabled) ||

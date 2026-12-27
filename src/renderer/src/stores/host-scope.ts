@@ -419,7 +419,7 @@ function adminEvent(other: OtherScope, event: HostAdminEvent): void {
     other.remoteSync.rev += 1
     other.remote.setState({ status: event.status })
   } else if (event.type === 'sharing.changed') {
-    other.scope.sharing.useSharingStore.setState({ status: event.status })
+    other.scope.sharing.receive(event.status)
   } else if (event.type === 'diagnostics.changed') {
     other.diagnostics.setState({ status: event.status })
   } else if (event.type === 'sshVault.changed') {
@@ -444,11 +444,7 @@ async function load(other: OtherScope): Promise<void> {
       other.info.setState({ info })
       const extra: Promise<unknown>[] = []
       if (info.sharing) {
-        extra.push(
-          admin('sharing.status').then((status) => {
-            scope.sharing.useSharingStore.setState({ status })
-          }),
-        )
+        extra.push(scope.sharing.load())
       }
       if (info.diagnostics) {
         extra.push(

@@ -278,7 +278,7 @@ export interface RemoteServerOptions {
   /** The devices' notifications, which a host without its signing key has none of. */
   notifications?(): DeviceNotifications | null
   /** A port to the terminal host for a device's terminals, or null while it cannot have one. */
-  openTerminalPort?(device: PortDevice): Promise<PortChannel | null>
+  openTerminalPort?(device: PortDevice, signal: AbortSignal): Promise<PortChannel | null>
   /** A port to the device host for a device's mobile devices, or null while it cannot have one. */
   openDevicePort?(device: PortDevice): Promise<PortChannel | null>
   /** A port to the Remote Desktop host service in main, or null where unsupported. */
@@ -2017,7 +2017,11 @@ class DeviceSession {
     const { type, id, method, name, stream, size, received, ms } = value as Record<string, unknown>
     if (type === 'request' && typeof id === 'number' && Number.isSafeInteger(id)) {
       this.lastRequest = Math.max(this.lastRequest, id)
-      if (isTerminalMethod(method) && this.pendingRequests.has(id)) return
+      if (
+        this.pendingRequests.has(id) &&
+        (isTerminalMethod(method) || isDeviceMethod(method) || isRemoteDesktopRpcMethod(method))
+      )
+        return
       if (id >= 0) {
         // 限制挂起请求追踪表上限，防止异常设备只发不读导致内存增长
         if (this.pendingRequests.size >= 4096) {
@@ -2097,7 +2101,8 @@ class DeviceSession {
     return new DeviceTerminal({
       device: { id: device.id, name: device.name },
       allowed: () => server.terminal,
-      open: (portDevice) => server.options.openTerminalPort?.(portDevice) ?? Promise.resolve(null),
+      open: (portDevice, signal) =>
+        server.options.openTerminalPort?.(portDevice, signal) ?? Promise.resolve(null),
       send: (value) => this.send(value),
       opened: (terminalId, projectPath) =>
         server.options.activity.terminalOpened(device.id, terminalId, projectPath),

@@ -163,6 +163,7 @@ export interface SessionProviderLaunchSpec {
     modelProvider: string
     model: string
     config: Record<string, unknown>
+    fallbackContextWindow?: number
   }
   /** OpenCode 对应的 provider 键、目标模型引用与配置段（供 OPENCODE_CONFIG_CONTENT 注入）。 */
   opencodeProviderEntry?: {
@@ -281,6 +282,14 @@ export function resolveBindingContextWindow(
     return found.contextWindow
   }
   return null
+}
+
+function inferredContextWindow(
+  window: number | null,
+  binding: AgentProviderBinding,
+  model: ProviderModel | null | undefined,
+): number | null {
+  return model?.contextFilled === true && binding.contextWindow !== window ? window : null
 }
 
 function piApiForProtocol(
@@ -550,6 +559,7 @@ export function buildSessionProviderLaunch(
     }
 
     case 'codex': {
+      const fallbackContextWindow = inferredContextWindow(contextWindow, input.binding, modelMeta)
       const httpHeaders: Record<string, string> = { ...customHeaders }
       if (
         input.provider.authKind === 'x-api-key' &&
@@ -573,7 +583,9 @@ export function buildSessionProviderLaunch(
         model,
         // 第三方模型服务商会话重置 service_tier，避免用户 ~/.codex/config.toml 中的 `fast` 泄漏并触发不支持告警。
         service_tier: 'default',
-        ...(contextWindow ? { model_context_window: contextWindow } : {}),
+        ...(contextWindow && fallbackContextWindow === null
+          ? { model_context_window: contextWindow }
+          : {}),
         model_providers: {
           [providerKey]: entry,
         },
@@ -584,6 +596,7 @@ export function buildSessionProviderLaunch(
           modelProvider: providerKey,
           model,
           config,
+          ...(fallbackContextWindow ? { fallbackContextWindow } : {}),
         },
         effortLevels,
       }
@@ -1039,7 +1052,13 @@ export async function writeTerminalProviderConfig(
           nextObj.model_providers = providers
           nextObj.model_provider = providerKey
           nextObj.model = model
-          if (contextWindow) nextObj.model_context_window = contextWindow
+          const modelMeta = params.provider.models.find((entry) => entry.id === model)
+          if (
+            contextWindow &&
+            inferredContextWindow(contextWindow, params.binding, modelMeta) === null
+          ) {
+            nextObj.model_context_window = contextWindow
+          }
           const next = text.trim() === '' ? stringifyToml(nextObj) : patchToml(text, nextObj)
           return next.endsWith('\n') ? next : `${next}\n`
         }

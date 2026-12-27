@@ -370,6 +370,8 @@ export class SessionMapper {
   private firstOutputAt: number | null = null
   /** A history Tutti did not write is being listed, in which a subagent's call is all it shows. */
   private listing = false
+  private failedStep: string | undefined
+  private readonly retried = new Set<string>()
 
   constructor(private readonly cwd: string) {}
 
@@ -395,6 +397,7 @@ export class SessionMapper {
     const data = <K extends EventType>(): EventData[K] => (event.data ?? {}) as EventData[K]
     switch (event.type as EventType) {
       case 'session.step.started': {
+        this.failedStep = undefined
         // The event comes with the first token; `started` is when the request went out.
         const { started } = data<'session.step.started'>()
         this.sentAt =
@@ -406,7 +409,13 @@ export class SessionMapper {
       case 'session.step.first-token':
         this.firstOutputAt ??= ctx.now
         break
+      case 'session.step.failed': {
+        const { assistantMessageID, error } = data<'session.step.failed'>()
+        this.failedStep = error?.type === 'aborted' ? undefined : assistantMessageID
+        return null
+      }
       case 'session.step.ended':
+        this.failedStep = undefined
         this.stepEnded(ctx, out, data<'session.step.ended'>().tokens)
         break
       case 'session.usage.updated':
@@ -453,7 +462,11 @@ export class SessionMapper {
         break
       }
       case 'session.retry.scheduled': {
-        const { attempt, error } = data<'session.retry.scheduled'>()
+        const { assistantMessageID, attempt, error } = data<'session.retry.scheduled'>()
+        if (assistantMessageID && this.failedStep === assistantMessageID) {
+          this.retract(ctx, out, assistantMessageID)
+          this.failedStep = undefined
+        }
         addEntry(ctx, out, {
           kind: 'notice',
           id: ctx.nextId(),
@@ -491,7 +504,14 @@ export class SessionMapper {
       case 'session.renamed':
         this.title(ctx, out, data<'session.renamed'>().title)
         break
+      case 'session.execution.interrupted':
+      case 'session.execution.failed':
+      case 'session.execution.succeeded':
+        this.failedStep = undefined
+        return null
       case 'session.execution.started':
+        this.failedStep = undefined
+        this.retried.clear()
         this.planId = null
         break
       default:
@@ -520,7 +540,7 @@ export class SessionMapper {
    * `own` is for a thread Tutti wrote itself: it has the user's messages, and its subagents show
    * as sessions rather than as calls.
    */
-  message(message: MessageInfo, ctx: MapperContext, own = false): MapperOutput {
+  message(message: MessageInfo, ctx: MapperContext, own = false, next?: MessageInfo): MapperOutput {
     const out = output()
     this.listing = !own
     try {
@@ -529,6 +549,17 @@ export class SessionMapper {
           if (!own) this.userMessage(ctx, out, message.id, message.text, message.files ?? [])
           break
         case 'assistant':
+          // The stored API has no retry event. Only adjacent steps in the same execution
+          // qualify. An idle boundary or new user input keeps a final failed answer visible.
+          if (
+            message.finish === 'error' &&
+            message.error &&
+            message.error.type !== 'aborted' &&
+            next?.type === 'assistant' &&
+            next.id !== message.id
+          ) {
+            this.retract(ctx, out, message.id)
+          }
           this.assistantMessage(ctx, out, message.id, message.content ?? [])
           break
         case 'compaction':
@@ -610,6 +641,20 @@ export class SessionMapper {
     out.patches.push({ op: 'session.update', changes: { subagent: { ...info, model: name } } })
   }
 
+  private retract(ctx: MapperContext, out: MapperOutput, messageId: string): void {
+    this.retried.add(messageId)
+    const ids: string[] = []
+    for (const [key, id] of ctx.scope.messages) {
+      if (!key.startsWith('agent:') && !key.startsWith('thought:')) continue
+      const bound = key.slice(key.indexOf(':') + 1)
+      if (bound !== messageId && assistantMessageId(bound) !== messageId) continue
+      ids.push(id)
+      ctx.scope.thoughts.delete(id)
+      ctx.scope.thoughtStarts.delete(id)
+    }
+    if (ids.length) out.effects.push({ kind: 'retract', ids })
+  }
+
   private appendText(
     ctx: MapperContext,
     out: MapperOutput,
@@ -617,6 +662,7 @@ export class SessionMapper {
     ordinal: number,
     delta: string,
   ): void {
+    if (this.retried.has(messageId)) return
     if (!delta) return
     const key = partMessageKey(messageId, ordinal)
     const existingId = findMessageEntryId(ctx, 'agent', key)
@@ -635,6 +681,7 @@ export class SessionMapper {
     text: string,
     streaming: boolean,
   ): void {
+    if (this.retried.has(messageId)) return
     const key = partMessageKey(messageId, ordinal)
     const existingId = findMessageEntryId(ctx, 'agent', key)
     const existing = existingId ? ctx.thread.byId[existingId] : undefined
@@ -668,6 +715,7 @@ export class SessionMapper {
     ordinal: number,
     delta: string,
   ): void {
+    if (this.retried.has(messageId)) return
     if (!delta) return
     const key = partMessageKey(messageId, ordinal)
     const existingId = findMessageEntryId(ctx, 'thought', key)
@@ -686,6 +734,7 @@ export class SessionMapper {
     text: string,
     streaming: boolean,
   ): void {
+    if (this.retried.has(messageId)) return
     const key = partMessageKey(messageId, ordinal)
     const existingId = findMessageEntryId(ctx, 'thought', key)
     const existing = existingId ? ctx.thread.byId[existingId] : undefined

@@ -37,6 +37,7 @@ import { workflowMatches, workflowName, workflowState } from './workflow-model'
 const EMPTY_THEMES: readonly import('@shared/themes').InstalledTheme[] = []
 export interface InstalledSearchItem {
   key: string
+  discoverKey: string
   kind: Exclude<DiscoverKind, 'all'>
   name: string
   tile: ReactNode
@@ -103,6 +104,10 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
               : null
       items.push({
         key: `plugin:${plugin.id}`,
+        discoverKey:
+          plugin.source.kind === 'kettu'
+            ? itemKey({ kind: 'community', id: plugin.source.id })
+            : itemKey({ kind: 'plugin', id: plugin.id }),
         kind: 'plugins',
         name: title,
         tile: (
@@ -167,6 +172,7 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
         const failed = native.runState.state === 'failed'
         items.push({
           key: `native:${native.id}`,
+          discoverKey: nativePluginItemKey(native.id),
           kind: 'plugins',
           name: texts.title,
           tile: <NativePluginIcon id={native.id} size="row" />,
@@ -249,6 +255,7 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
 
       items.push({
         key: `mcp:${server.id}`,
+        discoverKey: keptItemKey('mcp', server.id),
         kind: 'mcp',
         name: server.title,
         tile: <ItemTile subject={serverSubject({ ...listing, spec: server.spec })} />,
@@ -288,6 +295,7 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
       if (!matchesText([title, skill.name, skill.description, skill.origin], q)) continue
       items.push({
         key: `skill:${skill.id}`,
+        discoverKey: keptItemKey('skill', skill.id),
         kind: 'skills',
         name: title,
         tile: <ItemTile subject={skillSubject(skill.name)} />,
@@ -324,6 +332,10 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
       const workflowOn = entry.enabled !== false
       items.push({
         key: `wf:${entry.id}`,
+        discoverKey:
+          entry.origin?.kind === 'community'
+            ? itemKey({ kind: 'community', id: entry.origin.listingId })
+            : itemKey({ kind: 'workflow', id: entry.id }),
         kind: 'workflow',
         name,
         tile: <ItemTile subject={workflowSubject(entry)} />,
@@ -372,6 +384,7 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
       const active = chosenThemeId === BUILTIN_THEME_ID
       items.push({
         key: `theme:${BUILTIN_THEME_ID}`,
+        discoverKey: itemKey({ kind: 'theme', id: BUILTIN_THEME_ID }),
         kind: 'themes',
         name: 'Tutti',
         tile: <ThemePreview compact className="size-8 rounded-[9px]" />,
@@ -417,6 +430,9 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
       const active = scope.hostId === null && chosenThemeId === theme.id
       items.push({
         key: `theme:${theme.id}`,
+        discoverKey: theme.marketplace
+          ? itemKey({ kind: 'community', id: theme.marketplace.listingId })
+          : itemKey({ kind: 'theme', id: theme.id }),
         kind: 'themes',
         name: theme.theme.name,
         tile: (

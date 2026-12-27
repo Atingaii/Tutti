@@ -454,6 +454,22 @@ describe('the thread database', () => {
     db.close()
   })
 
+  it('reads original owner messages and nearby replies across tool-heavy turns after restart', () => {
+    const file = tempFile()
+    const db = open(file)
+    db.write('s1', { head, entries: turns(4, 120) })
+    db.close()
+    const cold = open(file)
+    try {
+      const read = cold.conversationAround('s1', 'u1')
+      expect(ids(read!.entries)).toEqual(['u0', 'a0', 'u1', 'a1', 'u2', 'a2', 'u3', 'a3'])
+      expect(cold.conversationAround('s1', 't1.0')).toBeNull()
+      expect(cold.conversationAround('another', 'u1')).toBeNull()
+    } finally {
+      cold.close()
+    }
+  })
+
   it('reads one entry by its id, its images by hash or with bytes', () => {
     const db = open()
     const bytes = Buffer.alloc(INLINE_MEDIA_LIMIT, 7)
@@ -2017,7 +2033,7 @@ describe("the thread database's comments", () => {
     missing: false,
   }
 
-  function withArtifact(file = tempFile()): ThreadDb {
+  function withArtifact(file = tempFile(), ownerAccountId: string | null = null): ThreadDb {
     const db = ThreadDb.open(
       file,
       (level, message) => logs.push({ level, message }),
@@ -2028,6 +2044,7 @@ describe("the thread database's comments", () => {
       id: ID,
       project: '/p',
       sessionId: 's1',
+      ownerAccountId,
       title: 'Settings',
       files: [{ path: 'index.html', data: bytes('<button>Save changes</button>') }],
       pages: 0,
@@ -2047,6 +2064,114 @@ describe("the thread database's comments", () => {
       body: 'Make it orange',
       at: 5,
     })
+
+  it('marks only the persisted comment identities carried by the delivered prompt', () => {
+    const file = tempFile()
+    let db = withArtifact(file)
+    const base = { id: ID, project: '/p', threadId: T1, author: owner }
+    const opening = add(db)
+    add(db, T2)
+    const first = db.replyThread({ ...base, body: 'Follow-up', at: 6 }).comments.at(-1)!
+    db.deleteComment({ ...base, commentN: first.n })
+    const replacement = db.replyThread({ ...base, body: 'Follow-up', at: 6 }).comments.at(-1)!
+    expect(replacement.n).toBe(first.n)
+    db.close()
+    db = open(file)
+    db.markCommentDelivery({
+      delivery: {
+        artifactId: ID,
+        threads: [
+          {
+            id: T1,
+            revision: opening.deliveryRevision!,
+            commentIds: [opening.comments[0]!.deliveryId!, first.deliveryId!],
+          },
+        ],
+      },
+      sessionId: 's2',
+      at: 8,
+      accountId: null,
+    })
+    const [thread, other] = db.artifactThreads({ id: ID, project: '/p' })
+    expect(thread).toMatchObject({ sentAt: null, sentTo: null })
+    expect(thread?.comments.map((comment) => comment.sentAt)).toEqual([8, null])
+    expect(other?.comments[0]?.sentAt).toBeNull()
+    expect(thread?.comments[1]?.deliveryId).toBe(replacement.deliveryId)
+    expect(replacement.deliveryId).not.toBe(first.deliveryId)
+    db.close()
+  })
+
+  it('authorizes a delivery against the artifact owner before changing any marker', () => {
+    const db = withArtifact(tempFile(), 'account-a')
+    const thread = db.addThread({
+      id: ID,
+      threadId: T1,
+      project: '/p',
+      accountId: 'account-a',
+      anchor,
+      author: owner,
+      body: 'Draft',
+      at: 2,
+    })
+    const delivery = {
+      artifactId: ID,
+      threads: [
+        {
+          id: T1,
+          revision: thread.deliveryRevision!,
+          commentIds: [thread.comments[0]!.deliveryId!],
+        },
+      ],
+    }
+    expect(() =>
+      db.markCommentDelivery({ delivery, sessionId: 's2', at: 8, accountId: 'account-b' }),
+    ).toThrow(ThreadDbError)
+    expect(db.artifactThreads({ id: ID, project: '/p', accountId: 'account-a' })[0]).toMatchObject({
+      sentAt: null,
+      sentTo: null,
+      comments: [{ sentAt: null }],
+    })
+    db.close()
+  })
+
+  it('keeps an explicitly reopened thread pending when an older delivery completes again', () => {
+    const db = withArtifact()
+    const first = add(db)
+    const delivery = {
+      artifactId: ID,
+      threads: [
+        { id: T1, revision: first.deliveryRevision!, commentIds: [first.comments[0]!.deliveryId!] },
+      ],
+    }
+    const outcome = { delivery, at: 8, sessionId: 's1', accountId: null }
+    expect(db.markCommentDelivery(outcome)).toBe(true)
+    expect(db.markCommentDelivery(outcome)).toBe(false)
+    const reopened = db.resolveThread({
+      id: ID,
+      threadId: T1,
+      resolved: false,
+      project: '/p',
+      at: 9,
+    })
+    expect(db.markCommentDelivery(outcome)).toBe(false)
+    expect(db.artifactThreads({ id: ID, project: '/p' })[0]).toMatchObject({
+      sentAt: null,
+      sentTo: null,
+    })
+    const next = {
+      ...delivery,
+      threads: [{ ...delivery.threads[0]!, revision: reopened.deliveryRevision! }],
+    }
+    expect(db.markCommentDelivery({ ...outcome, delivery: next, at: 10, sessionId: 's2' })).toBe(
+      true,
+    )
+    expect(db.artifactThreads({ id: ID, project: '/p' })[0]).toMatchObject({
+      sentAt: 10,
+      sentTo: 's2',
+      comments: [{ sentAt: 8 }],
+    })
+    db.close()
+  })
 
   it('keeps threads apart from versions, with their author, anchor and replies', () => {
     const db = withArtifact()
@@ -2072,9 +2197,17 @@ describe("the thread database's comments", () => {
     const [thread] = db.artifactThreads({ id: ID, project: null })
     expect(thread).toEqual({
       id: T1,
+      deliveryRevision: expect.stringMatching(/^[0-9a-f]{32}$/),
       anchor,
       comments: [
-        { n: 0, author: owner, createdAt: 5, sentAt: null, body: 'Make it orange' },
+        {
+          n: 0,
+          deliveryId: expect.stringMatching(/^[0-9a-f]{32}$/),
+          author: owner,
+          createdAt: 5,
+          sentAt: null,
+          body: 'Make it orange',
+        },
         { n: 1, author: agent, createdAt: 6, sentAt: null, body: 'Done in v2' },
       ],
       resolvedAt: null,
@@ -2313,7 +2446,7 @@ describe("the thread database's comments", () => {
 
     const beforeDelete = db.artifactThreads({ id: ID, project: null })[0]!
     expect(isPending(beforeDelete)).toBe(true)
-    expect(beforeDelete.comments).toEqual([
+    expect(beforeDelete.comments).toMatchObject([
       { n: 0, author: owner, createdAt: 5, sentAt: 8, body: 'Make it orange' },
       { n: 1, author: agent, createdAt: 9, sentAt: null, body: 'Done' },
       { n: 2, author: owner, createdAt: 10, sentAt: null, body: 'Follow-up 1' },

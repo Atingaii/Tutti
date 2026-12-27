@@ -1,6 +1,11 @@
 // The artifact records the thread worker keeps, and the calls the host makes on them.
 
-import type { CommentAnchor, CommentAuthor, CommentThread } from '@shared/artifact-comments'
+import type {
+  ArtifactCommentDelivery,
+  CommentAnchor,
+  CommentAuthor,
+  CommentThread,
+} from '@shared/artifact-comments'
 import type { ArtifactSummary } from '@shared/artifacts'
 import type { ArtifactTypeInfo } from '@shared/artifact-types'
 import type { ArtifactBrief } from '@shared/host-control'
@@ -226,6 +231,15 @@ export interface ArtifactCalls {
       accountId?: string | null
     }
     result: null
+  }
+  markCommentDelivery: {
+    params: {
+      delivery: ArtifactCommentDelivery
+      sessionId: string
+      at: number
+      accountId: string | null
+    }
+    result: boolean
   }
   /** Anchors found again in a later version, in place of the threads' old ones. */
   reanchor: {

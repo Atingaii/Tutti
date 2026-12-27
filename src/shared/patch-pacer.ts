@@ -33,25 +33,52 @@ function firstSeq(batch: PatchBatch): number {
   return batch.from ?? batch.seq
 }
 
-/** 估算一批补丁的内存体积，避免在热路径频繁 JSON.stringify。 */
-function estimatePatchesBytes(patches: readonly Patch[]): number {
+// Patch data can hold a full reply, nested tool output or attachments. Count retained
+// content without serializing it. Flush on deeply nested data instead of walking it all.
+function payloadBytes(value: unknown, limit: number, depth = 0): number {
+  if (limit <= 0) return 0
+  if (typeof value === 'string') return value.length * 2 + 16
+  if (value === null || typeof value !== 'object') return 8
+  if (depth >= 32) return limit
+  if (ArrayBuffer.isView(value)) return value.byteLength
+  if (value instanceof ArrayBuffer) return value.byteLength
+
+  let bytes = 16
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      bytes += payloadBytes(item, limit - bytes, depth + 1)
+      if (bytes >= limit) break
+    }
+  } else {
+    const record = value as Record<string, unknown>
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue
+      bytes += key.length * 2 + payloadBytes(record[key], limit - bytes, depth + 1)
+      if (bytes >= limit) break
+    }
+  }
+  return bytes
+}
+
+function estimatePatchesBytes(patches: readonly Patch[], limit: number): number {
   let bytes = 0
   for (const patch of patches) {
     switch (patch.op) {
       case 'entry.appendText':
-        bytes += patch.text.length * 2 + 48
-        break
       case 'entry.appendOutput':
         bytes += patch.text.length * 2 + 48
         break
       case 'entry.add':
       case 'entry.update':
-        bytes += 256
+        bytes += Math.max(256, payloadBytes(patch, limit - bytes))
+        break
+      case 'session.update':
+        bytes += Math.max(64, payloadBytes(patch, limit - bytes))
         break
       default:
         bytes += 64
-        break
     }
+    if (bytes >= limit) break
   }
   return bytes
 }
@@ -118,7 +145,7 @@ export class PatchPacer {
 
     const from = firstSeq(batch)
     const seq = batch.seq
-    const approx = estimatePatchesBytes(batch.patches)
+    const approx = estimatePatchesBytes(batch.patches, this.maxBufferedBytes)
     const existing = this.pending.get(batch.sessionId)
 
     if (existing) {

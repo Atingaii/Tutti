@@ -590,6 +590,9 @@ export type HiddenPurpose =
 
 /** How a session is opened, loaded, resumed or forked. */
 export interface SessionOptions {
+  personalFollowUp?: true
+  /** Only the host-provided, assignment-scoped document server may be kept in this read-only thread. */
+  specialistArtifacts?: true
   resolveClaudeCwd?(canonical: string): Promise<string>
   mcpServers?: readonly McpServer[]
   /** Folders whose subfolders are skills Tutti adds, for an agent that takes extra skill roots. */

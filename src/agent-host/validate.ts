@@ -1,3 +1,5 @@
+import { parseDelegationChange } from '@shared/bot-delegation'
+import { isArtifactCommentDelivery } from '@shared/artifact-comments'
 import { isCardRef, CARD_LIMITS } from '@shared/market-cards'
 import { parseBotItemAction } from '@shared/bot-items'
 import { parseBotCoordination, parseBotReviewAction } from '@shared/bot-review'
@@ -77,6 +79,8 @@ import {
   normalizeBotCreatedBy,
   normalizeBotLimits,
   BOT_SPACE_ADD_MAX_BYTES,
+  BOT_TASK_ACTIONS,
+  BOT_WORK_CONTROL_ACTIONS,
   type BotAvatarMimeType,
   type BotChannelBindingPatch,
   type BotChannelConfig,
@@ -1581,6 +1585,8 @@ function routineReadRoots(value: unknown, platform: Platform): string[] {
 
 function routineDraft(value: unknown, platform: Platform): RoutineDraft {
   const o = fields(value)
+  if ('followUp' in o)
+    throw invalidParams('Personal follow-ups require an owner confirmation card.')
   const name = o.name === undefined ? '' : o.name
   if (typeof name !== 'string' || name.length > ROUTINE_NAME_CHARS) {
     throw invalidParams(t('validate.routineName', { max: ROUTINE_NAME_CHARS }))
@@ -2442,7 +2448,24 @@ export function promptContent(value: unknown): UserContent[] {
       if (typeof o.text !== 'string') throw invalidParams(`${at}.text must be a string`)
       bytes += Buffer.byteLength(o.text, 'utf8')
       if (o.text.trim() !== '') substance = true
-      out.push({ type: 'text', text: o.text })
+      const artifactComments = o.artifactComments
+      if (artifactComments !== undefined) {
+        if (!o.text.trim() || !isArtifactCommentDelivery(artifactComments)) {
+          throw invalidParams(`${at}.artifactComments must identify an artifact and its comments`)
+        }
+        const delivery = {
+          artifactId: artifactComments.artifactId,
+          threads: artifactComments.threads.map(({ id, revision, commentIds }) => ({
+            id,
+            revision,
+            commentIds,
+          })),
+        }
+        bytes += Buffer.byteLength(JSON.stringify(delivery), 'utf8')
+        out.push({ type: 'text', text: o.text, artifactComments: delivery })
+      } else {
+        out.push({ type: 'text', text: o.text })
+      }
     } else if (o.type === 'ref') {
       const { ref, bytes: size } = contentRef(o.ref, at)
       bytes += size
@@ -4122,6 +4145,7 @@ export function createValidators(platform: Platform): Validators {
           ...(o.bot.homeHostId !== undefined ? { homeHostId: o.bot.homeHostId } : {}),
           ...(o.bot.botName !== undefined ? { botName: o.bot.botName } : {}),
           ...(o.bot.botHandle !== undefined ? { botHandle: o.bot.botHandle } : {}),
+          ...(o.bot.coordinated === true ? { coordinated: true } : {}),
           ...(o.bot.sourceKind !== undefined ? { sourceKind: o.bot.sourceKind } : {}),
         }
       }
@@ -4759,6 +4783,17 @@ export function createValidators(platform: Platform): Validators {
     'sessions.toolMarkRead': session,
     'sessions.toolRespondPermission': (params) => permissionResponseParams(params),
     'sessions.copyBotWork': session,
+    'sessions.controlBotWork': (params) => {
+      const o = fields(params)
+      const action = BOT_WORK_CONTROL_ACTIONS.find((value) => value === o.action)
+      if (!action) throw invalidParams('Invalid Bot work control action.')
+      return {
+        action,
+        botId: string(o, 'botId', ID_CHARS),
+        requestId: string(o, 'requestId', ID_CHARS),
+        sessionId: sessionId(o),
+      }
+    },
     'sessions.deleteBotWork': session,
     'sessions.botWorkDelivery': (params) => {
       const o = fields(params)
@@ -4784,7 +4819,13 @@ export function createValidators(platform: Platform): Validators {
           since: o.since,
         }
       }
-      if (o.op === 'read') return { sessionId: id, op: 'read' as const }
+      if (o.op === 'read')
+        return {
+          sessionId: id,
+          op: 'read' as const,
+          ...(o.revision === undefined ? {} : { revision: count(o, 'revision') }),
+          ...(o.materialKey === undefined ? {} : { materialKey: string(o, 'materialKey', 1024) }),
+        }
       if (o.op === 'recheck_gone') {
         return {
           sessionId: id,
@@ -5015,10 +5056,15 @@ export function createValidators(platform: Platform): Validators {
       if (o.decision !== 'confirm' && o.decision !== 'decline') {
         throw invalidParams('decision must be confirm or decline')
       }
+      if (o.followUpMessageId !== undefined && o.decision !== 'confirm')
+        throw invalidParams('Only a confirmation can identify a follow-up message')
       return {
         sessionId: sessionId(o),
         entryId: string(o, 'entryId', ID_CHARS),
         decision: o.decision,
+        ...(o.followUpMessageId !== undefined && {
+          followUpMessageId: string(o, 'followUpMessageId', ID_CHARS),
+        }),
       }
     },
     'routines.cancelRun': (params) => ({ runId: string(fields(params), 'runId', ID_CHARS) }),
@@ -5161,6 +5207,23 @@ export function createValidators(platform: Platform): Validators {
     'bots.cancelRequest': (params) => ({
       requestId: string(fields(params), 'requestId', ID_CHARS),
     }),
+    'bots.delegation': (params) => {
+      const change = parseDelegationChange(params)
+      if (!change) throw invalidParams('Invalid specialist delegation settings.')
+      return change
+    },
+    'bots.controlTask': (params) => {
+      const o = fields(params)
+      const action = BOT_TASK_ACTIONS.find((value) => value === o.action)
+      if (!action) throw invalidParams('Invalid Bot task control action.')
+      const base = {
+        requestId: string(o, 'requestId', ID_CHARS),
+        updatedAt: nonNegInt(o, 'updatedAt'),
+      }
+      if (action !== 'take_over') return { ...base, action }
+      if (o.confirmed !== true) throw invalidParams('Confirm taking over the Bot task.')
+      return { ...base, action, confirmed: true as const }
+    },
     'bots.items': (params) => {
       const o = fields(params)
       const action = parseBotItemAction(o.action)
@@ -5263,6 +5326,7 @@ export function createValidators(platform: Platform): Validators {
         ...(o.createdBotId === undefined
           ? {}
           : { createdBotId: string(o, 'createdBotId', ID_CHARS) }),
+        ...(o.assignmentKey === undefined ? {} : { assignmentKey: string(o, 'assignmentKey', 64) }),
       }
     },
     'bots.dismissIdle': (params) => {
@@ -5642,11 +5706,17 @@ export function createValidators(platform: Platform): Validators {
     'bots.memoryProposals': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
     'bots.answerMemoryProposal': (params) => {
       const o = fields(params)
+      const entryId = string(o, 'entryId', ID_CHARS)
+      const suggestion = /^suggestion-[0-9a-f]{64}$/.test(entryId)
+      if (o.draft !== undefined && (!suggestion || o.decision !== 'remember')) {
+        throw invalidParams('An edited draft requires accepting a memory suggestion.')
+      }
       return {
         botId: string(o, 'botId', ID_CHARS),
         sessionId: sessionId(o),
-        entryId: string(o, 'entryId', ID_CHARS),
-        decision: memoryDecision(o),
+        entryId,
+        decision: suggestion && o.decision === 'later' ? 'later' : memoryDecision(o),
+        ...(o.draft === undefined ? {} : { draft: memoryDraft(o.draft) }),
       }
     },
     'plugins.list': none,

@@ -52,6 +52,7 @@ function createFakeConnection(steering: boolean) {
     acpSessionId: string
     text: string
     interSession: boolean | undefined
+    sent?: (ref: string) => void
     done: Deferred<{ stopReason: StopReason }>
   }[] = []
   const steers: { acpSessionId: string; text: string; interSession: boolean | undefined }[] = []
@@ -107,6 +108,7 @@ function createFakeConnection(steering: boolean) {
       prompts.push({
         acpSessionId,
         text: blocksText(blocks),
+        sent: _sent,
         interSession: options?.interSession,
         done,
       })
@@ -177,6 +179,12 @@ function setup(
       | 'claimBotReport'
       | 'finishBotReportClaim'
       | 'botReportSent'
+      | 'botReportDelivered'
+      | 'botReportSeen'
+      | 'botContextScope'
+      | 'botSegmentScope'
+      | 'botTurnContext'
+      | 'onBotViewed'
       | 'retryUnclaimedReport'
       | 'stopBotReports'
     >
@@ -1002,6 +1010,341 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
     stores.push(threads)
     return threads
   }
+
+  it('requires the disclosed assignment key and consumes one decision across clients', async () => {
+    const { sessions } = setup(false, undefined, { reports: { threads: openThreads() } })
+    await sessions.load()
+    const id = await createCoordinator(sessions)
+    const key = '1'.repeat(64)
+    const pending = sessions.botAsked(
+      id,
+      {
+        action: 'create',
+        botId: null,
+        sessions: null,
+        before: null,
+        bot: {
+          name: 'Desk',
+          handle: 'desk',
+          description: 'Read',
+          agentId: 'codex',
+          model: 'read-model',
+          effort: null,
+          grants: [],
+          targets: [],
+          scope: { level: 'read', web: false },
+          avatar: { kind: 'preset', preset: 'fox', palette: 'fox' },
+          limits: { maxConcurrent: 1, maxDaily: 1, timeLimitMinutes: 15, maxUnattendedRounds: 1 },
+        },
+        assignment: {
+          key,
+          job: {
+            category: 'Reports',
+            responsibility: 'Review',
+            ownerQuote: 'Review it.',
+            task: 'Check the provided words.',
+            expected: 'Report',
+            project: null,
+            itemId: 'item-1',
+            itemRevision: 1,
+          },
+          minutes: 15,
+          tools: 'none',
+          constraints: [],
+        },
+      },
+      5000,
+    )!
+    expect(pending).not.toBeNull()
+    const send = (request?: string, created?: string) =>
+      sessions.answerBotChange(
+        id,
+        pending.entryId,
+        'confirm',
+        undefined,
+        undefined,
+        created,
+        request,
+      )
+    expect(() => send()).toThrow()
+    expect(() => send('2'.repeat(64))).toThrow()
+    expect(() => send(key, 'substitute')).toThrow()
+    const answers = await Promise.allSettled([1, 2].map(async () => send(key)))
+    expect(answers.map((row) => row.status)).toEqual(['fulfilled', 'rejected'])
+    await expect(pending.answer).resolves.toMatchObject({ decision: 'confirm' })
+    expect(() => send(key)).toThrow()
+    const stored = (await sessions.open(id)).entries.find((e) => e.id === pending.entryId)
+    if (stored?.kind !== 'bot_change' || !stored.assignment) throw Error('Missing proposal')
+    const ask = {
+      action: stored.action,
+      botId: null,
+      sessions: null,
+      before: null,
+      bot: stored.bot,
+      assignment: { ...stored.assignment, key: 'd'.repeat(64) },
+    }
+    const denied = sessions.botAsked(id, ask, 5000)!
+    sessions.answerBotChange(id, denied.entryId, 'decline')
+    await expect(denied.answer).resolves.toMatchObject({ decision: 'decline' })
+    expect(() => sessions.botAsked(id, ask, 5000)).toThrow(/declined/)
+    const intentional = sessions.botAsked(
+      id,
+      { ...ask, assignment: { ...ask.assignment, key: 'e'.repeat(64) } },
+      5000,
+    )!
+    expect(intentional.entryId).not.toBe(denied.entryId)
+    sessions.answerBotChange(id, intentional.entryId, 'decline')
+  })
+
+  it.each([false, true])(
+    'keeps current owner text whole through a full window (native compact %s)',
+    async (native) => {
+      const scopes = 'same-grant'
+      const { sessions, fake } = setup(false, undefined, {
+        reports: {
+          threads: openThreads(),
+          botContextScope: () => scopes,
+          botSegmentScope: () => scopes,
+          botTurnContext: async (_, turn) => 'Origin ' + turn.messageId,
+        },
+      })
+      await sessions.load()
+      const id = await createCoordinator(sessions)
+      const owner = 'Preserve all previous clients.'
+      const correction = 'Only Ubuntu now. ' + '甲'.repeat(1100) + ' Do not publish.'
+      await sessions.queue(id, [{ type: 'text', text: owner }])
+      await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+      const target = fake.targets.get(fake.prompts[0]!.acpSessionId)!
+      const usage = { size: 100_000, used: 100_000, cost: null, tokens: null }
+      target.apply({
+        patches: [
+          {
+            op: 'entry.add',
+            entry: {
+              kind: 'agent',
+              id: 'earlier',
+              markdown: 'Recorded local findings.',
+              attachments: [],
+              streaming: false,
+              at: Date.now(),
+            },
+          },
+          {
+            op: 'session.update',
+            changes: {
+              usage,
+              commands: native ? [{ name: 'compact', description: 'Shorten context' }] : [],
+            },
+          },
+        ],
+        effects: [],
+      })
+      fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
+      await vi.waitFor(async () => expect((await sessions.open(id)).session.status).toBe('ready'))
+      await sessions.queue(id, [{ type: 'text', text: correction }])
+      await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+      if (native) {
+        expect(fake.prompts[1]!.text).toBe('/compact')
+        target.apply({
+          patches: [
+            {
+              op: 'entry.add',
+              entry: {
+                kind: 'compaction',
+                id: 'native-shrink',
+                status: 'completed',
+                summary: 'Test fixture',
+              },
+            },
+            { op: 'session.update', changes: { usage: { ...usage, used: 6000 } } },
+          ],
+          effects: [],
+        })
+        fake.prompts[1]!.done.resolve({ stopReason: 'end_turn' })
+        await vi.waitFor(() => expect(fake.prompts).toHaveLength(3))
+        expect(fake.prompts[2]!.text).toContain(owner)
+        expect(fake.prompts[2]!.text).toContain('Private handoff')
+      } else {
+        expect(fake.prompts[1]!.text).not.toContain('Private handoff')
+      }
+      expect(fake.prompts.at(-1)?.text).toContain(correction)
+      expect(fake.prompts.filter((p) => p.text.includes(correction))).toHaveLength(1)
+      fake.prompts.at(-1)!.done.resolve({ stopReason: 'end_turn' })
+      await vi.waitFor(async () => expect((await sessions.open(id)).session.status).toBe('ready'))
+      const entries = (await sessions.open(id)).entries
+      expect(entries.filter((e) => e.kind === 'user').map((e) => e.content)).toEqual([
+        [{ type: 'text', text: owner }],
+        [{ type: 'text', text: correction }],
+      ])
+    },
+  )
+
+  it('injects a host handoff once without running a compaction prompt or trusting a changed scope', async () => {
+    let stamp = 'initial'
+    const { sessions, fake } = setup(false, undefined, {
+      reports: {
+        threads: openThreads(),
+        botContextScope: () => stamp,
+        botSegmentScope: () => stamp,
+        botTurnContext: async (_, turn) => 'Latest instructions ' + turn.messageId,
+      },
+    })
+    await sessions.load()
+    const id = await createCoordinator(sessions)
+    async function send(text: string, usage: number) {
+      const count = fake.prompts.length
+      await sessions.queue(id, [{ type: 'text', text }])
+      await vi.waitFor(() => expect(fake.prompts).toHaveLength(count + 1))
+      const p = fake.prompts[count]!
+      fake.targets.get(p.acpSessionId)!.apply({
+        patches: [
+          {
+            op: 'entry.add',
+            entry: {
+              kind: 'agent',
+              id: 'answer-' + count,
+              markdown: 'Reply ' + count,
+              streaming: false,
+              attachments: [],
+            },
+          },
+          {
+            op: 'session.update',
+            changes: { usage: { size: 100_000, used: usage, cost: null, tokens: null } },
+          },
+        ],
+        effects: [],
+      })
+      p.done.resolve({ stopReason: 'end_turn' })
+      await vi.waitFor(async () => expect((await sessions.open(id)).session.status).toBe('ready'))
+      return p.text
+    }
+    await send('First valid request.', 47000)
+    expect(await send('Fresh second request.', 72000)).not.toContain('Private handoff')
+    const wire = await send('Third request.', 73000)
+    expect(wire).toContain('First valid request.')
+    expect(wire).toContain('Third request.')
+    expect(wire).toContain('Private handoff')
+    expect(await send('Fourth request.', 73500)).not.toContain('Private handoff')
+    stamp = 'revoked'
+    sessions.markBotContextDirty(id)
+    const after = await send('Fifth request.', 74000)
+    expect(after).not.toContain('First valid request.')
+    const rebuilt = await send('Sixth request.', 74000)
+    expect(rebuilt).toContain('Fifth request.')
+    expect(rebuilt).not.toContain('First valid request.')
+    expect(rebuilt).not.toContain('Reply 0')
+    expect(fake.prompts).toHaveLength(6)
+  })
+
+  it.each(['end_turn', 'cancelled', 'max_tokens', 'refusal'] as const)(
+    'keeps report receipt, completed review turn and visible owner read distinct for %s',
+    async (stopReason) => {
+      const threads = openThreads()
+      const id = newReportId()
+      const delivered = vi.fn()
+      const reviewed = vi.fn()
+      const seen = vi.fn()
+      const viewed = vi.fn()
+      const reports = {
+        threads,
+        botReport: () => ({
+          text: 'Result',
+          requestIds: ['job-1'],
+          from: {
+            sessionId: 'worker',
+            title: 'Task',
+            ended: { agent: 'Codex', stopReason: null, completedAt: 42 },
+          },
+        }),
+        claimBotReport: async () => true,
+        botReportDelivered: delivered,
+        botReportSent: reviewed,
+        botReportSeen: seen,
+        onBotViewed: viewed,
+      }
+      const { sessions, fake, file } = setup(false, undefined, { reports })
+      await sessions.load()
+      const chat = await createCoordinator(sessions)
+      await sessions.queueBotReport(chat, id)
+      await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+      expect(seen).not.toHaveBeenCalled()
+      expect(reviewed).not.toHaveBeenCalled()
+      fake.prompts[0]!.done.resolve({ stopReason })
+      await vi.waitFor(() => expect(delivered).toHaveBeenCalledWith(chat, id, ['job-1']))
+      await sessions.flush()
+      await file.flushWritten()
+      expect(reviewed).toHaveBeenCalledTimes(stopReason === 'end_turn' ? 1 : 0)
+      expect(seen).not.toHaveBeenCalled()
+      expect(viewed).not.toHaveBeenCalled()
+      sessions.show([chat], 'owner', false)
+      expect(viewed).not.toHaveBeenCalled()
+      sessions.show([chat], 'owner', true)
+      expect(viewed).toHaveBeenCalledWith(chat)
+      const reopened = setup(false, undefined, { reports })
+      await reopened.sessions.load()
+      expect(await reopened.sessions.botReportReceipt(chat, id)).toEqual({
+        delivered: true,
+        reviewed: stopReason === 'end_turn',
+        requestIds: ['job-1'],
+      })
+      expect(await reopened.sessions.botReportReceipt(chat, newReportId())).toBeNull()
+      expect(reopened.fake.prompts).toHaveLength(0)
+    },
+  )
+
+  it('commits the surviving batch before reporting an active view, including an interrupted send', async () => {
+    const threads = openThreads()
+    const id = newReportId()
+    const delivered = vi.fn()
+    const reviewed = vi.fn()
+    const seen = vi.fn()
+    let members = ['first', 'stopped']
+    const { sessions, fake } = setup(false, undefined, {
+      reports: {
+        threads,
+        botReport: () => ({
+          text: 'Unchanged title',
+          requestIds: members,
+          from: {
+            sessionId: 'worker',
+            title: 'Task',
+            ended: { agent: 'Codex', stopReason: null, completedAt: 42 },
+          },
+        }),
+        claimBotReport: async () => {
+          members = ['first']
+          return true
+        },
+        botReportDelivered: delivered,
+        botReportSent: reviewed,
+        botReportSeen: seen,
+      },
+    })
+    await sessions.load()
+    const chat = await createCoordinator(sessions)
+    sessions.show([chat], 'owner', true)
+    await sessions.queueBotReport(chat, id)
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    expect(await sessions.botReportReceipt(chat, id)).toEqual({
+      delivered: false,
+      reviewed: false,
+      requestIds: ['first'],
+    })
+    expect(seen.mock.calls).toEqual([[chat, [id], ['first']]])
+    expect(delivered).not.toHaveBeenCalled()
+    fake.prompts[0]!.sent?.('provider-ref')
+    fake.prompts[0]!.done.resolve({ stopReason: 'cancelled' })
+    await vi.waitFor(() => expect(delivered).toHaveBeenCalledWith(chat, id, ['first']))
+    await sessions.flush()
+    expect(delivered).toHaveBeenCalledTimes(1)
+    expect(reviewed).not.toHaveBeenCalled()
+    expect(await sessions.botReportReceipt(chat, id)).toEqual({
+      delivered: true,
+      reviewed: false,
+      requestIds: ['first'],
+    })
+  })
 
   it('reuses the SQLite row after a crash between checkpoint and claim', async () => {
     const threads = openThreads()

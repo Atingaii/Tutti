@@ -375,8 +375,8 @@ describe('reading the search index from another connection', () => {
   })
 
   it('removes obsolete index format files without touching the current index file', () => {
-    expect(INDEX_FORMAT).toBe(3)
-    expect(INDEX_FILE).toBe('search-3.db')
+    expect(INDEX_FORMAT).toBe(4)
+    expect(INDEX_FILE).toBe('search-4.db')
 
     const file = tempFile()
     const dir = path.dirname(file)
@@ -385,11 +385,17 @@ describe('reading the search index from another connection', () => {
     const legacyV2 = path.join(dir, 'search-2.db')
     const legacyV2Wal = `${legacyV2}-wal`
     const legacyV2Shm = `${legacyV2}-shm`
+    const legacyV3 = path.join(dir, 'search-3.db')
+    const legacyV3Wal = `${legacyV3}-wal`
+    const legacyV3Shm = `${legacyV3}-shm`
     writeFileSync(legacyV1, 'old-v1')
     writeFileSync(legacyV1Wal, 'old-v1-wal')
     writeFileSync(legacyV2, 'bloated-v2'.repeat(1_000))
     writeFileSync(legacyV2Wal, 'old-v2-wal')
     writeFileSync(legacyV2Shm, 'old-v2-shm')
+    writeFileSync(legacyV3, 'old-v3')
+    writeFileSync(legacyV3Wal, 'old-v3-wal')
+    writeFileSync(legacyV3Shm, 'old-v3-shm')
 
     const current = SearchIndex.open(file, log)
     SearchIndex.removeObsolete(dir)
@@ -399,6 +405,9 @@ describe('reading the search index from another connection', () => {
     expect(existsSync(legacyV2)).toBe(false)
     expect(existsSync(legacyV2Wal)).toBe(false)
     expect(existsSync(legacyV2Shm)).toBe(false)
+    expect(existsSync(legacyV3)).toBe(false)
+    expect(existsSync(legacyV3Wal)).toBe(false)
+    expect(existsSync(legacyV3Shm)).toBe(false)
     expect(existsSync(file)).toBe(true)
     current.close()
   })

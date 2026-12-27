@@ -10,6 +10,7 @@ export function formatPromptReferences(
   text: string,
   source: string | Pick<Taken, 'quotes' | 'modelMentions' | 'sessionMentions'>,
   includeMode = true,
+  includeArtifactComments = true,
 ): string {
   const refs =
     typeof source === 'string'
@@ -19,7 +20,7 @@ export function formatPromptReferences(
           sessionMentions: draftSessionMentions(source),
         }
       : source
-  const expanded = serializeComposerQuotes(text, refs.quotes)
+  const expanded = serializeComposerQuotes(text, refs.quotes, includeArtifactComments)
   return formatPromptMentions(expanded, refs, includeMode)
 }
 

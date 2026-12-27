@@ -288,10 +288,12 @@ async function runFollowLoop(
   const drainOnce = async (): Promise<boolean> => {
     let hasMore = false
     const batch: { at: number; line: string }[] = []
-    for (const [name, rotations] of await discover(false)) {
+    const rotations = await discover(false)
+    for (const [name, tail] of tails) {
       if (signal.aborted) return false
-      const more = await tails.get(name)!.readBatch(
-        rotations,
+      const maxIndex = rotations.get(name)
+      const more = await tail.readBatch(
+        maxIndex,
         (line) => {
           const record = parseRecord(line)
           if (record && matches(record, filter)) {
@@ -301,6 +303,7 @@ async function runFollowLoop(
         { signal },
       )
       if (more) hasMore = true
+      if (maxIndex === undefined && !tail.isOpen) tails.delete(name)
     }
     if (signal.aborted) return false
     batch.sort((a, b) => a.at - b.at)

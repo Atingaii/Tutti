@@ -499,21 +499,25 @@ export class MarketSkillsService {
   async exportCustomSkillsForSync(): Promise<HostSyncCustomSkillInput[]> {
     const customSkills = this.deps.settings().filter((skill) => skill.source === 'local')
     const out: HostSyncCustomSkillInput[] = []
+    const missingOnly = (error: NodeJS.ErrnoException): null => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    }
 
     for (const skill of customSkills) {
       const dir = this.managedSkillDir(skill)
-      const rootInfo = await lstat(dir).catch(() => null)
+      const rootInfo = await lstat(dir).catch(missingOnly)
       if (!rootInfo || rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) continue
 
       const files: HostSyncCustomSkillFile[] = []
       let totalBytes = 0
       const walk = async (currentDir: string, prefix: string, depth: number): Promise<void> => {
         if (depth > 16) return
-        const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => [])
-        for (const entry of entries) {
+        const entries = await readdir(currentDir, { withFileTypes: true }).catch(missingOnly)
+        for (const entry of entries ?? []) {
           if (isIgnoredSkillEntry(entry)) continue
           const full = path.join(currentDir, entry.name)
-          const info = await lstat(full).catch(() => null)
+          const info = await lstat(full).catch(missingOnly)
           // 严禁跟随任何符号链接（包括目录与文件软链）
           if (!info || info.isSymbolicLink()) continue
           const relativePath = prefix === '' ? entry.name : `${prefix}/${entry.name}`
@@ -525,7 +529,7 @@ export class MarketSkillsService {
           if (info.size > SYNC_CUSTOM_SKILL_MAX_FILE_BYTES) continue
           const safeRel = validateSyncSkillRelativePath(relativePath)
           if (!safeRel) continue
-          const buf = await readFile(full).catch(() => null)
+          const buf = await readFile(full).catch(missingOnly)
           if (!buf || isSyncBinaryFile(safeRel, buf)) continue
           if (totalBytes + buf.byteLength > SYNC_CUSTOM_SKILL_MAX_TOTAL_BYTES) continue
           totalBytes += buf.byteLength

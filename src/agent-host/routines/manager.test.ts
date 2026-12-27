@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import type { PlanLimit, SessionSummary } from '@shared/agent-host'
 import type { LimitView } from '@shared/plan-limits'
@@ -26,8 +27,9 @@ import {
   type JsonFile,
   type RoutinesFile,
 } from '../storage'
+import { ThreadDb } from '../threads/db'
 import type { ThreadStore } from '../threads/store'
-import type { RoutineCallName, RoutineCalls, RoutineRunStats } from './calls'
+import type { RoutineCall, RoutineCallName, RoutineCalls, RoutineRunStats } from './calls'
 import type { RoutineSessionHooksRef, RoutineSessions, RunTurnResult } from './hooks'
 import { RoutinesManager, type RoutineBotBridge } from './manager'
 
@@ -188,6 +190,7 @@ function setup(overrides?: {
       }),
       save: (data: RoutinesFile) => saved.push(structuredClone(data)),
       flush: async () => {},
+      flushWritten: async () => true,
     } as unknown as JsonFile<RoutinesFile>)
   // What a client shows, fed by the events alone.
   const shown = new Map<string, RoutineView>()
@@ -447,6 +450,78 @@ describe('RoutinesManager', () => {
     expect(h.store.runs.size).toBe(0)
     expect(h.attention).toEqual([])
     expect(h.events.at(-1)).toBe(`removed ${ID}`)
+  })
+
+  it('keeps a queued run cancellable when SQLite rejects routine deletion', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-routine-delete-'))
+    const file = path.join(dir, 'threads.db')
+    const db = ThreadDb.open(file, () => {})
+    const fault = new DatabaseSync(file)
+    const removing = deferred()
+    const release = deferred()
+    const ids = [ID, 'r-123456789abc', 'r-23456789abcd', 'r-3456789abcde']
+    const target = ids[2]!
+    const threads = {
+      async routine<K extends RoutineCallName>(name: K, params: RoutineCalls[K]['params']) {
+        if (name === 'remove') {
+          removing.resolve()
+          await release.promise
+        }
+        return db.routine({ name, params } as RoutineCall) as RoutineCalls[K]['result']
+      },
+    } as ThreadStore
+    const h = setup({ initialRoutines: ids.map((id) => ({ ...ROUTINE, id })), threads })
+    try {
+      await h.manager.runNow(ids[0]!)
+      await h.manager.runNow(ids[1]!)
+      const queued = await h.manager.runNow(target)
+      const next = await h.manager.runNow(ids[3]!)
+      expect(queued.status).toBe('queued')
+      expect(next.status).toBe('queued')
+      await settle()
+      fault.exec(`
+        CREATE TRIGGER fail_routine_delete BEFORE DELETE ON routine_runs
+        WHEN OLD.routine_id = '${target}'
+        BEGIN SELECT RAISE(ABORT, 'injected routine delete failure'); END;
+      `)
+      const failed = expect(h.manager.delete(target)).rejects.toThrow(
+        'injected routine delete failure',
+      )
+      await removing.promise
+      await expect(h.manager.cancelRun(queued.id)).rejects.toMatchObject({ code: 'not_found' })
+      h.manager.hooks.turnEnded([...h.live][0]!, ENDED)
+      await settle()
+      expect(h.createdRuns.map(({ routine }) => routine.runId)).toContain(next.id)
+      expect(h.createdRuns.map(({ routine }) => routine.runId)).not.toContain(queued.id)
+      release.resolve()
+      await failed
+
+      await expect(h.manager.runNow(target)).rejects.toMatchObject({ code: 'busy' })
+      await h.manager.cancelRun(queued.id)
+      await settle()
+      const reopened = ThreadDb.openReader(file, () => {})
+      try {
+        expect(reopened.routinePage({ routineId: target, before: null, limit: 10 }).runs).toEqual([
+          expect.objectContaining({ id: queued.id, status: 'cancelled' }),
+        ])
+      } finally {
+        reopened.close(false)
+      }
+      expect(
+        (await h.manager.list()).routines.find(({ id }) => id === target)?.activeRun,
+      ).toBeNull()
+
+      fault.exec('DROP TRIGGER fail_routine_delete')
+      await h.manager.delete(target)
+      expect(db.routinePage({ routineId: target, before: null, limit: 10 }).runs).toEqual([])
+      expect((await h.manager.list()).routines.some(({ id }) => id === target)).toBe(false)
+    } finally {
+      release.resolve()
+      await h.manager.shutdown()
+      fault.close()
+      db.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('removes a session that started while its routine was deleted', async () => {
@@ -2144,5 +2219,311 @@ describe('RoutinesManager', () => {
       vi.clearAllTimers()
       vi.useRealTimers()
     }
+  })
+})
+
+describe('personal Bot follow-up persistence', () => {
+  it('round-trips the owner binding and refuses a malformed binding', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-follow-up-'))
+    try {
+      const binding = {
+        kind: 'recurring',
+        botId: 'bot-1',
+        botName: 'Home',
+        sessionId: 'chat-1',
+        messageId: 'msg-1',
+        ownerQuote: 'Please check the release manifest every Monday.',
+        itemId: 'item-1',
+        itemTitle: 'Release',
+        projectPath: '/p',
+        purpose: ROUTINE.prompt,
+        check: { kind: 'item' },
+        baseline: 'a'.repeat(64),
+        expiresAt: null,
+      } as const
+      const routine = { ...ROUTINE, botId: binding.botId, followUp: binding }
+      const store = routinesFile(dir, () => {})
+      store.save({ version: 1, routines: [routine] })
+      await store.flush()
+      expect((await routinesFile(dir, () => {}).load()).routines[0]).toMatchObject({
+        followUp: binding,
+      })
+      const broken = routinesFile(dir, () => {})
+      broken.save({ version: 1, routines: [{ ...routine, botId: 'another-bot' }] })
+      await broken.flush()
+      expect((await routinesFile(dir, () => {}).load()).routines).toEqual([])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('scheduled personal Bot checks', () => {
+  const owner = {
+    botId: 'bot-1',
+    botName: 'Home',
+    sessionId: 'chat-1',
+    messageId: 'msg-1',
+    ownerQuote: 'Check this item again later.',
+    itemId: 'item-1',
+    itemTitle: 'Release',
+    projectPath: '/p',
+    purpose: ROUTINE.prompt,
+  }
+  const fixed: Routine = {
+    ...ROUTINE,
+    botId: owner.botId,
+    trigger: { kind: 'schedule', schedule: { kind: 'every', minutes: 5, from: NOW } },
+    reportMode: 'changes',
+    followUp: {
+      ...owner,
+      kind: 'recurring',
+      expiresAt: null,
+      check: { kind: 'item' },
+      baseline: 'a'.repeat(64),
+    },
+  }
+
+  it('records an unchanged check without a session and keeps the next material result', async () => {
+    let changed = false
+    const notifyRunEnded = vi.fn(async () => {})
+    const h = setup({
+      initialRoutines: [fixed],
+      bots: {
+        prepareRun: async () => ({
+          ok: true,
+          observation: {
+            fingerprint: (changed ? 'b' : 'a').repeat(64),
+            output: changed ? 'Release owner action is required.' : 'Waiting on the release.',
+            needsAttention: changed,
+          },
+        }),
+        recordRun: async () => {},
+        notifyRunEnded,
+      },
+    })
+    await h.manager.load()
+    h.manager.start()
+    h.advance(NOW + 5 * 60_000)
+    await settle()
+    expect((await h.manager.runsOf(ID)).runs[0]).toMatchObject({
+      status: 'succeeded',
+      sessionId: null,
+      completion: 'no-material-change',
+      seen: true,
+    })
+
+    changed = true
+    h.advance(NOW + 10 * 60_000)
+    await settle()
+    const [last] = (await h.manager.runsOf(ID)).runs
+    expect(last).toMatchObject({ status: 'succeeded', output: 'Release owner action is required.' })
+    expect(last?.completion).toBeUndefined()
+    expect(h.createdRuns).toHaveLength(0)
+    expect(h.attention).toHaveLength(0)
+    expect(notifyRunEnded).toHaveBeenCalledTimes(2)
+    await h.manager.shutdown()
+  })
+
+  it('restores a changed observation without starting a second run after restart', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-follow-up-restart-'))
+    const dbPath = path.join(dir, 'threads.db')
+    let db = ThreadDb.open(dbPath, () => {})
+    const threads = {
+      async routine<K extends RoutineCallName>(name: K, params: RoutineCalls[K]['params']) {
+        return db.routine({ name, params } as RoutineCall) as RoutineCalls[K]['result']
+      },
+    } as ThreadStore
+    const prepareRun = vi.fn(async () => ({
+      ok: true as const,
+      observation: { fingerprint: 'b'.repeat(64), output: 'File changed.', needsAttention: false },
+    }))
+    const notifyRunEnded = vi.fn<RoutineBotBridge['notifyRunEnded']>(async () => {})
+    const bots = { prepareRun, recordRun: async () => {}, notifyRunEnded }
+    const file = routinesFile(dir, () => {})
+    try {
+      file.save({ version: 1, routines: [fixed] })
+      await file.flush()
+      const first = setup({ file, threads, bots })
+      await first.manager.load()
+      expect((await first.manager.list()).routines[0]?.followUp).toEqual(fixed.followUp)
+      first.manager.start()
+      first.advance(NOW + 5 * 60_000)
+      await vi.waitFor(() => expect(notifyRunEnded).toHaveBeenCalledTimes(1))
+      await first.manager.shutdown()
+      db.close()
+      db = ThreadDb.open(dbPath, () => {})
+      expect(prepareRun).toHaveBeenCalledTimes(1)
+
+      const next = setup({
+        file: routinesFile(dir, () => {}),
+        threads,
+        bots,
+        now: NOW + 6 * 60_000,
+      })
+      await next.manager.load()
+      next.manager.start()
+      await vi.waitFor(() => expect(notifyRunEnded).toHaveBeenCalledTimes(2))
+      expect(prepareRun).toHaveBeenCalledTimes(1)
+      expect(notifyRunEnded.mock.calls[1]).toMatchObject([
+        fixed.botId,
+        { followUp: fixed.followUp },
+        { output: 'File changed.', observation: 'b'.repeat(64) },
+        true,
+      ])
+      next.advance(NOW + 10 * 60_000)
+      await vi.waitFor(() => expect(notifyRunEnded).toHaveBeenCalledTimes(3))
+      expect((await next.manager.runsOf(ID)).runs[0]).toMatchObject({
+        completion: 'no-material-change',
+        observation: 'b'.repeat(64),
+      })
+      await next.manager.shutdown()
+    } finally {
+      db.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not start a disabled or expired check and refuses to widen a binding', async () => {
+    const prepareRun = vi.fn(async () => ({ ok: false as const, reason: 'Grant revoked.' }))
+    const once: Routine = {
+      ...fixed,
+      trigger: {
+        kind: 'schedule',
+        schedule: { kind: 'once', at: '2026-11-25T12:10', timeZone: 'UTC' },
+      },
+      followUp: {
+        ...owner,
+        kind: 'check-in',
+        expiresAt: NOW + 70 * 60_000,
+        check: { kind: 'item' },
+        baseline: 'a'.repeat(64),
+      },
+    }
+    const h = setup({
+      initialRoutines: [once],
+      now: NOW + 75 * 60_000,
+      bots: { prepareRun, recordRun: async () => {}, notifyRunEnded: async () => {} },
+    })
+    await h.manager.load()
+    await expect(h.manager.update(ID, { projectPath: '/other' })).rejects.toThrow(
+      /approved scope|new follow-up/i,
+    )
+    await expect(h.manager.runNow(ID)).rejects.toThrow(/approved time/i)
+    expect(await h.manager.listRawForSync()).toEqual([])
+    h.manager.start()
+    await settle()
+    expect(prepareRun).not.toHaveBeenCalled()
+    expect(h.createdRuns).toHaveLength(0)
+    expect((await h.manager.list()).routines[0]?.enabled).toBe(false)
+    await h.manager.shutdown()
+
+    const stopped = setup({
+      initialRoutines: [fixed],
+      bots: { prepareRun, recordRun: async () => {}, notifyRunEnded: async () => {} },
+    })
+    await stopped.manager.load()
+    stopped.manager.start()
+    await stopped.manager.update(ID, { enabled: false })
+    stopped.advance(NOW + 10 * 60_000)
+    await settle()
+    expect(prepareRun).not.toHaveBeenCalled()
+    expect((await stopped.manager.runsOf(ID)).runs).toEqual([])
+    await stopped.manager.shutdown()
+  })
+
+  it('records the revoked scope and never starts an executor', async () => {
+    const h = setup({
+      initialRoutines: [fixed],
+      bots: {
+        prepareRun: async () => ({ ok: false, reason: 'Grant revoked.' }),
+        recordRun: async () => {},
+        notifyRunEnded: async () => {},
+      },
+    })
+    await h.manager.load()
+    h.manager.start()
+    h.advance(NOW + 5 * 60_000)
+    await settle()
+    expect((await h.manager.runsOf(ID)).runs[0]).toMatchObject({
+      status: 'skipped',
+      error: { message: 'Grant revoked.' },
+    })
+    expect(h.createdRuns).toHaveLength(0)
+    await h.manager.shutdown()
+  })
+
+  it('keeps questions, failures and additional text when a recurring agent uses the completion token', async () => {
+    const runningRoutine: Routine = {
+      ...fixed,
+      agentId: 'codex',
+      followUp: {
+        ...owner,
+        kind: 'recurring',
+        expiresAt: null,
+        check: { kind: 'agent' },
+        baseline: null,
+      },
+    }
+    const h = setup({
+      initialRoutines: [runningRoutine],
+      bots: {
+        prepareRun: async () => ({
+          ok: true,
+          scope: { level: 'read', web: false },
+          prompt: ROUTINE.prompt,
+          folder: '/p',
+          verifyBeforePrompt: async () => {},
+          worktree: false,
+          bot: {
+            botId: owner.botId,
+            role: 'work',
+            requestId: 'req-1',
+            homeHostId: null,
+            sourceKind: 'routine',
+          },
+        }),
+        recordRun: async () => {},
+        notifyRunEnded: async () => {},
+      },
+    })
+    await h.manager.load()
+    h.manager.start()
+    const cases: { result: Partial<RunTurnResult>; output: string | null; quiet?: true }[] = [
+      { result: { output: 'TUTTI_NO_MATERIAL_CHANGE' }, output: null, quiet: true },
+      {
+        result: { output: 'TUTTI_NO_MATERIAL_CHANGE\nThe manifest now contains 3.0.' },
+        output: 'TUTTI_NO_MATERIAL_CHANGE\nThe manifest now contains 3.0.',
+      },
+      {
+        result: { output: `TUTTI_NO_MATERIAL_CHANGE${' '.repeat(65_536)}A result arrived.` },
+        output: 'The check returned additional information. Open the run to read its full answer.',
+      },
+      {
+        result: { output: 'TUTTI_NO_MATERIAL_CHANGE', hadIssue: true },
+        output: 'The check needs review. Open the run to see its actions, failures or questions.',
+      },
+      {
+        result: { output: 'TUTTI_NO_MATERIAL_CHANGE', error: { message: 'Provider unavailable.' } },
+        output: 'TUTTI_NO_MATERIAL_CHANGE',
+      },
+    ]
+    for (const [index, { result, output, quiet }] of cases.entries()) {
+      h.advance(NOW + (index + 1) * 5 * 60_000)
+      await settle()
+      const { active } = await h.store.routine('stats', { routineId: ID })
+      expect(active?.sessionId).toBeTruthy()
+      h.manager.hooks.turnEnded(active!.sessionId!, { ...ENDED, ...result })
+      await settle()
+      const [finished] = (await h.manager.runsOf(ID)).runs
+      expect(finished?.output).toBe(output)
+      expect(finished?.error).toEqual(result.error ?? null)
+      expect(finished?.completion).toEqual(quiet ? 'no-material-change' : undefined)
+    }
+    expect(h.createdRuns).toHaveLength(cases.length)
+    expect(
+      h.createdRuns.every((run) => run.routine.personalFollowUp && !run.allowSubsessions),
+    ).toBe(true)
+    await h.manager.shutdown()
   })
 })

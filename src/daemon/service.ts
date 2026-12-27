@@ -6,7 +6,8 @@ import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { chmod, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { DATA_ENV, logPath } from './paths'
+import { DAEMON_NODE_FLAGS } from './debug'
+import { DATA_ENV, logPath, type DataPathInput } from './paths'
 // Adapted from https://github.com/KettuAI/Kettu/blob/1d4906577/src/daemon/service.ts
 import {
   systemdEnvWord,
@@ -170,7 +171,7 @@ export function serviceCommand(
   const variables: Record<string, string> = { [serviceEnv]: '1' }
   const data = env[DATA_ENV]?.trim()
   if (data) variables[DATA_ENV] = path.resolve(data)
-  return { program, args: [script, 'run'], env: variables }
+  return { program, args: [...DAEMON_NODE_FLAGS, script, 'run'], env: variables }
 }
 
 function serviceDir(deps: ServiceDeps): string {
@@ -540,6 +541,57 @@ async function createSystemctlRunner(deps: ServiceDeps): Promise<{
   return { run, tryRun }
 }
 
+function systemdPathEnvironment(stdout: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const line of stdout.split('\n')) {
+    const [, name, word] =
+      /^(HOME|XDG_DATA_HOME|XDG_STATE_HOME|XDG_CONFIG_HOME|KETTU_DAEMON_DATA)=(.*)$/.exec(line) ??
+      []
+    if (!name || word === undefined) continue
+    // systemctl formats paths with shell metacharacters as $'...'.
+    const quoted = /^\$'((?:[^'\\]|\\['\\])*)'$/.exec(word)
+    if (word.startsWith("$'") && !quoted) continue
+    const value = quoted ? quoted[1]!.replace(/\\(['\\])/g, '$1') : word
+    if (!/\p{Cc}/u.test(value) && (path.isAbsolute(value) || name === DATA_ENV)) {
+      env[name] = value
+    }
+  }
+  return env
+}
+
+/** Finds the existing systemd unit or install location and resolves its daemon paths. */
+export async function resolveSystemdServiceTarget(
+  deps: ServiceDeps,
+  installing: boolean,
+): Promise<{ service: ServiceDeps; paths: DataPathInput } | null> {
+  const systemctl = await createSystemctlRunner(deps)
+  const manager = await systemctl.tryRun(['show-environment'], 1500)
+  const managerEnv = manager.code === 0 ? systemdPathEnvironment(manager.stdout) : null
+  const managerHome = managerEnv?.HOME ?? deps.home
+  const managerService = managerEnv
+    ? { ...deps, home: managerHome, env: { XDG_CONFIG_HOME: managerEnv.XDG_CONFIG_HOME } }
+    : deps
+  const managerFile = serviceFile(managerService)
+  const shellFile = serviceFile(deps)
+  let file = managerFile
+  let unit = await readOptionalBuffer(file)
+  if (unit === null && shellFile !== managerFile) {
+    unit = await readOptionalBuffer(shellFile)
+    if (unit !== null) file = shellFile
+  }
+  if (unit === null && !installing) return null
+
+  const existing = unit && parseSystemdUnitFileEnvironment(unit)
+  const unitEnv = existing?.ok ? existing.env : {}
+  if (installing) delete unitEnv[DATA_ENV]
+  const env = { ...(managerEnv ?? deps.env), ...unitEnv }
+  const home = env.HOME && path.isAbsolute(env.HOME) ? env.HOME : managerHome
+  return {
+    service: { ...deps, dir: path.dirname(file) },
+    paths: { platform: deps.platform, home, env, cwd: managerHome },
+  }
+}
+
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 function isAcceptableBootoutResult(result: CommandResult): boolean {
@@ -723,6 +775,7 @@ export async function installService(
   let reloaded = false
   let replaced = false
   let undoEnable = false
+  let restoreRunning = false
   try {
     await backupIfNeeded()
     await writeFileAtomic(file, next, mode)
@@ -732,9 +785,11 @@ export async function installService(
     const wasDisabled =
       previous === null ||
       (await systemctl.tryRun(['is-enabled', unit])).stdout.trim() === 'disabled'
+    const previousState = previous && (await systemctl.tryRun(['is-active', unit]))
     await systemctl.run(['enable', unit])
     undoEnable = wasDisabled
     await beforeRestart?.()
+    restoreRunning = previousState?.code === 0 && previousState.stdout.trim() === 'active'
     await systemctl.run(['restart', unit], SERVICE_STOP_TIMEOUT_MS)
   } catch (error) {
     if (undoEnable) await systemctl.tryRun(['disable', unit]).catch(() => {})
@@ -745,9 +800,15 @@ export async function installService(
         else await writeFileAtomic(file, previous, mode)
       }
       if (backup) await rm(backup, { force: true }).catch(() => {})
-      if (reloaded) await systemctl.tryRun(['daemon-reload'])
-    } catch {
-      // Preserve the original systemctl failure.
+      if (reloaded) await systemctl.run(['daemon-reload'])
+      // Start is idempotent if the service recovered during rollback.
+      if (restoreRunning) await systemctl.run(['start', unit], SERVICE_STOP_TIMEOUT_MS)
+    } catch (rollback) {
+      if (restoreRunning) {
+        throw new ServiceError(
+          `${String(error)}\nCould not restore the running daemon. ${String(rollback)}`,
+        )
+      }
     }
     throw error
   }
@@ -784,8 +845,7 @@ export async function uninstallService(deps: ServiceDeps): Promise<boolean> {
       ['bootout', `gui/${deps.uid}/${LAUNCH_AGENT_LABEL}`],
       { timeoutMs: SERVICE_STOP_TIMEOUT_MS },
     )
-    // 3 and 113 mean no such service is loaded.
-    if (result.code !== 0 && result.code !== 3 && result.code !== 113 && installed) {
+    if (installed && !isAcceptableBootoutResult(result)) {
       throw failure(`launchctl bootout gui/${deps.uid}/${LAUNCH_AGENT_LABEL}`, result)
     }
     await rm(file, { force: true })
@@ -802,12 +862,27 @@ export async function uninstallService(deps: ServiceDeps): Promise<boolean> {
 
 /** Stops the service's daemon and starts it again; false when no service is installed. */
 export async function restartService(deps: ServiceDeps): Promise<boolean> {
-  if (!(await exists(serviceFile(deps)))) return false
+  const file = serviceFile(deps)
+  if (!(await exists(file))) return false
   if (deps.platform === 'darwin') {
+    const domain = `gui/${deps.uid}`
+    const target = `${domain}/${LAUNCH_AGENT_LABEL}`
     // -k stops the running daemon first; launchd waits for it as it does at logout.
-    await must(deps, 'launchctl', ['kickstart', '-k', `gui/${deps.uid}/${LAUNCH_AGENT_LABEL}`], {
+    const result = await deps.run('launchctl', ['kickstart', '-k', target], {
       timeoutMs: SERVICE_STOP_TIMEOUT_MS,
     })
+    if (result.code === 0) return true
+    if (result.timedOut || result.signal || (result.code !== 3 && result.code !== 113)) {
+      throw failure(`launchctl kickstart -k ${target}`, result)
+    }
+    await must(deps, 'launchctl', ['enable', target])
+    const bootstrap = await bootstrapLaunchAgent(
+      deps,
+      domain,
+      file,
+      LAUNCHD_SHORT_BOOTSTRAP_RETRY_DELAYS_MS,
+    )
+    if (bootstrap.code !== 0) throw failure(`launchctl bootstrap ${domain} ${file}`, bootstrap)
   } else {
     const systemctl = await createSystemctlRunner(deps)
     await systemctl.run(['restart', systemdName(deps)], SERVICE_STOP_TIMEOUT_MS)

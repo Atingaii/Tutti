@@ -222,6 +222,74 @@ describe('owner-only Bot coordination', () => {
     return { tools, caller, coordination, reviewWork, items }
   }
 
+  it('keeps a one-time specialist approval on its own message and denies external calls', async () => {
+    const h = createHarness()
+    const job = {
+      category: 'Quality',
+      responsibility: 'Review',
+      ownerQuote: 'Review this.',
+      task: 'Review this report.',
+      expected: 'A table',
+      project: null,
+      itemId: 'item-1',
+      itemRevision: 1,
+    }
+    const assigned = {
+      kind: 'assigned' as const,
+      roleId: 'role-1',
+      itemId: 'item-1',
+      botId: 'bot-2',
+      handoffId: 'ho-1',
+      reused: false,
+      status: 'running' as const,
+    }
+    const grant = 'b'.repeat(64)
+    const assign = vi.fn<NonNullable<BotToolsDeps['assignSpecialist']>>(
+      async (_owner, _session, proposal, approval) =>
+        approval === grant
+          ? assigned
+          : {
+              kind: 'approval',
+              key: grant,
+              job: proposal,
+              draft: { name: 'Review', handle: 'review', agentId: 'codex', model: 'm', grants: [] },
+              tools: 'none',
+              minutes: 15,
+              constraints: ['Do not merge.'],
+            },
+    )
+    const tools = new BotTools({
+      ...h.deps,
+      botIdOfSession: () => 'bot-owner',
+      coordination: () => ({ enabled: true }),
+      canCreateBot: () => true,
+      canAutoApplyBotChange: () => true,
+      assignSpecialist: assign,
+    })
+    const input = { kind: 'assign', job }
+    for (const caller of [
+      {
+        ...h.caller,
+        external: { starterId: 'e', label: 'external', transport: 'bridge' as const },
+      },
+      { ...h.caller, subagent: true as const },
+    ]) {
+      expect((await tools.call(caller, 'delegate_specialist', input)).isError).toBe(true)
+    }
+    expect(assign).not.toHaveBeenCalled()
+    expect((await tools.call(h.caller, 'delegate_specialist', { ...input, grant })).isError).toBe(
+      true,
+    )
+    const pending = tools.call(h.caller, 'delegate_specialist', input)
+    await vi.waitFor(() => expect(h.asks).toHaveLength(1))
+    expect(h.asks[0]).toMatchObject({ assignment: { key: grant, job }, bot: { model: 'm' } })
+    expect(assign).toHaveBeenCalledTimes(1)
+    h.resolveCard({ decision: 'confirm' })
+    expect((await pending).structuredContent).toMatchObject({ handoffId: 'ho-1' })
+    expect(assign).toHaveBeenLastCalledWith('bot-owner', h.caller.sessionId, job, grant)
+    expect(h.createSpy).not.toHaveBeenCalled()
+  })
+
   it('binds flat actions to the caller and returns evidence and original text as data', async () => {
     const { tools, caller, reviewWork, items } = setup()
     const review = await tools.call(caller, 'review_bot_work', inspect)

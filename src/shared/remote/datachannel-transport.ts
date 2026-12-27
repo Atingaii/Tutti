@@ -3,7 +3,7 @@
 // pause/resume buffering, and SCTP bufferedAmount backpressure visibility.
 // Runs in both browsers and Node.js (`node-datachannel/polyfill`) with zero Node.js imports.
 
-import type { Transport } from './transport'
+import { PendingMessages, type Transport } from './transport'
 
 /** Low-water threshold for SCTP drain notifications (64 KiB). */
 const DRAIN_LOW_WATER_BYTES = 64 * 1024
@@ -58,7 +58,7 @@ export function dataChannelTransport(
 
   let onMessage: ((message: Uint8Array) => void) | null = null
   const onClose = new Set<() => void>()
-  const queued: Uint8Array[] = []
+  const queued = new PendingMessages()
   let paused = false
   let closed = channel.readyState === 'closed' || channel.readyState === 'closing'
   let draining: Promise<void> | null = null
@@ -79,7 +79,7 @@ export function dataChannelTransport(
   const end = (): void => {
     if (closed) return
     closed = true
-    queued.length = 0
+    queued.clear()
     channel.onmessage = null
     channel.onclose = null
     channel.onerror = null
@@ -94,24 +94,29 @@ export function dataChannelTransport(
     onClose.clear()
   }
 
-  const deliver = (bytes: Uint8Array): void => {
+  const close = (): void => {
     if (closed) return
-    if (paused || !onMessage) {
-      queued.push(bytes)
-      return
+    try {
+      channel.close()
+    } catch {
+      // The channel can already be closing.
     }
-    onMessage(bytes)
+    end()
   }
 
   const flush = (): void => {
-    while (!paused && !closed && onMessage && queued.length > 0) {
-      onMessage(queued.shift()!)
+    while (!paused && !closed && onMessage) {
+      const next = queued.shift()
+      if (!next) return
+      onMessage(next)
     }
   }
 
   channel.onmessage = (event) => {
     const bytes = toBytes(event.data)
-    if (bytes) deliver(bytes)
+    if (!bytes || closed) return
+    if (onMessage && !paused) onMessage(bytes)
+    else if (!queued.push(bytes)) close()
   }
   channel.onclose = () => end()
   channel.onerror = () => end()
@@ -164,14 +169,6 @@ export function dataChannelTransport(
       }
       onClose.add(listener)
     },
-    close(): void {
-      if (closed) return
-      try {
-        channel.close()
-      } catch {
-        // Ignore close errors on an already closing channel.
-      }
-      end()
-    },
+    close,
   }
 }

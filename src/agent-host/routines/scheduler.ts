@@ -63,6 +63,7 @@ export interface SchedulerRoutine {
   schedule: Schedule
   enabled: boolean
   checkedThrough: number
+  skipPlanLimits?: true
 }
 
 export interface SchedulerDeps {
@@ -129,7 +130,11 @@ export class RoutineScheduler {
 
   /** The next scheduled time after now, or null while off, done, paused or beyond the horizon. */
   nextRunAt(routine: SchedulerRoutine, now = this.deps.clock.now()): number | null {
-    if (!routine.enabled || this.pauses.has(keyOf(routine.agentId, routine.model))) return null
+    if (
+      !routine.enabled ||
+      (!routine.skipPlanLimits && this.pauses.has(keyOf(routine.agentId, routine.model)))
+    )
+      return null
     const after = Math.max(routine.checkedThrough, now)
     return nextRuns(routine.schedule, after, { count: 1, timeZone: this.timeZone() })[0]?.at ?? null
   }

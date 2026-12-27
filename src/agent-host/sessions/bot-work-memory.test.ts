@@ -10,60 +10,8 @@ import { Diagnostics } from '../diagnostics'
 import { indexText } from '../memory/index-text'
 import type { Projects } from '../projects'
 import type { ScratchFolders } from '../scratch'
-import {
-  botMemoryOnFinish,
-  SessionManager,
-  type SessionEvents,
-  type SessionMemoryDeps,
-} from '../sessions'
+import { SessionManager, type SessionEvents, type SessionMemoryDeps } from '../sessions'
 import { returnedFile, sessionsFile } from '../storage'
-
-describe('botMemoryOnFinish', () => {
-  it('routes project-specific facts to layer project and cross-project Bot habits to layer bot when bound to a project', () => {
-    const text = botMemoryOnFinish(false, true)
-    expect(text).toContain('layer "project"')
-    expect(text).toContain('layer "bot"')
-    expect(text).toContain('architecture')
-    expect(text).toContain('build/test paths')
-    expect(text).toContain('code conventions')
-    expect(text).toContain('cross-project collaboration preferences')
-    expect(text).toContain("this Bot's responsibilities and workflows")
-    expect(text).toContain("user's communication habits")
-    expect(text).toContain('never save secrets or the details of this one job')
-    expect(text).toContain(
-      'The write is saved at once; the user sees it in the thread and can undo it.',
-    )
-    expect(text).not.toContain('This work came from outside')
-  })
-
-  it('distinguishes external confirmation for layer bot from immediate project writes when bound to a project', () => {
-    const text = botMemoryOnFinish(true, true)
-    expect(text).toContain('layer "project"')
-    expect(text).toContain('layer "bot"')
-    expect(text).toContain(
-      'This work came from outside, so each write to layer "bot" is shown to the user as a card and saved only once they accept',
-    )
-    expect(text).toContain(
-      'writes to layer "project" are saved at once and can be undone from the thread.',
-    )
-  })
-
-  it('keeps the layer bot guidance for project-less work sessions', () => {
-    const internal = botMemoryOnFinish(false, false)
-    expect(internal).toContain('with `remember` at layer bot')
-    expect(internal).not.toContain('layer "project"')
-    expect(internal).toContain(
-      'The write is saved at once; the user sees it in the thread and can undo it.',
-    )
-
-    const external = botMemoryOnFinish(true, false)
-    expect(external).toContain('with `remember` at layer bot')
-    expect(external).not.toContain('layer "project"')
-    expect(external).toContain(
-      'This work came from outside, so each write is shown to the user as a card and saved only once they accept.',
-    )
-  })
-})
 
 describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
   let tmpDir: string
@@ -95,7 +43,7 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
     await rm(tmpDir, { recursive: true, force: true })
   })
 
-  function createHarness(options: { ownInstructions?: boolean } = {}) {
+  function createHarness(options: { ownInstructions?: boolean; personal?: boolean } = {}) {
     const ownInstructions = options.ownInstructions ?? true
     const registered = new Map<string, { path: string; name: string }>([
       [registeredProject, { path: registeredProject, name: 'project-alpha' }],
@@ -193,6 +141,8 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
         create: async () => scratchDir,
       } as unknown as ScratchFolders,
       memory,
+      botContextScope: () => (options.personal ? 'personal-owner-scope' : null),
+      botTurnContext: async () => null,
       mcp: {
         servers: () => [{ type: 'http', name: 'kettu', url: 'http://127.0.0.1:1/mcp' }],
         library: () => [],
@@ -214,7 +164,7 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
     return { sessions, attachCalls, promptCalls }
   }
 
-  it('assembles project/bot split guidance for a local bot_work session bound to a registered project', async () => {
+  it('keeps project memory and withholds private Bot memory in delegated work', async () => {
     const { sessions, attachCalls } = createHarness()
     await sessions.load()
 
@@ -237,14 +187,16 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
 
     expect(attachCalls).toHaveLength(1)
     const memoryText = attachCalls[0]!.memory?.text ?? ''
-    expect(memoryText).toContain('<kettu-bot-memory bot="Orchestrator">')
-    expect(memoryText).toContain(botMemoryOnFinish(false, true))
+    expect(memoryText).not.toContain('<kettu-bot-memory bot="Orchestrator">')
+    expect(memoryText).not.toContain('When this work is done, in the same last turn')
     expect(memoryText).toContain('Project memory (project-alpha):')
-    expect(attachCalls[0]!.systemPromptAppend).toContain(botMemoryOnFinish(false, true))
+    expect(attachCalls[0]!.systemPromptAppend).not.toContain(
+      'When this work is done, in the same last turn',
+    )
   })
 
-  it.each<BotRequestSourceKind>(['channel', 'routine', 'webhook'])(
-    'keeps external confirmation semantics when a registered-project bot_work session is triggered by %s',
+  it.each<BotRequestSourceKind>(['channel', 'routine', 'webhook', 'handoff'])(
+    'withholds private Bot memory in registered-project work triggered by %s',
     async (sourceKind) => {
       const { sessions, attachCalls } = createHarness()
       await sessions.load()
@@ -266,15 +218,15 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
         },
       })
 
-      expect(sessions.isExternalBotSession(sessionId)).toBe(true)
+      expect(sessions.isExternalBotSession(sessionId)).toBe(sourceKind !== 'handoff')
       expect(attachCalls).toHaveLength(1)
       const memoryText = attachCalls[0]!.memory?.text ?? ''
-      expect(memoryText).toContain(botMemoryOnFinish(true, true))
-      expect(memoryText).not.toContain(botMemoryOnFinish(false, true))
+      expect(memoryText).not.toContain('When this work is done, in the same last turn')
+      expect(memoryText).not.not.toContain('When this work is done, in the same last turn')
     },
   )
 
-  it('keeps layer bot guidance for project-less bot_work sessions (extra folders and scratch dirs)', async () => {
+  it('withholds private Bot memory in project-less work', async () => {
     const { sessions, attachCalls } = createHarness()
     await sessions.load()
 
@@ -315,17 +267,17 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
 
     expect(attachCalls).toHaveLength(2)
     const extraMem = attachCalls[0]!.memory?.text ?? ''
-    expect(extraMem).toContain(botMemoryOnFinish(false, false))
+    expect(extraMem).not.toContain('When this work is done, in the same last turn')
     expect(extraMem).toContain('This session has no project, so it has only global memory.')
     expect(extraMem).not.toContain('layer "project"')
 
     const scratchMem = attachCalls[1]!.memory?.text ?? ''
-    expect(scratchMem).toContain(botMemoryOnFinish(true, false))
+    expect(scratchMem).not.toContain('When this work is done, in the same last turn')
     expect(scratchMem).toContain('This session has no project, so it has only global memory.')
     expect(scratchMem).not.toContain('layer "project"')
   })
 
-  it('applies the same project and external routing for remote bot_work sessions via sessions.create', async () => {
+  it('withholds private Bot memory in remote work', async () => {
     const { sessions, attachCalls } = createHarness()
     await sessions.load()
 
@@ -358,11 +310,15 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
     })
 
     expect(attachCalls).toHaveLength(2)
-    expect(attachCalls[0]!.memory?.text).toContain(botMemoryOnFinish(true, true))
-    expect(attachCalls[1]!.memory?.text).toContain(botMemoryOnFinish(false, false))
+    expect(attachCalls[0]!.memory?.text).not.toContain(
+      'When this work is done, in the same last turn',
+    )
+    expect(attachCalls[1]!.memory?.text).not.toContain(
+      'When this work is done, in the same last turn',
+    )
   })
 
-  it('injects the routed guidance through aheadText for harnesses without ownInstructions', async () => {
+  it('withholds private Bot memory in harnesses using a prompt prefix', async () => {
     const { sessions, promptCalls } = createHarness({ ownInstructions: false })
     await sessions.load()
 
@@ -384,15 +340,15 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
     })
 
     await vi.waitFor(() => expect(promptCalls).toHaveLength(1))
-    expect(promptCalls[0]).toContain('<kettu-bot-memory bot="Orchestrator">')
-    expect(promptCalls[0]).toContain(botMemoryOnFinish(false, true))
+    expect(promptCalls[0]).not.toContain('<kettu-bot-memory bot="Orchestrator">')
+    expect(promptCalls[0]).not.toContain('When this work is done, in the same last turn')
   })
 
-  it('does not inject <kettu-bot-memory> or botMemoryOnFinish into bot_main sessions', async () => {
-    const { sessions, attachCalls } = createHarness()
+  it('sends private Bot memory on the authorized owner turn without freezing it', async () => {
+    const { sessions, attachCalls, promptCalls } = createHarness({ personal: true })
     await sessions.load()
 
-    await sessions.createBotMainSession({
+    const { sessionId } = await sessions.createBotMainSession({
       workspaceDir: botFolder,
       workspaceScoped: false,
       title: 'Orchestrator',
@@ -423,5 +379,11 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
     const memoryText = attachCalls[0]!.memory?.text ?? ''
     expect(memoryText).not.toContain('<kettu-bot-memory')
     expect(memoryText).not.toContain('When this work is done, in the same last turn')
+    expect(attachCalls[0]!.systemPromptAppend).not.toContain('Keep updates concise')
+
+    await sessions.prompt(sessionId, [{ type: 'text', text: 'Owner asks a question' }], 'test')
+    await vi.waitFor(() => expect(promptCalls).toHaveLength(1))
+    expect(promptCalls[0]).toContain('Keep updates concise')
+    expect(promptCalls[0]).toContain('Owner asks a question')
   })
 })

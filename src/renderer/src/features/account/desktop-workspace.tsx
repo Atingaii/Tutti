@@ -192,10 +192,21 @@ function Access({
   )
 }
 
+// A missing profile also covers startup and network errors. Only publish a local identity
+// when cloud access is off or the desktop has confirmed that no account is signed in.
+function useLocalDesktop(local: boolean) {
+  useEffect(() => {
+    if (!local) return
+    useWorkspaceStore.setState({ desktopLocal: true })
+    return () => useWorkspaceStore.setState({ desktopLocal: false })
+  }, [local])
+}
+
 export function DesktopWorkspace() {
   const enabled = useSettingsStore((state) => state.settings.cloud.enabled)
   const { t } = useTranslation('settings')
   const [error, setError] = useState('')
+  useLocalDesktop(!enabled)
   if (enabled) return <WorkspaceAccount />
   return (
     <Access
@@ -233,6 +244,7 @@ function WorkspaceAccount() {
         .catch(() => setFailed(true)),
     [],
   )
+  useLocalDesktop(identity === null && !pending && !failed)
   const signedIn = !!identity
   useEffect(() => {
     if (!signedIn) return watchAccountLogin(load)

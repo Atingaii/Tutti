@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { botDeliveryMerged, botDeliveryWaits, type BotDelivery } from '@shared/bot-delivery'
+import {
+  botDeliveryMerged,
+  botDeliveryWaits,
+  parseBotDelivery,
+  type BotDelivery,
+  type BotResultBatch,
+} from '@shared/bot-delivery'
 import {
   deliveryCleaned,
   deliveryContext,
@@ -8,6 +14,7 @@ import {
   deliveryNextText,
   extractWorkDeliveryRules,
   isLegacyBotWorkRoleContext,
+  parseDeliveryReport,
   sanitizeLegacyBotWorkContext,
   type BotDeliveryReport,
 } from './delivery'
@@ -19,6 +26,76 @@ const BASE_REPORT: BotDeliveryReport = {
   rule: null,
   steps: [],
 }
+
+describe('Bot report materials', () => {
+  it('admits bounded relative file references and explicit artifact versions', () => {
+    const final = { role: 'final', kind: 'file', path: 'reports/comparison.md' }
+    const artifact = { role: 'evidence', kind: 'artifact', id: 'art_example', version: 2 }
+    const input = { summary: 'Comparison report', materials: [final, artifact] }
+    expect(parseDeliveryReport(input)).toMatchObject({ materials: [final, artifact] })
+    for (const path of [
+      '/root/file',
+      '..\\file',
+      'result/../file',
+      'C:/file',
+      'result/.git/config',
+    ])
+      expect(typeof parseDeliveryReport({ ...input, materials: [{ ...final, path }] })).toBe(
+        'string',
+      )
+    expect(
+      typeof parseDeliveryReport({ ...input, materials: [{ ...artifact, version: undefined }] }),
+    ).toBe('string')
+    expect(
+      typeof parseDeliveryReport({ ...input, materials: [final, { ...final, role: 'process' }] }),
+    ).toBe('string')
+  })
+
+  it('keeps exact report revisions across delivery storage and never turns a material report into a merge', () => {
+    const first: BotResultBatch = {
+      revision: 1,
+      reportedAt: 1000,
+      requestId: 'r',
+      sessionId: 's',
+      root: '/work',
+      project: '/project',
+      worktree: 'kettu/work',
+      checks: [],
+      materials: [
+        {
+          role: 'final',
+          kind: 'artifact',
+          id: 'art_example',
+          version: 1,
+          state: 'available',
+          fingerprint: '1'.repeat(64),
+        },
+      ],
+    }
+    const next: BotResultBatch = {
+      ...first,
+      revision: 2,
+      reportedAt: 2000,
+      materials: [
+        {
+          role: 'final',
+          kind: 'artifact',
+          id: 'art_example',
+          version: 2,
+          state: 'available',
+          fingerprint: '2'.repeat(64),
+        },
+      ],
+    }
+    const report: BotDeliveryReport = { ...BASE_REPORT, steps: [{ kind: 'merge', state: 'done' }] }
+    const delivery = deliveryFromReport(undefined, report, null, 1000, first, true)
+    const updated = parseBotDelivery(deliveryFromReport(delivery, report, null, 2000, next, true))
+    expect(updated?.results).toEqual([next, first])
+    expect(botDeliveryWaits(updated)).toBe(false)
+    expect(botDeliveryMerged(updated)).toBe(false)
+    expect(deliveryNextText(updated!)).toContain('grants no permission')
+  })
+})
 
 describe('bot delivery state transitions (#5613)', () => {
   it('keeps merge: done steps on rule-less cards and clears waiting state', () => {

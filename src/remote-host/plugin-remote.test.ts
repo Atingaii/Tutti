@@ -503,6 +503,55 @@ describe('PluginRemoteBridge 端到端桥接与隔离', () => {
     ])
   })
 
+  it.each(['write', 'end'])(
+    'settles Tier 2 sends when local transport %s takes too long',
+    async (phase) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const pending = Promise.withResolvers<void>()
+      const done = Promise.withResolvers<void>()
+      const cancel = vi.fn(async () => done.resolve())
+      const openDataStream = async () =>
+        ({
+          write: async () => {
+            if (phase === 'write') await pending.promise
+          },
+          end: async () => {
+            if (phase === 'end') await pending.promise
+          },
+          onData: () => () => {},
+          onEnd: () => () => {},
+          onClose: () => () => {},
+          done: done.promise,
+          cancel,
+        }) as unknown as MuxStream
+      const bridge = new PluginRemoteBridge({ openDataStream })
+      const bus = createPluginStreamBus({ openDataStream, permissions: bridge.permissions })
+      bridge.attachBus(bus)
+      bridge.updatePermissions({ 'plugin-alpha': ['remote.stream'] })
+      try {
+        let result: Awaited<ReturnType<typeof bridge.handleCall>> | undefined
+        void bridge
+          .handleCall('plugin-alpha', {
+            kind: 'stream.send',
+            hostId: '0123456789abcdef0123456789abcdef',
+            channel: 'clipboard.sync',
+            payload: { text: 'hello' },
+          })
+          .then((answer) => {
+            result = answer
+          })
+        await vi.advanceTimersByTimeAsync(10_001)
+        expect(result).toMatchObject({ ok: false, code: 'timeout' })
+        expect(cancel).toHaveBeenCalledTimes(1)
+      } finally {
+        pending.resolve()
+        done.resolve()
+        await bus.dispose()
+        vi.useRealTimers()
+      }
+    },
+  )
+
   it('rejects in-flight forward.open when updatePermissions revokes remote.forward or closeAllTunnels runs', async () => {
     let resolveProbe!: (stream: MuxStream) => void
     const cancelSpy = vi.fn(async () => {})

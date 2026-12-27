@@ -20,6 +20,8 @@ import {
 } from '@shared/artifact-project-file'
 import { IMAGES_FOLDER } from '@shared/artifact-types'
 import { HostError } from '../errors'
+import type { FileStamp } from '../files'
+import { t } from '../i18n'
 import { JsonFile, type LogFn } from '../storage'
 import type { FoundVersion } from './store'
 
@@ -38,13 +40,6 @@ export interface CsvShape {
   crlf: boolean
 }
 
-/** A file as it was on disk, to tell whether something else wrote it since. */
-export interface FileStamp {
-  /** Modified time in milliseconds. */
-  mtime: number
-  size: number
-}
-
 /** The Office file of its project an artifact was opened from. */
 export interface OfficeLink extends ArtifactOfficeFile {
   /** When it was opened. */
@@ -56,6 +51,10 @@ export interface OfficeLink extends ArtifactOfficeFile {
    * kept, whose next save writes without asking.
    */
   stamp?: FileStamp
+  /** The artifact version that last supplied the project's file. */
+  writtenVersion?: number
+  /** Undefined for XLSX links made before imports checked for native error values. */
+  xlsxErrors?: boolean
 }
 
 export interface ProjectFilesData {
@@ -173,18 +172,32 @@ export function parseProjectFilesData(data: Record<string, unknown>): ProjectFil
   const office: Record<string, OfficeLink> = {}
   for (const [id, value] of Object.entries(isRecord(data.office) ? data.office : {})) {
     if (!ARTIFACT_ID.test(id) || !isRecord(value)) continue
-    const { path: file, format, at, sync, ask, csv, stamp, stopped } = value
+    const {
+      path: file,
+      format,
+      at,
+      sync,
+      ask,
+      csv,
+      stamp,
+      stopped,
+      writtenVersion,
+      xlsxErrors,
+    } = value
     if (typeof file !== 'string' || officeFileProblem(file) !== null) continue
     if (!(OFFICE_FORMATS as readonly unknown[]).includes(format) || !isTime(at)) continue
     if (typeof sync !== 'boolean' || typeof ask !== 'boolean') continue
+    const checkedXlsx = format === 'xlsx' && typeof xlsxErrors === 'boolean'
     office[id] = {
       path: normalizeProjectFile(file),
       format: format as OfficeFormat,
       at,
-      sync,
+      sync: sync && !(checkedXlsx && xlsxErrors),
       ask,
       ...(isRecord(csv) && { csv: { bom: csv.bom === true, crlf: csv.crlf === true } }),
       ...(isStamp(stamp) && { stamp: { mtime: stamp.mtime, size: stamp.size } }),
+      ...(isTime(writtenVersion) && { writtenVersion }),
+      ...(checkedXlsx && { xlsxErrors }),
       ...(stopped === 'changed' && !sync && { stopped }),
     }
   }
@@ -219,11 +232,13 @@ export interface ProjectFilesDeps {
   markdown(found: FoundVersion): Promise<{ path: string; bytes: Uint8Array }[]>
   /** The version as one file in `format`, as an export makes it; a CSV of its first sheet. */
   office(found: FoundVersion, format: OfficeFormat): Promise<Uint8Array>
+  /** Checks old XLSX links before writing. A missing source has no error cells to overwrite. */
+  xlsxHasErrors(project: string, relative: string): Promise<boolean>
   /**
    * Writes a file of the project at `project`, a path relative to it, making the folders above it,
    * and refuses one that leads out of the project; `replace` overwrites, else a file there is
    * `conflict`. When `expectedStamp` is passed, replacement must still match that file state or
-   * fail with `conflict`.
+   * fail with `conflict`. Returns the stamp of the file it wrote.
    */
   write(
     project: string,
@@ -231,7 +246,7 @@ export interface ProjectFilesDeps {
     bytes: Uint8Array,
     replace: boolean,
     expectedStamp?: FileStamp,
-  ): Promise<void>
+  ): Promise<FileStamp>
   /** The file at `relative` in the project at `project` as it is on disk; null when it is gone. */
   stamp(project: string, relative: string): Promise<FileStamp | null>
   /** Whether `project` is a scratch folder, which has no project to save into. */
@@ -324,6 +339,7 @@ export class ArtifactProjectFiles {
     sync: boolean,
     stamp: FileStamp | null,
     csv?: CsvShape,
+    xlsxErrors?: boolean,
   ): Promise<void> {
     const problem = officeFileProblem(file)
     if (problem) throw new HostError('invalid_params', `path ${problem}`)
@@ -334,9 +350,10 @@ export class ArtifactProjectFiles {
       path,
       format,
       at: (this.deps.now ?? Date.now)(),
-      sync,
+      sync: sync && !(format === 'xlsx' && xlsxErrors),
       ask: true,
       ...(format === 'csv' && csv && { csv }),
+      ...(format === 'xlsx' && xlsxErrors !== undefined && { xlsxErrors }),
       ...(stamp && { stamp }),
     })
   }
@@ -364,6 +381,14 @@ export class ArtifactProjectFiles {
     let writtenPath = link.path
     try {
       await this.queue(input.id, async () => {
+        const current = this.data.office?.[input.id]
+        if (
+          current?.sync &&
+          input.sync !== false &&
+          found.version.version < (current.writtenVersion ?? 0)
+        ) {
+          throw new HostError('invalid_params', t('artifacts.officeVersionAlreadySynced'))
+        }
         await this.writeOffice(input.id, found, input.replace === true)
         const now = this.data.office?.[input.id] ?? link
         writtenPath = now.path
@@ -375,7 +400,6 @@ export class ArtifactProjectFiles {
         syncedAfter = next.sync
         if (next.sync) {
           const cursor = this.cursorFor(this.officeCursor, input.id, next.path)
-          cursor.synced = Math.max(cursor.synced, found.version.version)
           cursor.notified = Math.max(cursor.notified, found.version.version)
         } else {
           this.officeCursor.delete(input.id)
@@ -585,18 +609,16 @@ export class ArtifactProjectFiles {
 
   private syncOfficeVersion(id: string, targetPath: string, version: number): Promise<void> {
     const cursor = this.cursorFor(this.officeCursor, id, targetPath)
-    if (version <= cursor.synced || version < cursor.notified) return Promise.resolve()
+    const written = this.data.office?.[id]?.writtenVersion ?? 0
+    if (version <= written || version < cursor.notified) return Promise.resolve()
     cursor.notified = Math.max(cursor.notified, version)
     return this.queue(id, async () => {
       const now = this.data.office?.[id]
       if (!now?.sync || now.path !== targetPath) return
       const current = this.cursorFor(this.officeCursor, id, targetPath)
-      if (version <= current.synced || version < current.notified) return
+      if (version <= (now.writtenVersion ?? 0) || version < current.notified) return
       const found = await this.deps.read(id, version)
-      const wrote = await this.writeOffice(id, found, false, true)
-      if (wrote && this.data.office?.[id]?.path === targetPath) {
-        current.synced = Math.max(current.synced, found.version.version)
-      }
+      await this.writeOffice(id, found, false, true)
     }).catch(async (error: unknown) => {
       this.deps.log(
         'warn',
@@ -792,10 +814,10 @@ export class ArtifactProjectFiles {
     found: FoundVersion,
     replace: boolean,
     auto = false,
-  ): Promise<boolean> {
+  ): Promise<void> {
     const link = this.data.office?.[id]
     if (!link) throw new HostError('invalid_params', 'The artifact was not opened from a file')
-    if (auto && !link.sync) return false
+    if (auto && !link.sync) return
     if (found.type?.name !== OFFICE_TYPES[link.format]) {
       throw new HostError(
         'invalid_params',
@@ -810,10 +832,21 @@ export class ArtifactProjectFiles {
         throw new HostError('conflict', `${link.path} changed outside Kettu since it was opened`)
       }
     }
+    if (link.format === 'xlsx') {
+      const hasErrors = link.xlsxErrors ?? (await this.deps.xlsxHasErrors(project, link.path))
+      if (hasErrors) {
+        const current = this.data.office?.[id]
+        if (current?.path === link.path && current.xlsxErrors !== true) {
+          await this.setOffice(id, { ...current, sync: false, xlsxErrors: true })
+          this.officeCursor.delete(id)
+        }
+        throw new HostError('invalid_params', t('artifacts.xlsxWriteBackBlocked'))
+      }
+    }
     let bytes = await this.deps.office(found, link.format)
     if (auto) {
       const current = this.data.office?.[id]
-      if (!current?.sync || current.path !== link.path) return false
+      if (!current?.sync || current.path !== link.path) return
     }
     if (link.format === 'csv') bytes = csvAs(bytes, link.csv ?? { bom: false, crlf: false })
     if (expectedStamp) {
@@ -822,16 +855,16 @@ export class ArtifactProjectFiles {
         throw new HostError('conflict', `${link.path} changed outside Kettu since it was opened`)
       }
     }
-    await this.deps.write(project, link.path, bytes, true, expectedStamp)
-    const stamp = await this.deps.stamp(project, link.path).catch(() => null)
+    const stamp = await this.deps.write(project, link.path, bytes, true, expectedStamp)
     const latest = this.data.office?.[id]
     if (latest && latest.path === link.path) {
-      const next: OfficeLink = { ...latest }
-      if (stamp) next.stamp = stamp
-      else delete next.stamp
-      await this.setOffice(id, next)
+      await this.setOffice(id, {
+        ...latest,
+        stamp,
+        writtenVersion: found.version.version,
+        ...(link.format === 'xlsx' && { xlsxErrors: false }),
+      })
     }
-    return true
   }
 
   private async setOffice(id: string, link: OfficeLink): Promise<void> {

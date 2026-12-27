@@ -24,6 +24,7 @@ import {
   SYNC_DEFAULT_HANDOFF_TTL_MS,
 } from '../main/sync/crypto'
 import type { DataLaneRouter, IncomingLaneRequest, OpenDataStreamOptions } from './data-lane'
+import { withSendDeadline } from './send-deadline'
 
 /** 单次变更通知 JSON 载荷最大允许字节数（4 MiB，兼容携带小体积内联密文）。 */
 const MAX_SYNC_NOTIFY_BYTES = 4 * 1024 * 1024
@@ -451,8 +452,11 @@ export class DataLaneSyncPeerNotifier implements SyncPeerNotifier {
       { timeoutMs: this.timeoutMs },
     )
     try {
-      await stream.write(encoded)
-      await stream.end()
+      await withSendDeadline(this.timeoutMs, 'Sync notification send timed out', async (signal) => {
+        await stream.write(encoded, signal ? { signal } : undefined)
+        signal?.throwIfAborted()
+        await stream.end()
+      })
       const reply = (await readStreamJson(
         stream,
         MAX_HANDOFF_PAYLOAD_BYTES,
@@ -467,7 +471,7 @@ export class DataLaneSyncPeerNotifier implements SyncPeerNotifier {
         })
       }
     } catch (error) {
-      if (!stream.closed) await stream.cancel().catch(() => {})
+      if (!stream.closed) void stream.cancel().catch(() => {})
       throw error
     }
   }

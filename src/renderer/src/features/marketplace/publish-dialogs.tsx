@@ -679,10 +679,13 @@ export function ListingDialogs({
         confirm={t('published.dialogs.unlist.confirm')}
         action={async () => {
           if (!listing) return
-          await scope.request('market.updateListing', {
+          const updated = await scope.request('market.updateListing', {
             id: listing.id,
             change: { visibility: 'unlisted' },
           })
+          if (updated?.id !== listing.id || updated.visibility !== 'unlisted') {
+            throw new Error(t('published.dialogs.unlist.unconfirmed'))
+          }
           toast(t('published.toast.unlisted', { name: listing.name }), undefined, {
             tone: 'success',
           })

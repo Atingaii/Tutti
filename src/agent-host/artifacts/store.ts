@@ -5,7 +5,12 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isStrictDeclaration } from '@shared/artifact-capabilities'
-import type { CommentAnchor, CommentAuthor, CommentThread } from '@shared/artifact-comments'
+import type {
+  ArtifactCommentDelivery,
+  CommentAnchor,
+  CommentAuthor,
+  CommentThread,
+} from '@shared/artifact-comments'
 import { ARTIFACT_ENTRY, DISK_FILE_BYTES, isHtmlPath } from '@shared/artifact-files'
 import { CANVAS_FILE, parseCanvasDoc } from '@shared/canvas-doc'
 import { DOCUMENT_ENTRY, findDocumentAnchor } from '@shared/artifact-document-anchors'
@@ -867,6 +872,29 @@ export class ArtifactStore {
       accountId: this.currentAccountId,
     })
     this.commented(id)
+  }
+
+  async prepareCommentDelivery(
+    deliveries: readonly ArtifactCommentDelivery[],
+    sessionId: string,
+  ): Promise<() => Promise<void>> {
+    const accountId = this.currentAccountId
+    for (const id of new Set(deliveries.map((delivery) => delivery.artifactId))) {
+      this.refuseDeleted(await this.get(id))
+    }
+    if (accountId !== this.currentAccountId)
+      throw new HostError('not_found', t('artifacts.noArtifact', { id: deliveries[0]!.artifactId }))
+    return async () => {
+      for (const delivery of deliveries) {
+        const changed = await this.call('markCommentDelivery', {
+          delivery,
+          sessionId,
+          at: this.now(),
+          accountId,
+        })
+        if (changed) this.commented(delivery.artifactId)
+      }
+    }
   }
 
   /**

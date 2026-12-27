@@ -517,6 +517,7 @@ export class BrowserViews {
     this.idleReleaseMs = deps.idleReleaseMs ?? IDLE_TAB_RELEASE_MS
     this.policy = new BrowserPolicy(this.browserSession, {
       downloadBlocked: (contents) => this.downloadBlocked(contents.id),
+      uploadFinished: () => this.scheduleIdleRelease(),
     })
     this.policy.install()
     this.origins = new BrowserOrigins(deps.origins, {
@@ -2530,35 +2531,34 @@ export class BrowserViews {
     this.emitTab(tab)
   }
 
-  /** 汇总当前所有标签页的存活与保活状态（`strictIdle` 用于后台超时释放，附加保护加载中/调试中/推流中页面）。 */
-  private collectLiveTabs(making?: Tab, strictIdle = false): LiveTab[] {
+  private collectLiveTabs(making?: Tab): LiveTab[] {
+    const uploadingContents = this.policy.uploadingContents()
     return [...this.tabs.values()].map((tab) => {
       const browser = this.browsers.get(tab.sessionId)
       const onScreen = !!browser?.shown && browser.strip.selected === tab.id
       const controlActive = (this.deps.control?.(tab.sessionId) ?? IDLE_CONTROL).kind !== 'idle'
-      const agentInTurn =
-        browser?.strip.agent === tab.id && (controlActive || (strictIdle && !!browser?.driving))
-      const extraKeep =
-        strictIdle &&
-        (tab.loading ||
-          tab.asking ||
-          tab.pending !== null ||
-          tab.devtoolsMode !== 'closed' ||
-          tab.frameSubscribers.size > 0)
+      const agentInTurn = browser?.strip.agent === tab.id && (controlActive || browser.driving)
+      const contents = tab.view?.webContents
       return {
         id: tab.id,
         live: tab.view !== null,
         lastShown: tab.lastShown,
-        keep: tab === making || onScreen || agentInTurn || extraKeep,
+        keep:
+          tab === making ||
+          onScreen ||
+          agentInTurn ||
+          tab.loading ||
+          tab.asking ||
+          tab.pending !== null ||
+          tab.devtoolsMode !== 'closed' ||
+          tab.frameSubscribers.size > 0 ||
+          (!!contents && uploadingContents.has(contents.id)),
       }
     })
   }
 
-  /**
-   * 释放最久未展示的空闲页面，使新页面可落入常驻上限；屏幕可见或 Agent 正在操控的页面始终保留。
-   */
   private releaseFor(making: Tab): void {
-    for (const id of tabsToRelease(this.collectLiveTabs(making, false), MAX_LIVE_TABS)) {
+    for (const id of tabsToRelease(this.collectLiveTabs(making), MAX_LIVE_TABS)) {
       const tab = this.tabs.get(id)
       if (!tab) continue
       this.releaseTab(tab)
@@ -2579,7 +2579,7 @@ export class BrowserViews {
     try {
       this.clearIdleReleaseTimer()
       const { release, nextCheckIn } = idleTabsToRelease(
-        this.collectLiveTabs(undefined, true),
+        this.collectLiveTabs(),
         Date.now(),
         this.idleReleaseMs,
       )
@@ -2590,11 +2590,7 @@ export class BrowserViews {
           this.releaseTab(tab)
         }
         // 释放完毕后再检查是否还有未到期的隐藏页面需要继续计时。
-        const follow = idleTabsToRelease(
-          this.collectLiveTabs(undefined, true),
-          Date.now(),
-          this.idleReleaseMs,
-        )
+        const follow = idleTabsToRelease(this.collectLiveTabs(), Date.now(), this.idleReleaseMs)
         if (follow.nextCheckIn !== null) this.armIdleReleaseTimer(follow.nextCheckIn)
         return
       }
@@ -3226,6 +3222,7 @@ export class BrowserViews {
 
   private wire(tab: Tab, view: WebContentsView): void {
     const contents = view.webContents
+    const contentsId = contents.id
     const emit = () => this.emitTab(tab)
     contents.on('did-start-loading', () => {
       this.syncHostFocus(tab.hostWindow)
@@ -3451,6 +3448,7 @@ export class BrowserViews {
     })
     this.silenceDialogs(tab.id, contents)
     contents.once('destroyed', () => {
+      this.policy.forgetUploads(contentsId)
       // The view drops its contents once they are destroyed, so it is compared itself.
       if (tab.view !== view) return
       this.clearFocusRestore(tab)

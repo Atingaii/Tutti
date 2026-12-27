@@ -8,6 +8,7 @@ import { startHostLog } from '@shared/log/process-log'
 import type { MainToRemoteHost, RemoteHostToMain } from '@shared/host-control'
 import type { PortDevice } from '@shared/remote/device'
 import { connectPort } from '@shared/socket-port'
+import { requestPort } from './request-port'
 import { startRemoteHost } from './start'
 import { listenTransports } from './stream-transport'
 
@@ -30,13 +31,17 @@ const deviceSockets = new Map<number, (socketPath: string | null) => void>()
 let nextRequest = 1
 
 /** The terminal host's socket, once it runs; null while devices may not use it or it cannot run. */
-function terminalSocket(device: PortDevice): Promise<string | null> {
+function terminalSocket(device: PortDevice, signal: AbortSignal): Promise<string | null> {
   if (!process.connected) return Promise.resolve(null)
-  return new Promise((resolve) => {
-    const requestId = nextRequest++
-    terminalSockets.set(requestId, resolve)
-    send({ type: 'remote-host:open-terminal-port', requestId, device })
-  })
+  const requestId = nextRequest++
+  return requestPort(
+    terminalSockets,
+    requestId,
+    () => {
+      send({ type: 'remote-host:open-terminal-port', requestId, device })
+    },
+    signal,
+  )
 }
 
 /** The device host's socket, once it runs; null while it cannot run. */
@@ -67,7 +72,6 @@ const host = startRemoteHost(
         }
         if (message?.type === 'remote-host:terminal-socket') {
           const resolve = terminalSockets.get(message.requestId)
-          terminalSockets.delete(message.requestId)
           resolve?.(typeof message.socketPath === 'string' ? message.socketPath : null)
           return
         }
@@ -104,10 +108,14 @@ const host = startRemoteHost(
       port?.send({ type: 'host:connect', device })
       return port
     },
-    openTerminalPort: async (device) => {
-      const socketPath = await terminalSocket(device)
-      if (!socketPath) return null
+    openTerminalPort: async (device, signal) => {
+      const socketPath = await terminalSocket(device, signal)
+      if (!socketPath || signal.aborted) return null
       const port = await connectPort(socketPath).catch(() => null)
+      if (signal.aborted) {
+        port?.close()
+        return null
+      }
       // As the agent host's, the terminal host learns whom the port serves from its first message.
       port?.send({ type: 'terminal-host:connect', device })
       return port

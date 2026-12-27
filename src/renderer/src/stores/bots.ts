@@ -1,3 +1,6 @@
+import type { MemoryDraft } from '@shared/memory'
+import { isHostOnline } from '@shared/remote/hosts'
+import { useWebHostStore } from './web-host'
 import {
   resolveBotHomeHostId,
   resolveBotMemoryAccess,
@@ -444,7 +447,8 @@ interface BotsStore {
   answerMemoryProposal(
     botId: string,
     proposal: BotMemoryProposal,
-    decision: 'remember' | 'skip',
+    decision: 'remember' | 'skip' | 'later',
+    draft?: MemoryDraft,
   ): Promise<void>
   receiveMemoryProposals(
     botId: string,
@@ -722,6 +726,15 @@ export function normalizeBotView(raw: BotView): BotView {
 
 let targetsSeq = 0
 
+// Only deletions need explicit marks. Other entries use immutable store identity to distinguish
+// edits and events that happened after the read began, including bulk request updates.
+interface PendingBotList {
+  removedBots: Set<string>
+  removedRequests: Set<string>
+}
+const pendingBotLists = new Map<string | null, PendingBotList>()
+let channelRead = 0
+
 export interface BotMemoryAccessOptions {
   offlineHint?: boolean
 }
@@ -748,7 +761,12 @@ export function readBotMemoryAccess(
     learnedHostId,
     isLiveBot: Boolean(botsState.byId[botId]),
     remoteHostConnection: homeHostId === null ? null : connectionForBot(homeHostId),
-    offlineHint: options?.offlineHint,
+    offlineHint:
+      options?.offlineHint ||
+      (homeHostId === null &&
+        typeof window !== 'undefined' &&
+        window.tutti?.client === 'web' &&
+        !isHostOnline(useWebHostStore.getState().host?.connection)),
   })
 }
 
@@ -762,6 +780,8 @@ function sendChat<M extends 'bots.sendChat' | 'bots.sendMain'>(method: M, params
     send: (requestId) => hostAt(hostId, method, { ...params, requestId }),
   })
 }
+
+const memoryProposalLoads = new Map<string, symbol>()
 
 export const useBotsStore = create<BotsStore>()((set, get) => ({
   byId: {},
@@ -783,22 +803,36 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   error: null,
 
   async load(hostId = null) {
+    const before = get()
+    const loading: PendingBotList = { removedBots: new Set(), removedRequests: new Set() }
+    pendingBotLists.set(hostId, loading)
+    const current = () => pendingBotLists.get(hostId) === loading
+    const channelsAtStart = hostId === null ? ++channelRead : undefined
     try {
       const list = await hostAt(hostId, 'bots.list', undefined)
+      if (!current()) return
+      const now = get()
+      const changed = (id: string) =>
+        loading.removedBots.has(id) || now.byId[id] !== before.byId[id]
+      const changedRequest = (id: string) =>
+        loading.removedRequests.has(id) || now.requestsById[id] !== before.requestsById[id]
       const rawBots = Array.isArray(list?.bots) ? list.bots : []
       const rawRequests = Array.isArray(list?.requests) ? list.requests : []
       const bots = rawBots
-        .filter((bot) => learnBotHost(bot.id, hostId))
+        .filter((bot) => !changed(bot.id) && learnBotHost(bot.id, hostId))
         .map((bot) => normalizeBotView(bot))
       const ids = new Set(bots.map((bot) => bot.id))
+      for (const id of Object.keys(now.byId)) {
+        if ((now.homes[id] ?? null) === hostId && changed(id)) ids.add(id)
+      }
       const requests = rawRequests
-        .filter((req) => ids.has(req.botId))
+        .filter((req) => ids.has(req.botId) && !changedRequest(req.id))
         .map((req) => seenFrom(hostId, req))
       set((state) => {
         const byId: Record<string, BotView> = {}
         const homes: Record<string, string | null> = {}
         for (const [id, bot] of Object.entries(state.byId)) {
-          if ((state.homes[id] ?? null) === hostId) continue
+          if ((state.homes[id] ?? null) === hostId && !changed(id)) continue
           byId[id] = bot
           homes[id] = state.homes[id] ?? null
         }
@@ -808,7 +842,11 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
         }
         const requestsById: Record<string, BotRequest> = {}
         for (const [id, req] of Object.entries(state.requestsById)) {
-          if ((state.homes[req.botId] ?? null) !== hostId) requestsById[id] = req
+          if (
+            (state.homes[req.botId] ?? null) !== hostId ||
+            (ids.has(req.botId) && changedRequest(id))
+          )
+            requestsById[id] = req
         }
         for (const req of requests) requestsById[req.id] = req
         let emptyStart = state.emptyStart
@@ -849,10 +887,17 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
             }
       })
       const nextChannels = Array.isArray(list.channels) ? list.channels : []
-      if (hostId === null) applyChannelsUpdate(set, () => nextChannels)
-      else set((state) => ({ remoteChannels: { ...state.remoteChannels, [hostId]: nextChannels } }))
+      if (!current()) return
+      if (hostId === null) {
+        if (channelsAtStart === channelRead && get().channels === before.channels)
+          applyChannelsUpdate(set, () => nextChannels)
+      } else if (get().remoteChannels[hostId] === before.remoteChannels[hostId]) {
+        set((state) => ({ remoteChannels: { ...state.remoteChannels, [hostId]: nextChannels } }))
+      }
     } catch (error) {
-      if (hostId === null) set({ error: errorMessage(error), loaded: true })
+      if (current() && hostId === null) set({ error: errorMessage(error), loaded: true })
+    } finally {
+      if (current()) pendingBotLists.delete(hostId)
     }
   },
 
@@ -893,8 +938,10 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   },
 
   async refreshChannels() {
+    const seq = ++channelRead
     try {
       const channels = await host('bots.channelsList', undefined)
+      if (seq !== channelRead) return get().channels
       applyChannelsUpdate(set, () => channels)
       return channels
     } catch {
@@ -1489,13 +1536,24 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   async loadMemoryProposals(botId) {
     const access = readBotMemoryAccess(botId)
     if (!access.canAccessHost) return
-    const proposals = await hostAt(access.homeHostId, 'bots.memoryProposals', { botId })
-    const live = readBotMemoryAccess(botId)
-    if (!live.canAccessHost || live.homeHostId !== access.homeHostId) return
-    set((state) => ({ memoryProposals: { ...state.memoryProposals, [botId]: proposals } }))
+    const request = Symbol()
+    memoryProposalLoads.set(botId, request)
+    try {
+      const proposals = await hostAt(access.homeHostId, 'bots.memoryProposals', { botId })
+      const live = readBotMemoryAccess(botId)
+      if (
+        memoryProposalLoads.get(botId) !== request ||
+        !live.canAccessHost ||
+        live.homeHostId !== access.homeHostId
+      )
+        return
+      set((state) => ({ memoryProposals: { ...state.memoryProposals, [botId]: proposals } }))
+    } finally {
+      if (memoryProposalLoads.get(botId) === request) memoryProposalLoads.delete(botId)
+    }
   },
 
-  async answerMemoryProposal(botId, proposal, decision) {
+  async answerMemoryProposal(botId, proposal, decision, draft) {
     try {
       const live = readBotMemoryAccess(botId)
       if (!live.canMutateHost) return
@@ -1504,6 +1562,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
         sessionId: proposal.sessionId,
         entryId: proposal.entryId,
         decision,
+        ...(draft ? { draft } : {}),
       })
     } finally {
       await get()
@@ -1514,7 +1573,21 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
 
   receiveMemoryProposals(botId, proposals, hostId = botHost(botId)) {
     if (botHost(botId) !== hostId) return
-    set((state) => ({ memoryProposals: { ...state.memoryProposals, [botId]: proposals } }))
+    const previous = get().memoryProposals[botId]
+    // Change events cover incoming proposals only. The Home Host computes personal suggestions on read.
+    const retained =
+      previous?.filter(
+        (p) =>
+          p.suggestion &&
+          !proposals.some((next) => next.entryId === p.entryId && next.sessionId === p.sessionId),
+      ) ?? []
+    set((state) => ({
+      memoryProposals: { ...state.memoryProposals, [botId]: [...proposals, ...retained] },
+    }))
+    if (previous !== undefined)
+      void get()
+        .loadMemoryProposals(botId)
+        .catch(() => {})
   },
 
   receiveBot(rawBot, hostId = botHost(rawBot.id)) {
@@ -1535,6 +1608,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   },
 
   receiveRemoved(botId, hostId = null) {
+    pendingBotLists.get(hostId)?.removedBots.add(botId)
     // A host removes only its own.
     if (botHost(botId) !== hostId) return
     set((state) => {
@@ -1568,6 +1642,8 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   },
 
   receiveRequestsRemoved(botId, requestIds, hostId = botHost(botId)) {
+    const pending = pendingBotLists.get(hostId)
+    if (pending) for (const id of requestIds) pending.removedRequests.add(id)
     if (botHost(botId) !== hostId || requestIds.length === 0) return
     set((state) => {
       let changed = false
@@ -1587,8 +1663,10 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   },
 
   receiveChannels(channels, hostId = null) {
-    if (hostId === null) applyChannelsUpdate(set, () => channels)
-    else set((state) => ({ remoteChannels: { ...state.remoteChannels, [hostId]: channels } }))
+    if (hostId === null) {
+      channelRead++
+      applyChannelsUpdate(set, () => channels)
+    } else set((state) => ({ remoteChannels: { ...state.remoteChannels, [hostId]: channels } }))
   },
 
   clearUnreadLocal(botId) {

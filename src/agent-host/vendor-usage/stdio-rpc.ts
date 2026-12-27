@@ -2,6 +2,10 @@ import { spawn } from 'node:child_process'
 import { needsShell } from '../find-command'
 import { t } from '../i18n'
 
+const FRAME_SEPARATOR = Buffer.from('\r\n\r\n').readUInt32BE()
+const MAX_HEADER_BYTES = 64 * 1024
+const MAX_STDOUT_BYTES = 16 * 1024 * 1024
+
 /** 单次短连接 stderr 诊断缓存上限（字节），避免子进程刷屏占用内存。 */
 const MAX_STDERR_BYTES = 4 * 1024
 
@@ -85,7 +89,11 @@ export async function requestBatchOverStdio(
   // 忽略子进程提前退出后向 stdin 写入产生的 EPIPE，统一由 exit/error 路径处理。
   child.stdin.on('error', () => {})
 
-  let buffer = Buffer.alloc(0)
+  const header = Buffer.allocUnsafe(MAX_HEADER_BYTES)
+  let headerBytes = 0
+  let body: Buffer | null = null
+  let bodyBytes = 0
+  let stdoutBytes = 0
   let stderrChunks: Buffer[] = []
   let stderrBytes = 0
   const readStderr = (): string => Buffer.concat(stderrChunks).toString('utf8').trim()
@@ -147,23 +155,38 @@ export async function requestBatchOverStdio(
       writeRequest(currentCall.method, currentCall.params)
     }
 
-    const parse = (): void => {
-      while (true) {
-        const boundary = buffer.indexOf('\r\n\r\n')
-        if (boundary < 0) return
-        const header = buffer.subarray(0, boundary).toString('ascii')
-        const length = Number(/content-length:\s*(\d+)/i.exec(header)?.[1])
-        if (!Number.isFinite(length) || length < 0)
-          return fail(new StdioRpcError(t('usageRead.rpc.badFrame'), { stderr: readStderr() }))
-        if (buffer.length < boundary + 4 + length) return
-        const message = JSON.parse(
-          buffer.subarray(boundary + 4, boundary + 4 + length).toString('utf8'),
-        ) as {
+    const badFrame = (): StdioRpcError =>
+      new StdioRpcError(t('usageRead.rpc.badFrame'), { stderr: readStderr() })
+
+    const parse = (chunk: Buffer): void => {
+      let offset = 0
+      while (!done && offset < chunk.length) {
+        if (body === null) {
+          header[headerBytes++] = chunk[offset++]!
+          const boundary = headerBytes - 4
+          if (boundary < 0 || header.readUInt32BE(boundary) !== FRAME_SEPARATOR) {
+            if (headerBytes === header.length) throw badFrame()
+            continue
+          }
+          const fields = header.toString('ascii', 0, boundary)
+          const length = Number(/^content-length:[ \t]*(\d+)[ \t]*$/im.exec(fields)?.[1])
+          if (!Number.isSafeInteger(length) || length > MAX_STDOUT_BYTES) throw badFrame()
+          body = Buffer.allocUnsafe(length)
+          headerBytes = 0
+        }
+
+        const count = Math.min(body.length - bodyBytes, chunk.length - offset)
+        chunk.copy(body, bodyBytes, offset, offset + count)
+        offset += count
+        bodyBytes += count
+        if (bodyBytes < body.length) return
+        const message = JSON.parse(body.toString('utf8')) as {
           id?: number
           result?: unknown
           error?: { code?: number; message?: string }
         }
-        buffer = buffer.subarray(boundary + 4 + length)
+        body = null
+        bodyBytes = 0
         if (message.id !== requestId) continue
         if (message.error) {
           let matchedFallback: StdioRpcFallback | null = null
@@ -199,9 +222,11 @@ export async function requestBatchOverStdio(
     }
 
     child.stdout.on('data', (chunk: Buffer) => {
-      buffer = Buffer.concat([buffer, chunk])
+      if (done) return
+      stdoutBytes += chunk.length
+      if (stdoutBytes > MAX_STDOUT_BYTES) return fail(badFrame())
       try {
-        parse()
+        parse(chunk)
       } catch (error) {
         fail(
           error instanceof Error

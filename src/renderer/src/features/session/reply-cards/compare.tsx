@@ -52,7 +52,9 @@ export function Compare({ card }: { card: ReplyCard }) {
               data-head=""
               style={{ gridRow: 1, gridColumn: i + 2 }}
             >
-              <CardText>{name}</CardText>
+              <span className="rc-compare-text">
+                <CardText>{name}</CardText>
+              </span>
               {i === best && <Pill>{t('cards.suggested')}</Pill>}
             </span>
           ))}
@@ -87,12 +89,11 @@ function CompareCell({ text, wins }: { text: string; wins: boolean }) {
     )
   }
   if (NO.test(text)) return <span className="rc-no">{NO_MARK.test(text) ? '—' : text}</span>
-  return wins ? (
-    <b>
+  const Text = wins ? 'b' : 'span'
+  return (
+    <Text className="rc-compare-text">
       <CardText>{text}</CardText>
-    </b>
-  ) : (
-    <CardText>{text}</CardText>
+    </Text>
   )
 }
 

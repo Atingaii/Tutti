@@ -177,9 +177,11 @@ export interface BotDispatchBridgeResult {
 }
 
 interface CoordinatedStart {
+  actionId?: string
   acceptance?: BotRequirements
   afterRequirement?: 'accepted' | 'delivered'
   itemId?: string
+  itemRevision?: number
 }
 
 export interface SessionToolsDeps {
@@ -347,6 +349,7 @@ export interface SessionToolsDeps {
    * Whether a Bot work session works in the Bot's own folder rather than a project; such a session
    * is the first hop of its work and may start work in a granted project like the main chat.
    */
+  coordinatedWork?(sessionId: string): boolean
   botFolderWork?(sessionId: string): boolean
   /**
    * The level a Bot's session reaches the user's own sessions in a project at, from the Bot's
@@ -369,6 +372,12 @@ export interface SessionToolsDeps {
   /** Whether `callerId` is a personal owner-direct `bot_main` conversation (not external channel/webhook/work). */
   isOwnerDirectBot?(sessionId: string): boolean
   coordination?(sessionId: string): BotCoordination | null
+  followUpInstructions?(
+    caller: string,
+    hostId: string | null,
+    sessionId: string,
+    text: string,
+  ): Promise<string>
   sendReviewFollowUp?(
     callerId: string,
     hostId: string | null,
@@ -1724,6 +1733,11 @@ function afterArg(o: Args): string | undefined {
 
 function coordinatedStart(o: Args, after: string | undefined): CoordinatedStart {
   const fields: CoordinatedStart = {}
+  if ('action_id' in o) {
+    if (typeof o.action_id !== 'string' || !/^[a-zA-Z0-9_.-]{1,80}$/.test(o.action_id))
+      throw invalid('Invalid assignment action_id.')
+    fields.actionId = o.action_id
+  }
   if ('acceptance' in o) {
     const requirements = parseBotRequirements(o.acceptance)
     if (!requirements) {
@@ -1745,6 +1759,16 @@ function coordinatedStart(o: Args, after: string | undefined): CoordinatedStart 
     const item = parseBotItemAction({ kind: 'detail', itemId: o.item_id })
     if (item?.kind !== 'detail') throw invalid('item_id must be an id from bot_items.')
     fields.itemId = item.itemId
+  }
+  if ('item_revision' in o) {
+    if (
+      !fields.itemId ||
+      typeof o.item_revision !== 'number' ||
+      !Number.isSafeInteger(o.item_revision) ||
+      o.item_revision < 1
+    )
+      throw invalid('Use item_revision with the matching item_id from bot_items.')
+    fields.itemRevision = o.item_revision
   }
   return fields
 }
@@ -3809,6 +3833,9 @@ export class SessionTools {
     const callerInfo = external ? null : this.deps.info(caller.sessionId)
     if (!external && !callerInfo) throw notFound(caller.sessionId)
 
+    if (!external && this.deps.coordinatedWork?.(caller.sessionId)) {
+      throw new SessionToolError('not_allowed', 'Ask the coordinating Bot for a sibling task.')
+    }
     // Routines must explicitly enable `allowSubsessions` before calling `start_session`.
     if (callerInfo?.origin === 'routine' && callerInfo.routineAllowSubsessions !== true) {
       throw new SessionToolError(
@@ -3822,7 +3849,13 @@ export class SessionTools {
         ? this.deps.botIdOfSession(caller.sessionId)
         : null
     let coordination: CoordinatedStart | undefined
-    if ('acceptance' in o || 'after_requirement' in o || 'item_id' in o) {
+    if (
+      'action_id' in o ||
+      'acceptance' in o ||
+      'after_requirement' in o ||
+      'item_id' in o ||
+      'item_revision' in o
+    ) {
       this.requireCoordination(caller, botMainId)
       coordination = coordinatedStart(o, after)
     }
@@ -4706,6 +4739,12 @@ export class SessionTools {
     const remoteHost = await this.resolveRemoteHost(hostArg(o))
     const botId = this.callerBot(caller)
 
+    const messageFor = async (hostId: string | null, target: string) => {
+      if (botId && !external && this.deps.followUpInstructions) {
+        return this.deps.followUpInstructions(caller.sessionId, hostId, target, value)
+      }
+      return value
+    }
     if (remoteHost && remoteHost.hostId) {
       let targetId = await this.resolveRemoteExternalTarget(
         caller,
@@ -4743,6 +4782,7 @@ export class SessionTools {
           this.deps.botReportsWorkTo?.(remoteHost.hostId, sid, ownerId) === true ? false : reported
         const useNow = activeBot ? urgent && ownerDirect && activeBot.level !== 'read' : urgent
         try {
+          const message = await messageFor(remoteHost.hostId, sid)
           this.requireBotWorkAccess(caller, sid, remoteHost.hostId, 'write')
           const owned =
             botId && !activeBot && !external
@@ -4750,7 +4790,7 @@ export class SessionTools {
                   caller.sessionId,
                   remoteHost.hostId,
                   sid,
-                  value,
+                  message,
                   useNow,
                 )
               : null
@@ -4759,7 +4799,7 @@ export class SessionTools {
             originSessionId: ownerId,
             targetHost: remoteHost,
             targetSessionId: sid,
-            text: value,
+            text: message,
             now: useNow,
             report: reportFlag,
             ...(activeBot ? { bot: activeBot } : {}),
@@ -4888,6 +4928,7 @@ export class SessionTools {
             ? false
             : reported
         const sendBotMessage = async (activeLevel: BotGrantLevel) => {
+          const message = await messageFor(null, session.id)
           this.requireBotWorkAccess(caller, session.id, null, 'write')
           const bot = this.fromBot(botId, activeLevel)
           const from: FromSession = {
@@ -4898,8 +4939,8 @@ export class SessionTools {
           }
           const useNow = urgent && ownerDirect && activeLevel !== 'read'
           const delivery = useNow
-            ? await this.deps.sendFromBot!(session.id, value, from, { now: true })
-            : await this.deps.sendFromBot!(session.id, value, from)
+            ? await this.deps.sendFromBot!(session.id, message, from, { now: true })
+            : await this.deps.sendFromBot!(session.id, message, from)
           return { bot, delivery }
         }
         let sent: { bot: FromBot; delivery: ToolDelivery }
@@ -4952,16 +4993,17 @@ export class SessionTools {
         : reported
     let delivery: ToolDelivery
     try {
+      const message = await messageFor(null, session.id)
       this.requireBotWorkAccess(caller, session.id, null, 'write')
       const owned =
         botId && !external
-          ? this.deps.sendReviewFollowUp?.(caller.sessionId, null, session.id, value, urgent)
+          ? this.deps.sendReviewFollowUp?.(caller.sessionId, null, session.id, message, urgent)
           : null
       delivery = owned
         ? await owned
         : await this.deps.send(
             session.id,
-            value,
+            message,
             {
               sessionId: ownerId,
               title: caller.external ? caller.external.label : this.deps.name(caller.sessionId),

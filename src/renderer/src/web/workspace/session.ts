@@ -205,13 +205,23 @@ export class WorkspaceSession {
     if (!refused) this.issuing = null
   }
 
-  async onlineMachines(
+  /** Regional presence is available immediately. Missing machines may still be on the primary. */
+  presence(machines: WorkspaceMachine[], { initial = false } = {}) {
+    const confirmed = new Set(
+      machines.filter((m) => this.router.online(m.relayId)).map((m) => m.id),
+    )
+    const online =
+      confirmed.size === machines.length
+        ? Promise.resolve(confirmed)
+        : this.primaryPresence(machines, confirmed, initial)
+    return { confirmed, online }
+  }
+
+  private async primaryPresence(
     machines: WorkspaceMachine[],
-    { initial = false } = {},
-  ): Promise<Set<string>> {
-    if (machines.length === 0) return new Set()
-    const regional = new Set(machines.filter((m) => this.router.online(m.relayId)).map((m) => m.id))
-    if (regional.size === machines.length) return regional
+    regional: ReadonlySet<string>,
+    initial: boolean,
+  ): Promise<ReadonlySet<string>> {
     const origin = location.origin
     const endpoint = workspaceRelayAddress(origin, new URL(hostsPath(), origin).href)
     let response: Response
@@ -232,7 +242,7 @@ export class WorkspaceSession {
         const online = parseRelayHosts(await response.json())
         if (!online) throw new Error('Invalid workspace presence')
         const owned = new Map(machines.map((machine) => [machine.id, machine]))
-        const present = regional
+        const present = new Set(regional)
         for (const host of online) {
           const machine = host.clientId ? owned.get(host.clientId) : undefined
           if (machine?.relayId === host.id && machine.hostKey === host.key) present.add(machine.id)

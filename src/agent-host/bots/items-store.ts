@@ -7,6 +7,8 @@ import {
   type BotItem,
   type BotItemDecision,
   type BotItemDraft,
+  type BotItemOrderedList,
+  type BotItemRef,
 } from '@shared/bot-items'
 import { writeFileAtomic } from '../storage'
 
@@ -28,6 +30,51 @@ export interface StoredItem extends Omit<BotItem, 'automatic' | 'suggestions' | 
   ignored: string[]
   drafts: { id: string; draft: BotItemDraft }[]
   detached: string[]
+}
+
+export interface StoredList extends BotItemOrderedList {
+  messageId: string
+  digest: string
+}
+
+export interface ItemConversation {
+  sessionId: string
+  lists: StoredList[]
+  focus?: { messageId: string; at: number; items: BotItemRef[] }
+}
+
+const LIST_HISTORY_LIMIT = 8
+
+export function rememberList(conversation: ItemConversation, list: StoredList): void {
+  conversation.lists.push(list)
+  if (conversation.lists.length > LIST_HISTORY_LIMIT) conversation.lists.shift()
+}
+
+function validConversation({ sessionId, lists, focus }: ItemConversation) {
+  const source = (messageId: string) =>
+    parseBotItemAction({ kind: 'original', itemId: sessionId, sessionId, messageId })
+  return (
+    !!source(sessionId) &&
+    Array.isArray(lists) &&
+    lists.length <= LIST_HISTORY_LIMIT &&
+    lists.every(
+      ({ id, revision, items, messageId, digest }) =>
+        !!source(messageId) &&
+        !!parseBotItemAction({
+          kind: 'resolve',
+          listId: id,
+          listRevision: revision,
+          position: 1,
+        }) &&
+        typeof digest === 'string' &&
+        /^[a-f0-9]{64}$/.test(digest) &&
+        !!parseBotItemAction({ kind: 'publish', items }),
+    ) &&
+    (!focus ||
+      (!!source(focus.messageId) &&
+        Number.isSafeInteger(focus.at) &&
+        !!parseBotItemAction({ kind: 'focus', items: focus.items })))
+  )
 }
 
 function strings(value: unknown): value is string[] {
@@ -113,7 +160,10 @@ export class ItemStore {
     this.file = path.join(this.dir, 'items.json')
   }
 
-  async load(botId: string, writing = false): Promise<StoredItem[]> {
+  async loadState(
+    botId: string,
+    writing = false,
+  ): Promise<{ items: StoredItem[]; conversations: ItemConversation[] }> {
     let text: string
     try {
       if (!(await lstat(this.dir)).isDirectory() || !(await lstat(this.file)).isFile()) {
@@ -121,27 +171,47 @@ export class ItemStore {
       }
       text = await readFile(this.file, 'utf8')
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+        return { items: [], conversations: [] }
       throw error
     }
-    const data = JSON.parse(text) as { version: number; botId: string; items: StoredItem[] }
-    if (data.version !== 1 || !Array.isArray(data.items) || !data.items.every(validItem)) {
+    const data = JSON.parse(text) as {
+      version: number
+      botId: string
+      items: StoredItem[]
+      conversations?: ItemConversation[]
+    }
+    const { items, conversations = [] } = data
+    if (
+      data.version !== 1 ||
+      !Array.isArray(items) ||
+      !items.every(validItem) ||
+      !Array.isArray(conversations) ||
+      !conversations.every(validConversation)
+    ) {
       throw new Error('Cannot read Bot items')
     }
     if (data.botId !== botId) {
       if (writing) throw new Error('Bot items unavailable')
-      return []
+      return { items: [], conversations: [] }
     }
-    return data.items
+    return { items, conversations }
   }
 
-  async update<T>(botId: string, fn: (items: StoredItem[]) => Promise<T>): Promise<T> {
+  async load(botId: string): Promise<StoredItem[]> {
+    return (await this.loadState(botId)).items
+  }
+
+  async update<T>(
+    botId: string,
+    fn: (items: StoredItem[], conversations: ItemConversation[]) => Promise<T>,
+  ): Promise<T> {
     const previous = writes.get(this.file) ?? Promise.resolve()
     const task = previous.then(async () => {
-      const items = await this.load(botId, true)
-      const before = JSON.stringify(items)
-      const result = await fn(items)
-      if (before !== JSON.stringify(items)) {
+      const state = await this.loadState(botId, true)
+      const before = JSON.stringify(state)
+      const result = await fn(state.items, state.conversations)
+      if (before !== JSON.stringify(state)) {
         await mkdir(this.dir, { recursive: true, mode: 0o700 })
         const tmp = await lstat(this.file + '.tmp').catch((error) => {
           if (error.code !== 'ENOENT') throw error
@@ -150,7 +220,7 @@ export class ItemStore {
         if (!(await lstat(this.dir)).isDirectory() || (tmp && (!tmp.isFile() || tmp.nlink > 1))) {
           throw new Error('Unsafe Bot item store')
         }
-        await writeFileAtomic(this.file, JSON.stringify({ version: 1, botId, items }) + '\n')
+        await writeFileAtomic(this.file, JSON.stringify({ version: 1, botId, ...state }) + '\n')
       }
       return result
     })

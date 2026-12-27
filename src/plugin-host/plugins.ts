@@ -177,6 +177,8 @@ export class PluginManager {
   private async load(plugin: PluginScript, entry: Entry): Promise<PluginEnvironment> {
     const { id } = plugin
     const generation = entry.generation
+    const cancelled = () => entry.generation !== generation || entry.disabled
+    const unloaded = () => failure('not_active', 'The plugin was unloaded while it loaded')
     const log = (level: LogLevel, text: string): void => this.options.log(id, level, text)
     let source: string
     try {
@@ -184,15 +186,18 @@ export class PluginManager {
     } catch (error) {
       throw failure('failed', `The plugin's script cannot be read: ${(error as Error).message}`)
     }
+    if (cancelled()) throw unloaded()
     if (Buffer.byteLength(source) > PLUGIN_SCRIPT_LIMIT_BYTES) {
       throw failure('too_large', "The plugin's script is too large")
     }
     const functions = this.options.functions
     let environment: PluginEnvironment
     try {
-      environment = await PluginEnvironment.create(
+      const engine = await this.options.engine.instantiate()
+      if (cancelled()) throw unloaded()
+      environment = PluginEnvironment.create(
+        engine,
         {
-          engine: this.options.engine,
           callHost: (name, args) =>
             Object.hasOwn(functions, name)
               ? functions[name]!({ pluginId: id, log }, args)
@@ -204,12 +209,12 @@ export class PluginManager {
         source,
       )
     } catch (error) {
-      log('error', (error as Error).message)
+      if (!cancelled()) log('error', (error as Error).message)
       throw error
     }
-    if (entry.generation !== generation || entry.disabled) {
+    if (cancelled()) {
       environment.dispose()
-      throw failure('not_active', 'The plugin was unloaded while it loaded')
+      throw unloaded()
     }
     entry.environment = environment
     log('info', 'Loaded')

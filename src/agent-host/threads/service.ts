@@ -208,6 +208,8 @@ function runPlain(
       return db.head(request.sessionId)
     case 'latestTurnReply':
       return db.latestTurnReply(request.sessionId)
+    case 'conversationAround':
+      return db.conversationAround(request.sessionId, request.entryId)
     case 'titleEntries':
       return db.titleEntries(request.sessionId)
     case 'byKind':
@@ -323,6 +325,8 @@ function artifact(db: ThreadDb, call: ArtifactCall): unknown {
       return db.seeArtifact(call.params)
     case 'markSent':
       return db.markThreadsSent(call.params)
+    case 'markCommentDelivery':
+      return db.markCommentDelivery(call.params)
     case 'reanchor':
       return db.reanchorThreads(call.params)
     case 'claimOwners':

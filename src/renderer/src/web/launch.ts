@@ -69,8 +69,10 @@ export interface LaunchOptions {
   relayId?: string
   /** The account's other hosts, which a click on one's notification opens. */
   others?: WebPushOptions['others']
-  /** The browser's push subscription went to the host. */
-  pushSynced?(): void
+  /** Keeps push synchronization within the account that owns the hosted page. */
+  pushSignal?: AbortSignal
+  /** Syncs push settings to the account's other hosts. */
+  syncPushOthers?(): void
   /** What the hosted build puts in place of the served page's own, given the link and that API. */
   overrides?: (link: HostLink, api: TuttiApi) => Partial<TuttiApi>
   /** Hosted and relay web clients cannot reach a host's direct port and render live artifacts via virtual sandboxed frames instead. */
@@ -104,6 +106,7 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
     link,
     direct: options.dataLaneDirect ?? null,
   })
+  link.onStop(() => dataLane.close())
   options.settings.attach(link)
   const push = new WebPush({
     link,
@@ -111,7 +114,8 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
     onSettingsChanged: (listener) => options.settings.onChanged(listener),
     hostId: options.relayId ?? null,
     ...(options.others ? { others: options.others } : {}),
-    ...(options.pushSynced ? { synced: options.pushSynced } : {}),
+    ...(options.pushSignal ? { signal: options.pushSignal } : {}),
+    ...(options.syncPushOthers ? { syncOthers: options.syncPushOthers } : {}),
   })
   let virtualFrames: Awaited<
     ReturnType<typeof import('./virtual-frames').createVirtualFrames>
@@ -179,9 +183,8 @@ export async function launchApp(options: LaunchOptions, root: HTMLElement): Prom
         { name: state.welcome.host.name, deviceName: state.welcome.device.name },
         state.welcome,
       )
-    } else if (state.kind === 'stopped') {
-      dataLane.close()
-      if (state.reason === 'removed') void push.forget().finally(() => options.removed())
+    } else if (state.kind === 'stopped' && state.reason === 'removed') {
+      void push.forget().finally(() => options.removed())
     }
   })
   link.onMessage((message) => {

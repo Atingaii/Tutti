@@ -1,7 +1,9 @@
 // Tutti's own session and thread model, shared by the agent host and the renderer.
 // It never imports ACP types; only the mapper in src/agent-host/acp/ does.
 
-import { isAgentId, type AgentId } from './agents'
+import { isBotSpecialistCard, type BotSpecialistCard } from './bot-delegation'
+import { isArtifactCommentDelivery, type ArtifactCommentDelivery } from './artifact-comments'
+import { harnessOf, isAgentId, type AgentId } from './agents'
 import { AGENT_INBOX_LIMITS, isAgentInboxKind, type AgentInboxKind } from './agent-inbox'
 import {
   normalizeBotAvatar,
@@ -102,6 +104,10 @@ import {
   type RoutineRef,
   type Schedule,
   type TimeLimitMinutes,
+  isRoutineFollowUp,
+  isReportMode,
+  type RoutineFollowUp,
+  type ReportMode,
 } from './routines'
 import type { CatalogSection, SettingScalar } from './settings-catalog'
 import {
@@ -1261,6 +1267,10 @@ export type ThreadEntry =
        * Codex's turn id, which an edit from this message cuts the agent's session at.
        */
       agentRef?: string
+      /** Hash of the host scope under which a personal opening was sent. Absent on legacy rows. */
+      botOwnerScope?: string
+      /** Home-host report identity and processing receipt, never inferred from message text. */
+      botReport?: { requestIds?: readonly string[]; receipt?: 'delivered' | 'reviewed' }
       /** What plugins attached to the message before it went to the agent; the text stays as written. */
       attached?: PluginAttached[]
       /**
@@ -2088,6 +2098,8 @@ export interface RoutineCardFields {
   allowSubsessions?: boolean
   timeLimitMinutes: TimeLimitMinutes
   enabled: boolean
+  followUp?: RoutineFollowUp
+  reportMode?: ReportMode
 }
 
 /**
@@ -2294,6 +2306,7 @@ export interface ExtensionChangeEntry {
 
 /** Confirmation card proposed by an agent to create, update, or delete a Bot or edit ROLE.md. */
 export interface BotChangeEntry {
+  assignment?: BotSpecialistCard
   kind: 'bot_change'
   id: string
   action: BotChangeAction
@@ -2484,6 +2497,7 @@ export interface BotNoticeEntry {
   botId: string
   requestId: string
   sourceKind: BotRequestSourceKind
+  personalFollowUp?: true
   /** The channel or webhook entry it came through, such as "GitHub" or a webhook's name. */
   sourceLabel: string
   /** The channel's key, for its mark. */
@@ -2983,7 +2997,28 @@ export type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refu
 export type UserContent =
   // `command`: the text starts with one of Tutti's commands, which the host expanded; the text
   // stays what the user typed.
-  { type: 'text'; text: string; command?: CommandRun } | { type: 'ref'; ref: ContentRef }
+  | { type: 'text'; text: string; command?: CommandRun; artifactComments?: ArtifactCommentDelivery }
+  | { type: 'ref'; ref: ContentRef }
+export function artifactCommentDeliveries(
+  content: readonly UserContent[],
+): ArtifactCommentDelivery[] {
+  return content.flatMap((part) =>
+    part.type === 'text' && part.artifactComments ? [part.artifactComments] : [],
+  )
+}
+
+/** Pi and Claude can acknowledge a steer before consuming their own prompt queue. */
+export function canSteerArtifactComments(
+  agentId: AgentId,
+  content: readonly UserContent[],
+): boolean {
+  const harness = harnessOf(agentId)
+  return (
+    (harness !== 'pi' && harness !== 'claude-code') ||
+    artifactCommentDeliveries(content).length === 0
+  )
+}
+
 export type ContentRef =
   | { kind: 'image'; mimeType: string; data: string }
   // An image the host keeps in its thread store, whose bytes `sessions.blob` reads by `blob`,
@@ -3779,7 +3814,9 @@ export function isUserContent(value: unknown): value is UserContent {
   if (!isRecord(value)) return false
   if (value.type === 'text') {
     return (
-      typeof value.text === 'string' && (value.command === undefined || isCommandRun(value.command))
+      typeof value.text === 'string' &&
+      (value.command === undefined || isCommandRun(value.command)) &&
+      (value.artifactComments === undefined || isArtifactCommentDelivery(value.artifactComments))
     )
   }
   return value.type === 'ref' && isContentRef(value.ref)
@@ -4260,6 +4297,7 @@ export function isThreadEntry(value: unknown): value is ThreadEntry {
       )
     case 'bot_change':
       return (
+        (value.assignment === undefined || isBotSpecialistCard(value.assignment)) &&
         (value.action === 'create' ||
           value.action === 'update' ||
           value.action === 'delete' ||
@@ -4369,6 +4407,8 @@ export function isThreadEntry(value: unknown): value is ThreadEntry {
         typeof value.botId === 'string' &&
         typeof value.requestId === 'string' &&
         isBotRequestSourceKind(value.sourceKind) &&
+        (value.personalFollowUp === undefined ||
+          (value.personalFollowUp === true && value.sourceKind === 'routine')) &&
         typeof value.sourceLabel === 'string' &&
         (value.channelKey === undefined || typeof value.channelKey === 'string') &&
         (value.senderLabel === null || typeof value.senderLabel === 'string') &&
@@ -4947,6 +4987,8 @@ function isRoutineCardFields(value: unknown): value is RoutineCardFields {
       value.permissionMode === 'full-access') &&
     (value.allowSubsessions === undefined || typeof value.allowSubsessions === 'boolean') &&
     isTimeLimit(value.timeLimitMinutes) &&
+    (value.followUp === undefined || isRoutineFollowUp(value.followUp)) &&
+    (value.reportMode === undefined || isReportMode(value.reportMode)) &&
     typeof value.enabled === 'boolean'
   )
 }

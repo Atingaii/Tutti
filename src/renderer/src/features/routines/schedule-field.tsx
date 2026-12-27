@@ -132,6 +132,7 @@ function problemText(
  */
 export function ScheduleField({
   schedule,
+  followUpKind,
   saved,
   done = false,
   timeZone,
@@ -139,6 +140,7 @@ export function ScheduleField({
   onProblem,
 }: {
   schedule: Schedule
+  followUpKind?: 'check-in' | 'recurring'
   /** The last saved schedule, for the note under an invalid change; null on a new routine. */
   saved: Schedule | null
   /** A one-time routine that has run: its past time says when it ran, not what is wrong. */
@@ -269,7 +271,11 @@ export function ScheduleField({
           aria-label={t('routine.schedule')}
           value={segment}
           onChange={choose}
-          options={SEGMENTS.map((value) => ({ value, label: t(`schedule.kind.${value}`) }))}
+          options={SEGMENTS.filter((value) =>
+            followUpKind === undefined
+              ? true
+              : (value === 'once') === (followUpKind === 'check-in'),
+          ).map((value) => ({ value, label: t(`schedule.kind.${value}`) }))}
         />
       </Row>
       {segment === 'once' && (

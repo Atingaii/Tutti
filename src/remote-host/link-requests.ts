@@ -8,7 +8,9 @@
 import { inflateRawSync } from 'node:zlib'
 import type { LogFn } from '../agent-host/storage'
 import { BYTES_PER_FRAME, MAX_MESSAGE } from '@shared/remote/channel'
-import { bytesOf, findPlaces, isBinary, type Place } from '@shared/remote/places'
+import { isResponderStreamId } from '@shared/remote/data-lane'
+import { downloadFields, DownloadIdle } from '@shared/remote/download-response'
+import { bytesOf, isBinary, type Place } from '@shared/remote/places'
 import { MAX_UPLOAD_BYTES } from '@shared/remote/streams'
 import { portError } from '@shared/hosts-text'
 import type { PortError } from '@shared/port-rpc'
@@ -52,6 +54,7 @@ interface Awaited {
   message: Record<string, unknown>
   streams: number[]
   left: number
+  idle: DownloadIdle
 }
 
 type Download =
@@ -185,6 +188,7 @@ export class LinkRequests {
     this.outgoing.clear()
     this.held.clear()
     this.byWire.clear()
+    for (const { awaited } of this.downloads.values()) awaited.idle.clear()
     this.downloads.clear()
     this.uploads.clear()
     this.syncWaiting()
@@ -209,12 +213,13 @@ export class LinkRequests {
   /** A part of one of the host's streams. */
   bytes(stream: number, data: Uint8Array): void {
     const download = this.downloads.get(stream)
-    if (!download) return
+    if (!download || data.length === 0) return
     if (download.received + data.length > download.size) {
       return this.fail(download.awaited, internal('The host sent more bytes than it said'))
     }
     download.chunks.push(data.slice())
     download.received += data.length
+    download.awaited.idle.progress()
   }
 
   private post(wire: RequestWire, outgoing: Outgoing): void {
@@ -292,17 +297,40 @@ export class LinkRequests {
     this.byWire.delete(outgoing.wire!)
     this.outgoing.delete(outgoing.id)
     const message = { ...value, id: outgoing.id }
-    const places = value.type === 'response' ? findPlaces(message, 'result', isStreamRef) : []
-    if (places.length === 0) {
+    if (value.type !== 'response') {
+      this.syncWaiting()
+      return this.toMain(message)
+    }
+    const { fields, valid } = downloadFields(
+      message,
+      outgoing.message.method,
+      (stream) => this.downloads.has(stream),
+      false,
+    )
+    if (!valid) {
+      for (const stream of fields.keys()) this.wire?.send({ type: 'stream.cancel', stream })
+      this.syncWaiting()
+      return this.toMain({
+        type: 'error',
+        id: outgoing.id,
+        error: internal('The host sent an invalid field download'),
+      })
+    }
+    if (fields.size === 0) {
       this.syncWaiting()
       return this.toMain(message)
     }
     // Registered now, before the bytes that follow the answer on the channel.
-    const awaited: Awaited = { message, streams: [], left: places.length }
-    for (const place of places) {
-      const { $stream, size } = place.holder[place.key] as { $stream: number; size: number }
-      awaited.streams.push($stream)
-      this.downloads.set($stream, { kind: 'field', place, size, received: 0, chunks: [], awaited })
+    const awaited = this.awaitDownloads(message, [...fields.keys()])
+    for (const [stream, { place, expected }] of fields) {
+      this.downloads.set(stream, {
+        kind: 'field',
+        place,
+        size: expected!,
+        received: 0,
+        chunks: [],
+        awaited,
+      })
     }
     this.syncWaiting()
   }
@@ -316,16 +344,15 @@ export class LinkRequests {
     const { stream, size, encoding } = value
     const validEncoding = encoding === undefined || encoding === 'deflate'
     if (
-      typeof stream !== 'number' ||
-      !Number.isSafeInteger(stream) ||
-      stream <= 0 ||
+      !isResponderStreamId(stream) ||
+      this.downloads.has(stream) ||
       typeof size !== 'number' ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
       size > MAX_MESSAGE ||
       !validEncoding
     ) {
-      if (typeof stream === 'number' && Number.isSafeInteger(stream) && stream > 0) {
+      if (isResponderStreamId(stream) && !this.downloads.has(stream)) {
         this.wire?.send({ type: 'stream.cancel', stream })
       }
       this.syncWaiting()
@@ -336,7 +363,7 @@ export class LinkRequests {
       })
     }
     const message: Record<string, unknown> = { type: 'response', id: outgoing.id }
-    const awaited: Awaited = { message, streams: [stream], left: 1 }
+    const awaited = this.awaitDownloads(message, [stream])
     this.downloads.set(stream, {
       kind: 'response',
       ...(encoding === 'deflate' ? { encoding: 'deflate' } : {}),
@@ -348,6 +375,16 @@ export class LinkRequests {
     this.syncWaiting()
   }
 
+  private awaitDownloads(message: Record<string, unknown>, streams: number[]): Awaited {
+    const idle = new DownloadIdle(() => {
+      if (this.wire === null) return idle.progress()
+      this.fail(awaited, { code: 'timeout', message: 'The host download timed out' })
+    })
+    const awaited = { message, streams, left: streams.length, idle }
+    idle.progress()
+    return awaited
+  }
+
   private ended(stream: unknown): void {
     const download = typeof stream === 'number' ? this.downloads.get(stream) : undefined
     if (!download) return
@@ -357,6 +394,8 @@ export class LinkRequests {
     }
     this.downloads.delete(stream as number)
     this.syncWaiting()
+    if (--awaited.left === 0) awaited.idle.clear()
+    else awaited.idle.progress()
     if (download.kind === 'response') {
       try {
         const joinedBytes = new Uint8Array(joined(download.chunks, download.size))
@@ -373,7 +412,7 @@ export class LinkRequests {
       return
     }
     download.place.holder[download.place.key] = joined(download.chunks, download.size)
-    if (--awaited.left === 0) this.toMain(awaited.message)
+    if (awaited.left === 0) this.toMain(awaited.message)
   }
 
   private cancelled(stream: unknown, error: unknown): void {
@@ -394,8 +433,10 @@ export class LinkRequests {
 
   /** An answer whose bytes did not all come fails, and the host stops sending the rest. */
   private fail(awaited: Awaited, error: PortError): void {
+    awaited.idle.clear()
     for (const stream of awaited.streams) {
-      if (!this.downloads.delete(stream)) continue
+      if (this.downloads.get(stream)?.awaited !== awaited) continue
+      this.downloads.delete(stream)
       this.wire?.send({ type: 'stream.cancel', stream })
     }
     this.syncWaiting()
@@ -410,18 +451,6 @@ function internal(message: string): PortError {
 function isPortError(value: unknown): value is PortError {
   const { code, message } = (value ?? {}) as Record<string, unknown>
   return typeof code === 'string' && typeof message === 'string'
-}
-
-/** A stream an answer names: `$stream` and its `size`, and nothing else. */
-function isStreamRef(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const { $stream, size } = value as Record<string, unknown>
-  return (
-    Object.keys(value).length === 2 &&
-    Number.isSafeInteger($stream) &&
-    Number.isSafeInteger(size) &&
-    (size as number) >= 0
-  )
 }
 
 /** A copy of `value` with each binary value replaced by a ref its upload fills in. */

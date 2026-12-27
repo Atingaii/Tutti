@@ -187,7 +187,7 @@ export interface RemoteHostDeps {
    * A port to the terminal host for a device's terminals, or null while devices may not use it or
    * it cannot run.
    */
-  openTerminalPort(device: PortDevice): Promise<PortChannel | null>
+  openTerminalPort(device: PortDevice, signal: AbortSignal): Promise<PortChannel | null>
   /** A port to the device host for a device's mobile devices, or null while it cannot run. */
   openDevicePort?(device: PortDevice): Promise<PortChannel | null>
   /** A port to the Remote Desktop host service in main, or null where unsupported. */
@@ -816,7 +816,7 @@ export function startRemoteHost(
       uploads,
       openAgentPort: (device) => deps.openAgentPort(device),
       terminal,
-      openTerminalPort: (device) => deps.openTerminalPort(device),
+      openTerminalPort: (device, signal) => deps.openTerminalPort(device, signal),
       openDevicePort: (device) => deps.openDevicePort?.(device) ?? Promise.resolve(null),
       openRemoteDesktopPort: (device, via) =>
         deps.openRemoteDesktopPort?.(device, via) ?? Promise.resolve(null),

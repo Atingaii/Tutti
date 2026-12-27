@@ -75,6 +75,7 @@ interface FakeFrame {
 
 class FakeContents extends EventEmitter {
   id = 1
+  destroyed = false
   mainFrame: FakeFrame = {
     parent: null,
     url: 'http://localhost:5173/',
@@ -86,7 +87,7 @@ class FakeContents extends EventEmitter {
   }
 
   isDestroyed(): boolean {
-    return false
+    return this.destroyed
   }
 
   addFrame(): FakeFrame {
@@ -506,6 +507,44 @@ describe('whenSettled', () => {
     const frame = contents.addFrame()
     const call = whenSettled(eventFrom(contents), (trusted) => trusted)
     contents.commit(frame, 'http://localhost:5173/')
+    expect(await call).toBe(false)
+  })
+
+  it('rejects held calls from an old document after a same-URL reload', async () => {
+    const contents = new FakeContents()
+    watch(contents)
+    contents.addFrame()
+    const call = whenSettled(eventFrom(contents), (trusted) => trusted)
+    contents.mainFrame.frames = []
+    contents.emit('did-navigate', {}, contents.mainFrame.url, 200, 'OK')
+
+    expect(await call).toBe(false)
+    expect(whenSettled(eventFrom(contents), (trusted) => trusted)).toBe(true)
+  })
+
+  it('rejects a held message if the window closes before it runs', async () => {
+    const contents = new FakeContents()
+    watch(contents)
+    const frame = contents.addFrame()
+    const sideEffect = vi.fn()
+    const message = whenSettled(eventFrom(contents), (trusted) => {
+      if (trusted) sideEffect()
+    })
+    contents.commit(frame, ARTIFACT)
+    contents.destroyed = true
+    contents.emit('destroyed')
+
+    await message
+    expect(sideEffect).not.toHaveBeenCalled()
+  })
+
+  it('rejects a held call when the renderer process exits with a pending frame', async () => {
+    const contents = new FakeContents()
+    watch(contents)
+    contents.addFrame()
+    const call = whenSettled(eventFrom(contents), (trusted) => trusted)
+    contents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+
     expect(await call).toBe(false)
   })
 

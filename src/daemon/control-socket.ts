@@ -289,7 +289,7 @@ function parseLockRecord(raw: string): ControlLockRecord | null {
 async function inspectLockFile(filePath: string): Promise<InspectedLock> {
   let handle: FileHandle
   try {
-    handle = await open(filePath, fsConstants.O_RDONLY | O_NOFOLLOW)
+    handle = await open(filePath, fsConstants.O_RDONLY | O_NOFOLLOW | (fsConstants.O_NONBLOCK ?? 0))
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT') return { kind: 'missing' }
@@ -628,6 +628,8 @@ async function acquireControlLock(
     if (inspected.record) {
       const stale = await isLockRecordStale(inspected.record, bootId, deps, activeLockOwners)
       if (stale) {
+        // PID and start time can describe a different process in another PID namespace.
+        await probeSocketOrThrow(socketPath, deps)
         if (reclaimCount >= MAX_STALE_RECLAIMS) {
           throw new Error(`Could not reclaim stale control lock at ${lockPath}`)
         }

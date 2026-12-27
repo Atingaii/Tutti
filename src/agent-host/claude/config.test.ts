@@ -375,6 +375,18 @@ describe('Claude model effort levels and fallbacks', () => {
     expect(effortOf(models, 'claude-fable-5-1')?.value).toBe('high')
   })
 
+  it.each(['opus', 'sonnet'])('uses medium for the %s 5.6 default', (model) => {
+    const models: ModelInfo[] = [
+      {
+        value: model,
+        resolvedModel: `claude-${model}-5-6`,
+        displayName: model,
+        description: '',
+      },
+    ]
+    expect(effortOf(models, model)?.value).toBe('medium')
+  })
+
   it('derives effort for unlisted full Claude model ids and supportsEffort: true custom models', () => {
     const models: ModelInfo[] = [
       {

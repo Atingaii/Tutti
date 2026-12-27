@@ -1,6 +1,9 @@
 // React hook and live-snapshot helper resolving a Bot's true owning host and memory access state.
 
 import { useMemo } from 'react'
+import { isHostOnline } from '@shared/remote/hosts'
+import { isWeb } from '@renderer/lib/platform'
+import { useWebHostStore } from '@renderer/stores/web-host'
 import {
   resolveBotHomeHostId,
   resolveBotMemoryAccess,
@@ -36,7 +39,10 @@ export function useBotMemoryAccess(
   )
   const remoteHost = useOtherHost(homeHostId)
   const remoteHostConnection = remoteHost?.connection ?? null
-  const offlineHint = options?.offlineHint ?? false
+  const primaryOffline = useWebHostStore(
+    (s) => homeHostId === null && isWeb && !isHostOnline(s.host?.connection),
+  )
+  const offlineHint = primaryOffline || !!options?.offlineHint
   return useMemo(
     () =>
       resolveBotMemoryAccess({

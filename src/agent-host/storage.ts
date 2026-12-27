@@ -1,5 +1,6 @@
 // The host's JSON files: versioned, migrated at load, written atomically and debounced.
 
+import { isArtifactCommentDelivery } from '@shared/artifact-comments'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -77,6 +78,7 @@ import {
   PROMPT_CHARS,
   type Routine,
   type RoutineRef,
+  isRoutineFollowUp,
 } from '@shared/routines'
 import type { AgentInit, RewindPoint } from './connection'
 import type { StorageWriteOutcome } from './disk-full'
@@ -926,10 +928,27 @@ function routineOf(value: unknown): Routine | null {
     }
     if (value.readRoots.length > 0) readRoots = [...value.readRoots]
   }
+  const followUp = value.followUp
+  if (
+    followUp !== undefined &&
+    (!isRoutineFollowUp(followUp) ||
+      value.botId !== followUp.botId ||
+      value.projectPath !== followUp.projectPath ||
+      value.prompt !== followUp.purpose ||
+      (value.trigger.schedule.kind === 'once') !== (followUp.kind === 'check-in') ||
+      value.scope.level !== 'read' ||
+      value.scope.web ||
+      readRoots?.length ||
+      value.permissionMode ||
+      value.allowSubsessions)
+  ) {
+    return null
+  }
   return {
     id,
     name,
     prompt,
+    ...(followUp ? { followUp } : {}),
     agentId: agentId as Routine['agentId'],
     projectPath: value.projectPath as string | null,
     ...(readRoots ? { readRoots } : {}),
@@ -1042,9 +1061,8 @@ export const AGENT_PROCESSES_VERSION = 1
 export const AGENT_UPDATES_VERSION = 1
 export const REGISTRY_LISTING_VERSION = 1
 export const HARNESS_MANIFEST_VERSION = 1
-export const ROUTINES_VERSION = 1
-// No older formats exist yet; each future version adds its step here, with a test.
-export const ROUTINES_MIGRATIONS: Readonly<Record<number, Migration>> = {}
+export const ROUTINES_VERSION = 2
+export const ROUTINES_MIGRATIONS: Readonly<Record<number, Migration>> = { 1: (data) => data }
 export const PROJECTS_MIGRATIONS: Readonly<Record<number, Migration>> = {}
 export const SESSIONS_MIGRATIONS: Readonly<Record<number, Migration>> = {}
 export const AGENTS_MIGRATIONS: Readonly<Record<number, Migration>> = {}
@@ -1273,7 +1291,18 @@ function withFrom(item: QueuedPrompt): QueuedPrompt[] {
     comments?: unknown
     channel?: unknown
   }
-  const withComments = isQueuedComments(comments) ? { ...kept, comments } : kept
+  const content = kept.content.map((part): UserContent => {
+    if (
+      part.type !== 'text' ||
+      part.artifactComments === undefined ||
+      isArtifactCommentDelivery(part.artifactComments)
+    )
+      return part
+    const text = { ...part }
+    delete text.artifactComments
+    return text
+  })
+  const withComments = { ...kept, content, ...(isQueuedComments(comments) ? { comments } : {}) }
   const parsedChannel = parseFromChannel(channel)
   const rest = parsedChannel ? { ...withComments, channel: parsedChannel } : withComments
   const parsedFrom = parseFromSession(from)
@@ -1415,6 +1444,7 @@ function routineRefOf(value: unknown): { routine?: RoutineRef } {
       runId: value.runId,
       trigger: value.trigger,
       scheduledFor: value.scheduledFor,
+      ...(value.personalFollowUp === true ? { personalFollowUp: true } : {}),
     },
   }
 }
@@ -1437,6 +1467,15 @@ function botRefOf(value: unknown): { bot?: BotSessionRef } {
         : {}),
       ...(isString(value.botName) ? { botName: value.botName } : {}),
       ...(isString(value.botHandle) ? { botHandle: value.botHandle } : {}),
+      ...(value.role === 'work' && value.coordinated === true ? { coordinated: true } : {}),
+      ...(value.role === 'work' && value.sourceKind === 'handoff' && value.specialist !== undefined
+        ? {
+            specialist:
+              value.specialist === 'create_artifact'
+                ? ('create_artifact' as const)
+                : ('none' as const),
+          }
+        : {}),
       ...(isBotRequestSourceKind(value.sourceKind) ? { sourceKind: value.sourceKind } : {}),
       ...(isBotWorkVisibility(value.visibility) ? { visibility: value.visibility } : {}),
     },
@@ -2475,6 +2514,11 @@ export function routinesFile(userDataPath: string, log: LogFn): JsonFile<Routine
     version: ROUTINES_VERSION,
     migrations: ROUTINES_MIGRATIONS,
     parse: parseRoutinesFile,
+    // A version 1 host would read the scheduled prompt and discard its owner binding.
+    serialize: (data) => ({
+      ...data,
+      version: data.routines.some((routine) => routine.followUp) ? ROUTINES_VERSION : 1,
+    }),
     empty: () => ({ version: 1, routines: [] }),
     log,
   })

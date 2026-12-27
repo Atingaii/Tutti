@@ -183,6 +183,11 @@ export function applyDaemonEnvSettings(
 const VERBOSE_MS = 24 * 60 * 60 * 1000
 /** setTimeout holds at most about 24.8 days. */
 const MAX_TIMER_MS = 2 ** 31 - 1
+const SETTINGS_RETRY_MS = 30_000
+
+function enableDaemonRemote(settings: SettingsStore): void {
+  if (!settings.get().remote.enabled) settings.update({ remote: { enabled: true } })
+}
 
 export interface DaemonOptions {
   dataPath: string
@@ -263,6 +268,7 @@ async function launchDaemon(
   if (workspace && (process.platform !== 'linux' || process.getuid?.() === 0)) {
     throw new Error('The workspace daemon must run as its Linux user')
   }
+  let started = false
   let hosts: Hosts | null = null
   let account: Account | null = null
   let marketplaceSignIn: Account | null = null
@@ -646,12 +652,16 @@ async function launchDaemon(
   options.signal?.throwIfAborted()
   const identity = await loadHostKey(options.dataPath, (message) => log.warn(message))
   const settings = await SettingsStore.load(options.dataPath, { preserveInvalid: true })
-  lifetime.stores.set('settings', () =>
-    settings.flush({ throwOnError: !settings.cannotSaveReason }),
-  )
+  let settingsRetry: ReturnType<typeof setTimeout> | undefined
+  let settingsRecovery: Promise<void> | undefined
+  lifetime.stop.set('settings retry', () => clearTimeout(settingsRetry))
+  lifetime.stores.set('settings', async () => {
+    await settingsRecovery
+    await settings.flush({ throwOnError: !settings.cannotSaveReason })
+  })
   applyDaemonEnvSettings(settings, options.env, log)
   const sshPort = await readSshPort(options.dataPath)
-  if (!settings.get().remote.enabled) settings.update({ remote: { enabled: true } })
+  enableDaemonRemote(settings)
   await clearReports(options.dataPath)
   let relayKey: RemoteIdentity | null = null
   let deviceKey: RemoteIdentity | null = null
@@ -1516,6 +1526,25 @@ async function launchDaemon(
     running.settingsChanged(new Set(['remote']))
     log.info(`Using the relay in ${RELAY_LINK_ENV}`)
   }
+  function scheduleSettingsRetry(): void {
+    if (lifetime.stopping || !settings.canRetryUnread) return
+    settingsRetry = setTimeout(() => {
+      settingsRecovery = settings
+        .retryUnread(enableDaemonRemote)
+        .then((recovered) => {
+          if (recovered) log.info('Recovered settings.json')
+        })
+        .catch((error: unknown) => log.error('Could not retry settings.json', error))
+        .finally(() => {
+          settingsRecovery = undefined
+          scheduleSettingsRetry()
+        })
+    }, SETTINGS_RETRY_MS)
+    settingsRetry.unref()
+  }
+
+  scheduleSettingsRetry()
+  started = true
   log.info(
     `Tutti daemon ${options.version} running (pid ${process.pid}), data in ${options.dataPath}`,
   )
@@ -1528,6 +1557,7 @@ async function launchDaemon(
       version: options.version,
       pid: process.pid,
       startedAt,
+      starting: !started,
       stopping: lifetime.stopping,
       dataPath: options.dataPath,
       service: options.env[SERVICE_ENV] === '1',

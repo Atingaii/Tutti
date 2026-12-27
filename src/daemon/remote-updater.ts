@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import {
   access,
   copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   open,
@@ -433,6 +434,19 @@ export async function cleanupStaleUpdateTempArtifacts(options: {
   const cutoff = (options.now ?? (() => Date.now()))() - maxAgeMs
   let removed = 0
 
+  const isStale = async (entry: string): Promise<boolean> => {
+    const info = await lstat(entry)
+    if (info.mtimeMs > cutoff) return false
+    if (info.isDirectory()) {
+      for (const name of await readdir(entry)) {
+        if (!(await isStale(path.join(entry, name)))) return false
+      }
+      const current = await lstat(entry)
+      return current.ino === info.ino && current.dev === info.dev && current.mtimeMs <= cutoff
+    }
+    return true
+  }
+
   const pruneDir = async (dir: string, matcher: (name: string) => boolean): Promise<void> => {
     let entries: string[]
     try {
@@ -440,20 +454,16 @@ export async function cleanupStaleUpdateTempArtifacts(options: {
     } catch {
       return
     }
-    await Promise.all(
-      entries.filter(matcher).map(async (name) => {
-        const fullPath = path.join(dir, name)
-        try {
-          const info = await stat(fullPath)
-          if (info.mtimeMs <= cutoff) {
-            await rm(fullPath, { recursive: true, force: true })
-            removed++
-          }
-        } catch {
-          // 忽略并发消失或权限受限条目。
-        }
-      }),
-    )
+    for (const name of entries.filter(matcher)) {
+      const fullPath = path.join(dir, name)
+      try {
+        if (!(await isStale(fullPath))) continue
+        await rm(fullPath, { recursive: true, force: true })
+        removed++
+      } catch {
+        // An incomplete scan cannot show that an update stopped writing.
+      }
+    }
   }
 
   await pruneDir(

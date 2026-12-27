@@ -311,7 +311,17 @@ export function applyAgentProxy(
   if (effective.kind === 'custom') {
     return applyCustomProxy(env, effective.url, effective.noProxy, platform, extra)
   }
-  return ensureLoopbackNoProxy(env, platform, extra)
+  const inherited = ensureLoopbackNoProxy(env, platform, extra)
+  if (platform === 'win32' || !hasProxyEnv(inherited)) return inherited
+  // Some POSIX clients only read one case. Preserve explicit conflicts, even an empty override.
+  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY']) {
+    const lower = name.toLowerCase()
+    const value = inherited[name] ?? inherited[lower]
+    if (!value || !/^https?:\/\//i.test(value)) continue
+    inherited[name] ??= value
+    inherited[lower] ??= value
+  }
+  return inherited
 }
 
 /** An agent's own configuration folder, which wins over the same variable from the shell. */

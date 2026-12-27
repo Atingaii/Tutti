@@ -277,6 +277,7 @@ export default function GitPane({ panel, projectPath }: { panel: string; project
   const glab = useGitStore((s) => glabStateOf(s, hostId, status?.remote?.gitlab))
   const isGitLab = !status?.remote?.github && !!status?.remote?.gitlab
   const tab = useGitStore((s) => s.paneTab[panel] ?? 'changes')
+  const historyKey = `${panel}\0${normalizeRepoPathKey(activeRepoRoot ?? projectPath)}`
   const textarea = useRef<HTMLTextAreaElement>(null)
   const [rescanning, setRescanning] = useState(false)
   const [deepScanPending, setDeepScanPending] = useState(false)
@@ -534,9 +535,15 @@ export default function GitPane({ panel, projectPath }: { panel: string; project
                   onRequestStash={() => setStashTrigger((n) => n + 1)}
                 />
               </TabsContent>
-              <TabsContent value="commits" className={PAGE}>
-                <CommitsPage status={status} panelProjectPath={projectPath} />
-              </TabsContent>
+              {tab === 'commits' && (
+                <CommitsPage
+                  key={historyKey}
+                  historyKey={historyKey}
+                  className={PAGE}
+                  status={status}
+                  panelProjectPath={projectPath}
+                />
+              )}
               <TabsContent value="pr" className={PAGE}>
                 <PullRequestPage
                   status={status}

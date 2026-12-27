@@ -3,7 +3,12 @@
 import os from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { applyPatches, threadEntries, threadFromSnapshot, type ThreadState } from '@shared/thread'
-import { newTurnScope, type MapperContext, type MapperEffect } from '../session-updates'
+import {
+  newTurnScope,
+  retractionPatches,
+  type MapperContext,
+  type MapperEffect,
+} from '../session-updates'
 import { ClaudeMapper } from './mapper'
 import type { SdkMessage, StoredMessage } from './sdk'
 
@@ -54,6 +59,10 @@ function run(messages: Record<string, unknown>[], usage: ThreadState['session'][
       patches.push(...out.patches)
       effects.push(...out.effects)
       thread = applyPatches(thread, out.patches)
+      for (const effect of out.effects) {
+        if (effect.kind === 'retract')
+          thread = applyPatches(thread, retractionPatches(thread, effect.ids))
+      }
     }
   }
   return { thread, entries: threadEntries(thread), patches, effects }
@@ -701,5 +710,58 @@ describe('an artifact write whose arguments stream', () => {
     ])
     expect(writes(effects).at(-1)).toMatchObject({ call: 'tu1', phase: 'failed' })
     expect(writes(effects).some((e) => 'call' in e && e.call === 'tu2')).toBe(false)
+  })
+})
+
+describe('Claude Code connection retries', () => {
+  const part = {
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'text_delta', text: 'draft' },
+  }
+  const stream = (event: Record<string, unknown>, agent_id?: string) => ({
+    type: 'stream_event',
+    event,
+    parent_tool_use_id: null,
+    agent_id,
+  })
+  const start = (id: string) => stream({ type: 'message_start', message: { id } })
+  const retry = { type: 'system', subtype: 'api_retry', attempt: 1 }
+  const complete = (id: string, text: string) => ({
+    type: 'assistant',
+    message: { id, model: 'claude', content: [{ type: 'text', text }] },
+  })
+  const partial = [
+    start('incomplete'),
+    stream(part),
+    stream({ type: 'content_block_stop', index: 0 }),
+    stream({ type: 'message_stop' }),
+  ]
+  it('retracts a stopped stream abandoned before its assistant message, once', () => {
+    const { entries, effects } = run([
+      complete('earlier', 'before'),
+      ...partial,
+      retry,
+      retry,
+      start('fresh'),
+      complete('fresh', 'answer'),
+    ])
+    expect(entries.filter((e) => e.kind === 'agent').map((e) => e.markdown)).toEqual([
+      'before',
+      'answer',
+    ])
+    expect(effects.filter((e) => e.kind === 'retract')).toHaveLength(1)
+  })
+  it('leaves confirmed answers and other streams intact', () => {
+    for (const messages of [
+      [...partial, complete('incomplete', 'draft'), retry],
+      [...partial, { ...retry, agent_id: 'other' }],
+      [...partial, start('another'), retry],
+      partial,
+    ]) {
+      const { entries, effects } = run(messages)
+      expect(entries.filter((e) => e.kind === 'agent').map((e) => e.markdown)).toEqual(['draft'])
+      expect(effects.filter((e) => e.kind === 'retract')).toEqual([])
+    }
   })
 })

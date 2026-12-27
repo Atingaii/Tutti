@@ -4,17 +4,22 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { deflateSync } from 'node:zlib'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSummary } from '@shared/agent-host'
-import type { BotSessionRef } from '@shared/bots'
+import type { Bot, BotRequest, BotSessionRef } from '@shared/bots'
+import type { BotResultBatch } from '@shared/bot-delivery'
 import type { SessionView, ThreadEntry, ToolEntry } from '@shared/thread'
+import type { ArtifactStore, FoundVersion } from '../artifacts/store'
 import { resultContent, toolView } from '../claude/tools'
 import { commandFacts, fenced, ThreadMapper } from '../codex/mapper'
 import type { ThreadItem } from '../codex/protocol'
 import { SessionMapper } from '../opencode/mapper'
 import { TestThread } from '../opencode/testing'
 import type { SessionManager } from '../sessions'
-import { readBotProof } from './work-proof'
+import type { BotDeliveryReport } from './delivery'
+import { beginReview, findings, passed as accepted, withProof } from './review'
+import { readBotProof, recheckBotResult, recordBotResult } from './work-proof'
+import { WorkReviews } from './work-reviews'
 
 let project: string
 
@@ -230,6 +235,233 @@ async function fixture(tools: ThreadEntry[] | ((at: number) => ThreadEntry[])) {
 }
 
 describe('Bot work evidence from stored thread entries', () => {
+  it('requires the current grant and exact report when reading a material', async () => {
+    const batch: BotResultBatch = {
+      revision: 1,
+      reportedAt: 1000,
+      requestId: 'r',
+      sessionId: 's',
+      project,
+      root: project,
+      checks: [],
+      materials: [
+        {
+          kind: 'file',
+          role: 'final',
+          path: 'result.md',
+          state: 'available',
+          fingerprint: 'a'.repeat(64),
+        },
+      ],
+    }
+    const request = {
+      id: 'r',
+      botId: 'b',
+      sessionId: 's',
+      projectPath: project,
+      targetHostId: 'worker-host',
+      delivery: { results: [batch] },
+    } as BotRequest
+    let granted = true
+    let scenario: 'offline' | 'revoke' | 'foreign' = 'offline'
+    const remote = vi.fn(async () => {
+      if (scenario === 'offline')
+        return { ok: false as const, code: 'offline' as const, message: 'offline' }
+      if (scenario === 'revoke') granted = false
+      const foreign = {
+        ...batch,
+        sessionId: 'another-session',
+        preview: { key: 'result.md', text: 'Foreign contents', truncated: false },
+      }
+      return {
+        ok: true as const,
+        data: { delivery: { summary: 'Result', reportedAt: 1000, results: [foreign] } },
+      }
+    })
+    const reviews = new WorkReviews({
+      bots: new Map([['b', { id: 'b' } as Bot]]),
+      requests: new Map([['r', request]]),
+      sessions: {},
+      active: () => true,
+      now: () => 2000,
+      coordination: () => null,
+      access: () => granted,
+      remote,
+      save: vi.fn(),
+      notifyChange: vi.fn(),
+      send: vi.fn(),
+      dispatch: vi.fn(),
+      ready: vi.fn(),
+    })
+    expect((await reviews.result(request, 1)).materials[0]?.state).toBe('offline')
+    expect(remote).toHaveBeenCalledWith({
+      kind: 'work_delivery',
+      op: 'read',
+      hostId: 'worker-host',
+      sessionId: 's',
+      revision: 1,
+    })
+    scenario = 'foreign'
+    const unknown = await reviews.result(request, 1, 'result.md')
+    expect(unknown.materials[0]?.state).toBe('unverified')
+    expect(unknown.preview).toBeUndefined()
+    await expect(reviews.result(request, 1, 'another.md')).rejects.toThrow('Choose a material')
+    await expect(reviews.result(request, 2)).rejects.toThrow('no longer available')
+    scenario = 'revoke'
+    await expect(reviews.result(request, 1, 'result.md')).rejects.toThrow('no longer available')
+  })
+
+  it('binds a result report to the actual local files and immutable artifact version', async () => {
+    const localFile = path.join(project, 'comparison.md')
+    const artifactFile = path.join(project, 'saved-html')
+    const huge = path.join(project, 'large.txt')
+    await writeFile(localFile, 'First comparison\n')
+    const firstArtifact = '<p>First version</p>'
+    await writeFile(artifactFile, firstArtifact)
+    await writeFile(huge, '')
+    await truncate(huge, 4 * 1024 * 1024 + 1)
+    await symlink(localFile, path.join(project, 'link.md'))
+    const { sessions, query, bot } = await fixture([])
+    const saved = {
+      artifact: { project, title: 'Comparison', deletedAt: null },
+      version: { author: query.sessionId, version: 1 },
+      files: [
+        { path: 'index.html', hash: createHash('sha256').update(firstArtifact).digest('hex') },
+      ],
+    } as FoundVersion
+    const store: Pick<ArtifactStore, 'get' | 'content'> = {
+      get: vi.fn(async () => saved),
+      content: vi.fn(async () => ({
+        version: 1,
+        title: 'Comparison',
+        key: 'a'.repeat(64),
+        files: [{ path: 'index.html', file: artifactFile, size: 20 }],
+        type: null,
+        strict: false,
+        ownerAccountId: null,
+      })),
+    }
+    const report: BotDeliveryReport = {
+      summary: 'Ready to review',
+      checks: [],
+      checksMs: null,
+      rule: null,
+      steps: [],
+      materials: [
+        { role: 'final', kind: 'file', path: 'comparison.md' },
+        { role: 'final', kind: 'artifact', id: 'art_example', version: 1 },
+        { role: 'evidence', kind: 'file', path: 'missing.txt' },
+        { role: 'process', kind: 'file', path: 'link.md' },
+        { role: 'process', kind: 'file', path: 'large.txt' },
+      ],
+    }
+    const batch = await recordBotResult(
+      sessions,
+      store,
+      query.sessionId,
+      null,
+      report,
+      1,
+      query.since,
+    )
+    expect(batch).toMatchObject({
+      requestId: query.requestId,
+      sessionId: query.sessionId,
+      project,
+      root: project,
+      revision: 1,
+    })
+    expect(batch?.materials.map((entry) => entry.state)).toEqual([
+      'available',
+      'available',
+      'missing',
+      'unverified',
+      'too_large',
+    ])
+    expect(JSON.stringify(batch)).not.toContain('First comparison')
+    expect(store.get).toHaveBeenLastCalledWith('art_example', { project, version: 1 })
+    expect(
+      (await recheckBotResult(sessions, store, batch!, null, 'comparison.md')).preview,
+    ).toEqual({ key: 'comparison.md', text: 'First comparison\n', truncated: false })
+    expect(
+      (await recheckBotResult(sessions, store, batch!, null, 'art_example:1')).preview,
+    ).toEqual({ key: 'art_example:1', text: firstArtifact, truncated: false })
+
+    await writeFile(localFile, 'Second comparison\n')
+    const later = await recordBotResult(
+      sessions,
+      store,
+      query.sessionId,
+      null,
+      report,
+      2,
+      query.since + 1,
+    )
+    expect(later?.materials[0]?.fingerprint).not.toBe(batch?.materials[0]?.fingerprint)
+    const rechecked = await recheckBotResult(sessions, store, batch!, null)
+    expect(rechecked.materials.map((entry) => entry.state)).toEqual([
+      'changed',
+      'available',
+      'missing',
+      'unverified',
+      'too_large',
+    ])
+    expect(
+      (await recheckBotResult(sessions, store, batch!, null, 'comparison.md')).preview,
+    ).toBeUndefined()
+    await rm(artifactFile)
+    expect((await recheckBotResult(sessions, store, batch!, null)).materials[1]?.state).toBe(
+      'missing',
+    )
+    bot.homeHostId = 'other-home'
+    expect(
+      await recordBotResult(sessions, store, query.sessionId, null, report, 3, query.since + 2),
+    ).toBeNull()
+    expect(
+      (await recheckBotResult(sessions, store, batch!, null)).materials.every(
+        (entry) => entry.state === 'unverified',
+      ),
+    ).toBe(true)
+  })
+
+  it('requires a review finding even when the file is available and keeps incomplete evidence blocked', async () => {
+    const h = await fixture([success()])
+    const proof = (await h.proof())!
+    const requirements = beginReview(
+      { done_when: [{ text: 'Preserve pairing', evidence: 'vitest tests/pairing.test.ts' }] },
+      h.query.since,
+    )
+    const checked = withProof(requirements, {
+      ...proof,
+      result: { revision: 1, state: 'verified' },
+    })
+    expect(accepted(checked)).toBe(false)
+    const assess = {
+      kind: 'assess' as const,
+      requestId: proof.requestId,
+      revision: checked.revision,
+      version: proof.version,
+      findings: [
+        {
+          criterionId: checked.criteria[0]!.id,
+          evidenceRefs: [proof.evidence[0]!.id],
+          outcome: 'passed' as const,
+          reason: 'The regression tests cover existing pairs.',
+        },
+      ],
+    }
+    expect(accepted(findings(checked, assess))).toBe(true)
+    for (const state of ['failed', 'unverified'] as const) {
+      const incomplete = withProof(checked, { ...proof, result: { revision: 1, state } })
+      expect(accepted(findings(incomplete, assess))).toBe(false)
+    }
+    const replaced = withProof(checked, { ...proof, result: { revision: 2, state: 'verified' } })
+    expect(replaced.revision).toBe(checked.revision + 1)
+    expect(() => findings(replaced, assess)).toThrow('current version and revision')
+    expect(
+      accepted(findings(withProof(checked, { ...checked.proof!, coverage: 'truncated' }), assess)),
+    ).toBe(false)
+  })
   it('acknowledges only a completed follow-up from the admitted Bot', async () => {
     const h = await fixture([])
     const text = 'Tutti review job revision 1\nSupply the missing evidence.'

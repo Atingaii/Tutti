@@ -500,6 +500,8 @@ export interface ArtifactServiceDeps extends ArtifactToolsDeps {
   settings?: SettingsTools
   /** The Routine tools of the host's Routines; without them the service lists none. */
   routines?: RoutineTools
+  specialistTool?(sessionId: string): 'none' | 'create_artifact' | undefined
+  personalRoutineFollowUp?(sessionId: string): boolean
   /** The tools of the host's MCP library; without them the service lists none. */
   mcp?: McpTools
   /** Cross-computer Bot dispatch and controlled self-management MCP tool group. */
@@ -1199,6 +1201,24 @@ export class ArtifactService {
 
   /** 判断指定内置工具对某会话是否被主机全局裁剪配置禁用（协议基础工具与受保护会话工具永不禁用）。 */
   private isToolDisabledForSession(name: string, sessionId: string | null): boolean {
+    if (sessionId && this.deps.personalRoutineFollowUp?.(sessionId)) return true
+    const specialist = sessionId && this.deps.specialistTool?.(sessionId)
+    if (specialist && (specialist !== 'create_artifact' || name !== 'create_artifact')) return true
+    // Apply the same role ceiling to descriptions, the gateway and direct calls.
+    if (sessionId) {
+      if (
+        ['start_session', 'handoff_to_bot', 'create_bot', 'open_bot_chat'].includes(name) &&
+        this.deps.sessions?.coordinatedWork?.(sessionId)
+      )
+        return true
+      const group = TOOL_GROUPS.get(name)
+      if (
+        group &&
+        ['computer', 'browser', 'devices', 'terminal', 'ssh'].includes(group) &&
+        this.toolRole(sessionId).coordination
+      )
+        return true
+    }
     if (INFRA_TOOLS.has(name)) return false
     if (this.deps.plugins?.has(name)) return false
     if (this.isRuntimeProtected(name, sessionId)) return false
@@ -2771,7 +2791,6 @@ export class ArtifactService {
     signal?: AbortSignal,
   ): Promise<CallToolResult> {
     const { ErrorCode, McpError } = sdk
-    if (name === GUIDE_TOOL) return this.guideCall(grant, caller, input, flags)
     if (this.isToolDisabledForSession(name, caller.sessionId)) {
       return {
         content: [
@@ -2787,6 +2806,7 @@ export class ArtifactService {
         isError: true,
       }
     }
+    if (name === GUIDE_TOOL) return this.guideCall(grant, caller, input, flags)
     if (this.skillTools && isSkillToolName(name)) return this.skillTools.call(caller, name, input)
     if (isSessionToolName(name)) {
       try {

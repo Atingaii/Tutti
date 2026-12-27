@@ -1,6 +1,7 @@
 // Screenshots and recordings of a mobile device, which the pane hands over to keep in Downloads.
 
-import { open } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { link, open, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { safeName } from '@shared/file-name'
 import { DEVICE_CAPTURE_KINDS, type DeviceCaptureKind } from '@shared/device-host'
@@ -47,19 +48,27 @@ export async function saveCapture(
   const bytes = bytesOf(data)
   const extension = path.extname(name)
   const stem = name.slice(0, -extension.length)
-  for (let attempt = 1; attempt <= MAX_TRIES; attempt++) {
-    const file = path.join(folder, attempt === 1 ? name : `${stem} ${attempt}${extension}`)
-    const handle = await open(file, 'wx').catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'EEXIST') return null
-      throw error
-    })
-    if (!handle) continue
+  const temporary = path.join(folder, `.kettu-capture-${randomUUID()}.tmp`)
+  const handle = await open(temporary, 'wx')
+  try {
     try {
       await handle.writeFile(bytes)
+      await handle.sync()
     } finally {
       await handle.close()
     }
-    return file
+    for (let attempt = 1; attempt <= MAX_TRIES; attempt++) {
+      const file = path.join(folder, attempt === 1 ? name : `${stem} ${attempt}${extension}`)
+      try {
+        // A hard link publishes the complete file and fails if the name is already taken.
+        await link(temporary, file)
+        return file
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+    }
+    throw new Error('Too many captures with this name')
+  } finally {
+    await unlink(temporary).catch(() => {})
   }
-  throw new Error('Too many captures with this name')
 }

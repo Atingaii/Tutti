@@ -291,6 +291,35 @@ export function checkRelayHere(
   return checkOwnRelay({ ...options, fetchInfo: readRelayInfo, openSocket: openRelaySocket })
 }
 
+// Encrypted sync items may include a base64 theme package. Keep headroom for the envelope.
+const MAX_SYNC_RESPONSE_BYTES = 64 * 1024 * 1024
+const SYNC_RESPONSE_TIMEOUT_MS = 30_000
+
+async function syncResponse(
+  res: import('node:http').IncomingMessage,
+  method: string,
+): Promise<Response> {
+  const status = res.statusCode ?? 502
+  const empty = method === 'HEAD' || status === 204 || status === 205 || status === 304
+  if (!empty && Number(res.headers['content-length']) > MAX_SYNC_RESPONSE_BYTES) {
+    res.destroy()
+    throw new Error('The sync response is too long')
+  }
+  const chunks: Buffer[] = []
+  let bytes = 0
+  for await (const chunk of res) {
+    bytes += chunk.length
+    if (bytes > MAX_SYNC_RESPONSE_BYTES) throw new Error('The sync response is too long')
+    chunks.push(chunk)
+  }
+  const headers = new Headers()
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (typeof value === 'string') headers.append(name, value)
+    else if (Array.isArray(value)) for (const item of value) headers.append(name, item)
+  }
+  return new Response(empty ? null : Buffer.concat(chunks, bytes), { status, headers })
+}
+
 /**
  * Creates a `fetch`-compatible client for a self-hosted relay that validates `pin` on every HTTPS
  * connection (supporting binary `Uint8Array` bodies for `/v1/sync/*` as well as JSON).
@@ -321,39 +350,16 @@ export function createPinnedRelayFetch(pin: string | null): typeof fetch {
     if (bodyBuf && !headers['content-length']) {
       headers['content-length'] = String(bodyBuf.byteLength)
     }
+    const requested = init?.signal ?? (input instanceof Request ? input.signal : undefined)
+    requested?.throwIfAborted()
+    const deadline = AbortSignal.timeout(SYNC_RESPONSE_TIMEOUT_MS)
+    const signal = requested ? AbortSignal.any([requested, deadline]) : deadline
     return new Promise<Response>((resolve, reject) => {
       const req = https.request(
         parsed,
-        { method, headers, agent: agentFor(parsed, pin) },
-        (res) => {
-          const chunks: Buffer[] = []
-          res.on('data', (chunk: Buffer) => chunks.push(chunk))
-          res.on('end', () => {
-            const outHeaders = new Headers()
-            for (const [k, v] of Object.entries(res.headers)) {
-              if (typeof v === 'string') outHeaders.append(k, v)
-              else if (Array.isArray(v)) {
-                for (const each of v) outHeaders.append(k, each)
-              }
-            }
-            const status = res.statusCode ?? 502
-            const payload = Buffer.concat(chunks)
-            const body = status === 204 || status === 304 ? null : new Uint8Array(payload)
-            resolve(new Response(body, { status, headers: outHeaders }))
-          })
-          res.on('error', reject)
-        },
+        { method, headers, signal, agent: agentFor(parsed, pin) },
+        (res) => resolve(syncResponse(res, method)),
       )
-      const signal = init?.signal
-      const onAbort = () => req.destroy(new Error('Request aborted'))
-      if (signal) {
-        if (signal.aborted) {
-          onAbort()
-          return
-        }
-        signal.addEventListener('abort', onAbort, { once: true })
-        req.on('close', () => signal.removeEventListener('abort', onAbort))
-      }
       req.on('error', reject)
       req.end(bodyBuf)
     })

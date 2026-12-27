@@ -7,10 +7,11 @@
 import net from 'node:net'
 import type { PluginRemoteForwardTunnel } from '@shared/plugin-remote'
 import { PortRequestError } from '@shared/port-rpc'
-import type { LaneTarget } from '@shared/remote/data-lane'
+import { MAX_LANE_STREAMS, type LaneTarget } from '@shared/remote/data-lane'
 import type { MuxStream } from '@shared/remote/stream-mux'
 import type { ClientForwardTunnel } from '@shared/remote/transfers'
 import {
+  DEFAULT_USER_FORWARD_IDLE_MS,
   isValidForwardHost,
   isValidForwardPort,
   MAX_USER_FORWARDS_PER_DEVICE,
@@ -20,6 +21,7 @@ import type { LogFn } from '../agent-host/storage'
 import type { OpenDataStreamOptions } from './data-lane'
 
 const LOOPBACK_V4 = '127.0.0.1'
+const OPEN_TIMEOUT_MS = 15_000
 
 export type PluginForwardOpenDataStreamFn = (
   hostId: string,
@@ -64,7 +66,6 @@ interface ManagedPluginTunnel {
   readonly via: 'direct' | 'relay'
   readonly server: net.Server
   readonly activeBridges: Set<() => void>
-  readonly abortController: AbortController
   closed: boolean
 }
 
@@ -362,46 +363,11 @@ export class PluginForwardsManager {
       let bound: { server: net.Server; port: number }
       try {
         bound = await bind(requestedLocalPort, (socket) => {
-          if (!managed || managed.closed) {
+          if (!managed || managed.closed || activeBridges.size >= MAX_LANE_STREAMS) {
             socket.destroy()
             return
           }
-          // 立即暂停读取，待远端 Data Lane 流握手通过并完成事件绑定后再恢复，避免丢失首包。
-          socket.pause()
-          const tunnelRef = managed
-          void this.options
-            .openDataStream(
-              tunnelRef.hostId,
-              { kind: 'core', service: 'forward' },
-              { host: tunnelRef.remoteHost, port: tunnelRef.remotePort },
-              { signal: tunnelRef.abortController.signal },
-            )
-            .then(
-              (stream) => {
-                if (tunnelRef.closed || socket.destroyed) {
-                  socket.destroy()
-                  void stream
-                    .cancel({ code: 'unavailable', message: 'Tunnel closed' })
-                    .catch(() => {})
-                  return
-                }
-                const closeBridge = bridgeLocalSocketToMux(socket, stream, () => {
-                  tunnelRef.activeBridges.delete(closeBridge)
-                })
-                tunnelRef.activeBridges.add(closeBridge)
-              },
-              (error: unknown) => {
-                if (!tunnelRef.closed) {
-                  this.options.log?.(
-                    'warn',
-                    `Plugin tunnel ${tunnelRef.id} failed opening forward stream: ${
-                      error instanceof Error ? error.message : String(error)
-                    }`,
-                  )
-                }
-                if (!socket.destroyed) socket.destroy()
-              },
-            )
+          void this.acceptSocket(managed, socket)
         })
       } catch (error) {
         const cancelled = this.cancellationError(pending)
@@ -409,6 +375,7 @@ export class PluginForwardsManager {
         throw error
       }
 
+      bound.server.maxConnections = MAX_LANE_STREAMS
       bound.server.on('error', (error) => {
         this.options.log?.('warn', `Plugin tunnel ${id} listener error: ${error.message}`)
       })
@@ -439,7 +406,6 @@ export class PluginForwardsManager {
         via,
         server: bound.server,
         activeBridges,
-        abortController: new AbortController(),
         closed: false,
       }
       this.tunnels.set(id, managed)
@@ -650,6 +616,56 @@ export class PluginForwardsManager {
     return null
   }
 
+  private async acceptSocket(tunnel: ManagedPluginTunnel, socket: net.Socket): Promise<void> {
+    // Reserve the slot before the first await. Closing a listener must also release
+    // paused connections whose stream has not arrived yet.
+    socket.pause()
+    const opening = new AbortController()
+    let closeStream: (() => void) | undefined
+    const stop = (): void => {
+      if (!tunnel.activeBridges.delete(stop)) return
+      if (closeStream) closeStream()
+      else opening.abort()
+      socket.destroy()
+    }
+    tunnel.activeBridges.add(stop)
+    socket.once('close', stop)
+    socket.once('error', stop)
+    socket.setTimeout(OPEN_TIMEOUT_MS, stop)
+    try {
+      const stream = await this.options.openDataStream(
+        tunnel.hostId,
+        { kind: 'core', service: 'forward' },
+        { host: tunnel.remoteHost, port: tunnel.remotePort },
+        { signal: opening.signal },
+      )
+      if (tunnel.closed || socket.destroyed || opening.signal.aborted) {
+        stop()
+        void stream.cancel({ code: 'unavailable', message: 'Tunnel closed' }).catch(() => {})
+        return
+      }
+      socket.off('error', stop)
+      socket.off('close', stop)
+      socket.setTimeout(DEFAULT_USER_FORWARD_IDLE_MS)
+      closeStream = bridgeLocalSocketToMux(socket, stream, () => {
+        tunnel.activeBridges.delete(stop)
+        socket.setTimeout(0)
+        socket.off('timeout', stop)
+      })
+    } catch (error) {
+      if (!tunnel.closed && !opening.signal.aborted) {
+        this.options.log?.(
+          'warn',
+          'Plugin tunnel ' +
+            tunnel.id +
+            ' failed opening forward stream: ' +
+            (error instanceof Error ? error.message : String(error)),
+        )
+      }
+      stop()
+    }
+  }
+
   private closeServerSafely(server: net.Server): void {
     try {
       server.close()
@@ -662,11 +678,6 @@ export class PluginForwardsManager {
     if (tunnel.closed) return
     tunnel.closed = true
     this.tunnels.delete(tunnel.id)
-    if (!tunnel.abortController.signal.aborted) {
-      tunnel.abortController.abort(
-        new PortRequestError({ code: 'unavailable', message: reason ?? 'Plugin tunnel closed' }),
-      )
-    }
     for (const closeBridge of [...tunnel.activeBridges]) {
       closeBridge()
     }

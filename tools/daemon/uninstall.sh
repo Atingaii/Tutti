@@ -26,13 +26,34 @@ foreign() {
   printf '%s foreign %s\n' "$mark" "$1"
   fail "$1 was not installed by Tutti's install script, so it is left as it is; nothing was removed"
 }
-# Deletes a folder of Tutti's, never the home folder or one named in a roundabout way.
-remove() {
+# Resolve the path as Node does, without following symlinks.
+normalize_path() {
+  normalized=''
+  rest=${1#/}
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}
+    case $rest in
+      */*) rest=${rest#*/} ;;
+      *) rest='' ;;
+    esac
+    case $part in
+      '' | .) ;;
+      ..) normalized=${normalized%/*} ;;
+      *) normalized=$normalized/$part ;;
+    esac
+  done
+  normalized=${normalized:-/}
+}
+
+check_removal() {
   case $1 in
-    '' | / | "$HOME" | "$HOME"/ | */../* | */.. | */./* | */.) fail "Refusing to delete $1" ;;
+    '' | / | "$home" | */../* | */.. | */./* | */.) fail "Refusing to delete $1" ;;
     /*) ;;
     *) fail "Refusing to delete $1, which is not an absolute path" ;;
   esac
+}
+
+remove() {
   if [ -e "$1" ]; then
     rm -rf "$1"
     say "Deleted $1"
@@ -84,6 +105,51 @@ elif other=$(command -v kettu 2> /dev/null) && [ -n "$other" ]; then
   foreign "$other"
 fi
 
+normalize_path "$HOME"
+home=$normalized
+if [ -z "$kettu" ]; then
+  normalize_path "$versions"
+  versions=$normalized
+fi
+check_removal "$versions"
+
+if [ "$data" = 1 ]; then
+  # As src/daemon/paths.ts names them.
+  override=$(trimmed "${KETTU_DAEMON_DATA:-}")
+  if [ -n "$override" ]; then
+    case $override in
+      /*) folder=$override ;;
+      *)
+        cwd=$(pwd -P) || fail 'Cannot resolve relative KETTU_DAEMON_DATA. Change directory or use an absolute path.'
+        folder=$cwd/$override
+        ;;
+    esac
+    logs=$folder/logs
+  elif [ "$(uname -s)" = Darwin ]; then
+    folder="$HOME/Library/Application Support/Kettu Daemon"
+    logs="$HOME/Library/Logs/Kettu Daemon"
+  else
+    xdg=$(trimmed "${XDG_DATA_HOME:-}")
+    case $xdg in
+      /*) ;;
+      *) xdg=$HOME/.local/share ;;
+    esac
+    state=$(trimmed "${XDG_STATE_HOME:-}")
+    case $state in
+      /*) ;;
+      *) state=$HOME/.local/state ;;
+    esac
+    folder=$xdg/kettu
+    logs=$state/kettu/logs
+  fi
+  normalize_path "$folder"
+  folder=$normalized
+  normalize_path "$logs"
+  logs=$normalized
+  check_removal "$folder"
+  check_removal "$logs"
+fi
+
 if [ -n "$kettu" ]; then
   if [ "$(uname -s)" = Linux ]; then
     if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
@@ -112,31 +178,6 @@ fi
 remove "$versions"
 
 if [ "$data" = 1 ]; then
-  # As src/daemon/paths.ts names them.
-  override=$(trimmed "${KETTU_DAEMON_DATA:-}")
-  if [ -n "$override" ]; then
-    case $override in
-      /*) folder=$override ;;
-      *) folder=$PWD/$override ;;
-    esac
-    logs=$folder/logs
-  elif [ "$(uname -s)" = Darwin ]; then
-    folder="$HOME/Library/Application Support/Kettu Daemon"
-    logs="$HOME/Library/Logs/Kettu Daemon"
-  else
-    xdg=$(trimmed "${XDG_DATA_HOME:-}")
-    case $xdg in
-      /*) ;;
-      *) xdg=$HOME/.local/share ;;
-    esac
-    state=$(trimmed "${XDG_STATE_HOME:-}")
-    case $state in
-      /*) ;;
-      *) state=$HOME/.local/state ;;
-    esac
-    folder=$xdg/kettu
-    logs=$state/kettu/logs
-  fi
   remove "$folder"
   remove "$logs"
 fi

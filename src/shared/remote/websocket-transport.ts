@@ -3,7 +3,7 @@
 // imports no Node.js module, since browsers run it.
 
 import { MAX_NOISE_MESSAGE } from './noise'
-import type { Transport } from './transport'
+import { PendingMessages, type Transport } from './transport'
 
 /** How often drained() looks at what the socket holds, since no event says it has sent it. */
 const DRAIN_POLL_MS = 20
@@ -22,22 +22,13 @@ export function webSocketTransport(
   let closed = false
   let paused = false
   let listener: ((message: Uint8Array) => void) | null = null
-  const waiting: Uint8Array[] = []
-  let waitingHead = 0
+  const waiting = new PendingMessages()
   const closeListeners: (() => void)[] = []
 
-  const clearWaiting = (): void => {
-    waiting.length = 0
-    waitingHead = 0
-  }
   const deliver = (): void => {
-    while (open && !paused && listener && waitingHead < waiting.length) {
-      const next = waiting[waitingHead++]!
-      if (waitingHead === waiting.length) clearWaiting()
-      else if (waitingHead >= 64 && waitingHead * 2 >= waiting.length) {
-        waiting.splice(0, waitingHead)
-        waitingHead = 0
-      }
+    while (open && !paused && listener) {
+      const next = waiting.shift()
+      if (!next) return
       listener(next)
     }
   }
@@ -45,7 +36,7 @@ export function webSocketTransport(
     if (!open) return
     open = false
     listener = null
-    clearWaiting()
+    waiting.clear()
     socket.close(1000)
   }
 
@@ -55,14 +46,15 @@ export function webSocketTransport(
     if (relayed && typeof data === 'string') return
     // The channel carries binary messages only, none longer than a Noise message.
     if (!(data instanceof bufferType) || data.byteLength > MAX_NOISE_MESSAGE) return end()
-    waiting.push(new Uint8Array(data))
-    deliver()
+    const bytes = new Uint8Array(data)
+    if (listener && !paused) listener(bytes)
+    else if (!waiting.push(bytes)) end()
   })
   socket.addEventListener('close', () => {
     open = false
     closed = true
     listener = null
-    clearWaiting()
+    waiting.clear()
     for (const notify of closeListeners.splice(0)) notify()
   })
 

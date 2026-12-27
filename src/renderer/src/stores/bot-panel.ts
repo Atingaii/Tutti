@@ -17,6 +17,7 @@ import {
   botPanel,
   closeBotManage,
   closeSidePanel,
+  openBotManage,
   toggleSidePane,
   useViewStore,
   type DocTab,
@@ -132,6 +133,7 @@ interface BotPanelState {
   overlay: string | null
   /** A task the column opens once it renders (work request or workflow); not kept. */
   focus: BotTaskFocus | null
+  coordinationFocus: string | null
   /** A workspace file the Files column opens in its inline preview; not kept. */
   fileFocus: BotSpaceFileFocus | null
   /** A workspace folder the Files column navigates into; not kept. */
@@ -264,6 +266,7 @@ function read(): BotPanelState {
     width,
     overlay: null,
     focus: null,
+    coordinationFocus: null,
     fileFocus: null,
     folderFocus: null,
     diffPreview: null,
@@ -510,6 +513,17 @@ export function openBotTask(botId: string, kind: BotTaskFocus['kind'], id: strin
 /** Clears the pending task focus once the column consumes it. */
 export function takeBotTaskFocus(): void {
   useBotPanelStore.setState({ focus: null })
+}
+
+export function openBotCoordinationSettings(botId: string): void {
+  useBotPanelStore.setState({ coordinationFocus: botId })
+  openBotManage(botId)
+}
+
+export function takeBotCoordinationFocus(botId: string): void {
+  useBotPanelStore.setState((s) =>
+    s.coordinationFocus === botId ? { coordinationFocus: null } : s,
+  )
 }
 
 /** Opens or closes the Bot's full-sheet work record. */

@@ -496,7 +496,7 @@ export class Editors {
     spec: EditorLaunchSpec,
   ) => Promise<void>
   private readonly now: () => number
-  private readonly writer: JsonFileWriter
+  private writer: JsonFileWriter | null = null
   private state: Promise<EditorsState> | null = null
   private detected: { at: number; editors: Promise<Editor[]> } | null = null
   /** 进程生命周期内按应用路径缓存的图标数据。 */
@@ -512,7 +512,6 @@ export class Editors {
     this.readIcon = options.readIcon
     this.launch = options.launch ?? defaultLaunch(this.platform, this.env)
     this.now = options.now ?? Date.now
-    this.writer = new JsonFileWriter(options.file, log, 0)
   }
 
   async list(): Promise<EditorList> {
@@ -598,7 +597,7 @@ export class Editors {
   /** 等待 `editors.json` 完成当前所有排队的落盘写入。 */
   async flush(): Promise<void> {
     await this.state
-    await this.writer.flush()
+    await this.writer?.flush()
   }
 
   /** 返回本机已安装的已知应用以及仍然存在的用户自定义应用（去重）。 */
@@ -772,9 +771,13 @@ export class Editors {
 
   private load(): Promise<EditorsState> {
     this.state ??= readJsonFile(this.options.file).then((read) => {
-      if (read.kind === 'ok') return parseState(read.value, this.platform)
-      if (read.kind === 'unreadable') log.warn(`editors.json is unreadable: ${read.reason}`)
-      return { last: null, custom: [] }
+      if (read.kind === 'unreadable') {
+        log.warn(`editors.json is unreadable: ${read.reason}`)
+        if (!read.invalidJson) return { last: null, custom: [] }
+      }
+      const contents = read.kind === 'missing' ? null : read.contents
+      this.writer = new JsonFileWriter(this.options.file, log, 0, undefined, contents)
+      return read.kind === 'ok' ? parseState(read.value, this.platform) : { last: null, custom: [] }
     })
     return this.state
   }
@@ -783,7 +786,7 @@ export class Editors {
   private update(change: (state: EditorsState) => EditorsState): Promise<EditorsState> {
     this.state = this.load().then((state) => {
       const next = change(state)
-      this.writer.schedule(next)
+      this.writer?.schedule(next)
       return next
     })
     return this.state

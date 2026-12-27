@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { PencilEdit01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -17,10 +18,12 @@ import { Input } from '@renderer/components/ui/input'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { Textarea } from '@renderer/components/ui/textarea'
+import { Glyph } from '@renderer/features/shell/glyph'
 import { fullTime, monthDayTime } from '@renderer/lib/format'
 import { errorCode, errorMessage, hostAt } from '@renderer/lib/host'
 import { openBotTask, setBotPanelOverlay, setBotRecord } from '@renderer/stores/bot-panel'
 import { requestsOfBot, useBotsStore } from '@renderer/stores/bots'
+import { BotResultMaterials, BotResultMetadata } from './bot-result-metadata'
 import { isOwnerTask } from './bot-tasks'
 import { LevelMenu } from './grant-rows'
 import { openBotChat } from './open-bot-chat'
@@ -161,7 +164,11 @@ export default function BotItems({
                     {t('items.back')}
                   </Button>
                 )}
-                <h3 className="min-w-0 flex-auto font-medium">{item.title}</h3>
+                <ItemHeading
+                  key={`${item.id}:${item.revision}`}
+                  item={item}
+                  rename={enabled && !item.archived ? run : undefined}
+                />
                 <span className="text-small text-secondary">
                   {t('review.revision', { revision: item.revision })}
                 </span>
@@ -372,6 +379,57 @@ export default function BotItems({
   )
 }
 
+function ItemHeading({ item, rename }: { item: BotItem; rename?: Run }) {
+  const { t } = useTranslation('bots')
+  const [title, setTitle] = useState<string | null>(null)
+  if (rename && title !== null) {
+    const next = title.trim()
+    return (
+      <form
+        className="flex min-w-0 basis-full flex-wrap items-center gap-1"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (!next || next === item.title) return
+          if (
+            await rename({ kind: 'rename', itemId: item.id, revision: item.revision, title: next })
+          )
+            setTitle(null)
+        }}
+      >
+        <Input
+          aria-label={t('items.name')}
+          value={title}
+          maxLength={200}
+          autoFocus
+          onChange={(event) => setTitle(event.target.value)}
+        />
+        <Button type="submit" size="xs" disabled={!next || next === item.title}>
+          {t('items.save')}
+        </Button>
+        <Button type="button" size="xs" variant="ghost" onClick={() => setTitle(null)}>
+          {t('work.cancel')}
+        </Button>
+      </form>
+    )
+  }
+  return (
+    <div className="flex min-w-0 flex-auto items-center gap-1">
+      <h3 className="min-w-0 font-medium">{item.title}</h3>
+      {rename && (
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          aria-label={t('workDigest.renameItem')}
+          onClick={() => setTitle(item.title)}
+        >
+          <Glyph icon={PencilEdit01Icon} size={13} />
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function ItemDetails({
   bot,
   home,
@@ -390,6 +448,7 @@ function ItemDetails({
   const [text, setText] = useState('')
   const [filter, setFilter] = useState('')
   const [unlinking, setUnlinking] = useState<string | null>(null)
+  const [moving, setMoving] = useState<string | null>(null)
   const [decision, setDecision] = useState<BotItemDecision | 'new' | null>(null)
   const [shownDecisions, setShownDecisions] = useState(8)
   const linked = new Set(item.requestIds)
@@ -462,6 +521,35 @@ function ItemDetails({
           </div>
         ))}
       </dl>
+      {!!item.delegations?.length && (
+        <details>
+          <summary className="cursor-pointer font-medium focus-ring">
+            {t('items.delegations', { total: item.delegations.length })}
+          </summary>
+          <div className="mt-2 grid gap-2">
+            {item.delegations.map((link) => (
+              <div className="grid gap-1 text-small" key={link.handoffId}>
+                <span className="wrap-anywhere">
+                  {link.title} · {t(`delegation.last.${link.status}`)}
+                </span>
+                {link.entryId && (
+                  <button
+                    type="button"
+                    className="w-fit text-secondary underline focus-ring"
+                    onClick={() => {
+                      setBotRecord(bot.id, false)
+                      setBotPanelOverlay(bot.id, false)
+                      openBotChat(bot.id, link.sessionId, link.entryId)
+                    }}
+                  >
+                    {t('tasks.seeInChat')}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
       <details>
         <summary className="cursor-pointer font-medium focus-ring">
           {t('items.tasks', { total: linked.size })}
@@ -480,12 +568,49 @@ function ItemDetails({
                   >
                     {request?.title}
                   </button>
-                  {save && unlinking !== requestId && (
-                    <Button size="xs" variant="ghost" onClick={() => setUnlinking(requestId)}>
+                </div>
+                {request?.status === 'delivered' && (
+                  <>
+                    <BotResultMetadata request={request} />
+                    <BotResultMaterials request={request} compact />
+                  </>
+                )}
+                {save && unlinking !== requestId && moving !== requestId && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setMoving(requestId)
+                        setUnlinking(null)
+                      }}
+                    >
+                      {t('workDigest.moveItem')}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setUnlinking(requestId)
+                        setMoving(null)
+                      }}
+                    >
                       {t('items.unlink')}
                     </Button>
-                  )}
-                </div>
+                  </div>
+                )}
+                {save && moving === requestId && (
+                  <MoveItemWork
+                    key={`${item.revision}:${requestId}`}
+                    botId={bot.id}
+                    home={home}
+                    sourceId={item.id}
+                    requestId={requestId}
+                    byId={byId}
+                    save={save}
+                    onClose={() => setMoving(null)}
+                  />
+                )}
                 {source && (
                   <Original
                     key={source.messageId}
@@ -611,6 +736,105 @@ function ItemDetails({
 
 const DECISION_STATES = ['proposal', 'pending', 'confirmed', 'constraint'] as const
 type DecisionState = (typeof DECISION_STATES)[number] | 'revoked'
+
+function MoveItemWork({
+  botId,
+  home,
+  sourceId,
+  requestId,
+  byId,
+  save,
+  onClose,
+}: {
+  botId: string
+  home: string | null
+  sourceId: string
+  requestId: string
+  byId: Map<string, BotRequest>
+  save: Save
+  onClose: () => void
+}) {
+  const { t } = useTranslation('bots')
+  const [offset, setOffset] = useState(0)
+  const [retry, setRetry] = useState(0)
+  const [page, setPage] = useState<{
+    offset: number
+    retry: number
+    result?: BotItemResult
+    error?: string
+  } | null>(null)
+  useEffect(() => {
+    let active = true
+    void hostAt(home, 'bots.items', { botId, action: { kind: 'list', offset } })
+      .then((result) => {
+        if (active) setPage({ offset, retry, result })
+      })
+      .catch((cause: unknown) => {
+        if (active) setPage({ offset, retry, error: errorMessage(cause) })
+      })
+    return () => {
+      active = false
+    }
+  }, [botId, home, offset, retry])
+  const current = page?.offset === offset && page.retry === retry ? page : null
+  const nextOffset = current?.result?.nextOffset
+  const targets = current?.result?.items.filter(
+    (target) =>
+      target.id !== sourceId && !target.archived && target.requestIds.every((id) => byId.has(id)),
+  )
+  return (
+    <div className="grid min-w-0 gap-1 rounded-md border border-subtle p-2" aria-busy={!current}>
+      {!current && <Skeleton className="h-8" />}
+      {current?.error && (
+        <>
+          <p role="alert" className="text-small text-danger">
+            {current.error}
+          </p>
+          <Button size="xs" variant="outline" onClick={() => setRetry((value) => value + 1)}>
+            {t('items.reload')}
+          </Button>
+        </>
+      )}
+      {targets?.length === 0 && (
+        <p className="text-small text-secondary">{t('workDigest.noMoveTarget')}</p>
+      )}
+      {targets?.map((target) => (
+        <Button
+          key={target.id}
+          size="xs"
+          variant="outline"
+          className="h-auto min-w-0 justify-start text-left whitespace-normal"
+          onClick={async () => {
+            const moved = await save({
+              kind: 'move',
+              requestId,
+              targetItemId: target.id,
+              targetRevision: target.revision,
+            })
+            if (moved) onClose()
+          }}
+        >
+          {t('workDigest.moveTo', { title: target.title })}
+        </Button>
+      ))}
+      <div className="flex flex-wrap gap-1">
+        {offset > 0 && (
+          <Button size="xs" variant="ghost" onClick={() => setOffset(0)}>
+            {t('items.first')}
+          </Button>
+        )}
+        {nextOffset !== undefined && (
+          <Button size="xs" variant="ghost" onClick={() => setOffset(nextOffset)}>
+            {t('items.more')}
+          </Button>
+        )}
+        <Button size="xs" variant="ghost" onClick={onClose}>
+          {t('work.cancel')}
+        </Button>
+      </div>
+    </div>
+  )
+}
 
 function DecisionEditor({
   previous,

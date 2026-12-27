@@ -67,6 +67,7 @@ export function runSetup(
     let tail = ''
     let timedOut = false
     let stopped = false
+    let halted: Promise<unknown> | undefined
     let exitCode: number | null = null
     let settled = false
     let drain: ReturnType<typeof setTimeout> | undefined
@@ -104,15 +105,18 @@ export function runSetup(
       child.stdout?.destroy()
       child.stderr?.destroy()
       for (const decoder of decoders) append(decoder.end())
-      resolve({ exitCode: stopped ? null : exitCode, timedOut, tail })
+      // The parent can close its pipes before the last writer in the worktree has stopped.
+      const result = { exitCode: stopped ? null : exitCode, timedOut, tail }
+      resolve(halted ? halted.then(() => result) : result)
     }
 
     const stop = (): void => {
       if (stopped || settled) return
       stopped = true
+      clearTimeout(timer)
       const pid = child.pid
       if (pid === undefined) return
-      void stopTrees(deps.control, [{ pid, startedAt }], SETUP_STOP_GRACE_MS).catch(() => {
+      halted = stopTrees(deps.control, [{ pid, startedAt }], SETUP_STOP_GRACE_MS).catch(() => {
         // Listing failed: the root alone is still stopped.
         try {
           child.kill('SIGKILL')

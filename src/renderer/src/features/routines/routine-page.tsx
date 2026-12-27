@@ -26,6 +26,7 @@ import {
   PlayIcon,
   StopCircleIcon,
 } from '@hugeicons/core-free-icons'
+import { FollowUpDetails } from './follow-up-details'
 import { useTranslation } from 'react-i18next'
 import type { Project } from '@shared/agent-host'
 import type { WorkflowPermissionMode } from '@shared/permission-modes'
@@ -333,7 +334,7 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
   const launching = useRef(false)
   const [launchPending, setLaunchPending] = useState(false)
   const runNow = () => {
-    if (activeRun || away || launching.current) return
+    if (routine.followUp || activeRun || away || launching.current) return
     launching.current = true
     setLaunchPending(true)
     setError(null)
@@ -497,7 +498,7 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
                   {t(stopping ? 'routine.stoppingRun' : 'routine.stopRun')}
                 </Button>
               </>
-            ) : (
+            ) : !routine.followUp ? (
               <Button
                 size="md"
                 variant="secondary"
@@ -507,15 +508,17 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
               >
                 {t('routine.runNow')}
               </Button>
+            ) : null}
+            {!routine.followUp && (
+              <Button
+                size="md"
+                variant="secondary"
+                icon={<Icon icon={Copy01Icon} size={14} />}
+                onClick={duplicate}
+              >
+                {t('routine.duplicate')}
+              </Button>
             )}
-            <Button
-              size="md"
-              variant="secondary"
-              icon={<Icon icon={Copy01Icon} size={14} />}
-              onClick={duplicate}
-            >
-              {t('routine.duplicate')}
-            </Button>
             <Toggle
               on={routine.enabled}
               label={t(routine.enabled ? 'page.switchOff' : 'page.switchOn', {
@@ -552,85 +555,119 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
       {notices}
       <AwayContent away={away}>
         <div className="k-routine__grid">
-          <RoutineFields
-            isNew={false}
-            hostId={hostId}
-            projectHost={hostId}
-            prompt={prompt}
-            savedPrompt={routine.prompt}
-            initialEditingPrompt={initialDraft !== null && initialDraft.prompt !== routine.prompt}
-            onPrompt={setPromptDraft}
-            onPromptBlur={savePrompt}
-            onPromptRevert={revertPrompt}
-            projectPath={routine.projectPath}
-            noProject={routine.projectPath === null}
-            onProject={(projectPath) => save({ projectPath })}
-            onProjectError={setError}
-            agentId={routine.agentId}
-            values={optionValues(routine.options)}
-            onChoose={(agentId, model, external) => {
-              if (external) {
-                save({ agentId, options: [{ id: 'model', value: external.value }] })
-                return
-              }
-              const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[agentId]
-              const seed =
-                agentId === routine.agentId
-                  ? optionValues(routine.options)
-                  : { ...(picksOf(useAgentOptionsStore.getState(), hostId, agentId) ?? {}) }
-              const modelOption = entry?.config.find((option) => option.category === 'model')
-              const next: OptionValues = providerViewOf(seed.model) ? {} : { ...seed }
-              if (modelOption) {
-                if (model === null) delete next[modelOption.id]
-                else next[modelOption.id] = model
-              }
-              save({
-                agentId,
-                options: entry ? routineOptions(entry, next) : optionsFrom(next),
-              })
-            }}
-            onValues={(optionId, value) => {
-              const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[routine.agentId]
-              const previous = optionValues(routine.options)
-              if (providerViewOf(previous.model)) {
-                save({ options: optionsFrom({ ...previous, [optionId]: value }) })
-                return
-              }
-              if (!entry) return
-              save({
-                options: routineOptions(entry, {
-                  ...optionValues(routine.options),
-                  [optionId]: value,
-                }),
-              })
-            }}
-            timeLimit={routine.timeLimitMinutes}
-            onTimeLimit={(timeLimitMinutes) => save({ timeLimitMinutes })}
-            kept={routine.keptRunSessions}
-            onKept={saveKept}
-            scope={routine.scope}
-            onScope={(scope) => save({ scope })}
-            readRoots={routine.readRoots ?? []}
-            onReadRoots={(readRoots) => save({ readRoots })}
-            onReadRootsError={setError}
-            permissionMode={routine.permissionMode ?? null}
-            onPermissionMode={(permissionMode) => save({ permissionMode })}
-            allowSubsessions={routine.allowSubsessions === true}
-            onAllowSubsessions={(allowSubsessions) => save({ allowSubsessions })}
-            botId={routine.botId ?? null}
-            onBotId={(botId) => save({ botId })}
-            reportMode={routine.reportMode ?? 'always'}
-            onReportMode={(reportMode) => save({ reportMode })}
-            schedule={routine.trigger.schedule}
-            savedSchedule={routine.trigger.schedule}
-            done={routine.state === 'done'}
-            {...(hostTimeZone ? { timeZone: hostTimeZone } : {})}
-            onSchedule={(schedule) => save({ trigger: { kind: 'schedule', schedule } })}
-          />
+          {routine.followUp ? (
+            <div>
+              <Head title={t('followUp.title')} />
+              <div className="ui-sg-card">
+                <FollowUpDetails
+                  binding={routine.followUp}
+                  schedule={routine.trigger.schedule}
+                  showPurpose
+                />
+                <Row title={t('followUp.report')}>
+                  <Select<ReportMode>
+                    label={t('followUp.report')}
+                    value={routine.reportMode ?? 'changes'}
+                    options={(['changes', 'always', 'errors', 'never'] as const).map((value) => ({
+                      value,
+                      label: t(`followUp.${value}`),
+                    }))}
+                    onChange={(reportMode) => save({ reportMode })}
+                  />
+                </Row>
+              </div>
+              <Head title={t('routine.schedule')} />
+              <ScheduleField
+                schedule={routine.trigger.schedule}
+                saved={routine.trigger.schedule}
+                done={routine.state === 'done'}
+                followUpKind={routine.followUp.kind}
+                {...(hostTimeZone ? { timeZone: hostTimeZone } : {})}
+                onSchedule={(schedule) => save({ trigger: { kind: 'schedule', schedule } })}
+              />
+            </div>
+          ) : (
+            <RoutineFields
+              isNew={false}
+              hostId={hostId}
+              projectHost={hostId}
+              prompt={prompt}
+              savedPrompt={routine.prompt}
+              initialEditingPrompt={initialDraft !== null && initialDraft.prompt !== routine.prompt}
+              onPrompt={setPromptDraft}
+              onPromptBlur={savePrompt}
+              onPromptRevert={revertPrompt}
+              projectPath={routine.projectPath}
+              noProject={routine.projectPath === null}
+              onProject={(projectPath) => save({ projectPath })}
+              onProjectError={setError}
+              agentId={routine.agentId}
+              values={optionValues(routine.options)}
+              onChoose={(agentId, model, external) => {
+                if (external) {
+                  save({ agentId, options: [{ id: 'model', value: external.value }] })
+                  return
+                }
+                const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[agentId]
+                const seed =
+                  agentId === routine.agentId
+                    ? optionValues(routine.options)
+                    : { ...(picksOf(useAgentOptionsStore.getState(), hostId, agentId) ?? {}) }
+                const modelOption = entry?.config.find((option) => option.category === 'model')
+                const next: OptionValues = providerViewOf(seed.model) ? {} : { ...seed }
+                if (modelOption) {
+                  if (model === null) delete next[modelOption.id]
+                  else next[modelOption.id] = model
+                }
+                save({
+                  agentId,
+                  options: entry ? routineOptions(entry, next) : optionsFrom(next),
+                })
+              }}
+              onValues={(optionId, value) => {
+                const entry = optionsOn(useAgentOptionsStore.getState(), hostId)[routine.agentId]
+                const previous = optionValues(routine.options)
+                if (providerViewOf(previous.model)) {
+                  save({ options: optionsFrom({ ...previous, [optionId]: value }) })
+                  return
+                }
+                if (!entry) return
+                save({
+                  options: routineOptions(entry, {
+                    ...optionValues(routine.options),
+                    [optionId]: value,
+                  }),
+                })
+              }}
+              timeLimit={routine.timeLimitMinutes}
+              onTimeLimit={(timeLimitMinutes) => save({ timeLimitMinutes })}
+              kept={routine.keptRunSessions}
+              onKept={saveKept}
+              scope={routine.scope}
+              onScope={(scope) => save({ scope })}
+              readRoots={routine.readRoots ?? []}
+              onReadRoots={(readRoots) => save({ readRoots })}
+              onReadRootsError={setError}
+              permissionMode={routine.permissionMode ?? null}
+              onPermissionMode={(permissionMode) => save({ permissionMode })}
+              allowSubsessions={routine.allowSubsessions === true}
+              onAllowSubsessions={(allowSubsessions) => save({ allowSubsessions })}
+              botId={routine.botId ?? null}
+              onBotId={(botId) => save({ botId })}
+              reportMode={routine.reportMode ?? 'always'}
+              onReportMode={(reportMode) => save({ reportMode })}
+              schedule={routine.trigger.schedule}
+              savedSchedule={routine.trigger.schedule}
+              done={routine.state === 'done'}
+              {...(hostTimeZone ? { timeZone: hostTimeZone } : {})}
+              onSchedule={(schedule) => save({ trigger: { kind: 'schedule', schedule } })}
+            />
+          )}
           <RunHistory
             routine={routine}
             retry={runNow}
             blocked={
+              !!routine.followUp ||
               !!activeRun ||
               launchPending ||
               away ||

@@ -2588,3 +2588,204 @@ describe('a dropped event stream', () => {
     ])
   })
 })
+describe('OpenCode background commands', () => {
+  function shell(sessionID: string, id = 'sh_1', background = true) {
+    return {
+      id,
+      command: 'run checks',
+      time: { started: 123 },
+      status: 'running',
+      metadata: { sessionID, callID: 'call_1', background },
+    }
+  }
+
+  const created = (sessionID: string, id?: string, background?: boolean): ServerEvent => ({
+    type: 'shell.created',
+    data: { info: shell(sessionID, id, background) },
+    location: { directory: CWD },
+  })
+
+  const tasks = (thread: TestThread) =>
+    thread.effects.findLast((effect) => effect.kind === 'tasks')?.tasks
+  const held = (thread: TestThread) =>
+    thread.effects.findLast((effect) => effect.kind === 'backgroundRunning')?.running
+
+  it('keeps a background shell alive across turn end and lists its actual outcome', async () => {
+    const setup = await connect(undefined, { handoffMs: 5 })
+    const { server } = setup
+    const { id, thread } = await session(setup)
+    server.push({ type: 'session.execution.started', data: { sessionID: id } }, created(id), {
+      type: 'session.execution.succeeded',
+      data: { sessionID: id },
+    })
+    expect(held(thread)).toBe(true)
+    expect(tasks(thread)).toMatchObject([
+      { id: 'sh_1', kind: 'shell', status: 'running', command: 'run checks', startedAt: 123 },
+    ])
+    server.push({ type: 'shell.exited', data: { id: 'sh_1', status: 'exited', exit: 2 } })
+    expect(tasks(thread)).toMatchObject([{ id: 'sh_1', status: 'failed' }])
+    await vi.waitFor(() => expect(held(thread)).toBe(false))
+    server.push({ type: 'shell.deleted', data: { id: 'sh_1' } })
+    expect(tasks(thread)).toMatchObject([{ id: 'sh_1', status: 'failed', outputReadable: false }])
+  })
+
+  it('shows a foreground command only after it moves into the background', async () => {
+    const setup = await connect()
+    const { id, thread } = await session(setup)
+    setup.server.push(created(id, 'sh_2', false))
+    expect(tasks(thread) ?? []).toEqual([])
+    setup.server.push({
+      type: 'session.tool.success',
+      data: {
+        sessionID: id,
+        id: 'call_1',
+        assistantMessageID: 'msg_1',
+        metadata: { status: 'running', shellID: 'sh_2' },
+      },
+    })
+    expect(tasks(thread)).toMatchObject([{ id: 'sh_2', status: 'running' }])
+    expect(held(thread)).toBe(true)
+  })
+
+  it('associates a subagent shell only with its real parent, including reading and stopping', async () => {
+    const setup = await connect()
+    const { server, connection } = setup
+    const { id, thread } = await session(setup)
+    const other = await session(setup)
+    server.push(
+      { type: 'session.created', data: { sessionID: 'ses_child', parentID: id } },
+      created('ses_child'),
+      created('ses_other', 'sh_foreign'),
+      created(other.id, 'sh_2'),
+    )
+    expect(tasks(thread)?.map((t) => t.id)).toEqual(['sh_1'])
+    expect(tasks(other.thread)?.map((t) => t.id)).toEqual(['sh_2'])
+    const output = 'Hello from the shell'
+    server.on('GET', /^\/api\/shell\/sh_1\/output\?/, ({ path }) => {
+      const params = new URL(path, 'http://example.invalid').searchParams
+      expect(params.get('location[directory]')).toBe(CWD)
+      const cursor = Number(params.get('cursor'))
+      const end = Math.min(output.length, cursor + Number(params.get('limit')))
+      return {
+        data: {
+          output: output.slice(cursor, end),
+          cursor: end,
+          size: output.length,
+          truncated: end < output.length,
+        },
+      }
+    })
+    await expect(connection.taskOutput(other.id, 'sh_1')).rejects.toThrow()
+    await expect(connection.stopTask(id, 'sh_2')).rejects.toThrow()
+    expect(server.sent.filter((s) => s.path.includes('/api/shell/sh_'))).toHaveLength(0)
+    expect(await connection.taskOutput(id, 'sh_1')).toEqual({ output, truncated: false })
+    expect(await connection.taskLog(id, 'sh_1', { beforeOffset: 8, maxBytes: 3 })).toMatchObject({
+      output: ' fr',
+      startOffset: 5,
+      endOffset: 8,
+      totalBytes: output.length,
+      hasEarlier: true,
+    })
+    await connection.stopTask(id, 'sh_1')
+    expect(tasks(thread)).toMatchObject([{ id: 'sh_1', status: 'stopped', outputReadable: false }])
+    expect(held(other.thread)).toBe(true)
+    await connection.closeSession(other.id)
+    expect(
+      server.sent
+        .filter((s) => s.method === 'DELETE' && s.path.startsWith('/api/shell/'))
+        .map((s) => s.path.split('?')[0]),
+    ).toEqual(['/api/shell/sh_1', '/api/shell/sh_2'])
+  })
+
+  it('releases the parent when its last shell belongs to a deleted subagent', async () => {
+    const setup = await connect(undefined, { handoffMs: 5 })
+    const { id, thread } = await session(setup)
+    setup.server.push(
+      { type: 'session.created', data: { sessionID: 'ses_child', parentID: id } },
+      created('ses_child'),
+    )
+    expect(held(thread)).toBe(true)
+    setup.server.push({ type: 'session.deleted', data: { sessionID: 'ses_child' } })
+    expect(tasks(thread)).toEqual([])
+    await vi.waitFor(() => expect(held(thread)).toBe(false))
+    await expect(setup.connection.stopTask(id, 'sh_1')).rejects.toThrow()
+  })
+
+  it('does not forget the only handle to a command when shutdown fails', async () => {
+    const setup = await connect()
+    const { server, connection } = setup
+    const { id, thread } = await session(setup)
+    server.push(created(id))
+    server.on('DELETE', /^\/api\/shell\//, () => {
+      throw new Error('stop unavailable')
+    })
+    await expect(connection.closeSession(id)).rejects.toThrow('stop unavailable')
+    expect(held(thread)).toBe(true)
+    server.on('DELETE', /^\/api\/shell\//, () => ({}))
+    await connection.stopTask(id, 'sh_1')
+    expect(tasks(thread)).toMatchObject([{ status: 'stopped' }])
+  })
+
+  it('returns an empty page at the start of the output without a zero byte request', async () => {
+    const setup = await connect()
+    const { id } = await session(setup)
+    setup.server.push(created(id))
+    setup.server.on('GET', /^\/api\/shell\/sh_1\/output\?/, ({ path }) => {
+      expect(
+        Number(new URL(path, 'http://example.invalid').searchParams.get('limit')),
+      ).toBeGreaterThan(0)
+      return { data: { output: 'hello', cursor: 5, size: 5, truncated: false } }
+    })
+    expect(await setup.connection.taskLog(id, 'sh_1', { beforeOffset: 0 })).toEqual({
+      output: '',
+      startOffset: 0,
+      endOffset: 0,
+      totalBytes: 5,
+      hasEarlier: false,
+    })
+  })
+
+  it('recovers a command whose transition into the background was missed', async () => {
+    const setup = await connect()
+    const { id, thread } = await session(setup)
+    setup.server.push(created(id, 'sh_1', false))
+    expect(tasks(thread) ?? []).toEqual([])
+    setup.server.on('GET', /^\/api\/shell\?/, () => ({
+      data: [shell(id, 'sh_1', false)],
+    }))
+    setup.server.drop()
+    await vi.waitFor(() => expect(held(thread)).toBe(true), { timeout: 2000 })
+    expect(tasks(thread)).toMatchObject([{ id: 'sh_1', status: 'running' }])
+  })
+
+  it('recovers active shells on resume and ignores an old list after a live exit', async () => {
+    const setup = await connect(undefined, { handoffMs: 5 })
+    const { connection, server } = setup
+    const id = 'ses_existing'
+    server.on('GET', /^\/api\/shell\?/, () => ({
+      data: [shell('ses_other', 'sh_foreign'), shell(id)],
+    }))
+    await connection.resumeSession(id, CWD)
+    const thread = new TestThread(id)
+    connection.register(id, thread)
+    await vi.waitFor(() => expect(tasks(thread)).toMatchObject([{ id: 'sh_1', status: 'running' }]))
+    const late = Promise.withResolvers<{ data: unknown[] }>()
+    let pending = false
+    server.on('GET', /^\/api\/shell\?/, () => {
+      pending = true
+      return late.promise
+    })
+    server.drop()
+    await vi.waitFor(() => expect(pending).toBe(true), { timeout: 2000 })
+    server.push({ type: 'shell.exited', data: { id: 'sh_1', status: 'exited', exit: 0 } })
+    late.resolve({ data: [shell(id), shell(id, 'sh_2')] })
+    await vi.waitFor(() =>
+      expect(tasks(thread)?.find((t) => t.id === 'sh_2')?.status).toBe('running'),
+    )
+    expect(tasks(thread)?.find((t) => t.id === 'sh_1')?.status).toBe('completed')
+    expect(held(thread)).toBe(true)
+    server.on('GET', /^\/api\/shell\?/, () => ({ data: [] }))
+    server.drop()
+    await vi.waitFor(() => expect(held(thread)).toBe(false), { timeout: 2000 })
+  })
+})

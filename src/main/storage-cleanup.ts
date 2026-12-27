@@ -13,6 +13,7 @@ import path from 'node:path'
 import type { Platform } from '@shared/platform'
 import {
   CLEANABLE_STORAGE_CATEGORIES,
+  SEARCH_INDEX_FORMAT,
   parseCleanableCategories,
   type CleanableStorageCategoryId,
   type StorageCategoryStats,
@@ -27,8 +28,7 @@ import { RELEASE_HIGHLIGHT_CACHE_DIR } from './release-notes-highlight'
 import { updaterCacheDir as defaultUpdaterCacheDir } from './update-cache'
 import { compareVersions } from './update-state'
 
-/** Must match INDEX_FORMAT in src/agent-host/search/index.ts. */
-export const SEARCH_INDEX_FORMAT = 3
+export { SEARCH_INDEX_FORMAT }
 
 const THREADS_DB_FILES = ['threads.db', 'threads.db-wal', 'threads.db-shm'] as const
 

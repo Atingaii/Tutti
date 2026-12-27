@@ -71,6 +71,7 @@ async function setup(options: { type?: string; scratch?: boolean } = {}) {
       ),
     write: (root, relative, bytes, replace, expectedStamp) =>
       files.save(root, relative, bytes, replace, expectedStamp),
+    xlsxHasErrors: async () => false,
     stamp: (root, relative) => files.fileStamp(root, relative),
     scratch: () => options.scratch ?? false,
     changed: () => changed.push(1),
@@ -193,7 +194,10 @@ describe('ArtifactProjectFiles', () => {
       },
       markdown: async () => [],
       office: async () => new Uint8Array(),
-      write: async () => {},
+      write: async () => {
+        throw new Error('unused')
+      },
+      xlsxHasErrors: async () => false,
       stamp: async () => null,
       scratch: () => false,
       changed: () => {},
@@ -267,6 +271,7 @@ describe('ArtifactProjectFiles', () => {
       office: async () => new Uint8Array(),
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -344,6 +349,7 @@ describe('ArtifactProjectFiles', () => {
       office: async () => new Uint8Array(),
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -448,6 +454,7 @@ describe('ArtifactProjectFiles', () => {
       office: async () => new Uint8Array(),
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -491,6 +498,7 @@ describe('ArtifactProjectFiles', () => {
       office: async (found) => Buffer.from(`xlsx v${found.version.version}`),
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -541,6 +549,7 @@ describe('ArtifactProjectFiles', () => {
       office: async () => new Uint8Array(),
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -601,6 +610,7 @@ describe('ArtifactProjectFiles', () => {
       office: async () => new Uint8Array(),
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -619,6 +629,23 @@ describe('ArtifactProjectFiles', () => {
 })
 
 describe('Office files', () => {
+  it('leaves the latest version on disk when an older Office save is confirmed', async () => {
+    const { project, store, newVersion, open } = await setup({ type: 'sheet' })
+    const file = path.join(project, 'budget.csv')
+    await writeFile(file, 'v1,b\n1,2\n')
+    await open('budget.csv', true)
+    await newVersion('v2')
+    await newVersion('v3')
+
+    await expect(
+      store.saveBack({ id: ID, version: 2, sync: true, replace: true }),
+    ).rejects.toMatchObject({ code: 'invalid_params' })
+    await store.versioned(ID, 3)
+    await store.flush()
+    expect(await readFile(file, 'utf8')).toBe('v3,b\n1,2\n')
+    expect(await store.office(ID)).toMatchObject({ sync: true })
+  })
+
   it('saves a version back over the file it was opened from, in its format', async () => {
     const { project, store, newVersion } = await setup({ type: 'sheet' })
     await writeFile(path.join(project, 'budget.xlsx'), 'original')
@@ -840,6 +867,7 @@ describe('Office files', () => {
       },
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -891,6 +919,7 @@ describe('Office files', () => {
       },
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -945,6 +974,7 @@ describe('Office files', () => {
       },
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},
@@ -982,6 +1012,23 @@ describe('Office files', () => {
       files.save(project, 'budget.xlsx', Buffer.from('Kettu'), true, stamp),
     ).rejects.toMatchObject({ code: 'conflict' })
     await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('uses the stamp of each saved file for the next replacement', async () => {
+    const { project, files } = await setup()
+    const file = path.join(project, 'budget.csv')
+    let stamp = await files.save(project, 'budget.csv', Buffer.from('First\n'), false)
+    for (const content of ['Second\n', 'Third\n']) {
+      expect(stamp).toEqual(await files.fileStamp(project, 'budget.csv'))
+      stamp = await files.save(project, 'budget.csv', Buffer.from(content), true, stamp)
+      expect(await readFile(file, 'utf8')).toBe(content)
+    }
+
+    await writeFile(file, 'External edit\n')
+    await expect(
+      files.save(project, 'budget.csv', Buffer.from('Fourth\n'), true, stamp),
+    ).rejects.toMatchObject({ code: 'conflict' })
+    expect(await readFile(file, 'utf8')).toBe('External edit\n')
   })
 
   it('keeps synced imagesDir when valid and ignores invalid values on parse', () => {

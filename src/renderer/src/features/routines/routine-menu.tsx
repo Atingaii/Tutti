@@ -35,7 +35,7 @@ export function RoutineMenuItems({
   const hasRunningView = !!(routine.activeRun?.sessionId && onViewRun)
   const hasRunningStop = !!(routine.activeRun && onStopRun)
   const hasLastRunView = !!(!routine.activeRun && routine.lastRun?.sessionId && onViewLastRun)
-  const hasRunNow = !!(!routine.activeRun && onRunNow)
+  const hasRunNow = !!(!routine.followUp && !routine.activeRun && onRunNow)
   const actions = !!(
     onOpen ||
     hasMarkRead ||
@@ -43,7 +43,7 @@ export function RoutineMenuItems({
     hasRunningStop ||
     hasLastRunView ||
     hasRunNow ||
-    onDuplicate ||
+    (!routine.followUp && onDuplicate) ||
     onToggle
   )
   return (
@@ -84,7 +84,7 @@ export function RoutineMenuItems({
           {t('routine.runNow')}
         </DropdownMenuItem>
       )}
-      {onDuplicate && (
+      {onDuplicate && !routine.followUp && (
         <DropdownMenuItem onClick={onDuplicate}>
           <Icon icon={Copy01Icon} size={15} />
           {t('routine.duplicate')}

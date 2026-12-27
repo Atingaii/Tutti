@@ -6,6 +6,7 @@ import { parseBotItemAction, type BotItemMessage } from '@shared/bot-items'
 import type { BotRequest } from '@shared/bots'
 import { BotItems, type BotItemContext } from './items'
 import { BotStorage } from './storage'
+import { estimatedTokens } from './context-budget'
 
 const session = 'personal'
 const botId = 'bot-ownertest'
@@ -689,6 +690,241 @@ describe('private Bot item storage', () => {
     expect(recall).toContain('No merge')
     expect(recall).toContain('version-C')
     expect(recall).not.toContain('xxxxxxxx')
+  })
+
+  it('recalls separate targets from the real turn ahead of stale conversation context', async () => {
+    const first = request('one')
+    const second = { ...request('two'), title: 'Compatibility matrix' }
+    const scope = { ...ctx, requests: [first, second] }
+    const pairing = (
+      await items.apply({ kind: 'create', title: 'Pairing migration', requestId: first.id }, scope)
+    ).item!
+    const matrix = (
+      await items.apply(
+        { kind: 'create', title: 'Compatibility matrix', requestId: second.id },
+        scope,
+      )
+    ).item!
+    const text = await new BotItems(folder).context({
+      ...scope,
+      query: 'Outdated subject',
+      turn: {
+        sessionId: session,
+        messageId: 'current-owner-message',
+        text:
+          'Continue the pairing migration without removing old links. ' +
+          'x'.repeat(1100) +
+          '\nCompare the compatibility matrix, analysis only. Discuss rolling storage back.',
+      },
+      remainingTokens: 1100,
+    })
+    for (const value of [
+      pairing.id,
+      matrix.id,
+      'worker-one',
+      'worker-two',
+      'current-owner-message',
+    ])
+      expect(text).toContain(value)
+    expect(estimatedTokens(text)).toBeLessThanOrEqual(1100)
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4096)
+  })
+
+  it('resolves the order actually shown after restart and preserves focus through background reports', async () => {
+    const first = request('one')
+    const second = { ...request('two'), projectPath: '/other-app', targetHostName: 'Laptop' }
+    const chats = new Map<string, BotItemMessage[]>()
+    const owner = {
+      id: 'owner-list',
+      role: 'user',
+      text: 'Show the two projects.',
+      sessionId: session,
+      at: 1,
+    } as const
+    chats.set(owner.id, [owner])
+    const scope: BotItemContext = {
+      ...ctx,
+      user: false,
+      requests: [first, second],
+      readMessages: async (_, id) => chats.get(id) ?? [],
+      turn: { sessionId: session, messageId: owner.id, text: owner.text },
+    }
+    const left = (
+      await items.apply({ kind: 'create', title: 'Pairing', requestId: first.id }, scope)
+    ).item!
+    const right = (
+      await items.apply({ kind: 'create', title: 'Pairing', requestId: second.id }, scope)
+    ).item!
+    const ref = (item: typeof left) => ({ itemId: item.id, revision: item.revision })
+    await expect(
+      items.apply(
+        { kind: 'focus', items: [ref(right)] },
+        { ...scope, refreshSearch: () => ({ ...scope, turn: undefined }) },
+      ),
+    ).rejects.toThrow()
+    await items.apply({ kind: 'focus', items: [ref(left)] }, scope)
+    const shown = await items.apply({ kind: 'publish', items: [ref(left), ref(right)] }, scope)
+    const draft = await items.apply({ kind: 'publish', items: [ref(right), ref(left)] }, scope)
+    expect(shown.orderedList!.revision).toBeLessThan(draft.orderedList!.revision)
+    chats.get(owner.id)!.push({
+      id: 'displayed-reply',
+      role: 'assistant',
+      text: shown.display!,
+      sessionId: session,
+      at: 2,
+    })
+    second.status = 'waiting_user'
+    second.waitingTitle = 'Approve the offline check?'
+    second.updatedAt++
+    await items.record(second, scope)
+    const restarted = new BotItems(folder)
+    const ordinal = {
+      kind: 'resolve',
+      listId: shown.orderedList!.id,
+      listRevision: shown.orderedList!.revision,
+      position: 2,
+    } as const
+    const resolved = await restarted.apply(ordinal, scope)
+    expect(resolved.item?.id).toBe(right.id)
+    expect(resolved.shownRevision).toBe(right.revision)
+    expect(resolved.item!.revision).toBeGreaterThan(right.revision)
+    expect(
+      await restarted.apply(
+        { ...ordinal, listId: draft.orderedList!.id, listRevision: draft.orderedList!.revision },
+        scope,
+      ),
+    ).toMatchObject({ unavailable: true })
+    const recall = await restarted.context({
+      ...scope,
+      turn: { sessionId: session, messageId: 'owner-followup', text: 'What about the second one?' },
+    })
+    expect(recall).toContain(shown.orderedList!.id)
+    expect(recall).not.toContain(draft.orderedList!.id)
+    expect(recall).toContain(
+      '"itemId":"' + left.id + '","revision":' + left.revision + ',"via":"focus"',
+    )
+    expect(recall).toContain('Approve the offline check?')
+    await expect(restarted.apply(ordinal, { ...scope, requests: [first] })).resolves.toMatchObject({
+      unavailable: true,
+    })
+    await expect(
+      restarted.apply(ordinal, { ...scope, sessionId: 'sibling' }),
+    ).resolves.toMatchObject({ unavailable: true })
+    chats.delete(owner.id)
+    await expect(restarted.apply(ordinal, scope)).resolves.toMatchObject({ unavailable: true })
+    expect(await restarted.context(scope)).not.toContain(shown.orderedList!.id)
+  })
+
+  it('checks fresh scoped constraints and carries only the moved work restrictions to its new item', async () => {
+    const first = request('one')
+    const second = { ...request('two'), projectPath: '/other-app' }
+    first.acceptance!.constraints = ['Keep existing pairing']
+    second.acceptance!.constraints = ['Research only']
+    const scope = { ...ctx, requests: [first, second] }
+    const left = (
+      await items.apply({ kind: 'create', title: 'Pairing', requestId: first.id }, scope)
+    ).item!
+    const right = (
+      await items.apply({ kind: 'create', title: 'Compatibility', requestId: second.id }, scope)
+    ).item!
+    const action = {
+      kind: 'decide',
+      itemId: left.id,
+      requestId: first.id,
+      state: 'constraint',
+      text: 'Ubuntu only',
+    } as const
+    const corrected = (await items.apply({ ...action, revision: left.revision }, scope)).item!
+    const renamed = (
+      await items.apply(
+        {
+          kind: 'rename',
+          itemId: left.id,
+          revision: corrected.revision,
+          title: 'Pairing migration',
+        },
+        scope,
+      )
+    ).item!
+    await expect(
+      items.dispatch({ itemId: left.id, revision: left.revision, requestId: first.id }, scope),
+    ).rejects.toThrow()
+    expect(
+      (
+        await items.dispatch(
+          { itemId: left.id, revision: renamed.revision, requestId: first.id },
+          scope,
+        )
+      ).constraints,
+    ).toEqual(['Keep existing pairing', 'Ubuntu only'])
+    await expect(
+      items.dispatch(
+        { itemId: left.id, revision: renamed.revision, requestId: first.id },
+        { ...scope, refreshSearch: () => ({ ...scope, requests: [second] }) },
+      ),
+    ).rejects.toThrow()
+    const move = {
+      kind: 'move',
+      itemId: left.id,
+      revision: renamed.revision,
+      requestId: first.id,
+      targetItemId: right.id,
+      targetRevision: right.revision,
+    } as const
+    await expect(items.apply(move, { ...scope, user: false })).rejects.toThrow()
+    const moved = (await items.apply(move, scope)).item!
+    await expect(items.apply({ ...move, targetRevision: moved.revision }, scope)).rejects.toThrow()
+    const restarted = new BotItems(folder)
+    first.itemId = left.id
+    first.updatedAt++
+    first.status = 'running'
+    await restarted.record(first, scope)
+    const origin = (await restarted.apply({ kind: 'detail', itemId: left.id }, scope)).item!
+    expect(origin.title).toBe('Pairing migration')
+    expect(origin.requestIds).toEqual([])
+    const target = (await restarted.apply({ kind: 'detail', itemId: right.id }, scope)).item!
+    expect(
+      (
+        await restarted.dispatch(
+          { itemId: right.id, revision: target.revision, requestId: second.id },
+          scope,
+        )
+      ).constraints,
+    ).toEqual(['Research only'])
+    expect(
+      (
+        await restarted.dispatch(
+          { itemId: right.id, revision: target.revision, requestId: first.id },
+          scope,
+        )
+      ).constraints,
+    ).toEqual(['Keep existing pairing', 'Ubuntu only'])
+    const pending = (
+      await restarted.apply(
+        {
+          ...action,
+          itemId: right.id,
+          revision: target.revision,
+          state: 'pending',
+          text: 'Which Ubuntu version?',
+        },
+        scope,
+      )
+    ).item!
+    await expect(
+      restarted.dispatch(
+        { itemId: right.id, revision: pending.revision, requestId: first.id },
+        scope,
+      ),
+    ).rejects.toThrow()
+    expect(
+      (
+        await restarted.dispatch(
+          { itemId: right.id, revision: pending.revision, requestId: second.id },
+          scope,
+        )
+      ).constraints,
+    ).toEqual(['Research only'])
   })
 
   it('keeps unreadable storage intact and limits degraded recall to authorized history', async () => {

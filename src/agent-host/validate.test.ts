@@ -15,6 +15,94 @@ function rejects(run: () => unknown): void {
 }
 
 describe('createValidators', () => {
+  it('validates the owner message on a follow-up approval and preserves ordinary answers', () => {
+    const validate = posix['routines.answerChange']
+    const answer = { sessionId: 's1', entryId: 'e:1', decision: 'confirm' }
+    expect(validate(answer)).toEqual(answer)
+    const bound = { ...answer, followUpMessageId: 'm-1' }
+    expect(validate(bound)).toEqual(bound)
+    for (const value of ['', 1, null, 'a'.repeat(257)]) {
+      rejects(() => validate({ ...answer, followUpMessageId: value }))
+    }
+    rejects(() => validate({ ...bound, decision: 'decline' }))
+  })
+
+  it('validates specialist grants without widening a project, model or budget', () => {
+    const validate = posix['bots.delegation']
+    const base = { botId: 'bot-abc', revision: 0 }
+    const project = { hostId: null, projectPath: '/home/example' }
+    const policy = {
+      categories: ['Reports'],
+      projects: [project],
+      tools: 'none',
+      model: 'm',
+      agentId: 'codex',
+      maxRoles: 2,
+      maxConcurrent: 1,
+      maxDaily: 4,
+      timeLimitMinutes: 30,
+    }
+    const save = { ...base, action: 'save', policy }
+    expect(validate(save)).toEqual(save)
+    for (const patch of [
+      { categories: [] },
+      { categories: ['Reports', 'reports'] },
+      { projects: [{ ...project, level: 'write' }] },
+      { projects: [project, project] },
+      { projects: [{ ...project, hostId: '' }] },
+      { agentId: 'opencode' },
+      { model: null },
+      { tools: 'all' },
+      { maxRoles: 13 },
+      { maxConcurrent: -1 },
+      { maxDaily: 0 },
+      { timeLimitMinutes: 1 },
+      { grantAll: true },
+      { maxConcurrent: 2.5 },
+    ])
+      rejects(() => validate({ ...save, policy: { ...policy, ...patch } }))
+    for (const action of ['pause', 'resume', 'revoke', 'reassign']) {
+      const params = {
+        ...base,
+        action,
+        roleId: 'scope-1',
+        ...(action === 'reassign' ? { targetBotId: 'another' } : {}),
+      }
+      expect(validate(params)).toEqual(params)
+      rejects(() => validate({ ...params, roleId: '' }))
+    }
+    rejects(() => validate({ ...save, revision: 2.3 }))
+    rejects(() => validate({ ...base, action: 'reassign', roleId: 'scope-1' }))
+    rejects(() => validate({ ...base, action: 'clear', policy }))
+    rejects(() => validate({ ...base, action: 'start' }))
+    expect(validate({ ...base, action: 'clear' })).toEqual({ ...base, action: 'clear' })
+  })
+
+  it('requires confirmation and a current row version for Bot task control', () => {
+    const validate = posix['bots.controlTask']
+    const request = { requestId: 'req-abc', updatedAt: 42 }
+    expect(validate({ ...request, action: 'pause' })).toEqual({ ...request, action: 'pause' })
+    expect(validate({ ...request, action: 'take_over', confirmed: true })).toEqual({
+      ...request,
+      action: 'take_over',
+      confirmed: true,
+    })
+    rejects(() => validate({ ...request, action: 'take_over' }))
+    rejects(() => validate({ ...request, action: 'take_over', confirmed: 'true' }))
+    rejects(() => validate({ ...request, updatedAt: undefined, action: 'resume' }))
+    rejects(() => validate({ ...request, action: 'dispatch' }))
+  })
+
+  it('accepts only a bound work session reference and a defined lifecycle action', () => {
+    const validate = posix['sessions.controlBotWork']
+    const params = { botId: 'bot-abc', requestId: 'req-abc', sessionId: 'session', action: 'stop' }
+    expect(validate({ ...params, homeHostId: 'untrusted', projectPath: '/elsewhere' })).toEqual(
+      params,
+    )
+    rejects(() => validate({ ...params, requestId: '' }))
+    rejects(() => validate({ ...params, action: 'push' }))
+  })
+
   it('accepts a full motion avatar on a move and bounds its files by type', () => {
     const id = 'bot-abcdef'
     const hash = 'a'.repeat(40)
@@ -2439,6 +2527,31 @@ describe('comment and direct edit requests', () => {
     rejects(() => posix['artifacts.markSent']({ id, threadIds: ['nope'], sessionId: 's' }))
   })
 
+  it('validates comment identities carried by a prompt and accepts legacy prompts', () => {
+    const threadId = 'thr_01J9Z3K4V5W6X7Y8Z9A0B1C2D3'
+    const content = [{ type: 'text', text: 'Comments' }]
+    expect(posix['sessions.queue']({ sessionId: 's', content })).toEqual({
+      sessionId: 's',
+      content,
+    })
+    const revision = '1'.repeat(32)
+    const delivery = {
+      artifactId: id,
+      threads: [{ id: threadId, revision, commentIds: ['2'.repeat(32)] }],
+    }
+    const request = { sessionId: 's', content: [{ ...content[0], artifactComments: delivery }] }
+    expect(posix['sessions.queue'](request)).toEqual(request)
+    for (const commentIds of [[], [1], ['2'.repeat(32), '2'.repeat(32)]]) {
+      const artifactComments = { ...delivery, threads: [{ id: threadId, revision, commentIds }] }
+      rejects(() =>
+        posix['sessions.queue']({
+          ...request,
+          content: [{ ...content[0], artifactComments }],
+        }),
+      )
+    }
+  })
+
   it('takes a seen version and the versions to compare as version numbers only', () => {
     expect(posix['artifacts.seen']({ id, version: 4 })).toEqual({ id, version: 4 })
     rejects(() => posix['artifacts.seen']({ id, version: 0 }))
@@ -4549,6 +4662,11 @@ describe('worktree requests', () => {
       scope: { level: 'read', web: false },
       bot: botMeta,
     })
+
+    const leaf = { ...botMeta, sourceKind: 'main', coordinated: true }
+    const scoped = { agentId: 'codex', projectPath: '/repo', bot: leaf }
+    expect(posix['sessions.create'](scoped)).toEqual(scoped)
+    rejects(() => posix['sessions.create']({ ...scoped, bot: { ...leaf, coordinated: 'yes' } }))
 
     // Rejects invalid scope, bot.role !== 'work', extra unknown bot fields, or bot + parentId
     rejects(() =>

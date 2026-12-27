@@ -1,5 +1,88 @@
 {
+  "taskUsage": {
+    "title": "任务用量",
+    "loading": "正在读取用量记录…",
+    "noTotal": "暂无可用的 token 用量记录",
+    "recordedTokens": "已记录 {{tokens}} 个 token",
+    "included": "包含 {{count}} 个关联会话。",
+    "partial": "仅统计可用记录。",
+    "missing": "{{count}} 个会话没有用量记录。",
+    "unattributed": "{{count}} 个会话的用量无法归属到此任务。",
+    "offline": "{{count}} 个会话所在的电脑离线。",
+    "hidden": "{{count}} 个会话的用量访问受限。",
+    "unavailable": "电脑无法提供 {{count}} 个会话的用量记录。",
+    "incompleteHistory": "任务历史缺少部分尝试或关联检查。",
+    "scope": "统计关联执行、检查和复核会话的用量。已记录的压缩和返工也计入。主控会话的用量由多个任务共享，单独统计。",
+    "refresh": "刷新用量"
+  },
+  "taskControl": {
+    "group": "已暂停的任务",
+    "actions": {
+      "pause": "暂停任务",
+      "resume": "恢复任务",
+      "cancel": "取消任务",
+      "take_over": "接管"
+    },
+    "states": {
+      "stop_unconfirmed": "尚未确认停止",
+      "paused": "你已暂停",
+      "resume_unconfirmed": "尚未确认恢复。请先重新暂停，再恢复。",
+      "takeover_unconfirmed": "尚未确认接管。请打开会话查看归属。",
+      "taken_over": "你已接管",
+      "cancelled": "你已取消"
+    },
+    "offline": "任务所在电脑离线，暂时无法操作任务。",
+    "confirmTitle": "接管这个任务？",
+    "confirmBody": "Tutti 会停止 Bot 在「{{task}}」上的工作，并把原会话及其对话和文件交给你。此后由你控制这项任务。"
+  },
+  "workDigest": {
+    "cardUnavailable": "找不到对应的卡片。",
+    "title": "工作摘要",
+    "needsYou": "需要你",
+    "results": "已有结果",
+    "resultsToday": "今日结果",
+    "ongoing": "仍在推进",
+    "refer": "在对话中引用",
+    "openCard": "打开卡片",
+    "renameItem": "重命名事项",
+    "moveItem": "移到其他事项",
+    "moveTo": "移到「{{title}}」",
+    "noMoveTarget": "这一页没有可选的其他事项。",
+    "offline": "上次同步的状态",
+    "inConversation_one": "当前对话有 {{count}} 个请求",
+    "inConversation_other": "当前对话有 {{count}} 个请求",
+    "conversationInterrupted": "当前对话已中断",
+    "more_one": "另有 {{count}} 项",
+    "more_other": "另有 {{count}} 项",
+    "taskReference": "{{title}}（任务 {{id}}）",
+    "itemReference": "事项 {{id}}",
+    "status": {
+      "waiting_user": "等你回复",
+      "approval_timeout": "审批已超时",
+      "failed": "任务失败",
+      "delivered": "等你决定如何交付",
+      "running": "正在执行",
+      "received": "正在启动",
+      "queued": "排队中",
+      "paused": "已暂停",
+      "cancelled": "已取消",
+      "expired": "已过期",
+      "waiting_host": "等待电脑上线"
+    }
+  },
   "title": "Bots",
+  "dailyBot": {
+    "title": "日常 Bot",
+    "set": "设为日常 Bot",
+    "clear": "移除日常 Bot 入口",
+    "saved": "已在此设备将 {{name}} 设为日常 Bot。",
+    "saveFailed": "无法在此设备保存日常 Bot 入口。",
+    "open": "打开日常 Bot",
+    "openNamed": "打开日常 Bot {{name}}",
+    "chatWith": "和 {{name}} 对话",
+    "offline": "日常 Bot 的归属电脑当前不可用。",
+    "unavailable": "无法打开日常 Bot 的个人主对话。"
+  },
   "newBot": "新建 Bot",
   "editBot": "编辑 Bot",
   "delete": {
@@ -106,6 +189,7 @@
     "paused": "已暂停"
   },
   "requestStatus": {
+    "paused": "已暂停",
     "received": "已收下",
     "queued": "排队中",
     "waiting_host": "等待电脑上线",
@@ -319,7 +403,7 @@
     "savedToast": "已保存记忆",
     "createdToast": "已记下新记忆",
     "docLayerBadge": "Bot 记忆",
-    "docLayerHint": "{{name}} 的所有对话都会共享这条记忆",
+    "docLayerHint": "这条记忆用于你与 {{name}} 的个人对话",
     "docModeEdit": "编辑",
     "docModePreview": "预览",
     "copy": "复制 Markdown",
@@ -333,6 +417,21 @@
     "searchPlaceholder": "搜 {{name}} 的记忆",
     "clearSearch": "清空搜索",
     "addOne": "记一条",
+    "reviewSuggestion": "查看",
+    "rejectSuggestion": "拒绝",
+    "laterSuggestion": "稍后",
+    "suggestionPreference": "来自你确认过的偏好",
+    "suggestionRuns_one": "{{kind}}建议来自 {{count}} 次已验证的执行",
+    "suggestionRuns_other": "{{kind}}建议来自 {{count}} 次已验证的执行",
+    "suggestionTitle": "查看{{kind}}建议",
+    "suggestionPrivate": "将编辑后的内容保存为此 Bot 的私人记忆。",
+    "suggestionProcedure": "保存私人草稿，创建技能或工作流时可参考。",
+    "suggestionGone": "这条建议已失效，请查看最新建议。",
+    "suggestionKind": {
+      "preference": "偏好",
+      "skill": "技能",
+      "workflow": "工作流"
+    },
     "pendingGroup": "等你点头",
     "savedGroup": "记住的",
     "matchCount_one": "找到 {{count}} 条匹配",
@@ -351,11 +450,11 @@
     "addDetails": "补充内容",
     "editorKeys": "{{mod}}↵ {{action}} · Esc 取消",
     "gone": "这条记忆已不在清单里。",
-    "countShared_one": "{{count}} 条 · 所有对话共用",
-    "countShared_other": "{{count}} 条 · 所有对话共用",
+    "countShared_one": "{{count}} 条 · 仅限你的个人对话",
+    "countShared_other": "{{count}} 条 · 仅限你的个人对话",
     "countShort_one": "{{count}} 条",
     "countShort_other": "{{count}} 条",
-    "sharedByChats": "所有对话共用",
+    "sharedByChats": "仅限你的个人对话",
     "layers": "项目记忆 › Bot 记忆 › 全局",
     "layersShort": "项目 › {{name}} › 全局",
     "layersButton": "记忆层次",
@@ -494,6 +593,23 @@
     "maxGrantLevel": "最高{{level}}",
     "starter1": "汇总近期各项目的进展与待办",
     "starter2": "运行测试并审查近期代码改动"
+  },
+  "oneAssignment": {
+    "create": "新建私人专员并委派一次",
+    "reuse": "委派一次",
+    "askCreate": "<bold>{{proposer}}</bold> 想新建私人专员并委派一次",
+    "askReuse": "<bold>{{proposer}}</bold> 想委派一次",
+    "allow": "仅允许这次",
+    "source": "你的原话",
+    "role": "职责",
+    "project": "资料来源",
+    "noProject": "仅所给材料",
+    "task": "本次任务",
+    "expected": "验收要求",
+    "constraints": "当前限制",
+    "limits": "使用范围",
+    "scope": "专员在自己的工作区接收以上文字，不增加来源项目权限。所选模型只读运行一次，最长 {{minutes}} 分钟。禁用网络和 Tutti 工具。Codex 仍能读取工作区以外的文件。今后的委派仍须授权。",
+    "sent": "已记录给 {{name}} 的委派"
   },
   "changeCard": {
     "title_create": "新建 Bot",
@@ -765,11 +881,97 @@
     "badHandle": "代号只能用小写字母、数字、- 和 _",
     "noAgent": "这台电脑上没有能跑 Bot 的智能体"
   },
+  "delegation": {
+    "title": "专员委派",
+    "granted": "已授权",
+    "off": "未授权",
+    "scope": "主 Bot 可在你的个人主对话中，按授权为专员安排长期职责。项目工作仍由主 Bot 现有的项目工作会话执行。专员在自己的只读工作区接收选定资料。",
+    "sandbox": "Codex 可以读取工作区之外的文件。网络访问、原生插件和远程 MCP 均关闭。",
+    "offline": "重新连接 Bot 的归属电脑后，即可修改授权。",
+    "stale": "授权或已分配角色有更新。请查看最新状态后再修改。",
+    "reloadDraftHint": "重新加载会丢弃尚未保存的修改。",
+    "reloadHint": "重新加载授权，确认哪些修改已经生效。",
+    "reload": "重新加载授权",
+    "setUp": "配置授权",
+    "edit": "编辑授权",
+    "save": "保存授权",
+    "clear": "清除授权",
+    "cancel": "取消",
+    "policySummary": "{{model}} · 最多 {{roles}} 位专员 · 并发 {{concurrent}} 项 · 每 UTC 日启动 {{daily}} 次 · 每项 {{duration}}",
+    "categories": "职责类别",
+    "categoriesHint": "每行填写一个类别。主 Bot 会按任务拟定具体职责。",
+    "categoriesExample": "上游兼容性",
+    "categoriesError": "最多填写 {{count}} 个不重复的类别，每个不超过 {{chars}} 个字符。",
+    "projects": "可提供资料的项目",
+    "loadingProjects": "正在加载已授权项目…",
+    "noProjects": "当前没有可选的已授权项目。你仍可授权无项目的工作。",
+    "projectsError": "无法加载已授权项目。",
+    "retryProjects": "重新加载项目",
+    "projectUnavailable": "{{name}} 当前无法用于此授权。",
+    "removeProject": "移除 {{name}}",
+    "model": "固定模型",
+    "specialists": "专员",
+    "chooseModel": "请选择一个具体的 Codex 模型。",
+    "noAgent": "归属电脑上没有可用的 Codex 智能体。",
+    "tools": "Tutti 工具",
+    "noTools": "无 Tutti 工具",
+    "artifactOnly": "仅创建文档",
+    "limits": "无人值守工作限额",
+    "limitsHint": "限额适用于此 Bot 的全部专员。每日启动次数在 UTC 00:00 重置。",
+    "maxRoles": "专员数量上限",
+    "maxConcurrent": "并发任务数",
+    "maxDaily": "每 UTC 日启动数",
+    "duration": "单项任务时限",
+    "roles": "已分配角色",
+    "usage": "运行中 {{active}} 项 · 今日已启动 {{today}} 项（UTC）",
+    "noRoles": "主 Bot 尚未分配角色。",
+    "runningHint": "这些控制只影响后续委派。要停止正在运行的工作，请打开原任务。",
+    "manageRole": "管理 {{name}}",
+    "pause": "暂停",
+    "resume": "恢复",
+    "reassign": "改派",
+    "revoke": "撤销",
+    "alternative": "选择接手的 Bot",
+    "confirmUnavailable": "请关闭此对话框，查看最新状态后再继续。",
+    "state": {
+      "active": "启用",
+      "paused": "已暂停",
+      "revoked": "已撤销"
+    },
+    "last": {
+      "none": "尚无移交",
+      "pending": "最近移交等待中",
+      "running": "最近移交运行中",
+      "completed": "最近移交已完成",
+      "failed": "最近移交失败",
+      "uncertain": "最近移交未确认"
+    },
+    "confirm": {
+      "clear": {
+        "title": "清除专员授权？",
+        "body": "清除后会阻止后续委派并保留角色历史。要停止正在运行的工作，请打开原任务。"
+      },
+      "revoke": {
+        "title": "撤销 {{name}} 的专员角色？",
+        "body": "撤销后会阻止此角色接收后续委派并保留历史。要停止正在运行的工作，请打开原任务。"
+      },
+      "reassign": {
+        "title": "改派 {{name}} 的专员角色？",
+        "body": "接手的 Bot 会接收后续委派。之前的移交会保留在角色历史中。"
+      }
+    }
+  },
   "coordination": {
     "title": "任务协调与验收",
-    "hint": "在个人对话中为任务指定验收标准，在工作记录中跟进关联事项。",
+    "on": "已开启",
+    "off": "已关闭",
+    "hint": "按验收标准核对任务证据，也可让后续任务等到验收通过再开始。",
+    "cost": "可选的独立复核会使用单独的智能体会话，可能增加模型用量。",
+    "nextStep": "在 Bot 的个人对话中说明要做什么、哪些条件必须通过、需要出示什么证据。然后在任务列表中打开任务，查看验收进度。",
     "unsupported": "请先更新 Bot 所在电脑上的 Tutti，再开启任务协调。",
     "offline": "重新连接 Bot 所在的电脑后即可修改。",
+    "increase": "增加{{label}}",
+    "decrease": "减少{{label}}",
     "maxSupplements": "每个任务最多补证次数",
     "maxRework": "每个任务最多返工次数",
     "batchReports": "合并常规进展报告",
@@ -860,6 +1062,7 @@
     "disabled": "当前为只读。请重新开启任务协调以继续验收，或取消等待中的任务。"
   },
   "items": {
+    "delegations": "专员委派（{{total}}）",
     "title": "长期事项",
     "linked": "关联事项",
     "offline": "重新连接后即可查看事项。",
@@ -1636,6 +1839,7 @@
   "notice": {
     "fromChannel": "{{channel}} 开了一件活",
     "fromWebhook": "Webhook「{{name}}」开了一件活",
+    "followUpResult": "检查已完成 · {{name}}",
     "fromRoutine": "定时任务「{{name}}」开了一件活",
     "asked": "{{who}} 说",
     "askedNoOne": "交代的是",
@@ -1790,6 +1994,34 @@
       "workflow": "工作流",
       "chat": "对话"
     }
+  },
+  "results": {
+    "version": "成果版本 {{revision}}",
+    "reference": "请求 {{requestId}} 的成果版本 {{revision}}",
+    "reportedChecks": "报告中的检查",
+    "artifactVersion": "{{title}} · 版本 {{version}}",
+    "worktree": "工作树 {{branch}} · 尚未确认合并",
+    "unsavedFile": "请先保存或关闭文件中未保存的编辑，再打开报告里的版本。",
+    "roles": {
+      "final": "最终材料",
+      "evidence": "证据文件",
+      "process": "过程文件"
+    },
+    "availability": {
+      "missing": "文件或版本已缺失",
+      "changed": "文件在本次报告后已更改",
+      "unreadable": "无法读取此版本",
+      "too_large": "超出核验上限",
+      "unverified": "无法核验此版本",
+      "offline": "来源电脑已离线"
+    },
+    "checks": {
+      "verified": "已核验报告中的材料。验收仍需审核成果。",
+      "failed": "报告中有检查失败。",
+      "unverified": "验收前请重新核查缺失或已更改的材料。"
+    },
+    "truncated": "部分证据超出了保留的对话轮次或输出上限。",
+    "versionMismatch": "另一台电脑检查的是不同快照。"
   },
   "openTarget": {
     "diffReadOnly": "只读",

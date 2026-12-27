@@ -131,6 +131,7 @@ function BotChangeCard({
   const { t } = useTranslation(['bots', 'session'])
   const { answering, error, away, send } = useAnswering(sessionId)
   const { hostId, name: sessionHostName } = useSessionHost(sessionId)
+  const assignment = entry.assignment
   const preview = useProposedAvatar(hostId, entry.bot.avatar, entry.before?.avatar ?? null)
   const selfName = useHostsStore((s) => s.status?.self.name?.trim() || null)
   const resolveHostName = useResolveHostLabel(hostId)
@@ -154,6 +155,7 @@ function BotChangeCard({
         decision,
         // The work sessions a deleted Bot opened in projects stay with the user.
         ...(entry.action === 'delete' ? { keepSessions: true } : {}),
+        ...(assignment && decision === 'confirm' ? { assignmentKey: assignment.key } : {}),
       }),
     )
     if (sent && decision === 'confirm') setDoing(true)
@@ -162,8 +164,12 @@ function BotChangeCard({
 
   const isCreate = entry.action === 'create'
   const isDelete = entry.action === 'delete'
-  const title = t(`bots:changeCard.title_${entry.action}`)
-  const confirmLabel = t(`bots:changeCard.confirm_${entry.action}`)
+  const title = assignment
+    ? t(isCreate ? 'bots:oneAssignment.create' : 'bots:oneAssignment.reuse')
+    : t(`bots:changeCard.title_${entry.action}`)
+  const confirmLabel = assignment
+    ? t('bots:oneAssignment.allow')
+    : t(`bots:changeCard.confirm_${entry.action}`)
   // A Bot's chat or work session asks as the Bot, any other session as its agent.
   const proposerName = proposerBot?.name ?? entry.proposer?.botName ?? asker
   const homeHostLabel = sessionHostName ?? selfName ?? t('bots:thisComputer')
@@ -195,7 +201,7 @@ function BotChangeCard({
   const widerGrantIndices = new Set(entry.proposer?.widerGrantIndices ?? [])
   const proposerAvatar = proposerBot?.avatar ?? entry.proposer?.avatar
 
-  const canPrefill = entry.bot.avatar.kind !== 'pack'
+  const canPrefill = !assignment && entry.bot.avatar.kind !== 'pack'
   const openEditFirst = () => {
     if (!canPrefill) return
     openBotEditor(null, {
@@ -362,6 +368,7 @@ function BotChangeCard({
         <PermissionRequest
           className={cn(
             'ks-permission ks-settings-card ks-routine-card',
+            assignment && 'ks-permission--explicit',
             isDelete && 'ks-routine-card--danger',
           )}
           agent={{
@@ -423,11 +430,15 @@ function BotChangeCard({
                 <Trans
                   ns="bots"
                   i18nKey={
-                    isCreate
-                      ? 'changeCard.proposeCreate'
-                      : isDelete
-                        ? 'changeCard.proposeDelete'
-                        : 'changeCard.proposeUpdate'
+                    assignment
+                      ? isCreate
+                        ? 'oneAssignment.askCreate'
+                        : 'oneAssignment.askReuse'
+                      : isCreate
+                        ? 'changeCard.proposeCreate'
+                        : isDelete
+                          ? 'changeCard.proposeDelete'
+                          : 'changeCard.proposeUpdate'
                   }
                   values={{ proposer: proposerName }}
                   components={{ bold: <b /> }}
@@ -466,7 +477,44 @@ function BotChangeCard({
                   </div>
                 </div>
               </div>
-              {isCreate ? (
+              {assignment ? (
+                <dl className="kbh-facts">
+                  <dt>{t('bots:changeCard.fieldAgentShort')}</dt>
+                  <dd className="wrap-anywhere">{agentLabel(entry.bot)}</dd>
+                  <dt>{t('bots:oneAssignment.source')}</dt>
+                  <dd className="whitespace-pre-wrap wrap-anywhere">{assignment.job.ownerQuote}</dd>
+                  <dt>{t('bots:oneAssignment.role')}</dt>
+                  <dd className="wrap-anywhere">
+                    {assignment.job.category} · {assignment.job.responsibility}
+                  </dd>
+                  <dt>{t('bots:oneAssignment.project')}</dt>
+                  <dd className="wrap-anywhere">
+                    {assignment.job.project
+                      ? (assignment.job.project.hostId
+                          ? resolveHostName(assignment.job.project.hostId) ||
+                            assignment.job.project.hostId
+                          : homeHostLabel) +
+                        ' · ' +
+                        assignment.job.project.projectPath
+                      : t('bots:oneAssignment.noProject')}
+                  </dd>
+                  <dt>{t('bots:oneAssignment.task')}</dt>
+                  <dd className="whitespace-pre-wrap wrap-anywhere">{assignment.job.task}</dd>
+                  <dt>{t('bots:oneAssignment.expected')}</dt>
+                  <dd className="whitespace-pre-wrap wrap-anywhere">{assignment.job.expected}</dd>
+                  {assignment.constraints.length > 0 && (
+                    <>
+                      <dt>{t('bots:oneAssignment.constraints')}</dt>
+                      <dd className="whitespace-pre-wrap wrap-anywhere">
+                        {assignment.constraints.join('\n')}
+                      </dd>
+                    </>
+                  )}
+                  <dt>{t('bots:oneAssignment.limits')}</dt>
+                  <dd>{t('bots:oneAssignment.scope', { minutes: assignment.minutes })}</dd>
+                  {isCreate && entry.bot.roleMarkdown ? role(entry.bot.roleMarkdown) : null}
+                </dl>
+              ) : isCreate ? (
                 <dl className="kbh-facts">
                   <dt>{t('bots:changeCard.fieldAgentShort')}</dt>
                   <dd>
@@ -576,7 +624,9 @@ function BotChangeLine({ entry, className }: { entry: Entry; className?: string 
   const done = outcome.kind === 'done'
   const botName = done ? (outcome.botName ?? entry.bot.name) : entry.bot.name
   const text = done
-    ? t(`changeCard.done_${entry.action}`, { name: botName })
+    ? entry.assignment
+      ? t('oneAssignment.sent', { name: botName })
+      : t(`changeCard.done_${entry.action}`, { name: botName })
     : outcome.kind === 'failed'
       ? outcome.reason
         ? t(`changeCard.failed_${outcome.reason}`, {

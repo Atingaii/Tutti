@@ -12,6 +12,12 @@
     "cancelled": "已取消"
   },
   "drawing": {
+    "timedOut": "生成图片超时",
+    "network": "无法连接图片服务",
+    "credits": "可用额度不足",
+    "none": "{{count}} 张图片都未生成",
+    "details": "查看步骤",
+    "showAll": "查看全部 {{count}} 张图片",
     "make": "生成图片",
     "making": "正在生成图片",
     "made_other": "生成了 {{count}} 张图片",

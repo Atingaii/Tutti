@@ -963,6 +963,35 @@ describe('the host files', () => {
     })
   })
 
+  it('keeps valid delivery metadata on the original ticket and drops malformed identities', () => {
+    const artifactComments = {
+      artifactId: 'art_01J9Z3K4V5W6X7Y8Z9A0B1C2D3',
+      threads: [
+        {
+          id: 'thr_01J9Z3K4V5W6X7Y8Z9A0B1C2D3',
+          revision: '1'.repeat(32),
+          commentIds: ['2'.repeat(32)],
+        },
+      ],
+    }
+    const text = { type: 'text' as const, text: 'Review it' }
+    const plain = { id: 'q1', at: 1, content: [text] }
+    const delivered = { ...plain, id: 'q2', content: [{ ...text, artifactComments }] }
+    const malformed = {
+      ...plain,
+      id: 'q3',
+      content: [{ ...text, artifactComments: { ...artifactComments, threads: [] } }],
+    }
+    expect(
+      parseSessionsFile({
+        sessions: [{ ...session, queue: [plain, delivered, malformed] }],
+      }),
+    ).toEqual({
+      version: 1,
+      sessions: [{ ...session, queue: [plain, delivered, { ...plain, id: 'q3' }] }],
+    })
+  })
+
   it("keeps a queued message's comment summary, dropping one that does not read", () => {
     const item = { id: 'q1', content: [{ type: 'text' as const, text: '> a\n\nb' }], at: 1 }
     const queued: SessionRecord = {

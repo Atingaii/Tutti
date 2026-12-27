@@ -7,6 +7,7 @@ import {
   DOWNLOADS,
   RELEASES,
   installedVersions,
+  releaseSources,
   resolveReleaseSources,
   update,
   type UpdateDeps,
@@ -56,6 +57,19 @@ describe('kettu update', () => {
   it('recognizes the stable macOS install path', () => {
     const versions = path.join('/Users/alice', '.local', 'share', 'kettu', 'versions')
     expect(installedVersions(path.join(versions, 'current', 'daemon'))).toBe(versions)
+  })
+
+  it('verifies the release at a pinned mirror with a trailing slash', async () => {
+    const mirror = 'https://mirror.example/releases'
+    const releases = resolveReleaseSources(` ${mirror}/// `, {
+      cloudEnabled: false,
+      source: 'github',
+    })
+    expect(releaseSources(`${mirror}/`)).toEqual(releases)
+    const t = run({ [mirror]: place(signed()) }, releases)
+    await expect(t.done).resolves.toBe(0)
+    expect(t.requests[0]).toBe(`${mirror}/latest`)
+    expect(t.installs[0]?.env[CHECKSUMS_ENV]).toBe(SUMS)
   })
 
   it('runs the install script with the checksums it verified, pinned to the version', async () => {

@@ -263,7 +263,18 @@
 .kbf[data-rest] :is(.kbf__dot, .kbf-mark__ping) {
   animation-name: none !important;
 }
-:root:is([data-page-hidden], [data-window-blurred]) .kbf * {
+:root:is([data-page-hidden], [data-window-blurred])
+  .kbf
+  :where(
+    .kbf__a,
+    .kbf__dot,
+    .kbf__glow,
+    .kbf__look,
+    .kbf__loop,
+    .kbf-mark,
+    .kbf-mark__ping,
+    [data-turn-dots]
+  ) {
   animation-play-state: paused !important;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1067,29 +1078,34 @@
   }
 }
 
-/* A pack without motion data still gets a short reaction on each change of state.
-   Keep the surrounding tile and status mark still and never expose the image edge. */
+/* Live portraits include pictures saved before packs had motion data. Market samples
+   only preview a gesture. The tile and status mark stay still in both cases. */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion='always']) img[data-avatar-pose] {
+  :root:not([data-reduce-motion='always']) [data-avatar-pose] {
     animation: kba-settle calc(1.8s * var(--motion-scale)) ease-in-out;
   }
-  :root:not([data-reduce-motion='always']) img[data-avatar-pose='working'] {
+  :root:not([data-reduce-motion='always']) [data-avatar-pose='working'] {
     animation-name: kba-nod;
     animation-duration: calc(1.3s * var(--motion-scale));
     animation-iteration-count: 2;
   }
-  :root:not([data-reduce-motion='always']) img[data-avatar-pose='needs'] {
+  :root:not([data-reduce-motion='always']) span[data-avatar-pose='working'] {
+    animation-duration: calc(2.2s * var(--motion-scale));
+    animation-iteration-count: infinite;
+  }
+  :root:not([data-reduce-motion='always']) [data-avatar-pose='needs'] {
     animation-name: kba-look;
     animation-duration: calc(0.9s * var(--motion-scale));
   }
-  :root:not([data-reduce-motion='always']) img[data-avatar-pose='paused'] {
-    animation: none;
-  }
-  :root:not([data-reduce-motion='always']) img[data-avatar-pose='done'] {
+  :root:not([data-reduce-motion='always']) [data-avatar-pose='done'] {
     animation-name: kba-cheer;
     animation-duration: calc(0.8s * var(--motion-scale));
   }
-  :root:is([data-page-hidden], [data-window-blurred]) img[data-avatar-pose] {
+  :root:not([data-reduce-motion='always']) [data-avatar-pose='paused'],
+  :root:not([data-reduce-motion='always']) [data-avatar-pose][data-rest] {
+    animation: none;
+  }
+  :root:is([data-page-hidden], [data-window-blurred]) [data-avatar-pose] {
     animation-play-state: paused !important;
   }
 }

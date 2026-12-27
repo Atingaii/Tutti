@@ -137,6 +137,7 @@ export function SessionView({
   archivedBar,
   awayBar,
   lockedBar,
+  aboveComposer,
 }: {
   sessionId: string
   /** A top bar of the page that holds the session, such as a Bot's, in place of its own. */
@@ -147,6 +148,7 @@ export function SessionView({
   awayBar?: ReactNode
   /** The composer's place while the page holding the session takes no messages, such as a paused Bot's. */
   lockedBar?: ReactNode
+  aboveComposer?: ReactNode
 }) {
   const { t } = useTranslation('session')
   const pane = usePane()
@@ -230,6 +232,7 @@ export function SessionView({
       archivedBar={archivedBar}
       awayBar={awayBar}
       lockedBar={lockedBar}
+      aboveComposer={aboveComposer}
     />
   )
 }
@@ -240,12 +243,14 @@ function SessionBody({
   archivedBar,
   awayBar,
   lockedBar,
+  aboveComposer,
 }: {
   summary: SessionSummary
   header?: ReactNode
   archivedBar?: ReactNode
   awayBar?: ReactNode
   lockedBar?: ReactNode
+  aboveComposer?: ReactNode
 }) {
   const { t } = useTranslation(['session', 'common', 'control'])
   const sessionId = summary.id
@@ -1064,6 +1069,7 @@ function SessionBody({
             >
               <div className="ks-composer-gutter__inner flex min-h-0 flex-col px-8 pb-6">
                 <div className="ks-composer-column mx-auto flex min-h-0 w-full max-w-(--thread-column) flex-col gap-2">
+                  {aboveComposer}
                   {!takesMessages &&
                     (stateRow || hasSessionSshForwards || hasPendingInterSession) && (
                       <ComposerTray
@@ -1326,10 +1332,12 @@ function usePermissionKeys(
       const enter = event.key === 'Enter' && !confirm
       const n = Number(event.key)
       if (!enter && !confirm && (!Number.isInteger(n) || n < 1 || n > NUMBERED)) return
-      if (event.defaultPrevented || event.isComposing) return
-      if (enter && handlesEnter(event.target)) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      // A protected card retargets key events to its shadow host. Let the focused control act.
+      const path = event.composedPath()
+      if (path.some(handlesEnter)) return
       if (
-        isEditable(event.target) ||
+        path.some(isEditable) ||
         isSessionOverlayOpen(containerRef.current) ||
         readDraft(sessionId).trim()
       ) {
@@ -1374,10 +1382,11 @@ function useEscapeToCancel({
       // 处于视频等 HTML 全屏态时，首次按 Esc 仅用于退出全屏，不取消会话或拒绝审批卡。
       if (document.fullscreenElement) return
       if (isSessionOverlayOpen(containerRef.current)) return
-      const target = event.target
       // The composer handles its own Esc; other fields keep theirs.
-      if (isEditable(target)) return
+      const path = event.composedPath()
+      if (path.some(isEditable) || event.isComposing || event.keyCode === 229) return
       if (firstWaiting(sessionId)) {
+        if (path.some(handlesEnter)) return
         event.preventDefault()
         pressWaitingCard(sessionId, 'escape')
         return

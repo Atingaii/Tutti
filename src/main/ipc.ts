@@ -120,7 +120,7 @@ import type { SignIns } from './browser/signins/service'
 import { offerUrl, signInChoice, signInRequest, signInSite } from './browser/signins/validate'
 import { defaultBrowser } from './default-browser'
 import { debugStatus, prepareRelaunch } from './debug-mode'
-import { Editors } from './editors'
+import type { Editors } from './editors'
 import { sendEvent } from './events'
 import {
   deviceIdArg,
@@ -171,7 +171,7 @@ import type { ToggleWindowShortcutStatus } from '@shared/shortcuts'
 import type { MarketKeys } from './market-keys'
 import { computerAppIcon, computerUseStatus, requestComputerPermission } from './computer-use'
 import { fullDiskAccessStatus, openFullDiskAccessSettings, startKettuAppDrag } from './file-access'
-import { framesSettled, isRevoked } from './subframes'
+import { afterFramesSettle, isRevoked } from './subframes'
 import { systemNameForRun } from './system-name'
 import type { TerminalHost } from './terminal-host'
 import { saveCapture } from './device-captures'
@@ -208,6 +208,7 @@ const actionLog = createLogger('action')
 
 export interface IpcDeps {
   settings: SettingsStore
+  editors: Editors
   account: Account
   accountBase: string
   accountFetch: ShortPairingFetch
@@ -278,6 +279,7 @@ interface Caller {
  * main.
  */
 export function isTrusted(event: IpcMainInvokeEvent | IpcMainEvent): boolean {
+  if (event.sender.isDestroyed()) return false
   const frame = event.senderFrame
   return (
     frame !== null &&
@@ -335,15 +337,17 @@ export function registerWindowReloadIpc(reloadWindow: (window: BrowserWindow) =>
 }
 
 /**
- * Runs `run` with `isTrusted`, at once, or while a frame of the page is pending, once every frame
- * has committed. Held calls and messages start in the order they came, before any that come after.
+ * Checks trust once the page's pending frames settle. A held request loses trust when its document
+ * goes away. While no frames are pending, the check runs at once.
  */
 export function whenSettled<T>(
   event: IpcMainInvokeEvent | IpcMainEvent,
   run: (trusted: boolean) => T,
 ): T | Promise<T> {
-  const settling = framesSettled(event.sender)
-  return settling ? settling.then<T>(() => run(isTrusted(event))) : run(isTrusted(event))
+  const held = afterFramesSettle(event.sender, (currentDocument) =>
+    run(currentDocument && isTrusted(event)),
+  )
+  return held ?? run(isTrusted(event))
 }
 
 // What the menu bar panel's page may call: the reads it shares with the window, its host port and
@@ -407,10 +411,11 @@ function on<C extends keyof IpcSendContract>(
   handler: (event: IpcMainEvent, ...args: unknown[]) => void,
 ): void {
   ipcMain.on(channel, (event, ...args: unknown[]) => {
-    void whenSettled(event, (trusted) => {
+    const held = whenSettled(event, (trusted) => {
       if (trusted && mayUse(event, channel)) handler(event, ...args)
       else log.warn(`Rejected "${channel}" message from untrusted sender`)
     })
+    if (held) void held.catch((error: unknown) => log.error(`Failed "${channel}" message`, error))
   })
 }
 
@@ -847,6 +852,7 @@ export async function openSessionBrowserLink(
 
 export function registerIpcHandlers({
   settings,
+  editors,
   account,
   accountBase,
   accountFetch,
@@ -1231,7 +1237,6 @@ export function registerIpcHandlers({
   // Opens an existing local regular file in its default app after validating it is not a folder or executable.
   handle('shell:open-file', 1, (_, target) => openLocalFile(target))
 
-  const editors = new Editors({ file: join(app.getPath('userData'), 'editors.json') })
   handle('editors:list', 0, () => editors.list())
   handle('editors:open', 2, (_, editorId, target) => editors.open(editorId, target))
   handle('editors:choose', 1, ({ window }, target) => editors.choose(window, target))

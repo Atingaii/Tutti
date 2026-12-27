@@ -97,7 +97,28 @@ export interface RequestCache {
   written: number
 }
 
+// Older clients can already apply a suffix replacement. Keep later calls, notices and user
+// input at their original positions in storage, without replaying their host-side effects.
+export function retractionPatches(thread: ThreadState, ids: readonly string[]): Patch[] {
+  const removed = new Set(
+    ids.filter((id) => {
+      const entry = thread.byId[id]
+      return entry?.kind === 'thought' || (entry?.kind === 'agent' && !entry.attachments.length)
+    }),
+  )
+  if (!removed.size) return []
+  const first = thread.order.findIndex((id) => removed.has(id))
+  if (first < 0) return []
+  const patches: Patch[] = [{ op: 'thread.truncate', id: thread.order[first]! }]
+  for (let i = first + 1; i < thread.order.length; i++) {
+    const id = thread.order[i]!
+    if (!removed.has(id)) patches.push({ op: 'entry.add', entry: thread.byId[id]! })
+  }
+  return patches
+}
+
 export type MapperEffect =
+  | { kind: 'retract'; ids: string[] }
   | {
       kind: 'subagent'
       /** The agent's own id for the subagent's session. */

@@ -1603,10 +1603,8 @@ li[data-row-exit='dust'] > * {
 .tutti-host-body {
   display: flex;
   flex-direction: column;
+  gap: 6px;
   margin-top: var(--tutti-side-row-gap);
-}
-.tutti-host-body > * + * {
-  margin-top: 6px;
 }
 .tutti-host-pins,
 .tutti-host-projects {
@@ -1716,8 +1714,8 @@ li[data-row-exit='dust'] > * {
 .ui-as-app[data-collapsed] .tutti-pg-ungroup-drop {
   display: none;
 }
-.ui-as-app[data-collapsed] .tutti-host-body > * + * {
-  margin-top: 0;
+.ui-as-app[data-collapsed] .tutti-host-body {
+  gap: 0;
 }
 .ui-as-app[data-collapsed] .tutti-pg-body {
   padding-left: 0;
@@ -6673,7 +6671,7 @@ li[data-row-exit='dust'] > * {
 
 /* Settings › Appearance › Sidebar: the pages, each a shorter row dragged by its handle in front.
    The list wraps its rows, so the hairline before each is drawn here. */
-:is(.tutti-settings, .tutti-sd) .k-sort-rows > * + * > .k-row,
+:is(.tutti-settings, .tutti-sd) .k-sort-rows > :where(.k-sort-row:not(:first-child)) > .k-row,
 :is(.tutti-settings, .tutti-sd) .ui-sg-card > * + .k-sort-rows > :first-child > .k-row {
   box-shadow: inset 0 0.5px 0 var(--line);
 }
@@ -10264,6 +10262,9 @@ li[data-row-exit='dust'] > * {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .tutti-composer .ui-ccc__menu {
+    transition: none !important;
+  }
   .tutti-composer[data-attention] > .ui-ccc .ui-ccc__write {
     animation: none;
   }

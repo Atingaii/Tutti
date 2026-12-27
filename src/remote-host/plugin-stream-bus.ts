@@ -165,12 +165,16 @@ function tier2RouteKey(pluginId: string, channel: string): string {
   return `${pluginId}\0${channel}`
 }
 
+interface CancellableTier2MessageChannel extends Tier2MessageChannel {
+  send(message: unknown, signal?: AbortSignal): Promise<void>
+}
+
 /** 将底层 `MuxStream` 包装为强制执行 `<= 256 KiB` 上限的 Tier 2 轻量消息通道。 */
 function wrapTier2Channel(
   pluginId: string,
   channel: string,
   stream: MuxStream,
-): Tier2MessageChannel {
+): CancellableTier2MessageChannel {
   const decoder = new Tier2MessageDecoder()
   const pendingMessages: unknown[] = []
   const messageListeners = new Set<(message: unknown) => void>()
@@ -228,9 +232,9 @@ function wrapTier2Channel(
       return closed || stream.closed
     },
     done: stream.done,
-    async send(message: unknown): Promise<void> {
+    async send(message: unknown, signal?: AbortSignal): Promise<void> {
       const encoded = encodeTier2Message(message)
-      await stream.write(encoded)
+      await stream.write(encoded, signal ? { signal } : undefined)
     },
     onMessage(listener: (message: unknown) => void): () => void {
       messageListeners.add(listener)
@@ -962,7 +966,7 @@ export class PluginStreamBus {
     hostId: string,
     channel: string,
     options: OpenPluginStreamOptions = {},
-  ): Promise<Tier2MessageChannel> {
+  ): Promise<CancellableTier2MessageChannel> {
     const stream = await this.openStream(callerPluginId, hostId, channel, options)
     return wrapTier2Channel(callerPluginId, channel, stream)
   }

@@ -14,11 +14,15 @@ import { Spinner } from '@renderer/components/ui/spinner'
 import { fullTime } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
 import { onHost } from '@renderer/lib/host-paths'
-import { openBotTask, setBotPanelOverlay } from '@renderer/stores/bot-panel'
+import {
+  openBotCoordinationSettings,
+  openBotTask,
+  setBotPanelOverlay,
+} from '@renderer/stores/bot-panel'
 import { useBotsStore } from '@renderer/stores/bots'
 import { useResolvedHostLabel } from '@renderer/stores/hosts'
 import { revealMessage } from '@renderer/stores/reveal'
-import { openBotManage, openSession } from '@renderer/stores/view'
+import { openSession } from '@renderer/stores/view'
 import { BotItemDisclosure } from './bot-item-disclosure'
 import { usePersonalBotChat } from './bot-page-model'
 import { RequirementsEditor } from './bot-requirements-editor'
@@ -117,6 +121,10 @@ function Round({
             })
           : t('review.noProof')}
       </p>
+      {proof?.result && (
+        <p className="text-secondary">{t(`results.checks.${proof.result.state}`)}</p>
+      )}
+      {proof?.coverage && <p className="text-warning">{t('results.truncated')}</p>}
       {secondary && (
         <p
           title={secondary.proof?.version}
@@ -127,7 +135,11 @@ function Round({
                 host: verifier,
                 version: versionLabel(secondary.proof.version),
               })
-            : t('review.awaitingVerification', { host: verifier })}
+            : secondary.unavailable === 'version_mismatch'
+              ? t('results.versionMismatch')
+              : secondary.unavailable === 'truncated'
+                ? t('results.truncated')
+                : t('review.awaitingVerification', { host: verifier })}
         </p>
       )}
       <ol className="grid gap-2">
@@ -245,8 +257,13 @@ function Acceptance({
   const reviewer = bot.coordination?.reviewer
   const reviewHere =
     supportsReview(reviewer) && !request.workspace && acceptance.proof?.hostId === null
-  const failed = acceptance.criteria.some((c) => c.required && c.outcome === 'failed')
-  const missing = acceptance.criteria.some((c) => c.required && c.outcome === 'unverified')
+  const failed =
+    acceptance.proof?.result?.state === 'failed' ||
+    acceptance.criteria.some((c) => c.required && c.outcome === 'failed')
+  const missing =
+    acceptance.proof?.result?.state === 'unverified' ||
+    !!acceptance.proof?.coverage ||
+    acceptance.criteria.some((c) => c.required && c.outcome === 'unverified')
   const enabled = {
     supplement: canSend && missing && supplements < maxSupplements,
     rework: canSend && failed && reworks < maxRework,
@@ -467,7 +484,7 @@ export default function BotTaskReview({
           {!bot.coordination?.enabled && (
             <div>
               <p>{t('review.disabled')}</p>
-              <Button size="xs" variant="link" onClick={() => openBotManage(bot.id)}>
+              <Button size="xs" variant="link" onClick={() => openBotCoordinationSettings(bot.id)}>
                 {t('coordination.title')}
               </Button>
             </div>

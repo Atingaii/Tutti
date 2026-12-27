@@ -8,7 +8,6 @@ import { pathToFileURL } from 'node:url'
 import { app, type BrowserWindow, dialog, shell } from 'electron'
 import { ARTIFACT_ENTRY } from '@shared/artifact-files'
 import { CANVAS_FILE } from '@shared/canvas-doc'
-import { isImagePath } from '@shared/artifact-document'
 import {
   type ArtifactExportFormat,
   type ArtifactTypeInfo,
@@ -139,9 +138,8 @@ export class ArtifactFiles {
   }
 
   /**
-   * `artifact:export-as`: a typed version in one of its type's formats, `make` converting it once
-   * the user chose where: one file, or a folder for Markdown with pictures. The path written;
-   * false when cancelled.
+   * `artifact:export-as`: a typed version in one of its type's formats. Convert Markdown before
+   * choosing a file or folder so the dialog matches its output. Returns false when cancelled.
    */
   async exportAs(
     window: BrowserWindow | null,
@@ -161,7 +159,8 @@ export class ArtifactFiles {
     const type = found.type
     if (!isExportFormat(type.name, format)) throw new Error('Not a format this type exports to')
     const name = safeName(found.title, wanted.id)
-    const folder = format === 'md' && found.files.some((file) => isImagePath(file.path))
+    const markdownFiles = format === 'md' ? await make(wanted, type, format) : null
+    const folder = markdownFiles !== null && markdownFiles.length > 1
     const extension = EXPORT_EXTENSIONS[format]
     const options: Electron.SaveDialogOptions = folder
       ? {
@@ -176,7 +175,7 @@ export class ArtifactFiles {
       ? await dialog.showSaveDialog(window, options)
       : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return false
-    const files = await make(wanted, type, format)
+    const files = markdownFiles ?? (await make(wanted, type, format))
     if (!folder) {
       await writeExportFileAtomic(result.filePath, files[0]!.bytes)
       return result.filePath

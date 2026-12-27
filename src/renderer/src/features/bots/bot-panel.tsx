@@ -51,6 +51,7 @@ import {
   botChats,
   botQueueKey,
   botRequestChatSession,
+  botTaskControlActions,
   holdsBotSlot,
   type BotChat,
   type BotHostTarget,
@@ -76,13 +77,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { basename, clockTime, monthDay, shortAgo, shortDuration } from '@renderer/lib/format'
-import { botHost, errorMessage, host } from '@renderer/lib/host'
+import { botHost, errorMessage, host, hostAt } from '@renderer/lib/host'
 import { hostOfPath, onHost } from '@renderer/lib/host-paths'
 import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
 import { agentName } from '@renderer/stores/agents'
 import {
   closeBotMemoryDoc,
+  openBotCoordinationSettings,
   setBotPanelView,
   setBotRecord,
   takeBotFileFocus,
@@ -102,8 +104,13 @@ import { useTasksStore } from '@renderer/stores/tasks'
 import { openBotManage, openSession, openTask } from '@renderer/stores/view'
 import { CancelTaskDialog } from '@renderer/features/tasks/task-menu'
 import { BotAvatar } from './bot-avatar'
+import { BotItemDisclosure } from './bot-item-disclosure'
 import { useBotLastSync } from './bot-last-sync'
-import { useBotChannels } from './bot-page-model'
+import { useBotChannels, usePersonalBotChat } from './bot-page-model'
+import { BotResultMaterials, BotResultMetadata } from './bot-result-metadata'
+import { BotTaskControls } from './bot-task-controls'
+import { useTaskWorkerOffline } from './use-task-worker-offline'
+import { BotTaskUsage } from './bot-task-usage'
 import {
   BotMemoryFooter,
   BotMemorySection,
@@ -143,6 +150,7 @@ import {
   hasUndeliveredWorktree,
   isInterruptedWaitingRequest,
   isMissingSessionFailure,
+  isOwnerTask,
   isReleasedRequest,
   needsCleanupConfirm,
   type BotDeliveryOutcome,
@@ -217,6 +225,7 @@ export function BotProfileColumn({
 }) {
   const { t } = useTranslation('bots')
   const view = useBotPanelStore((s) => s.view[bot.id] ?? 'tasks')
+  const personal = usePersonalBotChat(bot.id)
   const focus = useBotPanelStore((s) => (s.focus?.botId === bot.id ? s.focus : null))
   const [tasksPage, setTasksPage] = useState<TasksPage>(() => focusPage(focus) ?? { kind: 'list' })
   const [seenFocus, setSeenFocus] = useState(focus)
@@ -645,20 +654,42 @@ export function BotProfileColumn({
               </div>
 
               <div className="kbp-body-inner">
+                {view === 'tasks' && personal && bot.coordinationSupported && !offlineHost && (
+                  <button
+                    type="button"
+                    data-bot-coordination-entry=""
+                    className="focus-ring flex min-h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-small text-secondary hover:bg-hover hover:text-primary"
+                    onClick={() => openBotCoordinationSettings(bot.id)}
+                  >
+                    <span>{t('coordination.title')}</span>
+                    <span className="flex shrink-0 items-center gap-1 text-tertiary">
+                      <span>
+                        {t(bot.coordination?.enabled ? 'coordination.on' : 'coordination.off')}
+                      </span>
+                      <Glyph icon={ArrowRight01Icon} size={12} />
+                    </span>
+                  </button>
+                )}
                 {view === 'tasks' ? (
-                  <TaskGroups
-                    bot={bot}
-                    lists={lists}
-                    needsYou={needsYou}
-                    notDoneCount={visibleNotDone.length}
-                    extras={extras}
-                    now={now}
-                    offline={offlineHost}
-                    todayOpen={todayOpen}
-                    onToggleToday={() => setTodayOpen((prev) => !prev)}
-                    onOpen={(id) => setTasksPage({ kind: 'task', id })}
-                    actions={actions}
-                  />
+                  <>
+                    {personal && bot.coordination?.enabled && (
+                      <BotItemDisclosure bot={bot} offline={!!offlineHost} />
+                    )}
+                    <TaskGroups
+                      bot={bot}
+                      digest={personal && bot.coordination?.enabled === true}
+                      lists={lists}
+                      needsYou={needsYou}
+                      notDoneCount={visibleNotDone.length}
+                      extras={extras}
+                      now={now}
+                      offline={offlineHost}
+                      todayOpen={todayOpen}
+                      onToggleToday={() => setTodayOpen((prev) => !prev)}
+                      onOpen={(id) => setTasksPage({ kind: 'task', id })}
+                      actions={actions}
+                    />
+                  </>
                 ) : view === 'memory' ? (
                   <BotMemorySection bot={bot} proposals={proposals ?? []} />
                 ) : (
@@ -806,7 +837,18 @@ function useTaskActions(
   return {
     busy,
     restart: (request) => act(request.id, () => retryPending(request.id)),
-    cancel: (request) => act(request.id, () => cancelRequest(request.id)),
+    cancel: (request) =>
+      act(request.id, () =>
+        bot.coordination?.enabled &&
+        request.sessionId &&
+        botTaskControlActions(request).includes('pause')
+          ? hostAt(botHome, 'bots.controlTask', {
+              requestId: request.id,
+              updatedAt: request.updatedAt,
+              action: 'cancel',
+            })
+          : cancelRequest(request.id),
+      ),
     cleanup: (items, onDone) => {
       const ids = items.map((item) => item.id)
       if (ids.length === 0) return
@@ -889,6 +931,7 @@ function useTaskActions(
 
 function TaskGroups({
   bot,
+  digest,
   lists,
   needsYou,
   notDoneCount,
@@ -901,6 +944,7 @@ function TaskGroups({
   actions,
 }: {
   bot: BotView
+  digest: boolean
   lists: ReturnType<typeof botTaskLists>
   needsYou: BotNeedsYouAggregation
   notDoneCount: number
@@ -943,6 +987,7 @@ function TaskGroups({
     { key: 'running', title: t('tasks.groups.running'), items: rows(lists.running, 'running') },
     { key: 'queued', title: t('tasks.groups.queued'), items: rows(lists.queued, 'queued') },
     { key: 'host', title: t('tasks.groups.host'), items: rows(lists.host, 'host') },
+    { key: 'paused-tasks', title: t('taskControl.group'), items: rows(lists.paused, null) },
     { key: 'paused', title: t('tasks.groups.paused'), items: rows([], 'paused') },
   ]
 
@@ -970,6 +1015,23 @@ function TaskGroups({
   const shownActive = activeGroups.filter((group) => group.items.length > 0)
   const isIdle = needsYou.items.length === 0 && shownActive.length === 0
   const busyAll = actions.busy === 'archive-all'
+  const results = today.length > 0 && (
+    <div className="kbp-grp-v">
+      <button
+        type="button"
+        className="kbp-grp-v__h kbp-grp-v__toggle"
+        aria-expanded={todayOpen}
+        onClick={onToggleToday}
+      >
+        <span>{t(digest ? 'workDigest.resultsToday' : 'tasks.groups.today')}</span>
+        <em>{today.length}</em>
+        <span className="kbp-grp-v__chev" aria-hidden>
+          <Glyph icon={todayOpen ? ArrowDown01Icon : ArrowRight01Icon} size={14} />
+        </span>
+      </button>
+      {todayOpen && today.map((item) => <div key={item.key}>{item.node}</div>)}
+    </div>
+  )
 
   return (
     <>
@@ -988,7 +1050,7 @@ function TaskGroups({
       {needsYou.items.length > 0 && (
         <div className="kbp-grp-v" data-bot-needs-you="">
           <div className="kbp-grp-v__h" data-tone="fox">
-            <span>{t('tasks.groups.you')}</span>
+            <span>{t(digest ? 'workDigest.needsYou' : 'tasks.groups.you')}</span>
             <em>{needsYou.total}</em>
             {!offline && needsYou.dismissibleRequestIds.length > 0 && (
               <button
@@ -1075,6 +1137,10 @@ function TaskGroups({
         </div>
       )}
 
+      {digest && results}
+      {digest && shownActive.some((group) => group.key !== 'paused') && (
+        <h3 className="px-2 text-caption font-medium text-secondary">{t('workDigest.ongoing')}</h3>
+      )}
       {shownActive.map((group) => (
         <div key={group.key} className="kbp-grp-v">
           <div className="kbp-grp-v__h" data-tone={group.tone}>
@@ -1087,23 +1153,7 @@ function TaskGroups({
         </div>
       ))}
 
-      {today.length > 0 && (
-        <div className="kbp-grp-v">
-          <button
-            type="button"
-            className="kbp-grp-v__h kbp-grp-v__toggle"
-            aria-expanded={todayOpen}
-            onClick={onToggleToday}
-          >
-            <span>{t('tasks.groups.today')}</span>
-            <em>{today.length}</em>
-            <span className="kbp-grp-v__chev" aria-hidden>
-              <Glyph icon={todayOpen ? ArrowDown01Icon : ArrowRight01Icon} size={14} />
-            </span>
-          </button>
-          {todayOpen && today.map((item) => <div key={item.key}>{item.node}</div>)}
-        </div>
-      )}
+      {!digest && results}
     </>
   )
 }
@@ -1695,11 +1745,14 @@ function TaskRow({
   actions: TaskActions
 }) {
   const { t } = useTranslation('bots')
+  const personal = usePersonalBotChat(bot.id)
   const syncedAt = useBotLastSync(bot.id).at
   const botHome = useBotsStore((s) => s.homes[bot.id] ?? null) ?? botHost(bot.id)
   const targetHostName = useResolvedHostLabel(request.targetHostId, request.targetHostName, botHome)
   const status = request.status
   const busy = actions.busy === request.id
+  const workerOffline = useTaskWorkerOffline(request)
+  const unavailable = !!offline || (workerOffline && !!request.sessionId)
   const outcome = status === 'delivered' ? botDeliveryOutcome(request.delivery) : null
   const choosing = outcome?.kind === 'choose'
   const interruptedWaiting = isInterruptedWaitingRequest(request)
@@ -1854,11 +1907,18 @@ function TaskRow({
   let acts: ReactNode = null
   const live = status === 'running' || status === 'received'
 
-  if (status === 'delivered') {
+  if (request.taskControl) {
+    meta = <span>{t(`taskControl.states.${request.taskControl}`)}</span>
+  } else if (status === 'delivered') {
     tile = <Glyph icon={CheckmarkCircle02Icon} size={16} />
     tileTone = 'done'
     desc = deliveryDesc(outcome, request, t)
-    meta = <span>{endTime(request.endedAt ?? request.updatedAt, now, t)}</span>
+    meta =
+      personal && bot.coordination?.enabled && isOwnerTask(bot, request) ? (
+        <BotResultMetadata request={request} />
+      ) : (
+        <span>{endTime(request.endedAt ?? request.updatedAt, now, t)}</span>
+      )
   } else if (live) {
     const elapsed = minutesSince(request.startedAt ?? request.createdAt, now, t)
     desc = request.summary?.split('\n')[0]?.trim() || null
@@ -1901,7 +1961,11 @@ function TaskRow({
               {t('tasks.moveToFront')}
             </TaskButton>
           )}
-          <TaskButton variant="ghost" disabled={busy} onClick={() => actions.cancel(request)}>
+          <TaskButton
+            variant="ghost"
+            disabled={busy || unavailable}
+            onClick={() => actions.cancel(request)}
+          >
             {t('work.cancel')}
           </TaskButton>
         </div>
@@ -1949,7 +2013,11 @@ function TaskRow({
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-          <TaskButton variant="ghost" disabled={busy} onClick={() => actions.cancel(request)}>
+          <TaskButton
+            variant="ghost"
+            disabled={busy || unavailable}
+            onClick={() => actions.cancel(request)}
+          >
             {t('work.cancel')}
           </TaskButton>
         </div>
@@ -2214,7 +2282,7 @@ function TaskDetail({
   const botHome = useBotsStore((s) => s.homes[bot.id] ?? null) ?? botHost(bot.id)
   const targetHostName = useResolvedHostLabel(request.targetHostId, request.targetHostName, botHome)
   const [confirmKey, setConfirmKey] = useState<string | null>(null)
-  const currentConfirmKey = `${request.id}:${request.status}`
+  const currentConfirmKey = JSON.stringify([request.id, request.status, request.updatedAt])
   const confirmCleanup = confirmKey === currentConfirmKey
 
   const status = request.status
@@ -2233,6 +2301,8 @@ function TaskDetail({
   const choosing = outcome?.kind === 'choose'
   const deliveredClean = status === 'delivered' && !choosing
   const busy = actions.busy === request.id
+  const workerOffline = useTaskWorkerOffline(request)
+  const unavailable = !!offline || (workerOffline && !!request.sessionId)
   const hasWorktree = hasUndeliveredWorktree(request)
   const askConfirm = needsCleanupConfirm(request)
   const awaited = useBotsStore((s) =>
@@ -2243,7 +2313,10 @@ function TaskDetail({
 
   let stateTone: DetailTone
   let stateText: string
-  if (live) {
+  if (request.taskControl) {
+    stateTone = 'muted'
+    stateText = t(`taskControl.states.${request.taskControl}`)
+  } else if (live) {
     stateTone = 'run'
     stateText = t('tasks.state.running', {
       time: minutesSince(request.startedAt ?? request.createdAt, now, t),
@@ -2318,27 +2391,30 @@ function TaskDetail({
       detail: [request.branch, targetHostName].filter(Boolean).join(' · '),
     })
   }
-  const workingState: TimelineStep['state'] = !started
-    ? 'todo'
-    : live
-      ? 'run'
-      : status === 'delivered'
-        ? 'done'
-        : status === 'waiting_user' || released
-          ? 'run'
-          : 'bad'
+  const workingState: TimelineStep['state'] =
+    request.taskControl || !started
+      ? 'todo'
+      : live
+        ? 'run'
+        : status === 'delivered'
+          ? 'done'
+          : status === 'waiting_user' || released
+            ? 'run'
+            : 'bad'
   const workingWarn = status === 'waiting_user' || released
-  const workingDetail = interruptedWaiting
-    ? t('tasks.stepInterrupted', { time: clockTime(request.updatedAt) })
-    : approvalWaiting || released
-      ? (request.waitingTitle ?? t('tasks.steps.waitingAnswer'))
-      : sessionLost
-        ? t('tasks.stepSessionLost')
-        : status === 'failed' || status === 'cancelled' || status === 'expired'
-          ? t('tasks.stepStopped', { time: clockTime(request.endedAt ?? request.updatedAt) })
-          : awaited
-            ? t('tasks.steps.waitingFor', { title: awaited.title })
-            : [agent, request.model].filter(Boolean).join(' · ')
+  const workingDetail = request.taskControl
+    ? t(`taskControl.states.${request.taskControl}`)
+    : interruptedWaiting
+      ? t('tasks.stepInterrupted', { time: clockTime(request.updatedAt) })
+      : approvalWaiting || released
+        ? (request.waitingTitle ?? t('tasks.steps.waitingAnswer'))
+        : sessionLost
+          ? t('tasks.stepSessionLost')
+          : status === 'failed' || status === 'cancelled' || status === 'expired'
+            ? t('tasks.stepStopped', { time: clockTime(request.endedAt ?? request.updatedAt) })
+            : awaited
+              ? t('tasks.steps.waitingFor', { title: awaited.title })
+              : [agent, request.model].filter(Boolean).join(' · ')
   steps.push({
     state: workingState,
     warn: workingWarn,
@@ -2477,23 +2553,44 @@ function TaskDetail({
             {visibilityTool}
           </>
         )}
-        <span className="kbp-subbar__sep" aria-hidden="true" />
-        <button
-          type="button"
-          className="kbp-subbar__tool"
-          title={t('tasks.copyAsMine')}
-          onClick={() => actions.copy(request)}
-        >
-          <Glyph icon={Copy01Icon} size={13} />
-          <span>{t('tasks.copyShort')}</span>
-        </button>
+        {!request.taskControl && (
+          <>
+            <span className="kbp-subbar__sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="kbp-subbar__tool"
+              disabled={busy || unavailable}
+              title={unavailable ? t('taskControl.offline') : t('tasks.copyAsMine')}
+              onClick={() => actions.copy(request)}
+            >
+              <Glyph icon={Copy01Icon} size={13} />
+              <span>{t('tasks.copyShort')}</span>
+            </button>
+          </>
+        )}
       </>
     )
   }
 
   const busyIcon = <TurnDots phase="working" className="size-3" />
+  const canControl =
+    bot.coordination?.enabled &&
+    chat?.kind !== 'channel' &&
+    botTaskControlActions(request).length > 0
+  const taskControls = canControl && (
+    <BotTaskControls
+      key={request.id}
+      request={request}
+      homeHost={botHome}
+      offline={!!offline}
+      busy={busy}
+      onOpen={actions.open}
+    />
+  )
   let bottomBar: ReactNode = null
-  if (deliveredClean) {
+  if (request.taskControl) {
+    bottomBar = taskControls
+  } else if (deliveredClean) {
     if (hasUsableSession) {
       bottomBar = (
         <>
@@ -2508,6 +2605,7 @@ function TaskDetail({
           <button
             type="button"
             className="kbp-td-btn kbp-td-btn--outline"
+            disabled={busy || unavailable}
             onClick={() => actions.copy(request)}
           >
             <Glyph icon={Copy01Icon} size={14} />
@@ -2532,7 +2630,7 @@ function TaskDetail({
           <button
             type="button"
             className="kbp-td-btn kbp-td-btn--danger"
-            disabled={busy}
+            disabled={busy || unavailable}
             onClick={requestCleanup}
           >
             <Glyph icon={StopIcon} size={14} />
@@ -2546,7 +2644,7 @@ function TaskDetail({
           <button
             type="button"
             className="kbp-td-btn kbp-td-btn--primary kbp-td-btn--grow"
-            disabled={busy}
+            disabled={busy || unavailable}
             onClick={() => actions.restart(request)}
           >
             {busy ? busyIcon : <Glyph icon={PlayIcon} size={14} />}
@@ -2555,7 +2653,7 @@ function TaskDetail({
           <button
             type="button"
             className="kbp-td-btn kbp-td-btn--danger"
-            disabled={busy}
+            disabled={busy || unavailable}
             onClick={requestCleanup}
           >
             <Glyph icon={StopIcon} size={14} />
@@ -2570,7 +2668,7 @@ function TaskDetail({
           <button
             type="button"
             className="kbp-td-btn kbp-td-btn--primary kbp-td-btn--grow"
-            disabled={busy || status === 'queued'}
+            disabled={busy || unavailable || status === 'queued'}
             onClick={() => actions.restart(request)}
           >
             {busy ? busyIcon : <Glyph icon={RefreshIcon} size={14} />}
@@ -2579,7 +2677,7 @@ function TaskDetail({
           <button
             type="button"
             className="kbp-td-btn kbp-td-btn--danger"
-            disabled={busy}
+            disabled={busy || unavailable}
             onClick={requestCleanup}
           >
             <Glyph icon={Delete02Icon} size={14} />
@@ -2593,7 +2691,7 @@ function TaskDetail({
           <button
             type="button"
             className="kbp-td-btn kbp-td-btn--outline kbp-td-btn--grow"
-            disabled={busy}
+            disabled={busy || unavailable}
             onClick={() => actions.cancel(request)}
           >
             {busy ? busyIcon : <Glyph icon={StopIcon} size={14} />}
@@ -2602,7 +2700,7 @@ function TaskDetail({
           <button
             type="button"
             className="kbp-td-btn kbp-td-btn--danger"
-            disabled={busy}
+            disabled={busy || unavailable}
             onClick={requestCleanup}
           >
             <Glyph icon={Delete02Icon} size={14} />
@@ -2663,14 +2761,21 @@ function TaskDetail({
           </div>
 
           {inlineTools && <div className="kbp-td__inline-tools">{inlineTools}</div>}
+          {!request.taskControl && taskControls && (
+            <div className="kbp-td__inline-tools">{taskControls}</div>
+          )}
 
           <TaskAlertCard request={request} />
+
+          <BotResultMaterials request={request} />
 
           {hasTaskReview(bot, request) && (
             <Suspense fallback={<Skeleton className="mt-2 h-16" />}>
               <BotTaskReview key={request.id} bot={bot} request={request} offline={offline} />
             </Suspense>
           )}
+
+          <BotTaskUsage bot={bot} request={request} requests={requests} home={botHome} />
 
           <div className="kbp-facts-card">
             <div className="kbp-fact-row">
@@ -2760,7 +2865,7 @@ function TaskDetail({
             <button
               type="button"
               className="kbp-td-btn kbp-td-btn--danger-solid"
-              disabled={busy}
+              disabled={busy || unavailable}
               onClick={executeCleanup}
             >
               {busy ? busyIcon : null}

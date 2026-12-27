@@ -17,6 +17,11 @@ import {
 } from '@shared/permission-modes'
 import {
   isReportMode,
+  isTimeZone,
+  isRoutineFollowUpCheck,
+  FOLLOW_UP_FILE_CHARS,
+  FOLLOW_UP_GRACE_MS,
+  FOLLOW_UP_QUOTE_CHARS,
   DEFAULT_KEPT_RUN_SESSIONS,
   DEFAULT_SCOPE,
   DEFAULT_TIME_LIMIT,
@@ -34,12 +39,13 @@ import {
   type Routine,
   type RoutineChanges,
   type RoutineDraft,
+  type RoutineFollowUp,
   type RoutineOption,
   type RoutineRun,
   type RoutineView,
   type Schedule,
 } from '@shared/routines'
-import { validateSchedule, type ScheduleProblem } from '@shared/schedule'
+import { nextRuns, systemTimeZone, validateSchedule, type ScheduleProblem } from '@shared/schedule'
 import type {
   ConfigOption,
   RoutineAction,
@@ -105,6 +111,10 @@ const SCHEDULE: Record<string, object> = {
       time: { type: 'string', description: 'For weekly: the local time, HH:mm.' },
       minutes: { type: 'integer', minimum: 5, maximum: 720, description: 'For every.' },
       expression: { type: 'string', maxLength: CRON_CHARS, description: 'For cron.' },
+      timeZone: {
+        type: 'string',
+        description: 'IANA time zone for once, weekly, or cron. Defaults to the host time zone.',
+      },
     },
     required: ['kind'],
     additionalProperties: false,
@@ -185,9 +195,9 @@ const SETTINGS: Record<string, object> = {
   },
   reportMode: {
     type: 'string',
-    enum: ['always', 'errors', 'never'],
+    enum: ['always', 'errors', 'never', 'changes'],
     description:
-      'When to wake a bound Bot after a scheduled run. Defaults to always. Does not suppress approvals, failure alerts or run history.',
+      'Report policy. Defaults to always for ordinary Routines and changes for personal Bot follow-ups. Changes suppresses only a successful, explicit no-material-change result. Run history remains available.',
   },
   timeLimitMinutes: {
     type: 'integer',
@@ -219,7 +229,7 @@ export const ROUTINE_TOOLS: Tool[] = [
       'schedule, each in a session of its own: their ids, names, schedules and next runs, ' +
       'whether each is on, its agent and model, project, permissions and time limit, and its ' +
       'latest run. Call it before creating one, so you change an existing Routine instead of ' +
-      'making a second.',
+      'making a second. Manage approved personal follow-ups on their Routines page.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
@@ -233,6 +243,38 @@ export const ROUTINE_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         ...SETTINGS,
+        followUp: {
+          type: 'object',
+          description:
+            "Required in the coordinated personal Bot chat. Use check-in for one future check when no callback is available. Use recurring only when the owner explicitly asked for it. Pass project explicitly, or null for the Bot's own workspace.",
+          properties: {
+            kind: { type: 'string', enum: ['check-in', 'recurring'] },
+            itemId: { type: 'string', minLength: 1, maxLength: 256 },
+            check: {
+              type: 'object',
+              description:
+                "Inspect the item and linked work by default, or a named file in the approved workspace. Agent execution requires an explicitly recurring request and this chat's Codex executor.",
+              properties: {
+                kind: { type: 'string', enum: ['item', 'file', 'agent'] },
+                path: {
+                  type: 'string',
+                  maxLength: FOLLOW_UP_FILE_CHARS,
+                  description: 'For file only: workspace-relative slash-separated file path.',
+                },
+              },
+              required: ['kind'],
+              additionalProperties: false,
+            },
+            ownerQuote: {
+              type: 'string',
+              maxLength: FOLLOW_UP_QUOTE_CHARS,
+              description:
+                'An exact whole sentence or line from the current owner message authorizing this check and its cadence.',
+            },
+          },
+          required: ['kind', 'itemId', 'ownerQuote'],
+          additionalProperties: false,
+        },
         enabled: {
           type: 'boolean',
           description: 'Use false to create the Routine paused. Defaults to true.',
@@ -307,7 +349,19 @@ export type RoutineAsk = Pick<
 /** The user's answer to a card, or how it ended without one. */
 export type RoutineAnswer = { decision: 'confirm' } | { decision: 'decline' | 'expired' | 'ended' }
 
+export type FollowUpProposal = Pick<
+  RoutineFollowUp,
+  'kind' | 'itemId' | 'ownerQuote' | 'projectPath' | 'check'
+>
+
+export type FollowUpOwner = Pick<
+  RoutineFollowUp,
+  'botId' | 'botName' | 'messageId' | 'itemId' | 'itemTitle' | 'projectPath' | 'baseline'
+>
+
 export interface RoutineToolsDeps {
+  followUpBot?(sessionId: string, ownerTurn?: true): string | null
+  bindFollowUp?(sessionId: string, proposal: FollowUpProposal): Promise<FollowUpOwner | null>
   list(): Promise<RoutineList>
   create(draft: RoutineDraft): Promise<RoutineView>
   update(routineId: string, changes: RoutineChanges): Promise<RoutineView>
@@ -479,10 +533,10 @@ function scheduleOf(value: unknown, now: number): Schedule {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Refusal('schedule must be an object with a kind; see the tool for the four kinds.')
   }
-  const o = fields(value, ['kind', 'at', 'days', 'time', 'minutes', 'expression'])
+  const o = fields(value, ['kind', 'at', 'days', 'time', 'minutes', 'expression', 'timeZone'])
   // Strict-schema models may fill inactive schedule-kind fields with null; only check non-null keys.
   const only = (keys: string[]) => {
-    const allowed = ['kind', ...keys]
+    const allowed = ['kind', ...(o.kind === 'every' ? [] : ['timeZone']), ...keys]
     const extra = Object.keys(o).find(
       (key) => o[key] !== undefined && o[key] !== null && !allowed.includes(key),
     )
@@ -537,6 +591,10 @@ function scheduleOf(value: unknown, now: number): Schedule {
     default:
       throw new Refusal('schedule.kind must be once, weekly, every or cron.')
   }
+  if (schedule.kind !== 'every' && o.timeZone != null) {
+    if (!isTimeZone(o.timeZone)) throw new Refusal('timeZone must be an IANA time zone.')
+    schedule.timeZone = o.timeZone
+  }
   const problem = validateSchedule(schedule, now)
   if (problem)
     throw new Refusal(`Nothing was done: the schedule cannot run, since ${problemText(problem)}.`)
@@ -585,7 +643,8 @@ function allowSubsessionsOf(value: unknown): boolean | undefined {
 }
 
 function reportOf(value: unknown) {
-  if (!isReportMode(value)) throw new Refusal('reportMode must be always, errors or never.')
+  if (!isReportMode(value))
+    throw new Refusal('reportMode must be always, errors, never or changes.')
   return value
 }
 
@@ -636,7 +695,7 @@ export class RoutineTools {
     try {
       if (name === LIST_ROUTINES) {
         fields(input, [])
-        return await this.list()
+        return await this.list(caller)
       }
       if (!ROUTINE_ASKING_TOOLS.includes(name)) throw new Error(`Unknown tool ${name}`)
       const key = `${name}:${stable(input ?? {})}`
@@ -651,7 +710,13 @@ export class RoutineTools {
               ? await this.planDelete(input)
               : await this.planRun(input)
       if ('result' in plan) return plan.result
-      if (plan.ask.action !== 'delete' && this.deps.directApply?.(caller.sessionId)) {
+      const existing = this.jobs.get(caller.sessionId)?.find((job) => job.key === key)
+      if (existing) return await this.follow(caller.sessionId, existing, deadline)
+      if (
+        !plan.ask.routine.followUp &&
+        plan.ask.action !== 'delete' &&
+        this.deps.directApply?.(caller.sessionId)
+      ) {
         return await this.applyDirectly(caller.sessionId, plan)
       }
       return await this.open(caller.sessionId, key, plan)
@@ -661,8 +726,15 @@ export class RoutineTools {
     }
   }
 
-  private async list(): Promise<CallToolResult> {
-    const { routines, problem } = await this.deps.list()
+  private async list(caller: Caller): Promise<CallToolResult> {
+    const { routines: all, problem } = await this.deps.list()
+    const botId =
+      !caller.external && !caller.subagent && this.deps.followUpBot?.(caller.sessionId, true)
+    const routines = all.filter(
+      (view) =>
+        !view.followUp ||
+        (view.followUp.botId === botId && view.followUp.sessionId === caller.sessionId),
+    )
     const note = problem
       ? ` Tutti could not read the Routines file (${problem.reason}), so the list may be incomplete.`
       : ''
@@ -723,6 +795,7 @@ export class RoutineTools {
         project: view.projectPath,
         readRoots: view.readRoots ?? [],
         scope: view.scope.level,
+        ...(view.followUp && { followUp: view.followUp, reportMode: view.reportMode }),
         web: view.scope.web,
         permissionMode: view.permissionMode ?? null,
         allowSubsessions: view.allowSubsessions === true,
@@ -885,6 +958,7 @@ export class RoutineTools {
         ? { allowSubsessions: routine.allowSubsessions }
         : {}),
       ...(routine.reportMode ? { reportMode: routine.reportMode } : {}),
+      ...(routine.followUp ? { followUp: routine.followUp } : {}),
       timeLimitMinutes: routine.timeLimitMinutes,
       enabled: routine.enabled,
     }
@@ -951,6 +1025,7 @@ export class RoutineTools {
         `There is no Routine ${id} on this computer. Call list_routines for the ids.`,
       )
     }
+    if (view.followUp) throw new Refusal('Manage this personal follow-up on its Routines page.')
     return view
   }
 
@@ -958,7 +1033,7 @@ export class RoutineTools {
     caller: Caller,
     input: unknown,
   ): Promise<Plan | { result: CallToolResult }> {
-    const o = fields(input, [...Object.keys(SETTINGS), 'enabled'])
+    const o = fields(input, [...Object.keys(SETTINGS), 'enabled', 'followUp'])
     if (o.enabled !== undefined && typeof o.enabled !== 'boolean')
       throw new Refusal('enabled must be true or false.')
     const enabled = o.enabled !== false
@@ -967,6 +1042,11 @@ export class RoutineTools {
     if (o.schedule === undefined) throw new Refusal('schedule is missing: say when it runs.')
     const schedule = scheduleOf(o.schedule, now)
     const name = optionalString(o, 'name', ROUTINE_NAME_CHARS) ?? ''
+    if (o.followUp != null) return this.planFollowUp(caller, o, { prompt, schedule, name, enabled })
+    if (this.deps.followUpBot?.(caller.sessionId)) {
+      throw new Refusal('Use followUp to schedule a check from the coordinated personal Bot chat.')
+    }
+    if (o.reportMode === 'changes') throw new Refusal('changes is for personal Bot follow-ups.')
     const agentArg = optionalString(o, 'agent', AGENT_CHARS)
     let agentId: AgentId
     if (agentArg !== undefined) {
@@ -1018,10 +1098,124 @@ export class RoutineTools {
       ...(o.reportMode != null ? { reportMode: reportOf(o.reportMode) } : {}),
       keptRunSessions: DEFAULT_KEPT_RUN_SESSIONS,
     }
-    const routine = this.cardOf({ ...draft, name: routineName(name, prompt), enabled })
+    return this.createPlan(draft)
+  }
+
+  private async planFollowUp(
+    caller: Caller,
+    args: Record<string, unknown>,
+    plan: { prompt: string; schedule: Schedule; name: string; enabled: boolean },
+  ): Promise<Plan> {
+    const bind = this.deps.bindFollowUp
+    if (caller.external || caller.subagent || !bind) {
+      throw new Refusal('Only the owner in the coordinated personal Bot chat may schedule this.')
+    }
+    const fieldsAllowed = [
+      'followUp',
+      'name',
+      'prompt',
+      'schedule',
+      'project',
+      'reportMode',
+      'enabled',
+      'timeLimitMinutes',
+    ]
+    if (Object.keys(args).some((key) => args[key] != null && !fieldsAllowed.includes(key))) {
+      throw new Refusal(
+        'Personal follow-ups use the current agent and read-only access to the approved workspace.',
+      )
+    }
+    if (!('project' in args)) {
+      throw new Refusal("Name the authorized project, or use null for the Bot's workspace.")
+    }
+    const spec = fields(args.followUp, ['kind', 'itemId', 'ownerQuote', 'check'])
+    const check = spec.check ?? { kind: 'item' }
+    if (!isRoutineFollowUpCheck(check))
+      throw new Refusal('Choose item, a workspace-relative file, or agent.')
+    const kind = spec.kind
+    const itemId = optionalString(spec, 'itemId', 256)
+    const ownerQuote = optionalString(spec, 'ownerQuote', FOLLOW_UP_QUOTE_CHARS)
+    if (!itemId || !ownerQuote || (kind !== 'check-in' && kind !== 'recurring')) {
+      throw new Refusal(
+        'Provide the item, the owner quote and whether the check runs once or recurs.',
+      )
+    }
+    if ((kind === 'check-in') !== (plan.schedule.kind === 'once')) {
+      throw new Refusal(
+        'A check-in requires a once schedule. Request recurring explicitly for a repeating schedule.',
+      )
+    }
+    const now = this.now()
+    const schedule =
+      plan.schedule.kind === 'every'
+        ? plan.schedule
+        : { ...plan.schedule, timeZone: plan.schedule.timeZone ?? systemTimeZone() }
+    const first = nextRuns(schedule, now, { count: 1 })[0]
+    if (!first) throw new Refusal('The approved schedule must have a future run.')
+    const own = this.deps.sessionAgent(caller.sessionId)
+    if (!own) throw new Refusal('The current Bot chat has no configured agent.')
+    if (check.kind === 'agent' && (kind !== 'recurring' || harnessOf(own) !== 'codex')) {
+      throw new Refusal(
+        'Agent execution requires an explicitly recurring request and a Codex chat.',
+      )
+    }
+    const agentId = check.kind === 'agent' ? this.routineAgent(own) : own
+    const projectPath = await this.projectOf(args.project)
+    const proposal: FollowUpProposal = { kind, itemId, ownerQuote, projectPath, check }
+    const owner = await bind(caller.sessionId, proposal)
+    if (!owner) {
+      throw new Refusal('The current owner message, item or workspace could not be verified.')
+    }
+    const followUp: RoutineFollowUp = {
+      ...owner,
+      sessionId: caller.sessionId,
+      ownerQuote,
+      check,
+      purpose: plan.prompt,
+      ...(kind === 'check-in'
+        ? { kind, expiresAt: first.at + FOLLOW_UP_GRACE_MS }
+        : { kind, expiresAt: null }),
+    }
+    const draft: RoutineDraft = {
+      name: plan.name,
+      prompt: plan.prompt,
+      enabled: plan.enabled,
+      agentId,
+      projectPath: owner.projectPath,
+      botId: owner.botId,
+      followUp,
+      options:
+        check.kind === 'agent'
+          ? await this.routineOptions(agentId, this.remembered(agentId), {})
+          : [],
+      trigger: { kind: 'schedule', schedule },
+      scope: DEFAULT_SCOPE,
+      reportMode: args.reportMode == null ? 'changes' : reportOf(args.reportMode),
+      timeLimitMinutes: args.timeLimitMinutes == null ? 15 : timeLimitOf(args.timeLimitMinutes),
+      keptRunSessions: DEFAULT_KEPT_RUN_SESSIONS,
+    }
+    return this.createPlan(draft, async () => {
+      const current = await bind(caller.sessionId, proposal)
+      if (
+        !current ||
+        stable({ ...current, baseline: null }) !== stable({ ...owner, baseline: null })
+      ) {
+        throw new Refusal('The owner message, item or workspace changed before approval.')
+      }
+      followUp.baseline = current.baseline
+    })
+  }
+
+  private createPlan(draft: RoutineDraft, verify?: () => Promise<void>): Plan {
+    const routine = this.cardOf({
+      ...draft,
+      name: routineName(draft.name, draft.prompt),
+      enabled: draft.enabled ?? true,
+    })
     return {
       ask: { action: 'create', routineId: null, routine, before: null, sessions: null },
       apply: async () => {
+        await verify?.()
         const view = await this.deps.create(draft)
         const next =
           view.nextRunAt === null ? '' : ` Its first run is at ${localTime(view.nextRunAt)}.`
@@ -1042,6 +1236,7 @@ export class RoutineTools {
   private async planUpdate(input: unknown): Promise<Plan | { result: CallToolResult }> {
     const o = fields(input, ['routine', ...Object.keys(SETTINGS), 'enabled'])
     const view = await this.routineView(o)
+    if (o.reportMode === 'changes') throw new Refusal('changes is for personal Bot follow-ups.')
     const now = this.now()
     const changes: RoutineChanges = {}
     if (o.reportMode != null) changes.reportMode = reportOf(o.reportMode)

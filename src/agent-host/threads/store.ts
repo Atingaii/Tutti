@@ -513,6 +513,13 @@ export class ThreadStore {
     return this.read({ op: 'latestTurnReply', sessionId }, sessionId)
   }
 
+  conversationAround(
+    sessionId: string,
+    entryId: string,
+  ): Promise<{ head: ThreadHead; entries: ThreadEntry[] } | null> {
+    return this.read({ op: 'conversationAround', sessionId, entryId }, sessionId)
+  }
+
   /** 仅读取用于重新生成标题的首轮与最近若干轮对话条目（走 reader），跳过工具输出。 */
   titleEntries(sessionId: string): Promise<{ head: ThreadHead; entries: ThreadEntry[] } | null> {
     return this.read({ op: 'titleEntries', sessionId }, sessionId)

@@ -526,6 +526,7 @@ export async function readRemoteBotSessionState(params: {
   const state: BotWorkSessionState = {
     status: summary.status,
     permissionCount: summary.permissionCount,
+    ...(summary.botDeliveryAt !== undefined ? { deliveryAt: summary.botDeliveryAt } : {}),
     ...botTurnState(summary.lastTurn),
     workPending: summary.workPending === true,
     ...(summary.archivedAt !== null ? { archivedAt: summary.archivedAt } : {}),
@@ -649,6 +650,18 @@ export async function handleBotRemoteCall(params: {
         return await sendRemoteBotSession({ call, callHost })
       case 'stop_session':
         return await stopRemoteBotSession({ call, callHost })
+      case 'control_work_session': {
+        const { hostId, botId, requestId, sessionId, action } = call
+        return {
+          ok: true,
+          data: await callHost(hostId, 'sessions.controlBotWork', {
+            botId,
+            requestId,
+            sessionId,
+            action,
+          }),
+        }
+      }
       case 'move_bot':
         return await moveRemoteBot({
           call,

@@ -137,7 +137,8 @@ const toolHasBodyCache = new WeakMap<ToolEntry, { projectPath: string; value: bo
 function computeToolHasBody(entry: ToolEntry, projectPath: string): boolean {
   if (hasToolDigest(entry)) return true
   const drawing = drawingOfEntry(entry)
-  if (drawing?.model || drawing?.server || drawing?.prompt) return true
+  if (drawing?.model || drawing?.server || drawing?.prompt || drawing?.state === 'failed')
+    return true
   if (isCompletedImageGenerationTool(entry)) {
     return (
       !!entry.description ||

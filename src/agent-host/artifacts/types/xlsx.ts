@@ -208,10 +208,41 @@ function sheetIn(
   return { sheet: out, cells, blanks }
 }
 
-/** A workbook from an .xlsx file's bytes. Throws when it does not read. */
-export async function xlsxWorkbook(bytes: Uint8Array): Promise<Workbook> {
+async function readXlsx(bytes: Uint8Array): Promise<ExcelJS.Workbook> {
   const file = new ExcelJS.Workbook()
   await file.xlsx.load(Buffer.from(bytes) as unknown as ArrayBuffer)
+  return file
+}
+
+function hasErrorValues(file: ExcelJS.Workbook): boolean {
+  for (const sheet of file.worksheets) {
+    let hasErrors = false
+    sheet.eachRow((row) => {
+      if (hasErrors) return
+      row.eachCell((cell) => {
+        const cached = cell.result
+        if (
+          cell.type === ExcelJS.ValueType.Error ||
+          (typeof cached === 'object' && cached !== null && 'error' in cached)
+        ) {
+          hasErrors = true
+        }
+      })
+    })
+    if (hasErrors) return true
+  }
+  return false
+}
+
+export async function xlsxHasErrors(bytes: Uint8Array): Promise<boolean> {
+  return hasErrorValues(await readXlsx(bytes))
+}
+
+/** A workbook from an .xlsx file's bytes. Throws when it does not read. */
+export async function xlsxWorkbook(
+  bytes: Uint8Array,
+): Promise<{ book: Workbook; hasErrors: boolean }> {
+  const file = await readXlsx(bytes)
   const styles = new Map<string, { name: string; style: CellStyle }>()
   const sheets: WorkbookSheet[] = []
   const names = new Set<string>()
@@ -250,7 +281,10 @@ export async function xlsxWorkbook(bytes: Uint8Array): Promise<Workbook> {
     if (charts.length > 0) sheet.charts = charts
   }
   if (sheets.length === 0) sheets.push({ name: 'Sheet1', cells: {} })
-  return { ...(styles.size > 0 && { styles: stylesOf(styles) }), sheets }
+  return {
+    book: { ...(styles.size > 0 && { styles: stylesOf(styles) }), sheets },
+    hasErrors: hasErrorValues(file),
+  }
 }
 
 const BORDER_OUT: Record<BorderStyle, ExcelJS.BorderStyle> = {

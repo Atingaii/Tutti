@@ -708,6 +708,7 @@ interface ThreadRecord {
    * rejects mutating MCP tool calls unless `approvalPolicy` falls back to `'on-request'`.
    */
   sandboxConstrained: boolean
+  personalFollowUp?: true
   /** Latest turn id that finished with `status: 'completed'`, cleared once another turn begins. */
   lastCompletedTurnId: string | null
   /** True when the thread runs on a custom/third-party model provider rather than official OpenAI. */
@@ -1383,6 +1384,7 @@ export class CodexConnection implements AgentConnection {
     options: SessionOptions,
   ): Promise<ConfiguredMcpServers | null> {
     if (
+      !options.personalFollowUp &&
       options.hidden !== 'side' &&
       (options.mcpServers?.length ?? 0) === 0 &&
       (options.projectServers?.length ?? 0) === 0
@@ -1399,6 +1401,7 @@ export class CodexConnection implements AgentConnection {
       if (this.isClosed || (error instanceof AgentRequestError && error.kind === 'closed')) {
         throw error
       }
+      if (options.personalFollowUp) throw error
       // Older Codex releases without `config/read` fall back to disk-based collision detection.
       return null
     }
@@ -1412,13 +1415,31 @@ export class CodexConnection implements AgentConnection {
       this.trustRoots(cwd, options),
       this.configuredMcpServers(cwd, options),
     ])
-    const built = sessionConfig(cwd, options, folders, configured)
-    const providerConfig = options.providerLaunch?.codexThreadConfig?.config
+    const keepArtifacts =
+      options.hidden !== 'side' && options.personalFollowUp && options.specialistArtifacts
+    const documentServer = keepArtifacts
+      ? options.mcpServers?.find((s) => s.name === SERVICE_NAME && s.type === 'http')
+      : undefined
+    const built = sessionConfig(
+      cwd,
+      keepArtifacts ? { ...options, mcpServers: documentServer ? [documentServer] : [] } : options,
+      folders,
+      configured,
+    )
+    const provider = options.providerLaunch?.codexThreadConfig
     const explicitProvider = explicitCodexModelProvider(options)
-    if (providerConfig)
-      built.config = { ...built.config, ...(providerConfig as Record<string, JsonValue>) }
-    else if (explicitProvider) built.config.model_provider = explicitProvider
-    if (options.hidden === 'side') {
+    if (provider) {
+      built.config = { ...built.config, ...(provider.config as Record<string, JsonValue>) }
+      if (
+        provider.fallbackContextWindow !== undefined &&
+        built.config.model_context_window === undefined
+      ) {
+        const models = await this.listModels()
+        if (models.length > 0 && !findModel(models, provider.model))
+          built.config.model_context_window = provider.fallbackContextWindow
+      }
+    } else if (explicitProvider) built.config.model_provider = explicitProvider
+    if (options.hidden === 'side' || options.personalFollowUp) {
       // MCP and delegated work can run outside the fork's filesystem sandbox.
       const off = new Map<string, JsonValue>()
       for (const name of configured?.names ?? []) {
@@ -1427,10 +1448,25 @@ export class CodexConnection implements AgentConnection {
       for (const [name, server] of Object.entries(mcpServerTable(built.config))) {
         off.set(name, { ...mcpServerTransport(server), enabled: false })
       }
+      if (documentServer) {
+        const entry = codexServer(documentServer)
+        if (entry) for (const name of built.dynamicMcpServers) off.set(name, entry)
+      }
       built.config.mcp_servers = Object.fromEntries(off)
       const features = built.config.features
       built.config.features = { ...(isRecord(features) ? features : {}), multi_agent: false }
-      built.dynamicMcpServers = new Set()
+      if (!keepArtifacts) built.dynamicMcpServers = new Set()
+      if (options.personalFollowUp) {
+        built.config.web_search = 'disabled'
+        built.config.features = {
+          ...(built.config.features as Record<string, JsonValue>),
+          apps: false,
+          plugins: false,
+          codex_hooks: false,
+          memories: false,
+        }
+        built.config.memories = { use_memories: false, generate_memories: false }
+      }
     }
     return built
   }
@@ -1439,7 +1475,7 @@ export class CodexConnection implements AgentConnection {
     id: string,
     cwd: string,
     response: ThreadResponse,
-    options: Pick<SessionOptions, 'hidden' | 'skillRoots'>,
+    options: Pick<SessionOptions, 'hidden' | 'skillRoots' | 'personalFollowUp'>,
     base?: Settings,
     additionalDirectories?: readonly string[],
     customProvider?: boolean,
@@ -1494,6 +1530,7 @@ export class CodexConnection implements AgentConnection {
           : (seen?.additionalDirectories ?? []),
     })
     record.skillRoots = options.skillRoots
+    if (options.personalFollowUp) record.personalFollowUp = true
     record.historyMode = response.thread.historyMode ?? seen?.historyMode
     record.usage = seen?.usage ?? null
     record.rolloutPath = response.thread.path ?? seen?.rolloutPath ?? null
@@ -1559,7 +1596,7 @@ export class CodexConnection implements AgentConnection {
     // runtime and turn environment permissions unrestricted from frame 1 instead of racing a
     // `workspace-write` startup against a follow-up `thread/settings/update`.
     const initialMode: ModeId =
-      options.hidden === 'side'
+      options.hidden === 'side' || options.personalFollowUp
         ? 'read-only'
         : options.fullAccess === true && !hidden
           ? 'agent-full-access'
@@ -1568,7 +1605,8 @@ export class CodexConnection implements AgentConnection {
     const builtConfig = await this.buildSessionConfig(cwd, options)
     const response = await this.skillRequest<ThreadResponse>(options.skillRoots, 'thread/start', {
       cwd,
-      approvalPolicy: options.hidden === 'side' ? 'never' : mode.approvalPolicy,
+      approvalPolicy:
+        options.hidden === 'side' || options.personalFollowUp ? 'never' : mode.approvalPolicy,
       approvalsReviewer: mode.approvalsReviewer,
       sandbox: sandboxMode(mode.sandbox),
       config: builtConfig.config,
@@ -1622,14 +1660,20 @@ export class CodexConnection implements AgentConnection {
     const known = seen?.known ? seen.settings : undefined
     const hidden = options.hidden !== undefined
     const initialFullAccess = !known && options.fullAccess === true && !hidden
-    const mode = known ? modeOf(known.mode) : initialFullAccess ? modeOf('agent-full-access') : null
+    const mode = options.personalFollowUp
+      ? modeOf('read-only')
+      : known
+        ? modeOf(known.mode)
+        : initialFullAccess
+          ? modeOf('agent-full-access')
+          : null
     const builtConfig = await this.buildSessionConfig(cwd, options)
     const response = await this.resumeThread(options.skillRoots, {
       threadId,
       cwd,
       ...(mode
         ? {
-            approvalPolicy: mode.approvalPolicy,
+            approvalPolicy: options.personalFollowUp ? 'never' : mode.approvalPolicy,
             approvalsReviewer: mode.approvalsReviewer,
             sandbox: sandboxMode(mode.sandbox),
           }
@@ -1672,6 +1716,7 @@ export class CodexConnection implements AgentConnection {
       options.providerLaunch?.effortLevels,
     )
     record.dynamicMcpServers = builtConfig.dynamicMcpServers
+    if (options.personalFollowUp) record.settings = { ...record.settings, mode: 'read-only' }
     if (initialFullAccess) {
       record.settings = { ...record.settings, mode: 'agent-full-access' }
     }
@@ -2623,7 +2668,7 @@ export class CodexConnection implements AgentConnection {
     mode: { approvalPolicy: AskForApproval },
     forSettingsUpdate: boolean,
   ): AskForApproval {
-    if (record.hidden === 'side') return 'never'
+    if (record.hidden === 'side' || record.personalFollowUp) return 'never'
     if (mode.approvalPolicy !== 'never') return mode.approvalPolicy
     if (record.sandboxConstrained) return 'on-request'
     if (
@@ -3652,7 +3697,8 @@ export class CodexConnection implements AgentConnection {
   /** The session's settings as Codex takes them, for a turn or for the thread's next turns. */
   private settingsParams(record: ThreadRecord, forSettingsUpdate = false): Record<string, unknown> {
     const { settings } = record
-    const mode = modeOf(settings.mode) ?? modeOf(DEFAULT_MODE)!
+    const mode =
+      modeOf(record.personalFollowUp ? 'read-only' : settings.mode) ?? modeOf(DEFAULT_MODE)!
     const collaborationMode: CollaborationMode | null = settings.model
       ? {
           mode: settings.collaboration,
@@ -3910,7 +3956,11 @@ export class CodexConnection implements AgentConnection {
     if (!record) {
       throw new AgentRequestError('agent_error', t('agentRun.noSession', { id: sessionId }))
     }
-    if (optionId === MODE_ID && record.hidden === 'side' && value !== 'read-only') {
+    if (
+      optionId === MODE_ID &&
+      (record.hidden === 'side' || record.personalFollowUp) &&
+      value !== 'read-only'
+    ) {
       throw new AgentRequestError('agent_error', t('session.side.readOnly'))
     }
     const models = await this.threadModels(record)

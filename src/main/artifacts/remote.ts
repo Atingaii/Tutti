@@ -116,13 +116,6 @@ function hash(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
-async function exists(file: string): Promise<boolean> {
-  return stat(file).then(
-    () => true,
-    () => false,
-  )
-}
-
 function isAnswer(value: unknown): value is RuntimeAnswer {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -361,7 +354,7 @@ export class RemoteArtifacts {
     }
   }
 
-  /** Fetches one file of a version where its list places it, unless it is there already. */
+  /** Fetches one file of a version unless the cache holds a file of the expected size. */
   private fetchFile(
     hostId: string,
     id: string,
@@ -371,13 +364,17 @@ export class RemoteArtifacts {
     let pending = this.fetching.get(file.file)
     if (pending) return pending
     pending = (async () => {
-      if (await exists(file.file)) return
+      const cached = await stat(file.file).catch(() => null)
+      if (cached?.isFile() && cached.size === file.size) return
       const bytes = bytesOf(
         await this.deps.call(hostId, 'artifacts.file', { id, version, path: file.path }),
       )
       if (!bytes) throw new Error(`The host sent no bytes for ${file.path}`)
       if (bytes.byteLength > VERSION_BYTES) {
         throw new Error('The file is larger than a version may be')
+      }
+      if (bytes.byteLength !== file.size) {
+        throw new Error(`Expected ${file.size} bytes for ${file.path}, got ${bytes.byteLength}`)
       }
       await mkdir(path.dirname(file.file), { recursive: true })
       // Written whole under another name first, so a run that ends meanwhile leaves no part of it.

@@ -25,6 +25,7 @@ export const BotNoticeEntry = memo(function BotNoticeEntry({ sessionId, entryId 
 
 function NoticeCard({ entry, className }: { entry: Notice; className?: string }) {
   const { t } = useTranslation('bots')
+  const { t: tr } = useTranslation('routines')
   const botName = useBotsStore((s) => s.byId[entry.botId]?.name ?? '')
   const channel = useChannelView(entry.botId, entry.channelKey)
   const channelName = useChannelName(channel, entry.sourceLabel)
@@ -34,7 +35,9 @@ function NoticeCard({ entry, className }: { entry: Notice; className?: string })
     entry.sourceKind === 'webhook'
       ? t('notice.fromWebhook', { name: entry.sourceLabel })
       : entry.sourceKind === 'routine'
-        ? t('notice.fromRoutine', { name: entry.sourceLabel })
+        ? t(entry.personalFollowUp ? 'notice.followUpResult' : 'notice.fromRoutine', {
+            name: entry.sourceLabel,
+          })
         : t('notice.fromChannel', { channel: channelName })
   const mark =
     entry.sourceKind === 'webhook' ? (
@@ -53,8 +56,19 @@ function NoticeCard({ entry, className }: { entry: Notice; className?: string })
         <div className="ks-botnotice__main">
           <span className="ks-botnotice__title">{title}</span>
           {entry.asked && (
-            <span className="ks-botnotice__asked" dir="auto">
-              <b>{who ? t('notice.asked', { who }) : t('notice.askedNoOne')}</b> {entry.asked}
+            <span
+              className="ks-botnotice__asked"
+              dir="auto"
+              data-selectable={entry.personalFollowUp ? '' : undefined}
+            >
+              <b>
+                {entry.personalFollowUp
+                  ? tr('followUp.result')
+                  : who
+                    ? t('notice.asked', { who })
+                    : t('notice.askedNoOne')}
+              </b>{' '}
+              {entry.asked}
             </span>
           )}
           {(level || outside) && (

@@ -16,6 +16,7 @@ export class GrantRequests {
     const requestId = this.nextId++
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => settle(this.failure()), this.timeoutMs)
+      timer.unref()
       const settle = (error: Error | null) => {
         clearTimeout(timer)
         this.pending.delete(requestId)
@@ -23,7 +24,13 @@ export class GrantRequests {
         else resolve()
       }
       this.pending.set(requestId, settle)
-      if (!post(requestId)) settle(this.failure())
+      let posted = false
+      try {
+        posted = post(requestId)
+      } catch {
+        // The utility process can exit between the ready check and postMessage.
+      }
+      if (!posted) settle(this.failure())
     })
   }
 

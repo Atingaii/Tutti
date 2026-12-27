@@ -34,18 +34,19 @@ const reading = new Map<string, Promise<void>>()
 export function loadCards(hostId: string | null, maxAge = 0): Promise<void> {
   const key = keyOf(hostId)
   const known = useMarketCardsStore.getState().byHost[key]
-  if (known && Date.now() - known.at < maxAge) return Promise.resolve()
+  if (known?.at && Date.now() - known.at < maxAge) return Promise.resolve()
   const running = reading.get(key)
   if (running) return running
   const read = hostAt(hostId, 'cards.list', undefined)
     .then(
-      ({ cards, waiting }) => ({ cards, waiting: waiting ?? null }),
-      // An older host has none, and one that is away keeps what it had.
-      () => known ?? { cards: NO_CARDS, waiting: null },
+      ({ cards, waiting }) => ({ cards, waiting: waiting ?? null, at: Date.now() }),
+      // A failed read cannot renew the last successful result.
+      () => known ?? { cards: NO_CARDS, waiting: null, at: 0 },
     )
-    .then(({ cards, waiting }) => {
+    .then((list) => {
+      if (list === known) return
       useMarketCardsStore.setState(({ byHost }) => ({
-        byHost: { ...byHost, [key]: { cards, waiting, at: Date.now() } },
+        byHost: { ...byHost, [key]: list },
       }))
     })
     .finally(() => reading.delete(key))
@@ -55,7 +56,8 @@ export function loadCards(hostId: string | null, maxAge = 0): Promise<void> {
 
 /** The host's cards; null until they were read once. */
 export function useCards(hostId: string | null): readonly InstalledCard[] | null {
-  return useHostCards(hostId)?.cards ?? null
+  const list = useHostCards(hostId)
+  return list?.at ? list.cards : null
 }
 
 export function useHostCards(hostId: string | null): HostCards | null {

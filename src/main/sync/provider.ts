@@ -656,6 +656,11 @@ export interface LocalHostsNetworkInput {
   }>
 }
 
+export type FileSyncScope = 'commands-roles.command' | 'commands-roles.role' | 'workflows'
+/** File-item scopes use wire IDs so an unread item can defer a pull before decryption. */
+export type LocalSyncUnavailableScope =
+  SyncUnavailableScope | FileSyncScope | `${FileSyncScope}:${string}`
+
 /** 本机待同步的原始输入集合（允许混入非白名单字段，提供器负责全部剥离）。 */
 export interface LocalSyncInput {
   settings?: Partial<SettingsFile> | Record<string, unknown>
@@ -693,8 +698,8 @@ export interface LocalSyncInput {
   hostsNetwork?: LocalHostsNetworkInput
   /** 结构化项目元数据与看板排序输入，导出至 `tasks-board` 域。 */
   tasksBoard?: HostSyncProjectMetaItem[]
-  /** 当前轮次未能从 agent-host 或本地密钥库成功读取的子域列表（用于阻止误删云端对象）。 */
-  unavailableScopes?: readonly SyncUnavailableScope[]
+  /** Scopes and file items whose local data could not be read this cycle. */
+  unavailableScopes?: readonly LocalSyncUnavailableScope[]
   /** 本地主题目录中存在文件但解析/读取失败的主题 ID 列表（阻止下次同步误推删除墓碑）。 */
   failedThemeIds?: readonly string[]
   /** 以下红线数据即使意外传入也必须被彻底忽略。 */
@@ -731,8 +736,7 @@ export interface ExportedSyncItems {
   'tasks-board': Record<string, PortableTasksBoardItem>
   'client-prefs': Record<string, PortableClientPrefsItem>
   warnings: string[]
-  /** 仅当存在未能读取的托管子域时附带，用于提醒同步管理器跳过对应子域的删除检测。 */
-  unavailableScopes?: SyncUnavailableScope[]
+  unavailableScopes?: LocalSyncUnavailableScope[]
   /** 仅当本地存在加载失败的主题文件时附带，用于跳过对应主题的删除墓碑判定。 */
   failedThemeIds?: string[]
 }

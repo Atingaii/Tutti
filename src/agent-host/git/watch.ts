@@ -44,6 +44,14 @@ export interface GitDirWatch {
 const DEBOUNCE_MS = 300
 const MAX_WAIT_MS = 2000
 
+function notify<T>(listener: ((value: T) => void) | undefined, value: T): void {
+  try {
+    listener?.(value)
+  } catch (error) {
+    console.warn('Git directory watch callback failed', error)
+  }
+}
+
 /** 属于引用/操作状态变更的顶级文件或目录名。 */
 const REFS_ENTRIES: ReadonlySet<string> = new Set([
   'HEAD',
@@ -112,13 +120,13 @@ export async function watchGitDir(options: GitDirWatchOptions): Promise<GitDirWa
     const change: GitDirChange = { refs: pendingRefs, worktree: pendingWorktree }
     pendingRefs = false
     pendingWorktree = false
-    if (!closed) options.onChange(change)
+    if (!closed) notify(options.onChange, change)
   }
   const trigger = (change: GitDirChange): void => {
     if (closed) return
     pendingRefs = pendingRefs || change.refs
     pendingWorktree = pendingWorktree || change.worktree
-    options.onDirty?.(change)
+    notify(options.onDirty, change)
     const now = Date.now()
     if (timer === null) burstStart = now
     else clearTimeout(timer)
@@ -147,7 +155,7 @@ export async function watchGitDir(options: GitDirWatchOptions): Promise<GitDirWa
       if (closed || !alive) return
       alive = false
       closeAll()
-      options.onError(error)
+      notify(options.onError, error)
       trigger({ refs: true, worktree: true })
     })
   }
@@ -173,7 +181,7 @@ export async function watchGitDir(options: GitDirWatchOptions): Promise<GitDirWa
         alive = false
         closeAll()
         clearTimer()
-        options.onError(err)
+        notify(options.onError, err)
         break
       }
     }
@@ -270,16 +278,16 @@ export function createGitDirWatchPool(
         created.starting = start({
           ...options,
           onDirty: (change) => {
-            for (const item of [...created.owners]) item.onDirty?.(change)
+            for (const item of [...created.owners]) notify(item.onDirty, change)
           },
           onChange: (change) => {
-            for (const item of [...created.owners]) item.onChange(change)
+            for (const item of [...created.owners]) notify(item.onChange, change)
           },
           onError: (error) => {
             if (created.watch && !created.watch.alive && shared.get(key) === created) {
               shared.delete(key)
             }
-            for (const item of [...created.owners]) item.onError(error)
+            for (const item of [...created.owners]) notify(item.onError, error)
           },
         }).then(
           (watch) => {

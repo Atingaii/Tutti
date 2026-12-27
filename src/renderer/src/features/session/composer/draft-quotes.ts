@@ -2,6 +2,8 @@
 // as single-line atomic quote chips and expand to standard Markdown blockquotes when sent.
 
 import { create } from 'zustand'
+import { isArtifactCommentDelivery } from '@shared/artifact-comments'
+import type { UserContent } from '@shared/thread'
 import { formatSelectionQuoteBlock, normalizeQuoteText } from '../selection-quote'
 import { readDraftQuotes, writeDraftQuotes, type DraftQuote } from './drafts'
 
@@ -99,7 +101,11 @@ export function referencedDraftQuotes(text: string, quotes: readonly DraftQuote[
  * blank lines so the sent message and agent prompt receive clean, unambiguous quote semantics.
  * Text without resolved quote tokens is returned verbatim.
  */
-export function serializeComposerQuotes(text: string, quotes: readonly DraftQuote[]): string {
+export function serializeComposerQuotes(
+  text: string,
+  quotes: readonly DraftQuote[],
+  includeArtifactComments = true,
+): string {
   if (quotes.length === 0 || !text.includes('[[quote:')) return text
   const byId = new Map(quotes.map((quote) => [quote.id, quote]))
   const tokens = findQuoteTokens(text, (id) => byId.get(id) ?? null)
@@ -118,13 +124,38 @@ export function serializeComposerQuotes(text: string, quotes: readonly DraftQuot
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
     pushText(text.slice(cursor, token.from), i > 0, true)
-    const block = formatSelectionQuoteBlock(token.quote.text)
+    const block = token.quote.artifactComments
+      ? includeArtifactComments
+        ? token.quote.text
+        : ''
+      : formatSelectionQuoteBlock(token.quote.text)
     if (block) parts.push(block)
     cursor = token.to
   }
   pushText(text.slice(cursor), true, false)
 
   return parts.join('\n\n')
+}
+
+export function artifactCommentBlocks(text: string, quotes: readonly DraftQuote[]): UserContent[] {
+  return referencedDraftQuotes(text, quotes).flatMap(({ text, artifactComments }) =>
+    artifactComments ? [{ type: 'text', text, artifactComments }] : [],
+  )
+}
+
+export function artifactCommentDraft(
+  draft: string,
+  currentText: string,
+  blocks: readonly UserContent[],
+): string {
+  hydrateDraftQuotes(draft)
+  return blocks
+    .flatMap((part) => {
+      if (part.type !== 'text' || !part.artifactComments) return []
+      const quote = addDraftQuote(draft, currentText, part)
+      return quote ? [quoteToken(quote.id)] : []
+    })
+    .join('\n\n')
 }
 
 export function draftQuotes(draft: string): readonly DraftQuote[] {
@@ -197,7 +228,7 @@ export function addDraftQuote(
   currentText: string,
   input: DraftQuoteInput,
 ): DraftQuote | null {
-  const text = normalizeQuoteText(input.text)
+  const text = input.artifactComments ? input.text : normalizeQuoteText(input.text)
   if (!text) return null
   const current = draftQuotes(draft)
   const used = new Set(current.map((item) => item.id))
@@ -206,6 +237,7 @@ export function addDraftQuote(
   const quote: DraftQuote = {
     id: nextQuoteId(used),
     text,
+    ...(input.artifactComments ? { artifactComments: input.artifactComments } : {}),
     ...(input.entryId !== undefined ? { entryId: input.entryId } : {}),
     ...(input.start !== undefined ? { start: input.start } : {}),
     ...(input.end !== undefined ? { end: input.end } : {}),
@@ -248,9 +280,13 @@ export function decodeClipboardQuotes(payload: string): ClipboardQuotesPayload |
       ) {
         continue
       }
+      const artifactComments = isArtifactCommentDelivery(q.artifactComments)
+        ? q.artifactComments
+        : undefined
       quotes.push({
         id: q.id,
-        text: normalizeQuoteText(q.text),
+        text: artifactComments ? q.text : normalizeQuoteText(q.text),
+        ...(artifactComments ? { artifactComments } : {}),
         ...(typeof q.entryId === 'string' ? { entryId: q.entryId } : {}),
         ...(typeof q.start === 'number' && Number.isFinite(q.start) ? { start: q.start } : {}),
         ...(typeof q.end === 'number' && Number.isFinite(q.end) ? { end: q.end } : {}),
@@ -290,6 +326,7 @@ export function importDraftQuotes(
     if (
       existing &&
       existing.text === item.text &&
+      JSON.stringify(existing.artifactComments) === JSON.stringify(item.artifactComments) &&
       existing.entryId === item.entryId &&
       existing.start === item.start &&
       existing.end === item.end &&

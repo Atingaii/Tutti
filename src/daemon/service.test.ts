@@ -14,6 +14,7 @@ import {
   runTool,
   SERVICE_STOP_TIMEOUT_MS,
   serviceFile,
+  serviceCommand,
   ServiceError,
   SYSTEMD_STOP_TIMEOUT_S,
   SYSTEMD_UNIT,
@@ -285,11 +286,46 @@ describeUnix('Linux systemd service operations', () => {
     expect(calls.map((call) => [call.command, ...call.args])).toEqual([
       ['systemctl', '--user', 'daemon-reload'],
       ['systemctl', '--user', 'is-enabled', SYSTEMD_UNIT],
+      ['systemctl', '--user', 'is-active', SYSTEMD_UNIT],
       ['systemctl', '--user', 'enable', SYSTEMD_UNIT],
       ['systemctl', '--user', 'restart', SYSTEMD_UNIT],
       ['systemctl', '--user', 'daemon-reload'],
     ])
   })
+
+  it.each(['active', 'inactive'])(
+    'restores a previously %s daemon after a failed Linux upgrade',
+    async (state) => {
+      let running = state === 'active'
+      let starts = 0
+      let reloads = 0
+      const previous = systemdUnit(COMMAND)
+      const { deps, dir } = makeDeps({}, async ({ command, args }) => {
+        if (command !== 'systemctl') return OK
+        if (args.includes('daemon-reload')) reloads++
+        if (args.includes('is-active')) {
+          return { ...OK, code: running ? 0 : 3, stdout: running ? 'active\n' : 'inactive\n' }
+        }
+        if (args.includes('restart')) {
+          running = false
+          return { ...OK, code: 1, stderr: 'replacement failed' }
+        }
+        if (args.includes('start')) {
+          expect(reloads).toBe(2)
+          expect(await readFile(serviceFile(deps), 'utf8')).toBe(previous)
+          starts++
+          running = true
+        }
+        return OK
+      })
+      await mkdir(dir, { recursive: true })
+      await writeFile(serviceFile(deps), previous)
+      const next = { ...COMMAND, program: '/opt/new/bin/node' }
+      await expect(installService(deps, next, root)).rejects.toThrow('replacement failed')
+      expect(starts).toBe(state === 'active' ? 1 : 0)
+      expect(running).toBe(state === 'active')
+    },
+  )
 
   it.each(['fresh', 'disabled', 'enabled'])(
     'preserves autostart when restart fails for a %s installation',
@@ -471,6 +507,7 @@ WantedBy=default.target
     expect(calls.filter((call) => call.command === 'systemctl').map((call) => call.args)).toEqual([
       ['--user', 'daemon-reload'],
       ['--user', 'is-enabled', SYSTEMD_UNIT],
+      ['--user', 'is-active', SYSTEMD_UNIT],
       ['--user', 'enable', SYSTEMD_UNIT],
       ['--user', 'restart', SYSTEMD_UNIT],
     ])
@@ -487,6 +524,7 @@ WantedBy=default.target
     expect(calls.filter((call) => call.command === 'systemctl').map((call) => call.args)).toEqual([
       ['--user', 'daemon-reload'],
       ['--user', 'is-enabled', SYSTEMD_UNIT],
+      ['--user', 'is-active', SYSTEMD_UNIT],
       ['--user', 'enable', SYSTEMD_UNIT],
       ['--user', 'restart', SYSTEMD_UNIT],
     ])
@@ -757,6 +795,16 @@ describeUnix('macOS LaunchAgent service operations', () => {
       target: `gui/${built.deps.uid}/${LAUNCH_AGENT_LABEL}`,
     }
   }
+
+  it('removes the plist when launchd has accepted the uninstall and is draining', async () => {
+    const { deps, dir } = makeDarwinDeps({}, ({ args }) =>
+      args[0] === 'bootout' ? { ...OK, code: 36 } : OK,
+    )
+    await mkdir(dir, { recursive: true })
+    await writeFile(serviceFile(deps), 'old plist')
+    await expect(uninstallService(deps)).resolves.toBe(true)
+    await expect(readFile(serviceFile(deps))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
 
   it('installs a fresh LaunchAgent without calling bootout and leaves no staged temp files', async () => {
     const { deps, calls, dir, domain, target } = makeDarwinDeps({}, ({ command, args }) => {
@@ -1179,4 +1227,11 @@ describeUnix('runTool', () => {
     expect(result.signal).toBeUndefined()
     expect(result.stderr).toContain('ENOENT')
   })
+})
+
+it.runIf(
+  process.platform !== 'win32' && process.allowedNodeEnvironmentFlags.has('--disable-sigusr1'),
+)('keeps signal-triggered debugging off when running as a service', () => {
+  const command = serviceCommand('/node', '/main.cjs', {}, 'KETTU_DAEMON_SERVICE')
+  expect(command.args).toEqual(['--disable-sigusr1', '/main.cjs', 'run'])
 })

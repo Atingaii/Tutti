@@ -60,6 +60,8 @@ export interface ProviderModel {
   name?: string
   /** Context window in tokens, or null when unknown and awaiting user input. */
   contextWindow: number | null
+  /** The saved context window came from public model data. */
+  contextFilled?: boolean
   /** Maximum output tokens when known. */
   maxOutputTokens?: number | null
   /** Whether this model supports reasoning / extended thinking. */

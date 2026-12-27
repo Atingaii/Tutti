@@ -7,6 +7,8 @@
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 import type { AgentStatus, Project } from '@shared/agent-host'
 import { harnessOf, isAgentId, type AgentId } from '@shared/agents'
+import { parseSpecialistJob, type BotSpecialistJob } from '@shared/bot-delegation'
+import type { SpecialistResponse } from './delegation'
 import type { InstalledAvatarPack } from '@shared/avatar-packs'
 import type { BotItemAction, BotItemResult } from '@shared/bot-items'
 import {
@@ -63,6 +65,7 @@ import {
   type BotTargetAccessOutcome,
   type BotView,
   type BotWorkPermissionAnswer,
+  isCoordinatedBotWork as coordinatedWork,
 } from '@shared/bots'
 import {
   authorizedHostsFromGrants,
@@ -76,11 +79,13 @@ import { CONTROL_WAIT_MS } from '@shared/control'
 import { isTimeLimit, TIME_LIMITS } from '@shared/routines'
 import type { BotChangeEntry, BotTargetAccessEntry, QuestionAnswer } from '@shared/thread'
 import type { Caller } from '../artifacts/tools'
+import { BOT_RESULT_LIMIT } from '@shared/bot-delivery'
 import { MAX_REPLY_LIMIT, sliceReply } from '../session-tools'
 import { resolveBotAgentSwitchSelection } from './agent-switch'
 import {
   BOT_ITEMS,
   COORDINATION_TOOLS,
+  DELEGATE_SPECIALIST,
   REVIEW_BOT_WORK,
   isCoordinationTool,
   WAIT_FOR_BOT_WORK,
@@ -176,6 +181,9 @@ const BOT_WORK_BOT_TOOLS: ReadonlySet<string> = new Set([
 /** A request's place in its task, when it redoes earlier work or was redone, or waits for other work. */
 function attemptMeta(request: BotRequest): string[] {
   return [
+    ...(request.taskControl ? ['owner_control=' + request.taskControl] : []),
+    ...(request.launch ? ['launch=' + request.launch] : []),
+    ...(request.itemId ? ['item_id=' + request.itemId] : []),
     ...(request.attempt ? [`task=${request.taskId}`, `attempt=${request.attempt}`] : []),
     ...(request.supersededBy ? [`superseded_by=${request.supersededBy} (not the result)`] : []),
     ...(request.waitsFor ? [`waits_for=${request.waitsFor}`] : []),
@@ -185,18 +193,15 @@ function attemptMeta(request: BotRequest): string[] {
   ]
 }
 
-function coordinatedWork(request: BotRequest): boolean {
-  return Boolean(
-    request.acceptance || request.gate || request.reviewOf || request.itemId || request.checkFor,
-  )
-}
-
 function workRecord(request: BotRequest) {
   if (!coordinatedWork(request)) return request
   return {
     id: request.id,
     title: request.title,
     status: request.status,
+    ...(request.taskControl ? { taskControl: request.taskControl } : {}),
+    ...(request.launch ? { launch: request.launch } : {}),
+    ...(request.itemId ? { itemId: request.itemId } : {}),
     ...(isBotRequestWaitingLimit(request) ? { continuesAt: request.continuesAt } : {}),
     sessionId: request.sessionId,
     targetHostId: request.targetHostId,
@@ -771,16 +776,40 @@ export const BOT_TOOLS: Tool[] = [
   },
   {
     name: REPORT_DELIVERY,
-    title: 'Report a change ready to deliver',
+    title: 'Report Bot work results',
     description:
-      "For a Bot's work session that changed code in its own worktree. Call it once the checks " +
-      'pass, and again each time a delivery step moves. Tutti shows the delivery card in the chat ' +
-      'that handed the work out; its answer says what to do next, such as leaving the change in ' +
-      'the worktree when the role file says nothing about delivering this project.',
+      'Report final materials, evidence and optional process files from authorized personal Bot work. ' +
+      'Tutti records the actual versions it can verify. This grants no permission to publish or merge. ' +
+      'For legacy code delivery from a worktree, call after checks pass and again as delivery steps move.',
     inputSchema: {
       type: 'object',
       properties: {
         summary: { type: 'string', description: 'What was done, in one line.' },
+        review_verdict: {
+          type: 'string',
+          enum: ['pass', 'rework'],
+          description:
+            'For independent read-only reviewers only. Report the verdict on the assigned version and explain it in summary.',
+        },
+        materials: {
+          type: 'array',
+          minItems: 1,
+          maxItems: BOT_RESULT_LIMIT,
+          description:
+            'Materials for this result version. Use a path relative to the work folder, or an artifact ID and its saved version.',
+          items: {
+            type: 'object',
+            properties: {
+              role: { type: 'string', enum: ['final', 'evidence', 'process'] },
+              kind: { type: 'string', enum: ['file', 'artifact'] },
+              path: { type: 'string' },
+              id: { type: 'string' },
+              version: { type: 'integer', minimum: 1 },
+            },
+            required: ['role', 'kind'],
+            additionalProperties: false,
+          },
+        },
         checks: {
           type: 'array',
           description: 'The checks run before delivering, such as the type check, tests and build.',
@@ -832,7 +861,7 @@ export const BOT_TOOLS: Tool[] = [
 
 export type BotAsk = Pick<
   BotChangeEntry,
-  'action' | 'botId' | 'bot' | 'before' | 'sessions' | 'proposer'
+  'action' | 'botId' | 'bot' | 'before' | 'sessions' | 'proposer' | 'assignment'
 >
 
 export type BotAnswer =
@@ -870,6 +899,13 @@ export type BotTargetAccessAnswer =
   | { decision: 'decline' | 'expired' | 'ended' }
 
 export interface BotToolsDeps {
+  assignSpecialist?(
+    botId: string,
+    session: string,
+    job: BotSpecialistJob,
+    key?: string,
+  ): Promise<SpecialistResponse>
+  specialistList?(botId: string, session: string): Record<string, unknown>
   list(): Promise<BotList>
   listAvatarPacks?(): Promise<InstalledAvatarPack[]>
   preparePackAvatar?(
@@ -1629,6 +1665,7 @@ export class BotTools {
     const args = parseToolArgs(name, input)
     const { sessionId } = caller
     let data: Record<string, unknown>
+    if (name === DELEGATE_SPECIALIST) return this.delegate(caller, botId, args)
     if (name === WAIT_FOR_BOT_WORK) {
       if (!this.deps.coordination?.(sessionId)?.batchReports || !this.deps.waitForBotWork)
         throw new Refusal('Waiting requires report batching in a supported Bot chat.')
@@ -1652,11 +1689,20 @@ export class BotTools {
       data = {
         requestId: request.id,
         status: request.status,
+        taskId: request.taskId ?? request.id,
+        attempt: request.attempt ?? 1,
         sessionId: request.sessionId,
         targetHostId: request.targetHostId,
         projectPath: request.projectPath,
         acceptance: request.acceptance,
         gate: request.gate,
+        results: request.delivery?.results,
+        ...(request.delivery?.reviewVerdict
+          ? {
+              reviewVerdict: request.delivery.reviewVerdict,
+              reviewSummary: request.delivery.summary,
+            }
+          : {}),
       }
     } else if (name === BOT_ITEMS && this.deps.items) {
       const action = itemAction(args, sessionId)
@@ -2464,11 +2510,16 @@ export class BotTools {
         throw new Refusal(`Work request ${requestId} was not found for this Bot.`)
       }
       let whole = req.summary
-      if (whole === null && this.deps.readWorkReply) {
+      if (whole === null && req.taskControl !== 'taken_over' && this.deps.readWorkReply) {
         whole = await this.deps.readWorkReply(botId, req.id)
         if (coordinatedWork(req)) {
           const fresh = await this.visibleWork(caller, botId)
-          if (!fresh.some((r) => r.id === req.id && r.sessionId === req.sessionId)) {
+          if (
+            !fresh.some(
+              (r) =>
+                r.id === req.id && r.sessionId === req.sessionId && r.taskControl !== 'taken_over',
+            )
+          ) {
             throw new Refusal('This work request is no longer available.')
           }
         }
@@ -2748,6 +2799,90 @@ export class BotTools {
       title: created.title,
       bot_id: created.botId,
       started: created.started,
+    })
+  }
+
+  private async delegate(
+    caller: Caller,
+    botId: string,
+    args: Record<string, unknown>,
+  ): Promise<CallToolResult> {
+    if (
+      !this.deps.allowAgentHandoff() ||
+      !this.deps.canCreateBot?.(caller.sessionId) ||
+      !this.deps.assignSpecialist
+    )
+      throw new Refusal('Only the owner in the personal main chat can assign a specialist.')
+    if (args.kind === 'list' && args.job === undefined && this.deps.specialistList) {
+      return okResult(
+        'Current assignments and limits. These records do not grant access.',
+        this.deps.specialistList(botId, caller.sessionId),
+      )
+    }
+    const job = args.kind === 'assign' ? parseSpecialistJob(args.job) : null
+    if (!job)
+      throw new Refusal(
+        'Supply the item, current revision, exact source sentence, responsibility, task and required result.',
+      )
+    const proposal = await this.deps.assignSpecialist(botId, caller.sessionId, job)
+    if (proposal.kind === 'assigned')
+      return okResult(
+        'Use the original handoff for the result. Do not repeat pending or uncertain work.',
+        { ...proposal },
+      )
+    const { draft } = proposal
+    const before = proposal.target ? toCardFields(await this.deps.get(proposal.target)) : null
+    const fields: BotCardFields = before ?? {
+      name: draft.name,
+      handle: draft.handle ?? slugifyBotHandle(draft.name),
+      avatar: { kind: 'preset', preset: 'fox', palette: 'fox' },
+      agentId: draft.agentId,
+      model: draft.model ?? null,
+      description: draft.description ?? '',
+      effort: null,
+      limits: normalizeBotLimits(draft.limits ?? {}),
+      roleMarkdown: draft.roleMarkdown,
+      ...legacyCardFields([]),
+    }
+    const ask: BotAsk = {
+      action: before ? 'update' : 'create',
+      botId: proposal.target ?? null,
+      bot: fields,
+      before,
+      sessions: null,
+      assignment: {
+        key: proposal.key,
+        job,
+        minutes: proposal.minutes,
+        tools: proposal.tools,
+        constraints: proposal.constraints,
+      },
+    }
+    return this.runCard(caller, 'assignment:' + proposal.key, {
+      ask,
+      apply: async (answer) => {
+        if (
+          answer.createdBotId ||
+          this.coordinatingBot(caller) !== botId ||
+          !this.deps.canCreateBot?.(caller.sessionId) ||
+          !this.deps.allowAgentHandoff()
+        )
+          throw new Refusal('This assignment is no longer authorized.')
+        const response = await this.deps.assignSpecialist!(
+          botId,
+          caller.sessionId,
+          job,
+          proposal.key,
+        )
+        if (response.kind !== 'assigned')
+          throw new Refusal('The proposal changed. Review the latest version.')
+        return {
+          botId: response.botId,
+          botName: fields.name,
+          text: 'Check the status on the handoff card.',
+          data: { ...response },
+        }
+      },
     })
   }
 

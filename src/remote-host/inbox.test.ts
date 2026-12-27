@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { generateKeyPair } from '@shared/remote/noise'
+import type { MuxStream } from '@shared/remote/stream-mux'
 import { INBOX_META_SUFFIX, INBOX_PART_PREFIX, INBOX_PART_SUFFIX } from '@shared/remote/inbox'
 import { DEFAULT_INBOX_MIN_FREE_BYTES, type RemoteInboxSettings } from '@shared/settings'
 import { ActivityLog } from './activity'
@@ -153,6 +154,47 @@ async function setupInboxEnv(
     ) => client.openDataStream(hostId, target, meta, opts),
   }
 }
+
+it('accepts two fragmented inbox replies, cancelling a duplicate completion', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-inbox-control-'))
+  cleanups.push(() => rm(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'empty.txt')
+  await writeFile(file, '')
+  const reply =
+    JSON.stringify({
+      done: true,
+      savedName: 'empty.txt',
+      bytesWritten: 0,
+      sha256: sha256Hex(Buffer.alloc(0)),
+    }) + '\n'
+  for (const duplicate of [false, true]) {
+    const cancel = vi.fn(async () => {})
+    const stream = {
+      onData(receive: (chunk: Uint8Array) => void) {
+        queueMicrotask(() => {
+          receive(Buffer.from('{"ok":true,"resume'))
+          receive(Buffer.from('Offset":0}\n' + reply + (duplicate ? reply : '')))
+        })
+      },
+      onEnd() {},
+      onClose() {},
+      consume() {},
+      end: async () => {},
+      cancel,
+      get closed() {
+        return cancel.mock.calls.length > 0
+      },
+    } as unknown as MuxStream
+    const sent = sendFileToInbox(async () => stream, 'host', file)
+    if (duplicate) {
+      await expect(sent).rejects.toThrow(/unexpected inbox/i)
+      expect(cancel).toHaveBeenCalledTimes(1)
+    } else {
+      await expect(sent).resolves.toMatchObject({ bytesWritten: 0, savedName: 'empty.txt' })
+      expect(cancel).not.toHaveBeenCalled()
+    }
+  }
+})
 
 describe('主机内置流式文件收件箱原语 (core:inbox)', () => {
   it('完成多块流式文件投递、进度上报、SHA-256 校验与临时文件清理（含空文件）', async () => {

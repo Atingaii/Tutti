@@ -4,8 +4,8 @@ The daemon usage worker runs one helper per eligible plain log. The worker passe
 descriptor, the cursor offset, and the end recorded by stat. The helper exits if the worker closes
 its pipe. Only the executable beside `usage-worker.cjs` is eligible.
 
-Go scans complete lines and returns candidate records with their original byte offsets. The minimum
-size applies to the unread part of a file.
+Go returns candidate records with their original byte offsets. The minimum size applies to the
+unread part of a file.
 
 | Readers                   | Minimum | Records sent to the worker                             |
 | ------------------------- | ------- | ------------------------------------------------------ |
@@ -14,6 +14,7 @@ size applies to the unread part of a file.
 | CodeBuddy, Qoder, MiniMax | 8 MiB   | Usage fields and model completions                     |
 | DeepSeek                  | 16 MiB  | Session and request headers and usage samples          |
 | ZCode                     | 16 MiB  | Assistant messages and direct model counters           |
+| Claude Code, Antigravity  | 128 MiB | Lines with their usage literal                         |
 
 For DeepSeek and ZCode, the helper also passes potential matches with escaped keys or values.
 For Pi, it can replace a validated `"text"` string of at least 8 KiB with an empty string before
@@ -23,15 +24,25 @@ The TypeScript readers still own request identity, token deltas, replay, and mod
 SQLite commits each cursor with its rows and prices requests using the current rates. The helper
 never opens the database.
 
-The worker validates the whole response before calling a reader. For DeepSeek and ZCode, it checks
-the first 64 KiB and stays in TypeScript if matching lines exceed 1/32 of that sample. After 1 MiB
-the helper also checks that ratio across the scan. Other readers use a limit of 1/8 in the helper.
-Dense records cost more to transfer than to read in place. The worker retries in TypeScript for
-oversized replies, unsupported inputs, older helpers that reject a mode, or helper errors.
-Cancellation stops both paths.
+The worker validates the whole response before calling a reader. For DeepSeek, ZCode, Claude Code,
+and Antigravity it first samples 64 KiB. It stays in TypeScript if matching records exceed 1/32 of
+the sample for DeepSeek and ZCode or 1/8 for Claude Code and Antigravity. The helper applies its
+limit after reading 1 MiB. DeepSeek and ZCode use 1/32 and the other readers use 1/8. The worker
+retries in TypeScript for oversized replies, unsupported inputs, older helpers that reject a
+mode, or helper errors. Cancellation stops both paths.
 
-Claude Code and Antigravity use a single byte search in Node. Compressed logs, small logs and
-ZCode's SQLite database also stay in Node.
+Both scanners discard records longer than 64 MiB before the newline. This bounds the memory spent
+on single records such as embedded attachments and damaged logs. The discarded record can contain
+usage or metadata the reader needs to count later requests. Within the limit, a record that needs
+more space than the helper can return goes to TypeScript when it could matter to the reader.
+
+An unfinished record within the limit stays at its starting offset until the writer appends a
+newline. If the record exceeds the limit, the cursor advances through the discarded bytes. On
+append, the scanners skip the remainder up to the first newline. The persisted cursor lets a
+worker from before the limit restart safely. The `--bounded` argument ensures that workers and
+helpers from different versions fall back to TypeScript.
+
+Compressed logs, small logs, and ZCode's SQLite database stay in Node.
 
 From the repository root, run `native/usage/build.sh OUTPUT_DIRECTORY` to build both Linux executables.
 The helper uses the Go standard library. No service or installation step is required.

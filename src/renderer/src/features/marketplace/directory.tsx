@@ -68,7 +68,6 @@ import {
 import { useHostName } from '@renderer/stores/window-host'
 import {
   buildDiscoverAllSections,
-  buildSearchBuckets,
   type DiscoverKind,
   type DiscoverSectionModel,
   type DiscoverSources,
@@ -903,11 +902,6 @@ function DiscoverBody({
   const currentPage = src.communityPages[communityScopeKey(community)]
   const isSearching = query.length > 0
 
-  const searchBuckets = useMemo(
-    () => (isSearching ? buildSearchBuckets(src, query, registry, locale) : null),
-    [isSearching, src, query, registry, locale],
-  )
-
   const sections = useMemo(
     () => (kind === 'all' && !isSearching ? buildDiscoverAllSections(src, locale) : []),
     [src, locale, isSearching, kind],
@@ -952,10 +946,11 @@ function DiscoverBody({
       ) : null}
       <DiscoverNotes kind={kind} registry={registry} query={query} src={src} />
 
-      {isSearching && searchBuckets ? (
+      {isSearching ? (
         <DiscoverSearchView
           query={query}
-          buckets={searchBuckets}
+          src={src}
+          registry={registry}
           includeInstalled={origin === 'all'}
           kind={kind}
           setKind={setMarketplaceTab}

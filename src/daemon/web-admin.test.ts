@@ -1,12 +1,15 @@
 // Unit tests for daemon web-admin CLI parsing, environment parsing, report formatting, and control validation.
 
+import { listenPorts } from '@shared/socket-port'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HELP, parseCommand } from './args'
 import {
   callControl,
+  connectControl,
   ControlError,
   serveControl,
   type ControlHandlers,
@@ -89,6 +92,29 @@ async function startControl(overrides: Partial<ControlHandlers>): Promise<string
 }
 
 describe('daemon web-admin CLI and control protocol (#4426)', () => {
+  it.each([{ type: 'unknown' }, { type: 'error' }, { type: 'response' }])(
+    'rejects a malformed $type reply for a pending call',
+    async (reply) => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-control-reply-'))
+      const socketPath = path.join(dir, 'control.sock')
+      const server = await listenPorts(socketPath, (port) => {
+        port.onMessage((data) => port.send({ ...reply, id: (data as { id: number }).id }))
+      })
+      cleanup.push({
+        dir,
+        server: { close: () => new Promise<void>((resolve) => server.close(() => resolve())) },
+      })
+      const client = await connectControl(socketPath)
+      try {
+        await expect(
+          Promise.race([client.call('status', undefined, 500), delay(1_000)]),
+        ).rejects.toThrow(/malformed control reply/)
+      } finally {
+        client.close()
+      }
+    },
+  )
+
   it('parses web-admin status/on/off commands and rejects invalid arguments', () => {
     expect(parseCommand(['web-admin'])).toEqual({ kind: 'web-admin' })
     expect(parseCommand(['web-admin', 'status'])).toEqual({ kind: 'web-admin' })

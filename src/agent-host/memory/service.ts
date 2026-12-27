@@ -3,7 +3,7 @@
 // records of writes, and the text a session starts with.
 
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { cp, link, lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { longer } from '@shared/artifacts'
 import type { AgentId } from '@shared/agents'
@@ -26,7 +26,7 @@ import {
 } from '@shared/memory'
 import type { Platform } from '@shared/platform'
 import { pathKey } from '../paths'
-import { writeFileAtomic, type LogFn } from '../storage'
+import { renameWithRetry, writeFileAtomic, type LogFn } from '../storage'
 import { claudeMemoryDir, readClaudeMemory, type ClaudeMemory } from './claude-import'
 import { formatEntry, newId, normalizeBody, oneLine, parseEntry } from './entry-file'
 import { MemoryError } from './errors'
@@ -488,25 +488,77 @@ export class MemoryService {
     draft: MemoryDraft,
     by: MemorySource,
     base?: MemoryEditBase,
+    options?: { checkAccess?: () => void; newEntryId?: string },
   ): Promise<{ entry: MemoryEntry; undo: string }> {
     const layer = this.layer(scope)
     const proposed = this.clean(draft)
     return this.exclusive(async () => {
+      options?.checkAccess?.()
       const { entries, existing, clean } = await this.checked(layer, id, proposed, base)
+      const known = new Set(entries.map((other) => other.id))
+      const createdId = options?.newEntryId
+      if (createdId && (id !== null || !MEMORY_ID.test(createdId) || known.has(createdId))) {
+        throw new MemoryError('conflict', 'This memory suggestion was already saved.')
+      }
       const now = this.now()
       const entry: MemoryEntry = {
-        id: existing?.id ?? newId(clean.title, new Set(entries.map((other) => other.id))),
+        id: existing?.id ?? createdId ?? newId(clean.title, known),
         ...clean,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
         source: { agentId: by.agentId, sessionId: by.sessionId },
       }
       const file = path.join(layer.dir, `${entry.id}.md`)
+      if (createdId) {
+        const occupied = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+          return null
+        })
+        if (occupied) throw new MemoryError('conflict', 'This memory suggestion was already saved.')
+      }
       const before = existing ? await readText(file) : null
       const text = formatEntry(entry)
+      options?.checkAccess?.()
       await this.prepare(layer)
-      await writeFileAtomic(file, text)
-      await this.writeIndex(layer, [...entries.filter((other) => other.id !== entry.id), entry])
+      const backup = before === null ? null : `${file}.${randomBytes(8).toString('hex')}.rollback`
+      let keepBackup = false
+      try {
+        if (backup) {
+          await link(file, backup).catch(() =>
+            cp(file, backup, {
+              errorOnExist: true,
+              force: false,
+              preserveTimestamps: true,
+              verbatimSymlinks: true,
+            }),
+          )
+        }
+        options?.checkAccess?.()
+        await writeFileAtomic(file, text)
+        try {
+          options?.checkAccess?.()
+          await this.writeIndex(layer, [...entries.filter((other) => other.id !== entry.id), entry])
+        } catch (error) {
+          try {
+            if (backup) await renameWithRetry(backup, file)
+            else await rm(file, { force: true })
+          } catch (rollbackError) {
+            keepBackup = true
+            this.changed(scope)
+            const message = backup
+              ? `Could not restore memory entry ${entry.id}. Its previous file is at ${backup}.`
+              : `Could not remove memory entry ${entry.id} after the index write failed.`
+            throw new AggregateError([error, rollbackError], message, { cause: rollbackError })
+          }
+          throw error
+        }
+      } finally {
+        if (backup && !keepBackup) {
+          await rm(backup, { force: true }).catch((error: Error) => {
+            this.deps.log('warn', `Could not remove memory backup ${backup}: ${error.message}`)
+          })
+        }
+      }
       const undo = await this.recordUndo(layer, entry.id, before, text)
       this.deps.log(
         'info',
@@ -521,13 +573,16 @@ export class MemoryService {
     scope: MemoryScope,
     id: string,
     by: MemorySource,
+    checkAccess?: () => void,
   ): Promise<{ undo: string; title: string }> {
     const layer = this.layer(scope)
     return this.exclusive(async () => {
+      checkAccess?.()
       const file = path.join(layer.dir, `${id}.md`)
       const entry = MEMORY_ID.test(id) ? await this.readEntry(layer, id) : null
       const before = entry ? await readText(file) : null
       if (!entry || before === null) throw this.missing(id)
+      checkAccess?.()
       await rm(file, { force: true })
       const entries = await this.readLayer(layer)
       await this.writeIndex(layer, entries)

@@ -11,6 +11,7 @@ import {
   CONFIG_SYNC_COLLECTION_DOMAINS,
   CONFIG_SYNC_DOMAINS,
   decodeSyncItemId,
+  encodeSyncItemId,
   SYNC_HASHED_ITEM_ID_PREFIX,
   type ConfigSyncDomain,
   type SyncOptionalDomains,
@@ -57,10 +58,12 @@ import {
   PORTABLE_SETTINGS_KEYS,
   THEME_TWEAK_SYNC_PREFIX,
   type ExportedSyncItems,
+  type FileSyncScope,
   type LocalCommandRoleInput,
   type LocalHostsNetworkInput,
   type LocalSecretsVaultInput,
   type LocalSyncInput,
+  type LocalSyncUnavailableScope,
   type LocalThemeInput,
   type LocalThemeTweakInput,
   type LocalWorkflowInput,
@@ -142,8 +145,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function sanitizeFileStem(id: string): string {
-  const cleaned = id.replace(/[^a-zA-Z0-9._-]/g, '-').replace(/^\.+/, '')
-  return cleaned.length > 0 && SAFE_NAME_RE.test(cleaned) ? cleaned.slice(0, 120) : 'item'
+  const stem = SAFE_NAME_RE.test(id) ? id : id.replace(/[^a-zA-Z0-9._-]/g, '-').replace(/^\.+/, '')
+  return stem.slice(0, 120) || 'item'
 }
 
 function errorMessage(error: unknown): string {
@@ -194,32 +197,42 @@ function upsertMarketEntryById<T extends { id: string; name: string }>(
   else list.push(entry)
 }
 
-/** 读取指定目录下的纯文本 Markdown 文件作为命令或角色条目。 */
+type SyncPathRead<T> = { kind: 'read'; value: T } | { kind: 'missing' } | { kind: 'unavailable' }
+
+async function readSyncPath<T>(
+  read: () => Promise<T>,
+  unavailableScopes: LocalSyncUnavailableScope[],
+  scope: FileSyncScope,
+  itemId?: string,
+): Promise<SyncPathRead<T>> {
+  try {
+    return { kind: 'read', value: await read() }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }
+    unavailableScopes.push(itemId === undefined ? scope : `${scope}:${encodeSyncItemId(itemId)}`)
+    return { kind: 'unavailable' }
+  }
+}
+
 async function readMarkdownDir(
   dir: string,
   kind: 'command' | 'role',
+  unavailableScopes: LocalSyncUnavailableScope[],
 ): Promise<LocalCommandRoleInput[]> {
-  let entries: string[]
-  try {
-    entries = await readdir(dir)
-  } catch {
-    return []
-  }
+  const scope = `commands-roles.${kind}` as const
+  const entries = await readSyncPath(() => readdir(dir), unavailableScopes, scope)
+  if (entries.kind !== 'read') return []
   const out: LocalCommandRoleInput[] = []
-  for (const name of entries) {
-    if (!name.endsWith('.md') || !SAFE_NAME_RE.test(name)) continue
-    try {
-      const content = await readFile(join(dir, name), 'utf8')
-      const stem = name.slice(0, -3)
-      out.push({
-        id: stem,
-        kind,
-        name: stem,
-        content,
-      })
-    } catch {
-      // 单文件读取失败不影响其余条目导出
-    }
+  for (const name of entries.value) {
+    if (!name.endsWith('.md') || name.length === 3 || !SAFE_NAME_RE.test(name)) continue
+    const stem = name.slice(0, -3)
+    const file = await readSyncPath(
+      () => readFile(join(dir, name), 'utf8'),
+      unavailableScopes,
+      scope,
+      `${kind}:${stem}`,
+    )
+    if (file.kind === 'read') out.push({ id: stem, kind, name: stem, content: file.value })
   }
   return out
 }
@@ -265,14 +278,11 @@ function workflowExtRank(name: string): number {
 async function readWorkflowsDir(
   dir: string,
   pluginWorkflowIds: ReadonlySet<string>,
+  unavailableScopes: LocalSyncUnavailableScope[],
 ): Promise<LocalWorkflowInput[]> {
-  let entries: string[]
-  try {
-    entries = await readdir(dir)
-  } catch {
-    return []
-  }
-  const candidates = entries
+  const entries = await readSyncPath(() => readdir(dir), unavailableScopes, 'workflows')
+  if (entries.kind !== 'read') return []
+  const candidates = entries.value
     .filter(
       (name) =>
         (name.endsWith('.yaml') || name.endsWith('.yml') || name.endsWith('.md')) &&
@@ -284,19 +294,23 @@ async function readWorkflowsDir(
   for (const name of candidates) {
     const stem = name.replace(/\.(?:ya?ml|md)$/, '')
     const lowerStem = stem.toLowerCase()
-    if (pluginWorkflowIds.has(stem) || pluginWorkflowIds.has(lowerStem)) continue
+    if (!stem || pluginWorkflowIds.has(stem) || pluginWorkflowIds.has(lowerStem)) continue
     if (seenStems.has(lowerStem)) continue
+    const file = await readSyncPath(
+      () => readFile(join(dir, name), 'utf8'),
+      unavailableScopes,
+      'workflows',
+      stem,
+    )
+    if (file.kind === 'missing') continue
     seenStems.add(lowerStem)
-    try {
-      const content = await readFile(join(dir, name), 'utf8')
+    if (file.kind === 'read') {
       out.push({
         id: stem,
         name: stem,
-        content,
+        content: file.value,
         source: { kind: 'custom' },
       })
-    } catch {
-      // 跳过无法读取的文件
     }
   }
   return out
@@ -411,9 +425,10 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
       )
     }
 
+    const unavailableScopes: LocalSyncUnavailableScope[] = []
     const [commands, roles, hostSnapshot] = await Promise.all([
-      readMarkdownDir(this.commandsDir, 'command'),
-      readMarkdownDir(this.rolesDir, 'role'),
+      readMarkdownDir(this.commandsDir, 'command', unavailableScopes),
+      readMarkdownDir(this.rolesDir, 'role', unavailableScopes),
       this.deps.agentHost
         ? this.deps.agentHost.readSnapshot().catch((error: unknown) => {
             this.deps.log?.warn(
@@ -427,22 +442,26 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
       this.workflowsStateFile,
       hostSnapshot?.pluginWorkflowIds,
     )
-    const workflows = await readWorkflowsDir(this.workflowsDir, pluginWorkflowIds)
+    const workflows = await readWorkflowsDir(
+      this.workflowsDir,
+      pluginWorkflowIds,
+      unavailableScopes,
+    )
 
     const sshBookmarks = this.deps.sshVault ? this.deps.sshVault.snapshot().servers : []
     const skillRefs = file.marketplace.skills.filter(
       (skill) => skill.source !== 'local' && skill.source !== 'plugin',
     )
 
-    const unavailableScopes: SyncUnavailableScope[] =
-      hostSnapshot === null ? [...ALL_HOST_SYNC_SCOPES] : [...hostSnapshot.unavailableScopes]
     if (hostSnapshot === null) {
+      unavailableScopes.push(...ALL_HOST_SYNC_SCOPES)
       if (this.deps.agentHost) {
         this.deps.log?.warn(
           'agent-host sync snapshot unavailable; skipping plugins, custom skills, Bots, Routines, model providers, memory and project metadata in this cycle',
         )
       }
     } else {
+      unavailableScopes.push(...hostSnapshot.unavailableScopes)
       for (const warning of hostSnapshot.warnings) {
         this.deps.log?.warn(warning)
       }
@@ -1700,15 +1719,15 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     const currentExported = exportPortableWorkspace(currentRaw, {
       optionalDomains: effectiveOptional,
     })
-    const restoreUnavailableScopes = new Set<SyncUnavailableScope>(
+    const restoreUnavailableScopes = new Set<LocalSyncUnavailableScope>(
       currentExported.unavailableScopes ?? [],
     )
-    const captureUnavailableScopes = new Set<SyncUnavailableScope>(
+    const captureUnavailableScopes = new Set<LocalSyncUnavailableScope>(
       Array.isArray(snapshotState.unavailableScopes) ? snapshotState.unavailableScopes : [],
     )
     // Exclude scopes unavailable at capture or restore time from destructive deletes so
     // existing local items survive rollback when the snapshot could not read that scope.
-    const unavailableScopes = new Set<SyncUnavailableScope>([
+    const unavailableScopes = new Set<LocalSyncUnavailableScope>([
       ...restoreUnavailableScopes,
       ...captureUnavailableScopes,
     ])

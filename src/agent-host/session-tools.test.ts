@@ -2669,6 +2669,7 @@ describe('start_session coordination boundary', () => {
       after: 'prior',
       after_requirement: 'accepted',
       item_id: 'pairing',
+      item_revision: 4,
     })
     expect(queued.isError).toBeUndefined()
     expect(text(queued)).toMatch(/accept/i)
@@ -2681,6 +2682,7 @@ describe('start_session coordination boundary', () => {
       after: 'prior',
       afterRequirement: 'accepted',
       itemId: 'pairing',
+      itemRevision: 4,
       acceptance: { ...acceptance, done_when: [{ ...criterion, required: true }] },
     })
     expect((await start({ agent: 'claude-code', acceptance })).isError).toBeUndefined()
@@ -2718,6 +2720,16 @@ describe('start_session coordination boundary', () => {
       { after_requirement: 'approved', after: 'prior' },
       { after_requirement: 'accepted' },
       { after_requirement: 'delivered', after: ' ' },
+      { item_revision: 7 },
+      { item_id: 'pairing', item_revision: 0 },
+      { item_id: 'pairing', item_revision: 1.5 },
+      {
+        acceptance: {
+          ...acceptance,
+          message_id: undefined,
+          source_quotes: ['Keep the old client.'],
+        },
+      },
       { item_id: null },
       { item_id: ' ' },
       { item_id: 'a\0b' },

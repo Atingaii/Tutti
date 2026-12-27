@@ -175,7 +175,8 @@
       },
       "routine": {
         "gone": "这张定时任务卡片已不再等待回答",
-        "answered": "这张定时任务卡片已经回答过了"
+        "answered": "这张定时任务卡片已经回答过了",
+        "reviewFollowUp": "请在能显示检查时间和读取范围的新版客户端上核对并确认。"
       },
       "mcpChange": {
         "gone": "这张 MCP 服务器卡片已不再等待回答",
@@ -191,7 +192,8 @@
       },
       "bot": {
         "gone": "这张 Bot 确认卡片已不再等待回答",
-        "answered": "这张 Bot 确认卡片已经回答过了"
+        "answered": "这张 Bot 确认卡片已经回答过了",
+        "reviewAssignment": "请在能显示完整委派范围的新版客户端上核对并确认。"
       },
       "botTarget": {
         "gone": "这张 Bot 目标授权卡片已不再等待回答",
@@ -449,6 +451,11 @@
     "noRun": "没有这个运行",
     "notFound": "没有这个定时任务",
     "unnamed": "定时任务",
+    "followUpFileMissing": "{{file}} 不存在。",
+    "followUpFileStatus": "{{file}} · {{size}} 字节 · 修改于 {{modified}}",
+    "followUpNeedsReview": "这次检查需要复核。打开运行记录可以查看操作、错误或待答问题。",
+    "followUpMoreOutput": "这次检查有更多信息。打开运行记录可以查看完整结果。",
+    "followUpInterrupted": "例程已中断。",
     "ended": "已完成",
     "failed": "{{name}} 失败了",
     "timedOut": "运行达到了时间上限",
@@ -1809,6 +1816,7 @@
     "noHtmlFile": "{{id}} 里没有 HTML 文件 {{path}}",
     "notUtf8": "{{path}} 不是 UTF-8 文本",
     "fileTooLarge": "文件太大",
+    "commentsAlreadyQueued": "这些产物评论正在排队或发送。",
     "noArtifact": "没有产物 {{id}}",
     "noVersion": "{{id}} 没有版本 {{version}}",
     "notDeleted": "{{id}} 不在最近删除中",
@@ -1821,6 +1829,8 @@
     "canvasInvalid": "{{id}} 的 {{file}} 无效：{{reason}}",
     "pptxNoBytes": "导出 PowerPoint 没有得到任何内容",
     "importedFrom": "从 {{file}} 导入",
+    "officeVersionAlreadySynced": "文件已同步到更新的版本。请重新打开保存窗口，保存当前版本。",
+    "xlsxWriteBackBlocked": "导入时会将 Excel 错误值转换为文本。此文件无法回写。",
     "importedPictures_other": "{{count}} 个元素转成了图片",
     "importedTables_other": "{{count}} 个图表转成了表格",
     "importedDropped_other": "{{count}} 个元素没有导入",

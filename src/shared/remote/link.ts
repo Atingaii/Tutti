@@ -25,6 +25,7 @@ import { BEFORE_FIRST_CONNECTION, HeldInput, terminalInput } from '../terminal-i
 import { Acknowledger } from './acks'
 import { BYTES_PER_FRAME, decodeChannelJson, MAX_MESSAGE, type ChannelMessage } from './channel'
 import { HandshakeDropped, startDeviceChannel, type DeviceChannel } from './device-channel'
+import { downloadFields, DownloadIdle } from './download-response'
 import { isHostAdminEvent, workspacePortAnswer, type HostAdminEvent } from './host-admin'
 import {
   DEVICE_KEEPALIVE,
@@ -277,11 +278,15 @@ interface Outgoing {
 interface Download {
   owner: number[]
   expected?: number
+  budget?: { remaining: number }
   chunks: Uint8Array[]
   size: number
+  idle: DownloadIdle
   resolve(bytes: ArrayBuffer): void
   reject(error: LinkError): void
 }
+
+type PendingDownload = Omit<Download, 'chunks' | 'size' | 'idle'>
 
 /** One welcomed connection. */
 interface Session {
@@ -914,13 +919,38 @@ export class HostLink {
   }
 
   /** Gives up a download the page no longer wants, so the host stops sending it. */
-  private cancelDownload(stream: number, owner: number[]): void {
+  private cancelDownload(
+    stream: number,
+    owner: number[],
+    error = linkError('internal', 'The download was cancelled'),
+  ): void {
     const download = this.downloads.get(stream)
     if (download?.owner !== owner) return
-    this.downloads.delete(stream)
-    this.syncKeepaliveWaiting()
-    download.reject(linkError('internal', 'The download was cancelled'))
+    this.takeDownload(stream)
+    download.reject(error)
     this.send({ type: 'stream.cancel', stream })
+  }
+
+  private addDownload(stream: number, download: PendingDownload): void {
+    const idle = new DownloadIdle(() => {
+      if (this.session === null) return idle.progress()
+      this.cancelDownload(
+        stream,
+        download.owner,
+        linkError('timeout', 'The host download timed out'),
+      )
+    })
+    this.downloads.set(stream, { ...download, idle, chunks: [], size: 0 })
+    idle.progress()
+  }
+
+  private takeDownload(stream: number): Download | undefined {
+    const download = this.downloads.get(stream)
+    if (!download) return undefined
+    this.downloads.delete(stream)
+    download.idle.clear()
+    this.syncKeepaliveWaiting()
+    return download
   }
 
   private setState(state: LinkState): void {
@@ -1735,7 +1765,10 @@ export class HostLink {
     const downloads = [...this.downloads.values()]
     this.downloads.clear()
     this.syncKeepaliveWaiting()
-    for (const { reject } of downloads) reject(error)
+    for (const { idle, reject } of downloads) {
+      idle.clear()
+      reject(error)
+    }
   }
 
   /** Forgets an answered or failed request, for its caller to hear. */
@@ -1824,18 +1857,7 @@ export class HostLink {
       case 'response': {
         const outgoing = this.takeOutgoing(message.id)
         if (!outgoing) return
-        // Registered now, before the bytes that follow the result on the channel.
-        const done = this.withDownloads(message.result, 0, outgoing.streams)
-        if (outgoing.aborted) {
-          for (const stream of outgoing.streams) this.cancelDownload(stream, outgoing.streams)
-          done.catch(() => {})
-          return
-        }
-        void done.then(
-          (result) => outgoing.pending.resolve(result),
-          (error: LinkError) => outgoing.pending.reject(error),
-        )
-        return
+        return this.fieldResponse(message, outgoing)
       }
       case 'error': {
         const pending = this.takeOutgoing(message.id)?.pending
@@ -1860,11 +1882,8 @@ export class HostLink {
         return emit(terminal ? this.terminalListeners : this.hostListeners, event)
       }
       case 'stream.end': {
-        const stream = message.stream as number
-        const download = this.downloads.get(stream)
+        const download = this.takeDownload(message.stream as number)
         if (!download) return
-        this.downloads.delete(stream)
-        this.syncKeepaliveWaiting()
         if (download.expected !== undefined && download.size !== download.expected) {
           return download.reject(linkError('internal', 'The streamed response was incomplete'))
         }
@@ -1872,11 +1891,8 @@ export class HostLink {
         return
       }
       case 'stream.cancel': {
-        const stream = message.stream as number
-        const download = this.downloads.get(stream)
+        const download = this.takeDownload(message.stream as number)
         if (!download) return
-        this.downloads.delete(stream)
-        this.syncKeepaliveWaiting()
         const error = message.error as Partial<PortError> | undefined
         download.reject(
           linkError(
@@ -1922,10 +1938,8 @@ export class HostLink {
       return
     }
     outgoing.streams.push(stream)
-    this.downloads.set(stream, {
+    this.addDownload(stream, {
       owner: outgoing.streams,
-      chunks: [],
-      size: 0,
       expected: size,
       resolve: (bytes) => {
         void decodeChannelJson(new Uint8Array(bytes), encoding === 'deflate').then(
@@ -1947,11 +1961,21 @@ export class HostLink {
     if (resumable(session)) this.acks.counted(data.length)
     const download = this.downloads.get(stream)
     if (!download || data.length === 0) return
-    if (download.expected !== undefined && data.length > download.expected - download.size) {
-      return this.cancelDownload(stream, download.owner)
+    const { budget, expected } = download
+    if (
+      (expected !== undefined && data.length > expected - download.size) ||
+      (budget !== undefined && data.length > budget.remaining)
+    ) {
+      return this.cancelDownload(
+        stream,
+        download.owner,
+        linkError('internal', 'The host sent more bytes than allowed'),
+      )
     }
+    if (budget) budget.remaining -= data.length
     download.chunks.push(data.slice())
     download.size += data.length
+    download.idle.progress()
   }
 
   private takeOutgoing(id: unknown): Outgoing | null {
@@ -1965,34 +1989,50 @@ export class HostLink {
     return outgoing
   }
 
-  /**
-   * `value` with each stream it names replaced by that stream's bytes, once they all came; the
-   * streams' ids go into `streams`.
-   */
-  private withDownloads(value: unknown, depth: number, streams: number[]): Promise<unknown> {
-    if (typeof value !== 'object' || value === null || depth >= MAX_DEPTH) {
-      return Promise.resolve(value)
-    }
-    if (isStreamRef(value)) {
-      if (this.downloads.has(value.$stream)) {
-        return Promise.reject(linkError('internal', 'Duplicate download stream'))
-      }
-      streams.push(value.$stream)
-      return new Promise((resolve, reject) => {
-        this.downloads.set(value.$stream, { owner: streams, chunks: [], size: 0, resolve, reject })
-        this.syncKeepaliveWaiting()
-      })
-    }
-    const entries = Array.isArray(value)
-      ? value.map((item, i) => [i, item] as const)
-      : Object.entries(value)
-    const resolved = entries.map(([key, item]) =>
-      this.withDownloads(item, depth + 1, streams).then((done) => [key, done] as const),
+  private fieldResponse(message: Record<string, unknown>, outgoing: Outgoing): void {
+    const { fields, valid } = downloadFields(
+      message,
+      outgoing.method,
+      (stream) => this.downloads.has(stream),
+      true,
     )
-    return Promise.all(resolved).then((done) => {
-      if (Array.isArray(value)) return done.map(([, item]) => item)
-      return Object.fromEntries(done)
-    })
+    if (!valid || outgoing.aborted) {
+      for (const stream of fields.keys()) this.send({ type: 'stream.cancel', stream })
+      outgoing.pending.reject(linkError('internal', 'The host sent an invalid field download'))
+      return
+    }
+    if (fields.size === 0) {
+      outgoing.pending.resolve(message.result)
+      return
+    }
+    const owner = outgoing.streams
+    const budget = { remaining: MAX_MESSAGE }
+    const downloads: Promise<void>[] = []
+    for (const [stream, { place, expected, file }] of fields) {
+      owner.push(stream)
+      downloads.push(
+        new Promise((resolve, reject) => {
+          this.addDownload(stream, {
+            owner,
+            ...(expected === undefined ? {} : { expected }),
+            ...(file ? {} : { budget }),
+            resolve: (bytes) => {
+              place.holder[place.key] = bytes
+              resolve()
+            },
+            reject,
+          })
+        }),
+      )
+    }
+    this.syncKeepaliveWaiting()
+    void Promise.all(downloads).then(
+      () => outgoing.pending.resolve(message.result),
+      (error: LinkError) => {
+        for (const stream of owner) this.cancelDownload(stream, owner)
+        outgoing.pending.reject(error)
+      },
+    )
   }
 }
 
@@ -2009,17 +2049,6 @@ function emit<T>(listeners: ReadonlySet<(event: T) => void>, event: T): void {
       console.error('A host event listener failed', error)
     }
   }
-}
-
-/** A stream named in a result: `$stream`, with its size or alone. */
-function isStreamRef(value: object): value is { $stream: number; size?: number } {
-  const keys = Object.keys(value)
-  const { $stream, size } = value as Record<string, unknown>
-  return (
-    typeof $stream === 'number' &&
-    keys.every((key) => key === '$stream' || key === 'size') &&
-    (size === undefined || typeof size === 'number')
-  )
 }
 
 function joined(chunks: Uint8Array[], size: number): ArrayBuffer {

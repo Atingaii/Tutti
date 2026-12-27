@@ -136,19 +136,36 @@ export class SettingsStore {
   private readonly listeners = new Set<SettingsListener>()
   private runtimePort?: number
   private runtimeWebAdmin?: boolean
+  private retryLoad?: () => Promise<SettingsStore | null>
+  private recovering: Promise<boolean> | null = null
 
   private constructor(
     private current: SettingsFile,
-    private readonly writer: JsonFileWriter | null,
-    readonly cannotSaveReason: string | null = null,
+    private writer: JsonFileWriter | null,
+    private saveRestriction: string | null = null,
   ) {}
+
+  get cannotSaveReason(): string | null {
+    return this.saveRestriction
+  }
+
+  get canRetryUnread(): boolean {
+    return this.retryLoad !== undefined
+  }
 
   static async load(
     userDataPath: string,
     options?: { preserveInvalid?: boolean },
   ): Promise<SettingsStore> {
+    return this.loadInspected(userDataPath, await inspectSettingsFile(userDataPath), options)
+  }
+
+  private static async loadInspected(
+    userDataPath: string,
+    { read, loaded, warning }: Awaited<ReturnType<typeof inspectSettingsFile>>,
+    options?: { preserveInvalid?: boolean },
+  ): Promise<SettingsStore> {
     const path = join(userDataPath, 'settings.json')
-    const { read, loaded, warning } = await inspectSettingsFile(userDataPath)
     if (read.kind === 'missing') {
       return new SettingsStore(loaded.settings, writer(null))
     }
@@ -187,7 +204,15 @@ export class SettingsStore {
     ) {
       const reason = `${warning}. Changes cannot be saved.`
       log.warn(reason)
-      return new SettingsStore(settings, null, reason)
+      const store = new SettingsStore(settings, null, reason)
+      if (read.kind === 'unreadable' && !read.invalidJson) {
+        store.retryLoad = async () => {
+          const inspected = await inspectSettingsFile(userDataPath)
+          if (inspected.read.kind !== 'ok' || inspected.warning) return null
+          return this.loadInspected(userDataPath, inspected, options)
+        }
+      }
+      return store
     }
     const savedMarker =
       read.kind === 'ok' && isRecord(read.value) ? read.value.agentRegistrationVersion : undefined
@@ -285,6 +310,28 @@ export class SettingsStore {
     function writer(contents: Buffer | null): JsonFileWriter {
       return new JsonFileWriter(path, log, undefined, undefined, contents)
     }
+  }
+
+  /** Replaces a startup stand-in only after the original settings can be read and validated. */
+  async retryUnread(prepare?: (loaded: SettingsStore) => void): Promise<boolean> {
+    if (!this.retryLoad) return false
+    this.recovering ??= this.retryLoad()
+      .then((loaded) => {
+        if (!loaded?.writer) return false
+        const previous = this.get()
+        prepare?.(loaded)
+        this.current = loaded.current
+        this.writer = loaded.writer
+        this.saveRestriction = null
+        this.retryLoad = undefined
+        const current = this.get()
+        this.notify(current, changedSections(previous, current))
+        return true
+      })
+      .finally(() => {
+        this.recovering = null
+      })
+    return this.recovering
   }
 
   /** Startup overrides are visible to the hosts, but only explicit changes reach the writer. */
@@ -393,7 +440,12 @@ export class SettingsStore {
     }
     const current = this.get()
     const changed = hadOverrides ? changedSections(previous, current) : savedChanged
-    if (changed.size === 0) return current
+    this.notify(current, changed)
+    return current
+  }
+
+  private notify(current: SettingsFile, changed: Set<SettingsSection>): void {
+    if (changed.size === 0) return
     for (const listener of this.listeners) {
       try {
         listener(current, changed)
@@ -401,7 +453,6 @@ export class SettingsStore {
         log.error('A settings listener failed', error)
       }
     }
-    return current
   }
 
   private save(): void {

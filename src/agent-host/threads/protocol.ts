@@ -70,6 +70,7 @@ export type ThreadRequest =
   | { id: number; op: 'entry'; sessionId: string; entryId: string; images?: ImageMode }
   | { id: number; op: 'head'; sessionId: string }
   | { id: number; op: 'latestTurnReply'; sessionId: string }
+  | { id: number; op: 'conversationAround'; sessionId: string; entryId: string }
   | { id: number; op: 'titleEntries'; sessionId: string }
   | { id: number; op: 'byKind'; sessionId: string; kind: ThreadEntry['kind'] }
   | {

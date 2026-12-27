@@ -8,6 +8,7 @@ import { mediaUrlVersion, sameMediaGrant } from '@shared/media'
 import { buildNfcPathMap } from '@shared/reply-file-link'
 import { errorCode, errorMessage, host } from '@renderer/lib/host'
 import { hostOfPath } from '@renderer/lib/host-paths'
+import { i18n } from '@renderer/lib/i18n'
 import { sessionFolder } from '@renderer/lib/session-folder'
 import { readJson, writeJson } from '@renderer/lib/storage'
 import { invalidateFilePreviewCache } from '@renderer/features/files/file-hover-cache'
@@ -107,6 +108,7 @@ export interface OpenFile {
   /** Counts requests to show `line`, so the editor jumps once per request, not on every visit. */
   jump: number
   content: FileContent | null
+  expectedVersion?: string
   error: string | null
   /** The last read failed because the file is no longer on disk; read only with `error`. */
   missing: boolean
@@ -809,7 +811,11 @@ export function openFile(
   projectPath: string,
   path: string,
   line: number | null = null,
-  options: OpenDocOptions & { agent?: OpenFile['agent']; root?: string } = {},
+  options: OpenDocOptions & {
+    agent?: OpenFile['agent']
+    root?: string
+    expectedVersion?: string
+  } = {},
 ): void {
   const botId = activeBotPageId(useViewStore.getState().main)
   if (botId) {
@@ -819,9 +825,12 @@ export function openFile(
   const panel = panelIn(projectPath, options.fromPanel === true)
   if (!panel) return
   notePanel(panel, projectPath)
-  const { agent, root, ...place } = options
+  const { agent, root, expectedVersion, ...place } = options
   const externalRoot = root && root !== projectPath ? root : undefined
   const id = externalRoot ? rootFileTabId(projectPath, externalRoot, path) : path
+  const before = findFile(projectPath, id)
+  if (expectedVersion && (before?.dirty || before?.saving))
+    throw new Error(i18n.t('bots:results.unsavedFile'))
   const replaced = openFileTab(
     panel,
     {
@@ -833,13 +842,19 @@ export function openFile(
     place,
   )
   if (replaced) release(panel, projectPath, replaced)
-  if (findFile(projectPath, id)) {
-    update(projectPath, id, (file) => ({ line, jump: line === null ? file.jump : file.jump + 1 }))
+  if (before) {
+    update(projectPath, id, (file) => ({
+      line,
+      jump: line === null ? file.jump : file.jump + 1,
+      expectedVersion,
+      ...(expectedVersion ? { content: null, error: null } : {}),
+    }))
   } else {
     setFiles(projectPath, [
       ...filesOf(projectPath),
       {
         ...fresh(id, line, null),
+        ...(expectedVersion && { expectedVersion }),
         ...(externalRoot && { root: externalRoot, relativePath: path }),
         ...(agent && { agent }),
       },
@@ -1072,6 +1087,17 @@ async function readOpenFile(projectPath: string, path: string, renew = false): P
           ...(asText && { asText }),
         })
     if (!isCurrentFileReadGen(projectPath, path, gen)) return
+    if (
+      file.expectedVersion &&
+      content.kind === 'text' &&
+      content.version !== file.expectedVersion
+    ) {
+      update(projectPath, path, () => ({
+        content: null,
+        error: i18n.t('bots:results.availability.changed'),
+      }))
+      return
+    }
     const shouldRenew = renew || pendingMediaRenew.has(key)
     pendingMediaRenew.delete(key)
     update(projectPath, path, (now) => {

@@ -126,6 +126,7 @@ function manager(
     plugins?: SessionManagerDeps['plugins']
     memory?: SessionManagerDeps['memory']
     botMainContext?: SessionManagerDeps['botMainContext']
+    botTurnContext?: SessionManagerDeps['botTurnContext']
     botMentionTargets?: SessionManagerDeps['botMentionTargets']
     botWorkSuperseded?: SessionManagerDeps['botWorkSuperseded']
     botWorkReportsTo?: SessionManagerDeps['botWorkReportsTo']
@@ -205,6 +206,7 @@ function manager(
     ...(extra.plugins ? { plugins: extra.plugins } : {}),
     ...(extra.memory ? { memory: extra.memory } : {}),
     ...(extra.botMainContext ? { botMainContext: extra.botMainContext } : {}),
+    ...(extra.botTurnContext ? { botTurnContext: extra.botTurnContext } : {}),
     ...(extra.botMentionTargets ? { botMentionTargets: extra.botMentionTargets } : {}),
     ...(extra.botWorkSuperseded ? { botWorkSuperseded: extra.botWorkSuperseded } : {}),
     ...(extra.botWorkReportsTo ? { botWorkReportsTo: extra.botWorkReportsTo } : {}),
@@ -10630,6 +10632,8 @@ describe('SessionManager remote Bot work scope and metadata (#3112)', () => {
       {},
       {
         botMainContext: async () => preambleText,
+        botTurnContext: async (_, turn) =>
+          'Scoped context for ' + turn.messageId + ' (' + turn.text.length + ')',
         agents: {
           name: () => 'Claude Code',
           signedIn: () => {},
@@ -10652,7 +10656,13 @@ describe('SessionManager remote Bot work scope and metadata (#3112)', () => {
     )
     await ownSessions.queue(ownId, [{ type: 'text', text: '1' }])
     await vi.waitFor(() => expect(ownPrompts).toHaveLength(1))
-    expect(ownPrompts[0]).toEqual([{ type: 'text', text: '1' }])
+    const firstOwner = (await ownSessions.open(ownId)).entries.find(
+      (entry) => entry.kind === 'user',
+    )!
+    expect(ownPrompts[0]).toEqual([
+      { type: 'text', text: 'Scoped context for ' + firstOwner.id + ' (1)\n\n' },
+      { type: 'text', text: '1' },
+    ])
     const ownSnap1 = await ownSessions.open(ownId)
     expect(ownSnap1.entries.filter((e) => e.kind === 'user').map((e) => e.content)).toEqual([
       [{ type: 'text', text: '1' }],
@@ -10665,6 +10675,7 @@ describe('SessionManager remote Bot work scope and metadata (#3112)', () => {
     await vi.waitFor(() => expect(ownPrompts).toHaveLength(2))
     expect(ownPrompts[1]).toEqual([
       { type: 'text', text: `${preambleText}\n\n` },
+      { type: 'text', text: expect.stringMatching(/^Scoped context for .+ \(1\)\n\n$/) },
       { type: 'text', text: '2' },
     ])
     const ownSnap2 = await ownSessions.open(ownId)
@@ -10672,6 +10683,25 @@ describe('SessionManager remote Bot work scope and metadata (#3112)', () => {
       [{ type: 'text', text: '1' }],
       [{ type: 'text', text: '2' }],
     ])
+
+    const long = '一'.repeat(8800) + '。仅讨论，不要合并。'
+    await ownSessions.queue(ownId, [{ type: 'text', text: long }])
+    await vi.waitFor(() => expect(ownPrompts).toHaveLength(3))
+    const last = (await ownSessions.open(ownId)).entries.filter((e) => e.kind === 'user').at(-1)!
+    expect(ownPrompts[2]).toEqual([
+      { type: 'text', text: 'Scoped context for ' + last.id + ' (' + long.length + ')\n\n' },
+      { type: 'text', text: long },
+    ])
+    await ownSessions.queue(
+      ownId,
+      [{ type: 'text', text: 'background' }],
+      undefined,
+      undefined,
+      undefined,
+      { kettu: true },
+    )
+    await vi.waitFor(() => expect(ownPrompts).toHaveLength(4))
+    expect(ownPrompts[3]).toEqual([{ type: 'text', text: 'background' }])
 
     // 2. systemPromptAppend agent receives botContext inside systemPromptAppend.
     const appendNewSession = vi.fn(async () => ({ sessionId: 'acp-append', config: [] }))
@@ -17200,7 +17230,11 @@ describe('sub-session permission inheritance and per-agent mode memory (#3400)',
 })
 
 describe('stop_session cascade teardown (#3505)', () => {
-  async function setupStopHarness(name: string, settings?: Record<string, unknown>) {
+  async function setupStopHarness(
+    name: string,
+    settings?: Record<string, unknown>,
+    cancelFallbackMs?: number,
+  ) {
     const repo = path.join(dir, name)
     await mkdir(repo, { recursive: true })
 
@@ -17214,6 +17248,7 @@ describe('stop_session cascade teardown (#3505)', () => {
     const cancelCalls: string[] = []
     const stopTaskCalls: { acpId: string; taskId: string }[] = []
     const closeSessionCalls: string[] = []
+    let acknowledgeCancel = true
 
     const modeOption = (value = 'auto'): ConfigOption => ({
       id: 'mode',
@@ -17264,6 +17299,7 @@ describe('stop_session cascade teardown (#3505)', () => {
       },
       cancel: async (acpId: string) => {
         cancelCalls.push(acpId)
+        if (!acknowledgeCancel) return
         const pending = activePrompts.get(acpId)
         if (pending) {
           activePrompts.delete(acpId)
@@ -17304,6 +17340,7 @@ describe('stop_session cascade teardown (#3505)', () => {
           restoreConfig: (_agentId: string, config: unknown) => config,
         },
         ...(settings ? { settings } : {}),
+        ...(cancelFallbackMs === undefined ? {} : { timings: { cancelFallbackMs } }),
       },
     )
     await sessions.load()
@@ -17360,8 +17397,117 @@ describe('stop_session cascade teardown (#3505)', () => {
       cancelCalls,
       stopTaskCalls,
       closeSessionCalls,
+      withholdCancelReceipt: () => {
+        acknowledgeCancel = false
+      },
     }
   }
+
+  it('binds task control to the owning computer and adopts only after the worker confirms stop', async () => {
+    const fx = await setupStopHarness('repo-controlled-bot')
+    const bot = {
+      botId: 'bot-owner',
+      requestId: 'req-task',
+      role: 'work' as const,
+      homeHostId: 'paired-home',
+      coordinated: true as const,
+      sourceKind: 'main' as const,
+    }
+    const { sessionId } = await fx.sessions.createBotWorkSession({
+      projectPath: fx.repo,
+      agentId: 'codex',
+      model: null,
+      prompt: 'Start the task',
+      title: 'Controlled task',
+      level: 'read',
+      worktree: false,
+      bot,
+    })
+    const params = { botId: bot.botId, requestId: bot.requestId, sessionId }
+    await vi.waitFor(() => expect(fx.activePrompts.size).toBe(1))
+    await expect(
+      fx.sessions.controlBotWork({ ...params, action: 'stop' }, 'another-pair'),
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(
+      fx.sessions.controlBotWork(
+        { ...params, requestId: 'req-stale', action: 'stop' },
+        bot.homeHostId,
+      ),
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(
+      fx.sessions.controlBotWork({ ...params, action: 'take_over' }, bot.homeHostId),
+    ).rejects.toMatchObject({ code: 'busy' })
+    expect(fx.cancelCalls).toEqual([])
+    await fx.sessions.controlBotWork({ ...params, action: 'stop' }, bot.homeHostId)
+    expect(fx.activePrompts.size).toBe(0)
+    expect(fx.sessions.summary(sessionId).origin).toBe('bot_work')
+    const from = {
+      sessionId: 'main-session',
+      title: 'Ops',
+      bot: { id: bot.botId, name: 'Ops', level: 'read' as const },
+    }
+    await expect(fx.sessions.sendFromBot(sessionId, 'Late Bot prompt', from)).rejects.toMatchObject(
+      { code: 'restricted' },
+    )
+    await fx.sessions.controlBotWork({ ...params, action: 'resume' }, bot.homeHostId)
+    await vi.waitFor(() => expect(fx.activePrompts.size).toBe(1))
+    expect(fx.promptCalls).toHaveLength(2)
+    await fx.sessions.controlBotWork({ ...params, action: 'stop' }, bot.homeHostId)
+    await fx.sessions.controlBotWork({ ...params, action: 'take_over' }, bot.homeHostId)
+    expect(fx.sessions.summary(sessionId)).toMatchObject({ id: sessionId, origin: 'user' })
+    expect((await index())?.sessions.find((session) => session.id === sessionId)?.origin).toBe(
+      'user',
+    )
+    expect(fx.sessions.botRefOf(sessionId)).toBeNull()
+    await expect(
+      fx.sessions.controlBotWork({ ...params, action: 'resume' }, bot.homeHostId),
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(
+      fx.sessions.sendFromBot(sessionId, 'Take the work back', from),
+    ).rejects.toMatchObject({ code: 'restricted' })
+    expect(fx.activePrompts.size).toBe(0)
+    await fx.sessions.queue(sessionId, [{ type: 'text', text: 'I will finish this myself.' }])
+    await vi.waitFor(() => expect(fx.promptCalls).toHaveLength(3))
+    for (const pending of fx.activePrompts.values())
+      pending.resolve({ stopReason: 'end_turn', tokens: null })
+  })
+
+  it('refuses adoption and resume when a worker never acknowledges cancel', async () => {
+    const fx = await setupStopHarness('repo-unconfirmed-bot-stop', undefined, 100)
+    const bot = {
+      botId: 'bot-owner',
+      requestId: 'req-task',
+      role: 'work' as const,
+      coordinated: true as const,
+      sourceKind: 'main' as const,
+    }
+    const { sessionId } = await fx.sessions.createBotWorkSession({
+      projectPath: fx.repo,
+      agentId: 'codex',
+      model: null,
+      prompt: 'Start the task',
+      title: 'Unconfirmed task',
+      level: 'read',
+      worktree: false,
+      bot,
+    })
+    const params = { botId: bot.botId, requestId: bot.requestId, sessionId }
+    await vi.waitFor(() => expect(fx.activePrompts.size).toBe(1))
+    fx.withholdCancelReceipt()
+    await expect(
+      fx.sessions.controlBotWork({ ...params, action: 'stop' }, null),
+    ).rejects.toMatchObject({ code: 'busy' })
+    await expect(
+      fx.sessions.controlBotWork({ ...params, action: 'resume' }, null),
+    ).rejects.toMatchObject({ code: 'busy' })
+    await expect(
+      fx.sessions.controlBotWork({ ...params, action: 'take_over' }, null),
+    ).rejects.toMatchObject({ code: 'busy' })
+    expect(fx.sessions.summary(sessionId).origin).toBe('bot_work')
+    expect(fx.promptCalls).toHaveLength(1)
+    for (const pending of fx.activePrompts.values())
+      pending.resolve({ stopReason: 'cancelled', tokens: null })
+  })
 
   it('cascades into nested subagents, background tasks, and queued turns so archive_session succeeds immediately', async () => {
     const fx = await setupStopHarness('repo-stop-cascade-codex')

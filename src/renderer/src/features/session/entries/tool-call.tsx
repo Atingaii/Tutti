@@ -254,6 +254,7 @@ export function StepCard({
     const drawing = drawingOfEntry(entry)
     const pictures = drawing ? [] : entryPictures(entry, projectPath)
     const generated = drawing && !rail ? generatedImages(entry, projectPath) : []
+    const reason = drawing?.state === 'failed' ? drawing.reason : undefined
     const made = drawing?.state === 'done' ? entryPictures(entry, projectPath).length : 0
     const label = drawing
       ? {
@@ -305,23 +306,29 @@ export function StepCard({
           {toolHasBody(entry, projectPath) ? (
             opened ? (
               <>
-                {drawing && (drawing.prompt || drawing.server || drawing.model) && (
-                  <div
-                    className="space-y-1 text-xs break-words text-muted-foreground"
-                    data-search-body=""
-                  >
-                    {drawing.prompt && drawing.prompt !== entry.description && (
-                      <p>{drawing.prompt}</p>
-                    )}
-                    {(drawing.server || drawing.model) && (
-                      <p>
-                        {[drawing.server, drawing.model]
-                          .filter(Boolean)
-                          .join(t('summary.separator'))}
-                      </p>
-                    )}
-                  </div>
-                )}
+                {drawing &&
+                  (drawing.prompt || drawing.server || drawing.model || drawing.reason) && (
+                    <div
+                      className="space-y-1 text-xs wrap-anywhere text-muted-foreground"
+                      data-search-body=""
+                    >
+                      {drawing.prompt && drawing.prompt !== entry.description && (
+                        <p>{drawing.prompt}</p>
+                      )}
+                      {reason &&
+                        reason !== entry.description &&
+                        !entry.content.some(
+                          (item) => item.type === 'markdown' && item.markdown.includes(reason),
+                        ) && <p className="whitespace-pre-wrap select-text">{reason}</p>}
+                      {(drawing.server || drawing.model) && (
+                        <p>
+                          {[drawing.server, drawing.model]
+                            .filter(Boolean)
+                            .join(t('summary.separator'))}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 <ToolBody sessionId={sessionId} entryId={entry.id} projectPath={projectPath} />
               </>
             ) : null

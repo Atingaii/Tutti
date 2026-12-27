@@ -1,6 +1,8 @@
 // Comments on artifacts, as the agent host keeps them: threads on a page or an element, kept with
 // the artifact and apart from its versions.
 
+import { ARTIFACT_ID } from './artifacts'
+
 /** The person every comment is from today: the host's owner. */
 export const OWNER = 'owner'
 
@@ -41,6 +43,7 @@ export interface CommentAnchor {
 export interface ArtifactComment {
   /** Stable per-thread sequence index from storage (`artifact_comments.n`). */
   n: number
+  deliveryId?: string
   author: CommentAuthor
   createdAt: number
   /** When this user comment was sent to a session; null while unsent or for agent replies. */
@@ -50,6 +53,7 @@ export interface ArtifactComment {
 
 export interface CommentThread {
   id: string
+  deliveryRevision?: string
   anchor: CommentAnchor
   /** The first opens the thread; replies follow, oldest first. */
   comments: ArtifactComment[]
@@ -57,6 +61,52 @@ export interface CommentThread {
   /** When the user last sent it to a session, and which; a reply of theirs or reopening clears both. */
   sentAt: number | null
   sentTo: string | null
+}
+
+export interface ArtifactCommentDelivery {
+  artifactId: string
+  threads: { id: string; revision: string; commentIds: string[] }[]
+}
+
+const DELIVERY_ID = /^[0-9a-f]{32}$/
+
+function isDeliveryId(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 32 && DELIVERY_ID.test(value)
+}
+
+export function isArtifactCommentDelivery(value: unknown): value is ArtifactCommentDelivery {
+  if (typeof value !== 'object' || value === null) return false
+  const { artifactId, threads } = value as Record<string, unknown>
+  if (
+    typeof artifactId !== 'string' ||
+    !ARTIFACT_ID.test(artifactId) ||
+    !Array.isArray(threads) ||
+    threads.length === 0 ||
+    threads.length > THREADS_PER_ARTIFACT
+  )
+    return false
+
+  const seen = new Set<string>()
+  for (const value of threads as unknown[]) {
+    if (typeof value !== 'object' || value === null) return false
+    const { id, revision, commentIds } = value as Record<string, unknown>
+    if (
+      typeof id !== 'string' ||
+      !THREAD_ID.test(id) ||
+      seen.has(id) ||
+      !isDeliveryId(revision) ||
+      !Array.isArray(commentIds) ||
+      commentIds.length === 0 ||
+      commentIds.length > COMMENTS_PER_THREAD ||
+      new Set(commentIds).size !== commentIds.length
+    )
+      return false
+    for (const commentId of commentIds as unknown[]) {
+      if (!isDeliveryId(commentId)) return false
+    }
+    seen.add(id)
+  }
+  return true
 }
 
 /** Whether the thread waits for the user to send it: open and not sent since their last word. */

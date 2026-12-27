@@ -110,6 +110,12 @@ export interface StoredConnection {
   updatedAt: number
 }
 
+interface GroupRemoval {
+  connectionId: string
+  chatId: string
+  result: PromiseWithResolvers<void>
+}
+
 interface PersistedChannelStore {
   version: 3
   /** Shared-app channels' configuration, and the pre-connection configuration of chat channels. */
@@ -455,6 +461,7 @@ export class BotChannelManager {
   private readonly metaFile: string
   private readonly configs = new Map<string, BotChannelConfig>()
   private readonly connections = new Map<string, StoredConnection>()
+  private readonly groupRemovals = new Map<string, GroupRemoval>()
   private readonly platformOwners = new Map<string, BotChannelOwner[]>()
   private readonly migrated = new Map<string, { at: number; botId: string | null }>()
   /** Runtime state by a shared channel's key or a connection's id. */
@@ -1624,13 +1631,18 @@ export class BotChannelManager {
     return held
   }
 
-  private setGroup(connectionId: string, chatId: string, group: StoredGroup | null): void {
-    const conn = this.connections.get(connectionId)
+  private setGroup(
+    connectionId: string,
+    chatId: string,
+    group: StoredGroup | null,
+    connections = this.connections,
+  ): void {
+    const conn = connections.get(connectionId)
     if (!conn) return
     const groups = { ...conn.groups }
     if (group) groups[chatId] = group
     else delete groups[chatId]
-    this.connections.set(connectionId, {
+    connections.set(connectionId, {
       ...conn,
       groups: capGroups(groups),
       updatedAt: this.now(),
@@ -1666,7 +1678,9 @@ export class BotChannelManager {
     const conn = this.connectionOf(botId, channelKey)
     if (!installed || !conn) throw new BotChannelError('invalid', t('bot.channel.connectFirst'))
     const group = conn.groups[chatId]
-    if (!group) throw new BotChannelError('invalid', t('bot.channel.groupGone'))
+    if (!group || this.groupRemovals.has(JSON.stringify([conn.id, chatId]))) {
+      throw new BotChannelError('invalid', t('bot.channel.groupGone'))
+    }
     const ask = group.state === 'asking' ? group.ask : null
     this.setGroup(conn.id, chatId, {
       ...group,
@@ -1695,8 +1709,14 @@ export class BotChannelManager {
     const conn = this.connectionOf(botId, channelKey)
     if (!conn) throw new BotChannelError('invalid', t('bot.channel.connectFirst'))
     if (!conn.groups[chatId]) return
-    this.setGroup(conn.id, chatId, null)
-    await this.persist()
+    if (this.disposed) throw new BotChannelError('unavailable', 'Bot channels are stopping')
+    const key = JSON.stringify([conn.id, chatId])
+    const pending = this.groupRemovals.get(key)
+    if (pending) return pending.result.promise
+    const result = Promise.withResolvers<void>()
+    this.groupRemovals.set(key, { connectionId: conn.id, chatId, result })
+    void this.persist()
+    await result.promise
     this.emitChanged()
     this.deps.onGroupsChanged?.(botId)
   }
@@ -2430,7 +2450,16 @@ export class BotChannelManager {
         try {
           while (this.persistPending) {
             this.persistPending = false
-            await this.writeStateFile()
+            const removals = [...this.groupRemovals]
+            const error = await this.writeStateFile(removals.map(([, removal]) => removal))
+            for (const [key, { connectionId, chatId, result }] of removals) {
+              this.groupRemovals.delete(key)
+              if (error) result.reject(error)
+              else {
+                this.setGroup(connectionId, chatId, null)
+                result.resolve()
+              }
+            }
           }
         } finally {
           this.persistLoop = null
@@ -2440,21 +2469,28 @@ export class BotChannelManager {
     return this.persistLoop
   }
 
-  private async writeStateFile(): Promise<void> {
+  private async writeStateFile(removals: readonly GroupRemoval[]): Promise<BotChannelError | null> {
     try {
       await mkdir(path.dirname(this.metaFile), { recursive: true })
+      const connections = removals.length ? new Map(this.connections) : this.connections
+      for (const { connectionId, chatId } of removals) {
+        this.setGroup(connectionId, chatId, null, connections)
+      }
       const payload: PersistedChannelStore = {
         version: 3,
         configs: Object.fromEntries(this.configs.entries()),
-        connections: Object.fromEntries(this.connections.entries()),
+        connections: Object.fromEntries(connections.entries()),
         platformOwners: Object.fromEntries(this.platformOwners.entries()),
         migrated: Object.fromEntries(this.migrated.entries()),
         dedup: Object.fromEntries(this.dedup.entries()),
         ownerDmChats: Object.fromEntries(this.ownerDmChats.entries()),
       }
       await writeFileAtomic(this.metaFile, JSON.stringify(payload, null, 2))
+      return null
     } catch (error) {
-      this.deps.log('warn', `Could not save bot channel config: ${(error as Error).message}`)
+      const message = `Could not save bot channel config: ${errorMessage(error)}`
+      this.deps.log('warn', message)
+      return new BotChannelError('unavailable', message)
     }
   }
 }

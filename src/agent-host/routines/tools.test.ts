@@ -154,3 +154,65 @@ describe('RoutineTools directApply vs Strict permissions', () => {
     await pendingCreate
   })
 })
+
+describe('personal Bot follow-up authorization', () => {
+  it('requires its own confirmed card and rejects a changed owner turn before writing', async () => {
+    const ask = Promise.withResolvers<RoutineAsk>()
+    const answer = Promise.withResolvers<RoutineAnswer>()
+    const create = vi.fn(async () => makeRoutine())
+    const source = { botId: 'bot-1', messageId: 'msg-1' }
+    const bindFollowUp = vi.fn(async () => ({
+      ...source,
+      botName: 'Home',
+      itemId: 'item-1',
+      itemTitle: 'Review',
+      projectPath: '/repo/app',
+      baseline: 'a'.repeat(64),
+    }))
+    const tools = new RoutineTools({
+      list: async () => ({ routines: [], problem: null }),
+      create,
+      update: async () => makeRoutine(),
+      delete: async () => {},
+      runNow: async () => ({}) as RoutineRun,
+      agents: () => [makeAgent('codex')],
+      agentOptions: () => null,
+      readOptions: async () => {},
+      sessionAgent: () => 'codex',
+      sessionProject: () => '/repo/app',
+      project: async (p) => p,
+      directApply: () => true,
+      bindFollowUp,
+      ask: (_sid, fields) => {
+        ask.resolve(fields)
+        return { entryId: 'card-1', answer: answer.promise }
+      },
+      settle: () => {},
+      now: () => 1_700_000_000_000,
+    })
+    const call = tools.call({ sessionId: 'chat-1', project: '/repo/app' }, CREATE_ROUTINE, {
+      prompt: 'Read the release manifest.',
+      project: '/repo/app',
+      schedule: { kind: 'once', at: '2099-01-01T09:00', timeZone: 'UTC' },
+      followUp: {
+        kind: 'check-in',
+        itemId: 'item-1',
+        ownerQuote: 'Check the manifest again at 9.',
+      },
+    })
+    const card = await Promise.race([ask.promise, call])
+    expect(card).toMatchObject({
+      action: 'create',
+      routine: {
+        followUp: { kind: 'check-in', messageId: 'msg-1', itemId: 'item-1' },
+        scope: { level: 'read', web: false },
+        reportMode: 'changes',
+      },
+    })
+    expect(create).not.toHaveBeenCalled()
+    source.messageId = 'msg-2'
+    answer.resolve({ decision: 'confirm' })
+    expect((await call).isError).toBe(true)
+    expect(create).not.toHaveBeenCalled()
+  })
+})

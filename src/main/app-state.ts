@@ -70,35 +70,60 @@ function clientIds(value: unknown): string[] {
     .slice(-MAX_ASKED)
 }
 
+function emptyAppState(): AppState {
+  return {
+    lastRunVersion: null,
+    dismissedUpdate: null,
+    updateAfterMove: null,
+    updateSources: null,
+    notifiedUpdate: null,
+    askedClients: [],
+  }
+}
+
+async function readAppState(
+  path: string,
+): Promise<{ state: AppState; contents: Buffer | null } | null> {
+  const read = await readJsonFile(path)
+  if (read.kind === 'missing') return { state: emptyAppState(), contents: null }
+  if (read.kind === 'ok') {
+    const state = parseAppState(read.value)
+    if (state) return { state, contents: read.contents }
+  } else if (!read.invalidJson) {
+    return null
+  }
+  log.warn(`app-state.json is invalid${read.kind === 'unreadable' ? `: ${read.reason}` : ''}`)
+  try {
+    log.warn(`Moved the invalid file to ${await quarantineFile(path)}`)
+    return { state: emptyAppState(), contents: null }
+  } catch (error) {
+    log.error('Could not move the invalid app-state.json aside', error)
+    return null
+  }
+}
+
+const READ_RETRY_MS = 5_000
+
 /** Owns app-state.json: small facts main remembers between launches. */
 export class AppStateStore {
+  private pendingChanges: Partial<AppState> | null = null
+  private retryTimer: NodeJS.Timeout | null = null
+  private recovering: Promise<void> | null = null
+
   private constructor(
+    private readonly path: string,
     private state: AppState,
-    private readonly writer: JsonFileWriter,
+    private writer: JsonFileWriter | null,
   ) {}
 
   static async load(userDataPath: string): Promise<AppStateStore> {
     const path = join(userDataPath, 'app-state.json')
-    const empty: AppState = {
-      lastRunVersion: null,
-      dismissedUpdate: null,
-      updateAfterMove: null,
-      updateSources: null,
-      notifiedUpdate: null,
-      askedClients: [],
-    }
-    const read = await readJsonFile(path)
-    let state = empty
-    if (read.kind === 'ok') state = parseAppState(read.value) ?? empty
-    if (read.kind === 'unreadable' || (read.kind === 'ok' && state === empty)) {
-      log.warn(`app-state.json is invalid${read.kind === 'unreadable' ? `: ${read.reason}` : ''}`)
-      try {
-        log.warn(`Moved the invalid file to ${await quarantineFile(path)}`)
-      } catch (error) {
-        log.error('Could not move the invalid app-state.json aside', error)
-      }
-    }
-    return new AppStateStore(state, new JsonFileWriter(path, log))
+    const loaded = await readAppState(path)
+    if (loaded) return new AppStateStore(path, loaded.state, new JsonFileWriter(path, log))
+    log.warn('Could not read app-state.json. Changes will be kept in memory until it can be read.')
+    const store = new AppStateStore(path, emptyAppState(), null)
+    store.retryRead()
+    return store
   }
 
   get(): AppState {
@@ -106,6 +131,12 @@ export class AppStateStore {
   }
 
   update(changes: Partial<AppState>): void {
+    if (!this.writer) {
+      this.pendingChanges = { ...this.pendingChanges, ...changes }
+      if (changes.askedClients) {
+        this.pendingChanges.askedClients = changes.askedClients.slice(-MAX_ASKED)
+      }
+    }
     const next = { ...this.state, ...changes }
     if (
       next.lastRunVersion === this.state.lastRunVersion &&
@@ -119,10 +150,42 @@ export class AppStateStore {
     }
     this.state = { ...next, askedClients: next.askedClients.slice(-MAX_ASKED) }
     const file: AppStateFile = { version: 1, ...this.state }
-    this.writer.schedule(file)
+    this.writer?.schedule(file)
   }
 
-  flush(): Promise<void> {
-    return this.writer.flush()
+  async flush(): Promise<void> {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+    if (!this.writer) await this.recover()
+    await this.writer?.flush()
+  }
+
+  private retryRead(): void {
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      void this.recover()
+    }, READ_RETRY_MS)
+    this.retryTimer.unref()
+  }
+
+  private recover(): Promise<void> {
+    this.recovering ??= readAppState(this.path)
+      .then((loaded) => {
+        if (!loaded) {
+          this.retryRead()
+          return
+        }
+        const changes = this.pendingChanges
+        this.pendingChanges = null
+        this.state = loaded.state
+        this.writer = new JsonFileWriter(this.path, log, undefined, undefined, loaded.contents)
+        if (changes) this.update(changes)
+      })
+      .finally(() => {
+        this.recovering = null
+      })
+    return this.recovering
   }
 }

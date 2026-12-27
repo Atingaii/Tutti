@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { Clock01Icon, RefreshIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
@@ -13,6 +13,7 @@ import { cn } from '@renderer/lib/utils'
 import { openProvidersSettings } from '@renderer/stores/agent-providers'
 import { hostOfSession, useSessionsStore } from '@renderer/stores/sessions'
 import { useThreadsStore } from '@renderer/stores/threads'
+import { findSessionComposer } from '../composer/session-handoff'
 import { FailedActions } from '../session-states'
 
 /**
@@ -88,10 +89,14 @@ export function ProtocolConversionFailedActions({
       setRetrying(false)
     })
   }
-  const useAnotherProvider = (): void => {
-    const trigger = document.querySelector<HTMLElement>('[data-model-picker-trigger]')
+  const useAnotherProvider = (event: MouseEvent<HTMLButtonElement>): void => {
+    const scope = event.currentTarget.closest('[data-split-pane]') ?? document
+    const composer = findSessionComposer(sessionId, scope)
+    const trigger = composer?.querySelector<HTMLButtonElement>(
+      '.tutti-session-model-picker button[aria-haspopup="dialog"]:enabled',
+    )
     if (trigger) {
-      trigger.click()
+      if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click()
       return
     }
     openProvidersSettings()

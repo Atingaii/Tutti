@@ -3,7 +3,7 @@
 
 import { terminalCharProperties, terminalColumnAdvance } from '@shared/terminal-unicode'
 
-const MAX_CARRY = 1024
+const MAX_CSI_CARRY = 1024
 
 function clamp(value: number, min: number, max: number): number {
   if (value < min) return min
@@ -36,6 +36,7 @@ function parseCursorCoords(raw: string): [number, number] {
  */
 export class TerminalDsrResponder {
   private carry = ''
+  private discard: 'osc' | 'string' | 'csi' | null = null
   private row = 1
   private col = 1
   private wrapPending = false
@@ -46,6 +47,7 @@ export class TerminalDsrResponder {
 
   reset(): void {
     this.carry = ''
+    this.discard = null
     this.row = 1
     this.col = 1
     this.wrapPending = false
@@ -84,6 +86,32 @@ export class TerminalDsrResponder {
     let i = 0
     while (i < text.length) {
       const code = text.charCodeAt(i)
+      if (this.discard === 'osc' || this.discard === 'string') {
+        if (code === 0x07 && this.discard === 'osc') this.discard = null
+        if (code === 0x1b) {
+          if (i + 1 === text.length) {
+            this.carry = '\x1b'
+            break
+          }
+          if (text.charCodeAt(i + 1) === 0x5c) {
+            this.discard = null
+            i++
+          }
+        }
+        i++
+        continue
+      }
+      if (this.discard === 'csi') {
+        if (code >= 0x20 && code <= 0x3f) {
+          i++
+          continue
+        }
+        this.discard = null
+        if (code >= 0x40 && code <= 0x7e) {
+          i++
+          continue
+        }
+      }
       if (code < 0x20 || code === 0x7f) this.preceding = 0
 
       if (code === 0x1b) {
@@ -111,12 +139,9 @@ export class TerminalDsrResponder {
             continue
           }
           if (j >= text.length) {
-            if (text.length - i <= MAX_CARRY) {
-              this.carry = text.slice(i)
-              break
-            }
-            i += 2
-            continue
+            if (text.length - i <= MAX_CSI_CARRY) this.carry = text.slice(i)
+            else this.discard = 'csi'
+            break
           }
           const body = text.slice(i + 2, j)
           const final = text[j]!
@@ -127,33 +152,8 @@ export class TerminalDsrResponder {
 
         // OSC / DCS / APC / PM 字符串序列，以 BEL（仅 OSC）或 ST（ESC \）结束
         if (next === 0x5d || next === 0x50 || next === 0x5f || next === 0x5e) {
-          const allowBel = next === 0x5d
-          let j = i + 2
-          let closed = false
-          while (j < text.length) {
-            const c = text.charCodeAt(j)
-            if (allowBel && c === 0x07) {
-              i = j + 1
-              closed = true
-              break
-            }
-            if (c === 0x1b) {
-              if (j + 1 >= text.length) break
-              if (text.charCodeAt(j + 1) === 0x5c) {
-                i = j + 2
-                closed = true
-                break
-              }
-            }
-            j++
-          }
-          if (!closed) {
-            if (text.length - i <= MAX_CARRY) {
-              this.carry = text.slice(i)
-              break
-            }
-            i += 2
-          }
+          this.discard = next === 0x5d ? 'osc' : 'string'
+          i += 2
           continue
         }
 

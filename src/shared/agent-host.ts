@@ -1,4 +1,5 @@
 import { CARD_METHODS, type CardContract } from './market-card-calls'
+import type { BotDelegationParams } from './bot-delegation'
 import type { AvatarPackImageMime, AvatarPackProblem, InstalledAvatarPack } from './avatar-packs'
 import type { TuttiBuiltinGroup } from './tutti-builtin'
 import type { McpCheck, McpDiscovery, McpDiscoveryRow, McpImportChoice } from './mcp-discovery'
@@ -99,6 +100,9 @@ import type {
   BotPairingCode,
   BotWorkVisibility,
   BotRequest,
+  BotTaskControlParams,
+  BotWorkControlParams,
+  BotWorkControlReceipt,
   BotSessionRef,
   BotSshGrantLevel,
   BotTargetAccessDecision,
@@ -2514,7 +2518,13 @@ export interface HostContract extends CardContract {
   // Any window's or device's answer to a card an agent's Routine tool shows: do it or not; the
   // first counts.
   'routines.answerChange': {
-    params: { sessionId: string; entryId: string; decision: 'confirm' | 'decline' }
+    params: {
+      sessionId: string
+      entryId: string
+      decision: 'confirm' | 'decline'
+      /** Only a client displaying the personal follow-up can confirm it. */
+      followUpMessageId?: string
+    }
     result: void
   }
   // Drops a queued run, or stops a working one as Stop does.
@@ -2601,6 +2611,8 @@ export interface HostContract extends CardContract {
   }
   'bots.retryPending': { params: { requestId: string }; result: BotRequest }
   'bots.cancelRequest': { params: { requestId: string }; result: BotRequest }
+  'bots.delegation': { params: BotDelegationParams; result: BotView }
+  'bots.controlTask': { params: BotTaskControlParams; result: BotRequest }
   /** The user's answer on a delivery card. */
   'bots.items': {
     params: { botId: string; action: import('./bot-items').BotItemAction }
@@ -2650,6 +2662,7 @@ export interface HostContract extends CardContract {
       keepSessions?: boolean
       /** Set when the user edited the proposal on New Bot and created it there. */
       createdBotId?: string
+      assignmentKey?: string
     }
     result: void
   }
@@ -2833,7 +2846,13 @@ export interface HostContract extends CardContract {
   'bots.memoryProposals': { params: { botId: string }; result: BotMemoryProposal[] }
   /** Answers a proposed Bot memory from the Bot's panel, as its card in the thread would. */
   'bots.answerMemoryProposal': {
-    params: { botId: string; sessionId: string; entryId: string; decision: MemoryDecision }
+    params: {
+      botId: string
+      sessionId: string
+      entryId: string
+      decision: MemoryDecision | 'later'
+      draft?: MemoryDraft
+    }
     result: void
   }
   // Tutti's plugins: packages in the Agent Plugins format, installed on the host. See plugins.
@@ -3513,6 +3532,7 @@ export interface HostContract extends CardContract {
     params: { sessionId: string }
     result: { session: SessionSummary }
   }
+  'sessions.controlBotWork': { params: BotWorkControlParams; result: BotWorkControlReceipt }
   /** Permanently deletes a local Bot work session without bypassing user read-only guards for regular callers. */
   'sessions.deleteBotWork': {
     params: { sessionId: string }
@@ -4746,6 +4766,7 @@ export const HOST_METHODS = [
   'sessions.toolMarkRead',
   'sessions.toolRespondPermission',
   'sessions.copyBotWork',
+  'sessions.controlBotWork',
   'sessions.deleteBotWork',
   'sessions.botWorkDelivery',
   'sessions.dispatchRemote',
@@ -4809,6 +4830,8 @@ export const HOST_METHODS = [
   'bots.dispatch',
   'bots.retryPending',
   'bots.cancelRequest',
+  'bots.delegation',
+  'bots.controlTask',
   'bots.items',
   'bots.reviewWork',
   'bots.deliveryAction',

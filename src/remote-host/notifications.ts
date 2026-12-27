@@ -572,6 +572,7 @@ export class DeviceNotifications {
       this.webSender.send(job)
       return
     }
+    this.webSender.cancel(job.deviceId, job.subject)
     void this.withdraw(job.deviceId, job.subject)
   }
 

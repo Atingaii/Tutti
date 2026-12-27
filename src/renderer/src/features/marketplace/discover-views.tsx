@@ -1,6 +1,6 @@
 import { useCategorySort } from './category-sort'
 import { isWeb } from '@renderer/lib/platform'
-import { useState, type ReactNode, type CSSProperties, type KeyboardEvent } from 'react'
+import { useMemo, useState, type ReactNode, type CSSProperties, type KeyboardEvent } from 'react'
 import {
   Add01Icon,
   ArrowDown01Icon,
@@ -20,6 +20,7 @@ import {
   SKILL_SCENARIO_ORDER,
   buildMcpPageModel,
   buildPluginsPageModel,
+  buildSearchBuckets,
   buildSkillsPageModel,
   buildWorkflowsPageModel,
   entryFeaturedWhy,
@@ -29,7 +30,6 @@ import {
   type DiscoverKind,
   type DiscoverSources,
   type McpCategory,
-  type SearchBuckets,
   type SkillScenario,
 } from './discover-model'
 import { summarizeListDescription } from '@shared/marketplace-discover'
@@ -961,23 +961,39 @@ export function SkillsKindPage({ src }: { src: DiscoverSources }) {
 /** Relevance-ranked search results: Installed first, then Best matches (3 cards) + per-kind groups + closing tail note. */
 export function DiscoverSearchView({
   query,
-  buckets,
+  src,
+  registry,
   includeInstalled,
   kind,
   setKind,
   onOpenAddGithub,
 }: {
   query: string
-  buckets: SearchBuckets
+  src: DiscoverSources
+  registry: string | null
   includeInstalled: boolean
   kind: DiscoverKind
   setKind: (id: DiscoverKind) => void
   onOpenAddGithub: () => void
 }) {
-  const { t } = useTranslation('marketplace')
+  const { t, i18n } = useTranslation('marketplace')
   const installedMatches = useInstalledSearchMatches(includeInstalled ? query : '')
-  const countForKind = (id: DiscoverKind): number =>
-    buckets.counts[id] > 0 ? buckets.counts[id] : installedMatches.counts[id]
+  const locale = i18n.language
+  const installedKeys = useMemo(
+    () => new Set(installedMatches.items.map((item) => item.discoverKey)),
+    [installedMatches.items],
+  )
+  const buckets = useMemo(
+    () => buildSearchBuckets(src, query, registry, installedKeys, locale),
+    [src, query, registry, installedKeys, locale],
+  )
+  const countForKind = (id: DiscoverKind): number => {
+    const entries = id === 'all' ? buckets.all : buckets.byKind[id]
+    return entries.reduce(
+      (count, entry) => count + Number(!installedKeys.has(entry.key)),
+      installedMatches.counts[id],
+    )
+  }
 
   const kindTitle = (id: Exclude<DiscoverKind, 'all'>): string =>
     id === 'mcp' ? t('sections.mcp') : t(`page.tabs.${id}`)
@@ -987,12 +1003,12 @@ export function DiscoverSearchView({
     kind === 'all' ? installedMatches.total : installedMatches.counts[kind]
 
   const subtitle = (() => {
-    const total = activeEntries.length
+    const total = countForKind(kind)
     const installed = visibleInstalledCount
-    if (total > 0 && installed > 0) {
+    if (activeEntries.length > 0 && installed > 0) {
       return t('search.resultsSubtitleWithInstalled', { total, installed })
     }
-    if (total > 0) return t('search.resultsSubtitle', { total })
+    if (activeEntries.length > 0) return t('search.resultsSubtitle', { total })
     if (installed > 0) return t('search.installedOnlySubtitle', { installed })
     return undefined
   })()

@@ -29,8 +29,7 @@ const REQUEST_TIMEOUT_MS = 20_000
 
 /** Tutti's download service and then GitHub, or only the place `pinned` names. */
 export function releaseSources(pinned: string | undefined): string[] {
-  const one = pinned?.trim()
-  return one ? [one] : [DOWNLOADS, RELEASES]
+  return resolveReleaseSources(pinned)
 }
 
 /** 结合环境变量 `KETTU_RELEASES_URL` 与用户设置解析最终允许的下载源顺序。 */
@@ -39,7 +38,7 @@ export function resolveReleaseSources(
   options?: ReleaseSourceOptions,
 ): string[] {
   const one = pinned?.trim()
-  if (one) return [one]
+  if (one) return [one.replace(/\/+$/, '')]
   if (options && (!options.cloudEnabled || options.source === 'github')) return [RELEASES]
   return [DOWNLOADS, RELEASES]
 }

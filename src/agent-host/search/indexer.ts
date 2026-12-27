@@ -27,7 +27,7 @@ const ANNOUNCE_FROM = 5
 
 interface DeferredSession {
   /**
-   * The `source.updated_at` mark expected in `search-3.db` when deferral began (null if no row
+   * The `source.updated_at` mark expected in the search index when deferral began (null if no row
    * existed yet). Every write since `baseMark` has been applied except `positions`.
    */
   baseMark: number | null
@@ -298,20 +298,13 @@ export class Indexer {
     for (const id of gone) this.deferred.delete(id)
     this.index.remove(gone)
     return [...threads]
-      .filter(([id, mark]) => {
-        const indexed = known.get(id)
-        if (indexed === mark) return false
-        const deferred = this.deferred.get(id)
-        if (
-          deferred &&
-          (deferred.baseMark === null ? indexed === undefined : indexed === deferred.baseMark)
-        ) {
-          return false
-        }
-        return true
-      })
+      .filter(([id, mark]) => this.needsReconcile(id, mark, known.get(id) ?? null))
       .sort((a, b) => b[1] - a[1])
       .map(([id]) => id)
+  }
+
+  private needsReconcile(sessionId: string, mark: number, indexed: number | null): boolean {
+    return indexed !== mark && indexed !== this.deferred.get(sessionId)?.baseMark
   }
 
   /** Reads a session in again, a range of positions at a time. */
@@ -322,6 +315,7 @@ export class Indexer {
       this.index.remove([sessionId])
       return
     }
+    if (!this.needsReconcile(sessionId, state.updatedAt, this.index.mark(sessionId))) return
     this.index.clear(sessionId)
     for (let from = 0; from < state.nextPos; from += WINDOW) {
       this.index.add(sessionId, this.db.messagesIn(sessionId, from, from + WINDOW))

@@ -60,6 +60,7 @@ import { Glyph, MenuGlyph } from '@renderer/features/shell/glyph'
 import { errorMessage } from '@renderer/lib/host'
 import { fileManagerName, isWeb } from '@renderer/lib/platform'
 import { useBotsStore } from '@renderer/stores/bots'
+import { clearDailyBot, setDailyBot, useDailyBotMenuAction } from '@renderer/stores/daily-bot'
 import { sessionTitle } from '@renderer/stores/sessions'
 import {
   openBotEditor,
@@ -99,9 +100,10 @@ export function BotMenuItems({
   onRequestDelete: () => void
 }) {
   const { t } = useTranslation('bots')
+  const dailyBot = useDailyBotMenuAction(bot, home)
   // 仅桌面端且属于本机的 Bot 可在系统文件管理器中直接打开工作区目录。
   const revealable = !isWeb && home === null
-  const groups = botMenuGroups({ hasMultipleChats, revealable, away })
+  const groups = botMenuGroups({ hasMultipleChats, revealable, away, dailyBot })
 
   const handleTogglePause = () => {
     void useBotsStore
@@ -131,13 +133,26 @@ export function BotMenuItems({
   }
 
   const renderItem = (item: BotMenuItem) => {
-    const disabled = isBotMenuItemDisabled(item, { away })
+    const disabled = isBotMenuItemDisabled(item, { away, dailyBot })
     switch (item) {
       case 'newChat':
         return (
           <DropdownMenuItem key={item} disabled={disabled} onClick={() => startNewBotChat(bot.id)}>
             <MenuGlyph icon={PencilEdit02Icon} />
             {t('newChat')}
+          </DropdownMenuItem>
+        )
+      case 'dailyBot':
+        return (
+          <DropdownMenuItem
+            key={item}
+            disabled={disabled}
+            onClick={() =>
+              dailyBot === 'clear' ? clearDailyBot({ id: bot.id, home }) : setDailyBot(bot.id, home)
+            }
+          >
+            <MenuGlyph icon={Home01Icon} />
+            {t(dailyBot === 'clear' ? 'dailyBot.clear' : 'dailyBot.set')}
           </DropdownMenuItem>
         )
       case 'edit':

@@ -109,6 +109,12 @@ export class DeviceDevices {
 
   request(request: Request): void {
     if (this.state === 'ended') return
+    const { id } = request
+    if (
+      typeof id === 'number' &&
+      (this.waiting.has(id) || this.queued.some((entry) => entry.id === id))
+    )
+      return
     if (request.method === 'devices.watch' && this.options.viaMainRelay?.() === true) {
       return this.refuse(request.id, mainRelayRestricted())
     }
@@ -228,7 +234,7 @@ export class DeviceDevices {
             this.hostWatching = false
           }
         }
-        this.waiting.delete(id)
+        if (!this.waiting.delete(id)) return
       }
       if (this.options.viaMainRelay?.() === true && isDeviceFrameEvent(data)) {
         return

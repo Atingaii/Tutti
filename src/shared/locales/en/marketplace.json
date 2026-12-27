@@ -1211,7 +1211,8 @@
         "body_zero": "It leaves the Marketplace and gets no new installs. Nobody has installed it yet.",
         "body_one": "It leaves the Marketplace and gets no new installs. The person who has it keeps it and its updates.",
         "body_other": "It leaves the Marketplace and gets no new installs. The {{count}} people who have it keep it and its updates.",
-        "confirm": "Unlist"
+        "confirm": "Unlist",
+        "unconfirmed": "The Marketplace did not confirm that the listing was unlisted."
       },
       "delete": {
         "title": "Delete {{name}}?",

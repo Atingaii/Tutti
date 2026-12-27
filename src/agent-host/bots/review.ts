@@ -16,6 +16,7 @@ import {
   type BotRound,
   botReviewProgress,
   parseBotRequirements,
+  validSourceQuotes,
 } from '@shared/bot-review'
 import { invalidParams } from '../errors'
 
@@ -49,6 +50,14 @@ export function validProof(value: unknown): value is BotProof {
     (value.followUp === undefined ||
       (text(value.followUp) && /^[a-f0-9]{64}$/.test(value.followUp))) &&
     text(value.version) &&
+    (value.coverage === undefined || value.coverage === 'truncated') &&
+    (value.result === undefined ||
+      (data(value.result) &&
+        count(value.result.revision) &&
+        value.result.revision > 0 &&
+        (value.result.state === 'verified' ||
+          value.result.state === 'failed' ||
+          value.result.state === 'unverified'))) &&
     Array.isArray(value.evidence) &&
     value.evidence.length <= 128 &&
     value.evidence.every((e) => proofEvent(e) && e.version === value.version) &&
@@ -73,6 +82,12 @@ function criterion(value: unknown): value is BotCriterion {
 
 function storedVerification(value: unknown): boolean {
   if (!data(value) || !text(value.requestId) || !(value.hostId === null || text(value.hostId)))
+    return false
+  if (
+    value.unavailable !== undefined &&
+    value.unavailable !== 'version_mismatch' &&
+    value.unavailable !== 'truncated'
+  )
     return false
   return (
     value.proof === undefined ||
@@ -120,6 +135,8 @@ export function storedReview(value: unknown): value is BotAcceptance {
     !Array.isArray(value.history) ||
     value.history.length > 32 ||
     !value.history.every(round) ||
+    (value.sourceQuotes !== undefined &&
+      (!value.messageId || !validSourceQuotes(value.sourceQuotes))) ||
     (value.summary !== undefined && !text(value.summary, 2000)) ||
     (value.pendingSend !== undefined && typeof value.pendingSend !== 'boolean') ||
     (value.pendingReceipt !== undefined &&
@@ -150,7 +167,7 @@ export function storedGate(value: unknown): value is BotGate {
 
 export function unconfirmed(r: BotRequest): boolean {
   return (
-    r.gate?.phase === 'unknown' &&
+    (r.gate?.phase === 'unknown' || r.launch === 'unknown') &&
     (r.status === 'failed' || r.status === 'cancelled') &&
     !r.sessionId &&
     r.archivedAt === null &&
@@ -175,12 +192,13 @@ export function matchesReceipt(
 
 export function heldOnDisk(request: BotRequest): boolean {
   const gate = request.gate
-  return !!gate && gate.phase !== 'started' && gate.phase !== 'affected'
+  return !!request.launch || (!!gate && gate.phase !== 'started' && gate.phase !== 'affected')
 }
 
 export function retainedWork(requests: ReadonlyMap<string, BotRequest>): Set<string> {
   const ids = new Set<string>()
   for (const r of requests.values()) {
+    if (r.launch) ids.add(r.id)
     if (r.gate && (!BOT_TERMINAL_STATUSES.has(r.status) || unconfirmed(r))) {
       ids.add(r.id)
       let before = requests.get(r.gate.after)
@@ -267,6 +285,7 @@ export function beginReview(
     reworks: previous?.reworks ?? 0,
     supplements: previous?.supplements ?? 0,
     ...(requirements.user_words ? { summary: requirements.user_words } : {}),
+    ...(requirements.source_quotes ? { sourceQuotes: requirements.source_quotes } : {}),
     ...(requirements.message_id ? { messageId: requirements.message_id } : {}),
     ...(itemId ? { itemId } : {}),
     ...(previous?.itemConstraints ? { itemConstraints: previous.itemConstraints } : {}),
@@ -366,7 +385,9 @@ function supported(c: BotCriterion, p: BotProof, verification?: BotRound['verifi
         latestCheck(e, index, proof) &&
         e.version === p.version &&
         matchesCheck(c.evidence, e) &&
-        (c.outcome === 'unverified' || e.outcome === c.outcome),
+        (c.outcome === 'unverified' ||
+          e.outcome === c.outcome ||
+          (c.outcome === 'failed' && e.method === 'document' && e.outcome === 'passed')),
     )
   const refs = c.evidenceRefs
   if (!refs.every((id) => valid(p, id) || valid(other, id))) return false
@@ -397,6 +418,9 @@ export function passed(a: BotRound): boolean {
     !!proof &&
     !('pendingSend' in a && a.pendingSend) &&
     !a.conflict &&
+    !proof.coverage &&
+    !a.verification?.proof?.coverage &&
+    (!proof.result || proof.result.state === 'verified') &&
     a.state === 'passed' &&
     uniqueEvidence(a.criteria) &&
     a.criteria.some((c) => c.required) &&
@@ -407,7 +431,10 @@ export function passed(a: BotRound): boolean {
 }
 
 export function withProof(previous: BotAcceptance, proof: BotProof | null): BotAcceptance {
-  const changed = previous.proof && previous.proof.version !== proof?.version
+  const changed =
+    previous.proof &&
+    (previous.proof.version !== proof?.version ||
+      previous.proof.result?.revision !== proof?.result?.revision)
   const a = changed ? revise(previous, previous.since) : { ...previous }
   if (!proof) {
     delete a.proof
@@ -426,14 +453,15 @@ export function withProof(previous: BotAcceptance, proof: BotProof | null): BotA
       ? c
       : { ...c, outcome: 'unverified', evidenceRefs: [], reason: undefined },
   )
-  if (a.conflict || a.pendingSend) {
+  if (a.conflict || a.pendingSend || proof.coverage || proof.result?.state === 'unverified') {
     a.state = 'blocked'
     return a
   }
   if (a.state === 'passed' && passed(a)) return a
-  a.state = a.criteria.some((c) => c.required && c.outcome === 'failed')
-    ? 'needs_rework'
-    : 'reviewing'
+  a.state =
+    proof.result?.state === 'failed' || a.criteria.some((c) => c.required && c.outcome === 'failed')
+      ? 'needs_rework'
+      : 'reviewing'
   return a
 }
 
@@ -464,8 +492,12 @@ export function findings(
       'Different checks require independent evidence. Inspect the target of each result.',
     )
   if (action.conflict) next.conflict = action.conflict
-  if (next.conflict) next.state = 'blocked'
-  else if (next.criteria.some((c) => c.outcome === 'failed' && c.required))
+  if (next.conflict || proof.coverage || proof.result?.state === 'unverified')
+    next.state = 'blocked'
+  else if (
+    proof.result?.state === 'failed' ||
+    next.criteria.some((c) => c.outcome === 'failed' && c.required)
+  )
     next.state = 'needs_rework'
   else if (!passed(next)) next.state = 'reviewing'
   return next
@@ -482,6 +514,7 @@ export function reviewPrompt(a: BotAcceptance): string {
         required: c.required,
       })),
       summary: a.summary,
+      ...(a.sourceQuotes ? { owner: { messageId: a.messageId, quotes: a.sourceQuotes } } : {}),
     }),
     'For test evidence run one relevant file per direct command, such as pnpm exec vitest run <test-file>, node --test <absolute-test-file> or python3 -m pytest -q <absolute-test-file>. For document evidence read the requested numbered lines. Report limitations honestly.',
     'Keep the deliverable available for inspection. Run the relevant checks against the final version and report skipped checks. Do not merge, publish, deploy, or contact anyone based on this review.',

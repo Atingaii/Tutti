@@ -204,6 +204,51 @@ describe('applyAgentProxy (#3108)', () => {
 })
 
 describe('EnvironmentService per-agent proxy isolation (#3108)', () => {
+  it('passes inherited HTTP proxy names to case-sensitive clients without changing the global environment', async () => {
+    const service = createEnvService({
+      platform: 'darwin',
+      baseEnv: {
+        PATH: '/usr/bin',
+        HTTP_PROXY: 'http://internal.invalid:8080',
+        https_proxy: 'http://internal.invalid:8888',
+        no_proxy: '.corp.invalid',
+      },
+    })
+    await service.ready()
+    service.setProxy({ mode: 'environment' })
+    for (const id of ['cursor', 'codex'] as const) {
+      const env = service.agentEnv(id)
+      expect(env.HTTPS_PROXY).toBe('http://internal.invalid:8888')
+      expect(env.http_proxy).toBe('http://internal.invalid:8080')
+      expect(env.NO_PROXY).toBe('.corp.invalid,localhost,127.0.0.1,::1')
+    }
+    expect(service.agentEnv().HTTPS_PROXY).toBeUndefined()
+    expect(service.agentEnv().http_proxy).toBeUndefined()
+    service.setAgentProxies({ cursor: { mode: 'direct' } })
+    expect(service.agentEnv('cursor').HTTPS_PROXY).toBeUndefined()
+    expect(service.agentEnv('cursor').https_proxy).toBeUndefined()
+  })
+
+  it('keeps explicit, conflicting, empty and SOCKS values as supplied', () => {
+    const env = {
+      http_proxy: 'http://lower.invalid',
+      HTTP_PROXY: '',
+      https_proxy: 'socks5://proxy.invalid',
+      ALL_PROXY: 'http://all.invalid',
+    }
+    const inherited = applyAgentProxy(env, { mode: 'environment' }, undefined, 'linux')
+    expect(inherited).toMatchObject(env)
+    expect(inherited.HTTPS_PROXY).toBeUndefined()
+    expect(inherited.all_proxy).toBeUndefined()
+    const upper = applyAgentProxy(
+      { HTTPS_PROXY: 'http://proxy.invalid' },
+      { mode: 'environment' },
+      undefined,
+      'win32',
+    )
+    expect(upper.https_proxy).toBeUndefined()
+  })
+
   it('isolates per-agent proxy overrides from global agentEnv() and other agents', async () => {
     const service = createEnvService({
       platform: 'darwin',

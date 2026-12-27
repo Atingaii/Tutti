@@ -9,8 +9,8 @@ export const REFRESH_QUERY_PARAM = '_refresh'
 /** sessionStorage key guarding stale-chunk auto-reloads against infinite reload loops. */
 export const STALE_CHUNK_RELOAD_KEY = 'kettu.reloaded'
 
-/** Upper bound for the best-effort root document revalidation fetch before navigating. */
-const DEFAULT_FETCH_TIMEOUT_MS = 3_000
+/** Upper bound for the best-effort refresh work before navigating. */
+const DEFAULT_REFRESH_TIMEOUT_MS = 3_000
 
 const STALE_CHUNK_PATTERNS = [
   /Failed to fetch dynamically imported module/i,
@@ -27,6 +27,7 @@ export interface RefreshWebCacheDeps {
   fetch?: typeof globalThis.fetch | null
   location?: Pick<Location, 'href' | 'origin' | 'replace'>
   now?: () => number
+  /** Time to wait for refresh work, including the document fetch. */
   fetchTimeoutMs?: number
 }
 
@@ -78,7 +79,10 @@ export function stripRefreshQueryParam(
   }
 }
 
-async function clearCacheStorage(cachesApi: RefreshWebCacheDeps['caches']): Promise<void> {
+async function clearCacheStorage(
+  cachesApi: RefreshWebCacheDeps['caches'],
+  signal: AbortSignal,
+): Promise<void> {
   if (
     !cachesApi ||
     typeof cachesApi.keys !== 'function' ||
@@ -88,16 +92,21 @@ async function clearCacheStorage(cachesApi: RefreshWebCacheDeps['caches']): Prom
   }
   try {
     const keys = await cachesApi.keys()
+    if (signal.aborted) return
     await Promise.allSettled(keys.map((key) => cachesApi.delete(key)))
   } catch {
     // Missing or restricted Cache Storage must not block the reload.
   }
 }
 
-async function updateServiceWorkers(sw: RefreshWebCacheDeps['serviceWorker']): Promise<void> {
+async function updateServiceWorkers(
+  sw: RefreshWebCacheDeps['serviceWorker'],
+  signal: AbortSignal,
+): Promise<void> {
   if (!sw || typeof sw.getRegistrations !== 'function') return
   try {
     const registrations = await sw.getRegistrations()
+    if (signal.aborted) return
     await Promise.allSettled(
       registrations.map((registration) =>
         typeof registration.update === 'function' ? registration.update() : Promise.resolve(),
@@ -111,21 +120,10 @@ async function updateServiceWorkers(sw: RefreshWebCacheDeps['serviceWorker']): P
 async function revalidateRootDocument(
   origin: string,
   fetchFn: RefreshWebCacheDeps['fetch'],
-  timeoutMs: number,
+  signal: AbortSignal,
 ): Promise<void> {
   if (typeof fetchFn !== 'function') return
-  const controller = typeof AbortController === 'function' ? new AbortController() : null
-  const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null
-  try {
-    await fetchFn(new URL('/', origin), {
-      cache: 'reload',
-      ...(controller ? { signal: controller.signal } : {}),
-    })
-  } catch {
-    // Offline or timed-out fetches must not block navigating with the cache-busting query.
-  } finally {
-    if (timer !== null) clearTimeout(timer)
-  }
+  await fetchFn(new URL('/', origin), { cache: 'reload', signal })
 }
 
 /**
@@ -154,13 +152,28 @@ export async function refreshWebCache(deps: RefreshWebCacheDeps = {}): Promise<v
         ? globalThis.fetch.bind(globalThis)
         : null
   const now = deps.now ?? Date.now
-  const timeoutMs = deps.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS
-
-  await Promise.allSettled([
-    clearCacheStorage(cachesApi),
-    updateServiceWorkers(sw),
-    revalidateRootDocument(loc.origin, fetchFn, timeoutMs),
-  ])
+  const timeoutMs = deps.fetchTimeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS
+  const controller = new AbortController()
+  const { signal } = controller
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      resolve()
+    }, timeoutMs)
+  })
+  try {
+    await Promise.race([
+      deadline,
+      Promise.allSettled([
+        clearCacheStorage(cachesApi, signal),
+        updateServiceWorkers(sw, signal),
+        revalidateRootDocument(loc.origin, fetchFn, signal),
+      ]),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 
   loc.replace(buildCacheBustUrl(loc.href, now()))
 }

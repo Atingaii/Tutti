@@ -506,12 +506,21 @@ button.ks-row:is([data-tone='agent'], [data-tone='asks'], [data-tone='you']):hov
   align-items: center;
   gap: calc(1px * var(--spacing-scale));
 }
-.ks-q[data-depth] .ks-q__card:not(:hover, :focus-within) .ks-acts {
-  display: none;
+.ks-tray__section[data-section='queue'] {
+  container: queue / inline-size;
 }
-@media (hover: none), (pointer: coarse) {
-  .ks-q[data-depth] .ks-q__card .ks-acts {
-    display: inline-flex;
+@container queue (width < 28rem) {
+  :is(.ks-q__card:has(.ks-tray-chip), .ks-row--head) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    height: auto;
+    row-gap: var(--space-1);
+    padding-block: var(--space-1);
+  }
+  :is(.ks-q__card, .ks-row--head) .ks-row__end {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    flex-wrap: wrap;
   }
 }
 
@@ -624,6 +633,8 @@ button.ks-row:is([data-tone='agent'], [data-tone='asks'], [data-tone='you']):hov
 }
 .ks-qtag {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: var(--space-1);
   height: 20px;
@@ -634,9 +645,10 @@ button.ks-row:is([data-tone='agent'], [data-tone='asks'], [data-tone='you']):hov
   color: var(--ui-ccc-muted);
 }
 .ks-qi__end {
-  display: flex;
+  display: grid;
   flex: none;
   align-items: center;
+  justify-items: end;
   min-height: 20px;
   margin-top: -3px;
 }
@@ -654,19 +666,17 @@ button.ks-row:is([data-tone='agent'], [data-tone='asks'], [data-tone='you']):hov
   align-items: center;
   gap: calc(3px * var(--spacing-scale));
 }
-.ks-qi .ks-acts {
-  display: none;
+.ks-qi__end > * {
+  grid-area: 1 / 1;
 }
-.ks-qi:is(:hover, :focus-within) .ks-acts {
-  display: inline-flex;
-}
-.ks-qi:is(:hover, :focus-within) :is(.ks-qnext, .ks-qi__icons) {
-  display: none;
+@media (hover: hover) and (pointer: fine) {
+  .ks-q[data-depth] .ks-q__card:not(:hover, :focus-within) .ks-acts,
+  .ks-qi:not(:hover, :focus-within) .ks-acts,
+  .ks-qi:is(:hover, :focus-within) .ks-qnext {
+    visibility: hidden;
+  }
 }
 @media (hover: none), (pointer: coarse) {
-  .ks-qi .ks-acts {
-    display: inline-flex;
-  }
   .ks-qi .ks-qnext {
     display: none;
   }

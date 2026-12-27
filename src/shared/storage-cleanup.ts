@@ -2,6 +2,9 @@
 // Only regenerable data (rotated logs, caches, stale update installers, derived search index)
 // may be cleaned; threads.db conversation history and tool outputs are strictly read-only.
 
+/** Version 3 could mark a partially rebuilt index as current. */
+export const SEARCH_INDEX_FORMAT = 4
+
 export const CLEANABLE_STORAGE_CATEGORIES = [
   'rotatedLogs',
   'caches',

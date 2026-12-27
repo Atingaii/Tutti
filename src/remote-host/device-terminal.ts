@@ -24,6 +24,7 @@ const tooMany = (): PortError => portError('busy', 'terminal.tooMany')
 
 /** The device's terminal requests waiting for an answer; past this many the next are refused. */
 const MAX_WAITING = 1024
+const OPEN_TIMEOUT_MS = 15_000
 
 /**
  * The id of the remote host's own `terminals.list`, which tells it each terminal's project:
@@ -36,7 +37,7 @@ export interface DeviceTerminalOptions {
   /** Whether the owner allows devices the terminal now. */
   allowed(): boolean
   /** A port to the terminal host for the device, or null while it cannot have one. */
-  open(device: PortDevice): Promise<PortChannel | null>
+  open(device: PortDevice, signal: AbortSignal): Promise<PortChannel | null>
   /** Sends a message on the device's channel. */
   send(value: unknown): void
   /** The device opened a terminal, created or attached, for its activity. */
@@ -66,6 +67,7 @@ export class DeviceTerminal {
   private port: PortChannel | null = null
   /** Counts the ports opened, so one that opens after its turn ended is closed. */
   private generation = 0
+  private pendingOpen: { timer: NodeJS.Timeout; controller: AbortController } | null = null
   /** The device's requests that wait for the port, in order. */
   private readonly queued = new Map<number, Request>()
   /** The device's requests the terminal host has not answered yet, by id. */
@@ -112,12 +114,20 @@ export class DeviceTerminal {
   private async openPort(): Promise<void> {
     this.state = 'opening'
     const generation = ++this.generation
-    const port = await this.options.open(this.options.device).catch(() => null)
-    if (generation !== this.generation) return port?.close()
-    if (!port) {
-      this.state = 'idle'
-      return this.reset(unavailable())
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      if (this.generation === generation && this.state === 'opening') this.close(unavailable())
+    }, OPEN_TIMEOUT_MS)
+    timer.unref?.()
+    this.pendingOpen = { timer, controller }
+    let port: PortChannel | null
+    try {
+      port = await this.options.open(this.options.device, controller.signal)
+    } catch {
+      port = null
     }
+    if (generation !== this.generation) return port?.close()
+    if (!port) return this.close(unavailable())
     this.port = port
     port.onMessage((data) => {
       if (this.port === port) this.fromHost(data)
@@ -132,7 +142,11 @@ export class DeviceTerminal {
       this.options.send({ type: 'terminals.restarted', ids } satisfies TerminalsRestarted)
       this.reset(unavailable())
     })
-    port.send({ type: 'request', id: LIST_ID, method: 'terminals.list', params: {} })
+    try {
+      port.send({ type: 'request', id: LIST_ID, method: 'terminals.list', params: {} })
+    } catch {
+      if (this.port === port) this.close(unavailable())
+    }
   }
 
   private forward(id: number, request: Request): void {
@@ -164,6 +178,8 @@ export class DeviceTerminal {
 
   /** The terminals as the port opened, after which the device's requests go. */
   private listed(result: unknown): void {
+    clearTimeout(this.pendingOpen?.timer)
+    this.pendingOpen = null
     if (Array.isArray(result)) for (const info of result) this.learn(info)
     this.state = 'open'
     for (const [id, request] of this.queued) {
@@ -215,6 +231,12 @@ export class DeviceTerminal {
 
   /** Forgets the port's state: its open terminals are noted closed, its requests answered. */
   private reset(error: PortError | null): void {
+    const opening = this.pendingOpen
+    this.pendingOpen = null
+    if (opening) {
+      clearTimeout(opening.timer)
+      opening.controller.abort()
+    }
     for (const [id, projectPath] of this.opened) this.options.closed(id, projectPath, !error)
     this.opened.clear()
     this.projects.clear()

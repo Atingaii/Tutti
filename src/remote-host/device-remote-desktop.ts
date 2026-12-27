@@ -106,6 +106,12 @@ export class DeviceRemoteDesktop {
 
   request(request: Request): void {
     if (this.state === 'ended') return
+    const { id } = request
+    if (
+      typeof id === 'number' &&
+      (this.waiting.has(id) || this.queued.some((entry) => entry.id === id))
+    )
+      return
     if (isRemoteDesktopLocalMethod(request.method)) {
       this.refuse(request.id, forbiddenLocalOnly(request.method))
       return
@@ -176,7 +182,7 @@ export class DeviceRemoteDesktop {
       if (this.port !== port) return
       const { type, id } = (data ?? {}) as Record<string, unknown>
       if ((type === 'response' || type === 'error') && typeof id === 'number') {
-        this.waiting.delete(id)
+        if (!this.waiting.delete(id)) return
       }
       if (this.isBlockedRelay() && isRemoteDesktopFrameEvent(data)) {
         return

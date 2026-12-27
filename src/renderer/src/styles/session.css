@@ -574,6 +574,7 @@
   background: var(--thread-fox);
   vertical-align: 0.1em;
   animation: ks-caret calc(1s * var(--motion-scale)) steps(10, end) infinite;
+  animation-play-state: var(--ks-caret-play-state, running);
 }
 @keyframes ks-caret {
   50% {
@@ -962,8 +963,41 @@
   align-items: start;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.ks-gen-gallery[data-count='1'] {
+.ks-gen-gallery[data-single] {
   display: block;
+}
+.ks-gen-gallery[data-single] .ks-gen-failure {
+  padding: var(--space-3) var(--space-4);
+  gap: var(--space-1);
+}
+.ks-gen-gallery:not([data-single]) {
+  grid-auto-rows: min(7rem, 28cqw);
+  align-items: stretch;
+}
+.ks-gen-gallery[data-waiting] {
+  grid-auto-rows: 1fr;
+}
+.ks-gen-gallery[data-waiting] > [role='status'] {
+  width: 100%;
+  max-height: 7rem;
+}
+.ks-gen-gallery:not([data-single]) .ks-gen-local {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-code);
+  background: var(--bg-subtle);
+}
+.ks-gen-gallery:not([data-single]) .ks-gen-local > span:has(> button[data-viewer-key]) {
+  max-height: 100%;
+  margin: 0;
+}
+.ks-gen-gallery:not([data-single]) .ks-gen-local button[data-viewer-key] {
+  min-height: 0;
+}
+.ks-gen-gallery:not([data-single]) .ks-gen-local img {
+  object-fit: contain;
+  max-height: 100%;
 }
 @container (min-width: 26rem) {
   .ks-gen-gallery[data-count='3'] {
@@ -2382,6 +2416,9 @@
   line-height: 18px;
   color: var(--thread-quiet);
 }
+.ks-permission--explicit .ui-prc__btn--primary .ui-prc__kbd {
+  display: none;
+}
 /* Delete is the danger action, as the app's destructive buttons draw it. */
 .ui-prc.ui-prc.ks-routine-card--danger {
   --ui-prc-primary: var(--shell-danger);
@@ -2440,15 +2477,30 @@
   font-size: calc(12.5px * var(--type-scale-small));
   color: var(--text-tertiary);
 }
+.kbh-nb {
+  container: bot-proposal / inline-size;
+  min-width: 0;
+}
 .kbh-facts {
   display: grid;
-  grid-template-columns: 76px 1fr;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr);
+  align-items: baseline;
+  overflow-wrap: anywhere;
   gap: calc(7px * var(--spacing-scale)) calc(10px * var(--spacing-scale));
   margin: 12px 2px 0;
   font-size: calc(12.5px * var(--type-scale-small));
 }
 .kbh-facts dt {
   color: var(--text-tertiary);
+}
+@container bot-proposal (width < 24rem) {
+  .kbh-facts {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+  .kbh-facts dt:not(:first-child) {
+    margin-top: var(--space-2);
+  }
 }
 .kbh-facts dd {
   display: flex;

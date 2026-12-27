@@ -624,3 +624,65 @@ describe('replayed user messages and titles with Bot context and role/workspace 
     expect(thread.state.session.title).toBe('Staging deployment')
   })
 })
+
+describe('discarded OpenCode attempts', () => {
+  const sessionID = 'ses_retry'
+  const failed = { sessionID, assistantMessageID: 'msg_failed' }
+  const error = { type: 'server_error', message: 'connection lost' }
+  const partial: ServerEvent[] = [
+    { type: 'session.step.started', data: failed },
+    { type: 'session.text.ended', data: { ...failed, ordinal: 0, text: 'stale answer' } },
+    { type: 'session.text.ended', data: { ...failed, ordinal: 1, text: 'stale second block' } },
+    { type: 'session.step.failed', data: { ...failed, error } },
+  ]
+
+  it('uses the failed message id, leaving interrupted or unrelated text intact', () => {
+    const retry = { type: 'session.retry.scheduled', data: { ...failed, attempt: 2, error } }
+    const { root } = play([...partial, retry, retry])
+    expect(root.entries.filter((e) => e.kind === 'agent')).toEqual([])
+    for (const event of [
+      { type: 'session.execution.interrupted', data: { sessionID } },
+      { type: 'session.retry.scheduled', data: { sessionID, attempt: 2, error } },
+      {
+        type: 'session.retry.scheduled',
+        data: { ...failed, assistantMessageID: 'other', attempt: 2, error },
+      },
+    ]) {
+      expect(play([...partial, event]).root.entries.filter((e) => e.kind === 'agent')).toHaveLength(
+        2,
+      )
+    }
+  })
+
+  it('keeps failed text unless another assistant step follows in the same stored execution', () => {
+    const message = {
+      type: 'assistant' as const,
+      id: 'msg_failed',
+      finish: 'error',
+      error,
+      content: [{ type: 'text' as const, text: 'incomplete' }],
+    }
+    const retry = {
+      type: 'assistant' as const,
+      id: 'msg_done',
+      finish: 'stop',
+      content: [{ type: 'text' as const, text: 'complete' }],
+    }
+    const thread = new TestThread(sessionID)
+    thread.replaying = true
+    const mapper = new SessionMapper(CWD)
+    thread.apply(mapper.message(message, thread.context(), false, retry))
+    thread.apply(mapper.message(retry, thread.context()))
+    expect(thread.lines).toEqual(['agent complete'])
+    for (const next of [
+      undefined,
+      { type: 'idle' as const, id: 'end', outcome: 'failed' as const },
+      { type: 'user' as const, id: 'new', text: 'try again' },
+    ]) {
+      const t = new TestThread(sessionID)
+      t.replaying = true
+      t.apply(new SessionMapper(CWD).message(message, t.context(), false, next))
+      expect(t.lines).toEqual(['agent incomplete'])
+    }
+  })
+})

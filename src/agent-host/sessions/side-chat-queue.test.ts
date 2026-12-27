@@ -552,6 +552,7 @@ describe('SessionManager side-chat image attachments', () => {
     forkSession?: boolean
     sideQuestionUnsupported?: boolean
     useAnswerQuestion?: boolean
+    beforeReady?(): Promise<void>
   }) {
     const {
       agentId,
@@ -564,6 +565,7 @@ describe('SessionManager side-chat image attachments', () => {
     const sideCalls: DeferredSideCall[] = []
     const collectCalls: (string | readonly PromptBlock[])[] = []
     const answerQuestionCalls: (readonly PromptBlock[])[] = []
+    const hiddenSessions: string[] = []
     let latestSide: SideChatView | undefined
 
     const connection = {
@@ -573,7 +575,10 @@ describe('SessionManager side-chat image attachments', () => {
       unpromptedSessions: true,
       register: () => {},
       unregister: () => {},
-      newSession: async () => ({ sessionId: `acp-${agentId}`, config: [] }),
+      newSession: async (_dir: string, options?: { hidden?: string }) => {
+        if (options?.hidden) hiddenSessions.push(options.hidden)
+        return { sessionId: `acp-${agentId}`, config: [] }
+      },
       loadSession: async () => ({ config: [] }),
       forkSession: async () => ({ sessionId: `fork-${agentId}`, config: [] }),
       prompt: async () => ({ stopReason: 'end_turn' as StopReason, tokens: null, models: [] }),
@@ -669,7 +674,10 @@ describe('SessionManager side-chat image attachments', () => {
         }),
         whileOpening: (_id: AgentId, start: Promise<unknown>) => start,
         runtime: () => runtime,
-        ensureReady: async () => runtime,
+        ensureReady: async () => {
+          if (options.beforeReady) await options.beforeReady()
+          return runtime
+        },
         name: () =>
           agentId === 'codex' ? 'Codex' : agentId === 'claude-code' ? 'Claude Code' : 'Antigravity',
         signedIn: () => {},
@@ -700,6 +708,7 @@ describe('SessionManager side-chat image attachments', () => {
       sideCalls,
       collectCalls,
       answerQuestionCalls,
+      hiddenSessions,
       side: async (sessionId: string) => (await sessions.snapshot(sessionId)).session.sideChat,
       patchedSide: () => latestSide,
     }
@@ -821,6 +830,52 @@ describe('SessionManager side-chat image attachments', () => {
       data: TINY_PNG_BASE64,
     })
     expect((await hStream.side(s1.id))?.entries[0]?.answer).toBe('Hidden streamed image answer')
+  })
+
+  it('skips hidden session creation when stopped during startup and carries main updates on retry', async () => {
+    const entered = Promise.withResolvers<void>()
+    const startup = Promise.withResolvers<void>()
+    let pause = false
+    const h = createImageHarness({
+      agentId: 'antigravity',
+      imageCap: false,
+      beforeReady: async () => {
+        if (!pause) return
+        entered.resolve()
+        await startup.promise
+      },
+    })
+    const { id } = await h.sessions.create(
+      { agentId: 'antigravity', projectPath: projectDir },
+      'p1',
+    )
+    await h.sessions.watch(id, 'p1')
+    await h.sessions.open(id)
+    await h.sessions.prompt(id, [{ type: 'text', text: 'Main conversation' }], 'p1')
+    await h.sessions.sideAsk(id, 'First question', null, null)
+    await until(() => h.patchedSide()?.entries.at(-1)?.status === 'answered')
+    const original = await h.side(id)
+    expect(h.collectCalls).toHaveLength(1)
+    const opened = h.hiddenSessions.length
+
+    await h.sessions.prompt(id, [{ type: 'text', text: 'Strawberry update 794' }], 'p1')
+    pause = true
+    await h.sessions.sideAsk(id, 'Cancel this question', null, null)
+    await entered.promise
+    h.sessions.sideStop(id)
+    pause = false
+    startup.resolve()
+    await until(() => h.patchedSide()?.entries.at(-1)?.status === 'stopped')
+    expect(h.collectCalls).toHaveLength(1)
+    expect(h.hiddenSessions).toHaveLength(opened)
+
+    await h.sessions.sideAsk(id, 'Next question', null, null)
+    await until(() => h.patchedSide()?.entries.at(-1)?.status === 'answered')
+    expect((await h.side(id))?.chat?.id).toBe(original?.chat?.id)
+    expect(h.collectCalls).toHaveLength(2)
+    expect(h.collectCalls[1]).toContain('Strawberry update 794')
+    expect(h.collectCalls[1]).toContain('Next question')
+    expect(h.collectCalls[1]).not.toContain('Cancel this question')
   })
 
   it('rejects images clearly when the answering agent does not support image input (cached or cold)', async () => {

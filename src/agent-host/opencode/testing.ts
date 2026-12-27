@@ -13,6 +13,7 @@ import {
 import type { PermissionAnswer, PermissionRequest, SessionTarget } from '../connection'
 import {
   newTurnScope,
+  retractionPatches,
   type MapperContext,
   type MapperEffect,
   type MapperOutput,
@@ -106,6 +107,10 @@ export class TestThread implements SessionTarget {
 
   apply(output: MapperOutput): void {
     this.state = applyPatches(this.state, output.patches)
+    for (const effect of output.effects) {
+      if (effect.kind === 'retract')
+        this.state = applyPatches(this.state, retractionPatches(this.state, effect.ids))
+    }
     this.effects.push(...output.effects)
   }
 

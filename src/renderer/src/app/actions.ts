@@ -11,6 +11,7 @@ import type { BrowserElementAnnotation } from '@shared/browser'
 import { serializeModelMentionsPrompt, type ModelMentionRef } from '@shared/model-mentions'
 import type { PluginMentionRef } from '@shared/plugin-refs'
 import {
+  artifactCommentDeliveries,
   retryableTurn,
   stripLegacyBotContext,
   type AgentId,
@@ -56,6 +57,8 @@ import {
   setDraftDelegateTarget,
 } from '@renderer/features/session/composer/delegation'
 import {
+  artifactCommentBlocks,
+  artifactCommentDraft,
   draftQuotes,
   restoreDraftQuotes,
   serializeComposerQuotes,
@@ -113,7 +116,12 @@ import {
   useAgentOptionsStore,
   type OptionValues,
 } from '@renderer/stores/agent-options'
-import { setPendingSwitch, useAgentSwitchStore } from '@renderer/stores/agent-switch'
+import {
+  handoffParams,
+  setPendingProviderHandoff,
+  setPendingSwitch,
+  useAgentSwitchStore,
+} from '@renderer/stores/agent-switch'
 import { agentName, useAgentsStore } from '@renderer/stores/agents'
 import {
   draftAttachments,
@@ -313,8 +321,14 @@ function newSessionStart(
   ]
 }
 
-const promptText = (content: readonly UserContent[]): string =>
-  content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n\n')
+const promptText = (content: readonly UserContent[], includeArtifactComments = true): string =>
+  content
+    .flatMap((part) =>
+      part.type === 'text' && (includeArtifactComments || !part.artifactComments)
+        ? [part.text]
+        : [],
+    )
+    .join('\n\n')
 
 /** Resolves the draft key for the currently shown or remembered New session target. */
 export function resolveCurrentNewSessionDraft(
@@ -357,8 +371,14 @@ function draftIsPrompt(
   })
   const withBrowser = formatBrowserAnnotationsPrompt(withModels, draftBrowserAnnotations(draft))
   const composed = formatAttachedArtifactsPrompt(withBrowser, draftArtifactAttachments(draft))
+  const quotes = draftQuotes(draft)
+  const sending = artifactCommentDeliveries(prompt)
+  const current = artifactCommentDeliveries(artifactCommentBlocks(readDraft(draft), quotes))
+  const currentText =
+    current.length > 0 ? serializeComposerQuotes(composed, quotes, false) : composed
   return (
-    composed.trim() === expectedText.trim() &&
+    JSON.stringify(current) === JSON.stringify(sending) &&
+    currentText.trim() === expectedText.trim() &&
     items.length === ids.length &&
     items.every((item, i) => item.attachment?.id === ids[i])
   )
@@ -414,7 +434,8 @@ export async function createSession(
       hostId,
       parentId,
     })
-  const expectedDraftText = submittedDraft?.text ?? (prompt !== null ? promptText(prompt) : '')
+  const expectedDraftText =
+    submittedDraft?.text ?? (prompt !== null ? promptText(prompt, false) : '')
   const startedAt = Date.now()
   const pendingId = addPendingSession({
     paneId: paneId || null,
@@ -598,7 +619,8 @@ export async function createSession(
       flushDraft(draftKey)
     } else if (prompt !== null && draftIsEmpty(draftKey)) {
       const parsed = splitRestorablePrompt(expectedDraftText, hostId)
-      writeDraft(draftKey, parsed.text)
+      const chips = artifactCommentDraft(draftKey, '', prompt)
+      writeDraft(draftKey, [parsed.text, chips].filter(Boolean).join('\n\n'))
       if (parsed.artifacts.length > 0) {
         restoreDraftArtifactAttachments(draftKey, parsed.artifacts)
       }
@@ -733,7 +755,7 @@ export async function editQueuedMessage(
     pendingEdits.delete(editKey)
   }
   const overflow = restoreAttachments(sessionId, item.content, hostId)
-  const parsed = splitRestorablePrompt(promptText(item.content), hostId)
+  const parsed = splitRestorablePrompt(promptText(item.content, false), hostId)
   if (parsed.artifacts.length > 0) {
     hydrateDraftArtifactAttachments(sessionId)
     restoreDraftArtifactAttachments(sessionId, parsed.artifacts)
@@ -746,9 +768,10 @@ export async function editQueuedMessage(
   const links = item.content.flatMap((c) =>
     c.type === 'ref' && c.ref.kind === 'link' && c.ref.uri.trim() ? [c.ref.uri.trim()] : [],
   )
-  const text = [body, ...links].filter(Boolean).join(' ')
+  const written = readDraft(sessionId).replace(/\s+$/, '')
+  const chips = artifactCommentDraft(sessionId, written, item.content)
+  const text = [[body, ...links].filter(Boolean).join(' '), chips].filter(Boolean).join('\n\n')
   if (text) {
-    const written = readDraft(sessionId).replace(/\s+$/, '')
     writeDraft(sessionId, written ? `${written}\n\n${text}` : text)
   }
   flushDraft(sessionId)
@@ -775,9 +798,8 @@ export async function putBackRewound(sessionId: string): Promise<void> {
 
 /**
  * Retries the session's failed or limit-stopped turn. Consumes an explicit `switchAgent` override
- * (e.g. from the limit card's backup account button) or any staged bottom-bar `pendingSwitch` so
- * context handoff happens before re-running the failed turn. If the failed message was returned to
- * an untouched draft, clears that draft so it is not sent twice.
+ * (e.g. from the limit card's backup account button) or a staged agent or provider switch.
+ * If the failed message was returned to an untouched draft, clears it to avoid sending it twice.
  */
 export async function retrySession(
   sessionId: string,
@@ -786,30 +808,34 @@ export async function retrySession(
     switchAgent?: RetrySwitchAgentParams
   },
 ): Promise<void> {
-  const pending = options?.switchAgent
-    ? null
-    : (useAgentSwitchStore.getState().pending[sessionId] ?? null)
-  const language = i18n.language || undefined
-  const switchAgent: RetrySwitchAgentParams | undefined =
-    options?.switchAgent ??
-    (pending
-      ? {
-          agentId: pending.agentId,
-          ...(Object.keys(pending.values).length > 0 ? { options: pending.values } : {}),
-          ...(pending.provider !== undefined ? { provider: pending.provider } : {}),
-          ...(pending.summarize ? { summarize: true } : {}),
-          ...(language ? { language } : {}),
-        }
-      : undefined)
+  const staged = useAgentSwitchStore.getState()
+  const choice = options?.switchAgent
+    ? undefined
+    : (staged.pending[sessionId] ?? staged.providers[sessionId])
+  const state = useThreadsStore.getState().replicas[sessionId]?.state
+  let switchAgent = options?.switchAgent
+  if (choice) {
+    const model = state?.session.config.find(
+      (option) => option.category === 'model' && option.type === 'select',
+    )
+    const handoff = handoffParams(
+      choice,
+      state?.session.agentId ?? useSessionsStore.getState().byId[sessionId]?.agentId,
+      model?.id,
+      i18n.language,
+    )
+    if (!handoff) throw new Error(i18n.t('composer:controls.noModels'))
+    switchAgent = handoff
+  }
   const retryContent =
-    options?.content ??
-    (() => {
-      const state = useThreadsStore.getState().replicas[sessionId]?.state
-      return state ? retryableTurn(state)?.prompt.content : undefined
-    })()
+    options?.content ?? (state ? retryableTurn(state)?.prompt.content : undefined)
   await host('sessions.retry', switchAgent ? { sessionId, switchAgent } : { sessionId })
-  if (pending || options?.switchAgent) {
+  const current = useAgentSwitchStore.getState()
+  if (staged.pending[sessionId] && current.pending[sessionId] === staged.pending[sessionId]) {
     setPendingSwitch(sessionId, null)
+  }
+  if (choice && current.providers[sessionId] === choice) {
+    setPendingProviderHandoff(sessionId, null)
   }
   if (!retryContent || retryContent.length === 0) return
   clearReturnedDraft(
@@ -840,6 +866,14 @@ export function clearReturnedDraft(
     ),
     draftArtifactAttachments(sessionId),
   )
+  const current = artifactCommentDeliveries(
+    artifactCommentBlocks(readDraft(sessionId), draftQuotes(sessionId)),
+  )
+  if (retryContent) {
+    if (JSON.stringify(current) !== JSON.stringify(artifactCommentDeliveries(retryContent))) return
+  } else if (current.length > 0) {
+    return
+  }
   const normalizedExpected = stripLegacyBotContext(expectedText).trim()
   if (draftIsEmpty(sessionId) || composed.trim() !== normalizedExpected) return
   if (!items.every((item) => item.attachment && ids.has(item.attachment.id))) return
@@ -882,9 +916,10 @@ export async function takeReturnedMessages(
   for (const { sessionId, content } of messages) {
     const draft = sessionId ?? currentNewSessionDraft()
     const messageHost = hostId ?? (sessionId ? resolveSessionHost(sessionId) : null)
-    const parsed = splitRestorablePrompt(promptText(content), messageHost)
-    const text = parsed.text
+    const parsed = splitRestorablePrompt(promptText(content, false), messageHost)
     const written = readDraft(draft)
+    const chips = artifactCommentDraft(draft, written, content)
+    const text = [parsed.text, chips].filter(Boolean).join('\n\n')
     const next = draftIsEmpty(draft) || !written ? text : text ? `${written}\n\n${text}` : written
     writeDraft(draft, next)
     if (parsed.artifacts.length > 0) {

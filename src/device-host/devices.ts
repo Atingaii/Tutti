@@ -82,6 +82,7 @@ interface Live {
   idle: ReturnType<typeof setTimeout> | null
   wanted: ReturnType<typeof setTimeout> | null
   starting: Promise<void>
+  screenshot?: { sessionId: string; result: Promise<Uint8Array> }
 }
 
 export interface DeviceManagerDeps {
@@ -621,11 +622,25 @@ export class DeviceManager {
     const found = this.found.get(id)
     if (!found) throw new DeviceError('not_found', t('devices.noSuchDevice'))
     const live = await this.ensureLive(found)
-    try {
-      return await live.driver.screenshot()
-    } finally {
-      this.idleIfUnwatched(found.id, live)
+    if (!live.screenshot) {
+      const result = Promise.resolve()
+        .then(() => {
+          this.checkHolder(id, sessionId)
+          return live.driver.screenshot()
+        })
+        .finally(() => {
+          delete live.screenshot
+          if (this.live.get(id) === live) this.idleIfUnwatched(id, live)
+        })
+      live.screenshot = { sessionId, result }
     }
+    this.checkHolder(id, sessionId)
+    if (live.screenshot.sessionId !== sessionId) {
+      throw new DeviceError('busy', t('devices.tooMany'))
+    }
+    const png = await live.screenshot.result
+    this.checkHolder(id, sessionId)
+    return png
   }
 
   /** Light or dark as the device is set now; null where the host has no way to tell. */

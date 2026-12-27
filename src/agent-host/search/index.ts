@@ -6,12 +6,12 @@ import { mkdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from 'node:sqlite'
 import { countMatchSpans, foldBulk } from '@shared/search-fold'
+import { SEARCH_INDEX_FORMAT } from '@shared/storage-cleanup'
 import { transaction } from '../sqlite'
 import type { IndexedMessage } from './messages'
 import { snippetOf } from './snippet'
 
-/** 索引库表与存储格式版本；升级格式时使用独立文件名，便于安全重建并释放旧版膨胀库空间。 */
-export const INDEX_FORMAT = 3
+export const INDEX_FORMAT = SEARCH_INDEX_FORMAT
 export const INDEX_FILE = `search-${INDEX_FORMAT}.db`
 
 // A word of fewer characters has no trigram, so it is matched by `instr` instead.
@@ -96,6 +96,12 @@ export interface SessionMatch {
   role: 'user' | 'agent'
   /** How many matching occurrences appear in this message. */
   occurrences: number
+}
+
+export interface SessionMatches {
+  matches: SessionMatch[]
+  /** There are more matches than were kept, the oldest being left out. */
+  capped: boolean
 }
 
 /** How far a build of the whole index has come: sessions done of the sessions it started with. */
@@ -490,11 +496,7 @@ export class SearchIndex {
    * `instr` instead of finding the words in the whole index first. With more than `limit`
    * messages the newest are kept and `capped` is true.
    */
-  findIn(
-    sessionId: string,
-    words: readonly string[],
-    limit: number,
-  ): { matches: SessionMatch[]; capped: boolean } {
+  findIn(sessionId: string, words: readonly string[], limit: number): SessionMatches {
     if (words.length === 0) return { matches: [], capped: false }
     const conditions = words.map(() => 'instr(folded, ?) > 0').join(' AND ')
     const rows = this.sql(
@@ -512,6 +514,17 @@ export class SearchIndex {
       }))
       .reverse()
     return { matches, capped }
+  }
+
+  findInCurrent(
+    sessionId: string,
+    updatedAt: number,
+    words: readonly string[],
+    limit: number,
+  ): SessionMatches | null {
+    return this.transaction(() =>
+      this.mark(sessionId) === updatedAt ? this.findIn(sessionId, words, limit) : null,
+    )
   }
 
   /** The text around the first of `words` in each of the messages picked. */

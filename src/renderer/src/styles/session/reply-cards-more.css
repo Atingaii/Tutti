@@ -33,6 +33,10 @@
   min-height: calc(44 * var(--rc-px));
   font-weight: var(--weight-semibold);
 }
+.rc-compare-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .rc-no {
   color: var(--text-tertiary);
 }

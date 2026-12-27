@@ -523,10 +523,9 @@ const DISPLAY_MATH_RE = /\$\$|(?:`{3,}|~{3,})\s*math\b/
  * Agent prose. Raw HTML goes through the sanitizer, and an inline `<svg>` is first written as an
  * `svg` code block (`inline-svg.ts`) and a `\[...\]` on lines of its own as a `$$` block
  * (`maths.ts`). A long text renders in chunks (`chunks.ts`), so a streamed update re-renders,
- * lays out and paints the live tail instead of the whole message. Streaming mode splits each
- * chunk into memoized blocks, and the mode never changes: static mode renders one tree, so
- * switching when a message finishes would rebuild all of it. Finishing only turns off
- * incomplete-markdown repair.
+ * lays out and paints the live tail instead of the whole message. A live reply keeps its
+ * memoized blocks even after it finishes. On reopen, long settled replies can be parsed once
+ * per chunk. Cards need their original block positions to find their drafts and answers.
  */
 function MarkdownImpl({
   markdown,
@@ -553,6 +552,15 @@ function MarkdownImpl({
   const projectPath = useContext(ProjectPathContext)
   const preprocessed = usePreprocessedMarkdown(smoothText, live, appendEpoch)
   const chunks = useChunks(preprocessed.output, preprocessed.appendEpoch)
+  const [streamed, setStreamed] = useState(activeStreaming)
+  if (activeStreaming && !streamed) setStreamed(true)
+  const wholeChunks =
+    !streamed &&
+    !activeStreaming &&
+    chunks.length >= MIN_CONTAINED_CHUNKS &&
+    !customComponents &&
+    !customRemarkPlugins &&
+    !mayHoldReplyCards(preprocessed.output)
   const themes = useCodeThemes()
   const plugins = useMemo(() => pluginsFor(themes), [themes])
   const [named] = useState(() => new NamedMedia(undefined, projectPath))
@@ -581,6 +589,7 @@ function MarkdownImpl({
             <ChunkIndex key={i} value={i}>
               <Chunk
                 markdown={chunk}
+                whole={wholeChunks}
                 live={live && isTail}
                 reveal={allowReveal && isTail}
                 plugins={plugins}
@@ -638,6 +647,7 @@ const RevealBlock = memo(function RevealBlock(props: BlockProps) {
 /** `reveal`: the chunk the stream is writing, whose new words rise in; settled ones stay plain. */
 const Chunk = memo(function Chunk({
   markdown,
+  whole,
   live,
   reveal,
   plugins,
@@ -646,6 +656,7 @@ const Chunk = memo(function Chunk({
   hardBreaks = true,
 }: Pick<MarkdownProps, 'components' | 'remarkPlugins' | 'hardBreaks'> & {
   markdown: string
+  whole: boolean
   live: boolean
   reveal: boolean
   plugins: Plugins
@@ -673,7 +684,7 @@ const Chunk = memo(function Chunk({
         <Streamdown
           className="markdown-chunk"
           data-has-display-math={hasDisplayMath ? '' : undefined}
-          mode="streaming"
+          mode={whole ? 'static' : 'streaming'}
           parseIncompleteMarkdown={live}
           parseMarkdownIntoBlocksFn={parseMarkdownBlocks}
           isAnimating={live}

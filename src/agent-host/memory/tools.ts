@@ -1,7 +1,7 @@
 // The memory tools of the artifacts service: an agent reads and writes Tutti's memory, which the
 // thread shows with Undo. Global memory writes save directly in interactive user sessions (outside
-// read-only/plan mode) and propose a confirmation card in read-only/plan, delegated, background,
-// or external sessions; external Bot sessions also propose Bot memory writes for confirmation.
+// read-only/plan mode) and propose a confirmation card in other Tutti sessions. Private Bot
+// memory tools are available only on personal owner turns.
 
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 import type { AgentId } from '@shared/agents'
@@ -194,10 +194,9 @@ export interface MemoryToolsDeps {
   service: MemoryService
   /** The project of the caller's session, null for a session without one. */
   projectOf(caller: Caller): string | null
-  /** Returns the owning Bot ID when the caller runs in a Bot main or work session. */
+  /** Returns the owning Bot ID for an authorized personal owner turn. */
   botOf?(caller: Caller): string | null
-  /** When true (e.g. external IM, GitHub, or Routine trigger), bot memory writes require user confirmation. */
-  requiresConfirmation?(caller: Caller): boolean
+  botAccessStamp?(caller: Caller): string | null
   /**
    * When true (interactive owner-direct session outside read-only/plan mode), global memory writes
    * apply immediately with inline Undo instead of proposing a confirmation card.
@@ -418,7 +417,7 @@ export class MemoryTools {
           return await this.read(caller, layerOf(o, null), idOf(o))
         case REMEMBER_TOOL: {
           const defaultLayer: MemoryLayer =
-            this.deps.projectOf(caller) === null && this.deps.botOf?.(caller) ? 'bot' : 'project'
+            this.deps.projectOf(caller) === null && this.botOf(caller) ? 'bot' : 'project'
           return await this.remember(caller, layerOf(o, defaultLayer)!, {
             title: field(o, 'title', true)!,
             description: field(o, 'description', true)!,
@@ -444,14 +443,33 @@ export class MemoryTools {
     }
   }
 
+  private botOf(caller: Caller): string | null {
+    if (caller.external || caller.subagent) return null
+    return this.deps.botOf?.(caller) ?? null
+  }
+
+  private guard(caller: Caller, scope: MemoryScope): (() => void) | undefined {
+    if (scope.layer !== 'bot') return undefined
+    const stamp = this.deps.botAccessStamp?.(caller)
+    const check = () => {
+      if (
+        this.botOf(caller) !== scope.botId ||
+        this.deps.botAccessStamp?.(caller) !== stamp ||
+        !this.deps.service.enabled
+      )
+        throw invalid('Personal Bot memory is unavailable in this turn.')
+    }
+    check()
+    return check
+  }
+
   /** The scope of a layer for the caller: its project, its Bot, or global memory. */
   private scope(caller: Caller, layer: MemoryLayer | null): MemoryScope {
     if (layer === null) throw invalid('layer must be project, bot or global.')
     if (layer === 'global') return { layer: 'global' }
     if (layer === 'bot') {
-      const botId = this.deps.botOf?.(caller) ?? null
-      if (botId === null)
-        throw invalid('This session does not belong to a Bot, so it has no bot memory.')
+      const botId = this.botOf(caller)
+      if (botId === null) throw invalid('Bot memory is available during personal owner turns.')
       return { layer: 'bot', botId }
     }
     const project = this.deps.projectOf(caller)
@@ -466,24 +484,30 @@ export class MemoryTools {
     offset: number,
   ): Promise<CallToolResult> {
     const project = this.deps.projectOf(caller)
-    const botId = this.deps.botOf?.(caller) ?? null
+    const botId = this.botOf(caller)
     if (layer === 'project' && project === null) throw invalid(NO_PROJECT)
     if (layer === 'bot' && botId === null) {
-      throw invalid('This session does not belong to a Bot, so it has no bot memory.')
+      throw invalid('Bot memory is available during personal owner turns.')
     }
+    const scope = botId === null ? null : ({ layer: 'bot', botId } as const)
+    const check = scope && this.guard(caller, scope)
     const lines: string[] = []
     if ((layer === null || layer === 'project') && project !== null) {
       const entries = await this.deps.service.list({ layer: 'project', project })
       lines.push(...listed('Project memory:', 'project', entries, offset, words))
     }
-    if ((layer === null || layer === 'bot') && botId !== null) {
-      const entries = await this.deps.service.list({ layer: 'bot', botId })
+    const global =
+      layer === null || layer === 'global'
+        ? await this.deps.service.list({ layer: 'global' })
+        : null
+    if ((layer === null || layer === 'bot') && scope !== null) {
+      if (check) check()
+      const entries = await this.deps.service.list(scope)
+      if (check) check()
       lines.push(...listed('Bot memory:', 'bot', entries, offset, words))
     }
-    if (layer === null || layer === 'global') {
-      const entries = await this.deps.service.list({ layer: 'global' })
-      lines.push(...listed('Global memory (about the user):', 'global', entries, offset, words))
-    }
+    if (global)
+      lines.push(...listed('Global memory (about the user):', 'global', global, offset, words))
     return done(lines.join('\n'))
   }
 
@@ -501,7 +525,10 @@ export class MemoryTools {
     layer: MemoryLayer | null,
     id: string,
   ): Promise<CallToolResult> {
-    const entry = await this.existing(this.scope(caller, layer), id)
+    const scope = this.scope(caller, layer)
+    const check = this.guard(caller, scope)
+    const entry = await this.existing(scope, id)
+    check?.()
     const by = entry.source.agentId ?? 'the user'
     const lines = [entry.title]
     if (entry.description !== '') lines.push(entry.description)
@@ -548,9 +575,7 @@ export class MemoryTools {
 
   /** Whether writes to `layer` must wait for a user confirmation proposal card. */
   private mustPropose(caller: Caller, layer: MemoryLayer): boolean {
-    if (layer === 'global') return Boolean(caller.external) || !this.deps.directGlobal?.(caller)
-    if (layer === 'bot') return Boolean(this.deps.requiresConfirmation?.(caller))
-    return false
+    return layer === 'global' && (Boolean(caller.external) || !this.deps.directGlobal?.(caller))
   }
 
   private async remember(
@@ -559,11 +584,12 @@ export class MemoryTools {
     draft: MemoryDraft,
   ): Promise<CallToolResult> {
     const scope = this.scope(caller, layer)
+    const check = this.guard(caller, scope)
     const proposes = this.mustPropose(caller, scope.layer)
-    if (proposes && (scope.layer === 'global' || scope.layer === 'bot')) {
+    if (proposes) {
       const checked = await withRoom(scope.layer, true, this.deps.service.check(scope, null, draft))
+      check?.()
       return this.propose(caller, {
-        ...(scope.layer === 'bot' ? { layer: 'bot' } : {}),
         action: 'remember',
         memoryId: null,
         title: checked.title,
@@ -573,7 +599,9 @@ export class MemoryTools {
     const { entry, undo } = await withRoom(
       scope.layer,
       false,
-      this.deps.service.save(scope, null, draft, this.by(caller)),
+      this.deps.service.save(scope, null, draft, this.by(caller), undefined, {
+        checkAccess: check,
+      }),
     )
     this.deps.written(caller.sessionId, {
       layer: scope.layer,
@@ -601,26 +629,27 @@ export class MemoryTools {
       throw invalid('Give at least one of title, description and body.')
     }
     const scope = this.scope(caller, layer)
+    const check = this.guard(caller, scope)
     const entry = await this.existing(scope, id)
+    check?.()
     const draft: MemoryDraft = {
       title: change.title ?? entry.title,
       description: change.description ?? entry.description,
       body: change.body ?? entry.body,
     }
-    if (
-      this.mustPropose(caller, scope.layer) &&
-      (scope.layer === 'global' || scope.layer === 'bot')
-    ) {
+    if (this.mustPropose(caller, scope.layer)) {
       const checked = await this.deps.service.check(scope, id, draft)
+      check?.()
       return this.propose(caller, {
-        ...(scope.layer === 'bot' ? { layer: 'bot' } : {}),
         action: 'update',
         memoryId: id,
         title: checked.title,
         draft: checked,
       })
     }
-    const saved = await this.deps.service.save(scope, id, draft, this.by(caller))
+    const saved = await this.deps.service.save(scope, id, draft, this.by(caller), undefined, {
+      checkAccess: check,
+    })
     this.deps.written(caller.sessionId, {
       layer: scope.layer,
       action: 'update',
@@ -637,20 +666,18 @@ export class MemoryTools {
     id: string,
   ): Promise<CallToolResult> {
     const scope = this.scope(caller, layer)
-    if (
-      this.mustPropose(caller, scope.layer) &&
-      (scope.layer === 'global' || scope.layer === 'bot')
-    ) {
+    const check = this.guard(caller, scope)
+    if (this.mustPropose(caller, scope.layer)) {
       const entry = await this.existing(scope, id)
+      check?.()
       return this.propose(caller, {
-        ...(scope.layer === 'bot' ? { layer: 'bot' } : {}),
         action: 'forget',
         memoryId: id,
         title: entry.title,
         draft: null,
       })
     }
-    const { undo, title } = await this.deps.service.remove(scope, id, this.by(caller))
+    const { undo, title } = await this.deps.service.remove(scope, id, this.by(caller), check)
     this.deps.written(caller.sessionId, {
       layer: scope.layer,
       action: 'forget',

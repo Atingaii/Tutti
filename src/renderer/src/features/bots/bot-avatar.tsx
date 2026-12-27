@@ -1,7 +1,7 @@
 // Tutti Bot avatar: one of twelve origami animals that acts the Bot's state, a monogram in one
 // of eight palettes, or an uploaded square image; a squircle (26% corner radius).
 
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   botAvatarPreset,
   type BotAvatar as BotAvatarSpec,
@@ -11,7 +11,10 @@ import {
 } from '@shared/bots'
 import { cn } from '@renderer/lib/utils'
 import { useBotsStore } from '@renderer/stores/bots'
+import { usePrefersReducedMotion } from '@renderer/stores/settings'
+import { useInView } from '@renderer/features/artifacts/use-in-view'
 import { usesWorkspaceAccount } from '@renderer/lib/platform'
+import { useBeat } from './avatar-motion'
 import { figureStyle, packStyle, PALETTE_STYLE } from './avatar-palette'
 import { PackFace } from './pack-face'
 import { winkfoldPreset } from './winkfold'
@@ -84,14 +87,27 @@ export interface BotAvatarProps {
   size?: BotAvatarSize
   status?: BotStatus
   /**
-   * Surface behind the avatar. The sidebar's Bot row names the state itself, so there the avatar
-   * draws no badge or corner mark and plays each change of state once instead of looping.
+   * The sidebar names the state next to the avatar, so it needs no badge or corner mark.
    */
   surface?: 'app' | 'sidebar'
   className?: string
 }
 
 const DEFAULT_AVATAR: BotAvatarSpec = { kind: 'preset', preset: 'fox', palette: 'fox' }
+
+// The image may already have a crop transform. Move its frame without changing the crop.
+function LivePortrait({ state, children }: { state: FigureState; children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const visible = useInView(ref)
+  const reduced = usePrefersReducedMotion()
+  const pose = visible && !reduced ? state : undefined
+  useBeat(ref, pose === 'idle' || pose === 'needs' ? pose : undefined)
+  return (
+    <span ref={ref} className="block size-full" data-avatar-pose={pose}>
+      {children}
+    </span>
+  )
+}
 
 /** Squircle Bot avatar; a preset's animal acts `status`, other kinds show it in a badge. */
 export function BotAvatar({
@@ -159,9 +175,10 @@ export function BotAvatar({
   const fallbackInitial = [...(name.trim() || 'B')].slice(0, 1).join('').toUpperCase()
   const paused = status === 'paused'
   const quiet = surface === 'sidebar'
-  // Every running loop costs the renderer a style pass each frame, so below 40 px, where many
-  // avatars sit together in lists and threads, the animal acts each change of state only once.
-  const still = quiet || size < 40
+  const live = size >= 28 && status !== undefined && !imageDataUrl
+  const still = (quiet || size < 40) && !(live && figureState === 'working')
+  const portrait = (image: ReactNode) =>
+    live ? <LivePortrait state={figureState}>{image}</LivePortrait> : image
   // From 28 px up an animal names its state in its corner; smaller ones and the other kinds
   // keep the badge, and the sidebar row needs neither.
   const marks =
@@ -202,22 +219,23 @@ export function BotAvatar({
                   : undefined
               }
               state={figureState}
-              rests={quiet || figureState === 'idle' || figureState === 'paused'}
+              rests={figureState !== 'working' && (quiet || figureState !== 'needs')}
             >
-              <img
-                src={resolvedImage}
-                alt={name}
-                draggable={false}
-                data-avatar-pose={avatar.kind === 'pack' && size >= 28 ? figureState : undefined}
-                className={cn('h-full w-full object-cover', paused && marks && 'opacity-65')}
-                style={
-                  avatar.kind === 'image' && avatar.crop
-                    ? {
-                        transform: `translate(${avatar.crop.x}%, ${avatar.crop.y}%) scale(${avatar.crop.scale})`,
-                      }
-                    : undefined
-                }
-              />
+              {portrait(
+                <img
+                  src={resolvedImage}
+                  alt={name}
+                  draggable={false}
+                  className={cn('h-full w-full object-cover', paused && marks && 'opacity-65')}
+                  style={
+                    avatar.kind === 'image' && avatar.crop
+                      ? {
+                          transform: `translate(${avatar.crop.x}%, ${avatar.crop.y}%) scale(${avatar.crop.scale})`,
+                        }
+                      : undefined
+                  }
+                />,
+              )}
             </PackFace>
             {avatar.kind === 'pack' && marks && (
               <span className="kbf" data-state={figureState} data-marks="">
@@ -226,13 +244,14 @@ export function BotAvatar({
             )}
           </span>
         ) : usesWorkspaceAccount && avatar.kind === 'preset' && preset ? (
-          <img
-            src={winkfoldPreset(preset, avatar.palette)}
-            data-avatar-pose={size >= 28 ? figureState : undefined}
-            alt={name}
-            draggable={false}
-            className="size-full object-cover"
-          />
+          portrait(
+            <img
+              src={winkfoldPreset(preset, avatar.palette)}
+              alt={name}
+              draggable={false}
+              className="size-full object-cover"
+            />,
+          )
         ) : preset ? (
           <span role="img" aria-label={name} className="relative block h-full w-full">
             <BotFigure

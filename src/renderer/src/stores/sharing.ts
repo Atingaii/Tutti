@@ -19,6 +19,8 @@ export interface SharingStore {
 /** A host's sharing: what it has, and the calls that change it. */
 export interface Sharing {
   useSharingStore: UseBoundStore<StoreApi<SharingStore>>
+  load(): Promise<void>
+  receive(status: SharingStatus): void
   connect(token: string, accountId: string | null): Promise<SharingConnectResult>
   remove(): Promise<SharingResult>
   /** Reads the Tutti account's pages and storage again, as a view that shows them opens. */
@@ -47,23 +49,38 @@ function failure(error: unknown): SharingResult {
 /** The sharing of the host `api` reaches: this computer's main, or another host's parent. */
 export function createSharing(api: () => TuttiApi['sharing']): Sharing {
   const useSharingStore = create<SharingStore>()(() => ({ status: null }))
-  const take = (result: SharingResult): SharingResult => {
-    if ('status' in result) useSharingStore.setState({ status: result.status })
+  let requested = 0
+  let applied = 0
+  const take = async <T extends SharingConnectResult>(run: () => Promise<T>): Promise<T> => {
+    const request = ++requested
+    const result = await run()
+    if ('status' in result && request > applied) {
+      applied = request
+      useSharingStore.setState({ status: result.status })
+    }
     return result
   }
   const call = async (run: () => Promise<SharingResult>): Promise<SharingResult> => {
     try {
-      return take(await run())
+      return await take(run)
     } catch (error) {
       return failure(error)
     }
   }
   return {
     useSharingStore,
+    async load() {
+      // Reopening the host supersedes the requests that were already in flight.
+      applied = requested
+      await take(async () => ({ status: await api().status() }))
+    },
+    receive(status) {
+      applied = ++requested
+      useSharingStore.setState({ status })
+    },
     connect: async (token, accountId) => {
       try {
-        const result = await api().connect(token, accountId)
-        return 'status' in result ? take(result) : result
+        return await take(() => api().connect(token, accountId))
       } catch (error) {
         return failure(error)
       }
@@ -103,9 +120,9 @@ export const useSharingStore = localSharing.useSharingStore
 
 /** Reads the status and follows main's changes; called once at bootstrap. */
 export async function initSharing(): Promise<void> {
-  window.tutti.sharing.onChanged((status) => useSharingStore.setState({ status }))
+  window.tutti.sharing.onChanged(localSharing.receive)
   try {
-    useSharingStore.setState({ status: await window.tutti.sharing.status() })
+    await localSharing.load()
   } catch (error) {
     console.error('Could not read the sharing status', error)
   }

@@ -94,6 +94,40 @@ afterEach(() => {
 })
 
 describe('PluginForwardsManager concurrency and cancellation guards', () => {
+  it('reclaims a pending socket on close and cancels a late stream', async () => {
+    let accept!: (socket: net.Socket) => void
+    let signal: AbortSignal | undefined
+    const late = createDeferred<MuxStream>()
+    const server = net.createServer()
+    const manager = new PluginForwardsManager({
+      openDataStream: async (_host, _target, _meta, options) => {
+        if (!accept) return createStubProbeStream().stream
+        signal = options?.signal
+        return late.promise
+      },
+      listenLoopback: async (_, handler) => {
+        accept = handler
+        return { server, port: 12345 }
+      },
+    })
+    activeManagers.push(manager)
+    await manager.open('example', { hostId: 'host-1', remotePort: 8000 })
+    const local = new net.Socket()
+    const { stream, cancel } = createStubProbeStream()
+    try {
+      accept(local)
+      manager.closeByPlugin('example')
+      expect(signal?.aborted).toBe(true)
+      expect(local.destroyed).toBe(true)
+      expect(server.maxConnections).toBeGreaterThan(0)
+      late.resolve(stream)
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce())
+    } finally {
+      local.destroy()
+      late.resolve(stream)
+    }
+  })
+
   it('enforces maxPerPlugin across 100 concurrent open() calls using in-flight slot reservations', async () => {
     const probes: Deferred<MuxStream>[] = []
     const openDataStream = vi.fn(() => {

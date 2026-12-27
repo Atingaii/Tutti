@@ -1634,6 +1634,11 @@ export class AgentHost {
       systemTransport: { dataPath: options.userDataPath },
     })
     this.routineTools = new RoutineTools({
+      followUpBot: (sessionId, ownerTurn) =>
+        ownerTurn && !this.sessions.currentBotInput(sessionId)
+          ? null
+          : this.bots.routineFollowUpBot(sessionId),
+      bindFollowUp: (sessionId, proposal) => this.bots.bindRoutineFollowUp(sessionId, proposal),
       list: () => this.routines.list(),
       create: (draft) => this.routines.create(draft),
       update: (routineId, changes) => this.routines.update(routineId, changes),
@@ -1817,16 +1822,35 @@ export class AgentHost {
       readWorkReply: (botId, requestId) => this.bots.readRequestReply(botId, requestId),
       answerWorkRequest: (params) => this.bots.answerWorkRequestFromBot(params),
       escalateWorkRequest: (params) => this.bots.escalateWorkRequestFromBot(params),
-      reportDelivery: (sessionId, report) =>
-        this.sessions.isRemoteBotWork(sessionId)
-          ? this.sessions.reportRemoteBotDelivery(sessionId, report)
-          : this.bots.reportDelivery(sessionId, report),
+      reportDelivery: (sessionId, report) => {
+        const remote = this.sessions.isRemoteBotWork(sessionId)
+        const recordResult = async (revision: number, now: number) => {
+          const { recordBotResult } = await import('./bots/work-proof')
+          return recordBotResult(
+            this.sessions,
+            this.artifacts,
+            sessionId,
+            remote ? (this.sessions.botRefOf(sessionId)?.homeHostId ?? null) : null,
+            report,
+            revision,
+            now,
+          )
+        }
+        return remote
+          ? this.sessions.reportRemoteBotDelivery(sessionId, report, recordResult)
+          : this.bots.reportDelivery(sessionId, report, recordResult)
+      },
       handoff: (params) => this.bots.handoff(params),
+      assignSpecialist: (botId, session, job, key) =>
+        this.bots.assignSpecialist(botId, session, job, key),
+      specialistList: (botId, session) => this.bots.specialistList(botId, session),
       canSeeBot: (sessionId, botId) => this.bots.canSeeBot(sessionId, botId),
       countSessions: (botId) => this.bots.countSessions(botId),
       allowAgentHandoff: () => this.settings.bots?.allowAgentHandoff !== false,
       canCreateBot: (sessionId) =>
-        this.sessions.isUserMessageTurn(sessionId) && !this.bots.isHandoffMainTurn(sessionId),
+        this.sessions.isUserMessageTurn(sessionId) &&
+        !this.bots.isHandoffMainTurn(sessionId) &&
+        !this.bots.isSpecialist(this.sessions.botIdOfSession(sessionId) ?? ''),
       canOpenBotChat: (sessionId) =>
         this.sessions.isUserBotMainTurn(sessionId) && this.bots.canOpenSiblingChat(sessionId),
       openBotChat: (params) => this.bots.openSiblingChat(params),
@@ -2244,6 +2268,18 @@ export class AgentHost {
       markdown: (found) => exportVersion(this.artifacts, found, 'md'),
       office: async (found, format) =>
         (await exportVersion(this.artifacts, found, format, 0, undefined, 'project'))[0]!.bytes,
+      xlsxHasErrors: (project, relative) =>
+        this.filesCall(project, async (root) => {
+          const bytes = await this.files
+            .fileBytes(root, relative, DISK_FILE_BYTES)
+            .catch((error) => {
+              if (error instanceof HostError && error.code === 'not_found') return null
+              throw error
+            })
+          if (bytes === null) return false
+          const { xlsxHasErrors } = await import('./artifacts/types/xlsx')
+          return xlsxHasErrors(bytes)
+        }),
       write: (project, relative, bytes, replace, expectedStamp) =>
         this.filesCall(project, (root) =>
           this.files.save(root, relative, bytes, replace, expectedStamp),
@@ -2417,6 +2453,8 @@ export class AgentHost {
       log,
     })
     this.artifactService = new ArtifactService({
+      specialistTool: (sessionId) => this.sessions.botRefOf(sessionId)?.specialist,
+      personalRoutineFollowUp: (sessionId) => this.sessions.isPersonalRoutineFollowUp(sessionId),
       platform,
       replyCards: () => this.replyCards.told(this.settings.replyCards ?? 'auto'),
       workflow: {
@@ -2470,10 +2508,15 @@ export class AgentHost {
           this.sessions.projectOf(caller.sessionId) ??
           this.projects.find(caller.project)?.path ??
           null,
-        botOf: (caller) =>
-          this.bots.botIdOfMainSession(caller.sessionId) ??
-          this.sessions.botIdOfSession(caller.sessionId),
-        requiresConfirmation: (caller) => this.sessions.isExternalBotSession(caller.sessionId),
+        botOf: ({ sessionId }) =>
+          this.bots.ownerContextScope(sessionId) && this.sessions.currentBotInput(sessionId)
+            ? this.sessions.botIdOfSession(sessionId)
+            : null,
+        botAccessStamp: ({ sessionId }) => {
+          const scope = this.bots.ownerContextScope(sessionId)
+          const input = this.sessions.currentBotInput(sessionId)
+          return scope && input ? `${scope}:${input.messageId}` : null
+        },
         directGlobal: (caller) =>
           !caller.external && this.sessions.directConfigAccess(caller.sessionId),
         written: (sessionId, write) => this.sessions.memoryWritten(sessionId, write),
@@ -2679,6 +2722,7 @@ export class AgentHost {
         setBotWorkVisibility: (sessionId, visibility) => {
           this.sessions.setBotWorkVisibility(sessionId, visibility)
         },
+        coordinatedWork: (sessionId) => this.sessions.botRefOf(sessionId)?.coordinated === true,
         botFolderWork: (sessionId) => this.bots.isFolderWorkSession(sessionId),
         botUserSessionLevel: (callerId, target) => {
           const botId =
@@ -2711,6 +2755,8 @@ export class AgentHost {
         botReportsWorkTo: (targetHostId, sessionId, callerSessionId) =>
           this.bots.reportsWorkSessionTo(targetHostId, sessionId, callerSessionId),
         coordination: (sessionId) => this.bots.coordination(sessionId),
+        followUpInstructions: (caller, hostId, sessionId, text) =>
+          this.bots.followUpInstructions(caller, hostId, sessionId, text),
         sendReviewFollowUp: (caller, hostId, sessionId, text, now) => {
           const from = this.bots.reviewSender(caller, hostId, sessionId)
           if (!from) return null
@@ -2761,6 +2807,8 @@ export class AgentHost {
               ...(params.afterRequirement ? { afterRequirement: params.afterRequirement } : {}),
               ...(params.acceptance ? { acceptance: params.acceptance } : {}),
               ...(params.itemId ? { itemId: params.itemId } : {}),
+              ...(params.itemRevision ? { itemRevision: params.itemRevision } : {}),
+              ...(params.actionId ? { actionId: params.actionId } : {}),
               ...(params.fromFolderWork
                 ? { parentSessionId: params.sourceSessionId }
                 : { source: { kind: 'main', sessionId: params.sourceSessionId, hostId: null } }),
@@ -3044,6 +3092,8 @@ export class AgentHost {
       scratch: this.scratch,
       worktrees: this.worktrees,
       artifactAccount: () => this.artifacts.account(),
+      prepareCommentDelivery: (deliveries, sessionId) =>
+        this.artifacts.prepareCommentDelivery(deliveries, sessionId),
       onThreadHistoryChanged: (sessionId) => this.media.forgetSession(sessionId),
       artifactWrite: (sessionId, write) =>
         this.artifactWriters.streamed(sessionId, write.call, write.tool, write.json, write.phase),
@@ -3214,6 +3264,17 @@ export class AgentHost {
           // on every turn. Use Tutti's compact `core` gateway listing for them so only core tools
           // are declared upfront while all remaining enabled Tutti tools stay reachable through
           // `call_kettu_tool`.
+          if (record.bot?.specialist) {
+            if (record.bot.specialist !== 'create_artifact') return []
+            return this.artifactService.servers(
+              sessionId,
+              record.projectPath,
+              'all',
+              false,
+              false,
+              false,
+            )
+          }
           const listing =
             record.provider && harnessOf(record.agentId) === 'claude-code'
               ? 'core'
@@ -3577,8 +3638,13 @@ export class AgentHost {
         this.bots?.grantMcpTool(botId, server, tool) ?? Promise.resolve(false),
       restoreBotChat: (sessionId) =>
         this.bots?.restoreChatBySession(sessionId) ?? Promise.resolve(false),
-      botMainContext: (botId, sessionId) =>
-        this.bots?.mainContextPreamble(botId, sessionId) ?? Promise.resolve(null),
+      botTurnContext: (botId, turn, budget) =>
+        this.bots?.mainTurnContext(botId, turn, budget) ?? Promise.resolve(null),
+      botContextScope: (sessionId) => this.bots?.ownerContextScope(sessionId) ?? null,
+      botSegmentScope: (sessionId) =>
+        this.bots?.coordination(sessionId) ? this.bots.ownerContextScope(sessionId) : null,
+      botMainContext: (botId, sessionId, publicOnly) =>
+        this.bots?.mainContextPreamble(botId, sessionId, publicOnly) ?? Promise.resolve(null),
       botWorkContext: (botId, sessionId) =>
         this.bots?.workContext(botId, sessionId) ?? Promise.resolve(null),
       botMentionTargets: (sessionId, handles) =>
@@ -3589,7 +3655,11 @@ export class AgentHost {
       finishBotReportClaim: (sessionId, id, dispatched) =>
         this.bots.finishBotReportClaim(sessionId, id, dispatched),
       retryUnclaimedReport: (sessionId, id) => this.bots.retryUnclaimedReport(sessionId, id),
-      botReportSent: (sessionId, id) => this.bots.botReportSent(sessionId, id),
+      botReportDelivered: (sessionId, id, members) =>
+        this.bots.botReportDelivered(sessionId, id, members),
+      botReportSent: (sessionId, id, members) => this.bots.botReportSent(sessionId, id, members),
+      botReportSeen: (sessionId, ids, members) => this.bots.botReportSeen(sessionId, ids, members),
+      onBotViewed: (sessionId) => void this.bots.onSessionSeen(sessionId),
       stopBotReports: (sessionId) => this.bots.stopWaitingForBotWork(sessionId),
       onBotTurnStarted: (sessionId) => this.bots?.onBotTurnStarted(sessionId),
       botMainHasActiveWork: (sessionId) =>
@@ -3813,7 +3883,6 @@ export class AgentHost {
         seen: (sessionId) => {
           options.send({ type: 'host:seen', sessionId })
           this.scheduleActivity()
-          void this.bots.onSessionSeen(sessionId)
         },
         busy: (counts) => options.send({ type: 'host:busy-changed', ...counts }),
         subagentEnded: () => options.send({ type: 'host:sound', scenario: 'subtask' }),
@@ -3871,9 +3940,12 @@ export class AgentHost {
       },
       bots: {
         prepareRun: (botId, routine) => this.bots.prepareRoutineRun(botId, routine),
+        validateFollowUp: async (routine, creating) => {
+          await this.bots.validateRoutineFollowUp(routine, creating)
+        },
         recordRun: (params) => this.bots.recordRoutineRun(params),
-        notifyRunEnded: (botId, routine, run) =>
-          this.bots.notifyRoutineRunEnded(botId, routine, run),
+        notifyRunEnded: (botId, routine, run, recovered) =>
+          this.bots.notifyRoutineRunEnded(botId, routine, run, recovered),
       },
       log,
       platform,
@@ -3944,11 +4016,16 @@ export class AgentHost {
         markBotContextDirty: (sessionId) => this.sessions.markBotContextDirty(sessionId),
         parkBotTurn: (sessionId, prepared) => this.sessions.parkBotTurn(sessionId, prepared),
         personalCodexChat: (sessionId, botId) => this.sessions.personalCodexChat(sessionId, botId),
+        botReportReceipt: (sessionId, id) => this.sessions.botReportReceipt(sessionId, id),
         queueBotReport: (sessionId, id) => this.sessions.queueBotReport(sessionId, id),
         coordinationChanged: (sessionId) => {
           void this.artifactService.notifySessionToolsChanged(sessionId)
         },
+        ownerInput: (sessionId) => this.sessions.currentBotInput(sessionId),
+        botEvent: (sessionId) => this.sessions.currentBotEvent(sessionId),
         botContextBudget: (sessionId) => this.sessions.botContextBudget(sessionId),
+        botMemorySource: (sessionId, messageId) =>
+          this.sessions.botMemorySource(sessionId, messageId),
         readBotMessages: (sessionId, messageId) => this.sessions.botMessages(sessionId, messageId),
         reviewFolder: (request) => {
           if (!request.sessionId || !this.sessions.has(request.sessionId)) return null
@@ -3974,6 +4051,14 @@ export class AgentHost {
         readBotReceipt: async (query) => this.sessions.botWorkReceipt(query, null),
         readBotProof: async (query) =>
           (await import('./bots/work-proof')).readBotProof(this.sessions, query),
+        readBotResult: async (batch, materialKey) =>
+          (await import('./bots/work-proof')).recheckBotResult(
+            this.sessions,
+            this.artifacts,
+            batch,
+            null,
+            materialKey,
+          ),
         starterRank: (sessionId) =>
           this.sessions.has(sessionId) ? this.sessions.starterRank(sessionId) : null,
         botRefOf: (sessionId) => this.sessions.botRefOf(sessionId),
@@ -4000,6 +4085,7 @@ export class AgentHost {
         stopSession: async (sessionId) => {
           await this.sessions.stopFromTool(sessionId)
         },
+        controlBotWork: (params) => this.sessions.controlBotWork(params, null),
         deliverReport: (sessionId, text, from) =>
           this.sessions.deliverBotReport(sessionId, text, from),
         showReport: (sessionId, text, from) => this.sessions.showBotReport(sessionId, text, from),
@@ -4138,6 +4224,7 @@ export class AgentHost {
       remote: (call) => this.botRemoteCall(call),
       onRemoteEventsNeeded: (needed) =>
         this.options.send({ type: 'host:bot-remote-events', needed }),
+      memorySuggestions: this.memory,
       memoryCount: async (botId) => (await this.memory.list({ layer: 'bot', botId })).length,
       memoryIndex: (botId) => this.memory.botIndex(botId),
       fetchProject: async (projectPath) => {
@@ -8494,6 +8581,7 @@ export class AgentHost {
       sync,
       stamp,
       officeFormatOf(file) === 'csv' ? csvShapeOf(bytes) : undefined,
+      read.xlsxErrors,
     )
     return { id }
   }
@@ -10187,13 +10275,26 @@ export class AgentHost {
       'sessions.copyBotWork': async ({ sessionId }) => ({
         session: await sessions.copyBotWorkSession(sessionId),
       }),
+      'sessions.controlBotWork': (params, { device }) => {
+        if (!device?.id) throw new HostError('forbidden', 'The Bot’s home computer is required.')
+        return sessions.controlBotWork(params, device.id)
+      },
       'sessions.botWorkDelivery': async (params, { device }) => {
         if (params.op === 'receipt') {
           if (!device?.id) throw new HostError('forbidden', 'The originating computer is required.')
           return { receipt: sessions.botWorkReceipt(params, device.id) }
         }
         const { sessionId, ...op } = params
-        return sessions.botWorkDelivery(sessionId, op, device?.id ?? null)
+        const callerId = device?.id ?? null
+        return sessions.botWorkDelivery(sessionId, op, callerId, async (batch, materialKey) =>
+          (await import('./bots/work-proof')).recheckBotResult(
+            sessions,
+            artifacts,
+            batch,
+            callerId,
+            materialKey,
+          ),
+        )
       },
       'sessions.deleteBotWork': async ({ sessionId }) => {
         await sessions.deleteBotWorkSession(sessionId)
@@ -10318,8 +10419,14 @@ export class AgentHost {
       'routines.update': ({ routineId, changes }) => routines.update(routineId, changes),
       'routines.delete': ({ routineId }) => routines.delete(routineId),
       'routines.runNow': ({ routineId }) => routines.runNow(routineId),
-      'routines.answerChange': ({ sessionId, entryId, decision }, { device }) =>
-        this.sessions.answerRoutine(sessionId, entryId, decision, fromDevice(device)),
+      'routines.answerChange': ({ sessionId, entryId, decision, followUpMessageId }, { device }) =>
+        this.sessions.answerRoutine(
+          sessionId,
+          entryId,
+          decision,
+          fromDevice(device),
+          followUpMessageId,
+        ),
       'routines.cancelRun': ({ runId }) => routines.cancelRun(runId),
       'routines.runs': ({ routineId, before }) => routines.runsOf(routineId, before),
       'routines.markSeen': ({ routineId }) => routines.markSeen(routineId),
@@ -10375,6 +10482,8 @@ export class AgentHost {
         }),
       'bots.retryPending': ({ requestId }) => this.bots.retryPending(requestId),
       'bots.cancelRequest': ({ requestId }) => this.bots.cancelRequest(requestId),
+      'bots.delegation': (params) => this.bots.delegation(params),
+      'bots.controlTask': (params) => this.bots.controlTask(params),
       'bots.items': ({ botId, action }) => this.bots.items(botId, action),
       'bots.reviewWork': ({ botId, action }) => this.bots.reviewWork(botId, action),
       'bots.deliveryAction': ({ requestId, action }) => this.bots.deliveryAction(requestId, action),
@@ -10392,7 +10501,7 @@ export class AgentHost {
       'bots.unarchiveRequests': ({ requestIds }) => this.bots.unarchiveRequests(requestIds),
       'bots.deleteRequests': ({ requestIds }) => this.bots.deleteRequests(requestIds),
       'bots.answerChange': (
-        { sessionId, entryId, decision, keepSessions, createdBotId },
+        { sessionId, entryId, decision, keepSessions, createdBotId, assignmentKey },
         { device },
       ) =>
         this.sessions.answerBotChange(
@@ -10402,6 +10511,7 @@ export class AgentHost {
           keepSessions,
           fromDevice(device),
           createdBotId,
+          assignmentKey,
         ),
       'bots.dismissIdle': ({ botIds }) => this.bots.dismissIdle(botIds),
       'bots.uploadAvatar': ({ botId, mimeType, dataBase64, crop }) =>
@@ -10502,12 +10612,21 @@ export class AgentHost {
       'bots.spaceAdd': ({ botId, name, bytes }) =>
         this.bots.addToSpace(botId, name, new Uint8Array(bytes)),
       'bots.memoryProposals': ({ botId }) => this.bots.listMemoryProposals(botId),
-      'bots.answerMemoryProposal': ({ botId, sessionId, entryId, decision }, { device }) =>
-        this.bots.answerMemoryProposal(botId, sessionId, entryId, () =>
+      'bots.answerMemoryProposal': ({ botId, sessionId, entryId, decision, draft }, { device }) => {
+        if (/^suggestion-[0-9a-f]{64}$/.test(entryId)) {
+          return memoryCall(() =>
+            this.bots.answerMemorySuggestion(botId, { sessionId, entryId, decision, draft }),
+          )
+        }
+        if (decision === 'later' || draft) {
+          throw invalidParams('Only private suggestions accept an edit or a later response.')
+        }
+        return this.bots.answerMemoryProposal(botId, sessionId, entryId, () =>
           memoryCall(() =>
             this.sessions.answerMemory(sessionId, entryId, decision, fromDevice(device)),
           ),
-        ),
+        )
+      },
       'plugins.list': async () => ({ plugins: await this.plugins.list() }),
       'plugins.inspect': ({ source }) => this.plugins.inspect(source),
       'plugins.install': async ({ token }) => {

@@ -7,6 +7,7 @@ import { Button } from '@renderer/components/ui/button'
 import { errorMessage, host } from '@renderer/lib/host'
 import { cn } from '@renderer/lib/utils'
 import { useThreadsStore } from '@renderer/stores/threads'
+import { sendSessionMessage } from '../composer/session-handoff'
 import { inLatestTurn } from '../turn-phase'
 
 /**
@@ -39,13 +40,18 @@ export function CutTurnEnd({
     setSending(true)
     setError(null)
     // Held after a success: the button goes once the turn that starts reaches the replica.
-    host('sessions.queue', {
-      sessionId,
-      content: [{ type: 'text', text: t('thread.continuePrompt') }],
-    }).catch((e: unknown) => {
-      setError(errorMessage(e))
-      setSending(false)
+    const content = [{ type: 'text' as const, text: t('thread.continuePrompt') }]
+    sendSessionMessage(sessionId, content, async () => {
+      await host('sessions.queue', { sessionId, content })
+      return true
     })
+      .then((sent) => {
+        if (!sent) setSending(false)
+      })
+      .catch((e: unknown) => {
+        setError(errorMessage(e))
+        setSending(false)
+      })
   }
   const hasDetail = Boolean(description || error)
   return (

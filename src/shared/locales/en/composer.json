@@ -361,6 +361,7 @@
     "adding": "Adding…",
     "removeFailed": "Remove the attachments that could not be added",
     "cannotRead": "Can't be read",
+    "uploadFailed": "The upload failed. Remove the file and add it again.",
     "unavailable": "No longer available",
     "unavailableLong": "The copy kept for this draft is gone. Remove it and add it again.",
     "imageTooLarge": "This image is too large to send, even scaled down",

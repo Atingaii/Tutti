@@ -7,6 +7,7 @@ export const SCRCPY_VERSION = '5.0.1'
 
 const DEVICE_NAME_BYTES = 64
 const HEADER_BYTES = 12
+const INITIAL_BUFFER_BYTES = 256 * 1024
 const FLAG_SESSION = 0x80
 const FLAG_CONFIG = 0x40
 const FLAG_KEY = 0x20
@@ -27,7 +28,7 @@ export class ScrcpyProtocolError extends Error {}
  * socket), the codec id, then session and media packets.
  */
 export class ScrcpyVideoReader {
-  private buffer = new Uint8Array(256 * 1024)
+  private buffer = new Uint8Array(INITIAL_BUFFER_BYTES)
   private length = 0
   private stage: 'dummy' | 'meta' | 'codec' | 'packets' = 'dummy'
 
@@ -59,8 +60,8 @@ export class ScrcpyVideoReader {
         offset += 4
         if (codec === 0 || codec === 1) {
           events.push({ type: 'disabled', error: codec === 1 })
-          this.length = 0
-          return events
+          offset = this.length
+          break
         }
         events.push({ type: 'codec', codec })
         this.stage = 'packets'
@@ -90,8 +91,15 @@ export class ScrcpyVideoReader {
       }
     }
     if (offset > 0) {
-      this.buffer.copyWithin(0, offset, this.length)
-      this.length -= offset
+      const remaining = this.length - offset
+      if (this.buffer.length > 4 * INITIAL_BUFFER_BYTES && remaining <= this.buffer.length / 4) {
+        const compacted = new Uint8Array(Math.max(INITIAL_BUFFER_BYTES, remaining * 2))
+        compacted.set(this.buffer.subarray(offset, this.length))
+        this.buffer = compacted
+      } else {
+        this.buffer.copyWithin(0, offset, this.length)
+      }
+      this.length = remaining
     }
     return events
   }

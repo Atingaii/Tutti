@@ -1142,6 +1142,7 @@ export function buildSearchBuckets(
   src: DiscoverSources,
   query: string,
   registry: string | null,
+  installedKeys: ReadonlySet<string>,
   locale: string = currentLocale(),
 ): SearchBuckets {
   const installedWorkflows = installedWorkflowByListing(src.workflows)
@@ -1249,7 +1250,11 @@ export function buildSearchBuckets(
   }
 
   const plugins = rankEntries(rawPlugins, query, locale).list
-  const skills = rankEntries(rawSkills, query, locale).list
+  const skills = rankEntries(
+    rawSkills.filter((entry) => !installedKeys.has(entry.key)),
+    query,
+    locale,
+  ).list
   const mcp = rankEntries(rawMcp, query, locale).list
   const workflow = rankEntries(rawWorkflow, query, locale).list
   const themes = rankEntries(rawThemes, query, locale).list

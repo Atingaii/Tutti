@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Download04Icon, Upload04Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import type { GitStatus } from '@shared/git'
@@ -6,15 +7,34 @@ import { useCommitCards } from '../commit-cards'
 import { Count, PartHead } from '../rows'
 import { pushNow, runStep } from '../steps'
 import { planSync, pushTargetOf, PUSH_LABEL, PUSHING } from '../sync'
+import { TabsContent } from '@renderer/components/ui/tabs'
+import { BoundedMap } from '@renderer/lib/bounded-map'
 import { hostOfPath } from '@renderer/lib/host-paths'
 import { ghStateOf, useGitStore } from '@renderer/stores/git'
 import { ActionBtn } from './pane-ui'
 
+interface HistoryView {
+  open: ReadonlySet<string>
+  current: { oid: string; path: string } | null
+  scrollTop: number
+}
+
+const EMPTY_HISTORY: HistoryView = { open: new Set(), current: null, scrollTop: 0 }
+const historyViews = new BoundedMap<string, HistoryView>(64)
+
+function remember(key: string, change: Partial<HistoryView>): void {
+  historyViews.set(key, { ...(historyViews.get(key) ?? EMPTY_HISTORY), ...change })
+}
+
 /** The branch's commits as a tree: those only this computer has, the push line, the pushed ones. */
 export function CommitsPage({
+  historyKey,
+  className,
   status,
   panelProjectPath,
 }: {
+  historyKey: string
+  className: string
   status: GitStatus
   panelProjectPath?: string
 }) {
@@ -23,7 +43,27 @@ export function CommitsPage({
   const gh = useGitStore((s) => ghStateOf(s, hostOfPath(projectPath)))
   const running = useGitStore((s) => s.running[projectPath] ?? null)
   const checkingPush = useGitStore((s) => !!s.checkingPush?.[projectPath])
-  const cards = useCommitCards()
+  const [saved] = useState(() => historyViews.get(historyKey) ?? EMPTY_HISTORY)
+  const [current, setCurrent] = useState(saved.current)
+  const cards = useCommitCards(saved.open)
+  const scroll = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = saved.scrollTop
+  }, [saved])
+
+  useLayoutEffect(() => {
+    remember(historyKey, { open: cards.open })
+  }, [historyKey, cards.open])
+
+  const openFile = (oid: string, path: string): void => {
+    const next = { oid, path }
+    remember(historyKey, {
+      current: next,
+      ...(scroll.current && { scrollTop: scroll.current.scrollTop }),
+    })
+    setCurrent(next)
+  }
   const behind = upstream?.behind ?? 0
   const local = commits.filter((commit) => !commit.pushed)
   const pushed = commits.filter((commit) => commit.pushed)
@@ -44,18 +84,20 @@ export function CommitsPage({
 
   if (commits.length === 0 && behind === 0) {
     return (
-      <div className="grid flex-1 place-items-center content-center gap-1.5 px-6 py-10 text-center">
-        <b className="text-row font-semibold">{t('pane.commits.emptyTitle')}</b>
-        <p className="max-w-72 text-small text-tertiary">
-          {defaultBranch && !onDefault
-            ? t('pane.commits.emptyFrom', { base: defaultBranch })
-            : t('pane.commits.emptyText')}
-        </p>
-      </div>
+      <TabsContent value="commits" className={className}>
+        <div className="grid flex-1 place-items-center content-center gap-1.5 px-6 py-10 text-center">
+          <b className="text-row font-semibold">{t('pane.commits.emptyTitle')}</b>
+          <p className="max-w-72 text-small text-tertiary">
+            {defaultBranch && !onDefault
+              ? t('pane.commits.emptyFrom', { base: defaultBranch })
+              : t('pane.commits.emptyText')}
+          </p>
+        </div>
+      </TabsContent>
     )
   }
 
-  return (
+  const tree = (
     <div className="flex flex-col pb-2">
       {behind > 0 && (
         <>
@@ -115,6 +157,8 @@ export function CommitsPage({
             onOpened={nothing}
             pane
             panelProjectPath={panelProjectPath}
+            currentFile={current?.oid === commit.oid ? current.path : undefined}
+            onFileOpened={(path) => openFile(commit.oid, path)}
           />
         ))}
         {!status.operation && (
@@ -146,6 +190,8 @@ export function CommitsPage({
             onOpened={nothing}
             pane
             panelProjectPath={panelProjectPath}
+            currentFile={current?.oid === commit.oid ? current.path : undefined}
+            onFileOpened={(path) => openFile(commit.oid, path)}
           />
         ))}
         {defaultBranch && !onDefault && (
@@ -157,5 +203,15 @@ export function CommitsPage({
         )}
       </div>
     </div>
+  )
+  return (
+    <TabsContent
+      value="commits"
+      className={className}
+      ref={scroll}
+      onScroll={(event) => remember(historyKey, { scrollTop: event.currentTarget.scrollTop })}
+    >
+      {tree}
+    </TabsContent>
   )
 }

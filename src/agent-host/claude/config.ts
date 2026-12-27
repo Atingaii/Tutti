@@ -271,6 +271,7 @@ const VERSIONED_CLAUDE_MODEL_RE =
 // Claude Code's documented default effort per model (code.claude.com/docs/en/model-config).
 const MODEL_DEFAULT_EFFORT: [pattern: RegExp, level: string][] = [
   [/(opus|sonnet|haiku)-5-5/, 'medium'],
+  [/(opus|sonnet)-5-6(?!\d)/, 'medium'],
   [/fable-5-2/, 'medium'],
   [/opus-4-7/, 'xhigh'],
 ]

@@ -64,7 +64,24 @@ import {
   mediaKindOfName,
   type MediaGrant,
 } from '@shared/media'
-import type { MemoryEntry } from '@shared/memory'
+import {
+  MEMORY_BODY_CHARS,
+  MEMORY_DESCRIPTION_CHARS,
+  MEMORY_TITLE_CHARS,
+  type MemoryDraft,
+  type MemoryEntry,
+} from '@shared/memory'
+import { Button } from '@renderer/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@renderer/components/ui/dialog'
+import { Input } from '@renderer/components/ui/input'
+import { Textarea } from '@renderer/components/ui/textarea'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui/popover'
 import { toast } from '@renderer/components/ui/toast'
@@ -78,7 +95,7 @@ import { imageSurface } from '@renderer/features/session/media/surface'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { bytes, clockTime, fullTime, monthDay } from '@renderer/lib/format'
-import { errorMessage, hostAt } from '@renderer/lib/host'
+import { errorCode, errorMessage, hostAt } from '@renderer/lib/host'
 import { memoryErrorText } from '@renderer/lib/memory-errors'
 import { isMac, isWeb } from '@renderer/lib/platform'
 import { useNow } from '@renderer/lib/use-now'
@@ -202,15 +219,20 @@ function ColumnSearch({
 /** Memory section body inside the Bot column: search, external proposals, and remembered entries. */
 export function BotMemorySection({
   bot,
-  proposals,
+  proposals: incomingProposals,
 }: {
   bot: BotView
   proposals: BotMemoryProposal[]
 }) {
+  const proposals =
+    bot.coordination?.enabled && !bot.paused
+      ? incomingProposals
+      : incomingProposals.filter((proposal) => !proposal.suggestion)
   const { t } = useTranslation('bots')
   const access = useBotMemoryAccess(bot.id)
   const home = access.homeHostId
   const answer = useBotsStore((s) => s.answerMemoryProposal)
+  const loadProposals = useBotsStore((s) => s.loadMemoryProposals)
   const memoryChanges = useMemoryChanges(home)
   const chatName = useChatNameOf(bot)
   const now = useNow()
@@ -218,6 +240,24 @@ export function BotMemorySection({
   const entries = useBotMemoryStore((s) => s.entries[bot.id])
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const [editing, setEditing] = useState<{
+    proposal: BotMemoryProposal
+    draft: MemoryDraft
+  } | null>(null)
+
+  useEffect(() => {
+    if (access.canAccessHost) void loadProposals(bot.id).catch(() => {})
+  }, [
+    access.canAccessHost,
+    home,
+    bot.id,
+    bot.status,
+    bot.updatedAt,
+    bot.mainSessionId,
+    bot.coordination?.enabled,
+    loadProposals,
+    memoryChanges,
+  ])
 
   useEffect(() => {
     if (!access.canAccessHost) return
@@ -251,20 +291,43 @@ export function BotMemorySection({
       .catch(() => {})
   }
 
-  const decide = async (proposal: BotMemoryProposal, decision: 'remember' | 'skip') => {
+  const decide = async (
+    proposal: BotMemoryProposal,
+    decision: 'remember' | 'skip' | 'later',
+    draft?: MemoryDraft,
+  ) => {
     const live = readBotMemoryAccess(bot.id)
-    if (!live.canMutateHost || live.homeHostId !== home) return
+    if (
+      busy ||
+      !live.canMutateHost ||
+      live.homeHostId !== home ||
+      !proposals.some((p) => p.entryId === proposal.entryId && p.sessionId === proposal.sessionId)
+    )
+      return
     setBusy(proposal.entryId)
     try {
-      await answer(bot.id, proposal, decision)
+      await answer(bot.id, proposal, decision, draft)
+      setEditing(null)
       if (decision === 'remember') await reload()
     } catch (error) {
-      toast(memoryErrorText(error), undefined, { tone: 'warning' })
+      const stale =
+        proposal.suggestion &&
+        ['not_found', 'forbidden', 'conflict'].includes(errorCode(error) ?? '')
+      if (stale) setEditing(null)
+      toast(stale ? t('memory.suggestionGone') : memoryErrorText(error), undefined, {
+        tone: 'warning',
+      })
     } finally {
       setBusy(null)
     }
   }
 
+  const currentProposal =
+    editing &&
+    proposals.some(
+      (p) => p.sessionId === editing.proposal.sessionId && p.entryId === editing.proposal.entryId,
+    )
+  if (editing && !currentProposal && !busy) setEditing(null)
   const openCreateDoc = () => {
     openBotMemoryDoc({ botId: bot.id, mode: 'create', from: 'chat' })
   }
@@ -294,14 +357,22 @@ export function BotMemorySection({
             <em>{proposals.length}</em>
           </div>
           {proposals.map((proposal) => {
+            const suggestion = proposal.suggestion
             const from = chatName(proposal.sessionId) ?? t('memory.outside')
-            const desc = proposal.description
-              ? `${proposal.description} ${t('memory.proposalNote')}`
-              : t('memory.proposalFromNote', { from })
+            const desc = suggestion
+              ? suggestion.kind === 'preference'
+                ? t('memory.suggestionPreference')
+                : t('memory.suggestionRuns', {
+                    count: suggestion.verifiedRuns,
+                    kind: t(`memory.suggestionKind.${suggestion.kind}`),
+                  })
+              : proposal.description
+                ? `${proposal.description} ${t('memory.proposalNote')}`
+                : t('memory.proposalFromNote', { from })
             return (
               <div key={`${proposal.sessionId}:${proposal.entryId}`} className="kbp-ask">
                 <span className="kbp-it__tile" aria-hidden>
-                  <Glyph icon={BubbleChatIcon} size={15} />
+                  <Glyph icon={suggestion ? Idea01Icon : BubbleChatIcon} size={15} />
                 </span>
                 <div className="kbp-it__main">
                   <span className="kbp-it__t" title={proposal.title}>
@@ -313,20 +384,34 @@ export function BotMemorySection({
                       type="button"
                       className="kbp-btn"
                       data-variant="primary"
-                      disabled={busy === proposal.entryId}
-                      onClick={() => void decide(proposal, 'remember')}
+                      disabled={busy !== null}
+                      onClick={() => {
+                        if (suggestion) setEditing({ proposal, draft: suggestion.draft })
+                        else void decide(proposal, 'remember')
+                      }}
                     >
-                      {t('memory.remember')}
+                      {suggestion ? t('memory.reviewSuggestion') : t('memory.remember')}
                     </button>
                     <button
                       type="button"
                       className="kbp-btn"
                       data-variant="ghost"
-                      disabled={busy === proposal.entryId}
+                      disabled={busy !== null}
                       onClick={() => void decide(proposal, 'skip')}
                     >
-                      {t('memory.skip')}
+                      {suggestion ? t('memory.rejectSuggestion') : t('memory.skip')}
                     </button>
+                    {suggestion && (
+                      <button
+                        type="button"
+                        className="kbp-btn"
+                        data-variant="ghost"
+                        disabled={busy !== null}
+                        onClick={() => void decide(proposal, 'later')}
+                      >
+                        {t('memory.laterSuggestion')}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -334,6 +419,79 @@ export function BotMemorySection({
           })}
         </div>
       )}
+
+      <Dialog
+        open={!!currentProposal && Boolean(bot.coordination?.enabled) && !bot.paused}
+        onOpenChange={(open) => {
+          if (!open && !busy) setEditing(null)
+        }}
+      >
+        {editing && (
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>
+                {t('memory.suggestionTitle', {
+                  kind: t(
+                    `memory.suggestionKind.${editing.proposal.suggestion?.kind ?? 'preference'}`,
+                  ),
+                })}
+              </DialogTitle>
+              <DialogDescription>
+                {editing.proposal.suggestion?.kind === 'preference'
+                  ? t('memory.suggestionPrivate')
+                  : t('memory.suggestionProcedure')}
+              </DialogDescription>
+            </DialogHeader>
+            <label className="grid gap-1.5">
+              {t('memory.fieldTitle')}
+              <Input
+                maxLength={MEMORY_TITLE_CHARS}
+                value={editing.draft.title}
+                onChange={(event) =>
+                  setEditing({ ...editing, draft: { ...editing.draft, title: event.target.value } })
+                }
+              />
+            </label>
+            <label className="grid gap-1.5">
+              {t('memory.fieldDescription')}
+              <Input
+                maxLength={MEMORY_DESCRIPTION_CHARS}
+                value={editing.draft.description}
+                onChange={(event) =>
+                  setEditing({
+                    ...editing,
+                    draft: { ...editing.draft, description: event.target.value },
+                  })
+                }
+              />
+            </label>
+            <label className="grid gap-1.5">
+              {t('memory.bodyLabel')}
+              <Textarea
+                rows={7}
+                maxLength={MEMORY_BODY_CHARS}
+                value={editing.draft.body}
+                onChange={(event) =>
+                  setEditing({ ...editing, draft: { ...editing.draft, body: event.target.value } })
+                }
+              />
+            </label>
+            <DialogFooter>
+              <Button variant="outline" disabled={busy !== null} onClick={() => setEditing(null)}>
+                {t('work.cancel')}
+              </Button>
+              <Button
+                disabled={
+                  busy !== null || !editing.draft.title.trim() || !editing.draft.body.trim()
+                }
+                onClick={() => void decide(editing.proposal, 'remember', editing.draft)}
+              >
+                {t('memory.save')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
 
       {isEmpty ? (
         <div className="kbp-empty-card">

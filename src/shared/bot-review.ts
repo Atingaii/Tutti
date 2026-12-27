@@ -6,6 +6,7 @@ export interface BotAssignment {
   effort?: string
 }
 
+export const BOT_REVIEW_LIMIT = 10
 export const BOT_UPDATE_MINUTES = [0, 15, 30, 60, 240, 1440] as const
 
 export interface BotCoordination {
@@ -41,12 +42,15 @@ export interface BotProof {
   requestId: string
   project: string
   evidence: BotEvidence[]
+  coverage?: 'truncated'
+  result?: { revision: number; state: 'verified' | 'failed' | 'unverified' }
 }
 
 export interface BotRequirements {
   constraints?: string[]
   user_words?: string
   message_id?: string
+  source_quotes?: string[]
   done_when: { text: string; required?: boolean; evidence: string }[]
 }
 
@@ -68,7 +72,12 @@ export interface BotRound {
   constraints: string[]
   itemConstraints?: string[]
   proof?: BotProof
-  verification?: { requestId: string; hostId: string | null; proof?: BotProof }
+  verification?: {
+    requestId: string
+    hostId: string | null
+    proof?: BotProof
+    unavailable?: 'version_mismatch' | 'truncated'
+  }
   reviewerProof?: BotProof
   conflict?: string
   since: number
@@ -80,6 +89,7 @@ export interface BotAcceptance extends BotRound {
   supplements: number
   summary?: string
   messageId?: string
+  sourceQuotes?: string[]
   lastFollowUp?: string
   reviewerId?: string
   pendingSend?: boolean
@@ -95,6 +105,7 @@ export interface BotGate {
 
 export type BotReviewAction =
   | { kind: 'verify'; requestId: string; revision: number; verificationRequestId: string }
+  | { kind: 'result'; requestId: string; revision: number; materialKey?: string }
   | {
       kind: 'inspect' | 'recheck' | 'supplement' | 'rework' | 'review'
       requestId: string
@@ -129,7 +140,7 @@ function text(s: unknown, max = 512): s is string {
 }
 
 function limit(n: unknown) {
-  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 10
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= BOT_REVIEW_LIMIT
 }
 
 function assignment(value: unknown): value is BotAssignment {
@@ -178,12 +189,24 @@ function list(v: unknown, max: number): v is string[] {
   )
 }
 
+export function validSourceQuotes(quotes: unknown): quotes is string[] {
+  return (
+    Array.isArray(quotes) &&
+    quotes.length > 0 &&
+    quotes.length <= 8 &&
+    quotes.every((quote) => text(quote, 2000) && quote.trim() === quote) &&
+    quotes.join('').length <= 2000
+  )
+}
+
 export function parseBotRequirements(value: unknown): BotRequirements | null {
   if (
-    !fields(value, ['done_when', 'constraints', 'user_words', 'message_id']) ||
+    !fields(value, ['done_when', 'constraints', 'user_words', 'message_id', 'source_quotes']) ||
     (value.constraints !== undefined && !list(value.constraints, 16)) ||
     (value.user_words !== undefined && !text(value.user_words, 2000)) ||
     (value.message_id !== undefined && !text(value.message_id, 256)) ||
+    (value.source_quotes !== undefined &&
+      (!value.message_id || !validSourceQuotes(value.source_quotes))) ||
     !Array.isArray(value.done_when) ||
     value.done_when.length > 16
   )
@@ -208,6 +231,7 @@ export function parseBotRequirements(value: unknown): BotRequirements | null {
     done_when: done,
     ...(value.constraints ? { constraints: value.constraints } : {}),
     ...(value.message_id ? { message_id: value.message_id } : {}),
+    ...(value.source_quotes ? { source_quotes: [...value.source_quotes] } : {}),
     ...(value.user_words ? { user_words: value.user_words.trim() } : {}),
   }
 }
@@ -222,6 +246,7 @@ export function parseBotReviewAction(input: unknown): BotReviewAction | null {
       'findings',
       'conflict',
       'verificationRequestId',
+      'materialKey',
     ])
   )
     return null
@@ -233,6 +258,17 @@ export function parseBotReviewAction(input: unknown): BotReviewAction | null {
     revision < 1
   )
     return null
+  if (
+    kind === 'result' &&
+    fields(input, [...base, 'materialKey']) &&
+    (input.materialKey === undefined || text(input.materialKey, 1024))
+  )
+    return {
+      kind,
+      requestId,
+      revision,
+      ...(input.materialKey ? { materialKey: input.materialKey } : {}),
+    }
   if (
     kind === 'verify' &&
     fields(input, [...base, 'verificationRequestId']) &&

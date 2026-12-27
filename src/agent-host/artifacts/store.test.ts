@@ -154,6 +154,7 @@ describe('monotonic version notifications across concurrent writes', () => {
       office: async () => new Uint8Array(),
       write: (root, relative, bytes, replace, expectedStamp) =>
         files.save(root, relative, bytes, replace, expectedStamp),
+      xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
       scratch: () => false,
       changed: () => {},

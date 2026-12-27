@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -844,6 +844,305 @@ function makeStandardPackages(): Record<string, MarketPackageSpec> {
     },
   }
 }
+
+describe('file-backed sync snapshots', () => {
+  const permissionsApply = process.platform !== 'win32' && process.getuid?.() !== 0
+
+  async function withDevices(
+    run: (
+      source: Awaited<ReturnType<typeof createDesktopDevice>>,
+      peer: Awaited<ReturnType<typeof createDesktopDevice>>,
+      connect: () => Promise<void>,
+      vault: FakeSyncVaultServer,
+    ) => Promise<void>,
+  ) {
+    const vault = new FakeSyncVaultServer()
+    const source = await createDesktopDevice({
+      deviceId: 'source',
+      deviceName: 'Source',
+      vault,
+      marketPackages: {},
+    })
+    const peer = await createDesktopDevice({
+      deviceId: 'peer',
+      deviceName: 'Peer',
+      vault,
+      marketPackages: {},
+    })
+    try {
+      await run(
+        source,
+        peer,
+        async () => {
+          const { recovery, state } = await source.service.enableFresh()
+          expect(state.error).toBeNull()
+          expect(
+            (await peer.service.restoreWithRecoveryCode(recovery.recoveryCode)).error,
+          ).toBeNull()
+        },
+        vault,
+      )
+    } finally {
+      await Promise.all([source.dispose(), peer.dispose()])
+    }
+  }
+
+  it.skipIf(!permissionsApply).each([
+    ['commands-roles', USER_COMMANDS_DIR, 'ship.md', 'command:ship', 'file'],
+    ['commands-roles', USER_ROLES_DIR, 'ship.md', 'role:ship', 'directory'],
+    ['workflows', 'workflows', 'ship.yaml', 'ship', 'file'],
+    ['workflows', 'workflows', 'ship.yaml', 'ship', 'directory'],
+  ] as const)(
+    'preserves %s under %s/%s (%s) when its %s cannot be read',
+    async (domain, dir, filename, itemId, fault) => {
+      await withDevices(async (source, peer, connect, vault) => {
+        const sourceDir = path.join(source.userDataPath, dir)
+        const sourceFile = path.join(sourceDir, filename)
+        const peerFile = path.join(peer.userDataPath, dir, filename)
+        const siblingDir = fault === 'file' ? dir : USER_COMMANDS_DIR
+        const siblingFile = dir === 'workflows' && fault === 'file' ? 'other.yaml' : 'other.md'
+        const sibling = path.join(source.userDataPath, siblingDir, siblingFile)
+        const unreadable = fault === 'file' ? sourceFile : sourceDir
+        const original = domain === 'workflows' ? 'name: Ship\n' : '# Ship\n'
+        const revised = domain === 'workflows' ? 'name: Revised\n' : '# Revised\n'
+        const liveRecord = () => vault.get(domain, encodeSyncItemId(itemId))
+
+        await mkdir(path.dirname(sibling), { recursive: true })
+        await mkdir(sourceDir, { recursive: true })
+        await writeFile(sourceFile, original)
+        await writeFile(sibling, original)
+        await connect()
+        expect(await readFile(peerFile, 'utf8')).toBe(original)
+
+        await chmod(unreadable, 0o000)
+        try {
+          await expect(readFile(sourceFile, 'utf8')).rejects.toMatchObject({ code: 'EACCES' })
+          await writeFile(sibling, revised)
+          expect((await source.service.syncNow()).error).toBeNull()
+          expect((await peer.service.syncNow()).error).toBeNull()
+          expect({
+            deleted: (await liveRecord())?.deleted,
+            content: await readFile(peerFile, 'utf8').catch(
+              (error: NodeJS.ErrnoException) => error.code,
+            ),
+          }).toEqual({ deleted: false, content: original })
+          expect(
+            await readFile(path.join(peer.userDataPath, siblingDir, siblingFile), 'utf8'),
+          ).toBe(revised)
+        } finally {
+          await chmod(unreadable, fault === 'file' ? 0o600 : 0o700)
+        }
+
+        await writeFile(sourceFile, revised)
+        expect((await source.service.syncNow()).error).toBeNull()
+        expect((await peer.service.syncNow()).error).toBeNull()
+        expect(await readFile(peerFile, 'utf8')).toBe(revised)
+
+        await rm(unreadable, { recursive: fault === 'directory' })
+        expect((await source.service.syncNow()).error).toBeNull()
+        expect((await peer.service.syncNow()).error).toBeNull()
+        expect(await liveRecord()).toMatchObject({ deleted: true })
+        await expect(readFile(peerFile, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+      })
+    },
+  )
+
+  it.each([
+    ['commands-roles', USER_COMMANDS_DIR, 'command:', '.md'],
+    ['commands-roles', USER_ROLES_DIR, 'role:', '.md'],
+    ['workflows', 'workflows', '', '.yaml'],
+  ] as const)(
+    'round-trips and deletes dot-prefixed files in %s/%s',
+    async (domain, dir, prefix, ext) => {
+      await withDevices(async (source, peer, connect, vault) => {
+        const sourceDir = path.join(source.userDataPath, dir)
+        const peerDir = path.join(peer.userDataPath, dir)
+        const hidden = `.ship${ext}`
+        const visible = `ship${ext}`
+        const hiddenContent = 'name: Hidden\n'
+        const visibleContent = 'name: Visible\n'
+        await mkdir(sourceDir, { recursive: true })
+        await writeFile(path.join(sourceDir, hidden), hiddenContent)
+        await writeFile(path.join(sourceDir, visible), visibleContent)
+        await connect()
+        expect(await readFile(path.join(peerDir, hidden), 'utf8').catch(() => null)).toBe(
+          hiddenContent,
+        )
+        expect(await readFile(path.join(peerDir, visible), 'utf8')).toBe(visibleContent)
+
+        await rm(path.join(sourceDir, hidden))
+        expect((await source.service.syncNow()).error).toBeNull()
+        expect((await peer.service.syncNow()).error).toBeNull()
+        expect((await peer.service.syncNow()).error).toBeNull()
+        await expect(readFile(path.join(peerDir, hidden), 'utf8')).rejects.toMatchObject({
+          code: 'ENOENT',
+        })
+        expect(await readFile(path.join(peerDir, visible), 'utf8')).toBe(visibleContent)
+        expect(await vault.get(domain, encodeSyncItemId(`${prefix}.ship`))).toMatchObject({
+          deleted: true,
+        })
+        expect(await vault.get(domain, encodeSyncItemId(`${prefix}ship`))).toMatchObject({
+          deleted: false,
+        })
+      })
+    },
+  )
+
+  it('applies a hidden command tombstone to a peer with both filenames', async () => {
+    await withDevices(async (source, peer, connect, vault) => {
+      const sourceDir = path.join(source.userDataPath, USER_COMMANDS_DIR)
+      const peerDir = path.join(peer.userDataPath, USER_COMMANDS_DIR)
+      const visible = path.join(peerDir, 'ship.md')
+      const hidden = path.join(peerDir, '.ship.md')
+      await mkdir(sourceDir, { recursive: true })
+      await writeFile(path.join(sourceDir, '.ship.md'), '# Hidden\n')
+      await connect()
+      await writeFile(visible, '# Visible\n')
+      await writeFile(hidden, '# Hidden\n')
+
+      await rm(path.join(sourceDir, '.ship.md'))
+      expect((await source.service.syncNow()).error).toBeNull()
+      expect((await peer.service.syncNow()).error).toBeNull()
+      expect((await peer.service.syncNow()).error).toBeNull()
+      const contents = (file: string) =>
+        readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => error.code)
+      expect({
+        hidden: await contents(hidden),
+        visible: await contents(visible),
+        deleted: (await vault.get('commands-roles', encodeSyncItemId('command:.ship')))?.deleted,
+      }).toEqual({ hidden: 'ENOENT', visible: '# Visible\n', deleted: true })
+    })
+  })
+
+  it.skipIf(!permissionsApply)(
+    'retries a remote deletion after the local file can be read',
+    async () => {
+      await withDevices(async (source, peer, connect, vault) => {
+        const dir = path.join(source.userDataPath, USER_COMMANDS_DIR)
+        const file = path.join(dir, 'ship.md')
+        await mkdir(dir, { recursive: true })
+        await writeFile(file, '# Ship\n')
+        await connect()
+
+        await chmod(file, 0o000)
+        try {
+          await rm(path.join(peer.userDataPath, USER_COMMANDS_DIR, 'ship.md'))
+          expect((await peer.service.syncNow()).error).toBeNull()
+          expect(await vault.get('commands-roles', encodeSyncItemId('command:ship'))).toMatchObject(
+            {
+              deleted: true,
+            },
+          )
+          expect((await source.service.syncNow()).error).toBeNull()
+          await expect(readFile(file, 'utf8')).rejects.toMatchObject({ code: 'EACCES' })
+        } finally {
+          await chmod(file, 0o600).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error
+          })
+        }
+
+        expect((await source.service.syncNow()).error).toBeNull()
+        await expect(readFile(file, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+      })
+    },
+  )
+
+  it.skipIf(!permissionsApply).each(['notes.md', 'rules', '.'] as const)(
+    'keeps the peer skill tree when %s cannot be read',
+    async (unreadablePath) => {
+      await withDevices(async (source, peer, connect, vault) => {
+        const skill: MarketSkill = {
+          id: 'local:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          name: 'ship',
+          description: 'Ship a release',
+          source: 'local',
+          origin: '',
+          version: null,
+          agents: 'all',
+          on: true,
+          projects: { mode: 'only', paths: [path.join(root, 'private-project')] },
+        }
+        const sourceDir = source.marketSkills.managedSkillDir(skill)
+        const peerDir = peer.marketSkills.managedSkillDir(skill)
+        skill.origin = sourceDir
+        const original = '---\nname: ship\ndescription: Ship a release\n---\n\nOriginal.\n'
+        const revised = original.replace('Original.', 'Revised.')
+        await mkdir(path.join(sourceDir, 'rules'), { recursive: true })
+        await writeFile(path.join(sourceDir, 'SKILL.md'), original)
+        await writeFile(path.join(sourceDir, 'notes.md'), 'keep me')
+        await writeFile(path.join(sourceDir, 'rules', 'plan.md'), 'keep the plan')
+        source.settings.update({ marketplace: { skills: [skill] } })
+        await connect()
+        expect(await readFile(path.join(peerDir, 'notes.md'), 'utf8')).toBe('keep me')
+        const peerScope: MarketSkill['projects'] = {
+          mode: 'except',
+          paths: [path.join(root, 'peer-project')],
+        }
+        const peerSkill = () =>
+          peer.settings.get().marketplace.skills.find(({ id }) => id === skill.id)
+        expect(peerSkill()?.projects).toBeUndefined()
+        peer.settings.update({
+          marketplace: { skills: [{ ...peerSkill()!, projects: peerScope }] },
+        })
+        const getRecord = () => vault.get('skills', encodeSyncItemId(`custom:${skill.id}`))
+        const baseline = await getRecord()
+        expect(baseline).toMatchObject({ deleted: false })
+
+        await writeFile(path.join(sourceDir, 'SKILL.md'), revised)
+        const unreadable = path.join(sourceDir, unreadablePath)
+        await chmod(unreadable, 0o000)
+        try {
+          const checkFile =
+            unreadablePath === 'notes.md'
+              ? unreadable
+              : path.join(unreadable, unreadablePath === 'rules' ? 'plan.md' : 'SKILL.md')
+          await expect(readFile(checkFile, 'utf8')).rejects.toMatchObject({ code: 'EACCES' })
+          expect((await source.service.syncNow()).error).toBeNull()
+          expect((await peer.service.syncNow()).error).toBeNull()
+          const peerRead = (name: string) =>
+            readFile(path.join(peerDir, name), 'utf8').catch(
+              (error: NodeJS.ErrnoException) => error.code,
+            )
+          const current = await getRecord()
+          expect({
+            deleted: current?.deleted,
+            revision: current?.revision,
+            skill: await peerRead('SKILL.md'),
+            notes: await peerRead('notes.md'),
+            plan: await peerRead('rules/plan.md'),
+          }).toEqual({
+            deleted: false,
+            revision: baseline?.revision,
+            skill: original,
+            notes: 'keep me',
+            plan: 'keep the plan',
+          })
+        } finally {
+          await chmod(unreadable, unreadablePath === 'notes.md' ? 0o600 : 0o700)
+        }
+
+        await rm(path.join(sourceDir, 'notes.md'))
+        expect((await source.service.syncNow()).error).toBeNull()
+        expect((await peer.service.syncNow()).error).toBeNull()
+        expect(await readFile(path.join(peerDir, 'SKILL.md'), 'utf8')).toBe(revised)
+        await expect(readFile(path.join(peerDir, 'notes.md'), 'utf8')).rejects.toMatchObject({
+          code: 'ENOENT',
+        })
+        expect(await readFile(path.join(peerDir, 'rules', 'plan.md'), 'utf8')).toBe('keep the plan')
+        expect(source.settings.get().marketplace.skills[0]?.projects).toEqual(skill.projects)
+        expect(peerSkill()?.projects).toEqual(peerScope)
+
+        await rm(sourceDir, { recursive: true })
+        expect((await source.service.syncNow()).error).toBeNull()
+        expect((await peer.service.syncNow()).error).toBeNull()
+        expect(await getRecord()).toMatchObject({ deleted: true })
+        await expect(readFile(path.join(peerDir, 'SKILL.md'), 'utf8')).rejects.toMatchObject({
+          code: 'ENOENT',
+        })
+      })
+    },
+  )
+})
 
 describe('DesktopLocalSyncAdapter + ConfigSyncService 全部 11 域端到端测试', () => {
   it('5 个新同步域完整闭环（导出->E2EE加密->跨机解密->落盘）并坚守全部安全红线', async () => {

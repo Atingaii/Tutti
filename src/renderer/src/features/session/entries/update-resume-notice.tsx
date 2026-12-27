@@ -7,6 +7,7 @@ import { Button } from '@renderer/components/ui/button'
 import { errorMessage, host } from '@renderer/lib/host'
 import { cn } from '@renderer/lib/utils'
 import { useThreadsStore } from '@renderer/stores/threads'
+import { sendSessionMessage } from '../composer/session-handoff'
 import { canManualResumeUpdate } from './update-resume'
 
 /**
@@ -36,12 +37,13 @@ export function UpdateResumeBlockedNotice({
     setSending(true)
     setError(null)
     // Kept disabled once a turn begins; cleared if the call fails or only queues a paused item.
-    host('sessions.queue', {
-      sessionId,
-      content: [{ type: 'text', text: t('thread.continuePrompt') }],
+    const content = [{ type: 'text' as const, text: t('thread.continuePrompt') }]
+    sendSessionMessage(sessionId, content, async () => {
+      const { itemId } = await host('sessions.queue', { sessionId, content })
+      return itemId === null
     })
-      .then((result) => {
-        if (result.itemId !== null) setSending(false)
+      .then((sent) => {
+        if (!sent) setSending(false)
       })
       .catch((e: unknown) => {
         setError(errorMessage(e))

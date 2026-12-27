@@ -11,6 +11,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
+import { FollowUpDetails } from '@renderer/features/routines/follow-up-details'
 import { Trans } from '@renderer/lib/trans'
 import { WORKING_RUNS } from '@shared/routines'
 import type { RoutineAction, RoutineCardFields, RoutineChangeEntry as Entry } from '@shared/thread'
@@ -110,7 +111,8 @@ function useWords(hostId: string | null) {
       case 'schedule':
         return scheduleWords(routine.schedule)
       case 'project': {
-        if (routine.projectPath === null) return tr('routine.noProject')
+        if (routine.projectPath === null)
+          return tr(routine.followUp ? 'followUp.botWorkspace' : 'routine.noProject')
         const path = onHost(hostId, routine.projectPath)
         return findProjectForPath(projects, path)?.name ?? basename(routine.projectPath)
       }
@@ -209,7 +211,17 @@ function RoutineRows({ entry, hostId }: { entry: Entry; hostId: string | null })
   const labels = useLabels()
   const { routine, before } = entry
   const rows: { field: Field; from: string | null; to: string; danger?: boolean }[] = []
-  for (const field of FIELDS[entry.action]) {
+  const fields: readonly Field[] =
+    routine.followUp && entry.action === 'create'
+      ? [...FIELDS.create, 'enabled']
+      : FIELDS[entry.action]
+  for (const field of fields) {
+    if (
+      routine.followUp &&
+      routine.followUp.check.kind !== 'agent' &&
+      (field === 'agent' || field === 'timeLimit')
+    )
+      continue
     if (!before) {
       if (field === 'readRoots' && (!routine.readRoots || routine.readRoots.length === 0)) continue
       if (field === 'permissionMode' && !routine.permissionMode) continue
@@ -255,6 +267,13 @@ function RoutineRows({ entry, hostId }: { entry: Entry; hostId: string | null })
           </li>
         ))}
       </ul>
+      {routine.followUp && (
+        <FollowUpDetails
+          binding={routine.followUp}
+          schedule={routine.schedule}
+          reportMode={routine.reportMode ?? 'changes'}
+        />
+      )}
       {showPrompt && (
         <div className="ks-routine-rows__block">
           <span className="ks-routine-rows__label">{labels.prompt}</span>
@@ -304,7 +323,15 @@ function RoutineCard({
     if (away || answering !== null || doing) return
     const focused = containsActiveElement(card.current)
     const sent = await send(decision, () =>
-      host('routines.answerChange', { sessionId, entryId: entry.id, decision }),
+      host('routines.answerChange', {
+        sessionId,
+        entryId: entry.id,
+        decision,
+        ...(decision === 'confirm' &&
+          entry.routine.followUp && {
+            followUpMessageId: entry.routine.followUp.messageId,
+          }),
+      }),
     )
     if (sent && decision === 'confirm') setDoing(true)
     if (sent && focused) emitAppEvent({ kind: 'focus-composer' })
@@ -326,6 +353,7 @@ function RoutineCard({
         <PermissionRequest
           className={cn(
             'ks-permission ks-settings-card ks-routine-card',
+            entry.routine.followUp && 'ks-permission--explicit',
             action === 'delete' && 'ks-routine-card--danger',
           )}
           agent={{ name: asker, avatar: <Icon icon={TimeScheduleIcon} size={16} /> }}

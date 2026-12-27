@@ -1,3 +1,9 @@
+import type { HarnessId } from '@shared/thread'
+
+export function kimiEffortLabel(harness: HarnessId | null, label: string): string {
+  return harness === 'kimi' ? label.replace(/^Thinking\s+(Low|Medium|High|Max)$/i, '$1') : label
+}
+
 export interface EffortItem {
   id: string
   label: string

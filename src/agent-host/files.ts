@@ -103,6 +103,12 @@ export interface FilesServiceDeps {
   wrapInPlaceHandle?(handle: FileHandle): InPlaceHandle
 }
 
+export interface FileStamp {
+  /** Modified time in milliseconds. */
+  mtime: number
+  size: number
+}
+
 function byCodeUnit(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
@@ -438,16 +444,19 @@ export async function writeHandleInPlace(
 }
 
 /** Writes `bytes` to a new file at `at`, which fails when anything is there, a link included. */
-async function writeNew(at: string, bytes: Uint8Array): Promise<void> {
+async function writeNew(at: string, bytes: Uint8Array): Promise<FileStamp> {
   const handle = await open(at, 'wx', 0o666)
+  let written: Stats
   try {
     await handle.writeFile(bytes)
+    written = await handle.stat()
   } catch (error) {
     await handle.close().catch(() => {})
     await unlink(at).catch(() => {})
     throw error
   }
   await handle.close()
+  return { mtime: written.mtimeMs, size: written.size }
 }
 
 /** Parses `git grep -z -n` output: `path NUL line NUL text LF`, in that order. */
@@ -498,9 +507,6 @@ const isTaken = (error: unknown): boolean =>
 
 /** What `upload` puts in the project: bytes a window or device sent, or a path main granted. */
 export type UploadSource = { bytes: ArrayBuffer } | { path: string }
-
-/** Makes a new entry at a path where nothing may be, and leaves nothing there when it fails. */
-type MakeAt = (at: string) => Promise<void>
 
 export class FilesService {
   private readonly limits: FilesLimits
@@ -1088,7 +1094,8 @@ export class FilesService {
     const name = nameOf(relative)
     if ('bytes' in source) {
       const bytes = new Uint8Array(source.bytes)
-      return this.putFile(parent, name, relative, replace, (at) => writeNew(at, bytes))
+      await this.putFile(parent, name, relative, replace, (at) => writeNew(at, bytes))
+      return
     }
     const from = source.path
     const info = await stat(from).catch((error: unknown) => {
@@ -1122,10 +1129,7 @@ export class FilesService {
    * The modified time and size of the file at `relativePath`, which must be in the project; null
    * when nothing is there.
    */
-  async fileStamp(
-    root: string,
-    relativePath: string,
-  ): Promise<{ mtime: number; size: number } | null> {
+  async fileStamp(root: string, relativePath: string): Promise<FileStamp | null> {
     const relative = this.normalize(relativePath)
     try {
       const info = await this.fileStat(await this.resolveInside(root, relative), relative)
@@ -1141,15 +1145,15 @@ export class FilesService {
    * folders in the project; `replace` puts it in place of a file there, else that is `conflict`.
    * When `expectedStamp` is given, replacement proceeds only if the existing file still matches
    * that modified time and size immediately before renaming over it; otherwise it throws
-   * `conflict` and leaves the existing file untouched.
+   * `conflict` and leaves the existing file untouched. Returns the stamp of the file it wrote.
    */
   async save(
     root: string,
     relativePath: string,
     bytes: Uint8Array,
     replace: boolean,
-    expectedStamp?: { mtime: number; size: number },
-  ): Promise<void> {
+    expectedStamp?: FileStamp,
+  ): Promise<FileStamp> {
     const relative = this.editable(relativePath)
     const parent = await this.makeFolders(root, folderOf(relative))
     return this.putFile(
@@ -1176,14 +1180,14 @@ export class FilesService {
    * made beside it under a name of its own and renamed over what is there, so a link there is
    * replaced itself.
    */
-  private async putFile(
+  private async putFile<T>(
     parent: string,
     name: string,
     relative: string,
     replace: boolean,
-    make: MakeAt,
+    make: (at: string) => Promise<T>,
     checkExpected?: () => Promise<boolean>,
-  ): Promise<void> {
+  ): Promise<T> {
     const target = this.paths.join(parent, name)
     if (!checkExpected) {
       try {
@@ -1201,12 +1205,13 @@ export class FilesService {
       throw new HostError('conflict', `${relative} changed outside Kettu since it was opened`)
     }
     const temp = this.paths.join(parent, `.kettu-${randomBytes(6).toString('hex')}.tmp`)
-    await make(temp)
+    const made = await make(temp)
     try {
       if (checkExpected && !(await checkExpected())) {
         throw new HostError('conflict', `${relative} changed outside Kettu since it was opened`)
       }
       await rename(temp, target)
+      return made
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {})
       throw error

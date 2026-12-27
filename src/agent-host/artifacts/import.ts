@@ -32,6 +32,7 @@ export type ImportRead =
       type?: ArtifactTypeName
       /** What converting the file left out or changed, for the first version's note. */
       note?: string | null
+      xlsxErrors?: boolean
     }
   | { failed: Exclude<ArtifactImportFailure, 'unavailable'> }
 
@@ -224,6 +225,7 @@ export async function readSheetFile(chosen: string, bytes: Uint8Array): Promise<
   const extension = ext.toLowerCase()
   if (extension !== '.xlsx' && extension !== '.csv') return null
   let book: Workbook
+  let xlsxErrors: boolean | undefined
   if (extension === '.csv') {
     const csv = text(bytes)
     if (csv === null) return { failed: 'not_utf8' }
@@ -234,7 +236,9 @@ export async function readSheetFile(chosen: string, bytes: Uint8Array): Promise<
   } else {
     try {
       const { xlsxWorkbook } = await import('./types/xlsx')
-      book = await xlsxWorkbook(bytes)
+      const read = await xlsxWorkbook(bytes)
+      book = read.book
+      xlsxErrors = read.hasErrors
     } catch {
       return { failed: 'unreadable' }
     }
@@ -248,6 +252,8 @@ export async function readSheetFile(chosen: string, bytes: Uint8Array): Promise<
     title: importTitle('', name),
     pages: 1,
     type: 'sheet',
+    ...(xlsxErrors !== undefined && { xlsxErrors }),
+    ...(xlsxErrors && { note: t('artifacts.xlsxWriteBackBlocked') }),
   }
 }
 

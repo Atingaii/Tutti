@@ -9,6 +9,8 @@ import { INDEX_BYTES } from './index-text'
 import { MemoryError, MemoryService, projectDirName } from './service'
 import {
   FORGET_MEMORY_TOOL,
+  LIST_MEMORIES_TOOL,
+  READ_MEMORY_TOOL,
   MemoryTools,
   REMEMBER_TOOL,
   UPDATE_MEMORY_TOOL,
@@ -191,6 +193,49 @@ describe('MemoryService store', () => {
       source: USER,
     })
     expect(await code(memory.save(scopeOf(), 'missing', draft('X'), BY))).toBe('not_found')
+  })
+
+  it('rolls back when queued saves cannot write the index', async () => {
+    const memory = service()
+    const { entry, undo } = await memory.save(GLOBAL, null, draft('Deploy', 'Before.'), USER)
+    const folder = path.join(root, 'global')
+    const file = path.join(folder, 'deploy.md')
+    const index = path.join(folder, 'MEMORY.md')
+    const undoDir = path.join(root, 'undo')
+    const before = await readFile(file)
+    const oldIndex = await readFile(index)
+    const observed: Array<MemoryScope | undefined> = []
+    memory.onChange((scope) => observed.push(scope))
+
+    await rm(index)
+    await mkdir(index)
+    const failed = await Promise.allSettled([
+      memory.save(GLOBAL, entry.id, draft('Deploy', 'First edit.'), BY, entry),
+      memory.save(GLOBAL, entry.id, draft('Deploy', 'Second edit.'), USER, entry),
+      memory.save(GLOBAL, null, draft('Roll back'), USER),
+    ])
+    expect(await memory.get(GLOBAL, entry.id)).toEqual(entry)
+    expect(await readFile(file)).toEqual(before)
+    expect(await memory.get(GLOBAL, 'roll-back')).toBeNull()
+    expect(failed).toEqual(
+      Array.from({ length: 3 }, () => ({
+        status: 'rejected',
+        reason: expect.objectContaining({ code: expect.stringMatching(/^E[A-Z]+$/) }),
+      })),
+    )
+    expect(observed).toEqual([])
+    expect(await readdir(undoDir)).toEqual([`${undo}.json`])
+    expect((await readdir(folder)).sort()).toEqual(['MEMORY.md', 'deploy.md'])
+
+    await rm(index, { recursive: true })
+    await writeFile(index, oldIndex)
+    const retried = await memory.save(GLOBAL, entry.id, draft('Deploy steps', 'Retry.'), BY, entry)
+    expect((await service().get(GLOBAL, entry.id))?.body).toBe('Retry.')
+    expect(await readFile(index, 'utf8')).toContain('Deploy steps')
+    expect(observed).toEqual([GLOBAL])
+    expect((await readdir(undoDir)).sort()).toEqual([`${undo}.json`, `${retried.undo}.json`].sort())
+    expect(await memory.undo(retried.undo)).toBe('undone')
+    expect(await readFile(file)).toEqual(before)
   })
 
   it('gives unique ids per layer, and random ones for titles without ASCII', async () => {
@@ -606,6 +651,36 @@ describe('MemoryTools global direct writes vs proposal confirmation', () => {
     })
     return { tools, written, proposed }
   }
+
+  it('keeps Bot memory private on external and delegated calls even when they name its session', async () => {
+    const memory = service()
+    const scope = { layer: 'bot', botId: 'owner-bot' } as const
+    const { entry } = await memory.save(scope, null, draft('Private preference'), USER)
+    const tools = new MemoryTools({
+      service: memory,
+      projectOf: () => project,
+      botOf: () => scope.botId,
+      written: () => {},
+      proposed: () => 'added',
+      agentOf: () => AGENT,
+    })
+
+    for (const other of [
+      { ...caller, subagent: true },
+      { ...caller, external: {} as never },
+    ]) {
+      const list = JSON.stringify(await tools.call(other, LIST_MEMORIES_TOOL, {}))
+      expect(list).not.toContain('Private preference')
+      const result = await tools.call(other, READ_MEMORY_TOOL, { layer: 'bot', id: entry.id })
+      expect(result.isError).toBe(true)
+      const write = await tools.call(other, FORGET_MEMORY_TOOL, { layer: 'bot', id: entry.id })
+      expect(write.isError).toBe(true)
+    }
+
+    expect(await memory.get(scope, entry.id)).toMatchObject({ title: 'Private preference' })
+    const own = await tools.call(caller, READ_MEMORY_TOOL, { layer: 'bot', id: entry.id })
+    expect(JSON.stringify(own)).toContain('Private preference')
+  })
 
   it('saves, updates, forgets, and undoes global memory directly when directGlobal is true', async () => {
     const memory = service()

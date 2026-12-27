@@ -33,6 +33,35 @@ export type BotDeliveryChoice = 'discard' | 'push_pr' | 'merge'
 /** What the user may do from a delivery card. */
 export type BotDeliveryAction = BotDeliveryChoice | 'hold' | 'continue'
 
+export const BOT_RESULT_LIMIT = 8
+export const BOT_RESULT_PREVIEW_LIMIT = 16 * 1024
+export type BotMaterialRole = 'final' | 'evidence' | 'process'
+export type BotMaterialReference = { role: BotMaterialRole } & (
+  { kind: 'file'; path: string } | { kind: 'artifact'; id: string; version: number }
+)
+export type BotMaterialState =
+  'available' | 'missing' | 'changed' | 'unreadable' | 'too_large' | 'unverified' | 'offline'
+
+export type BotMaterial = BotMaterialReference & {
+  state: BotMaterialState
+  fingerprint?: string
+  title?: string
+}
+
+export interface BotResultBatch {
+  revision: number
+  reportedAt: number
+  requestId: string
+  sessionId: string
+  project: string
+  root: string
+  worktree?: string
+  materials: BotMaterial[]
+  checks: BotDeliveryCheck[]
+  /** Returned for one explicit material lookup. Never kept in a delivery record. */
+  preview?: { key: string; text: string; truncated: boolean }
+}
+
 export interface BotDelivery {
   /** What was done, one line. */
   summary: string
@@ -61,6 +90,11 @@ export interface BotDelivery {
    */
   stoppedAt?: number
   reportedAt: number
+  /** Materials recorded through the coordinated delivery path, latest report first. */
+  results?: BotResultBatch[]
+  /** Records results without running the code delivery steps. */
+  resultOnly?: true
+  reviewVerdict?: { outcome: 'pass' | 'rework'; reportedAt: number }
 }
 
 export const BOT_DELIVERY_SUMMARY_CHARS = 200
@@ -95,6 +129,99 @@ const text = (value: unknown, max: number): string | null => {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return trimmed ? trimmed.slice(0, max) : null
+}
+
+const exactText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' &&
+  value.length <= max &&
+  !!value.trim() &&
+  Array.from(value).every((char) => char >= ' ' && char !== '\u007f')
+
+const positive = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
+export function parseBotMaterialReference(raw: unknown): BotMaterialReference | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const { role, kind, path, id, version } = raw as Record<string, unknown>
+  if (role !== 'final' && role !== 'evidence' && role !== 'process') return null
+  if (
+    kind === 'file' &&
+    exactText(path, 1024) &&
+    !/[:\\]/.test(path) &&
+    path.split('/').every((part) => part && !part.startsWith('.') && part === part.trim())
+  )
+    return { role, kind, path }
+  if (kind === 'artifact' && exactText(id, 128) && /^[\w-]+$/.test(id) && positive(version))
+    return { role, kind, id, version }
+  return null
+}
+
+export function botMaterialKey(material: BotMaterialReference): string {
+  return material.kind === 'file' ? material.path : `${material.id}:${material.version}`
+}
+
+export function parseBotResultBatch(raw: unknown): BotResultBatch | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const { revision, reportedAt, requestId, sessionId, project, root, worktree, materials, checks } =
+    raw as Record<string, unknown>
+  if (
+    !positive(revision) ||
+    !positive(reportedAt) ||
+    !exactText(requestId, 256) ||
+    !exactText(sessionId, 256) ||
+    !exactText(project, 4096) ||
+    !exactText(root, 4096) ||
+    (worktree !== undefined && !exactText(worktree, 512)) ||
+    !Array.isArray(materials) ||
+    materials.length === 0 ||
+    materials.length > BOT_RESULT_LIMIT ||
+    !Array.isArray(checks) ||
+    checks.length > BOT_DELIVERY_MAX_CHECKS
+  )
+    return null
+  const parsed: BotMaterial[] = []
+  const keys = new Set<string>()
+  for (const raw of materials) {
+    const reference = parseBotMaterialReference(raw)
+    if (!reference) return null
+    const key = botMaterialKey(reference)
+    if (keys.has(key)) return null
+    keys.add(key)
+    const { state, fingerprint, title } = raw as Record<string, unknown>
+    if (
+      (state !== 'available' &&
+        state !== 'missing' &&
+        state !== 'changed' &&
+        state !== 'unreadable' &&
+        state !== 'too_large' &&
+        state !== 'unverified' &&
+        state !== 'offline') ||
+      (fingerprint !== undefined &&
+        (typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint))) ||
+      (state === 'available' && fingerprint === undefined) ||
+      (title !== undefined && !exactText(title, 1024))
+    )
+      return null
+    parsed.push({
+      ...reference,
+      state,
+      ...(fingerprint ? { fingerprint } : {}),
+      ...(title ? { title } : {}),
+    })
+  }
+  const parsedChecks = checks.map(parseBotDeliveryCheck)
+  if (parsedChecks.some((check) => !check)) return null
+  return {
+    revision,
+    reportedAt,
+    requestId,
+    sessionId,
+    project,
+    root,
+    ...(worktree ? { worktree } : {}),
+    materials: parsed,
+    checks: parsedChecks.filter((check) => check !== null),
+  }
 }
 
 export function parseBotDeliveryStep(raw: unknown): BotDeliveryStep | null {
@@ -138,6 +265,19 @@ export function parseBotDelivery(raw: unknown): BotDelivery | null {
   const steps = Array.isArray(o.steps)
     ? o.steps.map(parseBotDeliveryStep).filter((item): item is BotDeliveryStep => item !== null)
     : []
+  const results =
+    Array.isArray(o.results) && o.results.length <= BOT_RESULT_LIMIT
+      ? o.results
+          .map(parseBotResultBatch)
+          .filter((result): result is BotResultBatch => result !== null)
+      : []
+  const verdict = o.reviewVerdict as Record<string, unknown> | undefined
+  const reviewVerdict: BotDelivery['reviewVerdict'] =
+    verdict &&
+    (verdict.outcome === 'pass' || verdict.outcome === 'rework') &&
+    positive(verdict.reportedAt)
+      ? { outcome: verdict.outcome, reportedAt: verdict.reportedAt }
+      : undefined
   return {
     summary,
     checks,
@@ -154,6 +294,9 @@ export function parseBotDelivery(raw: unknown): BotDelivery | null {
     ...(o.empty === true ? { empty: true as const } : {}),
     ...(typeof o.stoppedAt === 'number' ? { stoppedAt: o.stoppedAt } : {}),
     reportedAt: o.reportedAt,
+    ...(results.length ? { results } : {}),
+    ...(o.resultOnly === true ? { resultOnly: true as const } : {}),
+    ...(reviewVerdict ? { reviewVerdict } : {}),
   }
 }
 
@@ -197,7 +340,7 @@ export function botDeliveryStuck(
  * stays in its worktree until the user picks what happens to it; or its steps stopped short.
  */
 export function botDeliveryWaits(delivery: BotDelivery | null | undefined): boolean {
-  if (!delivery) return false
+  if (!delivery || delivery.resultOnly) return false
   if (botDeliveryMerged(delivery)) return false
   const noRule =
     delivery.empty !== true &&
@@ -222,7 +365,7 @@ export function botDeliveryHasSteps(delivery: BotDelivery | null | undefined): b
 }
 
 export function isBotDeliveryPendingDecision(delivery: BotDelivery | null | undefined): boolean {
-  if (!delivery || delivery.empty === true) return false
+  if (!delivery || delivery.resultOnly || delivery.empty === true) return false
   if (delivery.cleanedAt !== undefined || delivery.choice === 'discard') return false
   if (botDeliveryMerged(delivery)) return false
   if (delivery.held === true) return true

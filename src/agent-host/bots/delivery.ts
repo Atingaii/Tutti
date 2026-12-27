@@ -7,16 +7,21 @@ import {
   BOT_DELIVERY_MAX_CHECKS,
   BOT_DELIVERY_RULE_CHARS,
   BOT_DELIVERY_SUMMARY_CHARS,
+  BOT_RESULT_LIMIT,
+  botMaterialKey,
   botDeliveryMerged,
   botDeliveryStuck,
   isBotDeliveryStepKind,
   orderedSteps,
   parseBotDeliveryCheck,
   parseBotDeliveryStep,
+  parseBotMaterialReference,
   type BotDelivery,
   type BotDeliveryAction,
   type BotDeliveryCheck,
   type BotDeliveryStep,
+  type BotMaterialReference,
+  type BotResultBatch,
 } from '@shared/bot-delivery'
 
 export const REPORT_DELIVERY = 'report_delivery'
@@ -29,6 +34,8 @@ export interface BotDeliveryReport {
   rule: string | null
   /** The rule's steps as the session sees them; Tutti's own cleanup is never among them. */
   steps: BotDeliveryStep[]
+  materials?: BotMaterialReference[]
+  reviewVerdict?: 'pass' | 'rework'
 }
 
 /** The change in the worktree, as Tutti reads it. */
@@ -74,6 +81,27 @@ export function parseDeliveryReport(o: Record<string, unknown>): BotDeliveryRepo
     }
     steps.push(step)
   }
+  const materials: BotMaterialReference[] = []
+  if (
+    o.review_verdict !== undefined &&
+    o.review_verdict !== 'pass' &&
+    o.review_verdict !== 'rework'
+  )
+    return 'review_verdict must be pass or rework.'
+  if (o.materials !== undefined) {
+    if (!Array.isArray(o.materials) || !o.materials.length || o.materials.length > BOT_RESULT_LIMIT)
+      return `Report between 1 and ${BOT_RESULT_LIMIT} materials.`
+    const keys = new Set<string>()
+    for (const raw of o.materials) {
+      const material = parseBotMaterialReference(raw)
+      if (!material)
+        return 'Each material needs a role and a relative file path or an artifact ID and exact version.'
+      const key = botMaterialKey(material)
+      if (keys.has(key)) return 'Report each material at most once.'
+      keys.add(key)
+      materials.push(material)
+    }
+  }
   return {
     summary: summary.slice(0, BOT_DELIVERY_SUMMARY_CHARS),
     checks: checks.map((check) => ({
@@ -83,6 +111,8 @@ export function parseDeliveryReport(o: Record<string, unknown>): BotDeliveryRepo
     checksMs: typeof seconds === 'number' ? Math.round(seconds * 1000) : null,
     rule: rule ? rule.slice(0, BOT_DELIVERY_RULE_CHARS) : null,
     steps: orderedSteps(steps),
+    ...(materials.length ? { materials } : {}),
+    ...(o.review_verdict ? { reviewVerdict: o.review_verdict } : {}),
   }
 }
 
@@ -112,7 +142,17 @@ export function deliveryFromReport(
   report: BotDeliveryReport,
   change: BotWorkChange | null,
   now: number,
+  result?: BotResultBatch,
+  resultOnly = false,
 ): BotDelivery {
+  const results = result
+    ? [
+        result,
+        ...(previous?.results ?? []).filter((batch) => batch.revision < result.revision),
+      ].slice(0, BOT_RESULT_LIMIT)
+    : previous?.results
+  if (resultOnly && previous && !previous.resultOnly)
+    return { ...previous, reportedAt: now, results }
   const choice = previous?.choice
   const cleanedAt = previous?.cleanedAt
   // Only the first report can tell a worktree left empty: a change merged later diffs empty too.
@@ -126,12 +166,13 @@ export function deliveryFromReport(
   for (const step of report.steps) known.set(step.kind, step)
   const mergedReported = known.get('merge')?.state === 'done'
   const ruled = report.rule !== null || choice === 'push_pr' || choice === 'merge' || mergedReported
-  const steps = ruled && !empty ? withCleanup(orderedSteps([...known.values()]), cleanedAt) : []
+  const steps =
+    ruled && !empty && !resultOnly ? withCleanup(orderedSteps([...known.values()]), cleanedAt) : []
   return {
     summary: report.summary,
     checks: report.checks,
     checksMs: report.checksMs,
-    rule: report.rule,
+    rule: resultOnly ? null : report.rule,
     steps,
     base: change?.base ?? previous?.base ?? null,
     added: change?.added ?? previous?.added ?? null,
@@ -142,6 +183,11 @@ export function deliveryFromReport(
     ...(cleanedAt !== undefined ? { cleanedAt } : {}),
     ...(empty ? { empty: true as const } : {}),
     reportedAt: now,
+    ...(results ? { results } : {}),
+    ...(resultOnly ? { resultOnly: true as const } : {}),
+    ...(report.reviewVerdict
+      ? { reviewVerdict: { outcome: report.reviewVerdict, reportedAt: now } }
+      : {}),
   }
 }
 
@@ -228,6 +274,9 @@ export function deliveryAfterAction(current: BotDelivery, action: BotDeliveryAct
 
 /** What `report_delivery` tells the session to do next. */
 export function deliveryNextText(delivery: BotDelivery): string {
+  if (delivery.resultOnly) {
+    return 'Recorded the result report. Resolve missing or failed checks before requesting acceptance. End with a short note and leave the reported materials available. This report grants no permission to push, merge, publish, or send anything.'
+  }
   if (delivery.choice === 'discard') {
     return 'The user discarded this change: stop here and do not push it.'
   }

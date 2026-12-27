@@ -787,6 +787,7 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
               origin: 'bot_work',
               archivedAt: null,
               workPending: true,
+              botDeliveryAt: 1230,
               lastTurn: { endedAt: 1234, reason: 'end_turn', error: null },
             },
           ]
@@ -815,6 +816,8 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
           return { permissionResult: { optionId: 'allow', kind: 'allow_once' } }
         case 'sessions.copyBotWork':
           return { session: { id: 'copy-1', title: 'Copied' } }
+        case 'sessions.controlBotWork':
+          return { action: 'stop', lastTurnEndedAt: 1234 }
         case 'sessions.botWorkDelivery':
           return { delivery: null }
         default:
@@ -847,6 +850,14 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
       delete_session: { kind: 'delete_session', hostId: HOST_ID, sessionId: 'work-1' },
       detach_session: { kind: 'detach_session', hostId: HOST_ID, sessionId: 'work-1' },
       stop_session: { kind: 'stop_session', hostId: HOST_ID, sessionId: 'work-1' },
+      control_work_session: {
+        kind: 'control_work_session',
+        hostId: HOST_ID,
+        botId: 'bot-1',
+        requestId: 'req-1',
+        sessionId: 'work-1',
+        action: 'stop',
+      },
       read_session_reply: { kind: 'read_session_reply', hostId: HOST_ID, sessionId: 'work-1' },
       read_work_requests: { kind: 'read_work_requests', hostId: HOST_ID, sessionId: 'work-1' },
       respond_permission: {
@@ -863,7 +874,7 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
     }
 
     const kinds = Object.keys(allCalls) as BotRemoteCall['kind'][]
-    expect(kinds).toHaveLength(16)
+    expect(kinds).toHaveLength(17)
 
     const results = {} as Record<BotRemoteCall['kind'], Awaited<ReturnType<typeof run>>>
     for (const kind of kinds) {
@@ -886,6 +897,16 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
       data: { permissionResult: { optionId: 'allow', kind: 'allow_once' } },
     })
     expect(results.copy_work_session).toEqual({ ok: true, data: { id: 'copy-1', title: 'Copied' } })
+    expect(results.control_work_session).toEqual({
+      ok: true,
+      data: { action: 'stop', lastTurnEndedAt: 1234 },
+    })
+    expect(rpcCalls.find((c) => c.method === 'sessions.controlBotWork')?.payload).toEqual({
+      action: 'stop',
+      botId: 'bot-1',
+      requestId: 'req-1',
+      sessionId: 'work-1',
+    })
     expect(results.work_delivery).toEqual({ ok: true, data: { delivery: null } })
     expect(results.session_state).toEqual({
       ok: true,
@@ -895,6 +916,7 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
         error: null,
         lastTurnEndedAt: 1234,
         lastTurnReason: 'end_turn',
+        deliveryAt: 1230,
         workPending: true,
       },
     })

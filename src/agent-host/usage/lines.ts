@@ -1,6 +1,4 @@
 // Reading the complete lines a log gained since its cursor, from a plain file or a zstd one.
-// A last line without its newline is left for the next scan, since the agent may still be
-// writing it.
 
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -9,11 +7,12 @@ import { pipeline } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
 import { createZstdDecompress } from 'node:zlib'
 import type { FileCursor } from './model'
-import { selectLines, type LineFilter } from './native'
+import { MIN_SINGLE_LITERAL_BYTES, selectLines, type LineFilter } from './native'
 
 /** The bytes before a cursor's offset that must still match for the file to count as appended. */
 export const TAIL_BYTES = 4096
 const NEWLINE = 0x0a
+const MAX_LINE_BYTES = 64 << 20
 /** How far a zstd log may inflate; a larger one is left unread, as a damaged one is. */
 export const MAX_INFLATED = 2 ** 30
 /** The inflated chunk size: the line loop yields to the worker's requests between chunks. */
@@ -162,7 +161,11 @@ async function tailBytes(
   const start = Math.max(0, offset - TAIL_BYTES)
   const bytes = await source.read(start, offset - start)
   const hash = createHash('sha1').update(bytes).digest().readUInt32BE(0)
-  return { hash, whole: bytes.length === offset - start }
+  // A worker from before the line limit must restart if it sees a cursor inside a line.
+  return {
+    hash: bytes.at(-1) === NEWLINE ? hash : -1 - hash,
+    whole: bytes.length === offset - start,
+  }
 }
 
 /**
@@ -180,16 +183,29 @@ export async function resumeOffset(
 }
 
 export interface EachLineOptions {
-  /** A single byte search stays in Node to avoid starting a process. */
+  /** A literal byte search before decoding a line. */
   contains?: string
   /** Pi needs usage metadata only. The helper can omit large message text values. */
   filter?: LineFilter
   signal?: AbortSignal
 }
 
+function includesAcross(parts: readonly Buffer[], needle: Buffer): boolean {
+  const overlap = needle.length - 1
+  let tail: Buffer = Buffer.alloc(0)
+  for (const part of parts) {
+    if (part.includes(needle)) return true
+    if (overlap <= 0) continue
+    const boundary = tail.length ? Buffer.concat([tail, part.subarray(0, overlap)]) : part
+    if (tail.length && boundary.includes(needle)) return true
+    tail = (part.length >= overlap ? part : boundary).subarray(-overlap)
+  }
+  return false
+}
+
 /**
- * Calls `line` with every complete line from `start`, without its newline, and the offset just
- * past it. Resolves with the offset after the last complete line.
+ * Calls `line` with complete lines and their end offsets. Lines over 64 MiB are discarded.
+ * An offset inside a line means that line was discarded and scanning resumes in its remainder.
  */
 export async function eachLine(
   source: ByteSource,
@@ -197,49 +213,76 @@ export async function eachLine(
   line: (text: string, end: number) => void,
   options: EachLineOptions = {},
 ): Promise<number> {
-  const { filter } = options
-  if (filter && source.file && source.length !== null) {
-    const selected = await selectLines(source.file, start, source.length, filter, options.signal)
+  const { contains, filter, signal } = options
+  if (source.file && source.length !== null) {
+    const nativeFilter: LineFilter | undefined =
+      filter ??
+      (contains?.endsWith('"') && source.length - start >= MIN_SINGLE_LITERAL_BYTES
+        ? { kind: 'contains', terms: [contains] }
+        : undefined)
+    const selected = nativeFilter
+      ? await selectLines(source.file, start, source.length, nativeFilter, signal)
+      : null
     if (selected) {
-      if (filter.kind === 'timeline' && selected.latest) filter.reach(selected.latest)
+      if (filter?.kind === 'timeline' && selected.latest) filter.reach(selected.latest)
       for (const [index, record] of selected.records.entries()) {
-        if (index && index % 1024 === 0) await setImmediate(undefined, { signal: options.signal })
+        if (index && index % 1024 === 0) await setImmediate(undefined, { signal })
         line(record.text, record.end)
       }
       return selected.offset
     }
   }
-  const needle = options.contains === undefined ? null : Buffer.from(options.contains)
+  const needle = contains === undefined ? null : Buffer.from(contains)
   // Session records can have escaped keys. The fallback must decode every line.
   const needles =
     filter?.kind === 'contains' || filter?.kind === 'pi'
       ? filter.terms.map((term) => Buffer.from(term))
       : undefined
-  let carry: Buffer | null = null
-  // The file offset of carry's first byte, or of the next chunk when there is no carry.
+  const parts: Buffer[] = []
+  let bytes = 0
+  let skipping = start > 0 && (await source.read(start - 1, 1))[0] !== NEWLINE
   let base = start
   let offset = start
-  for await (const chunk of source.chunks(start, options.signal)) {
-    options.signal?.throwIfAborted()
-    const buffer: Buffer = carry ? Buffer.concat([carry, chunk as Buffer]) : (chunk as Buffer)
+  for await (const chunk of source.chunks(start, signal)) {
+    signal?.throwIfAborted()
     let from = 0
-    for (;;) {
-      const newline = buffer.indexOf(NEWLINE, from)
-      if (newline < 0) break
-      const end = base + newline + 1
-      const slice = buffer.subarray(from, newline)
-      if (
-        slice.length > 0 &&
-        (!needle || slice.indexOf(needle) >= 0) &&
-        (!needles || needles.some((term) => slice.includes(term)))
-      ) {
-        line(slice.toString('utf8').replace(/\r$/, ''), end)
+    while (from < chunk.length) {
+      const newline = chunk.indexOf(NEWLINE, from)
+      const to = newline < 0 ? chunk.length : newline
+      bytes += to - from
+      skipping ||= bytes > MAX_LINE_BYTES
+      if (newline < 0) {
+        if (skipping) parts.length = 0
+        else parts.push(chunk.subarray(from))
+        break
       }
-      offset = end
+      offset = base + newline + 1
+      if (!skipping && bytes > 0) {
+        const piece = chunk.subarray(from, to)
+        if (parts.length === 0) {
+          if (
+            (!needle || piece.includes(needle)) &&
+            (!needles || needles.some((term) => piece.includes(term)))
+          ) {
+            line(piece.toString('utf8').replace(/\r$/, ''), offset)
+          }
+        } else {
+          parts.push(piece)
+          if (
+            (!needle || includesAcross(parts, needle)) &&
+            (!needles || needles.some((term) => includesAcross(parts, term)))
+          ) {
+            line(Buffer.concat(parts, bytes).toString('utf8').replace(/\r$/, ''), offset)
+          }
+        }
+      }
+      parts.length = 0
+      bytes = 0
+      skipping = false
       from = newline + 1
     }
-    carry = from < buffer.length ? Buffer.from(buffer.subarray(from)) : null
-    base += from
+    base += chunk.length
+    if (skipping) offset = base
   }
   return offset
 }

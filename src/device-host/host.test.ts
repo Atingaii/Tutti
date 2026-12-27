@@ -17,6 +17,7 @@ const fake = vi.hoisted(() => {
   const fake = {
     devices: [] as FoundDevice[],
     drivers: [] as Array<{ events: DriverEvents | null; sent: DeviceInput[]; stopped: boolean }>,
+    screenshot: () => Promise.resolve(new Uint8Array([1])),
     /** While set, a stream does not finish starting. */
     starting: null as Promise<void> | null,
     boots: [] as string[],
@@ -206,7 +207,7 @@ vi.mock('./android', () => ({
     }
     requestKeyframe(): void {}
     screenshot(): Promise<Uint8Array> {
-      return Promise.resolve(new Uint8Array([1]))
+      return fake.screenshot()
     }
   },
 }))
@@ -366,6 +367,7 @@ beforeEach(async () => {
   fake.devices = [{ ...EMULATOR }, { ...AVD }, { ...SIMULATOR }, { ...USERS_SIMULATOR }]
   fake.avds = new Map([[EMULATOR.target, 'Pixel_9']])
   fake.drivers = []
+  fake.screenshot = () => Promise.resolve(new Uint8Array([1]))
   fake.starting = null
   fake.boots = []
   fake.shutdowns = []
@@ -446,6 +448,57 @@ describe('device access by session', () => {
     await devices.list()
     await refused(devices.watch('port', EMULATOR.id, 's1'))
     await refused(devices.screenshot(EMULATOR.id, 's1'))
+  })
+
+  it('shares an in-flight screenshot only with its device holder and allows a retry', async () => {
+    const devices = manager()
+    await devices.open(EMULATOR.id, 's1')
+    await devices.watch('own', EMULATOR.id, 's1')
+    const first = Promise.withResolvers<Uint8Array<ArrayBuffer>>()
+    const capture = vi.fn(() => first.promise)
+    fake.screenshot = capture
+    const requests = Array.from({ length: 50 }, () => devices.screenshot(EMULATOR.id, 's1'))
+    const results = Promise.allSettled(requests)
+    await refused(devices.screenshot(EMULATOR.id, 's2'))
+    await vi.waitFor(() => expect(capture).toHaveBeenCalled())
+    first.reject(new Error('Capture failed'))
+    for (const result of await results) {
+      expect(result).toEqual({ status: 'rejected', reason: new Error('Capture failed') })
+    }
+    expect(capture).toHaveBeenCalledTimes(1)
+
+    const retry = Promise.withResolvers<Uint8Array<ArrayBuffer>>()
+    capture.mockReturnValue(retry.promise)
+    const retried = Promise.all(
+      Array.from({ length: 50 }, () => devices.screenshot(EMULATOR.id, 's1')),
+    )
+    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(2))
+    const png = new Uint8Array([2, 3])
+    retry.resolve(png)
+    expect(await retried).toEqual(Array.from({ length: 50 }, () => png))
+    expect(capture).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not serve a screenshot across a device transfer or block an independent device', async () => {
+    const devices = manager()
+    const other = { ...EMULATOR, id: 'android:emulator-5558', target: 'emulator-5558' }
+    fake.devices.push(other)
+    await devices.open(EMULATOR.id, 's1')
+    await devices.open(other.id, 's1')
+    const first = Promise.withResolvers<Uint8Array<ArrayBuffer>>()
+    const png = Uint8Array.of(4, 5)
+    const capture = vi.fn(async () => png).mockImplementationOnce(() => first.promise)
+    fake.screenshot = capture
+
+    const oldRequest = refused(devices.screenshot(EMULATOR.id, 's1'))
+    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(1))
+    expect(await devices.screenshot(other.id, 's1')).toEqual(png)
+    await devices.move(EMULATOR.id, 's2')
+    await expect(devices.screenshot(EMULATOR.id, 's2')).rejects.toMatchObject({ code: 'busy' })
+    first.resolve(Uint8Array.of(9))
+    await oldRequest
+    expect(await devices.screenshot(EMULATOR.id, 's2')).toEqual(png)
+    expect(capture).toHaveBeenCalledTimes(3)
   })
 
   it('keeps stream setup frames within the watch window and resumes with current metadata', async () => {

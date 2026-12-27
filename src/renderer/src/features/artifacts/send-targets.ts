@@ -7,6 +7,8 @@ import { useShallow } from 'zustand/react/shallow'
 import type { SessionSummary } from '@shared/agent-host'
 import type { VersionSummary } from '@shared/artifacts'
 import type { UserContent } from '@shared/thread'
+import type { ArtifactCommentDelivery } from '@shared/artifact-comments'
+import { artifactCommentDraft } from '@renderer/features/session/composer/draft-quotes'
 import { emitAppEvent } from '@renderer/app/events'
 import {
   flushDraft,
@@ -73,17 +75,24 @@ export async function sendToSession(
   target: string,
   text: string,
   images: UserContent[] = [],
+  artifactComments?: ArtifactCommentDelivery,
 ): Promise<'sent' | 'drafted'> {
+  const block: UserContent = {
+    type: 'text',
+    text,
+    ...(artifactComments ? { artifactComments } : {}),
+  }
   if (target === NEW_SESSION) {
     const draftKey = newSessionDraftId({ projectPath: project })
     const draft = readDraft(draftKey)
-    writeDraft(draftKey, draft.trim() ? `${draft}\n\n${text}` : text)
+    const added = artifactComments ? artifactCommentDraft(draftKey, draft, [block]) : text
+    writeDraft(draftKey, draft.trim() ? `${draft}\n\n${added}` : added)
     flushDraft(draftKey)
     openNewSession(project, null)
     emitAppEvent({ kind: 'draft-written', draft: draftKey })
     return 'drafted'
   }
-  await host('sessions.queue', { sessionId: target, content: [{ type: 'text', text }, ...images] })
+  await host('sessions.queue', { sessionId: target, content: [block, ...images] })
   return 'sent'
 }
 

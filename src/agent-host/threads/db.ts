@@ -23,6 +23,7 @@ import type { ArtifactBrief } from '@shared/host-control'
 import { githubReferenceFromLink, schemelessGitHubLinks } from '@shared/git'
 import { OUTLINE_TEXT } from '@shared/outline'
 import { isRoutineRun, type RoutineRun } from '@shared/routines'
+import { countMatchSpans, foldBulk } from '@shared/search-fold'
 import {
   isThreadEntry,
   stripLegacyBotContext,
@@ -56,6 +57,7 @@ import type {
 } from '../artifacts/model'
 import type { RuntimeCall } from '../artifacts/runtime/calls'
 import type { RoutineCall, RoutineCalls, RoutineRunStats } from '../routines/calls'
+import type { SessionMatch, SessionMatches } from '../search/index'
 import { indexedMessage, type IndexedMessage } from '../search/messages'
 import { isDiskFullError } from '../disk-full'
 import { transaction } from '../sqlite'
@@ -808,9 +810,46 @@ const stateOf = (artifact: ArtifactRecord): ArtifactState => ({
   deleted: artifact.deletedAt !== null,
 })
 
+function ensureArtifactDeliveryIds(db: DatabaseSync): void {
+  if (
+    db
+      .prepare("SELECT 1 FROM pragma_table_info('artifact_comments') WHERE name = 'delivery_id'")
+      .get()
+  )
+    return
+  // Additive columns and triggers also work with writers that still use the original schema.
+  transaction(db, () =>
+    db.exec(`
+    ALTER TABLE artifact_threads ADD COLUMN delivery_revision TEXT;
+    ALTER TABLE artifact_comments ADD COLUMN delivery_id TEXT;
+    UPDATE artifact_threads SET delivery_revision = lower(hex(randomblob(16)));
+    UPDATE artifact_comments SET delivery_id = lower(hex(randomblob(16))) WHERE session_id IS NULL;
+    CREATE TRIGGER artifact_thread_delivery_insert AFTER INSERT ON artifact_threads
+    BEGIN
+      UPDATE artifact_threads SET delivery_revision = lower(hex(randomblob(16)))
+      WHERE artifact_id = NEW.artifact_id AND id = NEW.id;
+    END;
+    CREATE TRIGGER artifact_thread_delivery_reopen AFTER UPDATE OF resolved_at ON artifact_threads
+    WHEN NEW.resolved_at IS NULL AND NEW.sent_at IS NULL
+    BEGIN
+      UPDATE artifact_threads SET delivery_revision = lower(hex(randomblob(16)))
+      WHERE artifact_id = NEW.artifact_id AND id = NEW.id;
+    END;
+    CREATE TRIGGER artifact_comment_delivery_insert AFTER INSERT ON artifact_comments
+    WHEN NEW.session_id IS NULL
+    BEGIN
+      UPDATE artifact_comments SET delivery_id = lower(hex(randomblob(16)))
+      WHERE artifact_id = NEW.artifact_id AND thread_id = NEW.thread_id AND n = NEW.n;
+    END;
+  `),
+  )
+}
+
 function prepareAll(db: DatabaseSync) {
   // Plain `?` marks only: Node 22 binds no positional arguments to numbered ones such as `?1`.
   const sql = (text: string): StatementSync => db.prepare(text)
+  const searchableEntries = `SELECT pos, json FROM entries WHERE session_id = ?
+    AND kind IN ('user', 'agent', 'tool', 'thought', 'genui', 'decision')`
   return {
     thread: sql(
       'SELECT agent_id, acp_session_id, session_json, next_pos, updated_at FROM threads WHERE session_id = ?',
@@ -857,6 +896,15 @@ function prepareAll(db: DatabaseSync) {
       "SELECT pos, json FROM entries WHERE session_id = ? AND kind = 'plan' ORDER BY pos DESC LIMIT 1",
     ),
     byId: sql('SELECT pos FROM entries WHERE session_id = ? AND entry_id = ?'),
+    ownerPosition: sql(
+      "SELECT pos FROM entries WHERE session_id = ? AND entry_id = ? AND kind = 'user'",
+    ),
+    priorMessages: sql(
+      "SELECT pos, json FROM entries WHERE session_id = ? AND pos < ? AND kind IN ('user', 'agent') ORDER BY pos DESC LIMIT 2",
+    ),
+    followingMessages: sql(
+      "SELECT pos, json FROM entries WHERE session_id = ? AND pos >= ? AND kind IN ('user', 'agent') ORDER BY pos LIMIT 17",
+    ),
     entryById: sql('SELECT pos, json FROM entries WHERE session_id = ? AND entry_id = ?'),
     turnFrom: sql(
       'SELECT turn FROM entries WHERE session_id = ? AND pos >= ? ORDER BY pos LIMIT 1',
@@ -886,11 +934,8 @@ function prepareAll(db: DatabaseSync) {
         AND json_extract(e.json, '$.approval') IS NULL
         AND json_extract(e.json, '$.kettu') IS NULL ORDER BY e.pos`),
     // Searchable entries in a range of positions, parsed with the same extractor used for live writes.
-    messagesIn: sql(`
-      SELECT pos, json FROM entries
-      WHERE session_id = ? AND pos >= ? AND pos < ?
-        AND kind IN ('user', 'agent', 'tool', 'thought', 'genui', 'decision')
-      ORDER BY pos`),
+    messagesIn: sql(`${searchableEntries} AND pos >= ? AND pos < ? ORDER BY pos`),
+    findMessages: sql(`${searchableEntries} ORDER BY pos DESC`),
     threadState: sql('SELECT next_pos, updated_at FROM threads WHERE session_id = ?'),
     threadMarks: sql('SELECT session_id, updated_at FROM threads'),
     storedThreads: sql('SELECT count(*) AS n FROM threads'),
@@ -1098,17 +1143,17 @@ function prepareAll(db: DatabaseSync) {
     named: sql('SELECT 1 AS named FROM artifact_files WHERE hash = ? LIMIT 1'),
     allHashes: sql('SELECT DISTINCT hash FROM artifact_files'),
     threadsOf: sql(
-      'SELECT id, anchor, resolved_at, sent_at, sent_to FROM artifact_threads WHERE artifact_id = ? ORDER BY created_at, id',
+      'SELECT id, anchor, resolved_at, sent_at, sent_to, delivery_revision FROM artifact_threads WHERE artifact_id = ? ORDER BY created_at, id',
     ),
     threadOf: sql(
-      'SELECT id, anchor, resolved_at, sent_at, sent_to FROM artifact_threads WHERE artifact_id = ? AND id = ?',
+      'SELECT id, anchor, resolved_at, sent_at, sent_to, delivery_revision FROM artifact_threads WHERE artifact_id = ? AND id = ?',
     ),
     threadCount: sql('SELECT COUNT(*) AS n FROM artifact_threads WHERE artifact_id = ?'),
     commentsOf: sql(
-      'SELECT thread_id, n, person, session_id, body, created_at, sent_at FROM artifact_comments WHERE artifact_id = ? ORDER BY thread_id, n',
+      'SELECT thread_id, n, person, session_id, body, created_at, sent_at, delivery_id FROM artifact_comments WHERE artifact_id = ? ORDER BY thread_id, n',
     ),
     commentsIn: sql(
-      'SELECT thread_id, n, person, session_id, body, created_at, sent_at FROM artifact_comments WHERE artifact_id = ? AND thread_id = ? ORDER BY n',
+      'SELECT thread_id, n, person, session_id, body, created_at, sent_at, delivery_id FROM artifact_comments WHERE artifact_id = ? AND thread_id = ? ORDER BY n',
     ),
     commentAt: sql(
       'SELECT n, person, session_id, body, created_at, sent_at, sent_to FROM artifact_comments WHERE artifact_id = ? AND thread_id = ? AND n = ?',
@@ -1125,6 +1170,24 @@ function prepareAll(db: DatabaseSync) {
     markCommentsSent: sql(
       'UPDATE artifact_comments SET sent_at = ?, sent_to = ? WHERE artifact_id = ? AND thread_id = ? AND session_id IS NULL AND sent_at IS NULL',
     ),
+    markDeliveredComments: sql(`
+      UPDATE artifact_comments SET sent_at = ?, sent_to = ?
+      WHERE artifact_id = ? AND thread_id = ? AND session_id IS NULL AND sent_at IS NULL
+        AND delivery_id IN (SELECT value FROM json_each(?))`),
+    markDeliveredThread: sql(`
+      UPDATE artifact_threads SET sent_at = ?, sent_to = ?
+      WHERE artifact_id = ? AND id = ? AND delivery_revision = ?
+        AND sent_at IS NULL AND resolved_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM artifact_comments
+          WHERE artifact_id = artifact_threads.artifact_id AND thread_id = artifact_threads.id
+            AND session_id IS NULL AND delivery_id IN (SELECT value FROM json_each(?))
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM artifact_comments
+          WHERE artifact_id = artifact_threads.artifact_id AND thread_id = artifact_threads.id
+            AND session_id IS NULL AND sent_at IS NULL
+        )`),
     lastSentComment: sql(
       'SELECT sent_at, sent_to FROM artifact_comments WHERE artifact_id = ? AND thread_id = ? AND session_id IS NULL AND sent_at IS NOT NULL ORDER BY sent_at DESC, n DESC LIMIT 1',
     ),
@@ -1373,6 +1436,7 @@ export class ThreadDb {
       } catch {
         // 受限文件系统不支持 mmap 时自动回退到普通页缓存。
       }
+      ensureArtifactDeliveryIds(db)
       this.sql = prepareAll(db)
       this.db = db
     } catch (error) {
@@ -1789,6 +1853,31 @@ export class ThreadDb {
     }, [])
   }
 
+  findMessages(sessionId: string, words: readonly string[], limit: number): SessionMatches {
+    const empty = { matches: [], capped: false }
+    if (words.length === 0) return empty
+    return this.guard<SessionMatches>((sql) => {
+      const matches: SessionMatch[] = []
+      for (const row of sql.findMessages.iterate(sessionId)) {
+        const parsed = storedEntryWithoutMedia(row.json)
+        if (!parsed) continue
+        const message = indexedMessage(Number(row.pos), parsed, { includeStreaming: true })
+        if (!message) continue
+        const folded = foldBulk(message.text)
+        if (!words.every((word) => folded.includes(word))) continue
+        if (matches.length === limit) return { matches: matches.reverse(), capped: true }
+        const { pos, entryId, role } = message
+        matches.push({
+          pos,
+          entryId,
+          role,
+          occurrences: Math.max(1, countMatchSpans(folded, words)),
+        })
+      }
+      return { matches: matches.reverse(), capped: false }
+    }, empty)
+  }
+
   /** Entries outside a live session's window have settled. Never hydrate their media here. */
   commandHistory(sessionId: string, before: number): StoredCommandPage | null {
     return this.guard((sql) => {
@@ -2005,6 +2094,31 @@ export class ThreadDb {
         head: { agentId: stored.agentId, acpSessionId: stored.acpSessionId },
         entries,
       }
+    }, null)
+  }
+
+  /** Read conversational neighbors without deserializing tool output between them. */
+  conversationAround(
+    sessionId: string,
+    entryId: string,
+  ): { head: ThreadHead; entries: ThreadEntry[] } | null {
+    return this.guard((sql) => {
+      const head = this.headOf(sql, sessionId)
+      const anchor = sql.ownerPosition.get(sessionId, entryId)
+      if (!head || !anchor) return null
+      const pos = Number(anchor.pos)
+      const entries = this.entriesOf(
+        sql,
+        sessionId,
+        [
+          ...sql.priorMessages.all(sessionId, pos).reverse(),
+          ...sql.followingMessages.all(sessionId, pos),
+        ],
+        'refs',
+      )
+      return entries
+        ? { head: { agentId: head.agentId, acpSessionId: head.acpSessionId }, entries }
+        : null
     }, null)
   }
 
@@ -2924,8 +3038,12 @@ export class ThreadDb {
     return {
       id: String(row.id),
       anchor: JSON.parse(String(row.anchor)) as CommentAnchor,
+      ...(typeof row.delivery_revision === 'string'
+        ? { deliveryRevision: row.delivery_revision }
+        : {}),
       comments: comments.map((c) => ({
         n: Number(c.n),
+        ...(typeof c.delivery_id === 'string' ? { deliveryId: c.delivery_id } : {}),
         author: { person: String(c.person), session: optionalText(c.session_id) },
         createdAt: Number(c.created_at),
         sentAt: c.sent_at === null || c.sent_at === undefined ? null : Number(c.sent_at),
@@ -3110,6 +3228,28 @@ export class ThreadDb {
           sql.markCommentsSent.run(at, sessionId, id, threadId)
         }
         return null
+      }),
+    )
+  }
+
+  markCommentDelivery({
+    delivery,
+    sessionId,
+    at,
+    accountId,
+  }: ArtifactCalls['markCommentDelivery']['params']): boolean {
+    return this.must((sql, db) =>
+      this.transaction(db, () => {
+        const { artifactId, threads } = delivery
+        this.artifactIn(sql, artifactId, null, true, accountId ?? null)
+        let changed = false
+        for (const { id, revision, commentIds } of threads) {
+          const ids = JSON.stringify(commentIds)
+          const comments = sql.markDeliveredComments.run(at, sessionId, artifactId, id, ids)
+          const thread = sql.markDeliveredThread.run(at, sessionId, artifactId, id, revision, ids)
+          if (Number(comments.changes) + Number(thread.changes) > 0) changed = true
+        }
+        return changed
       }),
     )
   }

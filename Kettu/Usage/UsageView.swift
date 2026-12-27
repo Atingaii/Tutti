@@ -53,7 +53,7 @@ struct UsageView: View {
           .padding(.top, 40)
         } else {
           UsageTiles(
-            part: part, select: { show($0) }, tile: model.tile,
+            part: Binding(get: { part }, set: { show($0) }), tile: model.tile,
             reading: model.isImporting || model.board == nil && hosts.contains(where: \.mayAnswer),
             quota: quota, displayMode: displayMode)
           switch part {

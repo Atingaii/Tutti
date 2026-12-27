@@ -147,7 +147,7 @@ private struct MarketPlaceRow: View {
     case .unfit: EmptyView()
     case .here(let on, _):
       if let set = place.set {
-        Toggle(host.displayName, isOn: Binding(get: { on }, set: set)).labelsHidden().toggleStyle(.soft)
+        Toggle(host.displayName, isOn: Binding(get: { on }, set: { set($0) })).labelsHidden().toggleStyle(.soft)
           .disabled(place.busy)
       } else if place.open != nil {
         Image(icon: .chevronRight).font(Typography.icon(14)).foregroundStyle(Palette.faint)

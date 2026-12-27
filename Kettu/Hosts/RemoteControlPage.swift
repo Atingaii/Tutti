@@ -352,7 +352,7 @@ struct SettingRow: View {
 
   var body: some View {
     if editable {
-      Toggle(isOn: Binding(get: { on }, set: set)) { label }
+      Toggle(isOn: Binding(get: { on }, set: { set($0) })) { label }
     } else {
       LabeledContent {
         Text(on ? "On" : "Off").fixedSize()

@@ -408,6 +408,66 @@ describe('BotManager chats', () => {
     await rm(tmpDir, { recursive: true, force: true })
   })
 
+  it.each(['main', 'sibling', 'room'] as const)(
+    'keeps a rename made during the first %s session open in the chat, session and stored Bot',
+    async (kind) => {
+      const manager = h.makeManager()
+      const bot = await manager.create({ name: 'Lead', handle: 'lead', agentId: 'claude-code' })
+      const botId = bot.id
+      let chatId = botDefaultChat(bot)!.id
+      if (kind === 'sibling') {
+        await manager.sendMain({ botId, text: 'Earlier work' })
+        chatId = (await manager.newChat(botId)).chatId
+      } else if (kind === 'room') {
+        chatId = (await manager.room(botId, { kind: 'create', title: 'Original', members: [] }))
+          .chatId
+      }
+      const open = vi.mocked(h.bridge.createMainSession)
+      const create = open.getMockImplementation()!
+      open.mockImplementationOnce(async (params) => {
+        const started = await create(params)
+        if (kind === 'room') {
+          await manager.room(botId, { kind: 'update', chatId, revision: 1, title: 'Chosen' })
+        } else {
+          await manager.renameChat(botId, chatId, 'Chosen')
+        }
+        return started
+      })
+      const { sessionId } = await manager.sendChat({ botId, chatId, text: 'Opening message' })
+      expect(h.sessions.get(sessionId)?.title).toBe('Chosen')
+      const expected = { title: 'Chosen', titleManuallySet: true, sessionId }
+      expect(botChats(await manager.get(botId)).find((c) => c.id === chatId)).toMatchObject(
+        expected,
+      )
+      await manager.dispose()
+      const stored = await h.makeManager().get(botId)
+      expect(botChats(stored).find((c) => c.id === chatId)).toMatchObject(expected)
+    },
+  )
+
+  it('keeps the selected default and the original destination when opening overlaps a switch', async () => {
+    const manager = h.makeManager()
+    const bot = await manager.create({ name: 'Lead', handle: 'lead', agentId: 'claude-code' })
+    const botId = bot.id
+    const first = await manager.sendMain({ botId, text: 'First' })
+    const previous = botDefaultChat(first.bot)!
+    const { chatId } = await manager.newChat(botId)
+    await manager.setDefaultChat(botId, chatId)
+    const open = vi.mocked(h.bridge.createMainSession)
+    const create = open.getMockImplementation()!
+    open.mockImplementationOnce(async (params) => {
+      await manager.setDefaultChat(botId, previous.id)
+      return create(params)
+    })
+    const next = await manager.sendChat({ botId, chatId, text: 'Second' })
+    const view = await manager.get(botId)
+    expect(view.mainSessionId).toBe(first.sessionId)
+    expect(botDefaultChat(view)?.id).toBe(previous.id)
+    expect(botChats(view).find((c) => c.id === chatId)?.sessionId).toBe(next.sessionId)
+    expect(h.sent.map((m) => m.sessionId)).toEqual([first.sessionId, next.sessionId])
+    expect(next.sessionId).not.toBe(first.sessionId)
+  })
+
   it('persists room membership without consuming an empty chat or changing the default', async () => {
     const first = h.makeManager()
     const host = await first.create({ name: 'Lead', handle: 'lead', agentId: 'claude-code' })

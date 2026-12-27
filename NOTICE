@@ -95,6 +95,9 @@ Selected Git, session, remote pairing and agent host updates were adapted
 for Tutti on 2026-12-27 from Kettu v0.1.111 by Amigoer and contributors.
 https://github.com/KettuAI/Kettu/compare/99d56daa6ee4b95e3397f98008198e5e4474fcc2...de26a8ed6805a9f0a8889ffd99323527972c3bbe
 
+Routine scope checks also use the host path resolution rules from Kettu.
+https://github.com/KettuAI/Kettu/blob/de26a8ed6805a9f0a8889ffd99323527972c3bbe/src/agent-host/routines/scope.ts
+
 The independent workspace relay service is based on KettuAI/relay v0.1.8
 and retains its own AGPL-3.0 license and notices. The build in
 tools/workspace/relay-bridge produces its corresponding source archive.

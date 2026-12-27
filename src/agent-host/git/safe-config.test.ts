@@ -31,7 +31,7 @@ function gitSync(cwd: string, ...args: string[]): string {
   })
 }
 
-const cleanups: Array<() => Promise<void>> = []
+const cleanups: Array<() => void | Promise<void>> = []
 
 afterEach(async () => {
   clearSafeGitConfigCache()

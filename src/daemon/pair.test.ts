@@ -773,7 +773,7 @@ describe('kettu pair per-attempt binding and re-prompting', () => {
     const client = await connectControl(socketPath)
     const done = pairDevice(
       client,
-      { ...AT_TERMINAL, write: (text) => written.push(text), ask },
+      { live: true, write: (text) => written.push(text), ask },
       new AbortController().signal,
       { now: () => 0 },
     )
@@ -901,7 +901,7 @@ describe('kettu pair per-attempt binding and re-prompting', () => {
 
     const done = pairDevice(
       await connectControl(socketPath),
-      { ...AT_TERMINAL, write: (text) => written.push(text), ask },
+      { live: true, write: (text) => written.push(text), ask },
       new AbortController().signal,
       { now: () => 0 },
     )

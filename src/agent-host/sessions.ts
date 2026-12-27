@@ -2038,6 +2038,8 @@ interface Live {
   routineReadRoots: readonly string[]
   routineTurnStarted: boolean
   routineTurnEnded: boolean
+  /** A dropped result invalidates this run, even if its parent is still producing an answer. */
+  routineReportsClosed?: true
   /** Totals from earlier turns while this run waits for its requested reports. */
   routineProgress?: Pick<RunTurnResult, 'usage' | 'changedFiles' | 'hadIssue'>
   /** Set while a Bot's message runs in this user session under `routineScope`, cleared at its end. */
@@ -29136,6 +29138,7 @@ ${bounded}
       label: 'Handled in session',
       outcome: 'Continued in session',
     })
+    if (live.routineTurnEnded && !interSession) delete live.routineReportsClosed
     if (live.record.origin === 'routine' && !live.routineTurnStarted) {
       live.routineTurnStarted = true
       this.deps.routine?.current?.turnStarted(live.id)
@@ -33544,7 +33547,9 @@ ${bounded}
   }
 
   private failPausedRoutine(live: Live | undefined): void {
-    if (!live?.routineProgress || live.turn) return
+    if (!live?.record.routineAllowSubsessions || live.routineTurnEnded) return
+    live.routineReportsClosed = true
+    if (!live.routineProgress || live.turn) return
     this.reportRun(live, {
       stopReason: null,
       error: { message: t('notice.reportsPaused.title') },
@@ -33565,6 +33570,9 @@ ${bounded}
   ): boolean {
     const hooks = this.deps.routine?.current
     if (!hooks || live.record.origin !== 'routine' || live.routineTurnEnded) return false
+    if (live.routineReportsClosed && !result.error && result.stopReason === 'end_turn') {
+      result = { ...result, stopReason: null, error: { message: t('notice.reportsPaused.title') } }
+    }
     const prior = live.routineProgress
     const usage =
       prior?.usage && result.usage
@@ -33594,6 +33602,7 @@ ${bounded}
       return true
     }
     if (live.record.routineAllowSubsessions && (result.error || result.stopReason !== 'end_turn')) {
+      live.routineReportsClosed = true
       const pending = live.pendingInterSession.filter((item) => !this.isAutoReportItem(item))
       if (pending.length !== live.pendingInterSession.length) {
         live.pendingInterSession = pending
@@ -42763,7 +42772,7 @@ ${bounded}
       (isStillValid && !isStillValid()) ||
       (live.record.origin === 'routine' &&
         live.record.routineAllowSubsessions &&
-        (live.startSignal?.aborted || live.routineTurnEnded))
+        (live.startSignal?.aborted || live.routineReportsClosed))
     ) {
       if (this.reportsSent.get(sessionId) === nextSent) {
         if (rawSent === 0) this.reportsSent.delete(sessionId)

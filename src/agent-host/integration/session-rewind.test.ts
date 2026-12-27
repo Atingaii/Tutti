@@ -2928,3 +2928,156 @@ it('retracts only a retried OpenCode answer from the live and saved thread', asy
     expect(text).not.toContain('discarded')
   }
 })
+
+it('restores turns, clears pending rewind, returns edited text, and unblocks sends on non-transient rewind failure (#11314)', async () => {
+  const claude = await scriptedClaude()
+  const host = await startTestHost({
+    fakeAs: ['claude-code'],
+    protocols: { 'claude-code': 'claude-sdk' },
+    drivers: { 'claude-sdk': claude.driver },
+    sessionTimings: { checkpointMs: 10 },
+  })
+  hosts.push(host)
+  const window = host.connect()
+  const { id } = await window.request('sessions.create', {
+    agentId: 'claude-code',
+    projectPath: host.project,
+  })
+  await window.open(id)
+  await window.untilStatus(id, 'ready')
+
+  const send = async (text: string) => {
+    await window.request('sessions.queue', { sessionId: id, content: [{ type: 'text', text }] })
+    await window.until(
+      () => said(window.entries(id)).includes(text) && window.summary(id)?.status === 'ready',
+    )
+  }
+
+  await send('one')
+  await send('two')
+
+  const origFork = claude.sdk.forkSession.bind(claude.sdk)
+  let failOnce = true
+  claude.sdk.forkSession = async (sessionId, opts) => {
+    if (failOnce) {
+      failOnce = false
+      throw new RangeError('Invalid string length')
+    }
+    return origFork(sessionId, opts)
+  }
+
+  const two = entryOf(window, id, 'two')
+  await window.request('sessions.rewind', { sessionId: id, entryId: two.id, draft: [] })
+  await window.until(() => window.thread(id).session.rewound?.turns === 1)
+
+  await window.request('sessions.queue', {
+    sessionId: id,
+    content: [{ type: 'text', text: 'two edited after failure' }],
+  })
+  await window.untilEntry(id, (entry) => entry.kind === 'notice' && entry.severity === 'error')
+
+  const notice = window.entries(id).findLast((entry) => entry.kind === 'notice')
+  expect(notice).toMatchObject({
+    description: expect.stringMatching(/Invalid string length.*Restored the earlier turns/i),
+  })
+  // Pending rewind is cleared and earlier turns are put back so history stays aligned with agent.
+  expect(window.thread(id).session.rewound).toBeNull()
+  expect(said(window.entries(id))).toContain('two')
+
+  // The user's edited text is handed back to the composer.
+  const returned = await window.request('sessions.takeReturned', { sessionId: id })
+  expect(returned).toEqual([
+    { sessionId: id, content: [{ type: 'text', text: 'two edited after failure' }] },
+  ])
+
+  // Subsequent sends succeed without re-triggering the failed rewind.
+  await send('three after recovery')
+  expect(said(window.entries(id))).toContain('three after recovery')
+})
+
+it('restores turns and clears pending rewind when switchAgent hits a non-transient rewind failure (#11314)', async () => {
+  const claude = await scriptedClaude()
+  const { server: codexServer } = appServer()
+  const host = await startTestHost({
+    fakeAs: ['claude-code'],
+    protocols: { 'claude-code': 'claude-sdk' },
+    drivers: { 'claude-sdk': claude.driver },
+    fakeAppServer: codexServer,
+    sessionTimings: { checkpointMs: 10 },
+  })
+  hosts.push(host)
+  const window = host.connect()
+  const { id } = await window.request('sessions.create', {
+    agentId: 'claude-code',
+    projectPath: host.project,
+  })
+  await window.open(id)
+  await window.untilStatus(id, 'ready')
+
+  const sendClaude = async (text: string) => {
+    await window.request('sessions.queue', { sessionId: id, content: [{ type: 'text', text }] })
+    await window.until(
+      () => said(window.entries(id)).includes(text) && window.summary(id)?.status === 'ready',
+    )
+  }
+
+  await sendClaude('one')
+  await sendClaude('two')
+
+  const origFork = claude.sdk.forkSession.bind(claude.sdk)
+  let failOnce = true
+  claude.sdk.forkSession = async (sessionId, opts) => {
+    if (failOnce) {
+      failOnce = false
+      throw new RangeError('Invalid string length')
+    }
+    return origFork(sessionId, opts)
+  }
+
+  const two = entryOf(window, id, 'two')
+  await window.request('sessions.rewind', { sessionId: id, entryId: two.id, draft: [] })
+  await window.until(() => window.thread(id).session.rewound?.turns === 1)
+
+  await expect(
+    window.request('sessions.switchAgent', {
+      sessionId: id,
+      agentId: 'codex',
+      content: [{ type: 'text', text: 'hand off to codex' }],
+    }),
+  ).rejects.toMatchObject({
+    message: expect.stringMatching(/Invalid string length.*Restored the earlier turns/i),
+  })
+
+  // Pending rewind was cleared and earlier turns restored; session stayed on Claude Code.
+  expect(window.thread(id).session.rewound).toBeNull()
+  expect(window.thread(id).session.agentId).toBe('claude-code')
+  expect(said(window.entries(id))).toEqual(['one', 'two'])
+
+  // Retrying switchAgent now succeeds cleanly instead of failing on stale pending rewind.
+  const codexTurns: { threadId: string; turnId: string; text: string }[] = []
+  codexServer.on('turn/start', (params, self) => {
+    const turnId = self.nextTurnId()
+    const text = (params.input as { text?: string }[]).map((item) => item.text ?? '').join('\n')
+    codexTurns.push({ threadId: params.threadId as string, turnId, text })
+    return { turn: turn(turnId) }
+  })
+  await window.request('sessions.switchAgent', {
+    sessionId: id,
+    agentId: 'codex',
+    content: [{ type: 'text', text: 'hand off to codex' }],
+  })
+  await vi.waitFor(() =>
+    expect(codexTurns.some((t) => t.text.includes('hand off to codex'))).toBe(true),
+  )
+  const startedTurn = codexTurns.find((t) => t.text.includes('hand off to codex'))!
+  codexServer.notify('turn/completed', {
+    threadId: startedTurn.threadId,
+    turn: turn(startedTurn.turnId, 'completed'),
+  })
+  await window.until(
+    () =>
+      window.thread(id).session.agentId === 'codex' &&
+      said(window.entries(id)).includes('hand off to codex') &&
+      window.summary(id)?.status === 'ready',
+  )
+})

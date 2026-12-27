@@ -1745,11 +1745,8 @@ export class BotManager {
   /** 按 Bot ID 缓存记忆条数及并发单飞请求，避免每次 `toView()` / `bots.list` 同步扫盘读取 `.md` 文件。 */
   private readonly memoryCountCache = new Map<string, number>()
   private readonly memoryCountInFlight = new Map<string, Promise<number>>()
-  /** Deduplicates concurrent `ensureMainSession` calls per Bot and tracks reset/delete generations. */
-  private readonly mainSessionOpening = new Map<string, Promise<string>>()
-  /** Chats other than the main one whose session is being opened, by `${botId}::${chatId}`. */
+  /** A change of default must neither redirect an open nor start a second one for the same chat. */
   private readonly chatSessionOpening = new Map<string, Promise<string>>()
-  private readonly mainSessionGen = new Map<string, number>()
   /** Main sessions currently being retired or deleted by BotManager itself. */
   private readonly retiringMainSessions = new Set<string>()
   /** Ref-counted `${hostId ?? ''}\0${sessionId}` keys currently inside `stop_session`. */
@@ -10408,8 +10405,14 @@ export class BotManager {
   }
 
   private invalidateMainSessionOpening(botId: string): void {
-    this.mainSessionGen.set(botId, (this.mainSessionGen.get(botId) ?? 0) + 1)
-    this.mainSessionOpening.delete(botId)
+    const bot = this.bots.get(botId)
+    if (bot) {
+      this.chatSessionOpening.delete(this.chatKey(botId, botDefaultChat(bot)?.id ?? ''))
+    } else {
+      for (const key of this.chatSessionOpening.keys()) {
+        if (key.startsWith(`${botId}::`)) this.chatSessionOpening.delete(key)
+      }
+    }
   }
 
   /** Builds an idempotent callback releasing one opening-send hold on `sessionId`. */
@@ -10463,106 +10466,112 @@ export class BotManager {
         'warn',
         `Bot ${bot.id} main session ${bot.mainSessionId} is no longer active; creating a fresh one`,
       )
-      const cleared: Bot = { ...bot, mainSessionId: null, updatedAt: this.now() }
+      const current = botDefaultChat(bot)
+      const cleared = current ? this.withChat(bot, { ...current, sessionId: null }) : { ...bot }
+      cleared.mainSessionId = null
+      cleared.updatedAt = this.now()
       this.bots.set(botId, cleared)
-      await this.persistBot(botId)
+      return this.openChatSession(cleared, botDefaultChat(cleared), initialTitle, holdForSend, {
+        ...options,
+        persistReset: true,
+      })
     }
-    const existing = this.mainSessionOpening.get(botId)
+    return this.openChatSession(bot, botDefaultChat(bot), initialTitle, holdForSend, options)
+  }
+
+  private async openChatSession(
+    bot: Bot,
+    chat: BotChat | null,
+    initialTitle: string | undefined,
+    holdForSend: boolean,
+    options?: { emit?: boolean; start?: BotChatStart; autoTitle?: boolean; persistReset?: boolean },
+  ): Promise<{ sessionId: string; release: () => void }> {
+    const botId = bot.id
+    const key = this.chatKey(botId, chat?.id ?? '')
+    const noop = (): void => {}
+    const existing = this.chatSessionOpening.get(key)
     if (existing) {
       const sessionId = await existing
       const held = holdForSend && this.deps.sessions.holdOpening?.(sessionId) === true
       return { sessionId, release: held ? this.makeOpeningRelease(sessionId) : noop }
     }
-
-    const gen = this.mainSessionGen.get(botId) ?? 0
-    let createdSessionId: string | null = null
-    const opening = (async () => {
+    const open = async (): Promise<string> => {
+      if (options?.persistReset) await this.persistBot(botId)
       const workspaceDir = await this.storage.ensureWorkspace(botId)
       const startBot = this.chatStartBot(bot, options?.start)
-      const workspaceScoped = WORKSPACE_SCOPED_HARNESSES.has(harnessOf(startBot.agentId))
-      const currentDefaultForStart = botDefaultChat(bot)
-      const defaultChat = currentDefaultForStart ?? botChats(bot)[0]!
-      const inheritAgentMode = shouldBotChatInheritAgentStartMode(bot, currentDefaultForStart)
-      const title = defaultChat.title || mainTitleFromText(initialTitle, bot.name)
+      const title = chat?.title || mainTitleFromText(initialTitle, bot.name)
       const autoTitle =
-        options?.autoTitle !== false &&
-        (currentDefaultForStart ? this.isAutoTitleEligibleChat(currentDefaultForStart) : true)
+        options?.autoTitle !== false && (!chat || this.isAutoTitleEligibleChat(chat))
       const { sessionId } = await this.deps.sessions.createMainSession({
         bot: startBot,
         workspaceDir,
-        workspaceScoped,
+        workspaceScoped: WORKSPACE_SCOPED_HARNESSES.has(harnessOf(startBot.agentId)),
         title,
-        level: botChatLevel(bot, currentDefaultForStart),
-        inheritAgentMode,
+        level: botChatLevel(bot, chat),
+        inheritAgentMode: shouldBotChatInheritAgentStartMode(bot, chat),
         ...(options?.start?.mode !== undefined ? { mode: options.start.mode } : {}),
+        ...(chat && isBotOutsideChat(chat) ? { outside: true as const } : {}),
         ...(autoTitle ? { autoTitle: true as const } : {}),
         ...(holdForSend ? { holdOpening: true as const } : {}),
       })
-      createdSessionId = sessionId
       try {
         const latest = this.bots.get(botId)
-        if (!latest || (this.mainSessionGen.get(botId) ?? 0) !== gen) {
+        if (!latest || this.disposed || this.chatSessionOpening.get(key) !== opening) {
           await this.retireMainSession(sessionId).catch(() => {})
-          throw notFound(`Bot ${botId} main session was reset while starting`)
+          throw notFound(`Bot ${botId} chat was reset while starting`)
+        }
+        const current = chat ? botChats(latest).find((item) => item.id === chat.id) : undefined
+        if (chat && (!current || current.archived || current.room?.archived || current.sessionId)) {
+          await this.retireMainSession(sessionId).catch(() => {})
+          throw new HostError('conflict', 'The chat changed while it was starting.')
         }
         const now = this.now()
-        const currentDefault = botDefaultChat(latest)
-        const targetChat: BotChat =
-          currentDefault && !isBotOutsideChat(currentDefault)
-            ? {
-                ...currentDefault,
-                sessionId,
-                title: (currentDefault.title || title).slice(0, BOT_CHAT_TITLE_CHARS),
-                updatedAt: now,
-              }
-            : {
-                id: makeId('chat'),
-                kind: 'user',
-                sessionId,
-                title: title.slice(0, BOT_CHAT_TITLE_CHARS),
-                archived: false,
-                createdAt: now,
-                updatedAt: now,
-              }
-        const updated = this.syncDefaultChat({
-          ...this.withChat(latest, targetChat),
-          defaultChatId: targetChat.id,
-          mainSessionId: sessionId,
+        // A title chosen during creation wins, including a manual clear of a previous title.
+        const renamed =
+          current &&
+          (current.title !== chat?.title || current.titleManuallySet !== chat?.titleManuallySet)
+        const target: BotChat = {
+          ...(current ?? {
+            id: makeId('chat'),
+            kind: 'user' as const,
+            archived: false,
+            createdAt: now,
+          }),
+          sessionId,
+          title: (renamed ? current.title : title).slice(0, BOT_CHAT_TITLE_CHARS),
           updatedAt: now,
-        })
+        }
+        const updated = this.withChat(latest, target)
+        updated.updatedAt = now
+        const isDefault = !botDefaultChat(latest) || isBotDefaultChat(latest, target)
+        if (isDefault && isBotDefaultCandidate(target)) {
+          updated.defaultChatId = target.id
+          updated.mainSessionId = sessionId
+        }
         this.bots.set(botId, updated)
-        let hasShownPort = false
-        for (const shownId of this.shownBots.values()) {
-          if (shownId === botId) {
-            hasShownPort = true
+        if (renamed) this.deps.sessions.renameSession?.(sessionId, target.title || null)
+        if (updated.mainSessionId === sessionId) {
+          for (const shownId of this.shownBots.values()) {
+            if (shownId !== botId) continue
+            this.deps.sessions.shownChanged?.(sessionId)
             break
           }
         }
-        if (hasShownPort) {
-          this.deps.sessions.shownChanged?.(sessionId)
-        }
         await this.persistBot(botId)
-        if (options?.emit !== false) {
-          await this.emitBotChanged(updated)
-        }
+        if (options?.emit !== false) await this.emitBotChanged(this.bots.get(botId) ?? updated)
         return sessionId
       } catch (error) {
         if (holdForSend) this.deps.sessions.releaseOpeningHold?.(sessionId)
         throw error
       }
-    })()
-    this.mainSessionOpening.set(botId, opening)
+    }
+    const opening = open()
+    this.chatSessionOpening.set(key, opening)
     try {
       const sessionId = await opening
-      return {
-        sessionId,
-        release:
-          holdForSend && createdSessionId === sessionId ? this.makeOpeningRelease(sessionId) : noop,
-      }
+      return { sessionId, release: holdForSend ? this.makeOpeningRelease(sessionId) : noop }
     } finally {
-      if (this.mainSessionOpening.get(botId) === opening) {
-        this.mainSessionOpening.delete(botId)
-      }
+      if (this.chatSessionOpening.get(key) === opening) this.chatSessionOpening.delete(key)
     }
   }
 
@@ -10598,7 +10607,7 @@ export class BotManager {
       const currentDefault = botDefaultChat(bot)
       // 先将旧默认槽位的 sessionId 清空，再把已有对话内容沉淀为一条普通 user 对话保留下来。
       if (currentDefault && currentDefault.sessionId === previousMainSessionId) {
-        this.chatTitleTokens.delete(this.chatTitleKey(botId, currentDefault.id))
+        this.chatTitleTokens.delete(this.chatKey(botId, currentDefault.id))
         const clearedDefault: BotChat = { ...currentDefault, sessionId: null, title: '' }
         delete clearedDefault.titleManuallySet
         updated = this.withChat(updated, clearedDefault)
@@ -11657,73 +11666,7 @@ export class BotManager {
         release: held ? this.makeOpeningRelease(chat.sessionId) : noop,
       }
     }
-    const key = `${botId}::${chatId}`
-    const existing = this.chatSessionOpening.get(key)
-    if (existing) {
-      const sessionId = await existing
-      const held = holdForSend && this.deps.sessions.holdOpening?.(sessionId) === true
-      return { sessionId, release: held ? this.makeOpeningRelease(sessionId) : noop }
-    }
-    let createdSessionId: string | null = null
-    const opening = (async () => {
-      const workspaceDir = await this.storage.ensureWorkspace(botId)
-      const startBot = this.chatStartBot(bot, start)
-      const title = chat.title || mainTitleFromText(initialTitle, bot.name)
-      const autoTitle = this.isAutoTitleEligibleChat(chat)
-      const inheritAgentMode = shouldBotChatInheritAgentStartMode(bot, chat)
-      const { sessionId } = await this.deps.sessions.createMainSession({
-        bot: startBot,
-        workspaceDir,
-        workspaceScoped: WORKSPACE_SCOPED_HARNESSES.has(harnessOf(startBot.agentId)),
-        title,
-        level: botChatLevel(bot, chat),
-        inheritAgentMode,
-        ...(start?.mode !== undefined ? { mode: start.mode } : {}),
-        ...(isBotOutsideChat(chat) ? { outside: true as const } : {}),
-        ...(autoTitle ? { autoTitle: true as const } : {}),
-        ...(holdForSend ? { holdOpening: true as const } : {}),
-      })
-      createdSessionId = sessionId
-      try {
-        const latest = this.bots.get(botId)
-        const latestChat = latest ? botChats(latest).find((item) => item.id === chatId) : undefined
-        if (
-          !latest ||
-          !latestChat ||
-          latestChat.archived ||
-          latestChat.room?.archived ||
-          latestChat.sessionId
-        ) {
-          await this.retireMainSession(sessionId).catch(() => {})
-          throw new HostError('conflict', 'The chat changed while it was starting.')
-        }
-        const now = this.now()
-        const updated = this.withChat(latest, {
-          ...latestChat,
-          sessionId,
-          title: title.slice(0, BOT_CHAT_TITLE_CHARS),
-          updatedAt: now,
-        })
-        updated.updatedAt = now
-        this.bots.set(botId, updated)
-        await this.persistBot(botId)
-        return sessionId
-      } catch (error) {
-        if (holdForSend) this.deps.sessions.releaseOpeningHold?.(sessionId)
-        throw error
-      }
-    })()
-    this.chatSessionOpening.set(key, opening)
-    try {
-      const sessionId = await opening
-      return {
-        sessionId,
-        release:
-          holdForSend && createdSessionId === sessionId ? this.makeOpeningRelease(sessionId) : noop,
-      }
-    } finally {
-      if (this.chatSessionOpening.get(key) === opening) this.chatSessionOpening.delete(key)
-    }
+    return this.openChatSession(bot, chat, initialTitle, holdForSend, { start, emit: false })
   }
 
   /** Sends the user's message into one of the Bot's chats, opening its session on the first one. */
@@ -11808,7 +11751,7 @@ export class BotManager {
       return this.emitBotChanged(bot)
     }
     const now = this.now()
-    this.chatTitleTokens.delete(this.chatTitleKey(botId, chat.id))
+    this.chatTitleTokens.delete(this.chatKey(botId, chat.id))
     let next: Bot
     if (empty) {
       next = this.withoutChat(bot, chat.id)
@@ -11883,7 +11826,7 @@ export class BotManager {
       return this.emitBotChanged(bot)
     }
     const now = this.now()
-    this.chatTitleTokens.delete(this.chatTitleKey(botId, chat.id))
+    this.chatTitleTokens.delete(this.chatKey(botId, chat.id))
     const next = this.withoutChat(bot, chat.id)
     next.updatedAt = now
     if (wasDefault) {
@@ -11921,7 +11864,7 @@ export class BotManager {
     } else {
       delete updatedChat.titleManuallySet
     }
-    this.chatTitleTokens.delete(this.chatTitleKey(botId, chat.id))
+    this.chatTitleTokens.delete(this.chatKey(botId, chat.id))
     const next = this.withChat(bot, updatedChat)
     next.updatedAt = now
     this.bots.set(botId, next)
@@ -11948,7 +11891,7 @@ export class BotManager {
       } else {
         delete updatedChat.titleManuallySet
       }
-      this.chatTitleTokens.delete(this.chatTitleKey(bot.id, chat.id))
+      this.chatTitleTokens.delete(this.chatKey(bot.id, chat.id))
       const next = this.withChat(bot, updatedChat)
       next.updatedAt = now
       this.bots.set(bot.id, next)
@@ -11958,7 +11901,7 @@ export class BotManager {
     }
   }
 
-  private chatTitleKey(botId: string, chatId: string): string {
+  private chatKey(botId: string, chatId: string): string {
     return `${botId}::${chatId}`
   }
 
@@ -11981,11 +11924,10 @@ export class BotManager {
       const chat = botChatOfSession(bot, sessionId)
       if (!chat) continue
       if (!this.isAutoTitleEligibleChat(chat)) return false
-      if (this.chatTitleTokens.has(this.chatTitleKey(bot.id, chat.id))) return false
+      if (this.chatTitleTokens.has(this.chatKey(bot.id, chat.id))) return false
       return true
     }
     if (botId) {
-      if (this.mainSessionOpening.has(botId)) return true
       const prefix = `${botId}::`
       for (const key of this.chatSessionOpening.keys()) {
         if (key.startsWith(prefix)) return true
@@ -12015,7 +11957,7 @@ export class BotManager {
       if (!isBotDefaultCandidate(chat)) return false
       if (source === 'auto') {
         if (chat.titleManuallySet) return false
-        if (this.chatTitleTokens.has(this.chatTitleKey(bot.id, chat.id))) return false
+        if (this.chatTitleTokens.has(this.chatKey(bot.id, chat.id))) return false
       }
       if (chat.title === clean && (source === 'auto' || !chat.titleManuallySet)) {
         return false
@@ -12024,7 +11966,7 @@ export class BotManager {
       const updatedChat: BotChat = { ...chat, title: clean, updatedAt: now }
       if (source === 'regenerate') {
         delete updatedChat.titleManuallySet
-        this.chatTitleTokens.delete(this.chatTitleKey(bot.id, chat.id))
+        this.chatTitleTokens.delete(this.chatKey(bot.id, chat.id))
       }
       const next = this.withChat(bot, updatedChat)
       next.updatedAt = now
@@ -12078,7 +12020,7 @@ export class BotManager {
     const chat = this.resolveAutoTitleChat(latest, request)
     if (!chat || chat.title === clean) return { bot: latest }
     const token = Symbol('bot-chat-title')
-    const key = this.chatTitleKey(latest.id, chat.id)
+    const key = this.chatKey(latest.id, chat.id)
     const previousTitle = chat.title
     const now = this.now()
     const next = this.withChat(latest, { ...chat, title: clean, updatedAt: now })
@@ -12114,7 +12056,7 @@ export class BotManager {
     rollback: BotChatTitleRollback | null | undefined,
   ): Promise<Bot | null> {
     if (!rollback || this.disposed) return null
-    const key = this.chatTitleKey(rollback.botId, rollback.chatId)
+    const key = this.chatKey(rollback.botId, rollback.chatId)
     if (this.chatTitleTokens.get(key) !== rollback.token) return null
     const latestBot = this.bots.get(rollback.botId)
     if (!latestBot) return null

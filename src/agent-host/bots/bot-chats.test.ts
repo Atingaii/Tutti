@@ -468,6 +468,43 @@ describe('BotManager chats', () => {
     expect(next.sessionId).not.toBe(first.sessionId)
   })
 
+  it('shares one in-flight session by chat when a sibling becomes the default', async () => {
+    const manager = h.makeManager()
+    const bot = await manager.create({ name: 'Lead', handle: 'lead', agentId: 'claude-code' })
+    const botId = bot.id
+    await manager.sendMain({ botId, text: 'Existing' })
+    const { chatId } = await manager.newChat(botId)
+    const open = vi.mocked(h.bridge.createMainSession)
+    const create = open.getMockImplementation()!
+    let unblock!: () => void
+    open.mockImplementationOnce(async (params) => {
+      await new Promise<void>((resolve) => {
+        unblock = resolve
+      })
+      return create(params)
+    })
+    const first = manager.sendChat({ botId, chatId, text: 'Original' })
+    await vi.waitFor(() => expect(unblock).toBeDefined())
+    try {
+      await manager.setDefaultChat(botId, chatId)
+      const second = manager.sendMain({ botId, text: 'Continued' })
+      unblock()
+      const [a, b] = await Promise.all([first, second])
+      expect(a.sessionId).toBe(b.sessionId)
+      expect(open).toHaveBeenCalledTimes(2)
+      expect((await manager.get(botId)).mainSessionId).toBe(a.sessionId)
+      expect(
+        h.sent
+          .filter((m) => m.sessionId === a.sessionId)
+          .map((m) => m.text)
+          .sort(),
+      ).toEqual(['Continued', 'Original'])
+      expect(h.holdOrder.filter((e) => e === `release:${a.sessionId}`)).toHaveLength(2)
+    } finally {
+      unblock()
+    }
+  })
+
   it('persists room membership without consuming an empty chat or changing the default', async () => {
     const first = h.makeManager()
     const host = await first.create({ name: 'Lead', handle: 'lead', agentId: 'claude-code' })

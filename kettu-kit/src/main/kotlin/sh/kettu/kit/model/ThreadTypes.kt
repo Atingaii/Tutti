@@ -1179,12 +1179,14 @@ private object NoticeSeveritySerializer : KSerializer<NoticeEntry.Severity> {
     override fun deserialize(decoder: Decoder): NoticeEntry.Severity = NoticeEntry.Severity.fromRaw(decoder.decodeString())
 }
 
-/** 上下文压缩条目。 */
+/** Context compaction timeline entry. */
 @Serializable
 data class CompactionEntry(
     val id: String,
     val status: String,
-    val summary: String,
+    val summary: String = "",
+    /** What triggered compaction (`"idle"`, `"threshold"`, `"user"`, or null when omitted). */
+    val trigger: String? = null,
 )
 
 /** Turn completion divider entry. */

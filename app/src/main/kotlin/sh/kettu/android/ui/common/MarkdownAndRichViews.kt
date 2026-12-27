@@ -186,13 +186,36 @@ sealed interface MdBlock {
 
     /** Stands for the page of an `app` card, which only the computer can open. */
     data object CardOnComputer : MdBlock
+
+    /** A `ui gallery` reply card rendered natively with `media.read` images when in a session. */
+    data class ReplyGallery(
+        val title: String?,
+        val items: List<ReplyCard.GalleryItem>,
+        val note: String?,
+        val done: Boolean,
+    ) : MdBlock
 }
 
-/** A card of a reply as its title over its table. */
-private fun replyCardBlocks(card: ReplyCard): List<MdBlock> = buildList {
-    addAll(parseMarkdownBlocks(card.markdown(withNote = false)))
-    if (card.type == "app") add(MdBlock.CardOnComputer)
-    card.note?.let { add(MdBlock.CardNote(it)) }
+/** A card of a reply as its title over its table, or a native gallery card for `ui gallery`. */
+private fun replyCardBlocks(card: ReplyCard): List<MdBlock> {
+    if (card.type == "gallery") {
+        val items = card.galleryItems()
+        if (items.isNotEmpty() || !card.done) {
+            return listOf(
+                MdBlock.ReplyGallery(
+                    title = card.title,
+                    items = items,
+                    note = card.note,
+                    done = card.done,
+                ),
+            )
+        }
+    }
+    return buildList {
+        addAll(parseMarkdownBlocks(card.markdown(withNote = false)))
+        if (card.type == "app") add(MdBlock.CardOnComputer)
+        card.note?.let { add(MdBlock.CardNote(it)) }
+    }
 }
 
 /** Splits Markdown text into structured blocks, keeping streaming output stable without flicker. */
@@ -602,6 +625,7 @@ fun KettuMarkdown(
     onLinkClick: ((String) -> Unit)? = null,
     onShellCommand: ((command: String, action: ShellCommandAction) -> Unit)? = null,
     streaming: Boolean = false,
+    galleryMedia: ReplyGalleryMedia? = null,
 ) {
     val parser = remember { IncrementalMarkdownParser() }
     val blocks = remember(markdown, streaming) { parser.parse(markdown, streaming = streaming) }
@@ -611,7 +635,7 @@ fun KettuMarkdown(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             blocks.forEachIndexed { index, block ->
-                MarkdownBlockContent(block, index, highlightQuery, onLinkClick, onShellCommand)
+                MarkdownBlockContent(block, index, highlightQuery, onLinkClick, onShellCommand, galleryMedia)
             }
         }
     }
@@ -656,6 +680,7 @@ private fun MarkdownBlockContent(
     highlightQuery: String,
     onLinkClick: ((String) -> Unit)?,
     onShellCommand: ((String, ShellCommandAction) -> Unit)?,
+    galleryMedia: ReplyGalleryMedia? = null,
 ) {
     val colors = Palette.colors
     // Match ReplyType: 16sp body text with 1.65x line height (26.4sp), following active reading/theme fonts.
@@ -860,6 +885,48 @@ private fun MarkdownBlockContent(
                 style = KettuType.facts,
                 color = colors.ink3,
             )
+        }
+        is MdBlock.ReplyGallery -> {
+            if (galleryMedia != null) {
+                ReplyGalleryCard(
+                    block = block,
+                    media = galleryMedia,
+                    onLinkClick = onLinkClick,
+                )
+            } else {
+                if (!block.title.isNullOrBlank()) {
+                    InlineMarkdownText(
+                        text = "**${block.title}**",
+                        style = proseStyle,
+                        color = colors.prose,
+                        highlightQuery = highlightQuery,
+                        onLinkClick = onLinkClick,
+                    )
+                }
+                if (block.items.isNotEmpty()) {
+                    val hasDetail = block.items.any { it.detail.isNotEmpty() }
+                    val headers = if (hasDetail) {
+                        listOf("File", "Caption", "Detail")
+                    } else {
+                        listOf("File", "Caption")
+                    }
+                    val rows = block.items.map { item ->
+                        if (hasDetail) {
+                            listOf(item.path, item.caption, item.detail)
+                        } else {
+                            listOf(item.path, item.caption)
+                        }
+                    }
+                    MarkdownTableView(
+                        table = MdBlock.Table(headers = headers, rows = rows),
+                        highlightQuery = highlightQuery,
+                        onLinkClick = onLinkClick,
+                    )
+                }
+                if (!block.note.isNullOrBlank()) {
+                    Text(text = block.note, style = KettuType.facts, color = colors.ink3)
+                }
+            }
         }
         is MdBlock.CodeBlock -> {
             val langLower = block.language.lowercase()

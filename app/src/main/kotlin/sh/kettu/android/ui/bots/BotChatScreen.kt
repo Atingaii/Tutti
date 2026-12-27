@@ -1597,13 +1597,21 @@ fun BotChatScreen(
                                 isArchived = false,
                             )
                         }
+                        val botMediaProjectPath = sessionState.sessionView?.projectPath.orEmpty()
                         val openImage: (ConversationImage, ByteArray?) -> Unit = { picked, preloadedBytes ->
                             viewingImages = buildViewerGallery(
                                 entries = sessionState.entries,
                                 expandedTools = expandedTools,
                                 picked = picked,
                                 preloadedFullBytes = preloadedBytes,
-                                loadBytes = { item -> loadConversationImageBytes(host, activeSid, item) },
+                                loadBytes = { item ->
+                                    loadConversationImageBytes(
+                                        host = host,
+                                        sessionId = activeSid,
+                                        image = item,
+                                        projectPath = botMediaProjectPath,
+                                    )
+                                },
                             )
                         }
                         LazyColumn(
@@ -1779,6 +1787,7 @@ fun BotChatScreen(
                                             // A Bot chat has no side chat, as on the desktop.
                                             onAskSideChat = null,
                                             showStreamingSpinner = turnSpinnerOwner.showsAgentReplySpinner(entry.id),
+                                            projectPath = botMediaProjectPath,
                                         )
 
                                         is ThreadEntry.BotDispatch -> BotDispatchCard(

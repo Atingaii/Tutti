@@ -1109,6 +1109,16 @@ class DeviceCache(
         return readFile<CachedThread>(file)
     }
 
+    /** A Bot's avatar file as this device last read it from the host. */
+    fun avatar(file: String, botId: String, hostId: String): ByteArray? {
+        val target = avatarFile(file, botId, hostId)
+        if (!target.isFile) return null
+        return runCatching {
+            val len = target.length()
+            if (len <= 0L || len > MAX_AVATAR_FILE_BYTES) null else target.readBytes()
+        }.getOrNull()
+    }
+
     private inline fun <reified T> readFile(file: File): T? {
         if (!file.isFile) return null
         return runCatching {
@@ -1130,6 +1140,41 @@ class DeviceCache(
         // 仅提取末尾条目不可变引用构成轻快照，避免在主线程深拷贝整棵 ThreadState
         val snapshot = thread.cacheSnapshot(limits.entriesPerThread)
         put(Content.Thread(snapshot, savedAtMillis), threadFile(snapshot.sessionId, hostId), hostId)
+    }
+
+    /** Keeps a Bot's avatar file beside its computer's saved lists for the next launch. */
+    fun saveAvatar(data: ByteArray, file: String, botId: String, hostId: String) {
+        if (data.isEmpty() || data.size > MAX_AVATAR_FILE_BYTES) return
+        val copy = data.copyOf()
+        val target = avatarFile(file, botId, hostId)
+        val (generation, savedCleared) = synchronized(lock) {
+            (generations[hostId] ?: 0) to cleared
+        }
+        executor.execute {
+            val stillValid = synchronized(lock) {
+                (generations[hostId] ?: 0) == generation && cleared == savedCleared
+            }
+            if (!stillValid) return@execute
+            runCatching { writeBytesAtomically(copy, target) }
+        }
+    }
+
+    /** Deletes a Bot's avatar files except [except], the ones its avatar still uses. */
+    fun removeAvatars(botId: String, hostId: String, except: Set<String> = emptySet()) {
+        val target = avatarFolder(botId, hostId)
+        val keptNames = except.mapTo(HashSet(except.size)) { hashId(it) }
+        executor.execute {
+            if (!target.isDirectory) return@execute
+            val children = target.listFiles() ?: return@execute
+            for (child in children) {
+                if (child.name !in keptNames) {
+                    child.deleteRecursively()
+                }
+            }
+            if (target.listFiles()?.isEmpty() == true) {
+                target.delete()
+            }
+        }
     }
 
     private fun put(content: Content, file: File, hostId: String) {
@@ -1251,22 +1296,26 @@ class DeviceCache(
                 ModelJson.encodeToString(Envelope(version = 1, content = cached))
             }
         }
+        writeBytesAtomically(jsonText.toByteArray(Charsets.UTF_8), file)
+
+        if (content is Content.Thread) {
+            file.setLastModified(content.savedAt)
+            file.parentFile?.let { evictThreads(it) }
+        }
+    }
+
+    private fun writeBytesAtomically(bytes: ByteArray, file: File) {
         val parent = file.parentFile
         if (parent != null && !parent.exists()) {
             parent.mkdirs()
         }
         val tmp = File(parent, "${file.name}.tmp")
-        tmp.writeText(jsonText, Charsets.UTF_8)
+        tmp.writeBytes(bytes)
         runCatching {
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }.recoverCatching {
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }.getOrThrow()
-
-        if (content is Content.Thread) {
-            file.setLastModified(content.savedAt)
-            if (parent != null) evictThreads(parent)
-        }
     }
 
     /** 从对话末尾倒序截取满足条数与字节数上限的连续条目；若有条目但一条都放不下则返回 null。 */
@@ -1317,9 +1366,14 @@ class DeviceCache(
     private fun listsFile(hostId: String): File = File(hostFolder(hostId), "lists.json")
     private fun threadFile(sessionId: String, hostId: String): File =
         File(File(hostFolder(hostId), "threads"), "${hashId(sessionId)}.json")
+    private fun avatarFolder(botId: String, hostId: String): File =
+        File(File(hostFolder(hostId), "avatars"), hashId(botId))
+    private fun avatarFile(file: String, botId: String, hostId: String): File =
+        File(avatarFolder(botId, hostId), hashId(file))
 
     companion object {
         private const val MAX_CACHED_ENTRY_SIZES = 2_048
+        private const val MAX_AVATAR_FILE_BYTES = 6L * 1024 * 1024
 
         /** 取 SHA-256 前 16 字节的 32 位十六进制串作为安全文件名。 */
         internal fun hashId(id: String): String {

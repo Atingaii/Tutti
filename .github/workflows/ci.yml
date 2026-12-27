@@ -12,7 +12,7 @@ jobs:
   ci:
     name: CI
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       # 拉取 merge commit 及其基准父提交，用于判断本次 PR 是否需要执行 Gradle 校验。
       - uses: actions/checkout@v5
@@ -47,3 +47,6 @@ jobs:
       - if: steps.changes.outputs.gradle == 'true'
         name: Android 构建与 Lint 检查
         run: ./gradlew :app:assembleDebug :app:lintDebug
+      - if: steps.changes.outputs.gradle == 'true'
+        name: App unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-parallel

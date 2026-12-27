@@ -1207,6 +1207,18 @@ class HostModel(
     val lastLiveSyncTimestampMs: Long
         get() = maxOf(lastListsSyncAtMs, lastLiveSignalAtMs)
 
+    private val botAvatarCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Cached fixed-name avatars to re-read once per connection while still showing the kept copy. */
+    private val staleBotAvatars: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    private val botAvatarReads = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
+    private val botAvatarGenerations = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private val _botAvatarVersions = MutableStateFlow<Map<String, Int>>(emptyMap())
+    internal val botAvatarVersions: StateFlow<Map<String, Int>> = _botAvatarVersions.asStateFlow()
+
     init {
         loadFromOfflineCache()
         observeHostEvents()
@@ -1467,6 +1479,7 @@ class HostModel(
                 preparedKey = null
                 hostCache.clearPrepared()
                 browserTabsTracker.resetForConnectionChange()
+                markFixedBotAvatarsStale()
                 _state.update {
                     it.copy(
                         prepared = null,
@@ -1743,6 +1756,7 @@ class HostModel(
                         )
                     }
                     publishCache()
+                    clearAllBotAvatars()
                     deviceCache?.remove(id)
                     clearPendingDeleteDrafts()
                     stopSavingDrafts()
@@ -1878,6 +1892,7 @@ class HostModel(
                         }
                     }
                     val preparedBefore = hostCache.prepared?.id
+                    invalidateBotAvatarForEvent(effectiveEvent)
                     hostCache.apply(effectiveEvent)
                     if (preparedBefore != null && hostCache.prepared == null) {
                         preparedKey = null
@@ -2435,6 +2450,7 @@ class HostModel(
         if (ListDomain.BOTS in domainsToApply) {
             var botsUpdated = false
             fetched.bots?.onSuccess {
+                invalidateChangedBotAvatars(it)
                 hostCache.loadBots(it)
                 botsUpdated = true
                 anyCoreApplied = true
@@ -2448,6 +2464,7 @@ class HostModel(
             if (botsUpdated) {
                 if (endRevisions[ListDomain.BOTS.ordinal] != startRevisions[ListDomain.BOTS.ordinal]) {
                     for (event in recordedEvents[ListDomain.BOTS].orEmpty()) {
+                        invalidateBotAvatarForEvent(event)
                         hostCache.apply(event)
                     }
                 }
@@ -4352,32 +4369,140 @@ class HostModel(
         }
     }
 
-    private val botAvatarCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    internal fun botAvatarVersion(botId: String): Int = _botAvatarVersions.value[botId] ?: 0
 
-    private val botAvatarReads = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    private fun botAvatarCacheKey(botId: String, file: String): String = "$botId:$file"
 
-    /** The avatar image already read from the computer for this Bot and [file], or null. */
-    fun cachedBotAvatarDataUrl(botId: String, file: String): String? = botAvatarCache["$botId:$file"]
+    private fun markFixedBotAvatarsStale() {
+        for (key in botAvatarCache.keys) {
+            val sep = key.indexOf(':')
+            if (sep <= 0) continue
+            val file = key.substring(sep + 1)
+            if (!BotAvatar.isNamedByContent(file)) {
+                staleBotAvatars.add(key)
+            }
+        }
+    }
+
+    private fun invalidateBotAvatarCache(botId: String, keeping: BotAvatar? = null) {
+        val prefix = "$botId:"
+        val files = keeping?.assetFiles.orEmpty()
+        val keptKeys = files.mapTo(HashSet(files.size)) { botAvatarCacheKey(botId, it) }
+        botAvatarCache.keys.removeAll { it.startsWith(prefix) && it !in keptKeys }
+        staleBotAvatars.removeAll { it.startsWith(prefix) }
+        for (file in files) {
+            if (!BotAvatar.isNamedByContent(file)) {
+                staleBotAvatars.add(botAvatarCacheKey(botId, file))
+            }
+        }
+        botAvatarGenerations.merge(botId, 1, Int::plus)
+        _botAvatarVersions.update { cur -> cur + (botId to ((cur[botId] ?: 0) + 1)) }
+        deviceCache?.removeAvatars(botId, id, except = files)
+    }
+
+    private fun invalidateBotAvatarIfChanged(previous: BotView?, incoming: BotView) {
+        if (previous == null) return
+        val changed = previous.avatar != incoming.avatar
+        // A file not named by its content may hold another picture whenever the Bot changes.
+        val mayHaveChanged = previous.updatedAt != incoming.updatedAt &&
+            incoming.avatar.assetFiles.any { !BotAvatar.isNamedByContent(it) }
+        if (changed || mayHaveChanged) {
+            invalidateBotAvatarCache(incoming.id, keeping = incoming.avatar)
+        }
+    }
+
+    private fun invalidateBotAvatarForEvent(event: HostEventMessage) {
+        when (event) {
+            is HostEventMessage.BotChanged ->
+                invalidateBotAvatarIfChanged(hostCache.bots[event.bot.id], event.bot)
+            is HostEventMessage.BotRemoved ->
+                invalidateBotAvatarCache(event.botId)
+            else -> Unit
+        }
+    }
+
+    private fun invalidateChangedBotAvatars(incoming: BotList) {
+        val previous = hostCache.bots
+        val incomingIds = HashSet<String>(incoming.bots.size)
+        for (bot in incoming.bots) {
+            incomingIds.add(bot.id)
+            invalidateBotAvatarIfChanged(previous[bot.id], bot)
+        }
+        for (previousId in previous.keys) {
+            if (previousId !in incomingIds) {
+                invalidateBotAvatarCache(previousId)
+            }
+        }
+    }
+
+    private fun clearAllBotAvatars() {
+        val botIds = HashSet<String>()
+        for (key in botAvatarCache.keys) {
+            val sep = key.indexOf(':')
+            if (sep > 0) botIds.add(key.substring(0, sep))
+        }
+        botAvatarCache.clear()
+        staleBotAvatars.clear()
+        for (botId in botIds) {
+            botAvatarGenerations.merge(botId, 1, Int::plus)
+        }
+        if (botIds.isNotEmpty()) {
+            _botAvatarVersions.update { cur -> cur + botIds.associateWith { (cur[it] ?: 0) + 1 } }
+        }
+    }
 
     /**
-     * Reads a Bot's uploaded or pack avatar image as a data URL, once per Bot and [file].
-     * Returns null while the computer is offline; ask again once it is online.
+     * The Bot's picture this device has now, for the first frame that shows it: the one in memory,
+     * else its copy on disk. Corrupt or mismatched files are ignored so startup continues normally.
+     */
+    fun cachedBotAvatarDataUrl(botId: String, file: String): String? {
+        if (file.isBlank()) return null
+        val key = botAvatarCacheKey(botId, file)
+        botAvatarCache[key]?.let { return it }
+        val stored = deviceCache?.avatar(file, botId, id) ?: return null
+        val dataUrl = runCatching { stored.toString(Charsets.UTF_8) }.getOrNull() ?: return null
+        val rawBytes = BotAvatar.decodeDataUrlBytes(dataUrl) ?: return null
+        if (!BotAvatar.isContent(rawBytes, file)) return null
+        botAvatarCache[key] = dataUrl
+        if (!BotAvatar.isNamedByContent(file)) {
+            staleBotAvatars.add(key)
+        }
+        return dataUrl
+    }
+
+    /**
+     * Reads a Bot's uploaded or pack avatar image via `bots.readAvatar` unless the copy kept here
+     * is known to match, and saves it for future launches. Returns null while the computer is
+     * offline; content-named files are only kept when the payload SHA-256 matches the name.
      */
     suspend fun loadBotAvatarDataUrl(botId: String, file: String): String? {
-        val key = "$botId:$file"
-        botAvatarCache[key]?.let { return it }
+        if (file.isBlank()) return null
+        val key = botAvatarCacheKey(botId, file)
+        val cached = cachedBotAvatarDataUrl(botId, file)
+        if (cached != null && key !in staleBotAvatars) return cached
         if (!isOnline) return null
         // The same Bot is often on screen several times: the others wait for the first read.
         return botAvatarReads.getOrPut(key) { Mutex() }.withLock {
-            botAvatarCache[key]?.let { return@withLock it }
+            val afterLock = cachedBotAvatarDataUrl(botId, file)
+            if (afterLock != null && key !in staleBotAvatars) return@withLock afterLock
+            if (!isOnline) return@withLock null
+            val generation = botAvatarGenerations[botId] ?: 0
             val url = try {
                 client.readBotAvatar(botId)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
+            }?.takeIf { it.isNotBlank() } ?: return@withLock null
+            if ((botAvatarGenerations[botId] ?: 0) != generation) return@withLock null
+            val rawBytes = BotAvatar.decodeDataUrlBytes(url) ?: return@withLock null
+            // Another picture than the name's still shows, but is not kept under it.
+            if (BotAvatar.isContent(rawBytes, file)) {
+                botAvatarCache[key] = url
+                staleBotAvatars.remove(key)
+                deviceCache?.saveAvatar(url.toByteArray(Charsets.UTF_8), file, botId, id)
             }
-            url?.takeIf { it.isNotBlank() }?.also { botAvatarCache[key] = it }
+            url
         }
     }
 
@@ -4406,7 +4531,9 @@ class HostModel(
         runCatching {
             val updated = client.updateBot(botId, changes)
             if (changes.avatar != null) {
-                botAvatarCache.keys.removeAll { it.startsWith("$botId:") }
+                invalidateBotAvatarCache(botId, keeping = updated.avatar)
+            } else {
+                invalidateBotAvatarIfChanged(hostCache.bots[botId], updated)
             }
             hostCache.apply(HostEventMessage.BotChanged(updated))
             publishCache()
@@ -4419,7 +4546,7 @@ class HostModel(
         runCatchingActive {
             client.deleteBot(botId, keepSessions = keepSessions)
             _state.value.bots.firstOrNull { it.id == botId }?.allChats?.forEach { forgetBotComposer(botId, it.id) }
-            botAvatarCache.keys.removeAll { it.startsWith("$botId:") }
+            invalidateBotAvatarCache(botId)
             hostCache.apply(HostEventMessage.BotRemoved(botId))
             publishCache()
             persistLists()
@@ -4639,6 +4766,7 @@ class HostModel(
     /** Refreshes the full Bot list, requests, and installed channel plugins (`bots.list`). */
     suspend fun refreshBots(): Result<BotList> = runCatching {
         val list = client.bots()
+        invalidateChangedBotAvatars(list)
         hostCache.loadBots(list)
         if (isOnline) {
             for (botId in botScreens.shownBotIds) {
@@ -4658,6 +4786,7 @@ class HostModel(
         } else {
             fresh
         }
+        invalidateBotAvatarIfChanged(hostCache.bots[botId], shown)
         hostCache.apply(HostEventMessage.BotChanged(shown))
         publishCache()
         persistLists()
@@ -4706,6 +4835,7 @@ class HostModel(
     /** Moves an idle Bot to another paired computer (`bots.moveHome`). */
     suspend fun moveBotHome(botId: String, hostId: String): Result<Unit> = runCatching {
         client.moveBotHome(botId, hostId)
+        invalidateBotAvatarCache(botId)
         hostCache.apply(HostEventMessage.BotRemoved(botId))
         publishCache()
         persistLists()
@@ -4735,7 +4865,7 @@ class HostModel(
         crop: BotAvatar.Crop? = null,
     ): Result<BotView> = runCatching {
         val updated = client.uploadBotAvatar(botId, mimeType, dataBase64, crop)
-        botAvatarCache.keys.removeAll { it.startsWith("$botId:") }
+        invalidateBotAvatarCache(botId, keeping = updated.avatar)
         hostCache.apply(HostEventMessage.BotChanged(updated))
         publishCache()
         persistLists()

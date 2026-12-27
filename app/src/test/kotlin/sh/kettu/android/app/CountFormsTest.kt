@@ -38,6 +38,7 @@ class CountFormsTest {
             Triple("%lld files (overview)", "1 file", "2 files"),
             Triple("%d need you (swarm)", "1 needs you", "2 need you"),
             Triple("%lld session", "1 session", "2 sessions"),
+            Triple("%lld Bot working", "1 Bot working", "2 Bots working"),
             Triple("^[%lld running](inflect: true)", "1 running", "2 running"),
             Triple("^[%lld sub-agent](inflect: true) running", "1 sub-agent running", "2 sub-agents running"),
         ).forEach { (key, one, several) ->

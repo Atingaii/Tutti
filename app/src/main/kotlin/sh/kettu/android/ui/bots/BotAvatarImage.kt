@@ -15,15 +15,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import cn.sparkon.tutti.app.HostModel
-import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.ParsedProjectIconSvg
 import cn.sparkon.tutti.ui.common.ProjectIconSvgParser
 import cn.sparkon.tutti.ui.common.rasterizeProjectIconSvg
 import sh.kettu.kit.model.BotAvatar
-import java.util.Base64
+import java.util.Locale
 
 /** Largest avatar image read; the host keeps a pack image within 128 KiB and an upload within a few hundred. */
-private const val MAX_BYTES = 4 * 1024 * 1024
+private const val MAX_BYTES = BotAvatar.MAX_IMAGE_BYTES
 
 /** Largest SVG drawn, the host's own limit for a pack image. */
 internal const val BOT_AVATAR_SVG_MAX_BYTES = 128 * 1024
@@ -33,28 +32,57 @@ private const val IMAGE_SIDE_PX = 384
 
 private const val MAX_DECODED = 48
 
-/** When the image of an avatar has to be asked for: again for a changed file, and once the computer is online. */
-internal data class BotAvatarLoadKey(val botId: String, val file: String, val online: Boolean)
+/** When the image of an avatar has to be asked for: a changed file, invalidation, or new connection. */
+internal data class BotAvatarLoadKey(
+    val botId: String,
+    val file: String,
+    val onlineEpoch: Long?,
+    val version: Int = 0,
+)
 
-internal fun botAvatarLoadKey(botId: String, avatar: BotAvatar, online: Boolean): BotAvatarLoadKey? =
-    avatar.imageFile?.let { BotAvatarLoadKey(botId, it, online) }
+internal fun botAvatarLoadKey(
+    botId: String,
+    avatar: BotAvatar,
+    onlineEpoch: Long?,
+    version: Int = 0,
+): BotAvatarLoadKey? =
+    avatar.imageFile?.let { BotAvatarLoadKey(botId, it, onlineEpoch, version) }
 
-/** The image of an uploaded or pack avatar, or null until it is here. */
+/** The image of an uploaded or pack avatar, decoded from disk on the first frame when kept. */
 @Composable
 internal fun rememberBotAvatarImage(host: HostModel, botId: String, avatar: BotAvatar): ImageBitmap? {
-    val online by remember(host) {
-        host.state.map { it.linkVisual == HostLinkVisual.Online }.distinctUntilChanged()
-    }.collectAsState(host.isOnline)
-    val key = botAvatarLoadKey(botId, avatar, online)
-    var image by remember(host, botId, key?.file) {
-        mutableStateOf(key?.let { host.cachedBotAvatarDataUrl(botId, it.file) }?.let(BotAvatarImages::peek))
-    }
+    val onlineEpoch by remember(host) {
+        host.state.map { it.onlineEpoch }.distinctUntilChanged()
+    }.collectAsState(host.state.value.onlineEpoch)
+    val version by remember(host, botId) {
+        host.botAvatarVersions.map { it[botId] ?: 0 }.distinctUntilChanged()
+    }.collectAsState(host.botAvatarVersion(botId))
+    val key = botAvatarLoadKey(botId, avatar, onlineEpoch, version)
+    val cachedUrl = key?.let { host.cachedBotAvatarDataUrl(botId, it.file) }
+    val cachedImage = remember(cachedUrl) { cachedUrl?.let(BotAvatarImages::decode) }
+    // Keep the previous picture of this Bot until the requested file arrives.
+    var image by remember(host, botId) { mutableStateOf(cachedImage) }
     LaunchedEffect(host, key) {
-        if (key == null || image != null) return@LaunchedEffect
-        val dataUrl = host.loadBotAvatarDataUrl(botId, key.file) ?: return@LaunchedEffect
-        image = withContext(Dispatchers.Default) { BotAvatarImages.decode(dataUrl) }
+        if (key == null) {
+            image = null
+            return@LaunchedEffect
+        }
+        val dataUrl = host.loadBotAvatarDataUrl(botId, key.file)
+            ?: host.cachedBotAvatarDataUrl(botId, key.file)
+        if (dataUrl != null) {
+            val decoded = BotAvatarImages.peek(dataUrl)
+                ?: withContext(Dispatchers.Default) { BotAvatarImages.decode(dataUrl) }
+            if (decoded != null) {
+                image = decoded
+            } else if (key.onlineEpoch != null) {
+                image = null
+            }
+        } else if (key.onlineEpoch != null) {
+            // Out of reach, the picture it had is still the best guess.
+            image = null
+        }
     }
-    return image
+    return cachedImage ?: image
 }
 
 /** Decoded avatars, so a list that scrolls does not decode the same image again. */
@@ -94,12 +122,9 @@ internal sealed interface BotAvatarSource {
  * drops references that leave the file. Only shapes are drawn, so nothing runs and nothing is fetched.
  */
 internal fun botAvatarSource(dataUrl: String): BotAvatarSource? {
+    val bytes = BotAvatar.decodeDataUrlBytes(dataUrl, MAX_BYTES) ?: return null
     val comma = dataUrl.indexOf(',')
-    if (comma < 0 || dataUrl.length > MAX_BYTES * 3L / 2) return null
-    val header = dataUrl.substring(0, comma).lowercase()
-    if (!header.startsWith("data:image/") || !header.endsWith(";base64")) return null
-    val bytes = runCatching { Base64.getMimeDecoder().decode(dataUrl.substring(comma + 1)) }.getOrNull()
-    if (bytes == null || bytes.isEmpty() || bytes.size > MAX_BYTES) return null
+    val header = dataUrl.substring(0, comma).lowercase(Locale.ROOT)
     if (!header.startsWith("data:image/svg+xml")) return BotAvatarSource.Raster(bytes)
     return ProjectIconSvgParser.parse(bytes, BOT_AVATAR_SVG_MAX_BYTES)?.let { BotAvatarSource.Svg(it) }
 }

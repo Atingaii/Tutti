@@ -37,4 +37,130 @@ class ReplyCardTest {
             assertEquals(reply.text("plain"), ReplyCard.plain(reply.text("markdown")))
         }
     }
+
+    @Test
+    fun `galleryItems extracts paths, captions, and joined details only for gallery cards`() {
+        val card = ReplyCard.parse(
+            name = "gallery",
+            source = """
+                title: Before and after
+                note: Captured on light and dark themes
+                | File | Caption | Size | Theme |
+                |---|---|---|---|
+                | /Users/alice/.local/shots/sidebar-light.png | Sidebar light | 272×820 | Light |
+                | `shots/home-desktop.png` | Computer | 1280 wide | |
+                | ![After](</Users/alice/My Shots/after (1).png> "After") | After spacing fix | | Dark |
+                | [Mobile shot](shots/mobile.webp) | Mobile | 390 wide | |
+                | [External](https://example.com/preview.png) | Hosted preview | | |
+                |   | Blank path skipped | 100 | |
+                | `` | Backtick-only skipped | | |
+                | ![]() | Empty image skipped | | |
+            """.trimIndent(),
+            done = true,
+        )
+
+        assertEquals("Before and after", card.title)
+        assertEquals("Captured on light and dark themes", card.note)
+        assertEquals(true, card.done)
+        assertEquals(
+            listOf(
+                ReplyCard.GalleryItem(
+                    path = "/Users/alice/.local/shots/sidebar-light.png",
+                    caption = "Sidebar light",
+                    detail = "272×820 · Light",
+                ),
+                ReplyCard.GalleryItem(
+                    path = "shots/home-desktop.png",
+                    caption = "Computer",
+                    detail = "1280 wide",
+                ),
+                ReplyCard.GalleryItem(
+                    path = "/Users/alice/My Shots/after (1).png",
+                    caption = "After spacing fix",
+                    detail = "Dark",
+                ),
+                ReplyCard.GalleryItem(
+                    path = "shots/mobile.webp",
+                    caption = "Mobile",
+                    detail = "390 wide",
+                ),
+                ReplyCard.GalleryItem(
+                    path = "https://example.com/preview.png",
+                    caption = "Hosted preview",
+                    detail = "",
+                ),
+            ),
+            card.galleryItems(),
+        )
+
+        // Non-gallery cards never produce gallery items even if their rows contain image paths.
+        val filesCard = ReplyCard.parse(
+            name = "files",
+            source = """
+                | Path | Note |
+                |---|---|
+                | shots/home-desktop.png | Updated |
+            """.trimIndent(),
+            done = true,
+        )
+        assertEquals(emptyList<ReplyCard.GalleryItem>(), filesCard.galleryItems())
+    }
+
+    @Test
+    fun `galleryItemsInMarkdown collects top-level galleries and skips nested code fences`() {
+        val markdown = """
+            Here are the screenshots:
+
+            ```ui gallery
+            title: First set
+            | File | Caption |
+            |---|---|
+            | /Users/alice/shots/a.png | First |
+            | `shots/b.png` | Second |
+            ```
+
+            ````markdown
+            ```ui gallery
+            | File | Caption |
+            |---|---|
+            | /Users/alice/shots/nested.png | Should not be extracted |
+            ```
+            ````
+
+            ~~~ui gallery
+            | File | Caption |
+            |---|---|
+            | ![Third](</Users/alice/My Shots/c.png>) | Third |
+            ~~~
+        """.trimIndent()
+
+        assertEquals(
+            listOf(
+                ReplyCard.GalleryItem("/Users/alice/shots/a.png", "First", ""),
+                ReplyCard.GalleryItem("shots/b.png", "Second", ""),
+                ReplyCard.GalleryItem("/Users/alice/My Shots/c.png", "Third", ""),
+            ),
+            ReplyCard.galleryItemsInMarkdown(markdown),
+        )
+    }
+
+    @Test
+    fun `galleryItems respects streaming partial rows when done is false`() {
+        val partial = ReplyCard.parse(
+            name = "gallery",
+            source = """
+                title: Streaming
+                | File | Caption |
+                |---|---|
+                | shots/first.png | Ready |
+                | shots/sec
+            """.trimIndent(),
+            done = false,
+        )
+        assertEquals(false, partial.done)
+        assertEquals(
+            listOf(ReplyCard.GalleryItem("shots/first.png", "Ready", "")),
+            partial.galleryItems(),
+        )
+    }
 }

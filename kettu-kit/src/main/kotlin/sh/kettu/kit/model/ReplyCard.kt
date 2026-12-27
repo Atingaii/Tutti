@@ -22,9 +22,41 @@ class ReplyCard private constructor(
     val raw: String?,
     /** The lines of a finished block that no table could be read from. */
     val text: List<String>?,
+    /** Whether the card's fence has closed or the reply has finished streaming. */
+    val done: Boolean = true,
 ) {
+    /** A single row of a `gallery` card: its file path/URL, caption, and joined trailing columns. */
+    data class GalleryItem(
+        val path: String,
+        val caption: String,
+        val detail: String,
+    )
+
+    /** The card's title setting, if present and non-empty. */
+    val title: String? get() = settings["title"]?.takeIf { it.isNotEmpty() }
+
     /** What the card adds under its table. */
     val note: String? get() = settings["note"]?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Structured image rows of a `gallery` card; empty for every other card type.
+     * Unwraps Markdown image/link destinations and surrounding backticks from the file column.
+     */
+    fun galleryItems(): List<GalleryItem> {
+        if (type != "gallery" || rows.isEmpty()) return emptyList()
+        return buildList(rows.size) {
+            for (row in rows) {
+                val path = extractGalleryPath(row.getOrNull(0).orEmpty())
+                if (path.isEmpty()) continue
+                val caption = row.getOrNull(1)?.trim().orEmpty()
+                val detail = row.drop(2)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" · ")
+                add(GalleryItem(path = path, caption = caption, detail = detail))
+            }
+        }
+    }
 
     /**
      * The card as Markdown: its title over the table the agent wrote. [withNote] false leaves the
@@ -81,8 +113,42 @@ class ReplyCard private constructor(
         /** The card a fence names after `ui`, as in "ui chart" or "ui someone/gantt"; `table` for none. */
         fun nameOf(meta: String): String = NAME.find(meta)?.groupValues?.get(1)?.lowercase() ?: "table"
 
+        /**
+         * Returns the normalized card type if [fenceInfo] (the text after opening backticks/tildes)
+         * opens a `ui` reply card fence, or null for ordinary code fences.
+         */
+        fun cardTypeForFenceInfo(fenceInfo: String): String? {
+            val trimmed = fenceInfo.trim()
+            if (trimmed.isEmpty()) return null
+            var firstEnd = 0
+            while (firstEnd < trimmed.length && !trimmed[firstEnd].isWhitespace()) firstEnd++
+            val firstWord = trimmed.substring(0, firstEnd)
+            if (!firstWord.equals(LANGUAGE, ignoreCase = true)) return null
+            return nameOf(trimmed.substring(firstEnd).trimStart())
+        }
+
         /** Reads the block of the card [name], as [nameOf] gives it. */
         fun parse(name: String, source: String, done: Boolean): ReplyCard = Draft(name, done).read(source)
+
+        /**
+         * Extracts all [GalleryItem]s from top-level `ui gallery` fences in [markdown] in document
+         * order, skipping cards nested inside ordinary fenced code blocks.
+         */
+        fun galleryItemsInMarkdown(markdown: String, streaming: Boolean = false): List<GalleryItem> {
+            val normalized = if ('\r' in markdown) {
+                markdown.replace("\r\n", "\n").replace('\r', '\n')
+            } else {
+                markdown
+            }
+            if (!MAY_HOLD.containsMatchIn(normalized)) return emptyList()
+            val out = mutableListOf<GalleryItem>()
+            for (fence in fences(normalized.split('\n'))) {
+                if (nameOf(fence.meta) != "gallery") continue
+                val card = parse("gallery", fence.source, done = fence.closed || !streaming)
+                out.addAll(card.galleryItems())
+            }
+            return out
+        }
 
         /**
          * A reply with its cards as plain Markdown, for a copy or an export; the text itself when it
@@ -100,7 +166,13 @@ class ReplyCard private constructor(
         }
 
         /** The words after `ui` on the first line, the block, and the lines it takes with its marks. */
-        private class Fence(val meta: String, val source: String, val start: Int, val end: Int)
+        private class Fence(
+            val meta: String,
+            val source: String,
+            val start: Int,
+            val end: Int,
+            val closed: Boolean,
+        )
 
         /** The cards' fences in order; other fences are passed over, so a card shown as code stays code. */
         private fun fences(lines: List<String>): List<Fence> {
@@ -114,17 +186,75 @@ class ReplyCard private constructor(
                 }
                 var end = index + 1
                 while (end < lines.size && !closes(lines[end], mark)) end++
+                val closed = end < lines.size
                 OPENS.find(lines[index])?.let { card ->
                     found += Fence(
                         meta = card.groupValues[2].trim(),
                         source = lines.subList(index + 1, end).joinToString("\n"),
                         start = index,
                         end = minOf(lines.size, end + 1),
+                        closed = closed,
                     )
                 }
                 index = end + 1
             }
             return found
+        }
+
+        private fun extractGalleryPath(raw: String): String {
+            var value = raw.trim().trim('`').trim()
+            if (value.isEmpty()) return ""
+            unwrapMarkdownDestination(value)?.let { value = it }
+            if (value.startsWith('<') && value.endsWith('>') && value.length >= 2) {
+                value = value.substring(1, value.length - 1).trim()
+            }
+            return value.trim('`').trim()
+        }
+
+        /**
+         * Unwraps a cell written as `![alt](dest)` or `[label](dest)` (including `<dest with spaces>`
+         * and optional trailing `"title"` / `'title'`) into its destination string, or null if not a
+         * Markdown image/link wrapper.
+         */
+        private fun unwrapMarkdownDestination(value: String): String? {
+            if (!value.endsWith(')')) return null
+            val labelStart = when {
+                value.startsWith("![") -> 2
+                value.startsWith("[") -> 1
+                else -> return null
+            }
+            var depth = 1
+            var i = labelStart
+            while (i < value.length && depth > 0) {
+                when (value[i]) {
+                    '\\' -> i += 2
+                    '[' -> {
+                        depth++
+                        i++
+                    }
+                    ']' -> {
+                        depth--
+                        i++
+                    }
+                    else -> i++
+                }
+            }
+            if (depth != 0 || i >= value.length || value[i] != '(') return null
+            val inner = value.substring(i + 1, value.length - 1).trim()
+            if (inner.isEmpty()) return ""
+            if (inner.startsWith('<')) {
+                val closeAngle = inner.indexOf('>', startIndex = 1)
+                if (closeAngle < 0) return null
+                val trailing = inner.substring(closeAngle + 1)
+                if (trailing.isNotEmpty() && !trailing.first().isWhitespace()) return null
+                return inner.substring(1, closeAngle).trim()
+            }
+            val quoteIdx = inner.indexOfFirst { it == '"' || it == '\'' }
+            return if (quoteIdx > 0 && inner[quoteIdx - 1].isWhitespace()) {
+                inner.substring(0, quoteIdx).trimEnd()
+            } else {
+                inner
+            }
         }
 
         private fun closes(line: String, mark: String): Boolean {
@@ -216,7 +346,7 @@ class ReplyCard private constructor(
                     null
                 }
                 settle()
-                return ReplyCard(type, set, head, rows, raw, text)
+                return ReplyCard(type, set, head, rows, raw, text, done)
             }
 
             /** Takes the settings and the text of a card that carries text; gives back the notes after code. */

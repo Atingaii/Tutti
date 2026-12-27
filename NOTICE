@@ -24,3 +24,7 @@ https://github.com/GetStream/stream-webrtc-android
 Updates from Kettu for Android v0.0.45 by Amigoer and contributors were
 adapted for Tutti on 2026-12-27, retaining the workspace and app identity.
 https://github.com/KettuAI/android/commit/c94981d28977cc8975b57d064901aa30c79d29fa
+
+Android gallery cards, avatar caching and compaction controls from Kettu for
+Android v0.0.46 by Amigoer and contributors were adapted on 2026-12-27.
+https://github.com/KettuAI/android/commit/f687c637f3861e0ccda77dbee35c9832aa03be92

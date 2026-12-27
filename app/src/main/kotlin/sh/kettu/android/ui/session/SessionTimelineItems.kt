@@ -2223,6 +2223,8 @@ internal fun AgentReplyBlock(
     onAnnotated: () -> Unit,
     onAskSideChat: ((quote: String) -> Unit)?,
     showStreamingSpinner: Boolean = false,
+    projectPath: String = "",
+    projectRoots: List<String> = emptyList(),
 ) {
     if (entry.markdown.isBlank() && !showStreamingSpinner && entry.attachments.isEmpty()) {
         return
@@ -2230,6 +2232,7 @@ internal fun AgentReplyBlock(
     val colors = Palette.colors
     var replyQuote by remember(entry.id) { mutableStateOf<String?>(null) }
     val askSideChat by rememberUpdatedState(onAskSideChat)
+    val latestOnOpenImage by rememberUpdatedState(onOpenImage)
     val hasSideChat = onAskSideChat != null
     val passageActions = remember(entry.id, hasSideChat) {
         PassageActions(
@@ -2239,10 +2242,22 @@ internal fun AgentReplyBlock(
     }
 
     val hostState by host.state.collectAsState()
+    val hostOnline = hostState.linkVisual == HostLinkVisual.Online
     LaunchedEffect(host.id, host.isOnline, hostState.pluginRefSources.isEmpty()) {
         if (host.isOnline && hostState.pluginRefSources.isEmpty()) {
             host.refreshPluginRefs()
         }
+    }
+
+    val galleryMedia = remember(host.id, sessionId, projectPath, projectRoots, hostOnline) {
+        createSessionGalleryMedia(
+            host = host,
+            sessionId = sessionId,
+            projectPath = projectPath,
+            projectRoots = projectRoots,
+            isOnline = hostOnline,
+            onOpenImage = { image, preloadedBytes -> latestOnOpenImage(image, preloadedBytes) },
+        )
     }
 
     val githubRefs = remember(entry.markdown) { extractGitHubReferences(entry.markdown) }
@@ -2269,6 +2284,7 @@ internal fun AgentReplyBlock(
                     onLinkClick = onLinkClick,
                     onShellCommand = onShellCommand,
                     streaming = entry.streaming,
+                    galleryMedia = galleryMedia,
                 )
             }
         }
@@ -3159,14 +3175,16 @@ internal fun TakeoverDivider(
 internal fun CompactionCard(entry: CompactionEntry) {
     val colors = Palette.colors
     var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
+    val isFailed = entry.status == "failed"
+    val label = compactionEntryLabel(status = entry.status, trigger = entry.trigger)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.subtle)
-            .border(0.5.dp, colors.line, RoundedCornerShape(12.dp))
+            .background(if (isFailed) colors.dangerTint else colors.subtle)
+            .border(0.5.dp, if (isFailed) colors.dangerBorder else colors.line, RoundedCornerShape(12.dp))
             .clickable(enabled = entry.summary.isNotBlank()) { expanded = !expanded }
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -3175,11 +3193,15 @@ internal fun CompactionCard(entry: CompactionEntry) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            KettuIconView(icon = KettuIcon.Compact, size = 15.dp, tint = colors.ink2)
+            KettuIconView(
+                icon = KettuIcon.Compact,
+                size = 15.dp,
+                tint = if (isFailed) colors.dangerStrong else colors.ink2,
+            )
             Text(
-                text = if (entry.status == "running") KettuStrings.t("Compacting context…") else KettuStrings.t("Context compacted"),
+                text = label,
                 style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
-                color = colors.ink,
+                color = if (isFailed) colors.dangerStrong else colors.ink,
                 modifier = Modifier.weight(1f),
             )
             if (entry.summary.isNotBlank()) {
@@ -3193,6 +3215,33 @@ internal fun CompactionCard(entry: CompactionEntry) {
         AnimatedVisibility(visible = expanded && entry.summary.isNotBlank()) {
             KettuMarkdown(markdown = entry.summary, modifier = Modifier.fillMaxWidth())
         }
+    }
+}
+
+private fun compactionEntryLabel(status: String, trigger: String?): String = when (trigger) {
+    "idle" -> when (status) {
+        "in_progress", "running" -> KettuStrings.t("Compacting context automatically while idle…")
+        "failed" -> KettuStrings.t("Couldn't compact the context automatically while idle")
+        "cancelled" -> KettuStrings.t("Automatic compaction while idle cancelled")
+        else -> KettuStrings.t("Context compacted automatically while idle")
+    }
+    "threshold" -> when (status) {
+        "in_progress", "running" -> KettuStrings.t("Context reached threshold, compacting automatically…")
+        "failed" -> KettuStrings.t("Couldn't compact the context automatically at threshold")
+        "cancelled" -> KettuStrings.t("Automatic compaction at threshold cancelled")
+        else -> KettuStrings.t("Context compacted automatically at threshold")
+    }
+    "user" -> when (status) {
+        "in_progress", "running" -> KettuStrings.t("Compacting context…")
+        "failed" -> KettuStrings.t("Couldn't compact the context")
+        "cancelled" -> KettuStrings.t("Compaction cancelled")
+        else -> KettuStrings.t("Context compacted at your request")
+    }
+    else -> when (status) {
+        "in_progress", "running" -> KettuStrings.t("Compacting context…")
+        "failed" -> KettuStrings.t("Couldn't compact the context")
+        "cancelled" -> KettuStrings.t("Compaction cancelled")
+        else -> KettuStrings.t("Context compacted")
     }
 }
 

@@ -23,6 +23,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import java.security.MessageDigest
+import java.util.Base64
 import sh.kettu.kit.core.jsonObjNullable
 import sh.kettu.kit.core.str
 import sh.kettu.kit.core.strVal
@@ -250,10 +252,85 @@ sealed class BotAvatar {
             is Preset, is Monogram, is Unknown -> null
         }?.takeIf { it.isNotBlank() }
 
+    /** Every image file this avatar is drawn from. */
+    val assetFiles: Set<String>
+        get() = setOfNotNull(imageFile)
+
     companion object {
+        /** Largest decoded avatar image accepted (4 MiB). */
+        const val MAX_IMAGE_BYTES: Int = 4 * 1024 * 1024
+
         /** Computed on access to avoid initializing `BotAvatar.Preset` during `BotAvatar.<clinit>`. */
         val DEFAULT: BotAvatar
             get() = Preset(BotAvatarPreset.Fox, BotAvatarPalette.FOX)
+
+        /**
+         * Whether the host named [file] after its content (`avatar.<12 hex digits>.png`), so a
+         * copy under that name is never out of date. An avatar set on an older host keeps a fixed
+         * name such as `avatar.png`, whatever picture is behind it.
+         */
+        fun isNamedByContent(file: String): Boolean = digest(file) != null
+
+        /**
+         * Whether [data] can be kept as [file]. The host answers with the avatar a Bot has now,
+         * whichever file was asked for, so a read that crosses a change brings another picture
+         * than the name's.
+         */
+        fun isContent(data: ByteArray, file: String): Boolean {
+            val expected = digest(file) ?: return true
+            return sha256Prefix6Hex(data) == expected
+        }
+
+        /**
+         * Extracts the raw image bytes from a `data:image/...;base64,...` URL, or null when the
+         * header is not an image data URL, the base64 payload is malformed, or the size exceeds
+         * [maxBytes].
+         */
+        fun decodeDataUrlBytes(dataUrl: String, maxBytes: Int = MAX_IMAGE_BYTES): ByteArray? {
+            val comma = dataUrl.indexOf(',')
+            if (comma < 0 || dataUrl.length > maxBytes * 3L / 2) return null
+            val header = dataUrl.substring(0, comma).lowercase(Locale.ROOT)
+            if (!header.startsWith("data:image/") || !header.endsWith(";base64")) return null
+            val payload = dataUrl.substring(comma + 1)
+            val cleaned = if (payload.any { it == '\n' || it == '\r' || it == ' ' || it == '\t' }) {
+                buildString(payload.length) {
+                    for (ch in payload) {
+                        if (ch != '\n' && ch != '\r' && ch != ' ' && ch != '\t') append(ch)
+                    }
+                }
+            } else {
+                payload
+            }
+            if (cleaned.isEmpty()) return null
+            val bytes = runCatching { Base64.getDecoder().decode(cleaned) }.getOrNull() ?: return null
+            if (bytes.isEmpty() || bytes.size > maxBytes) return null
+            return bytes
+        }
+
+        private fun digest(file: String): String? {
+            val parts = file.split('.')
+            if (parts.size < 3) return null
+            val candidate = parts[parts.size - 2]
+            if (candidate.length != 12) return null
+            for (ch in candidate) {
+                val hex = ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
+                if (!hex) return null
+            }
+            return candidate.lowercase(Locale.ROOT)
+        }
+
+        private fun sha256Prefix6Hex(data: ByteArray): String {
+            val hash = MessageDigest.getInstance("SHA-256").digest(data)
+            val sb = StringBuilder(12)
+            for (i in 0 until 6) {
+                val v = hash[i].toInt() and 0xFF
+                sb.append(HEX[v ushr 4])
+                sb.append(HEX[v and 0x0F])
+            }
+            return sb.toString()
+        }
+
+        private const val HEX = "0123456789abcdef"
     }
 }
 

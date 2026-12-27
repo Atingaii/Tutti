@@ -5769,14 +5769,19 @@ private fun MemorySearchBar(
 }
 
 @Composable
-private fun MemoryScopeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun MemoryScopeChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val colors = Palette.colors
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(if (selected) colors.primaryBg else colors.card)
             .border(0.5.dp, if (selected) colors.control else colors.line, RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
         Text(
@@ -7474,6 +7479,8 @@ fun AgentDetailScreen(
     var apiBaseUrlInput by remember(host.id, agentId) { mutableStateOf("") }
     var apiModelInput by remember(host.id, agentId) { mutableStateOf("") }
     var compactAllDraft by remember(host.id, agentId) { mutableStateOf("") }
+    var agyCompactDraft by remember(host.id, agentId) { mutableStateOf("") }
+    var fallbackHostVersion by remember(host.id) { mutableStateOf<String?>(null) }
     var providerKeyTarget by remember(host.id, agentId) { mutableStateOf<AgentProvider?>(null) }
     var providerKeyDraft by remember(host.id, agentId) { mutableStateOf("") }
 
@@ -7500,12 +7507,20 @@ fun AgentDetailScreen(
             agent = found
             val cfg = runCatching { host.client.hostSettings() }.getOrNull()
             settings = cfg
+            if (host.state.value.effectiveVersion.isNullOrBlank()) {
+                fallbackHostVersion = runCatching { host.client.hostDetails().version }.getOrNull()
+            }
             if (found != null) {
                 nameDraft = found.name
                 val hId = found.harnessId ?: found.id
                 binaryDraft = found.binaryOverride ?: cfg?.agents?.get(hId)?.binaryPath.orEmpty()
                 compact = runCatching { host.client.autoCompact(agentId) }.getOrNull()
                 compactAllDraft = compact?.all?.toString().orEmpty()
+                val agyThreshold = cfg?.agents?.get("antigravity")?.autoCompactThreshold
+                agyCompactDraft = when (agyThreshold) {
+                    is HostSettings.Harness.AutoCompactThreshold.Percent -> agyThreshold.percent.toString()
+                    else -> ""
+                }
                 if (hId.contains("claude", ignoreCase = true)) {
                     claude = runCatching { host.client.claudeSettings(agentId) }.getOrNull()
                 }
@@ -8252,6 +8267,202 @@ fun AgentDetailScreen(
                                             }.onFailure { error = it.message }
                                         }
                                     },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Post-turn threshold auto-compaction for Google Antigravity (stored in host settings).
+                val isAntigravity = harnessId == "antigravity" || a.id.substringBefore('~') == "antigravity"
+                // Workspace versions do not imply support for upstream host settings.
+                val workspaceHost = host.currentKnownHost.relay?.urls?.contains(sh.kettu.kit.account.TuttiWorkspace.ORIGIN) == true
+                val hasThreshold = settings?.agents?.get("antigravity")?.autoCompactThreshold != null
+                if (compact == null && isAntigravity && (!workspaceHost || hasThreshold)) {
+                    item {
+                        val stored = settings?.agents?.get("antigravity")?.autoCompactThreshold
+                        val hostVersion = hostUi.effectiveVersion ?: fallbackHostVersion
+                        val supportedByHost = HostSettings.Harness.AutoCompactThreshold.isSupportedByHost(
+                            hostVersion = hostVersion,
+                            currentValue = stored,
+                        )
+                        val canEdit = host.isOnline && settings != null && supportedByHost && !busy
+                        val showUnsupportedNote = !loading && !supportedByHost && (host.isOnline || !hostVersion.isNullOrBlank())
+                        val currentLabel = when (stored) {
+                            null -> KettuStrings.tf(
+                                "%lld%% (default)",
+                                HostSettings.Harness.AutoCompactThreshold.DEFAULT_PERCENT,
+                            )
+                            HostSettings.Harness.AutoCompactThreshold.Off -> KettuStrings.t("Off")
+                            is HostSettings.Harness.AutoCompactThreshold.Percent -> "${stored.percent}%"
+                        }
+
+                        fun saveAntigravityThreshold(next: HostSettings.Harness.AutoCompactThreshold?) {
+                            if (!canEdit) return
+                            busy = true
+                            error = null
+                            scope.launch {
+                                runCatching {
+                                    val updated = host.client.updateHostSettings(
+                                        HostSettingsPatch().autoCompactThreshold("antigravity", next),
+                                    )
+                                    settings = updated
+                                    host.applyHostSettings(updated)
+                                    val saved = updated.agents["antigravity"]?.autoCompactThreshold
+                                    agyCompactDraft = when (saved) {
+                                        is HostSettings.Harness.AutoCompactThreshold.Percent -> saved.percent.toString()
+                                        else -> ""
+                                    }
+                                    app.showToast(KettuStrings.t("Auto-compact saved"))
+                                }.onFailure { err ->
+                                    error = err.message ?: KettuStrings.t("Could not save setting")
+                                }
+                                busy = false
+                            }
+                        }
+
+                        KettuSectionHeader(title = KettuStrings.t("Auto-compact at"))
+                        Spacer(Modifier.height(4.dp))
+                        KettuCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = KettuStrings.t("Current threshold"),
+                                    style = KettuType.facts,
+                                    color = colors.ink2,
+                                )
+                                KettuTag(
+                                    text = currentLabel,
+                                    color = if (stored == HostSettings.Harness.AutoCompactThreshold.Off) {
+                                        colors.ink3
+                                    } else {
+                                        colors.primaryInk
+                                    },
+                                    background = if (stored == HostSettings.Harness.AutoCompactThreshold.Off) {
+                                        colors.subtle
+                                    } else {
+                                        colors.primaryBg
+                                    },
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = KettuStrings.t(
+                                    "Automatically compact Google Antigravity sessions after a turn once context usage reaches this percentage (default 85%; choose Off to disable). Independent of agy's built-in compaction and the Idle sessions switch.",
+                                ),
+                                style = KettuType.facts,
+                                color = colors.ink3,
+                            )
+
+                            if (showUnsupportedNote) {
+                                Spacer(Modifier.height(8.dp))
+                                HostBanner(
+                                    text = KettuStrings.t("This computer needs Kettu 0.1.109 or later to change this."),
+                                    tone = "warn",
+                                )
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .alpha(if (canEdit) 1f else 0.5f),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                MemoryScopeChip(
+                                    label = KettuStrings.t("Off"),
+                                    selected = stored == HostSettings.Harness.AutoCompactThreshold.Off,
+                                    enabled = canEdit,
+                                    onClick = {
+                                        if (stored != HostSettings.Harness.AutoCompactThreshold.Off) {
+                                            saveAntigravityThreshold(HostSettings.Harness.AutoCompactThreshold.Off)
+                                        }
+                                    },
+                                )
+                                HostSettings.Harness.AutoCompactThreshold.presetPercents.forEach { pct ->
+                                    val selected = when (stored) {
+                                        null -> pct == HostSettings.Harness.AutoCompactThreshold.DEFAULT_PERCENT
+                                        is HostSettings.Harness.AutoCompactThreshold.Percent -> stored.percent == pct
+                                        HostSettings.Harness.AutoCompactThreshold.Off -> false
+                                    }
+                                    MemoryScopeChip(
+                                        label = "$pct%",
+                                        selected = selected,
+                                        enabled = canEdit,
+                                        onClick = {
+                                            if (!selected) {
+                                                saveAntigravityThreshold(HostSettings.Harness.AutoCompactThreshold.Percent(pct))
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = KettuStrings.tf(
+                                    "Unit: %@ (range %lld–%lld)",
+                                    localizedCompactUnit("percent"),
+                                    HostSettings.Harness.AutoCompactThreshold.MIN_PERCENT,
+                                    HostSettings.Harness.AutoCompactThreshold.MAX_PERCENT,
+                                ),
+                                style = KettuType.facts,
+                                color = colors.ink3,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(if (canEdit) 1f else 0.5f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                HostTextField(
+                                    value = agyCompactDraft,
+                                    onValueChange = { agyCompactDraft = it.filter { ch -> ch.isDigit() } },
+                                    placeholder = KettuStrings.t("Custom percent (10–100, blank = 85% default)"),
+                                    mono = true,
+                                    enabled = canEdit,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                KettuButton(
+                                    text = KettuStrings.t("Save"),
+                                    compact = true,
+                                    enabled = canEdit,
+                                    onClick = {
+                                        val trimmed = agyCompactDraft.trim()
+                                        if (trimmed.isEmpty()) {
+                                            saveAntigravityThreshold(null)
+                                            return@KettuButton
+                                        }
+                                        val num = trimmed.toIntOrNull()
+                                        if (num == null ||
+                                            num !in HostSettings.Harness.AutoCompactThreshold.MIN_PERCENT..HostSettings.Harness.AutoCompactThreshold.MAX_PERCENT
+                                        ) {
+                                            error = KettuStrings.tf(
+                                                "Value must be between %lld and %lld",
+                                                HostSettings.Harness.AutoCompactThreshold.MIN_PERCENT,
+                                                HostSettings.Harness.AutoCompactThreshold.MAX_PERCENT,
+                                            )
+                                            return@KettuButton
+                                        }
+                                        saveAntigravityThreshold(HostSettings.Harness.AutoCompactThreshold.Percent(num))
+                                    },
+                                )
+                            }
+
+                            if (stored != null) {
+                                Spacer(Modifier.height(6.dp))
+                                KettuButton(
+                                    text = KettuStrings.t("Reset to default"),
+                                    style = KettuButtonStyle.Ghost,
+                                    compact = true,
+                                    enabled = canEdit,
+                                    onClick = { saveAntigravityThreshold(null) },
                                 )
                             }
                         }
@@ -9311,6 +9522,147 @@ private fun HostSettingsHostContent(
                                                     key = "idleSessions",
                                                     patch = HostSettingsPatch().idleSessions(nextIdle),
                                                     optimistic = { cur -> cur.copy(idleSessions = nextIdle) },
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Idle session auto-compaction (gated on host support).
+                            idle.compact?.let { compactOn ->
+                                Spacer(Modifier.height(12.dp))
+                                HostCardDivider(startIndent = 0.dp)
+                                Spacer(Modifier.height(12.dp))
+                                HostSwitchRow(
+                                    title = KettuStrings.t("Compact context while idle"),
+                                    subtitle = KettuStrings.t(
+                                        "Automatically compact idle sessions before their prompt cache expires to trim context without cold-cache resend costs.",
+                                    ),
+                                    checked = compactOn,
+                                    enabled = isOnline,
+                                    onCheckedChange = { on ->
+                                        savePatch(
+                                            key = "idleSessions.compact",
+                                            patch = HostSettingsPatch().idleCompact(on),
+                                            optimistic = { cur ->
+                                                cur.copy(idleSessions = cur.idleSessions?.copy(compact = on))
+                                            },
+                                        )
+                                    },
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = KettuStrings.t(
+                                        "Currently supported for Claude Code (1-hour prompt caches by default; 5-minute short caches are skipped unless enabled below). Google Antigravity threshold auto-compaction is configured on its own agent page and is unaffected.",
+                                    ),
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                )
+
+                                if (compactOn) {
+                                    idle.compactMinPercent?.let { minPercent ->
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(
+                                            text = KettuStrings.t("Minimum context usage"),
+                                            style = KettuType.facts,
+                                            color = colors.ink2,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = KettuStrings.t(
+                                                "Only compact idle sessions once context usage reaches this percentage of the window.",
+                                            ),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .alpha(if (isOnline) 1f else 0.5f),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            HostSettings.IdleSessions.compactMinPercents.forEach { pct ->
+                                                MemoryScopeChip(
+                                                    label = "$pct%",
+                                                    selected = minPercent == pct,
+                                                    enabled = isOnline,
+                                                    onClick = {
+                                                        if (!isOnline || minPercent == pct) return@MemoryScopeChip
+                                                        savePatch(
+                                                            key = "idleSessions.compactMinPercent",
+                                                            patch = HostSettingsPatch().idleCompactMinPercent(pct),
+                                                            optimistic = { cur ->
+                                                                cur.copy(idleSessions = cur.idleSessions?.copy(compactMinPercent = pct))
+                                                            },
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    idle.compactLeadMinutes?.let { leadMinutes ->
+                                        Spacer(Modifier.height(12.dp))
+                                        Text(
+                                            text = KettuStrings.t("Compact before cache expires"),
+                                            style = KettuType.facts,
+                                            color = colors.ink2,
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = KettuStrings.t(
+                                                "How early before prompt cache expiration to run idle compaction.",
+                                            ),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .alpha(if (isOnline) 1f else 0.5f),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            HostSettings.IdleSessions.compactLeadMinutesOptions.forEach { mins ->
+                                                MemoryScopeChip(
+                                                    label = KettuStrings.tf("%lld min", mins),
+                                                    selected = leadMinutes == mins,
+                                                    enabled = isOnline,
+                                                    onClick = {
+                                                        if (!isOnline || leadMinutes == mins) return@MemoryScopeChip
+                                                        savePatch(
+                                                            key = "idleSessions.compactLeadMinutes",
+                                                            patch = HostSettingsPatch().idleCompactLeadMinutes(mins),
+                                                            optimistic = { cur ->
+                                                                cur.copy(idleSessions = cur.idleSessions?.copy(compactLeadMinutes = mins))
+                                                            },
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    idle.compactShortCache?.let { shortCache ->
+                                        Spacer(Modifier.height(12.dp))
+                                        HostSwitchRow(
+                                            title = KettuStrings.t("Include 5-minute short caches"),
+                                            subtitle = KettuStrings.t(
+                                                "Also compact sessions using a 5-minute prompt cache. Off by default because short caches expire quickly.",
+                                            ),
+                                            checked = shortCache,
+                                            enabled = isOnline,
+                                            onCheckedChange = { on ->
+                                                savePatch(
+                                                    key = "idleSessions.compactShortCache",
+                                                    patch = HostSettingsPatch().idleCompactShortCache(on),
+                                                    optimistic = { cur ->
+                                                        cur.copy(idleSessions = cur.idleSessions?.copy(compactShortCache = on))
+                                                    },
                                                 )
                                             },
                                         )

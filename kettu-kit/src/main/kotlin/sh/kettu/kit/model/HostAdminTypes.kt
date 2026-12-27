@@ -7,6 +7,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
+import kotlinx.serialization.descriptors.nullable
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonArray
@@ -16,10 +17,12 @@ import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.core.arr
@@ -179,26 +182,36 @@ data class HostSettings(
         }
     }
 
-    /** 空闲会话进程释放设置。 */
+    /** Idle session process release and auto-compaction settings. */
     @Serializable
     data class IdleSessions(
-        /** `auto`、`custom` 或 `never`。 */
+        /** `auto`, `custom`, or `never`. */
         val release: String,
-        /** 离开视野后多少分钟释放（1, 5, 15, 30, 60）。 */
+        /** Minutes out of view before releasing (1, 5, 15, 30, 60). */
         val outOfView: Int,
-        /** 留在视野内闲置多少分钟释放（5, 15, 30, 60）。 */
+        /** Minutes idle in view before releasing (5, 15, 30, 60). */
         val inView: Int,
-        /** 最多保留的空闲进程数（1, 2, 3, 5）；null 表示不限制。 */
+        /** Max idle processes to keep (1, 2, 3, 5); null means unlimited. */
         val limit: Int? = null,
+        /** Whether to automatically compact idle sessions before their prompt cache expires; null on older hosts. */
+        val compact: Boolean? = null,
+        /** Minimum context usage percent (30..90) required before idle compaction runs; null on older hosts. */
+        val compactMinPercent: Int? = null,
+        /** Minutes before prompt cache expiry (2, 5, 10, 15) to trigger idle compaction; null on older hosts. */
+        val compactLeadMinutes: Int? = null,
+        /** Whether 5-minute short caches are eligible for idle compaction; null on older hosts. */
+        val compactShortCache: Boolean? = null,
     ) {
         companion object {
             val outOfViewMinutes = listOf(1, 5, 15, 30, 60)
             val inViewMinutes = listOf(5, 15, 30, 60)
             val limits: List<Int?> = listOf(null, 1, 2, 3, 5)
+            val compactMinPercents = listOf(30, 40, 50, 60, 70, 80, 90)
+            val compactLeadMinutesOptions = listOf(2, 5, 10, 15)
         }
     }
 
-    /** 单个 Harness 在主机上的二进制路径、配置目录与开关。 */
+    /** Per-harness binary path, config folder, flags, and host-managed settings. */
     @Serializable
     data class Harness(
         val binaryPath: String? = null,
@@ -206,9 +219,45 @@ data class HostSettings(
         val hidden: Boolean? = null,
         val enabled: Boolean? = null,
         val uninstalled: Boolean? = null,
-        /** Kettu 自行安装的 Harness 是否自动更新；null 视为开启。 */
+        /** Whether Kettu-managed harness updates install automatically; null means enabled. */
         val autoUpdate: Boolean? = null,
-    )
+        /**
+         * Post-turn threshold auto-compaction setting for harnesses configured in Kettu host settings
+         * (e.g. Google Antigravity): `Off` (`false`), `Percent(10..100)`, or `null` (default 85%).
+         */
+        @Serializable(with = NullableAutoCompactThresholdSerializer::class)
+        val autoCompactThreshold: AutoCompactThreshold? = null,
+    ) {
+        /** Typed representation of `settings.agents[harnessId].autoCompactThreshold`. */
+        @Serializable(with = AutoCompactThresholdSerializer::class)
+        sealed class AutoCompactThreshold {
+            data object Off : AutoCompactThreshold()
+            data class Percent(val percent: Int) : AutoCompactThreshold()
+
+            companion object {
+                const val DEFAULT_PERCENT = 85
+                const val MIN_PERCENT = 10
+                const val MAX_PERCENT = 100
+                const val MIN_HOST_VERSION = "0.1.109"
+                val presetPercents = listOf(50, 60, 70, 75, 80, 85, 90, 95)
+
+                /**
+                 * Returns true when the connected host supports writing `autoCompactThreshold`:
+                 * dev build (`0.0.0`), version >= `0.1.109`, or a non-null value already reported.
+                 */
+                fun isSupportedByHost(
+                    hostVersion: String?,
+                    currentValue: AutoCompactThreshold? = null,
+                ): Boolean {
+                    if (currentValue != null) return true
+                    val trimmed = hostVersion?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+                    val core = trimmed.removePrefix("v").removePrefix("V").substringBefore('-')
+                    if (core == "0.0.0") return true
+                    return FleetUpdateCoordinator.compareVersions(core, MIN_HOST_VERSION) >= 0
+                }
+            }
+        }
+    }
 
     /** 用户在默认 Agent 之外额外添加的多账号 Agent 实例。 */
     @Serializable
@@ -403,6 +452,69 @@ data class HostSettings(
     }
 }
 
+private fun parseAutoCompactThreshold(element: JsonElement): HostSettings.Harness.AutoCompactThreshold? {
+    val prim = element as? JsonPrimitive ?: return null
+    if (prim is JsonNull || prim.isString) return null
+    prim.booleanOrNull?.let { flag ->
+        return if (!flag) HostSettings.Harness.AutoCompactThreshold.Off else null
+    }
+    val whole = prim.longOrNull
+        ?: prim.doubleOrNull
+            ?.takeIf {
+                it.isFinite() &&
+                    floor(it) == it &&
+                    it >= Long.MIN_VALUE.toDouble() &&
+                    it <= Long.MAX_VALUE.toDouble()
+            }
+            ?.toLong()
+        ?: return null
+    if (whole < HostSettings.Harness.AutoCompactThreshold.MIN_PERCENT.toLong() ||
+        whole > HostSettings.Harness.AutoCompactThreshold.MAX_PERCENT.toLong()
+    ) {
+        return null
+    }
+    return HostSettings.Harness.AutoCompactThreshold.Percent(whole.toInt())
+}
+
+private fun encodeAutoCompactThreshold(value: HostSettings.Harness.AutoCompactThreshold?): JsonElement = when (value) {
+    null -> JsonNull
+    HostSettings.Harness.AutoCompactThreshold.Off -> JsonPrimitive(false)
+    is HostSettings.Harness.AutoCompactThreshold.Percent -> JsonPrimitive(value.percent)
+}
+
+private object AutoCompactThresholdSerializer : KSerializer<HostSettings.Harness.AutoCompactThreshold> {
+    override val descriptor = buildClassSerialDescriptor("HostSettings.Harness.AutoCompactThreshold")
+
+    override fun serialize(encoder: Encoder, value: HostSettings.Harness.AutoCompactThreshold) {
+        val jsonEncoder = encoder as? JsonEncoder
+            ?: throw SerializationException("AutoCompactThreshold only supports JSON encoding")
+        jsonEncoder.encodeJsonElement(encodeAutoCompactThreshold(value))
+    }
+
+    override fun deserialize(decoder: Decoder): HostSettings.Harness.AutoCompactThreshold {
+        val jsonDecoder = decoder as? JsonDecoder
+            ?: throw SerializationException("AutoCompactThreshold only supports JSON decoding")
+        return parseAutoCompactThreshold(jsonDecoder.decodeJsonElement())
+            ?: throw SerializationException("Invalid AutoCompactThreshold value")
+    }
+}
+
+private object NullableAutoCompactThresholdSerializer : KSerializer<HostSettings.Harness.AutoCompactThreshold?> {
+    override val descriptor = buildClassSerialDescriptor("HostSettings.Harness.AutoCompactThreshold").nullable
+
+    override fun serialize(encoder: Encoder, value: HostSettings.Harness.AutoCompactThreshold?) {
+        val jsonEncoder = encoder as? JsonEncoder
+            ?: throw SerializationException("AutoCompactThreshold only supports JSON encoding")
+        jsonEncoder.encodeJsonElement(encodeAutoCompactThreshold(value))
+    }
+
+    override fun deserialize(decoder: Decoder): HostSettings.Harness.AutoCompactThreshold? {
+        val jsonDecoder = decoder as? JsonDecoder
+            ?: throw SerializationException("AutoCompactThreshold only supports JSON decoding")
+        return parseAutoCompactThreshold(jsonDecoder.decodeJsonElement())
+    }
+}
+
 private object HostSettingsComputerUseSerializer : KSerializer<HostSettings.ComputerUse> {
     override val descriptor = buildClassSerialDescriptor("HostSettings.ComputerUse")
 
@@ -540,7 +652,16 @@ data class HostSettingsPatch(
         setting("general", buildJsonObject { put("defaultAgent", agentId?.let { JsonPrimitive(it) } ?: JsonNull) })
 
     fun autoUpdate(harnessId: String, on: Boolean): HostSettingsPatch =
-        setting("agents", buildJsonObject { put(harnessId, buildJsonObject { put("autoUpdate", on) }) })
+        agent(harnessId, buildJsonObject { put("autoUpdate", on) })
+
+    /** Partial patch for `agents.<harnessId>.autoCompactThreshold` (`false`, `10..100`, or `null` for default). */
+    fun autoCompactThreshold(
+        harnessId: String,
+        value: HostSettings.Harness.AutoCompactThreshold?,
+    ): HostSettingsPatch = agent(
+        harnessId,
+        buildJsonObject { put("autoCompactThreshold", encodeAutoCompactThreshold(value)) },
+    )
 
     fun idleSessions(idle: HostSettings.IdleSessions): HostSettingsPatch =
         setting(
@@ -550,8 +671,28 @@ data class HostSettingsPatch(
                 put("outOfView", idle.outOfView)
                 put("inView", idle.inView)
                 put("limit", idle.limit?.let { JsonPrimitive(it) } ?: JsonNull)
+                idle.compact?.let { put("compact", it) }
+                idle.compactMinPercent?.let { put("compactMinPercent", it) }
+                idle.compactLeadMinutes?.let { put("compactLeadMinutes", it) }
+                idle.compactShortCache?.let { put("compactShortCache", it) }
             },
         )
+
+    /** Partial patch for `idleSessions.compact`. */
+    fun idleCompact(on: Boolean): HostSettingsPatch =
+        setting("idleSessions", buildJsonObject { put("compact", on) })
+
+    /** Partial patch for `idleSessions.compactMinPercent`. */
+    fun idleCompactMinPercent(percent: Int): HostSettingsPatch =
+        setting("idleSessions", buildJsonObject { put("compactMinPercent", percent) })
+
+    /** Partial patch for `idleSessions.compactLeadMinutes`. */
+    fun idleCompactLeadMinutes(minutes: Int): HostSettingsPatch =
+        setting("idleSessions", buildJsonObject { put("compactLeadMinutes", minutes) })
+
+    /** Partial patch for `idleSessions.compactShortCache`. */
+    fun idleCompactShortCache(on: Boolean): HostSettingsPatch =
+        setting("idleSessions", buildJsonObject { put("compactShortCache", on) })
 
     fun maxWorkingSteps(count: Int): HostSettingsPatch =
         setting("workflow", buildJsonObject { put("maxWorkingSteps", count) })
@@ -691,6 +832,11 @@ data class HostSettingsPatch(
                 )
             },
         )
+
+    private fun agent(harnessId: String, value: JsonObject): HostSettingsPatch {
+        val current = (json["agents"] as? JsonObject)?.get(harnessId) as? JsonObject ?: JsonObject(emptyMap())
+        return setting("agents", buildJsonObject { put(harnessId, current.mergingChanges(value)) })
+    }
 
     private fun remote(value: JsonObject): HostSettingsPatch = setting("remote", value)
 

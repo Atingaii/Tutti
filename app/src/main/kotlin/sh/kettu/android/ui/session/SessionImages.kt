@@ -7,12 +7,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.ui.common.ReplyGalleryMedia
 import cn.sparkon.tutti.ui.common.ViewerImage
+import cn.sparkon.tutti.ui.common.loadRemoteMediaImageBytes
 import sh.kettu.kit.client.blob
 import sh.kettu.kit.client.readAttachment
 import sh.kettu.kit.model.Attachment
 import sh.kettu.kit.model.ContentRef
 import sh.kettu.kit.model.FilePath
+import sh.kettu.kit.model.LocalFileLink
+import sh.kettu.kit.model.MediaReferences
+import sh.kettu.kit.model.ReplyCard
+import sh.kettu.kit.model.SideChatEntry
 import sh.kettu.kit.model.ThreadEntry
 import sh.kettu.kit.model.ToolContent
 import sh.kettu.kit.model.ToolEntry
@@ -79,6 +85,20 @@ internal sealed class ConversationImage {
         override val title: String get() = attachment.name
 
         override fun previewBytes(): ByteArray? = decodeImageDataUrl(attachment.thumb)
+    }
+
+    /** A local image referenced by a `ui gallery` reply card and loaded via host `media.read`. */
+    data class RemoteMedia(
+        val path: String,
+        override val title: String?,
+    ) : ConversationImage() {
+        override val stableKey: String
+            get() = "remote-media:${MediaReferences.sameFile(path)}"
+
+        override val mimeType: String?
+            get() = inferImageMimeType(MediaReferences.displayName(path))
+
+        override fun previewBytes(): ByteArray? = null
     }
 }
 
@@ -182,6 +202,20 @@ internal fun conversationImages(
                 }
             }
             is ThreadEntry.Agent -> {
+                ReplyCard.galleryItemsInMarkdown(
+                    markdown = entry.entry.markdown,
+                    streaming = entry.entry.streaming,
+                ).forEach { item ->
+                    if (LocalFileLink.isLocalTarget(item.path)) {
+                        add(
+                            ConversationImage.RemoteMedia(
+                                path = item.path,
+                                title = item.caption.takeIf { it.isNotBlank() }
+                                    ?: MediaReferences.displayName(item.path),
+                            ),
+                        )
+                    }
+                }
                 entry.entry.attachments.forEach { ref ->
                     when (ref) {
                         is ContentRef.Image -> add(ConversationImage.Inline(ref))
@@ -219,6 +253,50 @@ internal fun buildViewerGallery(
     loadBytes: suspend (ConversationImage) -> ByteArray,
 ): Pair<List<ViewerImage>, Int> {
     val all = conversationImages(entries, expandedTools)
+    val match = all.indexOfFirst { it.stableKey == picked.stableKey }
+    val shown = if (match >= 0) all else listOf(picked)
+    val startIndex = match.coerceAtLeast(0)
+    val viewerImages = shown.map { item ->
+        ViewerImage(
+            id = item.stableKey,
+            mimeType = item.mimeType,
+            title = item.title,
+            bytes = if (item.stableKey == picked.stableKey) preloadedFullBytes else null,
+            previewBytes = item.previewBytes(),
+            load = { loadBytes(item) },
+        )
+    }
+    return viewerImages to startIndex
+}
+
+/**
+ * Builds the [ViewerImage] list and starting page index when the user taps [picked] inside a
+ * side-chat gallery card, allowing left/right swiping across all gallery images in [entries].
+ */
+internal fun buildSideChatViewerGallery(
+    entries: List<SideChatEntry>,
+    picked: ConversationImage,
+    preloadedFullBytes: ByteArray?,
+    loadBytes: suspend (ConversationImage) -> ByteArray,
+): Pair<List<ViewerImage>, Int> {
+    val all = buildList {
+        for (entry in entries) {
+            ReplyCard.galleryItemsInMarkdown(
+                markdown = entry.answer,
+                streaming = entry.status == SideChatEntry.Status.ANSWERING,
+            ).forEach { item ->
+                if (LocalFileLink.isLocalTarget(item.path)) {
+                    add(
+                        ConversationImage.RemoteMedia(
+                            path = item.path,
+                            title = item.caption.takeIf { it.isNotBlank() }
+                                ?: MediaReferences.displayName(item.path),
+                        ),
+                    )
+                }
+            }
+        }
+    }.distinctBy { it.stableKey }
     val match = all.indexOfFirst { it.stableKey == picked.stableKey }
     val shown = if (match >= 0) all else listOf(picked)
     val startIndex = match.coerceAtLeast(0)
@@ -285,13 +363,113 @@ internal fun imageBlobCacheKey(hostId: String, sessionId: String, blobHash: Stri
 internal fun attachmentReadCacheKey(hostId: String, attachmentId: String): String =
     "$hostId:att:$attachmentId"
 
-/** Reads a [ConversationImage]'s full bytes from inline data, cache, `sessions.blob`, or `attachments.read`. */
+internal fun remoteMediaCacheKey(
+    hostId: String,
+    sessionId: String,
+    projectPath: String,
+    path: String,
+): String = "$hostId:$sessionId:media:$projectPath:${MediaReferences.sameFile(path)}"
+
+/**
+ * Resolves a gallery `File` path into the `(projectPath, mediaPath)` pair sent to host `media.read`.
+ * Paths inside one of [projectRoots] resolve to that root + project-relative path; out-of-project
+ * absolute paths and `file:` URIs stay intact so `readMediaWithFallback` authorizes them via session.
+ */
+internal fun resolveGalleryMediaTarget(
+    rawPath: String,
+    defaultProjectPath: String,
+    projectRoots: List<String> = emptyList(),
+): Pair<String, String> {
+    val trimmed = rawPath.trim()
+    val roots = LocalFileLink.normalizeProjectRoots(
+        buildList {
+            if (defaultProjectPath.isNotBlank()) add(defaultProjectPath)
+            addAll(projectRoots)
+        },
+    )
+    if (roots.isNotEmpty() && trimmed.isNotEmpty()) {
+        val resolved = if (LocalFileLink.isFileUri(trimmed)) {
+            LocalFileLink.resolveProjectPath(raw = trimmed, projectRoots = roots)
+        } else {
+            LocalFileLink.resolveFileSystemPath(rawPath = trimmed, projectRoots = roots)
+        }
+        if (resolved != null) {
+            return resolved.root to resolved.relativePath
+        }
+    }
+    val fallbackProject = roots.firstOrNull() ?: defaultProjectPath.trim()
+    return fallbackProject to trimmed
+}
+
+/** Builds a [ReplyGalleryMedia] adapter backed by host `media.read` and [sessionBlobCache]. */
+internal fun createSessionGalleryMedia(
+    host: HostModel,
+    sessionId: String,
+    projectPath: String,
+    projectRoots: List<String> = emptyList(),
+    isOnline: Boolean,
+    cache: SessionBlobCache = sessionBlobCache,
+    onOpenImage: (ConversationImage, ByteArray?) -> Unit,
+): ReplyGalleryMedia {
+    val normalizedDefaultProject = projectPath.trim()
+    return ReplyGalleryMedia(
+        cacheScopeKey = "${host.id}:$sessionId:$normalizedDefaultProject",
+        isOnline = isOnline,
+        peekCached = { path ->
+            val (targetProject, targetPath) = resolveGalleryMediaTarget(
+                rawPath = path,
+                defaultProjectPath = normalizedDefaultProject,
+                projectRoots = projectRoots,
+            )
+            cache.get(remoteMediaCacheKey(host.id, sessionId, targetProject, targetPath))
+        },
+        loadImage = { path ->
+            val image = ConversationImage.RemoteMedia(
+                path = path,
+                title = MediaReferences.displayName(path),
+            )
+            loadConversationImageBytes(
+                host = host,
+                sessionId = sessionId,
+                image = image,
+                projectPath = normalizedDefaultProject,
+                projectRoots = projectRoots,
+                cache = cache,
+            )
+        },
+        onOpenImage = { item, preloadedBytes ->
+            val image = ConversationImage.RemoteMedia(
+                path = item.path,
+                title = item.caption.takeIf { it.isNotBlank() } ?: MediaReferences.displayName(item.path),
+            )
+            onOpenImage(image, preloadedBytes)
+        },
+    )
+}
+
+/** Reads a [ConversationImage]'s full bytes from inline data, cache, `sessions.blob`, `attachments.read`, or `media.read`. */
 internal suspend fun loadConversationImageBytes(
     host: HostModel,
     sessionId: String,
     image: ConversationImage,
+    projectPath: String = "",
+    projectRoots: List<String> = emptyList(),
     cache: SessionBlobCache = sessionBlobCache,
 ): ByteArray = when (image) {
+    is ConversationImage.RemoteMedia -> {
+        val (targetProject, targetPath) = resolveGalleryMediaTarget(
+            rawPath = image.path,
+            defaultProjectPath = projectPath,
+            projectRoots = projectRoots,
+        )
+        val key = remoteMediaCacheKey(host.id, sessionId, targetProject, targetPath)
+        cache.get(key) ?: loadRemoteMediaImageBytes(
+            host = host,
+            projectPath = targetProject,
+            path = targetPath,
+            sessionId = sessionId.takeIf { it.isNotBlank() },
+        ).also { cache.put(key, it) }
+    }
     is ConversationImage.Inline -> {
         val rawInline = image.ref.data?.trim()?.takeIf { it.isNotEmpty() }
         val decodedInline = rawInline?.let {

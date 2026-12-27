@@ -129,27 +129,18 @@
   min-height: calc(20 * var(--rc-px));
   margin-bottom: calc(14 * var(--rc-px));
 }
-/* Keep a visible count in the normal flow so it cannot cover the card's first row. */
-.rc-head[data-bare]:has(> .rc-head-aside:empty) {
-  position: absolute;
-  z-index: 3;
-  top: calc(14 * var(--rc-px));
-  right: var(--rc-pad);
-  min-height: 0;
-  margin: 0;
+.rc-head[data-bare]:has(> .rc-head-aside:empty:last-child) {
+  display: none;
 }
 .rc[data-card='stats'] > .rc-head {
   margin-bottom: calc(10 * var(--rc-px));
-}
-.rc[data-card='stats'] > .rc-head[data-bare] {
-  top: calc(8 * var(--rc-px));
-  right: calc(8 * var(--rc-px));
 }
 .rc-head > h4 {
   flex: 1;
   min-width: 0;
   font-size: calc(14 * var(--rc-px));
   line-height: calc(20 * var(--rc-px));
+  overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 .rc-head[data-bare] > h4 {
@@ -179,34 +170,54 @@
 .rc-head > .rc-more {
   margin: 0;
 }
-/* The tools stand where the count was, over it, so they take no room of the title. */
+/* Reserve the larger of the count and the controls even before hover. Neither a long
+   title nor the first row of an untitled card should move or sit under the buttons. */
 .rc-tools {
-  position: absolute;
-  z-index: 3;
-  top: calc(-3 * var(--rc-px));
-  right: calc(-5 * var(--rc-px));
   display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
   gap: 1px;
-  padding-inline-start: calc(10 * var(--rc-px));
-  background: var(--bg-surface);
-  opacity: 0;
+  max-width: 100%;
+  margin-block: calc(-3 * var(--rc-px));
+  margin-inline-start: auto;
   transition: opacity var(--duration-xs) ease;
 }
-.rc-head[data-bare] > .rc-tools {
-  padding: 0;
-  border-radius: calc(8 * var(--rc-r));
+.rc-tools > .rc-from {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.rc:is(:hover, :focus-within) > .rc-head > .rc-tools {
-  opacity: 1;
+.rc-head:has(> .rc-tools) {
+  flex-wrap: wrap;
 }
-.rc:is(:hover, :focus-within) > .rc-head > .rc-head-aside:has(~ .rc-tools) {
-  opacity: 0;
+.rc-head[data-bare]:has(> .rc-head-aside:empty) {
+  margin-bottom: calc(6 * var(--rc-px));
 }
-@media (hover: none) {
+@media (hover: hover) {
+  .rc-head:has(> .rc-tools) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .rc-head > .rc-head-aside:has(~ .rc-tools),
+  .rc-head > .rc-tools {
+    grid-area: 1 / 2;
+    justify-self: end;
+    align-self: start;
+    max-width: 45cqi;
+  }
+  .rc-head[data-bare] > :is(.rc-tools, .rc-head-aside:has(~ .rc-tools)) {
+    grid-column: 1 / -1;
+    max-width: 100%;
+  }
   .rc-tools {
-    position: static;
-    margin-block: calc(-3 * var(--rc-px));
+    opacity: 0;
+  }
+  .rc:is(:hover, :focus-within) > .rc-head > .rc-tools {
     opacity: 1;
+  }
+  .rc:is(:hover, :focus-within) > .rc-head > .rc-head-aside:has(~ .rc-tools) {
+    opacity: 0;
   }
 }
 .rc-note {
@@ -1037,6 +1048,7 @@
   color: var(--danger);
 }
 .rc-checks {
+  margin-inline: calc(-10 * var(--rc-px));
   margin-bottom: calc(-10 * var(--rc-px));
 }
 .rc-checks + .rc-more {
@@ -1047,6 +1059,7 @@
 }
 .rc-check {
   display: grid;
+  margin-inline: 0;
   grid-template-columns: calc(16 * var(--rc-px)) minmax(0, 1fr);
   gap: calc(11 * var(--rc-px));
   padding-block: calc(11 * var(--rc-px));
@@ -1058,8 +1071,10 @@
 .rc-sum > em {
   min-width: 0;
   height: auto;
+  overflow: visible;
   overflow-wrap: anywhere;
   text-align: end;
+  text-overflow: clip;
   white-space: normal;
 }
 .rc-check > div {
@@ -1072,7 +1087,7 @@
   margin-top: calc(-11 * var(--rc-px));
   background: var(--border-subtle);
   content: '';
-  inset-inline: 0;
+  inset-inline: calc(10 * var(--rc-px));
 }
 .rc-check > :is(.rc-state-icon, .rc-spin) {
   align-self: start;
@@ -1145,10 +1160,16 @@
 }
 @keyframes rc-sweep {
   from {
-    translate: -100% 0;
+    opacity: 0;
+    translate: 0 0;
+  }
+  20%,
+  80% {
+    opacity: 1;
   }
   to {
-    translate: 260% 0;
+    opacity: 0;
+    translate: 150% 0;
   }
 }
 .rc-steps > li {

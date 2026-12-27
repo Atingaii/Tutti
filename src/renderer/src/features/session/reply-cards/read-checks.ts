@@ -9,8 +9,8 @@ export interface Check {
   detail: string
   /** How many checks the row stands for. */
   count: number
-  /** For a row that says "46/48": how many passed and how many did not. */
-  parts: { passed: number; lost: number } | null
+  /** A fraction can describe an unfinished group as well as a final result. */
+  parts: { passed: number; remaining: number } | null
 }
 
 const DURATION = /^[\d.,]+\s*(?:ms|s|sec|min|m|秒|毫秒|分|分钟|小时)$/i
@@ -37,20 +37,22 @@ export function readChecks(card: ReplyCard): Check[] {
       .map((i) => row[i] ?? '')
       .filter((cell) => cell !== '')
     const partCell = [said, ...rest].find((cell) => IS_PART.test(cell))
-    const part = PART.exec(partCell ?? '')
-    const [got, of] = part ? [Number(part[1]), Number(part[2])] : [0, 0]
+    const match = PART.exec(partCell ?? '')
+    const [got, of] = match ? [Number(match[1]), Number(match[2])] : [0, 0]
+    const part = Number.isSafeInteger(of) && of > 0 && got <= of ? match : null
+    const count = countColumn === undefined ? 1 : Number.parseInt(row[countColumn] ?? '', 10)
     let state = stateOf(said) ?? stateOf(withoutPart(said))
     if (part && got < of && (state === null || state === 'ok')) state = 'bad'
     state ??= part ? 'ok' : 'wait'
     // Beside "failed" the first number may be what failed or what passed: failures are the fewer.
     const saysBad = part !== null && said.includes(part[0]) && stateOf(withoutPart(said)) === 'bad'
-    const lost = !part ? 0 : saysBad ? Math.min(got, of - got) || of - got : of - got
+    const remaining = !part ? 0 : saysBad ? Math.min(got, of - got) || of - got : of - got
     const took = rest.find((cell) => DURATION.test(cell))
     const alone = part !== null && !rest.some((cell) => cell.includes(part[0]) && cell !== part[0])
     return {
       name: row[0] ?? '',
       state,
-      aside: [alone ? `${of - lost}/${of}` : '', took ?? ''].filter(Boolean).join(' · '),
+      aside: [alone ? `${of - remaining}/${of}` : '', took ?? ''].filter(Boolean).join(' · '),
       detail: rest
         .filter(
           (cell) =>
@@ -59,22 +61,21 @@ export function readChecks(card: ReplyCard): Check[] {
             !(state === 'ok' && /^(?:全部)?通过$|^(?:all )?pass(?:ed)?$/i.test(cell)),
         )
         .join(' · '),
-      count:
-        part || countColumn === undefined ? 1 : Number.parseInt(row[countColumn] ?? '', 10) || 1,
-      parts: part ? { passed: of - lost, lost } : null,
+      count: !part && Number.isSafeInteger(count) && count > 0 ? count : 1,
+      parts: part ? { passed: of - remaining, remaining } : null,
     }
   })
 }
 
-export const PARTS = ['bad', 'warn', 'ok', 'wait'] as const
+export const PARTS = ['bad', 'warn', 'run', 'ok', 'wait'] as const
 
 export function countChecks(checks: readonly Check[]): Record<(typeof PARTS)[number], number> {
-  const sum = { bad: 0, warn: 0, ok: 0, wait: 0 }
+  const sum = { bad: 0, warn: 0, run: 0, ok: 0, wait: 0 }
   for (const { state, count, parts } of checks) {
-    if (!parts) sum[state === 'run' ? 'wait' : state] += count
+    if (!parts) sum[state] += count
     else {
       sum[state === 'warn' ? 'warn' : 'ok'] += parts.passed
-      sum.bad += parts.lost
+      sum[state === 'run' || state === 'wait' ? state : 'bad'] += parts.remaining
     }
   }
   return sum

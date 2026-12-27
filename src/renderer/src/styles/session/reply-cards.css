@@ -1017,6 +1017,10 @@
 .rc-sum > [data-state='warn'] > i {
   background: var(--rc-warn);
 }
+.rc-cells > i[data-state='run'],
+.rc-sum > [data-state='run'] > i {
+  background: var(--rc-1);
+}
 .rc-cells > i[data-state='wait'],
 .rc-sum > [data-state='wait'] > i {
   background: var(--rc-ghost-strong);
@@ -1044,6 +1048,14 @@
 }
 .rc-check:has(> .rc-aside) {
   grid-template-columns: calc(16 * var(--rc-px)) minmax(0, 1fr) minmax(0, auto);
+}
+.rc-check > .rc-aside,
+.rc-sum > em {
+  min-width: 0;
+  height: auto;
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
 }
 .rc-check > div {
   min-width: 0;
@@ -1154,12 +1166,14 @@
   padding-bottom: 0;
 }
 .rc-steps time {
-  overflow: hidden;
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text-tertiary);
   font-size: calc(12 * var(--rc-px));
+}
+.rc-steps > li > time {
   text-align: end;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .rc-steps > li > .rc-wait {
   align-self: center;

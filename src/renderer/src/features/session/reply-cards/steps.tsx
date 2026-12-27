@@ -13,14 +13,14 @@ export function Steps({ card }: { card: ReplyCard }) {
   const { width, measure } = useCard()
   const writing = useContext(WritingContext)
   const states = stepStates(card)
-  const timed = card.rows.some((row) => row[3])
   const timeCap = Math.max(40, Math.min(100, Math.floor(width * 0.25)))
-  const times = timed
-    ? Math.min(
-        timeCap,
-        Math.ceil(Math.max(40, ...card.rows.map((row) => measure(row[3] ?? '', 12)))) + 2,
-      )
-    : 40
+  // Keep the rails aligned. If one time needs more space, put times under the labels.
+  const widest = card.rows.reduce(
+    (max, row) => (row[3] && max <= timeCap ? Math.max(max, measure(row[3], 12)) : max),
+    0,
+  )
+  const timed = widest > 0 && widest <= timeCap
+  const times = Math.min(timeCap, Math.ceil(Math.max(40, widest)) + 2)
   return (
     <>
       <div className="rc-progress" data-live={writing || undefined} aria-hidden>
@@ -48,6 +48,7 @@ export function Steps({ card }: { card: ReplyCard }) {
               <span className="rc-name">
                 <CardText>{row[0] ?? ''}</CardText>
               </span>
+              {!timed && row[3] && <time>{row[3]}</time>}
               {row[2] && (
                 <p>
                   <CardText>{row[2]}</CardText>

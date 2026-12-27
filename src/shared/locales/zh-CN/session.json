@@ -2827,6 +2827,7 @@
       "bad": "失败",
       "warn": "要留意",
       "ok": "通过",
+      "run": "运行中",
       "wait": "没跑",
       "count_other": "{{count}} 项",
       "more_other": "另外 {{count}} 项通过"

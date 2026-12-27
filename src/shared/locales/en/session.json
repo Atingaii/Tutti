@@ -2949,6 +2949,7 @@
       "bad": "Failed",
       "warn": "Check",
       "ok": "Passed",
+      "run": "Running",
       "wait": "Not run",
       "count_one": "{{count}} check",
       "count_other": "{{count}} checks",

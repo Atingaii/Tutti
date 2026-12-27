@@ -225,7 +225,7 @@ enum AtLimitUI {
       if !step.isHome && !sameHarness && wantedModel == nil { continue }
       guard canTakeOverNow(host: host, agent: candidate, model: wantedModel, now: now) else { continue }
 
-      let modelLabel = wantedModel.map { modelLabel(host: host, agentId: step.agent, model: $0) }
+      let modelLabel = wantedModel.map { Self.modelLabel(host: host, agentId: step.agent, model: $0) }
       let wantedEffort = step.isHome ? home.effort : (step.effort ?? home.effort)
       let resolvedEffort: String? = {
         guard let wantedEffort else { return nil }

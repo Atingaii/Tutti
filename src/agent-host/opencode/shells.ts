@@ -155,11 +155,12 @@ export class OpenCodeShells {
           : data.status === 'exited' && data.exit === 0
             ? 'completed'
             : 'failed'
-      const summary = data.status === 'timeout'
-        ? t('opencode.background.timedOut')
-        : data.status === 'exited' && typeof data.exit === 'number'
-          ? t('opencode.background.exited', { code: data.exit })
-          : null
+      const summary =
+        data.status === 'timeout'
+          ? t('opencode.background.timedOut')
+          : data.status === 'exited' && typeof data.exit === 'number'
+            ? t('opencode.background.exited', { code: data.exit })
+            : null
       this.end(data.id, status, false, summary)
     }
   }
@@ -248,18 +249,30 @@ export class OpenCodeShells {
         // The active list omits completed commands. A missed exit may still have a log.
         let info: ShellInfo | undefined
         try {
-          const detail = await this.host.api().request<{ data?: ShellInfo }>(
-            'GET', '/api/shell/' + encodeURIComponent(id) + '?' + locationQuery(cwd),
-          )
+          const detail = await this.host
+            .api()
+            .request<{ data?: ShellInfo }>(
+              'GET',
+              '/api/shell/' + encodeURIComponent(id) + '?' + locationQuery(cwd),
+            )
           info = detail?.data
         } catch (error) {
           if (!(error instanceof ServerError && error.tag === 'ShellNotFoundError')) continue
         }
         if (this.reads.get(cwd) !== read) return
-        if (read.touched.has(id) || this.byId.get(id) !== s || this.host.session(s.owner.id) !== s.owner) continue
+        if (
+          read.touched.has(id) ||
+          this.byId.get(id) !== s ||
+          this.host.session(s.owner.id) !== s.owner
+        )
+          continue
         if (!info) {
           this.end(id, 'stopped', true)
-        } else if (info.id === id && info.metadata?.sessionID === s.owner.id && info.status !== 'running') {
+        } else if (
+          info.id === id &&
+          info.metadata?.sessionID === s.owner.id &&
+          info.status !== 'running'
+        ) {
           this.end(id, statusOf(info), false, summaryOf(info), info.time?.completed)
         }
       }
@@ -335,9 +348,13 @@ export class OpenCodeShells {
       )
         throw unavailable()
       // Some server versions report the start cursor, others return the next offset.
-      return { ...page, cursor: page.cursor === cursor
-        ? Math.min(page.size, cursor + limit, cursor + Buffer.byteLength(page.output))
-        : page.cursor }
+      return {
+        ...page,
+        cursor:
+          page.cursor === cursor
+            ? Math.min(page.size, cursor + limit, cursor + Buffer.byteLength(page.output))
+            : page.cursor,
+      }
     }
     const max = Math.min(65536, Math.max(1, options?.maxBytes ?? 8192))
     const first = await read(0, max)
@@ -357,17 +374,24 @@ export class OpenCodeShells {
   }
 
   async close(session: string): Promise<void> {
-    const scope = [...this.byId.values()].filter((s) =>
-      (this.host.root(s.owner.id) === session || s.owner.id === session) && s.visible,
+    const scope = [...this.byId.values()].filter(
+      (s) => (this.host.root(s.owner.id) === session || s.owner.id === session) && s.visible,
     )
     const results = await Promise.allSettled(
-      scope.filter(s => s.task.status === 'running').map(s => this.stop(s.root, s.task.id)),
+      scope.filter((s) => s.task.status === 'running').map((s) => this.stop(s.root, s.task.id)),
     )
     for (const result of results) if (result.status === 'rejected') throw result.reason
     // Keep the owner attached until the automatic report has been stopped (old servers omit it).
     const until = Date.now() + 1000
-    while (Date.now() < until && scope.some(s => s.stopped &&
-      this.host.session(s.owner.id) === s.owner && (!s.reported || this.host.returning(s.owner.id)))) {
+    while (
+      Date.now() < until &&
+      scope.some(
+        (s) =>
+          s.stopped &&
+          this.host.session(s.owner.id) === s.owner &&
+          (!s.reported || this.host.returning(s.owner.id)),
+      )
+    ) {
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
   }

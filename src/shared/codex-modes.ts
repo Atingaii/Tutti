@@ -7,7 +7,11 @@ const CODEX_MODES = ['ultra', 'persistent']
 
 /** Whether the levels of `model` are the provider's list, and not what the user set. */
 export function hasListedLevels(model: Partial<ProviderModel> | null | undefined): boolean {
-  return Boolean(model?.reasoningLevels?.length) && model?.userModified !== true && model?.source !== 'custom'
+  return (
+    Boolean(model?.reasoningLevels?.length) &&
+    model?.userModified !== true &&
+    model?.source !== 'custom'
+  )
 }
 
 /** `listed` with the modes among `own`, Codex's levels for the model. They stand above `max`. */

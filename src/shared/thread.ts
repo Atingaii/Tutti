@@ -215,7 +215,12 @@ export interface SessionView {
   commands: SlashCommand[]
   usage: SessionUsage | null
   /** A transport retry for the current turn. Cleared by new output or a change of status. */
-  modelWait?: { kind: 'retrying'; attempt?: number; maxAttempts?: number; observedAt: number } | null
+  modelWait?: {
+    kind: 'retrying'
+    attempt?: number
+    maxAttempts?: number
+    observedAt: number
+  } | null
   /** Ephemeral context snapshot; absent on hosts that only answer context requests. */
   context?: ContextReport
   error: { message: string; detail?: string } | null

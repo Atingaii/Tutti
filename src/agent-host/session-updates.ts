@@ -103,8 +103,14 @@ export function retractionPatches(thread: ThreadState, ids: readonly string[]): 
   const removed = new Set(
     ids.filter((id) => {
       const entry = thread.byId[id]
-      return entry?.kind === 'thought' || (entry?.kind === 'agent' && !entry.attachments.length) ||
-        (entry?.kind === 'tool' && entry.toolKind === 'switch_mode' && entry.status === 'in_progress' && entry.planVersion !== undefined)
+      return (
+        entry?.kind === 'thought' ||
+        (entry?.kind === 'agent' && !entry.attachments.length) ||
+        (entry?.kind === 'tool' &&
+          entry.toolKind === 'switch_mode' &&
+          entry.status === 'in_progress' &&
+          entry.planVersion !== undefined)
+      )
     }),
   )
   if (!removed.size) return []

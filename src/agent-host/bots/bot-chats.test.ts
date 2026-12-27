@@ -1208,7 +1208,10 @@ describe('BotManager chats', () => {
     h.bridge.addAddress = vi.fn(async () => {})
     h.bridge.addHandoffEntry = vi.fn(() => 'reply-' + ++rows)
     h.bridge.updateHandoffEntry = vi.fn()
-    h.bridge.addressResult = async (_, entry) => ({ botName: 'Peer', summary: 'evidence of ' + entry })
+    h.bridge.addressResult = async (_, entry) => ({
+      botName: 'Peer',
+      summary: 'evidence of ' + entry,
+    })
     h.bridge.deliverReport = vi.fn(async () => true)
     const members = ['bot-alpha01', 'bot-bravo01'].map((botId) => ({ hostId: 'other', botId }))
     const sent: string[] = []
@@ -1422,7 +1425,10 @@ describe('BotManager chats', () => {
     h.bridge.addAddress = vi.fn(async () => {})
     let rows = 0
     h.bridge.addHandoffEntry = () => 'reply-' + ++rows
-    h.bridge.addressResult = async (_, entry) => ({ botName: 'Peer', summary: 'result of ' + entry })
+    h.bridge.addressResult = async (_, entry) => ({
+      botName: 'Peer',
+      summary: 'result of ' + entry,
+    })
     const first = h.makeManager()
     const { id: botId } = await first.create({
       name: 'Lead',

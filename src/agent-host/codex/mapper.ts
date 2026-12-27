@@ -747,11 +747,7 @@ export class ThreadMapper {
   }
 
   /** Forgets an unfinished item; the ids of its entries. */
-  private giveUp(
-    ctx: MapperContext,
-    itemId: string,
-    type: WrittenItem['type'],
-  ): string[] {
+  private giveUp(ctx: MapperContext, itemId: string, type: WrittenItem['type']): string[] {
     if (type === 'plan') {
       const id = findActiveToolEntryId(ctx, itemId)
       return id === null ? [] : [id]

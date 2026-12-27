@@ -566,7 +566,7 @@ export class OpenCodeConnection implements AgentConnection {
       if (!this.done && session && !session.hidden && !session.listed) return session
     },
     root: (id) => this.rootOf(id),
-    display: (id) => this.targets.has(id) ? id : this.rootOf(id),
+    display: (id) => (this.targets.has(id) ? id : this.rootOf(id)),
     returning: (id) => !!this.sessions.get(id)?.quietReport,
     publish: (id, tasks, ended) => {
       const root = this.sessions.get(id)
@@ -2350,7 +2350,11 @@ export class OpenCodeConnection implements AgentConnection {
     this.hooks.traffic('in', event)
     if (session.quietReport && session.turn) delete session.quietReport
     if (session.quietReport === 'running') {
-      if (event.type === 'session.execution.interrupted' || event.type === 'session.execution.succeeded' || event.type === 'session.execution.failed') {
+      if (
+        event.type === 'session.execution.interrupted' ||
+        event.type === 'session.execution.succeeded' ||
+        event.type === 'session.execution.failed'
+      ) {
         delete session.quietReport
         session.eventEpoch++
         return
@@ -2369,7 +2373,10 @@ export class OpenCodeConnection implements AgentConnection {
         if (typeof inboxID === 'string') {
           session.midTurnInbox.delete(inboxID)
           if (session.backgroundInbox?.delete(inboxID)) {
-            this.deliver(session.id, { patches: [], effects: [{kind: 'roundResumed', background: true}] })
+            this.deliver(session.id, {
+              patches: [],
+              effects: [{ kind: 'roundResumed', background: true }],
+            })
           }
         }
         return
@@ -2535,9 +2542,15 @@ export class OpenCodeConnection implements AgentConnection {
     if (session.hidden) return
     const meta = data.item?.payload?.metadata
     const childId = meta?.childID
-    const shell = data.item?.type === 'synthetic' && meta?.source === 'shell' && typeof meta.jobID === 'string'
+    const shell =
+      data.item?.type === 'synthetic' && meta?.source === 'shell' && typeof meta.jobID === 'string'
     delete session.quietReport
-    if (shell && this.shells.reported(session.id, meta.shellID) && !session.turn && !session.running) {
+    if (
+      shell &&
+      this.shells.reported(session.id, meta.shellID) &&
+      !session.turn &&
+      !session.running
+    ) {
       session.quietReport = 'queued'
       return
     }

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { GENUI_FRAME_MAX_HTML_BYTES } from '@shared/genui'
 import { mayOpenWindow } from '../artifacts/guards'
 import { isPermissionAllowed } from '../permissions'
-import { isRevoked, watchSubframes } from '../subframes'
+import { afterFramesSettle, hasPendingFrame, isRevoked, watchSubframes } from '../subframes'
 import {
   filterGenUiRequests,
   frameGenUi,
@@ -264,6 +264,65 @@ describe('watchSubframes with isolated GenUI frames', () => {
 
     winNested.commitFrame(winNested.addChildFrame(genuiFrame), 'about:srcdoc', 'null')
     expect(isRevoked(asContents(winNested))).toBe(false)
+  })
+
+  function openedCard() {
+    const frames = new GenUiFrames()
+    const win = new FakeContents()
+    const contents = asContents(win)
+    const revoked = attachGuard(win, frames)
+    const url = frames.open(contents, '<div>card</div>')
+    const card = win.addChildFrame()
+    win.commitFrame(card, url, 'null')
+    return { frames, win, contents, revoked, url, card }
+  }
+
+  it('holds IPC until an opaque local child commits and checks subsequent navigations', async () => {
+    const { win, contents, revoked, card } = openedCard()
+    const child = win.addChildFrame(card)
+    expect(hasPendingFrame(contents)).toBe(true)
+    const allowed = afterFramesSettle(contents, (current) => current && !isRevoked(contents))
+    win.commitFrame(child, 'about:srcdoc', 'null')
+    await expect(allowed).resolves.toBe(true)
+    expect(hasPendingFrame(contents)).toBe(false)
+    win.commitFrame(child, 'https://example.com/', 'null')
+    expect(isRevoked(contents)).toBe(true)
+    expect(revoked).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['about:srcdoc', 'https://example.com'],
+    ['about:blank', 'null'],
+    ['https://example.com/', 'null'],
+  ])('revokes a nested %s with origin %s', (url, origin) => {
+    const { win, contents, card } = openedCard()
+    win.commitFrame(win.addChildFrame(card), url, origin)
+    expect(isRevoked(contents)).toBe(true)
+    expect(hasPendingFrame(contents)).toBe(false)
+  })
+
+  it('rechecks the card registration between child creation and commit', async () => {
+    const { win, contents, frames, url, card } = openedCard()
+    const child = win.addChildFrame(card)
+    const allowed = afterFramesSettle(contents, (current) => current && !isRevoked(contents))
+    frames.close(contents, url)
+    win.commitFrame(child, 'about:srcdoc', 'null')
+    await expect(allowed).resolves.toBe(false)
+    expect(isRevoked(contents)).toBe(true)
+  })
+
+  it('revokes immediately for a child of a cleared card or of its own child', () => {
+    const cleared = openedCard()
+    cleared.win.commitFrame(cleared.card, 'about:blank', 'null')
+    cleared.win.addChildFrame(cleared.card)
+    expect(isRevoked(cleared.contents)).toBe(true)
+
+    const { win, contents, card } = openedCard()
+    const child = win.addChildFrame(card)
+    win.commitFrame(child, 'about:srcdoc', 'null')
+    expect(isRevoked(contents)).toBe(false)
+    win.addChildFrame(child)
+    expect(isRevoked(contents)).toBe(true)
   })
 
   it('revokes if a previously closed or post-reload GenUI URL is framed again', () => {

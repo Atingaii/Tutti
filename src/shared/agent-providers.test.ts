@@ -546,14 +546,19 @@ describe('providerModelEffortLevels and buildProviderEffortOption', () => {
     const model = { id: 'gpt-6.3-astra', reasoningLevels: ['low', 'max'] as const }
     const own = ['low', 'max', 'ultra', 'persistent']
     const levels = (data: typeof model & { userModified?: boolean }, supported: string[]) =>
-      buildProviderEffortOption('codex', data, 'persistent', 'responses', supported)
-        ?.choices?.map((choice) => choice.value)
+      buildProviderEffortOption('codex', data, 'persistent', 'responses', supported)?.choices?.map(
+        (choice) => choice.value,
+      )
     expect(levels(model, own)).toEqual(own)
     expect(levels({ ...model, userModified: true }, own)).toEqual(['low', 'max'])
     expect(levels(model, [])).toEqual(['low', 'max'])
     expect(levels(model, ['max', 'persistent'])).toEqual(['low', 'max', 'persistent'])
-    expect(providerModelEffortLevels('codex', { id: 'custom', reasoningLevels: ['ultra','persistent'] }))
-      .toEqual(['ultra','persistent'])
+    expect(
+      providerModelEffortLevels('codex', {
+        id: 'custom',
+        reasoningLevels: ['ultra', 'persistent'],
+      }),
+    ).toEqual(['ultra', 'persistent'])
   })
 
   it('resolves configured and default reasoning levels for OpenCode custom provider models', () => {

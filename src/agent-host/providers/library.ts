@@ -438,7 +438,8 @@ export class ProviderLibrary implements ProviderLibraryService {
       agents: () => deps.codex?.agents(),
       ...(deps.codex?.run ? { run: deps.codex.run } : {}),
       now: this.now,
-      wanted: () => !this.stopped &&
+      wanted: () =>
+        !this.stopped &&
         [...this.entries.values()].some(({ models }) => models.some((one) => one.contextFilled)),
       changed: () => {
         if (!this.stopped) for (const listener of this.checkedListeners) listener()
@@ -1838,7 +1839,9 @@ export class ProviderLibrary implements ProviderLibraryService {
 
   onModelsChecked(listener: () => void): () => void {
     this.checkedListeners.add(listener)
-    return () => { this.checkedListeners.delete(listener) }
+    return () => {
+      this.checkedListeners.delete(listener)
+    }
   }
 
   private notify(change?: ProviderModelsRenamed): void {

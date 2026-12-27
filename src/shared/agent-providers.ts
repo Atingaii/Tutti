@@ -744,8 +744,10 @@ export function providerModelEffortLevels(
  */
 export function buildProviderEffortOption(
   harnessId: HarnessId,
-  model?: Pick<ProviderModel, 'id' | 'reasoning' | 'reasoningLevels' | 'userModified'> &
-    Partial<Pick<ProviderModel, 'source'>> | null,
+  model?:
+    | (Pick<ProviderModel, 'id' | 'reasoning' | 'reasoningLevels' | 'userModified'> &
+        Partial<Pick<ProviderModel, 'source'>>)
+    | null,
   currentValue?: string | null,
   protocol?: ProviderProtocol,
   own?: readonly string[],
@@ -755,8 +757,8 @@ export function buildProviderEffortOption(
   const optionId = providerEffortOptionId(harnessId)
   if (!optionId) return null
   const listed = providerModelEffortLevels(harnessId, model)
-  const levels = harnessId === 'codex' && own && hasListedLevels(model)
-    ? withCodexModes(listed, own) : listed
+  const levels =
+    harnessId === 'codex' && own && hasListedLevels(model) ? withCodexModes(listed, own) : listed
   if (levels.length === 0) return null
   const carried = currentValue ? carriedEffort(levels, currentValue) : null
   const value = carried ?? (levels.includes('medium') ? 'medium' : levels[0]!)

@@ -12318,7 +12318,8 @@ export class BotManager {
       chat,
       this.handoffViewsFor(bot.id),
       async (source, entry) =>
-        (await this.deps.sessions.addressResult?.(source, entry).catch(() => null))?.summary ?? null,
+        (await this.deps.sessions.addressResult?.(source, entry).catch(() => null))?.summary ??
+        null,
       work.length ? Math.floor(available / 2) : available,
       delivery,
     )

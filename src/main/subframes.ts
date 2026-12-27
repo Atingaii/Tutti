@@ -13,7 +13,7 @@ export interface SubframeOptions {
   isOpenedArtifact(origin: string): boolean
   /**
    * Whether `url` is an opaque-origin isolated frame (e.g. Tier-2 GenUI) opened by main for this
-   * page. Unlike artifact origins, these frames never allow nested subframes.
+   * page. Any direct child must itself commit as an opaque local srcdoc.
    */
   isOpenedIsolatedFrame?(url: string): boolean
   /** Runs once each time the page loses its access. */
@@ -26,7 +26,7 @@ export interface SubframeOptions {
 interface Guard {
   revoked: boolean
   generation: number
-  /** Frames of the main frame that have not committed a document yet, by frame tree node. */
+  /** Direct frames and isolated children awaiting a first commit, by frame tree node. */
   pending: Map<number, NodeJS.Timeout>
   /** Frames of the main frame whose document is on an artifact origin the page opened. */
   artifacts: Set<number>
@@ -38,12 +38,12 @@ interface Guard {
 
 const guards = new WeakMap<WebContents, Guard>()
 
-function originOf(frame: WebFrameMain): string {
+function originOf(frame: WebFrameMain): string | undefined {
   try {
     return frame.origin
   } catch {
     // Its document is gone already.
-    return 'null'
+    return undefined
   }
 }
 
@@ -56,8 +56,8 @@ function branchOf(frame: WebFrameMain): WebFrameMain {
 
 /**
  * The app's page creates no frame of its own, so main trusts a page with a frame only while every
- * frame holds an artifact the page opened: a new frame is pending until its first document
- * commits, and `isRevoked` turns true for a document on any other origin, for a frame that does not
+ * branch holds an artifact or isolated card the page opened. A new frame waits until its first
+ * commit, and `isRevoked` turns true for a document on any other origin, for a frame that does not
  * commit within 5 s, and for one main cannot see. Frames inside an artifact's frame are the
  * artifact's own. The page is trusted again once its main frame loads a new document with no frames.
  */
@@ -110,7 +110,13 @@ export function watchSubframes(contents: WebContents, options: SubframeOptions):
     forget()
   }
   const isInPage = (id: number): boolean =>
-    !contents.isDestroyed() && contents.mainFrame.frames.some((f) => f.frameTreeNodeId === id)
+    !contents.isDestroyed() && contents.mainFrame.framesInSubtree.some((f) => f.frameTreeNodeId === id)
+  const isCardChild = (frame: WebFrameMain, branch: WebFrameMain): boolean =>
+    frame.parent === branch &&
+    branch.parent === contents.mainFrame &&
+    guard.isolated.has(branch.frameTreeNodeId) &&
+    originOf(branch) === 'null' &&
+    options.isOpenedIsolatedFrame?.(branch.url) === true
   const hold = (id: number): void => {
     if (guard.pending.has(id)) return
     guard.pending.set(
@@ -132,7 +138,9 @@ export function watchSubframes(contents: WebContents, options: SubframeOptions):
     if (guard.revoked) return
     const branch = branchOf(frame)
     if (branch === frame) return hold(frame.frameTreeNodeId)
-    if (!guard.artifacts.has(branch.frameTreeNodeId)) revoke('it created a frame in a frame')
+    if (guard.artifacts.has(branch.frameTreeNodeId)) return
+    if (isCardChild(frame, branch)) return hold(frame.frameTreeNodeId)
+    revoke('it created a frame in a frame')
   })
   contents.on('did-frame-navigate', (_, url, _code, _status, isMainFrame, processId, routingId) => {
     if (isMainFrame || guard.revoked) return
@@ -143,22 +151,33 @@ export function watchSubframes(contents: WebContents, options: SubframeOptions):
     const branch = branchOf(frame)
     const id = branch.frameTreeNodeId
     if (branch !== frame) {
-      if (!guard.artifacts.has(id)) revoke(`it created a frame (${url || 'about:blank'})`)
-      return
+      if (guard.artifacts.has(id)) return
+      // Recheck ownership on every commit. The card can close while the child is pending.
+      if (
+        url === 'about:srcdoc' &&
+        originOf(frame) === 'null' &&
+        frame.url === url &&
+        isCardChild(frame, branch)
+      ) {
+        return release(frame.frameTreeNodeId)
+      }
+      return revoke(`it created a frame (${url || 'about:blank'})`)
     }
     // By origin, not URL: a page that empties itself with about:blank stays on its own origin.
     const origin = originOf(frame)
-    if (options.isOpenedArtifact(origin)) {
+    if (origin !== undefined && options.isOpenedArtifact(origin)) {
+      guard.isolated.delete(id)
       guard.artifacts.add(id)
       release(id)
       return
     }
     // Sandboxed isolated frames (e.g. GenUI) commit with an opaque ("null") origin on an exact
-    // main-issued URL bound to this window and never permit nested subframes. If an already-opened
+    // main-issued URL bound to this window. If an already-opened
     // isolated frame clears itself to about:blank while keeping its opaque origin, keep trusting
     // the window without allowing newly created about:blank frames.
     if (origin === 'null' && frame.url === url) {
       if (options.isOpenedIsolatedFrame?.(url) ?? false) {
+        guard.artifacts.delete(id)
         guard.isolated.add(id)
         release(id)
         return

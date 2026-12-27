@@ -2853,7 +2853,9 @@ export class CodexConnection implements AgentConnection {
     const record = this.thread(threadId)
     const p = (params ?? {}) as Record<string, unknown>
     if (method === 'item/started') {
-      itemStarts(record.mapper, p, target, () => this.flushCodexSuggestionBoundary(threadId, target, true))
+      itemStarts(record.mapper, p, target, () =>
+        this.flushCodexSuggestionBoundary(threadId, target, true),
+      )
     }
     if (method === 'item/agentMessage/delta') {
       const itemId = typeof p.itemId === 'string' ? p.itemId : null
@@ -3411,7 +3413,9 @@ export class CodexConnection implements AgentConnection {
     }
     const target = this.targets.get(threadId)
     if (!target || target.context().replaying) return
-    streamLost(record.mapper, running.id, target, () => this.flushCodexSuggestionBoundary(threadId, target, true))
+    streamLost(record.mapper, running.id, target, () =>
+      this.flushCodexSuggestionBoundary(threadId, target, true),
+    )
     const count = /^Reconnecting\.\.\. (\d+)\/(\d+)$/.exec(error?.message?.trim() ?? '')
     const modelWait = {
       kind: 'retrying' as const,

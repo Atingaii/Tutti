@@ -219,6 +219,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Check macOS CLI bundles with plutil
+        if: matrix.target == 'mac' && matrix.arch == 'arm64'
+        run: pnpm test src/agent-host/desktop-app-binary.test.ts
       - name: Set the desktop version
         shell: bash
         env:

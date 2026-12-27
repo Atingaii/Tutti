@@ -3,10 +3,14 @@ name: Tutti iOS
 on:
   workflow_dispatch:
     inputs:
-      test_only:
-        description: Run the native suite only when just the tests changed
-        type: boolean
-        default: false
+      scope:
+        description: Run both gates or only the affected gate on a retry
+        type: choice
+        options:
+          - all
+          - test
+          - build
+        default: all
       ios_commit:
         description: Source commit on the ios branch
         required: true
@@ -24,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: ${{ fromJSON(inputs.test_only && '["test"]' || '["test","build"]') }}
+        task: ${{ fromJSON(inputs.scope == 'test' && '["test"]' || inputs.scope == 'build' && '["build"]' || '["test","build"]') }}
     runs-on: macos-latest
     timeout-minutes: 90
     env:

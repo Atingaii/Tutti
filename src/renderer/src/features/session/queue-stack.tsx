@@ -655,7 +655,7 @@ const queueDayStart = (now: number): number => new Date(now).setHours(0, 0, 0, 0
  */
 export function QueueReportRow({ from, ended }: { from: FromSession; ended: FromSessionEnded }) {
   useTranslation('session')
-  const sender = useSender(from.sessionId)
+  const sender = useSender(from.sessionId, from.hostId)
   const today = useClock(queueDayStart)
   const title = sender?.title ?? from.title
   const displayTitle = from.hostName ? `${from.hostName} · ${title}` : title

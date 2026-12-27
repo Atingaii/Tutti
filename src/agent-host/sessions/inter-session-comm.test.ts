@@ -77,7 +77,9 @@ function createFakeConnection(steering: boolean, mode = 'read-only') {
             category: 'mode',
             type: 'select',
             value: mode,
-            options: [{ value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' }],
+            options: [
+              { value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' },
+            ],
           },
         ],
       }
@@ -93,7 +95,9 @@ function createFakeConnection(steering: boolean, mode = 'read-only') {
             category: 'mode',
             type: 'select',
             value: mode,
-            options: [{ value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' }],
+            options: [
+              { value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' },
+            ],
           },
         ],
       }

@@ -767,7 +767,7 @@ describe('BotManager chats', () => {
     h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
     h.bridge.updateHandoffEntry = vi.fn()
     h.bridge.flushAddress = vi.fn(async () => {})
-    h.bridge.addressResult = vi.fn(async () => 'Checked')
+    h.bridge.addressResult = vi.fn(async () => ({ botName: 'Review', summary: 'Checked' }))
     h.bridge.deliverReport = vi.fn(async () => true)
     const calls: string[] = []
     const manager = h.makeManager(undefined, async (call) => {
@@ -838,7 +838,7 @@ describe('BotManager chats', () => {
     h.bridge.projectSource = () => ({ opening: task.opening })
     h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
     h.bridge.updateHandoffEntry = vi.fn()
-    h.bridge.addressResult = vi.fn(async () => 'Verified')
+    h.bridge.addressResult = vi.fn(async () => ({ botName: 'Planner', summary: 'Verified' }))
     h.bridge.deliverReport = vi.fn(async () => true)
     const asks: string[] = []
     let available = false
@@ -908,7 +908,7 @@ describe('BotManager chats', () => {
         summary = result.summary
         dispatches = result.dispatches
       }
-      h.bridge.addressResult = async () => summary
+      h.bridge.addressResult = async () => ({ botName: peer.name, summary, dispatches })
       h.bridge.deliverReport = vi.fn(async () => true)
       const manager = h.makeManager(undefined, async (call) => {
         if (call.kind !== 'peer') return { ok: true, data: [] }
@@ -1208,7 +1208,7 @@ describe('BotManager chats', () => {
     h.bridge.addAddress = vi.fn(async () => {})
     h.bridge.addHandoffEntry = vi.fn(() => 'reply-' + ++rows)
     h.bridge.updateHandoffEntry = vi.fn()
-    h.bridge.addressResult = async (_, entry) => 'evidence of ' + entry
+    h.bridge.addressResult = async (_, entry) => ({ botName: 'Peer', summary: 'evidence of ' + entry })
     h.bridge.deliverReport = vi.fn(async () => true)
     const members = ['bot-alpha01', 'bot-bravo01'].map((botId) => ({ hostId: 'other', botId }))
     const sent: string[] = []
@@ -1391,9 +1391,10 @@ describe('BotManager chats', () => {
     }
     const room = await start(chatId)
     const privateRoom = await start(other.chatId)
-    h.bridge.addressResult = vi.fn(async (id) =>
-      id === room ? 'linked-status' : 'other-private-status',
-    )
+    h.bridge.addressResult = vi.fn(async (id) => ({
+      botName: 'Peer',
+      summary: id === room ? 'linked-status' : 'other-private-status',
+    }))
     const turn = { sessionId, messageId: 'next', text: 'Current progress?' }
     const context = await manager.mainTurnContext(botId, turn, 2048)
     expect(context).toContain('linked-status')
@@ -1404,7 +1405,7 @@ describe('BotManager chats', () => {
     }
     h.bridge.addressResult = async () => {
       await remove()
-      return 'outdated-status'
+      return { botName: 'Peer', summary: 'outdated-status' }
     }
     expect((await manager.mainTurnContext(botId, turn, 2048)) ?? '').not.toContain(
       'outdated-status',
@@ -1421,7 +1422,7 @@ describe('BotManager chats', () => {
     h.bridge.addAddress = vi.fn(async () => {})
     let rows = 0
     h.bridge.addHandoffEntry = () => 'reply-' + ++rows
-    h.bridge.addressResult = async (_, entry) => 'result of ' + entry
+    h.bridge.addressResult = async (_, entry) => ({ botName: 'Peer', summary: 'result of ' + entry })
     const first = h.makeManager()
     const { id: botId } = await first.create({
       name: 'Lead',

@@ -10269,15 +10269,13 @@ export class SessionManager {
     if (live.writeFailures) throw new HostError('unavailable', 'Could not store the handoff.')
   }
 
-  async botAddressResult(sessionId: string, entryId: string): Promise<string | null> {
+  async botAddressResult(sessionId: string, entryId: string): Promise<BotHandoffEntry | null> {
     const record = this.records.get(sessionId)
     if (!record || (record.origin !== 'bot_main' && record.origin !== 'user')) return null
     const entry =
       this.live.get(sessionId)?.thread.byId[entryId] ??
       (await this.readEntry(record, entryId))?.entry
-    return entry?.kind === 'bot_handoff' && entry.address && entry.status !== 'sent'
-      ? entry.summary
-      : null
+    return entry?.kind === 'bot_handoff' && entry.address && entry.status !== 'sent' ? entry : null
   }
 
   async addBotAddress(

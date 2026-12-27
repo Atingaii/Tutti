@@ -8,16 +8,18 @@ import type { FromSessionEnded } from '@shared/thread'
 import { clockTime, daysBefore, fullTime, monthDayTime } from '@renderer/lib/format'
 import { currentLocale, i18n } from '@renderer/lib/i18n'
 import { revealMessage } from '@renderer/stores/reveal'
-import { sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
+import { useHostsStore } from '@renderer/stores/hosts'
+import { hostOfSession, sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
 import { openSession } from '@renderer/stores/view'
 import { stopReasonText } from './turn-end'
 
 /** The session a message or report came from, while Tutti still holds it. */
-export function useSender(sessionId: string) {
+export function useSender(sessionId: string, hostId?: string | null) {
+  const self = useHostsStore((s) => (hostId ? s.status?.self.hostId : undefined))
   return useSessionsStore(
     useShallow((s) => {
       const sender = s.byId[sessionId]
-      return sender
+      return sender && (!hostId || (hostOfSession(sender) ?? self) === hostId)
         ? {
             id: sender.id,
             title: sessionTitle(sender),

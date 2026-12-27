@@ -53,7 +53,7 @@ const dayStart = (now: number): number => new Date(now).setHours(0, 0, 0, 0)
  */
 export function FromSessionCard({ from, children }: { from: FromSession; children: ReactNode }) {
   useTranslation('session')
-  const sender = useSender(from.sessionId)
+  const sender = useSender(from.sessionId, from.hostId)
   if (from.bot) return <FromBotCard bot={from.bot}>{children}</FromBotCard>
   const title = sender?.title ?? from.title
   const displayTitle = from.hostName ? `${from.hostName} · ${title}` : title
@@ -312,7 +312,7 @@ export function ReportLine({
   className?: string
 }) {
   useTranslation('session')
-  const sender = useSender(from.sessionId)
+  const sender = useSender(from.sessionId, from.hostId)
   const today = useClock(dayStart)
   const title = sender?.title ?? from.title
   const displayTitle = from.hostName ? `${from.hostName} · ${title}` : title

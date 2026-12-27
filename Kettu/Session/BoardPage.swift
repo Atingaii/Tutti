@@ -337,19 +337,11 @@ struct BoardList: View {
   }
 
   @ViewBuilder private func artifactLink(_ id: String, @ViewBuilder label: () -> some View) -> some View {
-    if openTask != nil {
-      Button {
-        putAway()
-        app.open(.artifact(hostId: host.id, id: id, sheet: nil))
-      } label: {
-        label()
-      }
-    } else {
-      NavigationLink {
-        ArtifactViewer(host: host, id: id)
-      } label: {
-        label()
-      }
+    Button {
+      if openTask != nil { putAway() }
+      app.open(.artifact(hostId: host.id, id: id, sheet: nil))
+    } label: {
+      label()
     }
   }
 

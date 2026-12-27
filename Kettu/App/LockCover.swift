@@ -2,29 +2,104 @@ import KettuKit
 import SwiftUI
 import UIKit
 
-/// The window over all of Kettu, its sheets included, that hides it when the user asked for Face ID:
-/// a lightweight blur while Kettu is in the background, and the locked page lazily mounted only while
-/// locked.
+/// Manages one lock cover `UIWindow` per connected `UIWindowScene` over all of Kettu (sheets and
+/// alerts included) when the user asked for Face ID: a lightweight blur while in the background,
+/// and the locked page lazily mounted only while locked.
 final class LockCoverWindow {
-  private var window: UIWindow?
+  private var covers: [ObjectIdentifier: SceneCover] = [:]
+
+  /// Reconciles cover windows across every connected `UIWindowScene`, detaching any removed or
+  /// disconnected scenes and covering every remaining or newly connected scene.
+  func apply(
+    scenes: [UIWindowScene],
+    coversByScene: [ObjectIdentifier: AppLock.Cover],
+    fallbackCover: AppLock.Cover,
+    removedScenes: Set<ObjectIdentifier> = [],
+    lock: AppLock,
+    animated: Bool
+  ) {
+    for id in removedScenes {
+      covers.removeValue(forKey: id)?.tearDown()
+    }
+
+    let liveScenes = scenes.filter { !removedScenes.contains(ObjectIdentifier($0)) }
+    let liveIDs = Set(liveScenes.map(ObjectIdentifier.init))
+    for id in Array(covers.keys) where !liveIDs.contains(id) {
+      covers.removeValue(forKey: id)?.tearDown()
+    }
+
+    for scene in liveScenes {
+      let id = ObjectIdentifier(scene)
+      if let existing = covers[id], existing.window.windowScene !== scene {
+        existing.tearDown()
+        covers.removeValue(forKey: id)
+      }
+      let target = coversByScene[id] ?? fallbackCover
+      if target == .clear && covers[id] == nil { continue }
+      let entry =
+        covers[id]
+        ?? {
+          let created = SceneCover(scene: scene)
+          covers[id] = created
+          return created
+        }()
+      entry.show(target, lock: lock, animated: animated)
+    }
+  }
+
+  /// Detaches and removes the cover window owned by a disconnected scene.
+  func removeScene(_ scene: UIWindowScene) {
+    covers.removeValue(forKey: ObjectIdentifier(scene))?.tearDown()
+  }
+
+  /// Convenience helper that applies a uniform cover across all currently connected window scenes.
+  func show(_ cover: AppLock.Cover, lock: AppLock, animated: Bool) {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let map = Dictionary(uniqueKeysWithValues: scenes.map { (ObjectIdentifier($0), cover) })
+    apply(scenes: scenes, coversByScene: map, fallbackCover: cover, lock: lock, animated: animated)
+  }
+}
+
+/// Cover `UIWindow` attached to a single `UIWindowScene`.
+private final class SceneCover {
+  let window: UIWindow
+  private let root: UIViewController
   private let blur = UIVisualEffectView(effect: nil)
   private var blurBadge: UIHostingController<RecentsIconBadge>?
   private var page: UIHostingController<LockedPage>?
   private var animator: UIViewPropertyAnimator?
   private var shown = AppLock.Cover.clear
+  private var hasShown = false
+
+  init(scene: UIWindowScene) {
+    let window = UIWindow(windowScene: scene)
+    // Above alerts too, which hold Kettu's words as well.
+    window.windowLevel = .alert + 1
+    window.backgroundColor = .clear
+    let root = UIViewController()
+    root.view.backgroundColor = .clear
+    blur.frame = root.view.bounds
+    blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    root.view.addSubview(blur)
+    window.rootViewController = root
+    self.window = window
+    self.root = root
+  }
 
   /// Unlocking fades the locked page out over 0.25 s; entering the background or locking applies
   /// immediately so the App Switcher snapshot is fully covered, and clearing a background blur on
   /// return to the foreground hides the window immediately without a lingering white veil.
   func show(_ cover: AppLock.Cover, lock: AppLock, animated: Bool) {
-    guard cover != shown else { return }
-    let previous = shown
-    guard cover != .clear || window != nil else {
-      shown = .clear
+    if hasShown && cover == shown {
+      if cover != .clear {
+        window.overrideUserInterfaceStyle = Self.style
+        window.isHidden = false
+      }
       return
     }
-    let first = window == nil
-    guard let window = window ?? makeWindow(), let root = window.rootViewController else { return }
+    let previous = shown
+    let first = !hasShown
+    hasShown = true
     let shouldAnimate =
       !first && AppLockState.shouldAnimateCoverChange(from: previous, to: cover, allowAnimation: animated)
     shown = cover
@@ -58,35 +133,21 @@ final class LockCoverWindow {
     }
     let animator = UIViewPropertyAnimator(duration: 0.25, curve: .easeInOut, animations: change)
     animator.addCompletion { [weak self] position in
-      guard let self, position == .end, shown == .clear else { return }
-      window.isHidden = true
+      guard let self, position == .end, self.shown == .clear else { return }
+      self.window.isHidden = true
     }
     animator.startAnimation()
     self.animator = animator
   }
 
-  private func makeWindow() -> UIWindow? {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    guard
-      let scene =
-        scenes.first(where: { $0.activationState == .foregroundActive })
-        ?? scenes.first(where: { $0.activationState == .foregroundInactive })
-        ?? scenes.first
-    else {
-      return nil
-    }
-    let window = UIWindow(windowScene: scene)
-    // Above alerts too, which hold Kettu's words as well.
-    window.windowLevel = .alert + 1
-    window.backgroundColor = .clear
-    let root = UIViewController()
-    root.view.backgroundColor = .clear
-    blur.frame = root.view.bounds
-    blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    root.view.addSubview(blur)
-    window.rootViewController = root
-    self.window = window
-    return window
+  func tearDown() {
+    animator?.stopAnimation(true)
+    animator = nil
+    window.isUserInteractionEnabled = false
+    root.view.accessibilityViewIsModal = false
+    window.isHidden = true
+    window.rootViewController = nil
+    window.windowScene = nil
   }
 
   private func ensurePage(in root: UIViewController, lock: AppLock) -> UIHostingController<LockedPage> {

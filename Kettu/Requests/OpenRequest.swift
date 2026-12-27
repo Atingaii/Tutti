@@ -75,6 +75,36 @@ enum OpenRequest: Identifiable, Hashable {
     }
   }
 
+  /// The owning `ThreadEntry.id` in the conversation thread, or `nil` for sidecar workflow
+  /// suggestion cards that live outside the thread entries array.
+  var entryId: String? {
+    switch self {
+    case .permission(let e), .questions(let e), .plan(let e), .mcpAsk(let e): e.id
+    case .publish(let e): e.id
+    case .report(let e): e.id
+    case .settings(let e): e.id
+    case .surface(let e): e.id
+    case .device(let e): e.id
+    case .projectMcp(let e): e.id
+    case .mcpChange(let e): e.id
+    case .extensionChange(let e): e.id
+    case .botChange(let e): e.id
+    case .botTargetAccess(let e): e.id
+    case .botSshAccess(let e): e.id
+    case .sshAccess(let e): e.id
+    case .sshExec(let e), .sshRollout(let e): e.id
+    case .routineChange(let e): e.id
+    case .projectHooks(let e): e.id
+    case .memory(let e): e.id
+    case .control(let e): e.id
+    case .hostRequest(let e): e.id
+    case .fileAccess(let e): e.id
+    case .suggestion: nil
+    case .genui(let e): e.id
+    case .decision(let e): e.id
+    }
+  }
+
   /// When the host stops waiting for it, in its milliseconds, where it says.
   var expiresAt: Double? {
     switch self {

@@ -270,9 +270,19 @@ struct BotChatView: View {
             .onAppear { applyQuoteIfNeeded(sessionId: sessionId) }
             .onScrollGeometryChange(for: Bool.self) { scroll in
               // A thread that fits stays at its top, however far a finger pulls it.
-              let insets = scroll.contentInsets.top + scroll.contentInsets.bottom
-              let room = scroll.contentSize.height + insets - scroll.containerSize.height
-              return min(scroll.contentOffset.y + scroll.contentInsets.top, room) < 24
+              let topInset = scroll.contentInsets.top
+              let bottomInset = scroll.contentInsets.bottom
+              let contentHeight = scroll.contentSize.height
+              let containerHeight = scroll.containerSize.height
+              let offsetY = scroll.contentOffset.y
+              guard topInset.isFinite, bottomInset.isFinite, contentHeight.isFinite, containerHeight.isFinite,
+                offsetY.isFinite
+              else {
+                return false
+              }
+              let insets = topInset + bottomInset
+              let room = contentHeight + insets - containerHeight
+              return min(offsetY + topInset, room) < 24
             } action: { _, atTop in
               header.setAtTop(atTop)
             }

@@ -11,6 +11,20 @@ public struct ReplyCard: Equatable, Sendable {
   /// The fence's language, as in "```ui chart".
   public static let language = "ui"
 
+  /// One image row of a `gallery` card: its file path or URL, its caption, and any extra columns
+  /// joined with `" · "`.
+  public struct GalleryItem: Equatable, Hashable, Sendable {
+    public let path: String
+    public let caption: String
+    public let detail: String
+
+    public init(path: String, caption: String = "", detail: String = "") {
+      self.path = path
+      self.caption = caption
+      self.detail = detail
+    }
+  }
+
   /// A built-in card's name, or `<author>/<card>` for one from the Marketplace.
   public private(set) var type: String
   /// The settings, by lower-case name.
@@ -80,8 +94,40 @@ public struct ReplyCard: Equatable, Sendable {
     return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
   }
 
+  /// The card's heading, when present and non-empty.
+  public var title: String? { settings["title"].flatMap { $0.isEmpty ? nil : $0 } }
+
   /// What the card adds under its table.
   public var note: String? { settings["note"].flatMap { $0.isEmpty ? nil : $0 } }
+
+  /// The rows of a `gallery` card with usable paths, in row order; empty for every other card.
+  public var galleryItems: [GalleryItem] {
+    guard type == "gallery" else { return [] }
+    return rows.compactMap { row in
+      guard let first = row.first else { return nil }
+      let path = Self.galleryPath(from: first)
+      guard !path.isEmpty else { return nil }
+      let caption = row.count > 1 ? Self.trimmed(row[1]) : ""
+      let detail = row.dropFirst(2).map(Self.trimmed).filter { !$0.isEmpty }.joined(separator: " · ")
+      return GalleryItem(path: path, caption: caption, detail: detail)
+    }
+  }
+
+  /// The raw file paths or URLs named inside every `ui gallery` fence of `markdown`, in order;
+  /// `ui gallery` blocks nested inside another code fence are ignored.
+  public static func galleryPaths(in markdown: String) -> [String] {
+    guard Rule.mayHold.matches(markdown) else { return [] }
+    let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    let lines = normalized.components(separatedBy: "\n")
+    var paths: [String] = []
+    for fence in fences(lines) {
+      let cardName = name(meta: fence.meta)
+      guard cardName == "gallery" else { continue }
+      let card = ReplyCard(name: cardName, source: fence.source, done: true)
+      paths.append(contentsOf: card.galleryItems.map(\.path))
+    }
+    return paths
+  }
 
   /// A reply with its cards as plain Markdown, for a copy or an export; the text itself when it
   /// holds none.
@@ -274,6 +320,153 @@ public struct ReplyCard: Equatable, Sendable {
   }
 
   private static func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  /// Extracts a gallery path from a table cell, unwrapping enclosing backticks, Markdown image or
+  /// link syntax (`![alt](<path>)`, `[label](path)`), and CommonMark `<...>` destination delimiters.
+  private static func galleryPath(from cell: String) -> String {
+    var value = stripBackticks(cell)
+    if let destination = unwrapMarkdownLink(value) {
+      value = destination
+    }
+    value = stripBackticks(value)
+    value = unwrapAngleBrackets(value)
+    return trimmed(value)
+  }
+
+  private static func stripBackticks(_ text: String) -> String {
+    let value = trimmed(text)
+    guard value.hasPrefix("`"), value.hasSuffix("`") else { return value }
+    let leading = value.prefix { $0 == "`" }.count
+    let trailing = value.reversed().prefix { $0 == "`" }.count
+    guard leading == trailing, leading > 0 else { return value }
+    guard value.count >= leading * 2 else { return "" }
+    let inner = String(value.dropFirst(leading).dropLast(leading))
+    let delimiter = String(repeating: "`", count: leading)
+    if inner.contains(delimiter) { return value }
+    return trimmed(inner)
+  }
+
+  private static func unwrapAngleBrackets(_ text: String) -> String {
+    let value = trimmed(text)
+    guard value.count >= 2, value.hasPrefix("<"), value.hasSuffix(">") else { return value }
+    let inner = value.dropFirst().dropLast()
+    guard !inner.contains("<"), !inner.contains(">") else { return value }
+    return trimmed(String(inner))
+  }
+
+  /// Unwraps a standalone Markdown image or link cell (`![alt](dest)` or `[label](dest)`),
+  /// supporting `<...>` paths with spaces, balanced parentheses in filenames, and optional titles.
+  private static func unwrapMarkdownLink(_ text: String) -> String? {
+    guard text.hasSuffix(")") else { return nil }
+    var cursor = text.startIndex
+    if cursor < text.endIndex, text[cursor] == "!" {
+      cursor = text.index(after: cursor)
+    }
+    guard cursor < text.endIndex, text[cursor] == "[" else { return nil }
+
+    cursor = text.index(after: cursor)
+    var bracketDepth = 1
+    var escaped = false
+    while cursor < text.endIndex, bracketDepth > 0 {
+      let ch = text[cursor]
+      if escaped {
+        escaped = false
+      } else if ch == "\\" {
+        escaped = true
+      } else if ch == "[" {
+        bracketDepth += 1
+      } else if ch == "]" {
+        bracketDepth -= 1
+      }
+      cursor = text.index(after: cursor)
+    }
+    guard bracketDepth == 0, cursor < text.endIndex, text[cursor] == "(" else { return nil }
+
+    let finalParen = text.index(before: text.endIndex)
+    var destStart = text.index(after: cursor)
+    while destStart < finalParen, text[destStart].isWhitespace {
+      destStart = text.index(after: destStart)
+    }
+    guard destStart < finalParen else { return "" }
+
+    if text[destStart] == "<" {
+      var i = text.index(after: destStart)
+      var angleEscaped = false
+      var closeAngle: String.Index?
+      while i < finalParen {
+        let ch = text[i]
+        if angleEscaped {
+          angleEscaped = false
+        } else if ch == "\\" {
+          angleEscaped = true
+        } else if ch == ">" {
+          closeAngle = i
+          break
+        } else if ch == "<" || ch == "\n" {
+          return nil
+        }
+        i = text.index(after: i)
+      }
+      guard let closeAngle else { return nil }
+      let trailing = trimmed(String(text[text.index(after: closeAngle)..<finalParen]))
+      if !trailing.isEmpty, !isQuotedTitle(trailing) { return nil }
+      return trimmed(String(text[text.index(after: destStart)..<closeAngle]))
+    }
+
+    var parenDepth = 1
+    var scan = destStart
+    var inQuote: Character?
+    var scanEscaped = false
+    var previousWasWhitespace = false
+    while scan < finalParen {
+      let ch = text[scan]
+      if scanEscaped {
+        scanEscaped = false
+      } else if ch == "\\" {
+        scanEscaped = true
+      } else if let quote = inQuote {
+        if ch == quote { inQuote = nil }
+      } else if previousWasWhitespace && (ch == "\"" || ch == "'") {
+        inQuote = ch
+      } else if ch == "(" {
+        parenDepth += 1
+      } else if ch == ")" {
+        parenDepth -= 1
+        if parenDepth == 0 { return nil }
+      }
+      previousWasWhitespace = ch.isWhitespace
+      scan = text.index(after: scan)
+    }
+    guard parenDepth == 1 else { return nil }
+
+    let rawDest = trimmed(String(text[destStart..<finalParen]))
+    return stripOptionalLinkTitle(rawDest)
+  }
+
+  private static func isQuotedTitle(_ text: String) -> Bool {
+    guard text.count >= 2, let first = text.first, first == "\"" || first == "'", text.last == first else {
+      return false
+    }
+    return true
+  }
+
+  private static func stripOptionalLinkTitle(_ dest: String) -> String {
+    guard dest.count >= 4, let quote = dest.last, quote == "\"" || quote == "'" else { return dest }
+    var index = dest.index(before: dest.endIndex)
+    while index > dest.startIndex {
+      index = dest.index(before: index)
+      if dest[index] == quote {
+        let isEscaped = index > dest.startIndex && dest[dest.index(before: index)] == "\\"
+        if isEscaped { continue }
+        if index > dest.startIndex, dest[dest.index(before: index)].isWhitespace {
+          let prefix = trimmed(String(dest[..<index]))
+          return prefix.isEmpty ? dest : prefix
+        }
+        return dest
+      }
+    }
+    return dest
+  }
 
   private static func unquoted(_ value: String) -> String {
     let value = trimmed(value)

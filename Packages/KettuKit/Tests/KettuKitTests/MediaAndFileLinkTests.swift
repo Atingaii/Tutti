@@ -662,4 +662,108 @@ struct MediaAndFileLinkTests {
     #expect(
       MediaViewerOrder.shouldPreloadNeighbor(isSessionFile: true, cachedAvailability: nil, probeFinished: true))
   }
+
+  // MARK: - ui gallery media extraction
+
+  @Test func extractsLocalMediaFromUiGalleryCardsInDocumentOrder() {
+    let markdown = """
+      Before prose `shots/before.png` and `shots/shared.png`.
+
+      ```ui gallery
+      title: Sidebar states
+      | File | Caption | Size |
+      |---|---|---|
+      | /Users/alice/captures/sidebar-12797-light.png | Light | 272×820 |
+      | `shots/shared.png` | Shared with earlier prose | 390×844 |
+      | [Spaced](/Users/alice/My Shots/view 1.png) | Spaced path | |
+      | ![Bracketed](</Users/alice/中文 目录/shot (2).webp>) | Bracketed CJK | |
+      | file:///Users/alice/My%20Shots/uri.jpg | File URI | |
+      | https://example.com/remote.png | Remote web URL skipped | |
+      | http://example.com/other.jpg | HTTP skipped | |
+      | shots/readme.md | Non-media skipped | |
+      | shots/glob-*.png | Glob skipped | |
+      ```
+
+      After image ![After](shots/after.png).
+      """
+
+    let refs = MediaReferences.references(inMarkdown: markdown)
+    #expect(
+      refs == [
+        MediaReference(path: "shots/before.png", origin: .text),
+        MediaReference(path: "shots/shared.png", origin: .image),
+        MediaReference(path: "/Users/alice/captures/sidebar-12797-light.png", origin: .image),
+        MediaReference(path: "/Users/alice/My Shots/view 1.png", origin: .image),
+        MediaReference(path: "/Users/alice/中文 目录/shot (2).webp", origin: .image),
+        MediaReference(path: "file:///Users/alice/My%20Shots/uri.jpg", origin: .image),
+        MediaReference(path: "shots/after.png", origin: .image),
+      ])
+    #expect(MediaReferences.inMarkdown(markdown) == refs.map(\.path))
+  }
+
+  @Test func ignoresUiGalleryInsideCodeFenceAndOrdinaryCodeBlocks() {
+    let markdown = """
+      ````markdown
+      ```ui gallery
+      | File | Caption |
+      |---|---|
+      | /Users/alice/nested/fake.png | Nested example |
+      ```
+      ````
+
+      ```swift
+      let path = "/Users/alice/code/ignored.png"
+      ```
+
+      ```ui files
+      | Path | Note |
+      |---|---|
+      | shots/file-card.png | Files card is not a gallery |
+      ```
+
+      <!--
+      ```ui gallery
+      | File | Caption |
+      |---|---|
+      | shots/commented.png | Hidden in HTML comment |
+      ```
+      -->
+      """
+    #expect(MediaReferences.references(inMarkdown: markdown).isEmpty)
+  }
+
+  @Test func extractsUiGalleryWithTildeFenceAndMultipleConsecutiveGalleries() {
+    let markdown = """
+      ~~~ui gallery
+      | File | Caption |
+      |---|---|
+      | shots/one.png | One |
+      ~~~
+
+      ```UI GALLERY
+      | File | Caption |
+      |---|---|
+      | /Users/alice/My Shots/sidebar 1.png | Raw spaced absolute |
+      | My Folder/screen 2.png | Raw spaced relative |
+      | ~/Desktop/My Shots/home.png | Home spaced |
+      | C:\\Users\\alice\\shot.png | Windows drive |
+      ```
+
+      ~~~markdown
+      ```ui gallery
+      | File | Caption |
+      |---|---|
+      | shots/nested-in-tilde.png | Ignored |
+      ```
+      ~~~
+      """
+    #expect(
+      MediaReferences.references(inMarkdown: markdown) == [
+        MediaReference(path: "shots/one.png", origin: .image),
+        MediaReference(path: "/Users/alice/My Shots/sidebar 1.png", origin: .image),
+        MediaReference(path: "My Folder/screen 2.png", origin: .image),
+        MediaReference(path: "~/Desktop/My Shots/home.png", origin: .image),
+        MediaReference(path: #"C:\Users\alice\shot.png"#, origin: .image),
+      ])
+  }
 }

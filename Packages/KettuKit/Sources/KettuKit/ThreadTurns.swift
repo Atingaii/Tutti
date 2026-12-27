@@ -203,23 +203,29 @@ public struct ThreadTurns<Row, Facts> {
   }
 
   /// Takes the entries a batch changed, by id, and those it added at the end of the thread, and
-  /// makes again only the turns they are in, after the rows still waiting. False when no entry
-  /// changed and no row was made.
+  /// makes again only the turns they are in without forcing earlier waiting turns to build rows.
+  /// False when no entry changed and no turn was updated.
   @discardableResult
   public mutating func update(
     _ thread: ThreadState, changed ids: some Sequence<String>, lastTurnRunState: TurnRunState = .idle
   ) -> Bool {
-    let madeWaiting = waiting > 0
-    makeRows()
     let count = entries.count
-    guard thread.order.count >= count else { return read(thread, lastTurnRunState: lastTurnRunState) }
+    let preservedLatest: Int? =
+      waiting > 0 && waiting <= turns.count
+      ? max(1, count - turns[waiting - 1].entries.upperBound)
+      : nil
+    guard thread.order.count >= count else {
+      return read(thread, rowsForLast: preservedLatest, lastTurnRunState: lastTurnRunState)
+    }
     // The first turn split again from its start to the end, and the turns made again in place.
     var from: Int?
     var remade: Set<Int> = []
     var changed = false
     for id in ids {
       guard let at = places[id], at < count else { continue }
-      guard let entry = thread.byId[id] else { return read(thread, lastTurnRunState: lastTurnRunState) }
+      guard let entry = thread.byId[id] else {
+        return read(thread, rowsForLast: preservedLatest, lastTurnRunState: lastTurnRunState)
+      }
       guard entry != entries[at] else { continue }
       changed = true
       let turn = turnIndex(at)
@@ -233,7 +239,9 @@ public struct ThreadTurns<Row, Facts> {
     }
     if thread.order.count > count {
       for id in thread.order[count...] {
-        guard let entry = thread.byId[id] else { return read(thread, lastTurnRunState: lastTurnRunState) }
+        guard let entry = thread.byId[id] else {
+          return read(thread, rowsForLast: preservedLatest, lastTurnRunState: lastTurnRunState)
+        }
         places[id] = entries.count
         entries.append(entry)
       }
@@ -243,20 +251,28 @@ public struct ThreadTurns<Row, Facts> {
     }
     let runStateChanged = lastTurnRunState != self.lastTurnRunState
     self.lastTurnRunState = lastTurnRunState
-    if runStateChanged, !turns.isEmpty {
+    if runStateChanged, !turns.isEmpty, turns.count > waiting {
       remade.insert(turns.count - 1)
       changed = true
     }
-    guard changed else { return madeWaiting }
+    guard changed else { return false }
     let end = from ?? turns.count
     for index in remade.sorted() where index < end { remake(index) }
-    if let from { resplit(from) }
+    if let from {
+      if from < waiting { waiting = from }
+      resplit(from)
+    }
     return true
   }
 
-  /// Makes a turn again over the same entries, moving the rows of the turns after it.
+  /// Makes a turn again over the same entries, moving the rows of the turns after it. A waiting
+  /// turn refreshes only its facts so streaming patches never force eager historical row builds.
   private mutating func remake(_ index: Int) {
     let turn = turns[index]
+    if index < waiting, let facts {
+      turns[index] = Turn(entries: turn.entries, rows: 0..<0, facts: facts(entries[turn.entries]))
+      return
+    }
     let state = runState(forTurn: index, count: turns.count, lastState: lastTurnRunState)
     let made = make(entries[turn.entries], state)
     rows.replaceSubrange(turn.rows, with: made.rows)

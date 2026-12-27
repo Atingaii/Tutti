@@ -4,7 +4,7 @@ import SwiftUI
 /// Everything that waits for the user on every computer, one at a time over the page it was opened
 /// from: who asks and where, then the same card and answers as the session itself. The chevron or a
 /// sideways swipe looks at the next without answering this one; answering one brings the next, and
-/// the drawer goes once none is left. At its foot is the way to what does not wait for an answer.
+/// the drawer goes once none is left. Holds waiting requests only.
 struct NeedDrawer: View {
   @Environment(AppModel.self) private var app
   @Environment(\.putAway) private var putAway
@@ -57,7 +57,6 @@ struct NeedDrawer: View {
         item.map { InboxCopy.blockingTitle(for: $0, asks: store.asks, view: store.view($0)) }
       }
       .simultaneousGesture(swipe(in: items, from: index), including: items.count > 1 ? .all : .subviews)
-      foot
     }
     .padding(.bottom, 6)
     .drawerHeight(.fit, fill: Palette.panel)
@@ -95,30 +94,6 @@ struct NeedDrawer: View {
       .accessibilityHint(Text("Opens the session"))
       NeedBody(item: item, asks: store.asks, view: view) { open(item) }
         .disabled(!item.host.state.isConnected)
-    }
-  }
-
-  /// What agents posted to look at and what runs now, on the page that lists them.
-  @ViewBuilder private var foot: some View {
-    let posted = app.agentInbox.openMessages().count
-    let running = RunningNowItem.items(in: app).count { $0.group == .running }
-    if posted > 0 || running > 0 {
-      Button {
-        putAway()
-        app.open(.overview)
-      } label: {
-        HStack(spacing: 4) {
-          OverviewCounts(posted: posted, running: running)
-          Image(icon: .chevronRight).font(Typography.icon(11))
-        }
-        .font(Typography.facts)
-        .foregroundStyle(Palette.ink3)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.horizontal, 20) }
-      .padding(.top, 6)
     }
   }
 

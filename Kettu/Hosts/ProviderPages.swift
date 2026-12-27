@@ -47,6 +47,9 @@ struct ProvidersSection: View {
           lead: .icon(.plug))
       }
       ForEach(connected) { provider in row(provider) }
+      if host.admin.settings?.supportsAtLimit == true {
+        AtLimitSummaryRow(host: host, agent: agent)
+      }
     } header: {
       SetHead(title: Text("Signed in to"), count: connected.isEmpty ? nil : connected.count) {
         SetHeadButton(title: Text("Add provider")) { adding = true }

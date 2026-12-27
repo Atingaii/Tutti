@@ -1,17 +1,21 @@
 import KettuKit
 import SwiftUI
 
-/// Pushed reading & answering detail page for any Inbox item (`g15-inbox-perm`, `m-pick`, `m-handoff`),
-/// with centered section position (`1 of 3 · Needs you`), prev/next navigation chevrons, kind-specific
-/// content, compact single-row tappable Task card, and floating Liquid Glass answer dock.
+/// Pushed message page for one Inbox sender, matching the approved design (`i-read`, `i-sent`,
+/// `i-todo`, `i-fail`, `i-dark-read`): timestamp, headline, context, optional visual preview,
+/// grouped attachments card (with Full session / Last run always last), sent replies with live
+/// working indicator, Earlier messages, and a persistent bottom reply bar with suggested replies
+/// and a Done button for hand-offs.
 struct InboxDetailPage: View {
   let initialRoute: InboxDetailRoute
-  /// True when displayed side-by-side in iPad Column 3 instead of pushed onto a navigation stack.
+  /// True when displayed inside iPad Column 3 instead of pushed onto a navigation stack.
   var embedded = false
 
   @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
+  @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.isSplitRoot) private var isSplitRoot
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
 
   @State private var current: InboxDetailRoute
@@ -19,8 +23,8 @@ struct InboxDetailPage: View {
   @State private var selectedOptionId: String?
   @State private var busy = false
   @State private var inlineError: String?
-  @State private var bottomInset: CGFloat = 0
-  @State private var dockHeight: CGFloat = 132
+  @State private var isPageVisible = false
+  @State private var readTracker = InboxDetailReadTracker()
 
   init(initialRoute: InboxDetailRoute, embedded: Bool = false) {
     self.initialRoute = initialRoute
@@ -28,91 +32,60 @@ struct InboxDetailPage: View {
     _current = State(initialValue: initialRoute)
   }
 
-  /// Resolves the ordered list of routes in the active section for prev/next stepping and position header.
-  private func sectionRoutes() -> (routes: [InboxDetailRoute], label: String) {
+  private var resolvedThread: InboxSenderThread? {
     switch current {
+    case .sender(let hostId, let sender):
+      return app.agentInbox.senderThread(hostId: hostId, sender: sender)
     case .message(let hostId, let itemId):
-      if let scoped = app.agentInbox.item(hostId: hostId, itemId: itemId), scoped.item.status == .done {
-        return doneRoutes()
-      }
-      let open = app.agentInbox.openMessages()
-      return (
-        open.map { .message(hostId: $0.hostId, itemId: $0.item.id) },
-        String(localized: "Messages")
-      )
+      guard let scoped = app.agentInbox.item(hostId: hostId, itemId: itemId) else { return nil }
+      return app.agentInbox.senderThread(hostId: hostId, sender: scoped.item.resolvedSender)
     case .doneBlocking:
-      return doneRoutes()
+      return nil
     }
   }
 
-  private func doneRoutes() -> (routes: [InboxDetailRoute], label: String) {
-    let entries = app.agentInbox.doneDaySections().flatMap(\.items)
-    let routes: [InboxDetailRoute] = entries.map { entry in
-      switch entry {
-      case .message(let scoped): .message(hostId: scoped.hostId, itemId: scoped.item.id)
-      case .blocking(let record): .doneBlocking(id: record.id)
-      }
-    }
-    return (routes, String(localized: LocalizedStringResource("Inbox tab: Done", defaultValue: "Done")))
+  private struct AutoReadTrigger: Equatable {
+    let route: InboxDetailRoute
+    let sender: ScopedInboxSender?
+    let latestId: String?
+    let unreadIds: [String]
+    let isActive: Bool
+    let isVisible: Bool
+  }
+
+  private var autoReadTrigger: AutoReadTrigger {
+    let thread = resolvedThread
+    return AutoReadTrigger(
+      route: current,
+      sender: thread?.scopedSender,
+      latestId: thread?.latest.id,
+      unreadIds: thread?.allItems.filter(\.unread).map(\.id) ?? [],
+      isActive: scenePhase == .active,
+      isVisible: isPageVisible
+    )
   }
 
   var body: some View {
-    let section = sectionRoutes()
-    let index = section.routes.firstIndex(of: current)
-    let canPrev = (index ?? 0) > 0
-    let canNext = index.map { $0 + 1 < section.routes.count } ?? false
-    let positionText: String = {
-      guard let index, !section.routes.isEmpty else { return section.label }
-      return String(localized: "\(index + 1) of \(section.routes.count) · \(section.label)")
-    }()
-
     Group {
-      switch current {
-      case .message(let hostId, let itemId):
-        messagePage(hostId: hostId, itemId: itemId, routes: section.routes, index: index)
-      case .doneBlocking(let id):
+      if let thread = resolvedThread {
+        senderPage(thread: thread)
+      } else if case .doneBlocking(let id) = current {
         doneBlockingPage(recordId: id)
+      } else {
+        missingState
       }
     }
-    .background(Palette.app)
+    .background(Palette.app.ignoresSafeArea())
     .kettuScrollEdgeSoftTop()
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.hidden, for: .tabBar)
-    .toolbar {
-      if !embedded {
-        ToolbarItem(placement: .principal) {
-          Text(verbatim: positionText)
-            .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink3)
-            .monospacedDigit()
-            .lineLimit(1)
-            .modifier(TitleGround())
-        }
-      }
-      if section.routes.count > 1 {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          Button {
-            step(-1, in: section.routes, from: index)
-          } label: {
-            Image(icon: .chevronUp)
-          }
-          .disabled(!canPrev || busy)
-          .accessibilityLabel("Previous")
-
-          Button {
-            step(1, in: section.routes, from: index)
-          } label: {
-            Image(icon: .chevronDown)
-          }
-          .disabled(!canNext || busy)
-          .accessibilityLabel("Next")
-        }
-      }
+    .onAppear {
+      isPageVisible = true
+      syncAutoRead()
     }
-    .onGeometryChange(for: CGFloat.self) {
-      $0.safeAreaInsets.bottom
-    } action: {
-      bottomInset = $0
+    .onDisappear {
+      isPageVisible = false
+      syncAutoRead()
     }
     .onChange(of: initialRoute) { _, next in
       selectRoute(next)
@@ -120,51 +93,38 @@ struct InboxDetailPage: View {
     .onChange(of: current, initial: true) { _, route in
       prepareDraft(for: route)
     }
+    .onChange(of: autoReadTrigger) { _, _ in
+      syncAutoRead()
+    }
     .task(id: current) {
       await loadContext(for: current)
     }
   }
 
-  // MARK: - Navigation & Draft Lifecycle
+  // MARK: - Lifecycle
 
   private func selectRoute(_ route: InboxDetailRoute) {
+    if current != route {
+      readTracker.reset()
+    }
     current = route
     replyText = ""
     inlineError = nil
     prepareDraft(for: route)
-  }
-
-  private func step(_ delta: Int, in routes: [InboxDetailRoute], from index: Int?) {
-    guard let index else { return }
-    let nextIdx = index + delta
-    guard routes.indices.contains(nextIdx) else { return }
-    withAnimation(.snappy(duration: 0.2)) {
-      selectRoute(routes[nextIdx])
-    }
-  }
-
-  private func advanceAfterAction(from routes: [InboxDetailRoute], index: Int?) {
-    let remaining = routes.filter { $0 != current }
-    guard !remaining.isEmpty else {
-      if !embedded { dismiss() }
-      return
-    }
-    let nextIdx = min(index ?? 0, remaining.count - 1)
-    withAnimation(.snappy(duration: 0.22)) {
-      selectRoute(remaining[nextIdx])
-    }
+    syncAutoRead()
   }
 
   private func prepareDraft(for route: InboxDetailRoute) {
     replyText = ""
     inlineError = nil
     switch route {
+    case .sender(let hostId, let sender):
+      selectedOptionId = app.agentInbox.senderThread(hostId: hostId, sender: sender)?.latest.recommendedOption?.id
     case .message(let hostId, let itemId):
-      if let scoped = app.agentInbox.item(hostId: hostId, itemId: itemId) {
-        selectedOptionId = scoped.item.recommendedOption?.id
-        if scoped.item.unread, let host = app.host(hostId) {
-          app.agentInbox.markRead(host: host, item: scoped.item, unread: false)
-        }
+      if let scoped = app.agentInbox.item(hostId: hostId, itemId: itemId),
+        let thread = app.agentInbox.senderThread(hostId: hostId, sender: scoped.item.resolvedSender)
+      {
+        selectedOptionId = thread.latest.recommendedOption?.id
       } else {
         selectedOptionId = nil
       }
@@ -173,235 +133,477 @@ struct InboxDetailPage: View {
     }
   }
 
+  private func syncAutoRead() {
+    let thread = resolvedThread
+    guard
+      readTracker.shouldAutoMarkSenderRead(
+        thread: thread,
+        isPageVisible: isPageVisible,
+        isAppForeground: scenePhase == .active
+      ),
+      let thread,
+      let host = app.host(thread.hostId)
+    else { return }
+    app.agentInbox.markSenderRead(host: host, sender: thread.sender, unread: false)
+  }
+
   private func loadContext(for route: InboxDetailRoute) async {
-    switch route {
-    case .message(let hostId, let itemId):
-      guard let host = app.host(hostId), let scoped = app.agentInbox.item(hostId: hostId, itemId: itemId) else {
-        return
-      }
-      let updatedAt = host.summary(scoped.item.sessionId)?.updatedAt ?? scoped.item.updatedAt
-      await app.overview.loadSessionOutputs(host: host, sessionId: scoped.item.sessionId, updatedAt: updatedAt)
-      if let taskId = scoped.item.taskId {
-        await app.overview.loadTaskView(host: host, taskId: taskId)
-      }
-    case .doneBlocking:
-      break
+    guard let thread = resolvedThread, let host = app.host(thread.hostId) else { return }
+    let item = thread.latest
+    let updatedAt = host.summary(item.sessionId)?.updatedAt ?? item.updatedAt
+    await app.overview.loadSessionOutputs(host: host, sessionId: item.sessionId, updatedAt: updatedAt)
+    if let taskId = item.taskId {
+      await app.overview.loadTaskView(host: host, taskId: taskId)
     }
   }
 
-  // MARK: - 2. Non-Blocking AgentInboxItem Page (Open & Done)
+  // MARK: - Sender Message Page
 
-  @ViewBuilder
-  private func messagePage(hostId: String, itemId: String, routes: [InboxDetailRoute], index: Int?) -> some View {
-    if let scoped = app.agentInbox.item(hostId: hostId, itemId: itemId) {
-      let item = scoped.item
-      let host = app.host(hostId)
-      let bot = item.botId.flatMap { host?.bot($0) }
-      let summary = host?.summary(item.sessionId)
-      let task = item.taskId.flatMap { host?.tasks[$0] }
-      let agentId = item.agentId ?? item.harness ?? summary?.agentId
-      let agentName = bot?.name ?? item.agentName ?? host?.agentName(agentId ?? "") ?? String(localized: "Agent")
-      let projectPath = item.projectPath ?? task?.projectPath ?? summary?.projectPath
-      let projectName =
-        projectPath.map { host?.projectName($0) ?? URL(fileURLWithPath: $0).lastPathComponent }
-        ?? String(localized: "No project")
-      let projectIcon = projectPath.flatMap { host?.projectIcon($0) }
-      let branch = summary?.branch
-      let errMsg = inlineError ?? app.agentInbox.error(for: scoped.id)
+  private func senderPage(thread: InboxSenderThread) -> some View {
+    let info = InboxSenderInfo.resolve(thread: thread, in: app)
+    let item = thread.latest
+    let host = info.host
+    let replies = app.agentInbox.replies(for: thread)
+    let errMsg =
+      inlineError ?? app.agentInbox.error(for: "\(thread.hostId)/\(item.id)") ?? app.agentInbox.error(for: thread.id)
+    let timestamp = host?.clock.local(item.createdAt) ?? item.createdAt
 
-      ZStack(alignment: .bottom) {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 0) {
-            readingHeader(
-              agentId: agentId,
-              bot: bot,
-              agentName: agentName,
-              host: host,
-              tagLabel: InboxCopy.messageTagString(item.kind),
-              tagTone: item.kind.tone,
-              timestampMs: item.status == .done ? item.doneAt : item.createdAt,
-              title: item.title,
-              projectName: projectName,
-              projectIcon: projectIcon,
-              branch: branch
-            )
-
-            if let context = item.context, !context.isEmpty {
-              Text(verbatim: context)
-                .font(Typography.scaled(16, relativeTo: .body))
-                .foregroundStyle(Palette.ink)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-            }
-
-            if item.status == .done {
-              messageDoneBanner(item: item)
-            }
-
-            if let link = item.link {
-              messageLinkCard(link: link)
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-            }
-
-            if let options = item.options, !options.isEmpty {
-              messageOptionsView(item: item, options: options, host: host)
-            }
-
-            if let facts = item.facts, !facts.isEmpty {
-              let rows = facts.enumerated().map { idx, fact in
-                InboxFactRowData(
-                  id: "\(idx):\(fact.label)",
-                  label: fact.label,
-                  value: fact.value,
-                  mono: fact.mono == true,
-                  danger: item.kind == .failed && idx == facts.count - 1 && fact.mono != true
-                )
-              }
-              InboxFactsCard(rows: rows)
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-            }
-
-            if let artifacts = item.artifacts, !artifacts.isEmpty, let host {
-              messageArtifactsCard(artifacts: artifacts, host: host)
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-            }
-
-            if item.status == .open, let suggestions = item.suggestions, !suggestions.isEmpty {
-              InboxFlowChips(spacing: 8, lineSpacing: 8) {
-                ForEach(suggestions.prefix(6), id: \.self) { chip in
-                  let active = replyText == chip
-                  Button {
-                    withAnimation(.snappy(duration: 0.16)) {
-                      replyText = active ? "" : chip
-                    }
-                  } label: {
-                    Text(verbatim: chip)
-                      .font(Typography.scaled(15, active ? .medium : .regular, relativeTo: .subheadline))
-                      .foregroundStyle(active ? Palette.primaryInk : Palette.ink)
-                      .padding(.horizontal, 14)
-                      .frame(height: 36)
-                      .background(
-                        active ? Palette.primaryBg : Palette.card,
-                        in: Capsule()
-                      )
-                      .overlay(
-                        Capsule()
-                          .strokeBorder(active ? Palette.control : Palette.line, lineWidth: active ? 1 : 0.5)
-                      )
-                      .shadow(color: .black.opacity(active ? 0 : 0.04), radius: 2, y: 1)
-                  }
-                  .buttonStyle(.plain)
-                }
-              }
-              .padding(.horizontal, 20)
-              .padding(.top, 16)
-            }
-
-            if item.status == .open {
-              messageInfoNote(item: item, agentName: agentName, summary: summary, task: task)
-            }
-
-            if let errMsg, !errMsg.isEmpty {
-              Banner(tone: .bad, icon: .alert) {
-                Text(verbatim: errMsg).fixedSize(horizontal: false, vertical: true)
-              }
-              .padding(.horizontal, 20)
-              .padding(.top, 12)
-            }
-
-            messageTaskCard(item: item, host: host, task: task, summary: summary)
-              .padding(.horizontal, 16)
-              .padding(.top, 20)
-
-            Color.clear.frame(height: dockHeight + 36)
-          }
-        }
-
-        if item.status == .open {
-          messageOpenDock(item: item, host: host, agentName: agentName, routes: routes, index: index)
-            .onGeometryChange(for: CGFloat.self) {
-              $0.size.height
-            } action: {
-              dockHeight = max(84, $0)
-            }
-        } else {
-          messageDoneDock(item: item, host: host, routes: routes, index: index)
-            .onGeometryChange(for: CGFloat.self) {
-              $0.size.height
-            } action: {
-              dockHeight = max(72, $0)
-            }
-        }
-      }
-    } else {
-      missingState
-    }
-  }
-
-  private func messageDoneBanner(item: AgentInboxItem) -> some View {
-    let outcome = InboxCopy.doneOutcome(for: item)
-    return VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 8) {
-        InboxDoneOutcomeTag(text: outcome.label, tone: outcome.tone)
-        Spacer(minLength: 0)
-        Text(verbatim: InboxCopy.doneClock(item.doneAt))
-          .font(Typography.scaled(12.5, relativeTo: .caption))
-          .foregroundStyle(Palette.ink3)
-          .monospacedDigit()
-      }
-      if let text = item.done?.outcomeText, !text.isEmpty, text != outcome.label {
-        Text(verbatim: text)
-          .font(Typography.scaled(14, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink2)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .padding(14)
-    .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .padding(.horizontal, 16)
-    .padding(.top, 16)
-  }
-
-  private func messageLinkCard(link: AgentInboxLink) -> some View {
-    Button {
-      if let url = URL(string: link.url) { openURL(url) }
-    } label: {
-      HStack(spacing: 12) {
-        Image(icon: .external)
-          .font(Typography.icon(19))
-          .foregroundStyle(Palette.ink)
-          .frame(width: 24)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(verbatim: link.label)
-            .font(Typography.scaled(15.5, .medium, relativeTo: .subheadline))
-            .foregroundStyle(Palette.ink)
-            .lineLimit(1)
-          Text(verbatim: link.subtitle ?? (URL(string: link.url)?.host ?? link.url))
-            .font(Typography.scaled(13, relativeTo: .footnote))
+    return ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+          Text(verbatim: InboxTimeFormat.messageTime(timestamp, now: context.date))
+            .font(Typography.scaled(14, relativeTo: .subheadline))
             .foregroundStyle(Palette.ink3)
+            .monospacedDigit()
+        }
+
+        Text(verbatim: item.title)
+          .font(Typography.scaled(27, .semibold, relativeTo: .title))
+          .tracking(-0.6)
+          .foregroundStyle(Palette.ink)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 5)
+
+        if let context = item.context, !context.isEmpty {
+          Text(verbatim: context)
+            .font(Typography.scaled(17, relativeTo: .body))
+            .tracking(-0.2)
+            .foregroundStyle(Palette.ink)
+            .lineSpacing(4)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 9)
+        }
+
+        if let options = item.options, !options.isEmpty {
+          messageOptionsView(item: item, options: options, host: host)
+            .padding(.top, 18)
+        } else {
+          firstVisualPreview(item: item, host: host)
+        }
+
+        attachmentsCard(thread: thread, info: info)
+          .padding(.top, 18)
+
+        if !replies.isEmpty {
+          sentRepliesSection(replies: replies, thread: thread, info: info)
+            .padding(.top, 18)
+        }
+
+        if let errMsg, !errMsg.isEmpty {
+          Banner(tone: .bad, icon: .alert) {
+            Text(verbatim: errMsg).fixedSize(horizontal: false, vertical: true)
+          }
+          .padding(.top, 14)
+        }
+
+        if !thread.earlier.isEmpty {
+          earlierSection(items: thread.earlier, host: host)
+            .padding(.top, 30)
+        }
+      }
+      .padding(.horizontal, 20)
+      .padding(.top, 16)
+      .padding(.bottom, 28)
+      .frame(maxWidth: 640, alignment: .leading)
+      .frame(maxWidth: .infinity)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      InboxReplyFooter(
+        senderName: info.name,
+        suggestions: replies.isEmpty ? (item.suggestions ?? []) : [],
+        isHandOff: item.kind == .handOff,
+        isHandOffOpen: item.kind == .handOff && item.status == .open,
+        showDoneCheck: item.kind == .handOff && item.status == .done && replies.isEmpty,
+        showApprovalRow: item.renderKind == .approval && item.status == .open && replies.isEmpty,
+        connected: host?.state.isConnected == true,
+        busy: busy,
+        text: $replyText,
+        onSend: { text in
+          guard let host else { return }
+          sendReply(host: host, thread: thread, text: text)
+        },
+        onDone: {
+          guard let host else { return }
+          markHandOffDone(host: host, item: item)
+        },
+        onApprove: {
+          guard let host else { return }
+          submitApproval(host: host, item: item, action: .primary)
+        },
+        onDecline: {
+          guard let host else { return }
+          submitApproval(host: host, item: item, action: .decline)
+        }
+      )
+      .id(thread.id)
+    }
+    .kettuNavigationTitle(
+      Text(verbatim: info.name),
+      subtitle: info.subtitle.isEmpty ? nil : Text(verbatim: info.subtitle),
+      ground: Palette.app
+    )
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        PopButton {
+          moreMenu(thread: thread, host: host)
+        } label: {
+          Image(icon: .more)
+            .frame(minWidth: 32, minHeight: 32)
+        }
+        .accessibilityLabel("More")
+      }
+    }
+  }
+
+  // MARK: - More Menu
+
+  private func moreMenu(thread: InboxSenderThread, host: HostModel?) -> [PopItem] {
+    var items: [PopItem] = [
+      .row(String(localized: "Mark as unread"), icon: .mailOpen) {
+        guard let host else { return }
+        readTracker.didMarkUnread(sender: thread.scopedSender, latestItemId: thread.latest.id)
+        app.agentInbox.markSenderRead(host: host, sender: thread.sender, unread: true)
+        if !embedded && !isSplitRoot { dismiss() }
+      }
+    ]
+    if thread.supportsSenderActions {
+      items.append(
+        .row(
+          thread.isMuted ? String(localized: "Unmute this sender") : String(localized: "Mute this sender"),
+          icon: thread.isMuted ? .bell : .bellOff
+        ) {
+          guard let host else { return }
+          Task {
+            _ = await app.agentInbox.setMuted(host: host, sender: thread.sender, muted: !thread.isMuted)
+          }
+        })
+      items.append(.line)
+      items.append(
+        .row(String(localized: "Remove from Inbox"), icon: .trash, danger: true) {
+          guard let host else { return }
+          let sender = thread.sender
+          Task {
+            guard let snapshot = await app.agentInbox.removeSender(host: host, sender: sender) else { return }
+            if !embedded { dismiss() }
+            app.toast = Toast(
+              message: String(localized: "Removed from Inbox"),
+              action: String(localized: "Undo")
+            ) {
+              Task {
+                await app.agentInbox.restoreSender(host: host, sender: sender, fallbackItems: snapshot)
+              }
+            }
+          }
+        })
+    }
+    return items
+  }
+
+  // MARK: - Attachments Card
+
+  private struct AttachmentRow: Identifiable {
+    let id: String
+    let icon: ImageResource
+    let iconColor: Color
+    let title: String
+    let subtitle: String
+    let subtitleColor: Color
+    let trailingIcon: ImageResource
+    let action: (() -> Void)?
+  }
+
+  private func attachmentsCard(thread: InboxSenderThread, info: InboxSenderInfo) -> some View {
+    let rows = buildAttachmentRows(thread: thread, info: info)
+    return VStack(spacing: 0) {
+      ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+        if index > 0 {
+          Rectangle()
+            .fill(Palette.line)
+            .frame(height: 0.5)
+            .padding(.leading, 49)
+            .padding(.trailing, 16)
+        }
+        if let action = row.action {
+          Button(action: action) {
+            attachmentRowContent(row)
+          }
+          .buttonStyle(RowPressStyle())
+        } else {
+          attachmentRowContent(row)
+        }
+      }
+    }
+    .background(Palette.app, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .strokeBorder(Palette.lineStrong, lineWidth: 0.75)
+    )
+  }
+
+  private func attachmentRowContent(_ row: AttachmentRow) -> some View {
+    HStack(spacing: 13) {
+      Image(icon: row.icon)
+        .font(Typography.icon(20))
+        .foregroundStyle(row.iconColor)
+        .frame(width: 22)
+
+      VStack(alignment: .leading, spacing: 1) {
+        Text(verbatim: row.title)
+          .font(Typography.scaled(16, .medium, relativeTo: .callout))
+          .tracking(-0.2)
+          .foregroundStyle(Palette.ink)
+          .lineLimit(1)
+        if !row.subtitle.isEmpty {
+          Text(verbatim: row.subtitle)
+            .font(Typography.scaled(14, relativeTo: .subheadline))
+            .foregroundStyle(row.subtitleColor)
             .lineLimit(1)
         }
-        Spacer(minLength: 4)
-        Image(icon: .chevronRight)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      if row.action != nil {
+        Image(icon: row.trailingIcon)
           .font(Typography.icon(15))
           .foregroundStyle(Palette.faint)
       }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 12)
-      .frame(minHeight: 58)
-      .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-          .strokeBorder(Palette.line, lineWidth: 0.5)
-      )
-      .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
-    .buttonStyle(RowPressStyle())
+    .padding(.horizontal, 16)
+    .frame(minHeight: 62)
+    .contentShape(Rectangle())
+  }
+
+  private func buildAttachmentRows(thread: InboxSenderThread, info: InboxSenderInfo) -> [AttachmentRow] {
+    let item = thread.latest
+    let host = info.host
+    var rows: [AttachmentRow] = []
+
+    // 1. Pull requests (from `finished.pullRequests`, or session summary PR if absent)
+    var seenPRNumbers: Set<Int> = []
+    for pr in item.finished?.pullRequests ?? [] {
+      seenPRNumbers.insert(pr.number)
+      let summaryPR = info.summary?.pr?.number == pr.number ? info.summary?.pr : nil
+      let iconColor = prColor(summaryPR?.state)
+      let subtitle = prSubtitle(summaryPR: summaryPR, fallbackRepo: pr.repo)
+      rows.append(
+        AttachmentRow(
+          id: "pr:\(pr.number)",
+          icon: .pr,
+          iconColor: iconColor,
+          title: String(localized: "Pull request #\(pr.number)"),
+          subtitle: subtitle,
+          subtitleColor: Palette.ink2,
+          trailingIcon: .external,
+          action: URL(string: pr.url).map { url in { openURL(url) } }
+        )
+      )
+    }
+    if seenPRNumbers.isEmpty, let summaryPR = info.summary?.pr {
+      let prURL = URL(string: summaryPR.url)
+      rows.append(
+        AttachmentRow(
+          id: "pr:\(summaryPR.number)",
+          icon: .pr,
+          iconColor: prColor(summaryPR.state),
+          title: String(localized: "Pull request #\(summaryPR.number)"),
+          subtitle: prSubtitle(summaryPR: summaryPR, fallbackRepo: nil),
+          subtitleColor: Palette.ink2,
+          trailingIcon: .external,
+          action: prURL.map { url in { openURL(url) } }
+        )
+      )
+    }
+
+    // 2. External link
+    if let link = item.link {
+      rows.append(
+        AttachmentRow(
+          id: "link:\(link.url)",
+          icon: .globe,
+          iconColor: Palette.ink2,
+          title: link.label,
+          subtitle: link.subtitle ?? (URL(string: link.url)?.host() ?? link.url),
+          subtitleColor: Palette.ink2,
+          trailingIcon: .external,
+          action: URL(string: link.url).map { url in { openURL(url) } }
+        )
+      )
+    }
+
+    // 3. Artifacts
+    if let artifacts = item.artifacts, let host {
+      for artifact in artifacts {
+        let meta = [artifact.kind?.capitalized, artifact.version.map { "v\($0)" }]
+          .compactMap { $0 }
+          .joined(separator: ", ")
+        rows.append(
+          AttachmentRow(
+            id: "artifact:\(artifact.id)",
+            icon: .note,
+            iconColor: Palette.ink2,
+            title: artifact.title,
+            subtitle: meta.isEmpty ? String(localized: "Artifact") : meta,
+            subtitleColor: Palette.ink2,
+            trailingIcon: .external,
+            action: { app.open(.artifact(hostId: host.id, id: artifact.id, sheet: nil)) }
+          )
+        )
+      }
+    }
+
+    // 4. Facts
+    for (idx, fact) in (item.facts ?? []).enumerated() {
+      let isFailureFact = item.kind == .failed && idx == (item.facts?.count ?? 0) - 1 && fact.mono != true
+      rows.append(
+        AttachmentRow(
+          id: "fact:\(idx):\(fact.label)",
+          icon: fact.label.localizedCaseInsensitiveContains("asked")
+            || fact.label.localizedCaseInsensitiveContains("run")
+            ? .repeat : .info,
+          iconColor: Palette.ink2,
+          title: fact.label,
+          subtitle: fact.value,
+          subtitleColor: isFailureFact ? Palette.danger : Palette.ink2,
+          trailingIcon: .chevronRight,
+          action: nil
+        )
+      )
+    }
+
+    // 5. Last row is ALWAYS Full session (or Last run for routines)
+    let isRoutine = thread.sender.kind == .routine
+    let sessionTitle = isRoutine ? String(localized: "Last run") : String(localized: "Full session")
+    let (sessionSubtitle, isBad) = fullSessionSubtitle(thread: thread, info: info)
+    rows.append(
+      AttachmentRow(
+        id: "session:\(item.sessionId)",
+        icon: .chat,
+        iconColor: Palette.ink2,
+        title: sessionTitle,
+        subtitle: sessionSubtitle,
+        subtitleColor: isBad ? Palette.danger : Palette.ink2,
+        trailingIcon: .external,
+        action: host.map { host in
+          { openFullSession(host: host, thread: thread, info: info) }
+        }
+      )
+    )
+    return rows
+  }
+
+  private func prColor(_ state: String?) -> Color {
+    switch state?.lowercased() {
+    case "merged": Palette.ghMerged
+    case "closed": Palette.ghClosed
+    case "draft": Palette.ghDraft
+    default: Palette.ghOpen
+    }
+  }
+
+  private func prSubtitle(summaryPR: PullRequestRef?, fallbackRepo: String?) -> String {
+    if let summaryPR {
+      switch summaryPR.state.lowercased() {
+      case "merged": return String(localized: "Merged")
+      case "closed": return String(localized: "Closed")
+      case "draft": return String(localized: "Draft")
+      default: return fallbackRepo ?? String(localized: "Open")
+      }
+    }
+    return fallbackRepo ?? String(localized: "Open")
+  }
+
+  private func fullSessionSubtitle(thread: InboxSenderThread, info: InboxSenderInfo) -> (String, Bool) {
+    let item = thread.latest
+    let isRoutine = thread.sender.kind == .routine
+    let isFailed = item.kind == .failed
+
+    if let finished = item.finished {
+      let dur = InboxTimeFormat.duration(finished.durationMs)
+      if isRoutine {
+        let time = InboxTimeFormat.listTime(info.host?.clock.local(item.createdAt) ?? item.createdAt)
+        if isFailed {
+          return (String(localized: "\(time), stopped after \(dur)"), true)
+        }
+        return (String(localized: "\(time), \(dur)"), false)
+      }
+      var parts: [String] = []
+      if finished.steps > 0 {
+        parts.append(
+          finished.steps == 1 ? String(localized: "1 step") : String(localized: "\(finished.steps) steps")
+        )
+      }
+      if finished.durationMs > 0 {
+        parts.append(dur)
+      }
+      if !parts.isEmpty {
+        return (parts.joined(separator: ", "), isFailed)
+      }
+    }
+
+    if let task = info.task, !task.steps.isEmpty {
+      let done = task.steps.count { $0.state == .done }
+      return (String(localized: "\(done) of \(task.steps.count) steps"), isFailed)
+    }
+    if let plan = info.summary?.plan, plan.total > 0 {
+      return (String(localized: "\(plan.done) of \(plan.total) steps"), isFailed)
+    }
+    if isRoutine {
+      let time = InboxTimeFormat.listTime(info.host?.clock.local(item.createdAt) ?? item.createdAt)
+      return (isFailed ? String(localized: "\(time), failed") : time, isFailed)
+    }
+    return (String(localized: "Open session"), isFailed)
+  }
+
+  private func openFullSession(host: HostModel, thread: InboxSenderThread, info: InboxSenderInfo) {
+    let item = thread.latest
+    if let task = info.task {
+      app.open(TaskRef(hostId: host.id, taskId: task.id))
+    } else if thread.sender.kind == .routine, let routine = info.routine,
+      let run = routine.activeRun ?? routine.lastRun
+    {
+      app.open(.routineRun(RoutineRunRef(host: host, routine: routine, run: run, sessionId: item.sessionId)))
+    } else if thread.sender.kind == .bot {
+      app.open(BotRef(hostId: host.id, botId: thread.sender.id))
+    } else {
+      app.open(SessionRef(hostId: host.id, sessionId: item.sessionId), regular: splitCanDockColumns)
+    }
+  }
+
+  // MARK: - Visual Preview & Options
+
+  @ViewBuilder
+  private func firstVisualPreview(item: AgentInboxItem, host: HostModel?) -> some View {
+    if let host, let firstArtifact = item.artifacts?.first {
+      // Only show when a visual preview thumbnail is meaningful; otherwise artifacts appear cleanly in the rows card.
+      if let previewKind = firstArtifact.kind?.lowercased(),
+        ["page", "canvas", "image", "slides", "diagram"].contains(previewKind)
+      {
+        InboxArtifactPreviewBox(host: host, artifactId: firstArtifact.id)
+          .padding(.top, 18)
+      }
+    }
   }
 
   @ViewBuilder
@@ -413,12 +615,12 @@ struct InboxDetailPage: View {
     }()
     let activeId =
       isDone ? (doneOptionId ?? item.recommendedOption?.id) : (selectedOptionId ?? item.recommendedOption?.id)
-    let useThreeColumnGrid =
+    let useGrid =
       (item.renderKind == .pick || item.kind == .defaultChosen || item.hasVisualPreviews)
       && options.count <= 3
       && !options.contains { !($0.pros ?? []).isEmpty || !($0.cons ?? []).isEmpty }
 
-    if useThreeColumnGrid {
+    if useGrid {
       let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: max(2, min(3, options.count)))
       LazyVGrid(columns: columns, spacing: 10) {
         ForEach(options) { option in
@@ -432,7 +634,6 @@ struct InboxDetailPage: View {
                 InboxOptionPreviewView(option: option, sessionId: item.sessionId, host: host)
                   .frame(height: 86)
                   .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
                 if isOn {
                   Image(icon: .check)
                     .font(Typography.icon(12, .bold))
@@ -456,8 +657,6 @@ struct InboxDetailPage: View {
               if option.recommended == true {
                 Text("Recommended")
                   .font(Typography.scaled(11, .medium, relativeTo: .caption2))
-                  .lineLimit(1)
-                  .minimumScaleFactor(0.8)
                   .foregroundStyle(Palette.primaryInk)
                   .padding(.horizontal, 5)
                   .frame(height: 19)
@@ -472,26 +671,15 @@ struct InboxDetailPage: View {
               RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(isOn ? Palette.control : Palette.line, lineWidth: isOn ? 2 : 0.5)
             )
-            .background {
-              if isOn {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                  .fill(Palette.controlTint)
-                  .padding(-4)
-              }
-            }
           }
           .buttonStyle(.plain)
           .disabled(isDone)
         }
       }
-      .padding(.horizontal, 20)
-      .padding(.top, 16)
     } else {
       VStack(spacing: 8) {
         ForEach(Array(options.enumerated()), id: \.element.id) { idx, option in
           let isOn = option.id == activeId
-          let pros = (option.pros ?? []).prefix(3)
-          let cons = (option.cons ?? []).prefix(3)
           Button {
             guard !isDone else { return }
             withAnimation(.snappy(duration: 0.16)) { selectedOptionId = option.id }
@@ -503,11 +691,10 @@ struct InboxDetailPage: View {
                 .frame(width: 24, height: 24)
                 .background(isOn ? Palette.control : Palette.subtle, in: Circle())
                 .padding(.top, 1)
-
-              VStack(alignment: .leading, spacing: 4) {
+              VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                   Text(verbatim: option.title)
-                    .font(Typography.scaled(15, .medium, relativeTo: .subheadline))
+                    .font(Typography.scaled(15.5, .medium, relativeTo: .subheadline))
                     .foregroundStyle(Palette.ink)
                   if option.recommended == true {
                     Text("Recommended")
@@ -520,28 +707,9 @@ struct InboxDetailPage: View {
                 }
                 if let summary = option.summary, !summary.isEmpty {
                   Text(verbatim: summary)
-                    .font(Typography.scaled(13.5, relativeTo: .footnote))
-                    .foregroundStyle(Palette.ink3)
+                    .font(Typography.scaled(14, relativeTo: .footnote))
+                    .foregroundStyle(Palette.ink2)
                     .fixedSize(horizontal: false, vertical: true)
-                }
-                if isOn && (!pros.isEmpty || !cons.isEmpty) {
-                  VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(pros), id: \.self) { pro in
-                      HStack(alignment: .top, spacing: 5) {
-                        Text(verbatim: "+").fontWeight(.semibold).foregroundStyle(Palette.success)
-                        Text(verbatim: pro).foregroundStyle(Palette.ink2)
-                      }
-                      .font(Typography.scaled(13, relativeTo: .footnote))
-                    }
-                    ForEach(Array(cons), id: \.self) { con in
-                      HStack(alignment: .top, spacing: 5) {
-                        Text(verbatim: "–").fontWeight(.semibold).foregroundStyle(Palette.danger)
-                        Text(verbatim: con).foregroundStyle(Palette.ink2)
-                      }
-                      .font(Typography.scaled(13, relativeTo: .footnote))
-                    }
-                  }
-                  .padding(.top, 4)
                 }
               }
               Spacer(minLength: 0)
@@ -549,10 +717,10 @@ struct InboxDetailPage: View {
             .padding(12)
             .background(
               isOn ? Palette.controlTint : Palette.card,
-              in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+              in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
             .overlay(
-              RoundedRectangle(cornerRadius: 14, style: .continuous)
+              RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(isOn ? Palette.control : Palette.line, lineWidth: isOn ? 1.5 : 0.5)
             )
           }
@@ -560,653 +728,187 @@ struct InboxDetailPage: View {
           .disabled(isDone)
         }
       }
-      .padding(.horizontal, 16)
-      .padding(.top, 16)
     }
   }
 
-  private func messageArtifactsCard(artifacts: [AgentInboxArtifact], host: HostModel) -> some View {
-    VStack(spacing: 0) {
-      ForEach(Array(artifacts.enumerated()), id: \.element.id) { idx, artifact in
-        if idx > 0 {
-          Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 46)
-        }
-        Button {
-          app.open(.artifact(hostId: host.id, id: artifact.id, sheet: nil))
-        } label: {
-          HStack(spacing: 12) {
-            Image(icon: .artifacts)
-              .font(Typography.icon(18))
-              .foregroundStyle(Palette.control)
-              .frame(width: 22)
+  // MARK: - Sent Replies & Working Status
+
+  private func sentRepliesSection(replies: [String], thread: InboxSenderThread, info: InboxSenderInfo) -> some View {
+    let isWorking = info.summary?.working == true || info.task?.status == .running
+    let workingLabel: String = {
+      if let step = info.summary?.plan?.current?.text, !step.isEmpty {
+        return step
+      }
+      if let outcome = thread.latest.done?.outcomeText, !outcome.isEmpty {
+        return outcome
+      }
+      return String(localized: "Working")
+    }()
+
+    return VStack(alignment: .trailing, spacing: 8) {
+      ForEach(Array(replies.enumerated()), id: \.offset) { _, reply in
+        Text(verbatim: reply)
+          .font(Typography.scaled(16, relativeTo: .body))
+          .foregroundStyle(Palette.ink)
+          .padding(.horizontal, 16)
+          .padding(.vertical, 9)
+          .background(Palette.messageUserBg, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+          .frame(maxWidth: 290, alignment: .trailing)
+      }
+
+      HStack(spacing: 9) {
+        DotMatrix(size: 14, tint: Palette.fox, live: isWorking || info.host?.state.isConnected == true)
+        Text(verbatim: workingLabel)
+          .font(Typography.scaled(15, relativeTo: .subheadline))
+          .foregroundStyle(Palette.ink2)
+          .lineLimit(1)
+        Spacer(minLength: 0)
+      }
+      .padding(.top, 4)
+    }
+    .frame(maxWidth: .infinity, alignment: .trailing)
+  }
+
+  // MARK: - Earlier Messages
+
+  private func earlierSection(items: [AgentInboxItem], host: HostModel?) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text("Earlier")
+        .font(Typography.scaled(14, .medium, relativeTo: .subheadline))
+        .foregroundStyle(Palette.ink3)
+        .padding(.bottom, 6)
+        .accessibilityAddTraits(.isHeader)
+
+      ForEach(items) { old in
+        let oldTime = host?.clock.local(old.createdAt) ?? old.createdAt
+        let oldReply: String? = {
+          if case .reply(_, let text)? = old.done?.answer {
+            let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+          }
+          return nil
+        }()
+
+        VStack(alignment: .leading, spacing: 0) {
+          Rectangle()
+            .fill(Palette.line)
+            .frame(height: 0.5)
+
+          HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-              Text(verbatim: artifact.title)
-                .font(Typography.scaled(15, .medium, relativeTo: .subheadline))
+              Text(verbatim: old.title)
+                .font(Typography.scaled(16, relativeTo: .body))
+                .tracking(-0.2)
                 .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-              let meta = [artifact.kind, artifact.version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · ")
-              Text(verbatim: meta.isEmpty ? String(localized: "Artifact") : meta)
-                .font(Typography.scaled(12.5, relativeTo: .caption))
-                .foregroundStyle(Palette.ink3)
-            }
-            Spacer(minLength: 4)
-            Image(icon: .chevronRight).font(Typography.icon(15)).foregroundStyle(Palette.faint)
-          }
-          .padding(.horizontal, 14)
-          .padding(.vertical, 10)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(RowPressStyle())
-      }
-    }
-    .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
-  }
-
-  @ViewBuilder
-  private func messageInfoNote(
-    item: AgentInboxItem, agentName: String, summary: SessionSummary?, task: TaskSummary?
-  ) -> some View {
-    let noteText: String? = {
-      switch item.kind {
-      case .defaultChosen:
-        if let rec = item.recommendedOption {
-          return String(localized: "\(agentName) kept working with \(rec.title). This does not stop it.")
-        }
-        return String(localized: "\(agentName) kept working with the default. This does not stop it.")
-      case .handOff:
-        let isRunning = (task?.status == .running) || (summary?.working == true)
-        return isRunning
-          ? String(localized: "The session is running. Your answer goes back to it.")
-          : String(localized: "The session finished. Your answer goes back to it.")
-      default:
-        return nil
-      }
-    }()
-
-    if let noteText {
-      HStack(alignment: .top, spacing: 6) {
-        Image(icon: .info)
-          .font(Typography.icon(14))
-          .padding(.top, 1)
-        Text(verbatim: noteText)
-      }
-      .font(Typography.scaled(13, relativeTo: .footnote))
-      .foregroundStyle(Palette.ink3)
-      .padding(.horizontal, 20)
-      .padding(.top, 12)
-    }
-  }
-
-  @ViewBuilder
-  private func messageTaskCard(
-    item: AgentInboxItem, host: HostModel?, task: TaskSummary?, summary: SessionSummary?
-  ) -> some View {
-    // Non-blocking messages NEVER show "Waiting on you"; always show the real live task/session status.
-    let status: InboxTaskCardStatus = {
-      if let task {
-        if task.error { return .failed }
-        switch task.status {
-        case .running: return .running
-        case .done: return .finished
-        case .dropped, .cancelled, .unknown: return .paused
-        }
-      }
-      if let summary {
-        if summary.status == .failed || summary.attention == .error { return .failed }
-        if summary.working { return .running }
-        if summary.lastTurn?.reason == .cancelled { return .paused }
-        return .finished
-      }
-      return item.kind == .failed ? .failed : .finished
-    }()
-
-    let ringStates: [StepState] = {
-      if let task, !task.steps.isEmpty { return task.steps.map(\.state) }
-      if let summary { return sessionRingStates(summary: summary, waiting: false) }
-      switch status {
-      case .running: return [.running]
-      case .finished: return [.done]
-      case .failed: return [.error]
-      case .paused, .waitingOnYou: return [.waiting]
-      }
-    }()
-
-    let title = task?.title ?? (item.taskTitle.isEmpty ? (summary?.shownTitle ?? item.title) : item.taskTitle)
-    let subtitle: String = {
-      var parts: [String] = []
-      if let task, !task.steps.isEmpty {
-        let done = task.steps.count { $0.state == .done }
-        if task.status == .running {
-          let at = task.at ?? min(task.steps.count, done + 1)
-          parts.append(String(localized: "Step \(at) of \(task.steps.count)"))
-        } else {
-          parts.append(String(localized: "\(done) of \(task.steps.count) steps"))
-        }
-      } else if let summary, let plan = summary.plan, plan.total > 0 {
-        if status == .running {
-          let at = min(plan.total, plan.done + 1)
-          parts.append(String(localized: "Step \(at) of \(plan.total)"))
-        } else {
-          parts.append(String(localized: "\(plan.done) of \(plan.total) steps"))
-        }
-      }
-      if let pr = summary?.pr {
-        parts.append(String(localized: "PR #\(pr.number)"))
-      } else {
-        let count =
-          item.artifacts?.count
-          ?? (host.flatMap { app.overview.outputs(hostId: $0.id, sessionId: item.sessionId)?.artifacts.count } ?? 0)
-        if count == 1 {
-          parts.append(String(localized: "1 artifact"))
-        } else if count > 1 {
-          parts.append(String(localized: "\(count) artifacts"))
-        }
-      }
-      if parts.isEmpty {
-        return task != nil ? String(localized: "Open task") : String(localized: "Open session")
-      }
-      return parts.joined(separator: " · ")
-    }()
-
-    InboxTaskSummaryCard(
-      title: title,
-      subtitle: subtitle,
-      status: status,
-      ringStates: ringStates,
-      ended: status == .paused
-    ) {
-      guard let host else { return }
-      if let task {
-        app.open(TaskRef(hostId: host.id, taskId: task.id))
-      } else if let botId = item.botId {
-        app.open(BotRef(hostId: host.id, botId: botId))
-      } else {
-        app.open(SessionRef(hostId: host.id, sessionId: item.sessionId), regular: splitCanDockColumns)
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func messageOpenDock(
-    item: AgentInboxItem, host: HostModel?, agentName: String, routes: [InboxDetailRoute], index: Int?
-  ) -> some View {
-    let connected = host?.state.isConnected == true
-    let trimmed = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
-    let activeOptionId = selectedOptionId ?? item.recommendedOption?.id
-    let activeOption = item.options?.first { $0.id == activeOptionId }
-    let recommendedOption = item.recommendedOption
-    let isPick = item.renderKind == .pick || item.kind == .defaultChosen
-    let isApproval = item.renderKind == .approval
-    let isQuestion = item.renderKind == .question && (item.options?.isEmpty ?? true)
-    let placeholder =
-      isQuestion
-      ? String(localized: "Answer \(agentName)")
-      : String(localized: "Add a note for \(agentName)")
-
-    InboxGlassDock(
-      placeholder: placeholder,
-      text: $replyText,
-      canSendText: !trimmed.isEmpty && connected && !busy,
-      onSendText: {
-        guard let host else { return }
-        submitMessageAnswer(
-          host: host,
-          item: item,
-          answer: .reply(option: activeOption?.id, text: trimmed),
-          label: nil,
-          routes: routes,
-          index: index
-        )
-      }
-    ) {
-      HStack(spacing: 8) {
-        Button(LocalizedStringResource("Inbox action: Later", defaultValue: "Later")) {
-          guard let host else { return }
-          submitMessageLater(host: host, item: item, routes: routes, index: index)
-        }
-        .buttonStyle(InboxDockButtonStyle(kind: .later))
-        .frame(maxWidth: 88)
-        .disabled(!connected || busy)
-
-        if isPick, let activeOption {
-          let keepingDefault =
-            item.kind == .defaultChosen && activeOption.id == recommendedOption?.id && trimmed.isEmpty
-          let buttonTitle: String =
-            keepingDefault
-            ? String(localized: "Send · keep \(activeOption.title)")
-            : String(localized: "Send · \(activeOption.title)")
-          Button {
-            guard let host else { return }
-            let answerLabel = keepingDefault ? String(localized: "Kept the default") : nil
-            submitMessageAnswer(
-              host: host,
-              item: item,
-              answer: .reply(option: activeOption.id, text: trimmed.isEmpty ? nil : trimmed),
-              label: answerLabel,
-              routes: routes,
-              index: index
-            )
-          } label: {
-            HStack(spacing: 6) {
-              Image(icon: .send).font(Typography.icon(15, .medium))
-              Text(verbatim: buttonTitle)
-            }
-          }
-          .buttonStyle(InboxDockButtonStyle(kind: .primary))
-          .disabled(!connected || busy)
-        } else if isApproval {
-          Button {
-            guard let host else { return }
-            let submission = AgentInboxApprovalSubmission.resolve(action: .decline, note: replyText)
-            submitMessageAnswer(
-              host: host,
-              item: item,
-              answer: submission.answer,
-              label: approvalLabelText(submission.label),
-              routes: routes,
-              index: index
-            )
-          } label: {
-            HStack(spacing: 5) {
-              Image(icon: .close).font(Typography.icon(15, .semibold)).foregroundStyle(Palette.dangerStrong)
-              Text("Decline")
-            }
-          }
-          .buttonStyle(InboxDockButtonStyle(kind: .secondary))
-          .disabled(!connected || busy)
-
-          Button {
-            guard let host else { return }
-            let submission = AgentInboxApprovalSubmission.resolve(action: .primary, note: replyText)
-            submitMessageAnswer(
-              host: host,
-              item: item,
-              answer: submission.answer,
-              label: approvalLabelText(submission.label),
-              routes: routes,
-              index: index
-            )
-          } label: {
-            HStack(spacing: 5) {
-              Image(icon: .check).font(Typography.icon(15, .semibold))
-              Text(trimmed.isEmpty ? "Approve" : "Send")
-            }
-          }
-          .buttonStyle(InboxDockButtonStyle(kind: .primary))
-          .disabled(!connected || busy)
-        } else if isQuestion {
-          if !trimmed.isEmpty {
-            Button {
-              guard let host else { return }
-              submitMessageAnswer(
-                host: host,
-                item: item,
-                answer: .reply(option: nil, text: trimmed),
-                label: nil,
-                routes: routes,
-                index: index
-              )
-            } label: {
-              HStack(spacing: 6) {
-                Image(icon: .send).font(Typography.icon(15, .medium))
-                Text("Send")
+                .fixedSize(horizontal: false, vertical: true)
+              if let oldReply {
+                Text("You: \(oldReply)")
+                  .font(Typography.scaled(14, relativeTo: .subheadline))
+                  .foregroundStyle(Palette.ink2)
+                  .fixedSize(horizontal: false, vertical: true)
               }
             }
-            .buttonStyle(InboxDockButtonStyle(kind: .primary))
-            .disabled(!connected || busy)
-          } else {
-            Button {
-              guard let host else { return }
-              submitMessageArchive(host: host, item: item, routes: routes, index: index)
-            } label: {
-              HStack(spacing: 6) {
-                Image(icon: .archive).font(Typography.icon(16))
-                Text("Archive")
-              }
-            }
-            .buttonStyle(InboxDockButtonStyle(kind: .secondary))
-            .disabled(!connected || busy)
-          }
-        } else {
-          Button {
-            guard let host else { return }
-            submitMessageArchive(host: host, item: item, routes: routes, index: index)
-          } label: {
-            HStack(spacing: 5) {
-              Image(icon: .archive).font(Typography.icon(15))
-              Text("Archive")
-            }
-          }
-          .buttonStyle(InboxDockButtonStyle(kind: .secondary))
-          .disabled(!connected || busy)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-          Button {
-            guard let host else { return }
-            submitMessageAnswer(
-              host: host,
-              item: item,
-              answer: .reply(option: activeOption?.id, text: trimmed.isEmpty ? nil : trimmed),
-              label: nil,
-              routes: routes,
-              index: index
-            )
-          } label: {
-            HStack(spacing: 5) {
-              Image(icon: .send).font(Typography.icon(15, .medium))
-              Text("Send")
-            }
+            Text(verbatim: InboxTimeFormat.earlierTime(oldTime))
+              .font(Typography.scaled(14, relativeTo: .subheadline))
+              .foregroundStyle(Palette.ink3)
+              .monospacedDigit()
+              .fixedSize()
           }
-          .buttonStyle(InboxDockButtonStyle(kind: .primary))
-          .disabled(!connected || busy || (activeOption == nil && trimmed.isEmpty))
+          .padding(.vertical, 11)
         }
       }
     }
-    .padding(.horizontal, 12)
-    .padding(.bottom, dockBottomPadding)
   }
 
-  @ViewBuilder
-  private func messageDoneDock(
-    item: AgentInboxItem, host: HostModel?, routes: [InboxDetailRoute], index: Int?
-  ) -> some View {
-    let connected = host?.state.isConnected == true
-    HStack(spacing: 8) {
-      Button {
-        guard let host else { return }
-        busy = true
-        Task { @MainActor in
-          defer { busy = false }
-          let ok = await app.agentInbox.reopen(host: host, item: item)
-          if ok { advanceAfterAction(from: routes, index: index) }
-        }
-      } label: {
-        HStack(spacing: 6) {
-          Image(icon: .undo).font(Typography.icon(15))
-          Text("Reopen")
-        }
-      }
-      .buttonStyle(InboxDockButtonStyle(kind: .secondary))
-      .disabled(!connected || busy)
+  // MARK: - Actions
 
-      if let host {
-        Button {
-          if let taskId = item.taskId {
-            app.open(TaskRef(hostId: host.id, taskId: taskId))
-          } else {
-            app.open(SessionRef(hostId: host.id, sessionId: item.sessionId), regular: splitCanDockColumns)
-          }
-        } label: {
-          Text(item.taskId != nil ? "Open task" : "Open session")
-        }
-        .buttonStyle(InboxDockButtonStyle(kind: .primary))
+  private func sendReply(host: HostModel, thread: InboxSenderThread, text: String) {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !busy else { return }
+    busy = true
+    inlineError = nil
+    replyText = ""
+    let optionId = selectedOptionId
+    Task { @MainActor in
+      defer { busy = false }
+      let ok = await app.agentInbox.sendReply(host: host, thread: thread, text: trimmed, optionId: optionId)
+      if !ok {
+        replyText = trimmed
       }
     }
-    .padding(8)
-    .kettuGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous), fallback: .tray)
-    .padding(.horizontal, 12)
-    .padding(.bottom, dockBottomPadding)
   }
 
-  private func approvalLabelText(_ label: AgentInboxApprovalLabel?) -> String? {
-    switch label {
-    case .approved: String(localized: "Approved")
-    case .declined: String(localized: "Declined")
-    case nil: nil
-    }
-  }
-
-  private func submitMessageAnswer(
-    host: HostModel,
-    item: AgentInboxItem,
-    answer: AgentInboxAnswer,
-    label: String?,
-    routes: [InboxDetailRoute],
-    index: Int?
-  ) {
+  private func markHandOffDone(host: HostModel, item: AgentInboxItem) {
     guard !busy else { return }
     busy = true
     inlineError = nil
     Task { @MainActor in
       defer { busy = false }
-      let ok = await app.agentInbox.answer(host: host, item: item, answer: answer, label: label)
-      if ok {
-        replyText = ""
-        advanceAfterAction(from: routes, index: index)
+      _ = await app.agentInbox.answer(
+        host: host,
+        item: item,
+        answer: .approve,
+        label: String(localized: "Done")
+      )
+    }
+  }
+
+  private func submitApproval(host: HostModel, item: AgentInboxItem, action: AgentInboxApprovalAction) {
+    guard !busy else { return }
+    busy = true
+    inlineError = nil
+    let submission = AgentInboxApprovalSubmission.resolve(action: action, note: replyText)
+    let label: String? =
+      switch submission.label {
+      case .approved: String(localized: "Approved")
+      case .declined: String(localized: "Declined")
+      case nil: nil
       }
-    }
-  }
-
-  private func submitMessageArchive(
-    host: HostModel, item: AgentInboxItem, routes: [InboxDetailRoute], index: Int?
-  ) {
-    guard !busy else { return }
-    busy = true
-    inlineError = nil
     Task { @MainActor in
       defer { busy = false }
-      let ok = await app.agentInbox.archive(host: host, item: item)
-      if ok { advanceAfterAction(from: routes, index: index) }
+      let ok = await app.agentInbox.answer(host: host, item: item, answer: submission.answer, label: label)
+      if ok { replyText = "" }
     }
   }
 
-  private func submitMessageLater(
-    host: HostModel, item: AgentInboxItem, routes: [InboxDetailRoute], index: Int?
-  ) {
-    guard !busy else { return }
-    busy = true
-    inlineError = nil
-    Task { @MainActor in
-      defer { busy = false }
-      let ok = await app.agentInbox.later(host: host, item: item)
-      if ok { advanceAfterAction(from: routes, index: index) }
-    }
-  }
-
-  // MARK: - 3. Done Blocking Record Page
+  // MARK: - Legacy Done Blocking Record Page
 
   @ViewBuilder
   private func doneBlockingPage(recordId: String) -> some View {
     if let record = app.agentInbox.doneBlockingRecord(id: recordId) {
       let host = app.host(record.hostId)
-      let bot = record.botId.flatMap { host?.bot($0) }
-      let summary = record.sessionId.flatMap { host?.summary($0) }
-      let task = record.taskId.flatMap { host?.tasks[$0] }
-
-      ZStack(alignment: .bottom) {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 0) {
-            readingHeader(
-              agentId: record.agentId,
-              bot: bot,
-              agentName: record.agentName,
-              host: host,
-              tagLabel: record.tagLabel,
-              tagTone: record.tagTone,
-              timestampMs: record.answeredAt,
-              title: record.title,
-              projectName: record.projectName,
-              projectIcon: nil,
-              branch: record.branch
-            )
-
-            if let context = record.context, !context.isEmpty {
-              Text(verbatim: context)
-                .font(Typography.scaled(16, relativeTo: .body))
-                .foregroundStyle(Palette.ink)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-            }
-
-            HStack(spacing: 8) {
-              InboxDoneOutcomeTag(text: record.outcomeLabel, tone: record.outcomeTone)
-              Spacer(minLength: 0)
-              Text(verbatim: InboxCopy.doneClock(record.answeredAt))
-                .font(Typography.scaled(12.5, relativeTo: .caption))
-                .foregroundStyle(Palette.ink3)
-                .monospacedDigit()
-            }
-            .padding(14)
-            .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-
-            if let host {
-              let taskStatus: InboxTaskCardStatus =
-                task?.status == .running || summary?.working == true ? .running : .finished
-              InboxTaskSummaryCard(
-                title: task?.title ?? record.taskTitle,
-                subtitle: task != nil ? String(localized: "Open task") : String(localized: "Open session"),
-                status: taskStatus,
-                ringStates: task?.steps.map(\.state) ?? [.done],
-                ended: false
-              ) {
-                if let taskId = record.taskId {
-                  app.open(TaskRef(hostId: host.id, taskId: taskId))
-                } else if let sessionId = record.sessionId {
-                  app.open(SessionRef(hostId: host.id, sessionId: sessionId), regular: splitCanDockColumns)
-                }
-              }
-              .padding(.horizontal, 16)
-              .padding(.top, 20)
-            }
-
-            Color.clear.frame(height: 110)
-          }
-        }
-
-        if let host, record.taskId != nil || record.sessionId != nil {
-          Button {
-            if let taskId = record.taskId {
-              app.open(TaskRef(hostId: host.id, taskId: taskId))
-            } else if let sessionId = record.sessionId {
-              app.open(SessionRef(hostId: host.id, sessionId: sessionId), regular: splitCanDockColumns)
-            }
-          } label: {
-            Text(record.taskId != nil ? "Open task" : "Open session")
-          }
-          .buttonStyle(InboxDockButtonStyle(kind: .primary))
-          .padding(8)
-          .kettuGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous), fallback: .tray)
-          .padding(.horizontal, 12)
-          .padding(.bottom, dockBottomPadding)
-        }
-      }
-    } else {
-      missingState
-    }
-  }
-
-  // MARK: - Shared Header & Helpers
-
-  private func readingHeader(
-    agentId: String?,
-    bot: BotView?,
-    agentName: String,
-    host: HostModel?,
-    tagLabel: String,
-    tagTone: AgentInboxTone,
-    timestampMs: Double,
-    title: String,
-    projectName: String,
-    projectIcon: ProjectIcon?,
-    branch: String?
-  ) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 8) {
-        InboxAgentMark(
-          agentId: agentId,
-          bot: bot,
-          botFallbackName: agentName,
-          host: host,
-          size: 26
-        )
-        Text(verbatim: agentName)
-          .font(Typography.scaled(14, .medium, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink)
-          .lineLimit(1)
-        InboxTagPill(text: tagLabel, tone: tagTone)
-        Spacer(minLength: 4)
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-          Text(verbatim: RelativeTime.short(host?.clock.local(timestampMs) ?? timestampMs, now: context.date))
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          Text(verbatim: InboxCopy.doneClock(record.answeredAt))
             .font(Typography.scaled(14, relativeTo: .subheadline))
             .foregroundStyle(Palette.ink3)
             .monospacedDigit()
-            .fixedSize()
+          Text(verbatim: record.title)
+            .font(Typography.scaled(27, .semibold, relativeTo: .title))
+            .foregroundStyle(Palette.ink)
+          InboxDoneOutcomeTag(text: record.outcomeLabel, tone: record.outcomeTone)
+          if let host, record.taskId != nil || record.sessionId != nil {
+            Button(record.taskId != nil ? "Open task" : "Open session") {
+              if let taskId = record.taskId {
+                app.open(TaskRef(hostId: host.id, taskId: taskId))
+              } else if let sessionId = record.sessionId {
+                app.open(SessionRef(hostId: host.id, sessionId: sessionId), regular: splitCanDockColumns)
+              }
+            }
+            .buttonStyle(.primary)
+            .padding(.top, 8)
+          }
         }
+        .padding(20)
+        .frame(maxWidth: 640, alignment: .leading)
+        .frame(maxWidth: .infinity)
       }
-
-      Text(verbatim: title)
-        .font(Typography.scaled(23, .semibold, relativeTo: .title2))
-        .tracking(-0.5)
-        .foregroundStyle(Palette.ink)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, 12)
-
-      HStack(spacing: 5) {
-        if let projectIcon {
-          ProjectIconMark(
-            icon: projectIcon,
-            size: 14,
-            fallback: .line(Palette.folder),
-            defaultIconTint: Palette.folder,
-            relativeTo: .footnote
-          )
-          .fixedSize()
-        } else {
-          Image(icon: .folder)
-            .font(Typography.icon(14))
-            .foregroundStyle(Palette.folder)
-            .fixedSize()
-        }
-        Text(verbatim: projectName)
-          .lineLimit(1)
-        if let branch, !branch.isEmpty {
-          Text(verbatim: "·")
-          Image(icon: .branch)
-            .font(Typography.icon(13))
-            .fixedSize()
-          Text(verbatim: branch)
-            .lineLimit(1)
-        }
-        if let host {
-          Text(verbatim: "·")
-          HostIcon(host.info, size: 12, relativeTo: .caption)
-            .fixedSize()
-          Text(verbatim: host.displayName)
-            .lineLimit(1)
-        }
-      }
-      .font(Typography.scaled(13.5, relativeTo: .footnote))
-      .foregroundStyle(Palette.ink3)
-      .padding(.top, 6)
+      .kettuNavigationTitle(Text(verbatim: record.taskTitle), ground: Palette.app)
+    } else {
+      missingState
     }
-    .padding(.horizontal, 20)
-    .padding(.top, 8)
-  }
-
-  private func sessionRingStates(summary: SessionSummary?, waiting: Bool) -> [StepState] {
-    if let plan = summary?.plan, plan.total > 0 {
-      let currentIdx = plan.current?.index ?? min(plan.done, plan.total - 1)
-      return (0..<plan.total).map { idx in
-        if idx < plan.done { return .done }
-        if idx == currentIdx {
-          if waiting { return .needsYou }
-          return summary?.working == true ? .running : .done
-        }
-        return .notReached
-      }
-    }
-    if waiting { return [.needsYou] }
-    if summary?.working == true { return [.running] }
-    if summary?.status == .failed { return [.error] }
-    return [.done]
-  }
-
-  private var dockBottomPadding: CGFloat {
-    if #available(iOS 26.0, *) { max(6, 20 - bottomInset) } else { 8 }
   }
 
   private var missingState: some View {
@@ -1215,105 +917,208 @@ struct InboxDetailPage: View {
   }
 }
 
-// MARK: - Bottom Liquid Glass Dock
+// MARK: - Visual Artifact Preview Box
 
-/// Floating Liquid Glass bottom dock matching `.ix-dock` (`g15-inbox-perm`, `m-pick`, `m-handoff`):
-/// rounded reply/note text field with circular send arrow on top, action buttons row underneath.
-private struct InboxGlassDock<Actions: View>: View {
-  let placeholder: String
-  @Binding var text: String
-  let canSendText: Bool
-  let onSendText: () -> Void
-  @ViewBuilder var actions: Actions
+/// Loads and displays a rounded 208pt preview when an Inbox message attaches a visual artifact.
+private struct InboxArtifactPreviewBox: View {
+  let host: HostModel
+  let artifactId: String
+
+  @State private var summary: ArtifactSummary?
 
   var body: some View {
-    VStack(spacing: 8) {
-      HStack(spacing: 8) {
-        TextField(placeholder, text: $text, axis: .vertical)
-          .lineLimit(1...4)
-          .font(Typography.scaled(15.5, relativeTo: .body))
-          .foregroundStyle(Palette.ink)
-          .submitLabel(.send)
-          .onSubmit {
-            if canSendText { onSendText() }
-          }
-
-        Button(action: onSendText) {
-          Image(icon: .send)
-            .font(Typography.icon(15, .medium))
-            .foregroundStyle(canSendText ? .white : Palette.faint)
-            .frame(width: 30, height: 30)
-            .background(canSendText ? Palette.control : Palette.subtle, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!canSendText)
-        .accessibilityLabel("Send")
+    Group {
+      if let summary {
+        ArtifactThumbnail(host: host, artifact: summary)
+          .frame(maxWidth: .infinity)
+          .frame(height: 208)
+          .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+              .strokeBorder(Palette.line, lineWidth: 0.5)
+          )
       }
-      .padding(.leading, 14)
-      .padding(.trailing, 6)
-      .padding(.vertical, 6)
-      .frame(minHeight: 42)
-      .background(Palette.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-          .strokeBorder(Palette.line, lineWidth: 0.75)
-      )
-
-      actions
     }
-    .padding(8)
-    .kettuGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous), fallback: .tray)
+    .task(id: "\(host.id):\(artifactId)") {
+      guard host.state.isConnected else { return }
+      if let list = try? await host.client.artifacts() {
+        summary = list.first { $0.id == artifactId }
+      }
+    }
   }
 }
 
-/// Dock action button matching `.ix-acts .btn` (`height: 46pt`, `radius: 20pt`, `16pt medium`).
-private struct InboxDockButtonStyle: ButtonStyle {
-  enum Kind {
-    case later
-    case secondary
-    case primary
-    case dangerOutline
+// MARK: - Stable Bottom Reply Footer
+
+/// Fixed bottom reply footer matching `i-read`, `i-sent`, `i-todo`, `i-fail`, and `i-dark-read`.
+/// Keeps the `TextField` in a fixed structural position across redraws so tapping Reply keeps the
+/// keyboard up and background state updates (such as `markRead` completing) never steal focus.
+private struct InboxReplyFooter: View {
+  let senderName: String
+  let suggestions: [String]
+  let isHandOff: Bool
+  let isHandOffOpen: Bool
+  let showDoneCheck: Bool
+  let showApprovalRow: Bool
+  let connected: Bool
+  let busy: Bool
+  @Binding var text: String
+  let onSend: (String) -> Void
+  let onDone: () -> Void
+  let onApprove: () -> Void
+  let onDecline: () -> Void
+
+  @FocusState private var isFocused: Bool
+
+  private var trimmed: String {
+    text.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  let kind: Kind
-  @Environment(\.isEnabled) private var isEnabled
+  private var canSend: Bool {
+    !trimmed.isEmpty && connected && !busy
+  }
 
-  func makeBody(configuration: Configuration) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-    configuration.label
-      .font(Typography.scaled(16, .medium, relativeTo: .body))
-      .lineLimit(1)
-      .minimumScaleFactor(0.82)
-      .foregroundStyle(ink)
-      .padding(.horizontal, 12)
-      .frame(maxWidth: .infinity, minHeight: 46)
-      .background {
-        switch kind {
-        case .later:
-          Color.clear
-        case .secondary:
-          shape.fill(Palette.card)
-            .overlay(shape.strokeBorder(Palette.line, lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
-        case .primary:
-          shape.fill(Palette.primaryBg)
-        case .dangerOutline:
-          shape.fill(configuration.isPressed ? Palette.dangerTint : Palette.card)
-            .overlay(shape.strokeBorder(Palette.dangerBorder, lineWidth: 1))
-            .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+  var body: some View {
+    VStack(spacing: 0) {
+      if !suggestions.isEmpty {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            ForEach(suggestions.prefix(6), id: \.self) { chip in
+              Button {
+                onSend(chip)
+              } label: {
+                Text(verbatim: chip)
+                  .font(Typography.scaled(16, .medium, relativeTo: .callout))
+                  .tracking(-0.2)
+                  .foregroundStyle(Palette.ink)
+                  .padding(.horizontal, 17)
+                  .frame(height: 44)
+                  .background(Palette.messageUserBg, in: Capsule())
+              }
+              .buttonStyle(.plain)
+              .disabled(!connected || busy)
+            }
+          }
+          .padding(.horizontal, 16)
+          .padding(.bottom, 10)
         }
       }
-      .contentShape(shape)
-      .opacity(configuration.isPressed ? (kind == .dangerOutline ? 1 : 0.72) : (isEnabled ? 1 : 0.45))
-      .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-  }
 
-  private var ink: Color {
-    switch kind {
-    case .later: Palette.ink2
-    case .secondary: Palette.ink
-    case .primary: Palette.primaryInk
-    case .dangerOutline: Palette.danger
+      if showApprovalRow {
+        HStack(spacing: 8) {
+          Button(action: onDecline) {
+            HStack(spacing: 5) {
+              Image(icon: .close).font(Typography.icon(15, .semibold)).foregroundStyle(Palette.dangerStrong)
+              Text("Decline")
+            }
+            .font(Typography.scaled(16, .medium, relativeTo: .callout))
+            .foregroundStyle(Palette.ink)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Palette.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 0.75))
+          }
+          .buttonStyle(.plain)
+          .disabled(!connected || busy)
+
+          Button(action: onApprove) {
+            HStack(spacing: 5) {
+              Image(icon: .check).font(Typography.icon(15, .semibold))
+              Text(trimmed.isEmpty ? "Approve" : "Send")
+            }
+            .font(Typography.scaled(16, .semibold, relativeTo: .callout))
+            .foregroundStyle(Palette.primaryInk)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(Palette.primaryBg, in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .disabled(!connected || busy)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+      }
+
+      HStack(spacing: 8) {
+        HStack(spacing: 8) {
+          TextField("Reply", text: $text)
+            .font(Typography.scaled(17, relativeTo: .body))
+            .tracking(-0.25)
+            .foregroundStyle(Palette.ink)
+            .focused($isFocused)
+            .submitLabel(.send)
+            .onSubmit {
+              if canSend { onSend(trimmed) }
+            }
+            .accessibilityLabel(Text("Reply to \(senderName)"))
+
+          Button {
+            if canSend {
+              onSend(trimmed)
+            } else {
+              isFocused = true
+            }
+          } label: {
+            Image(icon: .send)
+              .font(Typography.icon(18, .medium))
+              .foregroundStyle(canSend ? Palette.primaryInk : Palette.faint)
+              .frame(width: 36, height: 36)
+              .background(canSend ? Palette.primaryBg : Palette.hover, in: Circle())
+          }
+          .buttonStyle(.plain)
+          .disabled(busy)
+          .accessibilityLabel("Send")
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 6)
+        .frame(height: 48)
+        .kettuGlass(in: Capsule(), interactive: true, fallback: .surface)
+
+        if isHandOffOpen {
+          Button(action: onDone) {
+            HStack(spacing: 6) {
+              Image(icon: .check)
+                .font(Typography.icon(17, .semibold))
+              Text("Done")
+                .font(Typography.scaled(17, .semibold, relativeTo: .body))
+                .tracking(-0.25)
+            }
+            .foregroundStyle(Palette.primaryInk)
+            .padding(.leading, 16)
+            .padding(.trailing, 20)
+            .frame(height: 48)
+            .background(Palette.primaryBg, in: Capsule())
+          }
+          .buttonStyle(.plain)
+          .disabled(!connected || busy)
+        } else if showDoneCheck {
+          HStack(spacing: 6) {
+            Image(icon: .check)
+              .font(Typography.icon(17, .medium))
+            Text("Done")
+              .font(Typography.scaled(17, .medium, relativeTo: .body))
+          }
+          .foregroundStyle(Palette.ink2)
+          .padding(.horizontal, 14)
+          .frame(height: 48)
+        }
+      }
+      .padding(.horizontal, 12)
+      .padding(.bottom, 10)
     }
+    .padding(.top, 16)
+    .background {
+      LinearGradient(
+        stops: [
+          .init(color: Palette.app.opacity(0), location: 0),
+          .init(color: Palette.app.opacity(0.92), location: 0.32),
+          .init(color: Palette.app, location: 1),
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+      )
+      .ignoresSafeArea(edges: .bottom)
+      .allowsHitTesting(false)
+    }
+    .frame(maxWidth: 640)
+    .frame(maxWidth: .infinity)
   }
 }

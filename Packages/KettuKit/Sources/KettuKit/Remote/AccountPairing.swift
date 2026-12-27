@@ -678,10 +678,10 @@ public actor AccountPairing {
     guard !done else { return }
     guard match else { return fail(.void) }
     guard let code, !matched, var channel, let transport else { return }
-    matched = true
     do {
       for frame in try channel.seal(.json(Discovery.confirmMessage)) { try transport.send(frame) }
       self.channel = channel
+      matched = true
       continuation.yield(.compare(code: code, matched: true))
     } catch {
       fail(.unreachable)
@@ -771,13 +771,26 @@ public actor AccountPairing {
         lastClosing = value["reason"]?.stringValue
         continue
       }
+      if value["type"]?.stringValue == "welcome" {
+        guard matched else {
+          Logger(subsystem: "sh.kettu.ios", category: "remote").warning(
+            "Rejected premature welcome before 6-digit code confirmation")
+          return fail(.void)
+        }
+      }
       guard let welcome = Welcome(json: value) else { continue }
+      guard matched else {
+        Logger(subsystem: "sh.kettu.ios", category: "remote").warning(
+          "Rejected premature welcome before 6-digit code confirmation")
+        return fail(.void)
+      }
       return added(welcome, via: origin)
     }
   }
 
   private func added(_ welcome: Welcome, via origin: String) {
     guard !done else { return }
+    guard matched else { return fail(.void) }
     let fallbackRelay: HostRelay
     if let own = host.relayEndpoints.first(where: { !$0.sendsToken && $0.origin == origin })
       ?? (host.isOwnRelayOnly ? host.relayEndpoints.first : nil)

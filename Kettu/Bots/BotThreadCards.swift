@@ -14,7 +14,7 @@ struct BotJobRow: View {
   let written: BotRequestStatus
   var opens = true
 
-  private var live: BotRequest? { host.botRequests.first { $0.id == requestId } }
+  private var live: BotRequest? { host.botRequest(requestId) }
   private var status: BotRequestStatus { live?.status ?? written }
 
   var body: some View {
@@ -109,7 +109,7 @@ struct BotDispatchCard: View {
   }
 
   private var liveRequest: BotRequest? {
-    model.host.botRequests.first { $0.id == entry.requestId }
+    model.host.botRequest(entry.requestId)
   }
 
   private var status: BotRequestStatus { liveRequest?.status ?? entry.status }

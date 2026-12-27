@@ -376,7 +376,9 @@ struct DiscoveryVectors: Decodable {
 /// handshake, the nonce for the commit, the code once the device reveals, then the hello; it adds
 /// the device once its owner says add and the device has confirmed the code.
 private final class DiscoveringHost: Sendable {
-  enum Owner { case add, reject, otherAccount, vanish }
+  enum Owner {
+    case add, reject, otherAccount, vanish, prematureWelcome, prematureMalformedWelcome, prematureWelcomeAfterClosing
+  }
 
   let key = NoiseKeyPair()
   let received = Mutex<[JSONValue]>([])
@@ -421,20 +423,35 @@ private final class DiscoveringHost: Sendable {
       transport.close()
       return
     }
-    guard owner == .add else {
-      try send(["type": "closing", "reason": owner == .reject ? "rejected" : "other_account"])
-      transport.close()
-      return
-    }
-    let confirm = try await next()
-    #expect(confirm == ["type": "pair-confirm"])
     var welcome: JSONObject = [
       "type": "welcome", "protocol": 3, "host": ["name": "Mac Studio", "platform": "darwin", "version": "0.2.1"],
       "features": [], "terminal": false, "addresses": [["host": "192.168.1.20", "port": 47123]],
       "device": ["id": "0f6e1ad3b8e2c47d95a6b1f0c3d2e4a5", "name": "Amigoer's iPhone"],
     ]
     if let account { welcome["account"] = .string(account) }
-    try send(.object(welcome))
+    switch owner {
+    case .prematureWelcome:
+      // Sends a valid welcome immediately without waiting for pair-confirm.
+      try send(.object(welcome))
+      return
+    case .prematureMalformedWelcome:
+      try send(["type": "welcome"])
+      return
+    case .prematureWelcomeAfterClosing:
+      try send(["type": "closing", "reason": "rejected"])
+      try send(.object(welcome))
+      return
+    case .reject, .otherAccount:
+      try send(["type": "closing", "reason": owner == .reject ? "rejected" : "other_account"])
+      transport.close()
+      return
+    case .add:
+      let confirm = try await next()
+      #expect(confirm == ["type": "pair-confirm"])
+      try send(.object(welcome))
+    case .vanish:
+      return
+    }
   }
 }
 
@@ -481,6 +498,44 @@ private final class DiscoveringHost: Sendable {
     #expect(KnownHostStore(file: file).hosts.map(\.publicKey) == [host.key.publicKey])
     let hello = try #require(host.received.withLock { $0 }.first { $0["type"]?.stringValue == "hello" })
     #expect(hello["device"] == ["name": "Amigoer's iPhone", "model": "iPhone"])
+  }
+
+  @Test func rejectsPrematureWelcomeBeforeCodeConfirmationAndSavesNothing() async throws {
+    let host = DiscoveringHost()
+    let file = FileManager.default.temporaryDirectory.appending(path: "kettu-premature-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let ends = MemoryTransport.pair()
+    let (pairing, serving) = Self.pairing(
+      host, owner: .prematureWelcome, store: KnownHostStore(file: file), ends: ends)
+    var steps: [AccountPairing.Step] = []
+    for await step in pairing.steps() {
+      // Intentionally never call pairing.match(true).
+      steps.append(step)
+    }
+    try await serving.value
+    let code = try #require(host.code.withLock { $0 })
+    #expect(steps == [.connecting, .compare(code: code, matched: false), .failed(.void)])
+    #expect(KnownHostStore(file: file).hosts.isEmpty)
+    #expect(!host.received.withLock { $0 }.contains(["type": "pair-confirm"]))
+    #expect(ends.0.isClosed)
+    // Late confirmation after premature-welcome failure stays a no-op and persists nothing.
+    await pairing.match(true)
+    #expect(KnownHostStore(file: file).hosts.isEmpty)
+  }
+
+  @Test func rejectsPrematureMalformedWelcomeAndClosingThenWelcomeBeforeCodeConfirmation() async throws {
+    for owner in [DiscoveringHost.Owner.prematureMalformedWelcome, .prematureWelcomeAfterClosing] {
+      let host = DiscoveringHost()
+      let file = FileManager.default.temporaryDirectory.appending(path: "kettu-premature-\(UUID()).json")
+      defer { try? FileManager.default.removeItem(at: file) }
+      let (pairing, serving) = Self.pairing(host, owner: owner, store: KnownHostStore(file: file))
+      var steps: [AccountPairing.Step] = []
+      for await step in pairing.steps() { steps.append(step) }
+      try await serving.value
+      #expect(steps.last == .failed(.void))
+      #expect(!steps.contains { if case .added = $0 { true } else { false } })
+      #expect(KnownHostStore(file: file).hosts.isEmpty)
+    }
   }
 
   @Test func endsWithTheOwnersNoAndKeepsNothing() async throws {

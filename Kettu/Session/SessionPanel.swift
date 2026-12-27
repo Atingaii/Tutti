@@ -891,9 +891,9 @@ struct SessionArtifactsPane: View {
   typealias Filter = SessionArtifactsFilter
 
   let session: SessionModel
+  @Environment(AppModel.self) private var app
   @State private var model: ArtifactsModel
   @State private var filter: Filter = .project
-  @State private var opened: ArtifactRef?
   @Environment(\.horizontalSizeClass) private var sizeClass
 
   init(session: SessionModel) {
@@ -957,7 +957,7 @@ struct SessionArtifactsPane: View {
           LazyVGrid(columns: gridColumns, spacing: 12) {
             ForEach(snapshot.shownArtifacts) { artifact in
               Button {
-                opened = ArtifactRef(hostId: host.id, id: artifact.id)
+                app.open(.artifact(hostId: host.id, id: artifact.id, sheet: nil))
               } label: {
                 ArtifactCard(
                   host: host,
@@ -976,9 +976,6 @@ struct SessionArtifactsPane: View {
     }
     .refreshable { await model.load(host, includeDeleted: false) }
     .panelPage(Text("Artifacts"), subtitle: projectPath.map { host.projectName($0) }, gradient: false)
-    .navigationDestination(item: $opened) { ref in
-      ArtifactViewer(host: host, id: ref.id)
-    }
     .task(id: "\(host.id):\(host.state.isConnected)") {
       await Task.yield()
       if host.state.isConnected {

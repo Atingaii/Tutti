@@ -17,6 +17,58 @@ nonisolated final class SignedInAccountId: Sendable {
   var read: @Sendable () -> String? { { [self] in self.value } }
 }
 
+/// The app and its background replies must use the same workspace and relay grant.
+@MainActor
+final class SharedAccountRuntime {
+  let services: CloudServices
+  let core: TuttiWorkspace
+  let regions: RelayRegionService
+  let relayAccess: RemoteChannel.RelayAccess
+  let signedInId: SignedInAccountId
+  private(set) var latestStatus: AccountStatus
+
+  private static var cached: SharedAccountRuntime?
+
+  static func current(for services: CloudServices = .current) -> SharedAccountRuntime {
+    if let cached, cached.services == services {
+      return cached
+    }
+    let runtime = SharedAccountRuntime(services: services)
+    if services == CloudServices.current {
+      cached = runtime
+    }
+    return runtime
+  }
+
+  private init(services: CloudServices) {
+    self.services = services
+    let core = TuttiWorkspace()
+    self.core = core
+    self.latestStatus = core.launchStatus
+    let signedInId = SignedInAccountId(core.launchStatus.account?.profile.id)
+    self.signedInId = signedInId
+    let initialPreference = RelayPreference(
+      rawValue: UserDefaults.standard.string(forKey: AccountModel.preferredRelayKey))
+    let initialRelayOn = UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true
+    let initialActive = core.launchStatus.account != nil && initialRelayOn
+    let regions = RelayRegionService(
+      main: services.relay, keys: services.regionKeys,
+      file: (AppGroup.container ?? URL.applicationSupportDirectory).appending(path: "relay-regions.json"),
+      accessToken: { _ in nil }, exchange: { try await core.relayToken() },
+      preference: initialPreference,
+      active: initialActive)
+    self.regions = regions
+    self.relayAccess = RemoteChannel.RelayAccess(
+      main: services.relay, token: { await regions.token(refused: $0) }, regions: regions,
+      allowed: { UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true })
+  }
+
+  func receive(_ status: AccountStatus) {
+    latestStatus = status
+    signedInId.set(status.account?.profile.id)
+  }
+}
+
 /// The Kettu account as the screens show it. `status` is all a screen draws from: signed out
 /// (with why, after a sign-in that did not finish or one the service ended), signing in, or signed
 /// in with the account's name, email, avatar, plan and what it uses. The actions run the website's
@@ -60,7 +112,11 @@ final class AccountModel {
   /// Whether this iPhone uses the Kettu relay, kept on it; off, only its own network, VPN, or
   /// owner-hosted relays reach the computers.
   var relayOn = UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true {
-    didSet { UserDefaults.standard.set(relayOn, forKey: Self.relayKey) }
+    didSet {
+      UserDefaults.standard.set(relayOn, forKey: Self.relayKey)
+      let active = isSignedIn && relayOn
+      Task { await regions.setActive(active) }
+    }
   }
   /// User-selected relay preference across automatic, official regions, and owner-hosted relays.
   var preferredRelay = RelayPreference(
@@ -81,27 +137,19 @@ final class AccountModel {
   let signedInId: SignedInAccountId
 
   @ObservationIgnored let services: CloudServices
+  @ObservationIgnored private let runtime: SharedAccountRuntime
   @ObservationIgnored let core: TuttiWorkspace
 
   init(services: CloudServices = .current) {
     self.services = services
-    let core = TuttiWorkspace()
-    self.core = core
-    // The kept sign-in at once, so the hosts of another account are folded from the first frame.
-    status = core.launchStatus
-    signedInId = SignedInAccountId(core.launchStatus.account?.profile.id)
-    let initialPreference = RelayPreference(
-      rawValue: UserDefaults.standard.string(forKey: AccountModel.preferredRelayKey))
-    let regions = RelayRegionService(
-      main: services.relay, keys: services.regionKeys,
-      file: (AppGroup.container ?? URL.applicationSupportDirectory).appending(path: "relay-regions.json"),
-      accessToken: { _ in nil }, exchange: { try await core.relayToken() },
-      preference: initialPreference)
-    self.regions = regions
-    regionStatus = RelayRegionStatus(regions)
-    relayAccess = RemoteChannel.RelayAccess(
-      main: services.relay, token: { await regions.token(refused: $0) }, regions: regions,
-      allowed: { UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true })
+    let runtime = SharedAccountRuntime.current(for: services)
+    self.runtime = runtime
+    core = runtime.core
+    status = runtime.latestStatus
+    signedInId = runtime.signedInId
+    regions = runtime.regions
+    regionStatus = RelayRegionStatus(runtime.regions)
+    relayAccess = runtime.relayAccess
   }
 
   /// Update identity and the visible account in the same consumer that reconciles the directory.
@@ -109,7 +157,7 @@ final class AccountModel {
     #if DEBUG
       if gallery != nil { return }
     #endif
-    signedInId.set(next.account?.profile.id)
+    runtime.receive(next)
     status = next
   }
 
@@ -143,8 +191,7 @@ final class AccountModel {
   private func complete(_ result: AccountStatus) {
     guard let reply = pending else { return }
     pending = nil
-    signedInId.set(result.account?.profile.id)
-    status = result
+    receive(result)
     if let controller = loginController {
       controller.dismiss(animated: true) { reply.resume(returning: result) }
     } else {
@@ -167,8 +214,8 @@ final class AccountModel {
   /// that brought it back.
   func readStored() async -> Bool {
     guard let restored = await core.readStored() else { return false }
-    signedInId.set(restored.profile.id)
-    status = .signedIn(restored)
+    receive(.signedIn(restored))
+    await regions.setActive(relayOn)
     return true
   }
 
@@ -213,6 +260,7 @@ final class AccountModel {
   /// Signs out at the service and here; hosts added directly stay on this device.
   func signOut() async {
     receive(.signedOut)
+    await regions.setActive(false)
     await core.signOut()
   }
 
@@ -228,7 +276,7 @@ final class AccountModel {
 /// `-KettuRelayURL http://localhost:47871`) or the environment (`KETTU_ACCOUNT_URL`,
 /// `KETTU_RELAY_URL`), with the keys of the local relay's region list
 /// (`-KettuRegionKeys id=key` or `KETTU_REGION_KEYS`), which the project's relay never takes.
-struct CloudServices: Sendable {
+struct CloudServices: Equatable, Sendable {
   /// The website and its API.
   var account: URL
   /// The main relay's origin.

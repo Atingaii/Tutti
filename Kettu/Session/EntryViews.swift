@@ -176,7 +176,7 @@ struct ConversationItemView: View, Equatable {
       } else {
         ProjectHooksLine(entry: entry, model: model)
       }
-    case .takeover(let entry): TakeoverLine(entry: entry, host: model.host)
+    case .takeover(let entry): TakeoverLine(entry: entry, model: model)
     case .hostRequest(let entry):
       if entry.answer == nil {
         HostRequestCard(entry: entry, model: model)
@@ -631,7 +631,8 @@ struct AgentMessage: View {
         onReply: model.origin == .subagent ? nil : { model.replyQuote = $0 },
         streaming: streaming,
         mediaUnder: { [model] references in AnyView(BlockMedia(references: references, model: model)) },
-        follows: follows, formulasBefore: formulasBefore, mediaBefore: mediaBefore)
+        follows: follows, formulasBefore: formulasBefore, mediaBefore: mediaBefore,
+        sessionModel: model)
       if !attachments.isEmpty {
         VStack(alignment: .leading, spacing: 10) {
           ForEach(Array(attachments.enumerated()), id: \.offset) { index, ref in
@@ -1272,19 +1273,32 @@ struct QuietLine: View {
 
 /// Where another agent took the session over: a divider naming it and how many earlier turns it
 /// was given, which opens on a gray box of what it was given, faded after a few lines, with Show
-/// all; the box says first whether it was asked to sum up and how many turns were left out.
+/// all; automatic quota-limit takeovers (`entry.atLimit`) draw the structured details table and
+/// `Pick another` on the latest one.
 struct TakeoverLine: View {
   let entry: TakeoverEntry
-  let host: HostModel
+  let model: SessionModel
   @Environment(\.openInPlace) private var openInPlace
+  @Environment(\.dynamicTypeSize) private var typeSize
   /// 默认折叠交接上下文，点击分隔条后再展开（与桌面端保持一致）
   @State private var open = false
   @State private var whole = false
+  @State private var showCarried = false
+
+  private var host: HostModel { model.host }
 
   var body: some View {
+    if let details = entry.atLimit {
+      atLimitBody(details)
+    } else {
+      manualBody
+    }
+  }
+
+  private var manualBody: some View {
     let agent = host.agentName(entry.agentId)
     let carried = entry.carried.flatMap { $0.isEmpty ? nil : $0 }
-    VStack(spacing: 0) {
+    return VStack(spacing: 0) {
       Button {
         openInPlace { open.toggle() }
       } label: {
@@ -1308,6 +1322,340 @@ struct TakeoverLine: View {
         given(carried).padding(.top, 10).transition(.opacity.combined(with: .move(edge: .top)))
       }
     }
+  }
+
+  // MARK: Automatic quota-limit takeover
+
+  private var isLatestTakeover: Bool {
+    for item in model.entries.reversed() {
+      if case .takeover(let other) = item { return other.id == entry.id }
+    }
+    return false
+  }
+
+  private var canPickOther: Bool {
+    guard isLatestTakeover, let session = model.session else { return false }
+    let idle =
+      session.status == .ready || session.status == .closed
+      || (session.status == .running && session.waitingBackground == true)
+    return idle && session.heldOutside != true && host.state.isConnected
+  }
+
+  private func atLimitBody(_ details: AtLimitTakeoverDetails) -> some View {
+    let toName = host.agentName(entry.agentId)
+    let fromName = host.agents.first { $0.id == details.fromAgentId }?.name ?? details.fromAgentName
+    let fromModel = details.fromModelName ?? details.fromModel
+    let toModel = details.toModelName ?? details.toModel
+    let fromEffort = details.fromEffort.map {
+      AtLimitUI.effortName(host: host, agentId: details.fromAgentId, model: details.fromModel, effort: $0)
+    }
+    let toEffort = details.toEffort.map {
+      AtLimitUI.effortName(host: host, agentId: entry.agentId, model: details.toModel, effort: $0)
+    }
+    let fromMode = details.fromMode.map { resolveModeName($0, agentId: details.fromAgentId) }
+    let toMode = details.toMode.map { resolveModeName($0, agentId: entry.agentId) }
+    let sameModel = fromModel == toModel
+    let sameEffort = fromEffort == toEffort
+    let sameMode = fromMode == toMode
+
+    let why = atLimitWhy(details.reason, fromName: fromName)
+    let change = atLimitChange(sameModel: sameModel, sameEffort: sameEffort, toModel: toModel, toEffort: toEffort)
+    let subline1 = [why, change].compactMap { $0 }.joined(separator: " · ")
+    let turnsLine: String? =
+      entry.turns > 0
+      ? String(
+        localized: LocalizedStringResource(
+          "atLimit.takeover.turns", defaultValue: "with \(entry.turns) earlier turns"))
+      : nil
+
+    return VStack(spacing: 0) {
+      Button {
+        openInPlace { open.toggle() }
+      } label: {
+        HStack(spacing: 10) {
+          fadingRule(leading: true)
+          HStack(spacing: 6) {
+            AgentMark(details.fromAgentId, size: 16).accessibilityHidden(true)
+            Image(icon: .arrowRight).font(Typography.icon(13)).foregroundStyle(Palette.threadMuted)
+              .accessibilityHidden(true)
+            AgentMark(entry.agentId, size: 16).accessibilityHidden(true)
+            Text(
+              LocalizedStringResource(
+                "atLimit.takeover.headline", defaultValue: "\(AtLimitUI.spaceAfterLatin(toName)) took over")
+            )
+            .fontWeight(.medium)
+            .foregroundStyle(Palette.threadInk)
+            Image(icon: open ? .chevronUp : .chevronDown)
+              .font(Typography.icon(13))
+              .foregroundStyle(Palette.threadMuted)
+              .accessibilityHidden(true)
+          }
+          .threadFont(14, relativeTo: .subheadline)
+          .lineLimit(1)
+          .layoutPriority(1)
+          fadingRule(leading: false)
+        }
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(
+        Text(
+          LocalizedStringResource(
+            "atLimit.takeover.a11y",
+            defaultValue: "\(fromName) to \(toName), \(AtLimitUI.spaceAfterLatin(toName)) took over"))
+      )
+      .accessibilityValue(open ? Text("Expanded") : Text("Collapsed"))
+      .accessibilityAddTraits(.isButton)
+
+      VStack(spacing: 1) {
+        if !subline1.isEmpty {
+          Text(verbatim: subline1)
+        }
+        if let turnsLine {
+          Text(verbatim: turnsLine)
+        }
+      }
+      .threadFont(13, relativeTo: .caption)
+      .foregroundStyle(Palette.threadMuted)
+      .multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.top, 1)
+
+      if open {
+        atLimitDetailsBox(
+          details: details,
+          fromModel: fromModel, toModel: toModel, sameModel: sameModel,
+          fromEffort: fromEffort, toEffort: toEffort, sameEffort: sameEffort,
+          fromMode: fromMode, toMode: toMode, sameMode: sameMode
+        )
+        .padding(.top, 11)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+      }
+    }
+    #if DEBUG
+      .task {
+        if UserDefaults.standard.bool(forKey: "KettuAtLimitExpandTakeover") {
+          open = true
+        }
+      }
+    #endif
+  }
+
+  private func fadingRule(leading: Bool) -> some View {
+    LinearGradient(
+      colors: [Palette.lineStrong.opacity(0), Palette.lineStrong],
+      startPoint: leading ? .leading : .trailing,
+      endPoint: leading ? .trailing : .leading
+    )
+    .frame(height: 0.5)
+  }
+
+  private func atLimitDetailsBox(
+    details: AtLimitTakeoverDetails,
+    fromModel: String?, toModel: String?, sameModel: Bool,
+    fromEffort: String?, toEffort: String?, sameEffort: Bool,
+    fromMode: String?, toMode: String?, sameMode: Bool
+  ) -> some View {
+    let carried = entry.carried.flatMap { $0.isEmpty ? nil : $0 }
+    let now = Date.now.timeIntervalSince1970 * 1000
+    let pickMarks = AtLimitUI.switchableMarks(
+      host: host,
+      currentAgentId: model.session?.agentId ?? entry.agentId,
+      skipped: details.skipped,
+      now: now)
+
+    var rows: [(id: String, label: Text, content: AnyView)] = []
+
+    let localAt = host.clock.local(details.at)
+    let timeText: String =
+      Calendar.current.isDateInToday(UsageFormat.date(localAt))
+      ? UsageFormat.clock(localAt) : UsageFormat.monthDayTime(localAt)
+    rows.append(("time", Text("Time"), AnyView(Text(verbatim: timeText).monospacedDigit())))
+
+    if fromModel != nil || toModel != nil {
+      let text = changedValue(from: fromModel, to: toModel, same: sameModel)
+      rows.append(("model", Text("Model"), AnyView(Text(verbatim: text))))
+    }
+    if fromEffort != nil || toEffort != nil {
+      let text = changedValue(from: fromEffort, to: toEffort, same: sameEffort)
+      rows.append(("effort", Text("Reasoning effort"), AnyView(Text(verbatim: text))))
+    }
+    if fromMode != nil || toMode != nil {
+      let text = changedValue(from: fromMode, to: toMode, same: sameMode)
+      rows.append(("permissions", Text("Permissions"), AnyView(Text(verbatim: text))))
+    }
+    if !details.skipped.isEmpty {
+      rows.append(
+        (
+          "skipped", Text(LocalizedStringResource("atLimit.takeover.skipped", defaultValue: "Skipped")),
+          AnyView(
+            VStack(alignment: .leading, spacing: 5) {
+              ForEach(Array(details.skipped.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                  AgentMark(item.agentId, size: 15)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2.5 }
+                    .accessibilityHidden(true)
+                  Text(verbatim: skippedItemText(item, at: details.at))
+                }
+              }
+            })
+        ))
+    }
+
+    let carriedSummary =
+      (entry.omitted ?? 0) > 0
+      ? String(localized: "Original request and recent turns; it can read earlier ones itself")
+      : String(localized: "The full earlier conversation")
+    rows.append(
+      (
+        "carried", Text("Carried over"),
+        AnyView(
+          VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: carriedSummary)
+            if carried != nil {
+              Button {
+                openInPlace { showCarried.toggle() }
+              } label: {
+                Text(showCarried ? "Hide what it was given" : "Read what it was given")
+                  .foregroundStyle(Palette.control)
+              }
+              .buttonStyle(.plain)
+            }
+          })
+      ))
+
+    if details.crossHarness, let dropped = details.droppedSubagents, dropped > 0 {
+      let text = String(
+        localized: LocalizedStringResource(
+          "atLimit.takeover.droppedSubagents",
+          defaultValue: "\(dropped) running subagents; it will continue from existing changes"))
+      rows.append(("notCarried", Text("Not carried"), AnyView(Text(verbatim: text))))
+    }
+
+    return VStack(alignment: .leading, spacing: 0) {
+      ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+        if index > 0 {
+          Rectangle().fill(Palette.line).frame(height: 0.5)
+        }
+        detailRow(label: row.label) { row.content }
+      }
+
+      if showCarried, let carried {
+        given(carried)
+          .padding(.top, 6)
+          .padding(.bottom, 8)
+      }
+
+      if canPickOther {
+        Button {
+          model.choosingAgent = true
+        } label: {
+          HStack(spacing: 6) {
+            SwitchAgentMarks(agentIds: pickMarks)
+            Text("Pick another")
+          }
+        }
+        .buttonStyle(KettuButtonStyle(kind: .secondary, size: .small))
+        .padding(.top, 8)
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.top, 3)
+    .padding(.bottom, 14)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+  }
+
+  @ViewBuilder
+  private func detailRow<Content: View>(label: Text, @ViewBuilder content: () -> Content) -> some View {
+    if typeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: 3) {
+        label.foregroundStyle(Palette.ink3)
+        content().foregroundStyle(Palette.threadInk)
+      }
+      .threadFont(14, relativeTo: .footnote)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.vertical, 9)
+    } else {
+      HStack(alignment: .firstTextBaseline, spacing: 10) {
+        label
+          .foregroundStyle(Palette.ink3)
+          .frame(width: 74, alignment: .leading)
+        content()
+          .foregroundStyle(Palette.threadInk)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .threadFont(14, relativeTo: .footnote)
+      .padding(.vertical, 9)
+    }
+  }
+
+  private func changedValue(from: String?, to: String?, same: Bool) -> String {
+    if same {
+      let value = to ?? from ?? ""
+      return String(localized: "\(value), unchanged")
+    }
+    if let from, let to {
+      return String(
+        localized: LocalizedStringResource("atLimit.takeover.changed", defaultValue: "\(from) → \(to)"))
+    }
+    return to ?? from ?? ""
+  }
+
+  private func atLimitWhy(_ reason: String, fromName: String) -> String {
+    let spaced = AtLimitUI.spaceAfterLatin(fromName)
+    switch reason {
+    case "disabled": return String(localized: "\(spaced) is turned off")
+    case "revoked": return String(localized: "\(spaced) needs sign-in")
+    default: return String(localized: "\(spaced) ran out of quota")
+    }
+  }
+
+  private func atLimitChange(sameModel: Bool, sameEffort: Bool, toModel: String?, toEffort: String?) -> String? {
+    if sameModel && sameEffort {
+      return String(localized: "same model and effort")
+    }
+    if sameModel, let toEffort {
+      return String(localized: "effort set to \(toEffort)")
+    }
+    if let toModel, let toEffort {
+      return String(localized: "model switched to \(toModel) · \(toEffort)")
+    }
+    if let toModel {
+      return String(localized: "model switched to \(toModel)")
+    }
+    return nil
+  }
+
+  private func skippedItemText(_ item: AtLimitSkippedStep, at: Double) -> String {
+    let name = item.agentName ?? host.agentName(item.agentId)
+    let reason: String =
+      switch item.reason {
+      case "exhausted":
+        if let resetsAt = item.resetsAt {
+          String(localized: "quota used up, resets \(UsageFormat.reset(resetsAt))")
+        } else {
+          String(localized: "quota used up")
+        }
+      case "signed_out": String(localized: "signed out")
+      case "disabled": String(localized: "turned off")
+      case "missing": String(localized: LocalizedStringResource("atLimit.skip.missing", defaultValue: "removed"))
+      case "unavailable": String(localized: "unavailable")
+      case "model_unavailable":
+        String(localized: LocalizedStringResource("atLimit.skip.modelUnavailable", defaultValue: "model unavailable"))
+      case "tried": String(localized: "already tried")
+      default: item.reason
+      }
+    return String(localized: "\(name) (\(reason))")
+  }
+
+  private func resolveModeName(_ value: String, agentId: String) -> String {
+    let opts = host.agentOptions.first { $0.agentId == agentId }?.config
+    let modeOpt = opts?.first { $0.category == .mode && $0.type == "select" }
+    return modeOpt?.choices?.first { $0.value == value }?.name ?? value
   }
 
   private func given(_ carried: String) -> some View {
@@ -1409,6 +1757,39 @@ struct CompactionMarker: View {
   let entry: CompactionEntry
   @State private var showing = false
 
+  private var labelText: LocalizedStringKey {
+    switch entry.trigger {
+    case "idle":
+      switch entry.status {
+      case "in_progress": "Compacting context automatically while idle…"
+      case "failed": "Couldn't compact the context automatically while idle"
+      case "cancelled": "Automatic compaction while idle cancelled"
+      default: "Context compacted automatically while idle"
+      }
+    case "threshold":
+      switch entry.status {
+      case "in_progress": "Context reached threshold, compacting automatically…"
+      case "failed": "Couldn't compact the context automatically at threshold"
+      case "cancelled": "Automatic compaction at threshold cancelled"
+      default: "Context compacted automatically at threshold"
+      }
+    case "user":
+      switch entry.status {
+      case "in_progress": "Compacting context…"
+      case "failed": "Couldn't compact the context"
+      case "cancelled": "Compaction cancelled"
+      default: "Context compacted at your request"
+      }
+    default:
+      switch entry.status {
+      case "in_progress": "Compacting context…"
+      case "failed": "Couldn't compact the context"
+      case "cancelled": "Compaction cancelled"
+      default: "Context compacted"
+      }
+    }
+  }
+
   var body: some View {
     let summary = !entry.summary.isEmpty && entry.status == "completed"
     Button {
@@ -1416,11 +1797,10 @@ struct CompactionMarker: View {
     } label: {
       ThreadDivider {
         DividerIcon(icon: .compact)
-        switch entry.status {
-        case "in_progress": Text("Compacting context…").shimmering()
-        case "failed": Text("Couldn't compact the context")
-        case "cancelled": Text("Compaction cancelled")
-        default: Text("Context compacted")
+        if entry.status == "in_progress" {
+          Text(labelText).shimmering()
+        } else {
+          Text(labelText)
         }
         if summary {
           Image(icon: .chevronDown).font(Typography.icon(12)).foregroundStyle(Palette.threadFaint)

@@ -83,6 +83,7 @@ struct WhatNeedsMeIntent: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "Check what needs you in Tutti"))
     let snapshot = Glance.sessions() ?? SessionsSnapshot()
     let dialog: IntentDialog =
       switch snapshot.needs {
@@ -135,6 +136,7 @@ struct CheckPlanLimitsIntent: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "Check plan limits in Tutti"))
     let now = Date.now
     let snapshot = Glance.usage() ?? UsageSnapshot()
     let leading = snapshot.leading(nil, now: now)

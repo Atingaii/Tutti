@@ -10,7 +10,7 @@ enum RequestBarPlace {
 }
 
 /// What the request bar says: whose requests wait, how many and their names; in the tab bar's row,
-/// the count alone. With nothing waiting it says what agents posted to look at.
+/// the count alone. Holds blocking requests only; agent messages live in Inbox.
 struct RequestBarLabel: View {
   let items: [NeedItem]
   /// Squeezed into the tab bar's row once the tab bar is minimized.
@@ -20,27 +20,18 @@ struct RequestBarLabel: View {
 
   var body: some View {
     HStack(spacing: 10) {
-      if items.isEmpty {
-        Image(icon: .overview).font(Typography.icon(17)).foregroundStyle(Palette.ink2)
-      } else {
-        HStack(spacing: -7) {
-          ForEach(faces) { item in
-            NeedMark(item: item, bot: item.bot(in: app), size: 17, bare: true)
-              .frame(width: 25, height: 25)
-              .background(Palette.card, in: Circle())
-              .overlay(Circle().strokeBorder(Palette.line, lineWidth: 0.5))
-          }
+      HStack(spacing: -7) {
+        ForEach(faces) { item in
+          NeedMark(item: item, bot: item.bot(in: app), size: 17, bare: true)
+            .frame(width: 25, height: 25)
+            .background(Palette.card, in: Circle())
+            .overlay(Circle().strokeBorder(Palette.line, lineWidth: 0.5))
         }
       }
       VStack(alignment: .leading, spacing: 0) {
-        Group {
-          if items.isEmpty {
-            Text("\(posted.count) to look at").foregroundStyle(Palette.ink)
-          } else {
-            Text("\(items.count) need you").foregroundStyle(Palette.att)
-          }
-        }
-        .font(Typography.scaled(15, .semibold, relativeTo: .subheadline))
+        Text("\(items.count) need you")
+          .foregroundStyle(Palette.att)
+          .font(Typography.scaled(15, .semibold, relativeTo: .subheadline))
         // The bar's height is the system's, so the largest text sizes keep the count alone.
         if !inline, !type.isAccessibilitySize {
           second.font(Typography.scaled(12, relativeTo: .caption)).foregroundStyle(Palette.ink3)
@@ -49,11 +40,11 @@ struct RequestBarLabel: View {
       .lineLimit(1)
       .frame(maxWidth: .infinity, alignment: .leading)
       if !inline {
-        Image(icon: items.isEmpty ? .chevronRight : .chevronUp).font(Typography.icon(13)).foregroundStyle(Palette.faint)
+        Image(icon: .chevronUp).font(Typography.icon(13)).foregroundStyle(Palette.faint)
       }
     }
     .accessibilityElement(children: .combine)
-    .accessibilityHint(items.isEmpty ? Text("Shows what agents posted") : Text("Shows the requests"))
+    .accessibilityHint(Text("Shows the requests"))
   }
 
   /// Up to three of those who ask, each once.
@@ -65,10 +56,7 @@ struct RequestBarLabel: View {
       }.prefix(3))
   }
 
-  private var posted: [ScopedAgentInboxItem] { app.agentInbox.openMessages().filter(\.item.unread) }
-
   private var second: Text {
-    if items.isEmpty { return Text(verbatim: posted.map(\.item.title).joined(separator: ", ")) }
     if let item = items.first, items.count == 1 {
       return Text(
         "\(Text(verbatim: item.name(in: app))) · \(item.line(app.requests.asks, view: app.requests.view(item), mono: 11.5))"
@@ -79,13 +67,14 @@ struct RequestBarLabel: View {
 }
 
 extension AppModel {
-  /// Whether the bar shows: something waits, or agents posted what nobody looked at yet.
+  /// Whether the bar shows: only when one or more blocking requests wait for the user.
   fileprivate var barShows: Bool {
-    requests.digest(in: self).any || agentInbox.unreadOpenMessagesCount > 0
+    requests.digest(in: self).any
   }
 
   fileprivate func openBar(_ items: [NeedItem]) {
-    if items.isEmpty { open(.overview) } else { openNeeds() }
+    guard !items.isEmpty else { return }
+    openNeeds()
   }
 }
 

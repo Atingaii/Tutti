@@ -36,7 +36,7 @@ public actor TuttiWorkspace {
     launchStatus = saved.map { .signedIn($0.account) } ?? .signedOut
   }
 
-  private var status: AccountStatus { current.map { .signedIn($0.account) } ?? .signedOut }
+  public var status: AccountStatus { current.map { .signedIn($0.account) } ?? .signedOut }
   public nonisolated func statuses() -> AsyncStream<AccountStatus> {
     let (stream, writer) = AsyncStream<AccountStatus>.makeStream()
     let id = UUID()

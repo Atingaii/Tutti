@@ -133,9 +133,11 @@ struct BotChatHeader: View {
       .onGeometryChange(for: CGRect.self) {
         $0.frame(in: .global)
       } action: { frame in
-        let next = max(0, min(frame.minY - Self.screenTop, 80))
+        guard GeometrySafety.isValidRect(frame) else { return }
+        let next = GeometrySafety.clamped(frame.minY - Self.screenTop, min: 0, max: 80)
         if abs(next - barHeight) > 0.5 { barHeight = next }
-        if abs(frame.width - width) > 0.5 { width = frame.width }
+        let safeWidth = GeometrySafety.nonNegativeFinite(frame.width)
+        if abs(safeWidth - width) > 0.5 { width = safeWidth }
       }
       .overlay(alignment: .top) {
         ZStack(alignment: .top) {
@@ -191,6 +193,7 @@ struct BotChatHeader: View {
             .onGeometryChange(for: CGSize.self) {
               $0.size
             } action: {
+              guard GeometrySafety.isValidSize($0) else { return }
               nameSize = $0
             }
           Image(icon: .chevronRight).font(Typography.icon(14, .semibold)).foregroundStyle(Palette.faint)

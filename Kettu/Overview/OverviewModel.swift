@@ -1,8 +1,9 @@
 import KettuKit
 import SwiftUI
 
-/// Navigation payload pushed when tapping any row in the Inbox list (or selected in iPad Column 3).
+/// Navigation payload pushed when tapping a row in Inbox (or selected beside the list on iPad).
 enum InboxDetailRoute: Hashable {
+  case sender(hostId: String, sender: AgentInboxSender)
   case message(hostId: String, itemId: String)
   case doneBlocking(id: String)
 }

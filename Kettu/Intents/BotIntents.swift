@@ -63,6 +63,7 @@ struct ProjectSessionsIntent: AppIntent {
 
   @MainActor
   func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "View sessions in \(project.name)"))
     guard let card = Glance.sessions()?.projects?.first(where: { $0.id == project.id }) else {
       throw HostActions.Failure.gone(project.name)
     }
@@ -108,6 +109,7 @@ enum HostActions {
   private nonisolated static let answerWithin: Duration = .seconds(18)
 
   static func message(_ bot: BotChoice, _ text: String) async throws -> String? {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "Message \(bot.name)"))
     let place = bot.id.split(separator: "/", maxSplits: 1).map(String.init)
     guard place.count == 2, let signingId = signingId(place[0]) else { throw Failure.gone(bot.name) }
     let botId = place[1]
@@ -124,6 +126,7 @@ enum HostActions {
   }
 
   static func start(_ text: String, in project: ProjectChoice) async throws {
+    try await AppLock.authorizeBackgroundIntent(reason: String(localized: "Start a session in \(project.name)"))
     let place = project.id.split(separator: "\n", maxSplits: 1).map(String.init)
     let choices = AppGroup.container.flatMap { AppGroupFile.shareChoices(in: $0).read() }
     guard place.count == 2, let signingId = signingId(place[0]),

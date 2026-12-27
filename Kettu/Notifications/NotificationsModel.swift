@@ -666,6 +666,28 @@ final class NotificationsModel {
     return !ids.isEmpty
   }
 
+  /// Removes delivered non-request message notifications for a computer (and optionally a specific
+  /// session) once read on any device. Permission/request notifications stay untouched.
+  func clearMessageNotifications(hostId: String, sessionId: String?) async {
+    guard let signingId = app?.knownHosts.hosts.first(where: { $0.id == hostId })?.signingId else { return }
+    let center = UNUserNotificationCenter.current()
+    let opener = PushOpener.shared()
+    let ids = await center.deliveredNotifications().map(\.request)
+      .filter { request in
+        guard let notice = Self.notice(of: request.content, opener: opener) else { return false }
+        guard notice.host == signingId, notice.typed == nil else { return false }
+        if let sessionId, notice.sessionId != sessionId { return false }
+        switch notice.kind {
+        case .turnEnded, .error, .routineEnded:
+          return true
+        case .permission, .routinePaused, .planLimit, .deviceRequest, .deviceJoined:
+          return false
+        }
+      }
+      .map(\.identifier)
+    if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+  }
+
   /// 清理同一主机、同一会话下已处理的锁屏通知（例如从灵动岛或桌面小组件审批后同步清除旧锁屏推送）。
   func removeDelivered(host signingHostId: String, sessionId: String, kind: PushNotice.Kind? = nil) async {
     let center = UNUserNotificationCenter.current()

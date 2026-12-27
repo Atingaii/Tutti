@@ -17,6 +17,18 @@ public struct AppLockState: Equatable, Sendable {
     case locked
   }
 
+  /// Result of evaluating biometric or device-passcode authentication.
+  public enum ConfirmationOutcome: Equatable, Sendable {
+    case confirmed
+    case cancelled
+    case failed(String)
+  }
+
+  /// Error thrown when a background App Intent is blocked by App Lock.
+  public enum IntentError: Error, Equatable, Sendable {
+    case locked
+  }
+
   /// Side effects the app should apply after a state transition.
   public struct Effect: Equatable, Sendable {
     /// Target cover state to display.
@@ -60,11 +72,61 @@ public struct AppLockState: Equatable, Sendable {
     return phase == .background ? .blurred : .clear
   }
 
+  /// The cover for a specific connected window scene.
+  ///
+  /// When App Lock is engaged and locked, every connected scene shows `.locked`. When unlocked
+  /// with App Lock enabled, any scene currently in `.background` (such as another Stage Manager
+  /// space or a closing Split View window) shows `.blurred` so its App Switcher snapshot stays
+  /// private while another scene remains active.
+  public func cover(forScenePhase scenePhase: ScenePhase) -> Cover {
+    guard guardsMain, isEnabled else { return .clear }
+    if locked { return .locked }
+    return (phase == .background || scenePhase == .background) ? .blurred : .clear
+  }
+
   /// Whether an unlock attempt may start right now.
   public func canUnlock(automatic: Bool, unlocking: Bool) -> Bool {
-    guard isEnabled, locked, !unlocking else { return false }
+    guard guardsMain, isEnabled, locked, !unlocking else { return false }
     if automatic && (declined || phase != .active) { return false }
     return true
+  }
+
+  /// Whether disabling App Lock may proceed after biometric/passcode confirmation.
+  public static func canDisable(confirmation: ConfirmationOutcome) -> Bool {
+    confirmation == .confirmed
+  }
+
+  /// Whether a background App Intent (`openAppWhenRun = false`) requires biometric confirmation
+  /// before accessing private snapshots or sending commands to paired computers.
+  ///
+  /// Always returns `true` when App Lock is enabled and no live unlocked foreground session
+  /// exists — including cold background launches (`state == nil`), locked sessions, backgrounded
+  /// sessions, or scenes mid-resume with a pending lock timer.
+  public static func backgroundIntentRequiresConfirmation(
+    isEnabled: Bool,
+    state: AppLockState?
+  ) -> Bool {
+    guard isEnabled else { return false }
+    guard let state else { return true }
+    return !state.guardsMain || state.locked || state.phase == .background || state.leftAt != nil
+  }
+
+  /// Runs `action` only when App Lock permits the background intent (disabled, already unlocked in
+  /// the foreground, or confirmed via `confirm`). Throws `IntentError.locked` without running
+  /// `action` when confirmation is cancelled or fails.
+  public static func performBackgroundIntent<T>(
+    isEnabled: Bool,
+    state: AppLockState?,
+    isolation: isolated (any Actor)? = #isolation,
+    confirm: () async -> ConfirmationOutcome,
+    action: () async throws -> T
+  ) async throws -> T {
+    if backgroundIntentRequiresConfirmation(isEnabled: isEnabled, state: state) {
+      guard case .confirmed = await confirm() else {
+        throw IntentError.locked
+      }
+    }
+    return try await action()
   }
 
   /// Whether transitioning from `previous` to `next` should animate when animation is allowed.
@@ -79,8 +141,13 @@ public struct AppLockState: Equatable, Sendable {
   /// Updates whether Kettu's main pages are shown.
   @discardableResult
   public mutating func setGuardsMain(_ shows: Bool) -> Effect {
+    let wasGuarding = guardsMain
     guardsMain = shows
-    return Effect(cover: cover, animated: false)
+    return Effect(
+      cover: cover,
+      animated: false,
+      shouldAutoUnlock: !wasGuarding && shows && canUnlock(automatic: true, unlocking: false)
+    )
   }
 
   /// Synchronizes the user's App Lock setting. Turning App Lock off clears any lock and cover.
@@ -184,5 +251,245 @@ public struct AppLockState: Equatable, Sendable {
   private mutating func back(delaySeconds: Int, now: Date) {
     defer { leftAt = nil }
     lockIfTimedOut(delaySeconds: delaySeconds, now: now)
+  }
+}
+
+/// Multi-window coordinator that aggregates lifecycle phases across all connected `UIWindowScene`s
+/// (iPad Split View, Stage Manager, Slide Over) and computes the cover state for every connected
+/// scene.
+public struct MultiSceneAppLockState<SceneID: Hashable & Sendable>: Equatable, Sendable {
+  /// Side effects to apply across all connected window scenes after a state or scene change.
+  public struct Update: Equatable, Sendable {
+    /// Target cover state for each currently connected scene.
+    public var coversByScene: [SceneID: AppLockState.Cover]
+    /// Scene IDs that just disconnected and must have their cover windows detached and removed.
+    public var removedScenes: Set<SceneID>
+    /// Whether cover transitions from `.locked` to `.clear` should animate.
+    public var animated: Bool
+    /// Whether the app should start an automatic biometric unlock prompt.
+    public var shouldAutoUnlock: Bool
+
+    public init(
+      coversByScene: [SceneID: AppLockState.Cover],
+      removedScenes: Set<SceneID> = [],
+      animated: Bool,
+      shouldAutoUnlock: Bool = false
+    ) {
+      self.coversByScene = coversByScene
+      self.removedScenes = removedScenes
+      self.animated = animated
+      self.shouldAutoUnlock = shouldAutoUnlock
+    }
+  }
+
+  public private(set) var lock: AppLockState
+  public private(set) var scenePhases: [SceneID: AppLockState.ScenePhase] = [:]
+
+  public init(isEnabled: Bool, locked: Bool? = nil) {
+    self.lock = AppLockState(isEnabled: isEnabled, locked: locked)
+  }
+
+  /// Effective app-level phase across all connected scenes: `.active` if any scene is active,
+  /// `.inactive` if any is inactive, otherwise `.background`.
+  public var aggregatePhase: AppLockState.ScenePhase {
+    Self.aggregate(scenePhases.values)
+  }
+
+  /// Target cover for every currently connected scene.
+  public var coversByScene: [SceneID: AppLockState.Cover] {
+    scenePhases.mapValues { lock.cover(forScenePhase: $0) }
+  }
+
+  public static func aggregate<S: Sequence>(
+    _ phases: S
+  ) -> AppLockState.ScenePhase where S.Element == AppLockState.ScenePhase {
+    var hasInactive = false
+    for phase in phases {
+      switch phase {
+      case .active: return .active
+      case .inactive: hasInactive = true
+      case .background: continue
+      }
+    }
+    return hasInactive ? .inactive : .background
+  }
+
+  /// Registers a newly connected window scene and immediately returns covers for all scenes.
+  @discardableResult
+  public mutating func connect(
+    scene: SceneID,
+    phase: AppLockState.ScenePhase,
+    isEnabled: Bool,
+    delaySeconds: Int,
+    now: Date = .now
+  ) -> Update {
+    scenePhaseChanged(
+      scene: scene,
+      to: phase,
+      isEnabled: isEnabled,
+      delaySeconds: delaySeconds,
+      now: now
+    )
+  }
+
+  /// Records a lifecycle phase change for a single connected scene and updates the aggregate lock
+  /// state.
+  @discardableResult
+  public mutating func scenePhaseChanged(
+    scene: SceneID,
+    to phase: AppLockState.ScenePhase,
+    isEnabled: Bool,
+    delaySeconds: Int,
+    now: Date = .now
+  ) -> Update {
+    let oldAggregate = lock.phase
+    scenePhases[scene] = phase
+    let newAggregate = aggregatePhase
+    let effect = lock.sceneChanged(
+      from: oldAggregate,
+      to: newAggregate,
+      isEnabled: isEnabled,
+      delaySeconds: delaySeconds,
+      now: now
+    )
+    return Update(
+      coversByScene: coversByScene,
+      animated: effect.animated,
+      shouldAutoUnlock: effect.shouldAutoUnlock
+    )
+  }
+
+  /// Removes a disconnected scene so only its cover window is detached while every remaining scene
+  /// stays covered and continues tracking lifecycle updates cleanly.
+  @discardableResult
+  public mutating func disconnect(
+    scene: SceneID,
+    isEnabled: Bool,
+    delaySeconds: Int,
+    now: Date = .now
+  ) -> Update {
+    let oldAggregate = lock.phase
+    scenePhases.removeValue(forKey: scene)
+    let newAggregate = aggregatePhase
+    let effect = lock.sceneChanged(
+      from: oldAggregate,
+      to: newAggregate,
+      isEnabled: isEnabled,
+      delaySeconds: delaySeconds,
+      now: now
+    )
+    return Update(
+      coversByScene: coversByScene,
+      removedScenes: [scene],
+      animated: effect.animated,
+      shouldAutoUnlock: effect.shouldAutoUnlock
+    )
+  }
+
+  /// Reconciles tracked scenes against the currently connected scenes: prunes vanished scenes and
+  /// registers unseen ones while preserving authoritative phases for scenes already tracked.
+  @discardableResult
+  public mutating func reconcile(
+    connectedScenes: [SceneID: AppLockState.ScenePhase],
+    isEnabled: Bool,
+    delaySeconds: Int,
+    now: Date = .now
+  ) -> Update {
+    var removed: Set<SceneID> = []
+    for id in scenePhases.keys where connectedScenes[id] == nil {
+      scenePhases.removeValue(forKey: id)
+      removed.insert(id)
+    }
+    var added = false
+    for (id, phase) in connectedScenes where scenePhases[id] == nil {
+      scenePhases[id] = phase
+      added = true
+    }
+    guard !scenePhases.isEmpty || !removed.isEmpty else {
+      let effect = lock.setEnabled(isEnabled)
+      return Update(
+        coversByScene: [:],
+        removedScenes: removed,
+        animated: effect.animated,
+        shouldAutoUnlock: effect.shouldAutoUnlock
+      )
+    }
+    let oldAggregate = lock.phase
+    let newAggregate = aggregatePhase
+    let effect =
+      if added || !removed.isEmpty || oldAggregate != newAggregate || lock.isEnabled != isEnabled {
+        lock.sceneChanged(
+          from: oldAggregate,
+          to: newAggregate,
+          isEnabled: isEnabled,
+          delaySeconds: delaySeconds,
+          now: now
+        )
+      } else {
+        AppLockState.Effect(cover: lock.cover, animated: false)
+      }
+    return Update(
+      coversByScene: coversByScene,
+      removedScenes: removed,
+      animated: effect.animated,
+      shouldAutoUnlock: effect.shouldAutoUnlock
+    )
+  }
+
+  /// Fallback for environments with no connected `UIWindowScene`s.
+  @discardableResult
+  public mutating func fallbackSceneChanged(
+    from old: AppLockState.ScenePhase,
+    to new: AppLockState.ScenePhase,
+    isEnabled: Bool,
+    delaySeconds: Int,
+    now: Date = .now
+  ) -> Update {
+    let effect = lock.sceneChanged(
+      from: old,
+      to: new,
+      isEnabled: isEnabled,
+      delaySeconds: delaySeconds,
+      now: now
+    )
+    return Update(
+      coversByScene: coversByScene,
+      animated: effect.animated,
+      shouldAutoUnlock: effect.shouldAutoUnlock
+    )
+  }
+
+  @discardableResult
+  public mutating func setGuardsMain(_ shows: Bool) -> Update {
+    let effect = lock.setGuardsMain(shows)
+    return Update(
+      coversByScene: coversByScene,
+      animated: effect.animated,
+      shouldAutoUnlock: effect.shouldAutoUnlock
+    )
+  }
+
+  @discardableResult
+  public mutating func setEnabled(_ enabled: Bool) -> Update {
+    let effect = lock.setEnabled(enabled)
+    return Update(
+      coversByScene: coversByScene,
+      animated: effect.animated,
+      shouldAutoUnlock: effect.shouldAutoUnlock
+    )
+  }
+
+  @discardableResult
+  public mutating func didUnlock() -> Update {
+    let effect = lock.didUnlock()
+    return Update(
+      coversByScene: coversByScene,
+      animated: effect.animated,
+      shouldAutoUnlock: effect.shouldAutoUnlock
+    )
+  }
+
+  public mutating func didDeclineUnlock() {
+    lock.didDeclineUnlock()
   }
 }

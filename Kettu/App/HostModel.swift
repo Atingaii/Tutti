@@ -2662,7 +2662,7 @@ final class HostModel: Identifiable {
     async let targetsList = try? client.botTargets()
     async let hostCloud = try? client.cloudEnabled()
     async let noProjectRead = try? client.noProject()
-    async let inboxList = try? client.agentInboxList(status: .all)
+    async let inboxList = try? client.agentInboxListResponse(status: .all, finished: true)
     async let providersList = try? client.listProviders()
     async let agentProvidersMap = try? client.listAllAgentProviders()
     async let rdStatusTask: Void = refreshRemoteDesktopStatus()
@@ -2689,7 +2689,7 @@ final class HostModel: Identifiable {
       guard !Task.isCancelled, connectionRecovery.isCurrentReload(generation) else { return }
       cache.load(botPins: botGroups.pins)
     }
-    if let inbox { app?.agentInbox.applyList(hostId: id, items: inbox) }
+    if let inbox { app?.agentInbox.applyList(hostId: id, items: inbox.items, muted: inbox.muted) }
     if let loadedProviders { providers = loadedProviders }
     if let loadedAgentProviders { agentProviders = loadedAgentProviders }
     guard !work.isInterrupted else { return }

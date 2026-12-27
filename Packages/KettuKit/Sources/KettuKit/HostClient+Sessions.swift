@@ -392,6 +392,11 @@ extension HostClient {
     try await send("sessions.cancelContinue", ["sessionId": .string(sessionId)])
   }
 
+  /// Schedules automatic continuation once a stopped session's quota resets (`sessions.planContinue`).
+  public func planContinue(_ sessionId: String) async throws {
+    try await send("sessions.planContinue", ["sessionId": .string(sessionId)])
+  }
+
   /// Reads `lastTurn.continuesAt` for a rate-limited session directly from `sessions.list` JSON.
   public func sessionContinuesAt(_ sessionId: String) async throws -> Double? {
     let raw = try await channel.request("sessions.list", .null)

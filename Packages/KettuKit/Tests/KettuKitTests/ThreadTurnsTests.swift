@@ -187,19 +187,143 @@ private func waitingTurns(_ made: Made, facts: Made) -> ThreadTurns<String, Int>
     #expect(kept.rows == ["u2", "a3", "u3", "a4"])
   }
 
-  @Test func makesTheRowsStillWaitingBeforeABatch() throws {
+  @Test func keepsWaitingTurnsUnbuiltDuringBatch() throws {
     var changed = thread
     let made = Made()
-    var kept = waitingTurns(made, facts: Made())
+    let facts = Made()
+    var kept = waitingTurns(made, facts: facts)
     kept.read(changed, rowsForLast: 2)
     made.turns = []
+    facts.turns = []
     try changed.apply([.entryAppendText(id: "a4", text: "lo")])
     let updated = kept.update(changed, changed: ["a4"])
     #expect(updated)
-    #expect(made.turns == ["u1", "u2", "u3"])
+    #expect(made.turns == ["u3"])
+    #expect(facts.turns.isEmpty)
+    #expect(kept.waiting == 2)
+    #expect(kept.rows == ["u3", "a4"])
+    #expect(kept.entries == changed.entries)
+
+    kept.makeRows(turns: 1)
+    #expect(kept.waiting == 1)
+    #expect(kept.rows == ["u2", "a3", "u3", "a4"])
+    kept.makeRows()
     #expect(kept.waiting == 0)
     #expect(kept.rows == whole(changed).rows)
+    #expect(kept.turns.map(\.entries) == whole(changed).turns)
+  }
+
+  @Test func updatesFactsWithoutBuildingRowsWhenWaitingTurnChanges() throws {
+    var changed = thread
+    let made = Made()
+    let facts = Made()
+    var kept = waitingTurns(made, facts: facts)
+    kept.read(changed, rowsForLast: 2)
+    made.turns = []
+    facts.turns = []
+
+    try changed.apply([.entryUpdate(id: "a1", changes: ["streaming": false])])
+    let updated = kept.update(changed, changed: ["a1"])
+    #expect(updated)
+    #expect(made.turns.isEmpty)
+    #expect(facts.turns == ["u1"])
+    #expect(kept.waiting == 2)
+    #expect(kept.rows == ["u3", "a4"])
     #expect(kept.entries == changed.entries)
+
+    kept.makeRows()
+    #expect(kept.waiting == 0)
+    #expect(kept.rows == whole(changed).rows)
+    #expect(kept.turns.map(\.entries) == whole(changed).turns)
+  }
+
+  @Test func appendsNewTurnWithoutBuildingWaitingTurns() throws {
+    var changed = thread
+    let made = Made()
+    let facts = Made()
+    var kept = waitingTurns(made, facts: facts)
+    kept.read(changed, rowsForLast: 2)
+    made.turns = []
+    facts.turns = []
+
+    try changed.apply([.entryAdd(user("u4")), .entryAdd(agent("a5"))])
+    let updated = kept.update(changed, changed: ["u4", "a5"])
+    #expect(updated)
+    #expect(made.turns == ["u3", "u4"])
+    #expect(facts.turns.isEmpty)
+    #expect(kept.waiting == 2)
+    #expect(kept.rows == ["u3", "a4", "u4", "a5"])
+    #expect(kept.entries == changed.entries)
+
+    kept.makeRows()
+    #expect(kept.waiting == 0)
+    #expect(kept.rows == whole(changed).rows)
+    #expect(kept.turns.map(\.entries) == whole(changed).turns)
+  }
+
+  @Test func resplitsAffectedWaitingTurnWhenStartBoundaryChanges() throws {
+    var changed = thread
+    let made = Made()
+    let facts = Made()
+    var kept = waitingTurns(made, facts: facts)
+    kept.read(changed, rowsForLast: 2)
+    made.turns = []
+    facts.turns = []
+
+    // Flipping `u3` to non-starting merges it into waiting turn `u2` while leaving `u1` waiting.
+    try changed.apply([.entryUpdate(id: "u3", changes: ["approval": true])])
+    let updated = kept.update(changed, changed: ["u3"])
+    #expect(updated)
+    #expect(kept.waiting == 1)
+    #expect(made.turns == ["u2"])
+    #expect(kept.rows == ["u2", "a3", "u3", "a4"])
+
+    kept.makeRows()
+    #expect(kept.waiting == 0)
+    #expect(kept.rows == whole(changed).rows)
+    #expect(kept.turns.map(\.entries) == whole(changed).turns)
+  }
+
+  @Test func updatesLastTurnRunStateWithoutBuildingWaitingTurns() throws {
+    var changed = try ThreadState(
+      snapshot: SessionSnapshot(
+        session: session,
+        entries: [
+          user("u1"), settledAgent("a1"), turnEnd("e1"),
+          user("u2"), settledAgent("a2"), turnEnd("e2"),
+          user("u3"), settledAgent("a3"), turnEnd("e3"),
+        ],
+        seq: 0))
+    let made = Made()
+    let facts = Made()
+    var kept = ThreadTurns<String, Int>(
+      starts: { entry in
+        if case .user(let user) = entry { user.approval != true } else { false }
+      },
+      make: { entries, runState in
+        made.turns.append(entries.first?.id ?? "")
+        let closed = TurnSettlement.allowsClosingItems(in: entries, runState: runState)
+        return (entries.map(\.id) + (closed ? ["closing:\(entries.first?.id ?? "")"] : []), entries.count)
+      },
+      facts: { entries in
+        facts.turns.append(entries.first?.id ?? "")
+        return entries.count
+      })
+
+    kept.read(changed, rowsForLast: 3, lastTurnRunState: .running)
+    #expect(kept.waiting == 2)
+    #expect(made.turns == ["u3"])
+    #expect(!kept.rows.contains("closing:u3"))
+
+    made.turns = []
+    facts.turns = []
+    try changed.apply([.sessionUpdate(["status": "ready"])])
+    let updated = kept.update(changed, changed: [], lastTurnRunState: .idle)
+    #expect(updated)
+    #expect(made.turns == ["u3"])
+    #expect(facts.turns.isEmpty)
+    #expect(kept.waiting == 2)
+    #expect(kept.rows.contains("closing:u3"))
   }
 }
 

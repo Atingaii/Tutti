@@ -25,6 +25,8 @@ final class SessionModel {
   private(set) var waitingDecision: DecisionEntry?
   /// How many rows the thread has.
   private(set) var rowCount = 0
+  /// Whether earlier turns in the loaded thread are waiting to materialize their rows on demand.
+  private(set) var hasWaitingRows = false
   /// The thread's last entry says something went wrong.
   private(set) var endsInError = false
   /// The thread's entries in order and its rows, by turn: a batch makes again only the rows of the
@@ -450,6 +452,8 @@ final class SessionModel {
     case prepended
     /// The thread this device saved, whose earlier turns wait for their rows.
     case saved
+    /// A fresh host snapshot whose earlier turns materialize rows lazily as the user scrolls up.
+    case snapshot
     /// Entries changed or added at the end, by id; none when only the session changed.
     case entries(Set<String>)
   }
@@ -465,12 +469,18 @@ final class SessionModel {
       case (.entries(let ids), let thread?):
         (!ids.isEmpty || lastRunState != turns.lastTurnRunState)
           && turns.update(thread, changed: ids, lastTurnRunState: lastRunState)
-      case (.saved, let thread?): readSaved(thread, lastTurnRunState: lastRunState)
-      default: turns.read(thread, lastTurnRunState: lastRunState)
+      case (.saved, let thread?), (.snapshot, let thread?):
+        readLazy(thread, lastTurnRunState: lastRunState)
+      case (.whole, let thread?):
+        readWhole(thread, lastTurnRunState: lastRunState)
+      default:
+        turns.read(thread, lastTurnRunState: lastRunState)
       }
     Signposts.session.endInterval("Build rows", interval)
     if changed {
       if case .prepended = change { entriesChanged(edit: false) } else { entriesChanged(edit: true) }
+    } else if hasWaitingRows != (turns.waiting > 0) {
+      hasWaitingRows = turns.waiting > 0
     }
     if origin != session?.origin { origin = session?.origin }
     let agentChanged = agentId != session?.agentId
@@ -524,6 +534,8 @@ final class SessionModel {
       changes: mark.changes + 1, edits: mark.edits + (edit ? 1 : 0), count: entries.count, rows: turns.rows.count,
       lastIsUser: lastIsUser)
     if rowCount != turns.rows.count { rowCount = turns.rows.count }
+    let waitingRows = turns.waiting > 0
+    if hasWaitingRows != waitingRows { hasWaitingRows = waitingRows }
     if firstEntryId != entries.first?.id { firstEntryId = entries.first?.id }
     let decision = entries.lazy.compactMap { entry -> DecisionEntry? in
       if case .decision(let decision) = entry, decision.isBlockingWaiting { decision } else { nil }
@@ -670,9 +682,8 @@ final class SessionModel {
   }
 
   /// Draws the thread this device saved, until the host's snapshot replaces it. Only its latest
-  /// turns get their rows at once, so the push is not held up making rows the screen does not
-  /// show; what it reads of the thread as a whole is read whole. The other rows are made once the
-  /// push is over, unless the host's snapshot came first.
+  /// turns get their rows at once, so opening a long session is not held up making rows the screen
+  /// does not show; earlier turns materialize on demand as the user scrolls up or jumps to an entry.
   private func drawCached() {
     #if DEBUG
       let started = ContinuousClock.now
@@ -683,41 +694,58 @@ final class SessionModel {
     threadChanged(.saved)
     threadGeneration += 1
     cachedAt = cached.savedAt
-    if turns.waiting > 0 { makeWaitingRowsLater() }
   }
 
-  /// The latest entries of a saved thread whose turns get their rows at once.
+  /// The latest entries of a cached or freshly opened snapshot whose turns get their rows at once.
   private static let entriesAtOnce = 30
 
-  /// Reads a saved thread with the rows of the turns of its latest entries, and of earlier turns
-  /// until there are more rows than the screen first draws, so it draws what the whole thread's
-  /// rows would make it draw.
-  private func readSaved(_ thread: ThreadState, lastTurnRunState: TurnRunState) -> Bool {
-    let changed = turns.read(thread, rowsForLast: Self.entriesAtOnce, lastTurnRunState: lastTurnRunState)
+  /// Reads a thread with rows for its latest turns, pulling in earlier turns until there are more
+  /// rows than the screen first draws so initial presentation renders only the visible tail.
+  private func readLazy(
+    _ thread: ThreadState, lastTurnRunState: TurnRunState, minEntries: Int = SessionModel.entriesAtOnce
+  ) -> Bool {
+    let changed = turns.read(thread, rowsForLast: minEntries, lastTurnRunState: lastTurnRunState)
     while turns.waiting > 0, turns.rows.count <= SessionScreen.firstDrawn { turns.makeRows(turns: 1) }
     return changed
   }
 
-  /// Makes the rows of a saved thread that still wait for them, as the screen is about to look for
-  /// rows before those it draws. They go before the rows there, and the screen draws from its
-  /// latest rows again, which are those it drew.
-  func makeWaitingRows() {
-    guard turns.waiting > 0 else { return }
-    turns.makeRows()
-    rowCount = turns.rows.count
-    threadGeneration += 1
-    withMutation(keyPath: \.items) {}
+  /// Re-reads the thread after a structural change while preserving the lazy window whenever
+  /// earlier turns are still waiting for their rows.
+  private func readWhole(_ thread: ThreadState, lastTurnRunState: TurnRunState) -> Bool {
+    if turns.waiting > 0, turns.waiting <= turns.turns.count {
+      let materializedEntries = max(
+        Self.entriesAtOnce,
+        turns.entries.count - turns.turns[turns.waiting - 1].entries.upperBound
+      )
+      return readLazy(thread, lastTurnRunState: lastTurnRunState, minEntries: materializedEntries)
+    }
+    return turns.read(thread, lastTurnRunState: lastTurnRunState)
   }
 
-  /// Makes them once the push and the rows' entrance are over, unless the thread was replaced
-  /// meanwhile.
-  private func makeWaitingRowsLater() {
-    let generation = threadGeneration
-    Task {
-      try? await Task.sleep(for: .milliseconds(600))
-      guard threadGeneration == generation else { return }
-      makeWaitingRows()
+  /// Materializes rows for earlier turns deferred during initial cache/snapshot load.
+  /// Pass `atLeastRows` to bound main-thread work per scroll-up batch, or `nil` to materialize all
+  /// remaining waiting turns (for example before jumping to a search or outline target).
+  /// Returns the number of rows prepended ahead of the existing rows.
+  @discardableResult
+  func makeWaitingRows(atLeastRows targetRows: Int? = nil) -> Int {
+    guard turns.waiting > 0 else { return 0 }
+    let before = turns.rows.count
+    if let targetRows {
+      let target = max(1, targetRows)
+      while turns.waiting > 0, turns.rows.count - before < target {
+        turns.makeRows(turns: 1)
+      }
+    } else {
+      turns.makeRows()
     }
+    let added = turns.rows.count - before
+    if rowCount != turns.rows.count { rowCount = turns.rows.count }
+    let waitingRows = turns.waiting > 0
+    if hasWaitingRows != waitingRows { hasWaitingRows = waitingRows }
+    if added > 0 {
+      withMutation(keyPath: \.items) {}
+    }
+    return added
   }
 
   /// The connection dropped at `date`, so the thread shown is no longer live.
@@ -933,7 +961,7 @@ final class SessionModel {
         queueEdit.forget(drainedId)
       }
       self.thread = thread
-      threadChanged(.whole)
+      threadChanged(.snapshot)
       threadGeneration += 1
       invalidateSessionMedia(immediate: true)
       older = snapshot.older
@@ -1163,7 +1191,7 @@ final class SessionModel {
       let item = try? optimisticSends.enqueue(content: content, steered: steered, into: &current)
     else { return nil }
     thread = current
-    threadChanged(.whole)
+    threadChanged(.entries([item.id]))
     return item.id
   }
 

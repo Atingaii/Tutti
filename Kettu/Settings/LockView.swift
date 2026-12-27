@@ -8,11 +8,34 @@ struct LockView: View {
   @AppStorage(AppLock.delayKey) private var delay = 0
   @AppStorage(AppLock.allowKey) private var beforeAllowing = false
   @AppStorage(AppLock.fullAccessKey) private var beforeFullAccess = false
+  @State private var confirmingDisable = false
+
+  private var openKettuBinding: Binding<Bool> {
+    Binding(
+      get: { openKettu },
+      set: { enabled in
+        guard app?.lock.locked != true else { return }
+        if enabled {
+          openKettu = true
+          app?.lock.setEnabled(true)
+        } else {
+          guard !confirmingDisable else { return }
+          confirmingDisable = true
+          Task {
+            defer { confirmingDisable = false }
+            guard await AppLock.mayDisableUnlock() else { return }
+            openKettu = false
+            app?.lock.setEnabled(false)
+          }
+        }
+      }
+    )
+  }
 
   var body: some View {
     Form {
       Section {
-        SetSwitch(Text(AppLock.requireToOpenTitle), lead: .icon(AppLock.biometryIcon), on: $openKettu)
+        SetSwitch(Text(AppLock.requireToOpenTitle), lead: .icon(AppLock.biometryIcon), on: openKettuBinding)
       } footer: {
         FormFootnoteMark {
           Text(
@@ -66,6 +89,7 @@ struct LockView: View {
         }
       }
     }
+    .disabled(app?.lock.locked == true)
     .formPage(Text(AppLock.biometryTitle))
     .kettuProtectedSurface()
     .animation(.easeInOut(duration: 0.25), value: openKettu)

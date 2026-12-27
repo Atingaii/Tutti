@@ -6,9 +6,21 @@
   /// own items to compare with the hi-fi. Debug builds only: launch with `-KettuGallery thread`.
   struct ThreadGallery: View {
     @State private var app = AppModel()
-    private let host = HostModel(
-      info: HostInfo(id: "gallery", name: "MacBook Pro", kind: .laptop), channel: GalleryChannel())
+    @State private var host = Self.makeHost()
     @State private var page = Self.initialPage
+
+    private static func makeHost() -> HostModel {
+      let host = HostModel(
+        info: HostInfo(id: "gallery", name: "MacBook Pro", kind: .laptop), channel: GalleryChannel())
+      if let summary = try? JSONDecoder().decode(SessionSummary.self, from: Data(Self.startedSummary.utf8)) {
+        var gallerySummary = summary
+        gallerySummary.id = "gallery"
+        gallerySummary.parentId = nil
+        host.hold(prepared: gallerySummary, for: "gallery-main")
+        host.session("gallery").summaryChanged(gallerySummary)
+      }
+      return host
+    }
 
     private static var initialPage: Int {
       guard let wanted = UserDefaults.standard.string(forKey: "KettuGalleryPage") else { return 0 }
@@ -17,7 +29,7 @@
 
     private static let pageOrder = [
       "switch-agent", "git", "answered", "settings-record", "unknown", "computer-use",
-      "lists", "chips", "comments", "find", "from-others", "started", "worktree", "attachments",
+      "lists", "chips", "comments", "find", "from-others", "started", "worktree", "attachments", "gallery",
     ]
 
     private var pages: [(String, String)] {
@@ -36,6 +48,7 @@
         ("started", Self.started),
         ("worktree", Self.worktree),
         ("attachments", Self.attachments),
+        ("gallery", Self.replyGallery),
       ]
     }
 
@@ -312,16 +325,87 @@
        {"kind":"session_started","id":"s1","sessionId":"started-1"}]
       """
 
+    private static let replyGallery = """
+      [{"kind":"user","id":"u1","content":[{"type":"text","text":"Show the sidebar captures, desktop layout, and live demo link."}]},
+       {"kind":"agent","id":"a1","markdown":"Captured `/Users/demo/shots/sidebar-light.png` across all form factors without cropping:\\n\\n```ui gallery\\ntitle: Layout captures across three viewports\\nnote: Tap any screenshot to open the full-screen viewer.\\n| File | Caption | Size |\\n|---|---|---|\\n| /Users/demo/shots/sidebar-light.png | Sidebar (light) | 272×820 |\\n| shots/desktop-wide.png | Desktop overview | 1280×720 |\\n| shots/phone-portrait.png | Mobile thread stays readable without clipping captions or cropping tall captures | |\\n| shots/missing-capture.png | Missing shot | 404 |\\n| https://kettu.sh/docs/cards | Reference docs | External |\\n```","attachments":[],"streaming":false},
+       {"kind":"agent","id":"a2","markdown":"```ui gallery\\ntitle: Single wide capture\\n| File | Caption | Size |\\n|---|---|---|\\n| shots/single-hero.png | Before and after alignment check | 1200×680 |\\n```","attachments":[],"streaming":false},
+       {"kind":"agent","id":"a3","markdown":"```ui gallery\\ntitle: Capturing dark mode…\\n| File | Caption |\\n|---|---|\\n| shots/dark-pen","attachments":[],"streaming":true}]
+      """
+
     private static let startedSummary = #"""
       {"id":"started-1","agentId":"codex","projectPath":"/private/tmp/kettu-369-work/habit-tracker","scratch":false,"title":"Review the JSON flag","status":"running","attention":"none","permissionCount":0,"createdAt":1795371357518,"updatedAt":1795371357521,"parentId":"gallery","origin":"user","routine":null,"task":null,"description":null,"missing":false,"branch":null,"pr":null,"prs":[],"cache":null,"model":"balanced","pinnedAt":null,"archivedAt":null,"acpSessionId":"fake-mws5r1hr-10","plan":null,"turnStartedAt":1795381823903,"activity":null,"phase":null,"lastTurn":null}
       """#
 
     private struct GalleryChannel: HostChannel {
       func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+        if method == "media.read", let path = params["path"]?.stringValue {
+          if path.contains("missing-capture") {
+            return .object(["kind": .string("not_found")])
+          }
+          if let sample = Self.sampleImage(for: path) {
+            let length = params["length"]?.intValue ?? sample.png.count
+            let slice = length == 0 ? Data() : Data(sample.png.prefix(length))
+            return .object([
+              "kind": .string("granted"),
+              "media": .object([
+                "name": .string(MediaReferences.displayName(for: path)),
+                "kind": .string("image"),
+                "mimeType": .string("image/png"),
+                "size": .int(sample.png.count),
+                "width": .int(sample.width),
+                "height": .int(sample.height),
+              ]),
+              "offset": .int(0),
+              "length": .int(slice.count),
+              "bytes": .bytes(slice),
+            ])
+          }
+        }
         throw CancellationError()
       }
 
       func messages() -> AsyncStream<ChannelMessage> { AsyncStream { $0.finish() } }
+
+      private static func sampleImage(for path: String) -> (png: Data, width: Int, height: Int)? {
+        let spec: (width: Int, height: Int, accent: UIColor, label: String)
+        if path.contains("sidebar-light") {
+          spec = (272, 820, UIColor(red: 0.95, green: 0.35, blue: 0.11, alpha: 1), "272×820")
+        } else if path.contains("desktop-wide") {
+          spec = (1280, 720, UIColor(red: 0.0, green: 0.38, blue: 0.89, alpha: 1), "1280×720")
+        } else if path.contains("phone-portrait") {
+          spec = (390, 844, UIColor(red: 0.13, green: 0.63, blue: 0.42, alpha: 1), "390×844")
+        } else if path.contains("single-hero") {
+          spec = (1200, 680, UIColor(red: 0.48, green: 0.36, blue: 0.75, alpha: 1), "1200×680")
+        } else {
+          return nil
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: spec.width, height: spec.height)
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let image = renderer.image { ctx in
+          UIColor(red: 0.96, green: 0.96, blue: 0.98, alpha: 1).setFill()
+          ctx.fill(CGRect(origin: .zero, size: size))
+          spec.accent.withAlphaComponent(0.16).setFill()
+          ctx.fill(CGRect(x: 24, y: 24, width: size.width - 48, height: min(140, size.height * 0.22)))
+          spec.accent.setStroke()
+          let border = UIBezierPath(
+            roundedRect: CGRect(x: 12, y: 12, width: size.width - 24, height: size.height - 24), cornerRadius: 20)
+          border.lineWidth = 6
+          border.stroke()
+          let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.monospacedSystemFont(ofSize: max(22, min(size.width * 0.12, 54)), weight: .semibold),
+            .foregroundColor: spec.accent,
+          ]
+          let text = spec.label as NSString
+          let textSize = text.size(withAttributes: attrs)
+          text.draw(
+            at: CGPoint(x: (size.width - textSize.width) / 2, y: (size.height - textSize.height) / 2),
+            withAttributes: attrs)
+        }
+        guard let png = image.pngData() else { return nil }
+        return (png, spec.width, spec.height)
+      }
     }
   }
 #endif

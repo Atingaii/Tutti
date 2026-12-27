@@ -61,11 +61,10 @@ struct HomeSessionRow<Label: View>: View {
     app.open(SessionRef(hostId: host.id, sessionId: summary.id), regular: splitCanDockColumns)
   }
 
-  /// Archives the session with what hangs under it, asking first while a sub-session still runs.
+  /// Archives the session with what hangs under it, asking first while it or a sub-session still runs.
   private func archiveAll() {
-    let kids = host.subSessions(of: summary.id)
-    if kids.contains(where: \.working) {
-      archiving = ArchiveAsk(host: host, summary: summary, kids: kids)
+    if let ask = ArchiveAsk(host: host, stopping: summary) {
+      archiving = ask
     } else {
       app.archive(host, summary)
     }

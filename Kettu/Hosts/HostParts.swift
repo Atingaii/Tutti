@@ -31,6 +31,7 @@ enum HostPage: Hashable {
   /// A harness's page, by its default agent's id.
   case harness(String)
   case agent(String)
+  case atLimit(String)
   case addAgent
   case remote
   case device(String)
@@ -78,6 +79,7 @@ struct HostManagePage: View {
     case .harnesses: HarnessesPage(host: host)
     case .harness(let id): HarnessPage(host: host, harnessId: id)
     case .agent(let id): AgentPage(host: host, agentId: id)
+    case .atLimit(let id): AtLimitPage(host: host, agentId: id)
     case .addAgent: AddAgentPage(host: host)
     case .remote: RemoteControlPage(host: host)
     case .device(let id): DevicePage(host: host, deviceId: id)

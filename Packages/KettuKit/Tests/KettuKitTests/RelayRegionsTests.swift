@@ -2320,4 +2320,117 @@ private final class FakeRegionRelays: Sendable {
     #expect(recorder2.states == [.connecting, .connected])
     await channel2.stop()
   }
+
+  @Test func inactiveServiceNeverLeaksFullAccessTokenToRelay() async throws {
+    let file = try #require(RegionVectors.file)
+    let relays = FakeRegionRelays(file)
+    let accessCalls = Mutex(0)
+    let service = RelayRegionService(
+      main: file.regions.main,
+      keys: file.keys,
+      file: nil,
+      accessToken: { _ in
+        accessCalls.withLock { $0 += 1 }
+        return "full-oauth-access-token"
+      },
+      exchange: {
+        RelayToken(token: "kr1.scoped", expiresAt: Date().addingTimeInterval(3600))
+      },
+      fetch: { request in
+        let data = try JSONEncoder().encode(
+          JSONValue.object([
+            "relay": "kettu", "protocol": 1, "regions": [],
+            "features": ["hosts", "regions", "relay-tokens"],
+          ]))
+        return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      })
+
+    // Default `active == false` must never fall back to the full OAuth access token.
+    #expect(await service.token(refused: nil) == nil)
+    #expect(accessCalls.withLock { $0 } == 0)
+
+    // Once activated, it exchanges and returns the short-lived relay-scoped token.
+    await service.setActive(true)
+    #expect(await service.token(refused: nil) == "kr1.scoped")
+    #expect(accessCalls.withLock { $0 } == 1)
+
+    // Deactivating again clears the relay token and refuses to hand out any token.
+    await service.setActive(false)
+    #expect(await service.token(refused: nil) == nil)
+    #expect(accessCalls.withLock { $0 } == 1)
+    _ = relays
+  }
+
+  @Test func standaloneActivatedServiceExchangesRelayTokenAndPreservesPinnedRegionalDial() async throws {
+    let file = try #require(RegionVectors.file)
+    let relays = FakeRegionRelays(file)
+    let regionsFile = FileManager.default.temporaryDirectory.appending(path: "kettu-standalone-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: regionsFile) }
+
+    // Seed persisted verified signed regions on disk from a prior foreground session.
+    let prior = relays.service(file: regionsFile)
+    await prior.setActive(true)
+    await prior.setForeground(true)
+    try await waitFor { await prior.snapshot.serial == 42 }
+    await prior.setForeground(false)
+
+    // Cold standalone background wake (`foreground == false`, `active: true`) loads persisted
+    // regions and activates without starting foreground polling.
+    let shOrigin = relays.origin("sh-1")
+    let shPin = try #require(file.regions.list.regions.first { $0.id == "sh-1" }?.pin)
+    let main = file.regions.main
+    let standalone = RelayRegionService(
+      main: main,
+      keys: file.keys,
+      file: regionsFile,
+      accessToken: { _ in "full-oauth-access-token" },
+      exchange: {
+        RelayToken(token: "kr1.bg-scoped", expiresAt: relays.clock.withLock { $0 }.addingTimeInterval(3600))
+      },
+      fetch: { request in
+        let data = try JSONEncoder().encode(
+          JSONValue.object([
+            "relay": "kettu", "protocol": 1, "regions": [],
+            "features": ["hosts", "regions", "relay-tokens"],
+          ]))
+        return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      },
+      now: { relays.clock.withLock { $0 } },
+      preference: .official(id: "sh-1"),
+      active: true)
+
+    let setup = await Setup(addresses: [])
+    let relayId = Relay.hostId(publicKey: setup.host.key.publicKey)
+    let hostRelay = HostRelay(id: relayId, urls: [main, shOrigin])
+    await setup.host.useRelay(hostRelay)
+    await setup.host.speak(3)
+
+    // Relay server ONLY accepts the short-lived relay-scoped token (rejects full OAuth access token).
+    let fakeRelays = FakeRelays()
+    fakeRelays.online(relayId, host: setup.host)
+    fakeRelays.accept("kr1.bg-scoped")
+
+    var known = setup.known
+    known.relay = hostRelay
+    let access = RemoteChannel.RelayAccess(
+      main: main,
+      token: { await standalone.token(refused: $0) },
+      regions: standalone,
+      open: fakeRelays.open)
+
+    let channel = RemoteChannel(
+      host: known,
+      client: ClientInfo(version: "1.2.3", platform: "ios"),
+      deviceKey: { [setup] in setup.device },
+      store: setup.store,
+      relay: access,
+      timing: fastTiming)
+    let recorder = Recorder(channel.messages())
+    try await recorder.until { $0.states.last == .connected }
+
+    // Preferred verified pinned regional endpoint was preserved and dialed with its SPKI pin and relay token.
+    #expect(recorder.reaches.last == .relay(origin: shOrigin, region: "Shanghai", own: false))
+    #expect(fakeRelays.pins.values.contains(shPin))
+    await channel.stop()
+  }
 }

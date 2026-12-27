@@ -42,6 +42,8 @@ struct MarkdownText: View {
   var mediaBefore: Set<String> = []
   /// The sessions a sent message references, whose places `markdown` holds.
   var sent: SentSessions?
+  /// Active session backing native media cards such as `ui gallery`.
+  var sessionModel: SessionModel?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @AppStorage(TextSizeChoice.replyKey) private var replyTextSize = TextSizeChoice.followsInterface
@@ -64,7 +66,8 @@ struct MarkdownText: View {
     let markdown = threadRefs == nil ? sent?.mentions.restored(markdown) ?? markdown : markdown
     let written = Self.linked(blocks ?? MarkdownBlock.text(markdown, keep: !streaming, streaming: streaming), context)
     // Before the references, whose titles are not the reply's words and name no media.
-    let media = mediaUnder == nil ? [:] : Self.mediaByBlock(written, after: mediaBefore)
+    let media =
+      mediaUnder == nil ? [:] : Self.mediaByBlock(written, after: mediaBefore, nativeGallery: sessionModel != nil)
     let parsed = threadRefs.map { refs in written.map { Self.referring($0, refs, sent) } } ?? written
     let formulas = Self.formulaNumbers(parsed, after: formulasBefore)
     let dark = colorScheme == .dark
@@ -248,7 +251,8 @@ struct MarkdownText: View {
             ReplyCardText(
               card: ReplyCard(
                 name: name, source: code, done: !(streaming && last && ShellBlock.fenceOpen(markdown))),
-              font: self.font, projectPath: projectPath, pr: pr, onReply: onReply, selectsText: selectsText)
+              font: self.font, projectPath: projectPath, pr: pr, onReply: onReply, selectsText: selectsText,
+              sessionModel: sessionModel)
           } else {
             CodeFrame(code: code, fence: fence, incomplete: incomplete)
           }
@@ -616,20 +620,25 @@ struct MarkdownText: View {
   }
 
   /// The media files each block names that no block before it named, by block. Explicit Markdown
-  /// images (`![alt](src)`) take precedence over prose/table mentions so each image renders in place.
-  private static func mediaByBlock(_ blocks: [MarkdownBlock], after before: Set<String>) -> [Int: [MediaReference]] {
-    let perBlock = blocks.map { ($0.id, mediaPaths($0)) }
+  /// images (`![alt](src)`) and `ui gallery` cards take precedence over prose/table mentions so
+  /// each image renders in place without duplicating under prose blocks.
+  private static func mediaByBlock(
+    _ blocks: [MarkdownBlock], after before: Set<String>, nativeGallery: Bool = true
+  ) -> [Int: [MediaReference]] {
+    let perBlock = blocks.map { (block: $0, refs: mediaPaths($0)) }
     let explicitImages = Set(
-      perBlock.flatMap(\.1).filter { $0.origin == .image }.map { MediaReferences.sameFile($0.path) })
+      perBlock.flatMap(\.refs).filter { $0.origin == .image }.map { MediaReferences.sameFile($0.path) })
     var seen = before
     var out: [Int: [MediaReference]] = [:]
-    for (id, refs) in perBlock {
+    for (block, refs) in perBlock {
       let kept = refs.filter { ref in
         let key = MediaReferences.sameFile(ref.path)
         if ref.origin != .image && explicitImages.contains(key) { return false }
         return seen.insert(key).inserted
       }
-      if !kept.isEmpty { out[id] = kept }
+      // A native `ui gallery` card draws its own images, so keep its files in `seen` /
+      // `explicitImages` for deduplication without attaching a second strip via `mediaUnder`.
+      if !kept.isEmpty && !(nativeGallery && isGalleryCard(block)) { out[block.id] = kept }
     }
     return out
   }
@@ -639,11 +648,22 @@ struct MarkdownText: View {
     Set(blocks.flatMap(mediaPaths).map { MediaReferences.sameFile($0.path) })
   }
 
+  private static func isGalleryCard(_ block: MarkdownBlock) -> Bool {
+    if case .code(let fence) = block.kind, fence.card == "gallery" { true } else { false }
+  }
+
   private static func mediaPaths(_ block: MarkdownBlock) -> [MediaReference] {
     switch block.kind {
-    case .code, .rule: []
-    case .table(let table): MediaReferences.references(inTexts: table.header + table.rows.flatMap { $0 })
-    default: MediaReferences.references(inText: block.text)
+    case .code(let fence):
+      guard fence.card == "gallery" else { return [] }
+      let card = ReplyCard(name: "gallery", source: String(block.text.characters), done: true)
+      return MediaReferences.references(inGalleryCard: card)
+    case .rule:
+      return []
+    case .table(let table):
+      return MediaReferences.references(inTexts: table.header + table.rows.flatMap { $0 })
+    default:
+      return MediaReferences.references(inText: block.text)
     }
   }
 

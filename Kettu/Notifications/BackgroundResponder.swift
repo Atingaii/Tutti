@@ -97,34 +97,29 @@ enum BackgroundResponder {
     func mark() { value.withLock { $0 = true } }
   }
 
-  /// Builds a lightweight standalone `RemoteChannel` for cold background intent execution.
+  /// Builds a lightweight standalone `RemoteChannel` for cold background intent execution,
+  /// reusing the shared `TuttiWorkspace` and activated `RelayRegionService`.
   @MainActor
   private static func makeStandaloneChannel(to host: KnownHost) async throws -> RemoteChannel {
-    let services = CloudServices.current
-    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-    let platform = UIDevice.current.canonicalPlatform
-    let core = TuttiWorkspace()
-    let accountId = core.launchStatus.account?.profile.id
-    guard !host.belongsElsewhere(signedIn: accountId) else { throw ConnectionError.unknownHost }
+    let runtime = SharedAccountRuntime.current()
+    _ = await runtime.core.readStored()
+    let status = await runtime.core.status
+    guard !host.belongsElsewhere(signedIn: status.account?.profile.id) else {
+      throw ConnectionError.unknownHost
+    }
+    runtime.receive(status)
     let relayOn = UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true
-    let preference = RelayPreference(rawValue: UserDefaults.standard.string(forKey: AccountModel.preferredRelayKey))
-    let regions = RelayRegionService(
-      main: services.relay, keys: services.regionKeys,
-      file: (AppGroup.container ?? URL.applicationSupportDirectory).appending(path: "relay-regions.json"),
-      accessToken: { _ in nil },
-      exchange: { try await core.relayToken() },
-      preference: preference)
-    await regions.setForeground(false)
-    await regions.setActive(accountId != nil && relayOn)
-    let relayAccess = RemoteChannel.RelayAccess(
-      main: services.relay,
-      token: { await regions.token(refused: $0) },
-      regions: regions,
-      allowed: { UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true })
-    let clientInfo = ClientInfo(version: version ?? "0.0.0", platform: platform)
+    let preference = RelayPreference(
+      rawValue: UserDefaults.standard.string(forKey: AccountModel.preferredRelayKey))
+    await runtime.regions.setPreference(preference)
+    await runtime.regions.setActive(status.account != nil && relayOn)
+
+    let device = UIDevice.current
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    let clientInfo = ClientInfo(version: version ?? "0.0.0", platform: device.canonicalPlatform)
     let deviceKeys = DeviceKeyStore.shared
     return RemoteChannel(
-      host: host, client: clientInfo, deviceKey: { try deviceKeys.key() }, relay: relayAccess,
-      account: { accountId })
+      host: host, client: clientInfo, deviceKey: { try deviceKeys.key() }, relay: runtime.relayAccess,
+      account: runtime.signedInId.read)
   }
 }

@@ -5,6 +5,7 @@ import Foundation
 
 private struct AgentInboxListResult: Decodable {
   var items: [AgentInboxItem]
+  var muted: [AgentInboxSender]?
 }
 
 private struct AgentInboxItemResult: Decodable {
@@ -15,21 +16,66 @@ private struct AgentInboxMarkAllReadResult: Decodable {
   var count: Int
 }
 
+private struct AgentInboxMuteResult: Decodable {
+  var muted: [AgentInboxSender]
+}
+
+private struct AgentInboxRestoreSenderResult: Decodable {
+  var items: [AgentInboxItem]
+}
+
 extension HostClient {
+  /// Lists non-blocking Agent messages and muted senders from the host (`agentInbox.list`).
+  /// Passes `finished: true` by default so newer hosts include automatic turn-completion reports
+  /// and return `muted` to signal sender-action support. Older hosts that do not implement
+  /// `agentInbox.list` degrade gracefully to an empty response with `muted == nil`.
+  public func agentInboxListResponse(
+    status: AgentInboxListStatus = .all,
+    limit: Int? = nil,
+    finished: Bool = true
+  ) async throws -> AgentInboxListResponse {
+    var params: JSONObject = ["status": .string(status.rawValue)]
+    if let limit { params["limit"] = .int(limit) }
+    if finished { params["finished"] = .bool(true) }
+    do {
+      let result: AgentInboxListResult = try await call("agentInbox.list", .object(params))
+      return AgentInboxListResponse(items: result.items, muted: result.muted)
+    } catch let error as HostRequestError where error.isUnsupportedMethod {
+      return AgentInboxListResponse(items: [], muted: nil)
+    }
+  }
+
   /// Lists non-blocking Agent messages from the host (`agentInbox.list`).
   /// Older hosts that do not implement `agentInbox.list` degrade gracefully by returning `[]`.
   public func agentInboxList(
     status: AgentInboxListStatus = .all,
-    limit: Int? = nil
+    limit: Int? = nil,
+    finished: Bool = true
   ) async throws -> [AgentInboxItem] {
-    var params: JSONObject = ["status": .string(status.rawValue)]
-    if let limit { params["limit"] = .int(limit) }
-    do {
-      let result: AgentInboxListResult = try await call("agentInbox.list", .object(params))
-      return result.items
-    } catch let error as HostRequestError where error.isUnsupportedMethod {
-      return []
-    }
+    try await agentInboxListResponse(status: status, limit: limit, finished: finished).items
+  }
+
+  /// Mutes or unmutes a sender in the Inbox (`agentInbox.mute`).
+  @discardableResult
+  public func agentInboxMute(sender: AgentInboxSender, muted: Bool) async throws -> [AgentInboxSender] {
+    let result: AgentInboxMuteResult = try await call(
+      "agentInbox.mute",
+      ["sender": sender.json, "muted": .bool(muted)]
+    )
+    return result.muted
+  }
+
+  /// Removes all messages of a sender from the Inbox (`agentInbox.removeSender`).
+  @discardableResult
+  public func agentInboxRemoveSender(_ sender: AgentInboxSender) async throws -> AgentInboxRemoveSenderResult {
+    try await call("agentInbox.removeSender", ["sender": sender.json])
+  }
+
+  /// Restores a recently removed sender's messages (`agentInbox.restoreSender`).
+  @discardableResult
+  public func agentInboxRestoreSender(_ sender: AgentInboxSender) async throws -> [AgentInboxItem] {
+    let result: AgentInboxRestoreSenderResult = try await call("agentInbox.restoreSender", ["sender": sender.json])
+    return result.items
   }
 
   /// Submits a user answer to an open non-blocking Agent message (`agentInbox.answer`).

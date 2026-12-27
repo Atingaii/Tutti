@@ -5,13 +5,23 @@ import SwiftUI
 /// Restore puts it back. Nothing is deleted for good from the phone; the host removes it once its
 /// 30 days are over.
 struct RecentlyDeletedView: View {
-  let model: ArtifactsModel
-  let hosts: [HostModel]
+  let hostId: String?
   let scope: ArtifactsView.Scope?
 
   @Environment(AppModel.self) private var app
-  @State private var opened: ArtifactRef?
+  @State private var model = ArtifactsModel()
   @State private var permanentDeleteTarget: (host: HostModel, artifact: ArtifactSummary)?
+
+  private var hosts: [HostModel] {
+    let candidates: [HostModel] =
+      switch scope {
+      case .project(let scopeHostId, _):
+        app.hosts.filter { $0.id == scopeHostId }
+      case nil:
+        hostId.flatMap(app.host).map { [$0] } ?? app.hosts
+      }
+    return candidates.filter { $0.state.isConnected }
+  }
 
   private func list(_ host: HostModel) -> [ArtifactSummary] {
     (model.deleted[host.id] ?? []).filter {
@@ -54,9 +64,6 @@ struct RecentlyDeletedView: View {
     .toolbarVisibility(.hidden, for: .tabBar)
     .kettuNavigationTitle(Text("Recently deleted"), subtitle: Text("\(count) artifacts"))
     .navigationBarTitleDisplayMode(.inline)
-    .navigationDestination(item: $opened) { ref in
-      if let host = app.host(ref.hostId) { ArtifactViewer(host: host, id: ref.id) }
-    }
     // The page below stops following while this one covers it.
     .task(id: hosts.map(\.id)) { await model.follow(hosts) }
     .alert(
@@ -81,7 +88,7 @@ struct RecentlyDeletedView: View {
     let days = Artifacts.daysLeft(deletedAt: artifact.deletedAt ?? 0, now: host.clock.hostMs())
     return HStack(spacing: 12) {
       Button {
-        opened = ArtifactRef(hostId: host.id, id: artifact.id)
+        app.open(.artifact(hostId: host.id, id: artifact.id, sheet: nil))
       } label: {
         HStack(spacing: 12) {
           Image(icon: artifact.kind.tileIcon)
@@ -118,7 +125,7 @@ struct RecentlyDeletedView: View {
     .padding(.vertical, 9)
     .contextMenu {
       Button {
-        opened = ArtifactRef(hostId: host.id, id: artifact.id)
+        app.open(.artifact(hostId: host.id, id: artifact.id, sheet: nil))
       } label: {
         Label {
           Text("Open")

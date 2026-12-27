@@ -43,6 +43,7 @@ struct LibraryView: View {
         } else {
           LibraryArtifacts(model: artifacts, hosts: hosts, project: scope.project)
           LibraryTasks(hosts: hosts, project: scope.project)
+          LibraryRoutines(hosts: hosts, project: scope.project)
           if scope.project == nil {
             LibraryMarket(hosts: hosts, open: $open)
           }
@@ -231,6 +232,131 @@ private struct LibraryTasks: View {
       } else {
         ForEach(shown) { TaskListRow(line: $0) }
       }
+    }
+  }
+}
+
+// MARK: Routines
+
+/// Routines across the scoped computers: failed first, then by next run, up to three rows.
+/// See all pushes the full Routines page with New at the top right.
+private struct LibraryRoutines: View {
+  let hosts: [HostModel]
+  let project: String?
+  @Environment(AppModel.self) private var app
+
+  private struct Entry: Identifiable {
+    let host: HostModel
+    let routine: Routine
+    var id: String { "\(host.id)/\(routine.id)" }
+  }
+
+  private var store: RoutinesStore { app.requests.routines }
+
+  private var all: [Entry] {
+    hosts.flatMap { host in
+      (store.lists[host.id]?.routines ?? [])
+        .filter { project == nil || $0.projectPath == project }
+        .map { Entry(host: host, routine: $0) }
+    }
+    .sorted { a, b in
+      let (x, y) = (rank(a), rank(b))
+      if x != y { return x < y }
+      let (s, t) = (a.routine.nextRunAt ?? .infinity, b.routine.nextRunAt ?? .infinity)
+      return s != t ? s < t : a.routine.name.localizedStandardCompare(b.routine.name) == .orderedAscending
+    }
+  }
+
+  /// Failed first, then enabled routines by next run, then off/done routines last.
+  private func rank(_ entry: Entry) -> Int {
+    let r = entry.routine
+    let isOff = !r.enabled || r.state == .off || r.state == .done
+    if !isOff, r.lastRun?.status.isFailed == true { return 0 }
+    if isOff { return 2 }
+    return 1
+  }
+
+  var body: some View {
+    let list = all
+    let shown = Array(list.prefix(3))
+    let only = hosts.count == 1 && app.hosts.count > 1 ? hosts[0].id : nil
+    DeskHeader(Text("Routines"), count: list.isEmpty ? nil : list.count) {
+      if !list.isEmpty {
+        DeskLink(Text("See all")) { app.open(.routines(hostId: only)) }
+      }
+    }
+    DeskCard {
+      if shown.isEmpty {
+        if hosts.contains(where: { $0.state.isConnected && store.lists[$0.id]?.routines == nil }) {
+          DeskLoadingRow()
+        } else if hosts.allSatisfy(\.isOffline) {
+          DeskEmpty(text: Text("Shown once a computer is back online."))
+        } else {
+          DeskEmpty(
+            text: Text("Prompts sent to an agent on a schedule."),
+            action: Text(LocalizedStringResource("New routine button", defaultValue: "New")),
+            start: { app.open(.newRoutine(hostId: only, example: nil)) }
+          )
+        }
+      } else {
+        ForEach(shown) { entry in
+          let row = subtitle(for: entry)
+          Button {
+            app.open(.routine(hostId: entry.host.id, routineId: entry.routine.id))
+          } label: {
+            DeskRow(Text(verbatim: entry.routine.name), note: row.text, noteTint: row.tint) {
+              RoutineMark(host: entry.host, routine: entry.routine, size: 20)
+            } trail: {
+              DeskChevron(value: nextLabel(for: entry.routine))
+            }
+          }
+          .buttonStyle(DeskPressStyle())
+          .opacity(entry.host.isOffline ? 0.55 : 1)
+          .task(id: "\(entry.id):\(entry.host.state.isConnected)") {
+            if entry.host.state.isConnected {
+              await store.loadRuns(entry.host, entry.routine.id)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func subtitle(for entry: Entry) -> (text: Text, tint: Color) {
+    let routine = entry.routine
+    let isOff = !routine.enabled || routine.state == .off || routine.state == .done
+    if !isOff, routine.lastRun?.status.isFailed == true {
+      let runs = store.history(entry.host.id, routine)
+      let failures = max(1, max(routine.unseen.failed, runs.prefix { $0.status.isFailed }.count))
+      if failures > 1 {
+        return (Text("\(failures) failures in a row"), Palette.danger)
+      }
+      return (Text("Last run failed"), Palette.danger)
+    }
+    if case .waiting = routine.activity {
+      return (Text("Waiting for you"), Palette.att)
+    }
+    if isOff {
+      return (Text("Off"), Palette.ink3)
+    }
+    return (Text(verbatim: RoutineFormat.words(routine.schedule, short: true)), Palette.ink3)
+  }
+
+  private func nextLabel(for routine: Routine) -> Text? {
+    let isOff = !routine.enabled || routine.state == .off || routine.state == .done
+    if routine.state == .done { return Text("Done") }
+    if isOff { return Text("Off") }
+    guard let at = routine.nextRunAt else { return nil }
+    let days = RoutineFormat.dayDelta(at)
+    switch days {
+    case 0:
+      return Text(verbatim: RoutineFormat.clock(at))
+    case 1:
+      return Text("Tomorrow")
+    case 2...6:
+      return Text(verbatim: RoutineFormat.date(at).formatted(.dateTime.weekday(.abbreviated)))
+    default:
+      return Text(verbatim: RoutineFormat.date(at).formatted(.dateTime.month(.abbreviated).day()))
     }
   }
 }

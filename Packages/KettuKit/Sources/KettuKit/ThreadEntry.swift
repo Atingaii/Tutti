@@ -951,6 +951,27 @@ public struct CompactionEntry: Codable, Hashable, Sendable {
   public var id: String
   public var status: String
   public var summary: String
+  /// What initiated compaction: `"idle"`, `"threshold"`, `"user"`, or nil when omitted/older host.
+  public var trigger: String?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, status, summary, trigger
+  }
+
+  public init(id: String, status: String, summary: String, trigger: String? = nil) {
+    self.id = id
+    self.status = status
+    self.summary = summary
+    self.trigger = trigger
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    status = try c.decode(String.self, forKey: .status)
+    summary = try c.decode(String.self, forKey: .summary)
+    trigger = (try? c.decodeIfPresent(String.self, forKey: .trigger)) ?? nil
+  }
 }
 
 public struct TurnEndEntry: Codable, Hashable, Sendable {
@@ -1116,6 +1137,36 @@ public struct TakeoverEntry: Codable, Hashable, Sendable {
   public var carried: String?
   /// It was asked to summarize the earlier conversation before carrying on.
   public var summarize: Bool?
+  /// Structured details for an automatic quota-limit takeover; nil for manual handoffs.
+  public var atLimit: AtLimitTakeoverDetails?
+
+  private enum CodingKeys: String, CodingKey {
+    case id, agentId, turns, omitted, carried, summarize, atLimit
+  }
+
+  public init(
+    id: String, agentId: String, turns: Int, omitted: Int? = nil, carried: String? = nil,
+    summarize: Bool? = nil, atLimit: AtLimitTakeoverDetails? = nil
+  ) {
+    self.id = id
+    self.agentId = agentId
+    self.turns = turns
+    self.omitted = omitted
+    self.carried = carried
+    self.summarize = summarize
+    self.atLimit = atLimit
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try c.decode(String.self, forKey: .id)
+    agentId = try c.decode(String.self, forKey: .agentId)
+    turns = try c.decode(Int.self, forKey: .turns)
+    omitted = try c.decodeIfPresent(Int.self, forKey: .omitted)
+    carried = try c.decodeIfPresent(String.self, forKey: .carried)
+    summarize = try c.decodeIfPresent(Bool.self, forKey: .summarize)
+    atLimit = try? c.decodeIfPresent(AtLimitTakeoverDetails.self, forKey: .atLimit)
+  }
 }
 
 /// A message another session sent to this one: a sub-agent's instructions from its parent.

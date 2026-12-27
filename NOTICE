@@ -9,3 +9,7 @@ The same exception is extended to Tutti's modifications.
 Native fixes from Kettu for iOS 0.0.10 (61) by Amigoer and contributors were
 adapted for Tutti on 2026-12-27, including host lists and live surfaces.
 https://github.com/KettuAI/ios/commit/25809b036e17e853abe8e757a0ae7603e58425eb
+
+Native changes from Kettu for iOS 0.0.10 (62) by Amigoer and contributors
+were adapted for Tutti on 2026-12-27, including the Inbox and App Lock.
+https://github.com/KettuAI/ios/commit/012be8f927fd97e993ce282b7082e66dca28e561

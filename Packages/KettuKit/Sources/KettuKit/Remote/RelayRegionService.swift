@@ -212,7 +212,8 @@ public actor RelayRegionService {
     exchange: @escaping @Sendable () async throws -> RelayToken, fetch: Fetch? = nil,
     pinnedFetch: PinnedFetch? = nil, ping: Ping? = nil,
     timing: Timing = Timing(), now: @escaping @Sendable () -> Date = Date.init,
-    preference: RelayPreference = .automatic
+    preference: RelayPreference = .automatic,
+    active: Bool = false
   ) {
     self.main = main
     self.keys = keys
@@ -226,6 +227,7 @@ public actor RelayRegionService {
     self.timing = timing
     self.now = now
     self.preference = preference
+    self.active = active
     if let file, let data = try? Data(contentsOf: file) {
       do {
         let kept = try JSONDecoder().decode(Saved.self, from: data)
@@ -434,18 +436,23 @@ public actor RelayRegionService {
   // MARK: Tokens
 
   /// What the relays get now: the relay token where the main relay takes them, else the access
-  /// token; nil while signed out. `refused` is the token a relay just refused, which is renewed
-  /// rather than given again.
+  /// token; nil while inactive or signed out. `refused` is the token a relay just refused, which
+  /// is renewed rather than given again.
   public func token(refused: String?) async -> String? {
+    guard active else { return nil }
     if main == TuttiWorkspace.origin {
-      guard active else { return nil }
       if let refused, relay?.token == refused { relay = nil }
-      return await relayTokenNow()
+      let token = await relayTokenNow()
+      return active ? token : nil
     }
     guard let access = await accessToken(relay?.token == refused ? nil : refused) else { return nil }
+    guard active else { return nil }
     await readFeatures()
+    guard active else { return nil }
     if let refused, refused == relay?.token { relay = nil }
-    return await relayTokenNow() ?? access
+    let relayToken = await relayTokenNow()
+    guard active else { return nil }
+    return relayToken ?? access
   }
 
   /// The relay token, renewed once under `renew` is left of it; nil where the main relay takes
@@ -465,7 +472,10 @@ public actor RelayRegionService {
 
   /// A new relay token; without one, the one held while it lasts.
   private func renewRelayToken() async -> RelayToken? {
-    if let exchanging { return await exchanging.value }
+    if let exchanging {
+      let fresh = await exchanging.value
+      return active && !exchanging.isCancelled ? fresh : nil
+    }
     let exchange = exchange
     let task = Task { () -> RelayToken? in
       do {
@@ -477,6 +487,8 @@ public actor RelayRegionService {
     }
     exchanging = task
     let fresh = await task.value
+    // Signing out can cancel this exchange and start another before the old call returns.
+    guard active, !task.isCancelled else { return nil }
     exchanging = nil
     if fresh != nil { Logger.remote.info("Got a relay token") }
     let had = relay != nil

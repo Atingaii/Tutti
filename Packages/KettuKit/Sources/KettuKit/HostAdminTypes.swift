@@ -66,7 +66,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
   }
 
   /// When idle Claude Code sessions let their agent go: by the system's memory (`auto`), by these
-  /// minutes (`custom`), or never.
+  /// minutes (`custom`), or never; plus optional idle context auto-compaction settings.
   public struct IdleSessions: Codable, Hashable, Sendable {
     public var release: String
     /// Minutes after a session leaves view: 1, 5, 15, 30 or 60.
@@ -75,21 +75,116 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var inView: Int
     /// The most idle processes kept: 1, 2, 3 or 5; nil for no limit.
     public var limit: Int?
+    /// Compact idle Claude Code sessions before their prompt cache expires; nil from older hosts.
+    public var compact: Bool?
+    /// Minimum context usage percent before idle compaction runs: 30..90; nil from older hosts.
+    public var compactMinPercent: Int?
+    /// Minutes before prompt cache expiry to compact while idle: 2, 5, 10 or 15; nil from older hosts.
+    public var compactLeadMinutes: Int?
+    /// Also compact idle sessions with 5-minute short caches; nil from older hosts.
+    public var compactShortCache: Bool?
 
-    public init(release: String, outOfView: Int, inView: Int, limit: Int?) {
+    public init(
+      release: String,
+      outOfView: Int,
+      inView: Int,
+      limit: Int?,
+      compact: Bool? = nil,
+      compactMinPercent: Int? = nil,
+      compactLeadMinutes: Int? = nil,
+      compactShortCache: Bool? = nil
+    ) {
       self.release = release
       self.outOfView = outOfView
       self.inView = inView
       self.limit = limit
+      self.compact = compact
+      self.compactMinPercent = compactMinPercent
+      self.compactLeadMinutes = compactLeadMinutes
+      self.compactShortCache = compactShortCache
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case release, outOfView, inView, limit
+      case compact, compactMinPercent, compactLeadMinutes, compactShortCache
+    }
+
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      release = try c.decode(String.self, forKey: .release)
+      outOfView = try c.decode(Int.self, forKey: .outOfView)
+      inView = try c.decode(Int.self, forKey: .inView)
+      limit = try c.decodeIfPresent(Int.self, forKey: .limit)
+      compact = (try? c.decodeIfPresent(Bool.self, forKey: .compact)) ?? nil
+      compactMinPercent = (try? c.decodeIfPresent(Int.self, forKey: .compactMinPercent)) ?? nil
+      compactLeadMinutes = (try? c.decodeIfPresent(Int.self, forKey: .compactLeadMinutes)) ?? nil
+      compactShortCache = (try? c.decodeIfPresent(Bool.self, forKey: .compactShortCache)) ?? nil
     }
 
     public static let outOfViewMinutes = [1, 5, 15, 30, 60]
     public static let inViewMinutes = [5, 15, 30, 60]
     public static let limits: [Int?] = [nil, 1, 2, 3, 5]
+    public static let compactMinPercents = [30, 40, 50, 60, 70, 80, 90]
+    public static let compactLeadMinutesOptions = [2, 5, 10, 15]
   }
 
   /// A harness's program picked on the host, and its default agent's folder and switches.
   public struct Harness: Codable, Hashable, Sendable {
+    /// Post-turn context fullness threshold for Kettu-driven auto-compaction (such as Antigravity):
+    /// `false` disables it, an integer `10...100` sets the percent, and `nil`/absent uses the default (85%).
+    public enum AutoCompactThreshold: Hashable, Sendable, Codable {
+      case off
+      case percent(Int)
+
+      public static let defaultPercent = 85
+      public static let range = 10...100
+      public static let presets = [50, 60, 70, 75, 80, 85, 90, 95]
+      public static let minimumHostVersion = "0.1.109"
+
+      /// True when the host already reports a value, or runs a dev build (`0.0.0`) or `0.1.109+`.
+      public static func isSupported(
+        hostVersion: String?,
+        reported: AutoCompactThreshold?
+      ) -> Bool {
+        if reported != nil { return true }
+        guard var raw = hostVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+          return false
+        }
+        if raw.hasPrefix("v") || raw.hasPrefix("V") { raw.removeFirst() }
+        let core = raw.split(separator: "-", maxSplits: 1).first.map(String.init) ?? raw
+        if core == "0.0.0" { return true }
+        let parts = core.split(separator: ".").compactMap { Int($0) }
+        guard parts.count >= 3 else { return false }
+        return FleetUpdateCoordinator.compareVersions(core, minimumHostVersion) >= 0
+      }
+
+      public init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let bool = try? c.decode(Bool.self) {
+          if !bool {
+            self = .off
+            return
+          }
+          throw DecodingError.dataCorruptedError(
+            in: c, debugDescription: "Expected false or integer percent for autoCompactThreshold")
+        }
+        if let value = try? c.decode(Int.self), Self.range.contains(value) {
+          self = .percent(value)
+          return
+        }
+        throw DecodingError.dataCorruptedError(
+          in: c, debugDescription: "Invalid autoCompactThreshold value")
+      }
+
+      public func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .off: try c.encode(false)
+        case .percent(let value): try c.encode(value)
+        }
+      }
+    }
+
     public var binaryPath: String?
     public var configDir: String?
     public var hidden: Bool?
@@ -97,6 +192,42 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var uninstalled: Bool?
     /// False when Kettu's own install no longer updates by itself; nil means it does.
     public var autoUpdate: Bool?
+    /// Post-turn auto-compaction threshold (`false` or `10...100`); nil uses the default (85%).
+    public var autoCompactThreshold: AutoCompactThreshold?
+
+    public init(
+      binaryPath: String? = nil,
+      configDir: String? = nil,
+      hidden: Bool? = nil,
+      enabled: Bool? = nil,
+      uninstalled: Bool? = nil,
+      autoUpdate: Bool? = nil,
+      autoCompactThreshold: AutoCompactThreshold? = nil
+    ) {
+      self.binaryPath = binaryPath
+      self.configDir = configDir
+      self.hidden = hidden
+      self.enabled = enabled
+      self.uninstalled = uninstalled
+      self.autoUpdate = autoUpdate
+      self.autoCompactThreshold = autoCompactThreshold
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case binaryPath, configDir, hidden, enabled, uninstalled, autoUpdate, autoCompactThreshold
+    }
+
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      binaryPath = try c.decodeIfPresent(String.self, forKey: .binaryPath)
+      configDir = try c.decodeIfPresent(String.self, forKey: .configDir)
+      hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden)
+      enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled)
+      uninstalled = try c.decodeIfPresent(Bool.self, forKey: .uninstalled)
+      autoUpdate = try c.decodeIfPresent(Bool.self, forKey: .autoUpdate)
+      autoCompactThreshold =
+        (try? c.decodeIfPresent(AutoCompactThreshold.self, forKey: .autoCompactThreshold)) ?? nil
+    }
   }
 
   /// An agent added beside a harness's default one, with a configuration folder of its own.
@@ -329,6 +460,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
   public var mcp: Mcp
   /// The permission mode each agent's new sessions start in; an agent with none starts as its own.
   public var startModes: [String: String]
+  /// Per-agent quota-exhausted rules; nil from hosts older than per-agent `atLimit` settings.
+  public var atLimit: [String: AtLimitRule]?
   public var updates: Updates
   public var usage: Usage
   public var remote: Remote
@@ -352,6 +485,9 @@ public struct HostSettings: Codable, Hashable, Sendable {
 
   /// Effective host cloud availability, defaulting to `true` when older hosts omit `cloud`.
   public var cloudEnabled: Bool { cloud?.enabled ?? true }
+
+  /// True when the host supports per-agent `atLimit` rules (an empty dictionary counts).
+  public var supportsAtLimit: Bool { atLimit != nil }
 
   /// Effective host computer use settings, defaulting to off when absent from older or headless hosts.
   public var effectiveComputerUse: ComputerUse { computerUse ?? .default }
@@ -586,16 +722,44 @@ public struct HostSettingsPatch: Hashable, Sendable {
   }
   /// Whether Kettu's own install of the harness updates by itself; from 0.1.9.
   public func autoUpdate(_ harnessId: String, _ on: Bool) -> Self {
-    setting("agents", [harnessId: ["autoUpdate": .bool(on)]])
+    let current = json["agents"]?[harnessId]?.objectValue ?? [:]
+    return setting("agents", [harnessId: .object(current.merging(changes: ["autoUpdate": .bool(on)]))])
   }
-  /// From 0.1.4.
+  /// Post-turn auto-compaction threshold for Kettu-driven harnesses (such as Antigravity); from 0.1.109.
+  /// `nil` restores the default (85%).
+  public func autoCompactThreshold(
+    _ harnessId: String, _ value: HostSettings.Harness.AutoCompactThreshold?
+  ) -> Self {
+    let encoded: JSONValue =
+      switch value {
+      case .off: .bool(false)
+      case .percent(let percent): .int(percent)
+      case nil: .null
+      }
+    let current = json["agents"]?[harnessId]?.objectValue ?? [:]
+    return setting("agents", [harnessId: .object(current.merging(changes: ["autoCompactThreshold": encoded]))])
+  }
+  /// From 0.1.4; idle compaction fields are included only when non-nil so older hosts never reject them.
   public func idleSessions(_ idle: HostSettings.IdleSessions) -> Self {
-    setting(
-      "idleSessions",
-      [
-        "release": .string(idle.release), "outOfView": .int(idle.outOfView), "inView": .int(idle.inView),
-        "limit": idle.limit.map(JSONValue.int) ?? .null,
-      ])
+    var fields: JSONObject = [
+      "release": .string(idle.release), "outOfView": .int(idle.outOfView), "inView": .int(idle.inView),
+      "limit": idle.limit.map(JSONValue.int) ?? .null,
+    ]
+    if let compact = idle.compact { fields["compact"] = .bool(compact) }
+    if let compactMinPercent = idle.compactMinPercent { fields["compactMinPercent"] = .int(compactMinPercent) }
+    if let compactLeadMinutes = idle.compactLeadMinutes { fields["compactLeadMinutes"] = .int(compactLeadMinutes) }
+    if let compactShortCache = idle.compactShortCache { fields["compactShortCache"] = .bool(compactShortCache) }
+    return setting("idleSessions", fields)
+  }
+  public func idleCompact(_ on: Bool) -> Self { setting("idleSessions", ["compact": .bool(on)]) }
+  public func idleCompactMinPercent(_ percent: Int) -> Self {
+    setting("idleSessions", ["compactMinPercent": .int(percent)])
+  }
+  public func idleCompactLeadMinutes(_ minutes: Int) -> Self {
+    setting("idleSessions", ["compactLeadMinutes": .int(minutes)])
+  }
+  public func idleCompactShortCache(_ on: Bool) -> Self {
+    setting("idleSessions", ["compactShortCache": .bool(on)])
   }
   /// One of `HostSettings.Workflow.workingStepLimits`.
   public func maxWorkingSteps(_ count: Int) -> Self { setting("workflow", ["maxWorkingSteps": .int(count)]) }
@@ -634,6 +798,11 @@ public struct HostSettingsPatch: Hashable, Sendable {
   /// A nil mode has the agent's new sessions start in its own.
   public func startMode(_ agentId: String, _ mode: String?) -> Self {
     setting("startModes", [agentId: mode.map(JSONValue.string) ?? .null])
+  }
+
+  /// Sets or clears one agent's `atLimit` rule; sends only that agent's entry, never the whole map.
+  public func atLimit(_ agentId: String, _ rule: AtLimitRule?) -> Self {
+    setting("atLimit", [agentId: rule.flatMap { try? JSONValue(encoding: $0) } ?? .null])
   }
 
   public func proxy(_ proxy: HostSettings.Proxy) -> Self {

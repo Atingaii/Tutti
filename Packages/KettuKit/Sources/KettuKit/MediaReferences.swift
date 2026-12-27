@@ -167,8 +167,32 @@ public enum MediaReferences {
     return FilePath.name(normalized.replacingOccurrences(of: "\\", with: "/"))
   }
 
-  /// The media references a reply names, in order and each once: explicit Markdown images first-class
-  /// with `.image`, and inline code and links to local paths with `.text` (tables included).
+  /// Normalizes a gallery or explicit-image target when it names a local media file (accepting
+  /// spaces, rejecting globs, web URLs, non-local `file:` hosts, and non-media extensions).
+  public static func localMediaPath(_ rawPath: String) -> String? {
+    let value = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let target = normalizedLocalTarget(value, allowSpaces: true), !containsGlob(target),
+      let check = pathForExtensionCheck(target), FilePath.mediaKind(check) != nil
+    else { return nil }
+    return target
+  }
+
+  /// Local media references named by a `ui gallery` card, each with `.image` origin, in row order.
+  public static func references(inGalleryCard card: ReplyCard) -> [MediaReference] {
+    var found: [MediaReference] = []
+    var seen: Set<String> = []
+    for item in card.galleryItems {
+      guard let target = localMediaPath(item.path) else { continue }
+      if seen.insert(sameFile(target)).inserted {
+        found.append(MediaReference(path: target, origin: .image))
+      }
+    }
+    return found
+  }
+
+  /// The media references a reply names, in order and each once: explicit Markdown images and
+  /// `ui gallery` cards first-class with `.image`, and inline code and links to local paths with
+  /// `.text` (tables included).
   public static func references(inMarkdown markdown: String) -> [MediaReference] {
     let prepared = prepareMarkdown(MarkdownHtmlComments.strip(markdown))
     let options = AttributedString.MarkdownParsingOptions(
@@ -177,13 +201,15 @@ public enum MediaReferences {
     return references(inText: parsed)
   }
 
-  /// The media references a parsed text names; a code block names none. If the same file appears
-  /// both as an explicit Markdown image and as a text/link reference, its origin is `.image`.
+  /// The media references a parsed text names; ordinary code blocks name none, while `ui gallery`
+  /// fences contribute their local media paths as `.image`. If the same file appears both as an
+  /// explicit Markdown image (or gallery image) and as a text/link reference, its origin is `.image`.
   public static func references(inText parsed: AttributedString) -> [MediaReference] {
     var found: [MediaReference] = []
     var seenIndex: [String: Int] = [:]
     var folder: String?
     var currentBlock: PresentationIntent?
+    var pendingGallery: (id: Int, source: String)?
 
     func add(_ path: String?, origin: MediaReference.Origin) {
       guard let path else { return }
@@ -198,16 +224,39 @@ public enum MediaReferences {
       found.append(MediaReference(path: path, origin: origin))
     }
 
+    func flushGallery() {
+      guard let gallery = pendingGallery else { return }
+      pendingGallery = nil
+      let card = ReplyCard(name: "gallery", source: gallery.source, done: true)
+      for ref in references(inGalleryCard: card) {
+        add(ref.path, origin: .image)
+      }
+    }
+
     for run in parsed.runs {
       // 块级元素切换时重置行内文件夹前缀，确保目录前缀仅在当前块内生效，避免跨段落错拼。
       if run.presentationIntent != currentBlock {
         currentBlock = run.presentationIntent
         folder = nil
       }
-      let inCodeBlock = run.presentationIntent?.components.contains {
+      if let codeBlock = run.presentationIntent?.components.first(where: {
         if case .codeBlock = $0.kind { true } else { false }
+      }) {
+        if pendingGallery?.id != codeBlock.identity {
+          flushGallery()
+        }
+        if case .codeBlock(let language) = codeBlock.kind, CodeFence(info: language).card == "gallery" {
+          let chunk = String(parsed[run.range].characters)
+          if var existing = pendingGallery {
+            existing.source += chunk
+            pendingGallery = existing
+          } else {
+            pendingGallery = (codeBlock.identity, chunk)
+          }
+        }
+        continue
       }
-      if inCodeBlock == true { continue }
+      flushGallery()
       if let image = run.imageURL {
         // An image's source is a path whatever its spaces, as the desktop takes it.
         if let target = localTarget(image, allowSpaces: true), !containsGlob(target),
@@ -233,6 +282,7 @@ public enum MediaReferences {
         }
       }
     }
+    flushGallery()
     return found
   }
 

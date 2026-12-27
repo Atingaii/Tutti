@@ -241,4 +241,245 @@ struct AppLockStateTests {
     #expect(!AppLockState.shouldAnimateCoverChange(from: .clear, to: .locked, allowAnimation: true))
     #expect(!AppLockState.shouldAnimateCoverChange(from: .blurred, to: .locked, allowAnimation: true))
   }
+
+  @Test func disablingAppLockRequiresConfirmedBiometricOutcome() {
+    #expect(AppLockState.canDisable(confirmation: .confirmed))
+    #expect(!AppLockState.canDisable(confirmation: .cancelled))
+    #expect(!AppLockState.canDisable(confirmation: .failed("Biometry failed")))
+  }
+
+  @Test func multiSceneLocksAndCoversEveryConnectedWindowAndNewlyConnectedWindow() {
+    var coordinator = MultiSceneAppLockState<String>(isEnabled: true, locked: false)
+    _ = coordinator.setGuardsMain(true)
+    _ = coordinator.connect(scene: "w1", phase: .active, isEnabled: true, delaySeconds: 0)
+    _ = coordinator.connect(scene: "w2", phase: .active, isEnabled: true, delaySeconds: 0)
+    #expect(coordinator.coversByScene == ["w1": .clear, "w2": .clear])
+
+    // Both Split View windows leave for the background: w1 blurs first so its App Switcher
+    // snapshot stays private, then once both are backgrounded the app locks and covers both.
+    _ = coordinator.scenePhaseChanged(scene: "w1", to: .inactive, isEnabled: true, delaySeconds: 0)
+    _ = coordinator.scenePhaseChanged(scene: "w2", to: .inactive, isEnabled: true, delaySeconds: 0)
+    let firstBackground = coordinator.scenePhaseChanged(scene: "w1", to: .background, isEnabled: true, delaySeconds: 0)
+    #expect(firstBackground.coversByScene == ["w1": .blurred, "w2": .clear])
+    #expect(!coordinator.lock.locked)
+
+    let bothBackground = coordinator.scenePhaseChanged(scene: "w2", to: .background, isEnabled: true, delaySeconds: 0)
+    #expect(coordinator.lock.locked)
+    #expect(bothBackground.coversByScene == ["w1": .locked, "w2": .locked])
+    #expect(!bothBackground.animated)
+
+    // Returning both windows keeps both locked and triggers auto-unlock once on the first active
+    // scene without letting the second scene cancel or suppress the prompt.
+    _ = coordinator.scenePhaseChanged(scene: "w1", to: .inactive, isEnabled: true, delaySeconds: 0)
+    _ = coordinator.scenePhaseChanged(scene: "w2", to: .inactive, isEnabled: true, delaySeconds: 0)
+    let firstActive = coordinator.scenePhaseChanged(scene: "w1", to: .active, isEnabled: true, delaySeconds: 0)
+    #expect(firstActive.coversByScene == ["w1": .locked, "w2": .locked])
+    #expect(firstActive.shouldAutoUnlock)
+
+    let secondActive = coordinator.scenePhaseChanged(scene: "w2", to: .active, isEnabled: true, delaySeconds: 0)
+    #expect(secondActive.coversByScene == ["w1": .locked, "w2": .locked])
+    #expect(!secondActive.shouldAutoUnlock)
+
+    // Opening a third window while locked immediately attaches a locked cover to it too.
+    let thirdConnected = coordinator.connect(scene: "w3", phase: .inactive, isEnabled: true, delaySeconds: 0)
+    #expect(thirdConnected.coversByScene == ["w1": .locked, "w2": .locked, "w3": .locked])
+    #expect(!thirdConnected.animated)
+
+    // Unlocking clears all connected scenes smoothly together.
+    let unlocked = coordinator.didUnlock()
+    #expect(!coordinator.lock.locked)
+    #expect(unlocked.coversByScene == ["w1": .clear, "w2": .clear, "w3": .clear])
+    #expect(unlocked.animated)
+  }
+
+  @Test func closingOneCoveredSceneKeepsRemainingSceneCoveredAndResponsive() {
+    var coordinator = MultiSceneAppLockState<String>(isEnabled: true, locked: true)
+    _ = coordinator.connect(scene: "w1", phase: .active, isEnabled: true, delaySeconds: 0)
+    _ = coordinator.connect(scene: "w2", phase: .active, isEnabled: true, delaySeconds: 0)
+    let mounted = coordinator.setGuardsMain(true)
+    #expect(mounted.coversByScene == ["w1": .locked, "w2": .locked])
+
+    // Closing w1 removes only w1; w2 remains tracked and covered.
+    let closedFirst = coordinator.disconnect(scene: "w1", isEnabled: true, delaySeconds: 0)
+    #expect(closedFirst.removedScenes == ["w1"])
+    #expect(closedFirst.coversByScene == ["w2": .locked])
+    #expect(coordinator.lock.locked)
+
+    // Subsequent unlock, background, and foreground events continue covering w2 cleanly.
+    let unlocked = coordinator.didUnlock()
+    #expect(unlocked.coversByScene == ["w2": .clear])
+    #expect(unlocked.animated)
+
+    let reBackground = coordinator.scenePhaseChanged(scene: "w2", to: .background, isEnabled: true, delaySeconds: 0)
+    #expect(coordinator.lock.locked)
+    #expect(reBackground.coversByScene == ["w2": .locked])
+
+    let reForeground = coordinator.scenePhaseChanged(scene: "w2", to: .active, isEnabled: true, delaySeconds: 0)
+    #expect(reForeground.coversByScene == ["w2": .locked])
+    #expect(reForeground.shouldAutoUnlock)
+  }
+
+  @Test func closingActiveSceneWhileAnotherRemainsActiveDoesNotLockRemainingWindow() {
+    var coordinator = MultiSceneAppLockState<String>(isEnabled: true, locked: false)
+    _ = coordinator.setGuardsMain(true)
+    _ = coordinator.connect(scene: "w1", phase: .active, isEnabled: true, delaySeconds: 0)
+    _ = coordinator.connect(scene: "w2", phase: .active, isEnabled: true, delaySeconds: 0)
+
+    // User closes w1 while still working in w2: w1 blurs on background then disconnects, while w2
+    // stays clear and unlocked.
+    let w1Bg = coordinator.scenePhaseChanged(scene: "w1", to: .background, isEnabled: true, delaySeconds: 0)
+    #expect(!coordinator.lock.locked)
+    #expect(w1Bg.coversByScene == ["w1": .blurred, "w2": .clear])
+
+    let w1Closed = coordinator.disconnect(scene: "w1", isEnabled: true, delaySeconds: 0)
+    #expect(!coordinator.lock.locked)
+    #expect(w1Closed.removedScenes == ["w1"])
+    #expect(w1Closed.coversByScene == ["w2": .clear])
+    #expect(coordinator.aggregatePhase == .active)
+  }
+
+  @Test func closingLastActiveSceneWhileSecondIsBackgroundedEngagesAppLock() {
+    var coordinator = MultiSceneAppLockState<String>(isEnabled: true, locked: false)
+    _ = coordinator.setGuardsMain(true)
+    _ = coordinator.connect(scene: "w1", phase: .active, isEnabled: true, delaySeconds: 0)
+    _ = coordinator.connect(scene: "w2", phase: .background, isEnabled: true, delaySeconds: 0)
+    #expect(coordinator.coversByScene == ["w1": .clear, "w2": .blurred])
+
+    // Closing the only active scene drops the aggregate phase to .background and locks w2.
+    let w1Closed = coordinator.disconnect(scene: "w1", isEnabled: true, delaySeconds: 0)
+    #expect(coordinator.lock.locked)
+    #expect(w1Closed.removedScenes == ["w1"])
+    #expect(w1Closed.coversByScene == ["w2": .locked])
+    #expect(coordinator.aggregatePhase == .background)
+  }
+
+  @Test func reconcileRegistersNewScenesAndPrunesVanishedScenes() {
+    var coordinator = MultiSceneAppLockState<String>(isEnabled: true, locked: true)
+    _ = coordinator.setGuardsMain(true)
+
+    let initial = coordinator.reconcile(
+      connectedScenes: ["w1": .inactive, "w2": .inactive],
+      isEnabled: true,
+      delaySeconds: 0
+    )
+    #expect(initial.coversByScene == ["w1": .locked, "w2": .locked])
+    #expect(initial.removedScenes.isEmpty)
+
+    // If w1 vanished without a disconnect notification and w3 appeared, reconcile updates both.
+    let synced = coordinator.reconcile(
+      connectedScenes: ["w2": .active, "w3": .inactive],
+      isEnabled: true,
+      delaySeconds: 0
+    )
+    #expect(synced.removedScenes == ["w1"])
+    #expect(synced.coversByScene == ["w2": .locked, "w3": .locked])
+  }
+
+  @Test func backgroundIntentGatingRequiresConfirmationUnlessUnlockedInForeground() {
+    // Disabled App Lock never requires extra confirmation.
+    #expect(!AppLockState.backgroundIntentRequiresConfirmation(isEnabled: false, state: nil))
+    let lockedState = AppLockState(isEnabled: true, locked: true)
+    #expect(!AppLockState.backgroundIntentRequiresConfirmation(isEnabled: false, state: lockedState))
+
+    // Cold background wake (app == nil) with App Lock enabled must require confirmation.
+    #expect(AppLockState.backgroundIntentRequiresConfirmation(isEnabled: true, state: nil))
+
+    // Welcome/unmounted main UI with App Lock enabled must require confirmation.
+    let unmountedUnlocked = AppLockState(isEnabled: true, locked: false)
+    #expect(AppLockState.backgroundIntentRequiresConfirmation(isEnabled: true, state: unmountedUnlocked))
+
+    // Locked foreground or background state must require confirmation.
+    var lockedMain = AppLockState(isEnabled: true, locked: true)
+    _ = lockedMain.setGuardsMain(true)
+    #expect(AppLockState.backgroundIntentRequiresConfirmation(isEnabled: true, state: lockedMain))
+
+    // Unlocked but backgrounded (even within a positive lock delay) must require confirmation.
+    let start = Date(timeIntervalSinceReferenceDate: 10_000)
+    var backgroundedWithDelay = AppLockState(isEnabled: true, locked: false)
+    _ = backgroundedWithDelay.setGuardsMain(true)
+    _ = backgroundedWithDelay.sceneChanged(
+      from: .active, to: .background, isEnabled: true, delaySeconds: 300, now: start)
+    #expect(!backgroundedWithDelay.locked)
+    #expect(AppLockState.backgroundIntentRequiresConfirmation(isEnabled: true, state: backgroundedWithDelay))
+
+    // Mid-resume with pending leftAt must still require confirmation.
+    _ = backgroundedWithDelay.sceneChanged(
+      from: .background, to: .inactive, isEnabled: true, delaySeconds: 300, now: start.addingTimeInterval(10))
+    #expect(backgroundedWithDelay.leftAt != nil)
+    #expect(AppLockState.backgroundIntentRequiresConfirmation(isEnabled: true, state: backgroundedWithDelay))
+
+    // Actively unlocked in foreground (or transient Siri .inactive overlay with no pending leave)
+    // does not double-prompt.
+    var unlockedActive = AppLockState(isEnabled: true, locked: false)
+    _ = unlockedActive.setGuardsMain(true)
+    #expect(!AppLockState.backgroundIntentRequiresConfirmation(isEnabled: true, state: unlockedActive))
+
+    _ = unlockedActive.sceneChanged(from: .active, to: .inactive, isEnabled: true, delaySeconds: 0)
+    #expect(!AppLockState.backgroundIntentRequiresConfirmation(isEnabled: true, state: unlockedActive))
+  }
+
+  @Test func performBackgroundIntentBlocksActionWhenCancelledOrFailedAndRunsWhenConfirmed() async throws {
+    // Cold wake (state == nil), App Lock enabled, cancelled -> throws .locked and never runs action.
+    var ranOnCancel = false
+    var confirmCalls = 0
+    await #expect(throws: AppLockState.IntentError.locked) {
+      try await AppLockState.performBackgroundIntent(
+        isEnabled: true,
+        state: nil,
+        confirm: {
+          confirmCalls += 1
+          return .cancelled
+        },
+        action: {
+          ranOnCancel = true
+          return "secret"
+        }
+      )
+    }
+    #expect(confirmCalls == 1)
+    #expect(!ranOnCancel)
+
+    // Cold wake, App Lock enabled, biometric failure (e.g. non-interactive automation) -> fails closed.
+    var ranOnFailure = false
+    await #expect(throws: AppLockState.IntentError.locked) {
+      try await AppLockState.performBackgroundIntent(
+        isEnabled: true,
+        state: nil,
+        confirm: { .failed("Interaction is not allowed.") },
+        action: {
+          ranOnFailure = true
+          return "secret"
+        }
+      )
+    }
+    #expect(!ranOnFailure)
+
+    // Cold wake, App Lock enabled, confirmed -> executes action and returns its result.
+    var ranOnConfirm = false
+    let result = try await AppLockState.performBackgroundIntent(
+      isEnabled: true,
+      state: nil,
+      confirm: { .confirmed },
+      action: {
+        ranOnConfirm = true
+        return "allowed"
+      }
+    )
+    #expect(ranOnConfirm)
+    #expect(result == "allowed")
+
+    // App Lock disabled -> executes directly without invoking confirm.
+    var confirmedWhenDisabled = false
+    let directResult = try await AppLockState.performBackgroundIntent(
+      isEnabled: false,
+      state: nil,
+      confirm: {
+        confirmedWhenDisabled = true
+        return .cancelled
+      },
+      action: { "open" }
+    )
+    #expect(!confirmedWhenDisabled)
+    #expect(directResult == "open")
+  }
 }

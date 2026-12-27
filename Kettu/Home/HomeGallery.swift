@@ -18,7 +18,8 @@
   enum HomeGallery {
     private static let modes: Set<String> = [
       "home", "home-one", "home-ready", "home-bots", "home-gaps", "home-offline", "home-pins",
-      "overview", "inbox", "inbox-sheet", "inbox-pick", "inbox-handoff",
+      "overview", "inbox", "inbox-empty", "inbox-read", "inbox-sent", "inbox-todo", "inbox-fail", "inbox-bot",
+      "inbox-sheet", "inbox-pick", "inbox-handoff", "inbox-library", "inbox-routines",
     ]
     static var isOn: Bool { page.map { modes.contains($0) } ?? false || NewSessionGallery.isOn }
     private static var page: String? { UserDefaults.standard.string(forKey: "KettuGallery") }
@@ -86,10 +87,15 @@
         }
       }
       switch page {
-      case "inbox":
-        app.open(.overview)
-        seedDoneRecords(in: app)
+      case "inbox", "inbox-empty":
+        app.section = .inbox
+      case "inbox-library":
+        app.section = .library
+      case "inbox-routines":
+        app.section = .library
+        app.paths[.home] = [.routines(hostId: nil)]
       case "inbox-sheet":
+        app.section = .inbox
         Task { @MainActor in
           for _ in 0..<120 {
             if !app.requests.items(in: app).isEmpty { break }
@@ -97,8 +103,60 @@
           }
           app.openNeeds()
         }
+      case "inbox-read":
+        app.section = .inbox
+        Task { @MainActor in
+          let sender = AgentInboxSender(kind: .session, id: "g-ready")
+          for _ in 0..<120 {
+            if app.agentInbox.senderThread(hostId: "gallery-macbook", sender: sender) != nil { break }
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+          app.open(.inboxDetail(.sender(hostId: "gallery-macbook", sender: sender)))
+        }
+      case "inbox-sent":
+        app.section = .inbox
+        Task { @MainActor in
+          let sender = AgentInboxSender(kind: .session, id: "g-ready")
+          for _ in 0..<120 {
+            if app.agentInbox.senderThread(hostId: "gallery-macbook", sender: sender) != nil { break }
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+          app.agentInbox.seedSentReplyForGallery(
+            hostId: "gallery-macbook", sender: sender, text: "Merge it",
+            at: Date.now.timeIntervalSince1970 * 1000)
+          app.open(.inboxDetail(.sender(hostId: "gallery-macbook", sender: sender)))
+        }
+      case "inbox-todo":
+        app.section = .inbox
+        Task { @MainActor in
+          let sender = AgentInboxSender(kind: .routine, id: "r-deps")
+          for _ in 0..<120 {
+            if app.agentInbox.senderThread(hostId: "gallery-box", sender: sender) != nil { break }
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+          app.open(.inboxDetail(.sender(hostId: "gallery-box", sender: sender)))
+        }
+      case "inbox-fail":
+        app.section = .inbox
+        Task { @MainActor in
+          let sender = AgentInboxSender(kind: .routine, id: "r-sweep")
+          for _ in 0..<120 {
+            if app.agentInbox.senderThread(hostId: "gallery-macbook", sender: sender) != nil { break }
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+          app.open(.inboxDetail(.sender(hostId: "gallery-macbook", sender: sender)))
+        }
+      case "inbox-bot":
+        app.section = .inbox
+        Task { @MainActor in
+          for _ in 0..<120 {
+            if app.host("gallery-macbook")?.bot("b-scout") != nil { break }
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+          app.open(.bot(BotRef(hostId: "gallery-macbook", botId: "b-scout")))
+        }
       case "inbox-pick":
-        app.open(.overview)
+        app.section = .inbox
         Task { @MainActor in
           for _ in 0..<120 {
             if app.agentInbox.item(hostId: "gallery-macbook", itemId: "msg-pick") != nil { break }
@@ -107,7 +165,7 @@
           app.open(.inboxDetail(.message(hostId: "gallery-macbook", itemId: "msg-pick")))
         }
       case "inbox-handoff":
-        app.open(.overview)
+        app.section = .inbox
         Task { @MainActor in
           for _ in 0..<120 {
             if app.agentInbox.item(hostId: "gallery-macbook", itemId: "msg-handoff") != nil { break }
@@ -134,18 +192,27 @@
         : botsOnly
           ? botSessions
           : macSessions + [botWork] + working(grid: "Paginate GET /notes", sync: "Benchmark the batch writer")
+      let emptyInbox = page == "inbox-empty"
       let macList =
-        readyOnly
+        (readyOnly || emptyInbox)
         ? macAll.filter { $0.entry == nil }
         : oneOnly ? macAll.filter { $0.entry == nil || $0.id == "g-command" } : macAll
       let boxList =
-        overviewOnly ? [] : (oneOnly || readyOnly) ? boxSessions.filter { $0.entry == nil } : boxSessions
+        overviewOnly
+        ? [] : (oneOnly || readyOnly || emptyInbox) ? boxSessions.filter { $0.entry == nil } : boxSessions
       mac["sessions.list"] = .array(macList.map { $0.summary(now) })
       box["sessions.list"] = .array(boxList.map { $0.summary(now) })
-      mac["tasks.list"] = (oneOnly || readyOnly) ? [] : .array([.object(taskSummary(now))])
-      let runWaits = !overviewOnly && !oneOnly && !readyOnly
-      mac["routines.list"] = ["routines": runWaits ? [sweepRoutine(now)] : [], "problem": nil]
-      box["routines.list"] = ["routines": [], "problem": nil]
+      mac["tasks.list"] = (oneOnly || readyOnly || emptyInbox) ? [] : .array([.object(taskSummary(now))])
+      let runWaits = !overviewOnly && !oneOnly && !readyOnly && !emptyInbox
+      if page == "inbox-library" {
+        let demoRoutines = RoutinesGallery.demo()
+        mac["routines.list"] = ["routines": librarySampleRoutines(now), "problem": nil]
+        box["routines.list"] = ["routines": [], "problem": nil]
+        _ = demoRoutines
+      } else {
+        mac["routines.list"] = ["routines": runWaits ? [sweepRoutine(now)] : [], "problem": nil]
+        box["routines.list"] = ["routines": [], "problem": nil]
+      }
       if runWaits { mac["sessions.requests#\(sweep.id)"] = sweep.requests(now) }
       for method in answerMethods {
         mac[method] = .null
@@ -164,10 +231,16 @@
       mac["tasks.get#\(taskId)"] = taskView(now)
       mac["git.pullRequest"] = readyPullRequest(now)
       mac["artifacts.list"] = [readyArtifact(now)]
-      mac["agentInbox.list"] = galleryAgentInbox(now, host: "mac")
-      box["agentInbox.list"] = galleryAgentInbox(now, host: "box")
+      mac["agentInbox.list"] = emptyInbox ? ["items": [], "muted": []] : galleryAgentInbox(now, host: "mac")
+      box["agentInbox.list"] = emptyInbox ? ["items": [], "muted": []] : galleryAgentInbox(now, host: "box")
       mac["agentInbox.markAllRead"] = ["count": 3]
       box["agentInbox.markAllRead"] = ["count": 1]
+      mac["agentInbox.mute"] = ["muted": []]
+      box["agentInbox.mute"] = ["muted": []]
+      mac["agentInbox.removeSender"] = ["removedIds": [], "undoUntil": .double(now + 10_000)]
+      box["agentInbox.removeSender"] = ["removedIds": [], "undoUntil": .double(now + 10_000)]
+      mac["agentInbox.restoreSender"] = ["items": []]
+      box["agentInbox.restoreSender"] = ["items": []]
       for session in macList {
         mac["sessions.requests#\(session.id)"] = session.requests(now)
         mac["sessions.outputs#\(session.id)"] = session.outputs(now)
@@ -1138,14 +1211,169 @@
       return .object(view)
     }
 
+    private static func librarySampleRoutines(_ now: Double) -> JSONValue {
+      let hour = 3_600_000.0
+      let day = 86_400_000.0
+      return [
+        [
+          "id": "r-lib-fail",
+          "name": "Sync job benchmark",
+          "prompt": "Run the nightly sync benchmark.",
+          "agentId": "claude-code",
+          "projectPath": "/Users/dev/habit-tracker",
+          "options": [],
+          "trigger": [
+            "kind": "schedule", "schedule": ["kind": "weekly", "days": [0, 1, 2, 3, 4, 5, 6], "time": "16:00"],
+          ],
+          "scope": ["level": "read", "web": false],
+          "timeLimitMinutes": 30,
+          "enabled": true,
+          "createdAt": 0,
+          "updatedAt": 0,
+          "checkedThrough": 0,
+          "state": "on",
+          "nextRunAt": .double(now + 4 * hour),
+          "pause": nil,
+          "activeRun": nil,
+          "lastRun": [
+            "id": "run-fail-1", "routineId": "r-lib-fail", "trigger": "schedule", "scheduledFor": .double(now - hour),
+            "count": 1, "status": "failed", "reason": nil, "sessionId": "s-lib-fail",
+            "startedAt": .double(now - hour), "endedAt": .double(now - hour + 4_000), "workingMs": 4_000,
+            "stopReason": nil, "error": ["message": "pnpm bench exited with code 1"], "output": nil,
+            "usage": nil, "changedFiles": [], "seen": false,
+          ],
+          "unseen": ["failed": 3, "ended": 0],
+          "sessions": 12,
+        ],
+        [
+          "id": "r-lib-daily",
+          "name": "Dependency audit",
+          "prompt": "Check outdated packages.",
+          "agentId": "codex",
+          "projectPath": "/Users/dev/habit-tracker",
+          "options": [],
+          "trigger": [
+            "kind": "schedule", "schedule": ["kind": "weekly", "days": [0, 1, 2, 3, 4, 5, 6], "time": "08:00"],
+          ],
+          "scope": ["level": "read", "web": false],
+          "timeLimitMinutes": 30,
+          "enabled": true,
+          "createdAt": 0,
+          "updatedAt": 0,
+          "checkedThrough": 0,
+          "state": "on",
+          "nextRunAt": .double(now + day),
+          "pause": nil,
+          "activeRun": nil,
+          "lastRun": nil,
+          "unseen": ["failed": 0, "ended": 0],
+          "sessions": 8,
+        ],
+        [
+          "id": "r-lib-weekly",
+          "name": "Weekly digest",
+          "prompt": "Summarize merged PRs.",
+          "agentId": "claude-code",
+          "projectPath": "/Users/dev/habit-tracker",
+          "options": [],
+          "trigger": ["kind": "schedule", "schedule": ["kind": "weekly", "days": [1], "time": "09:00"]],
+          "scope": ["level": "read", "web": false],
+          "timeLimitMinutes": 30,
+          "enabled": true,
+          "createdAt": 0,
+          "updatedAt": 0,
+          "checkedThrough": 0,
+          "state": "on",
+          "nextRunAt": .double(now + 3 * day),
+          "pause": nil,
+          "activeRun": nil,
+          "lastRun": nil,
+          "unseen": ["failed": 0, "ended": 0],
+          "sessions": 5,
+        ],
+        [
+          "id": "r-lib-off",
+          "name": "Docs link check",
+          "prompt": "Scan docs links.",
+          "agentId": "claude-code",
+          "projectPath": "/Users/dev/habit-tracker",
+          "options": [],
+          "trigger": [
+            "kind": "schedule", "schedule": ["kind": "weekly", "days": [0, 1, 2, 3, 4, 5, 6], "time": "10:00"],
+          ],
+          "scope": ["level": "read", "web": false],
+          "timeLimitMinutes": 30,
+          "enabled": false,
+          "createdAt": 0,
+          "updatedAt": 0,
+          "checkedThrough": 0,
+          "state": "off",
+          "nextRunAt": nil,
+          "pause": nil,
+          "activeRun": nil,
+          "lastRun": nil,
+          "unseen": ["failed": 0, "ended": 0],
+          "sessions": 3,
+        ],
+      ]
+    }
+
     private static func galleryAgentInbox(_ now: Double, host: String) -> JSONValue {
       if host == "box" {
         return [
+          "muted": [],
           "items": [
+            [
+              "id": "msg-routine-todo",
+              "sessionId": "g-box-deps",
+              "routineId": "r-deps",
+              "sender": ["kind": "routine", "id": "r-deps"],
+              "agentId": "codex",
+              "agentName": "Codex",
+              "kind": "hand_off",
+              "renderKind": "question",
+              "title": "Rotate the staging API token",
+              "context":
+                "The token expires in two days and needs a fresh login. Save the updated secret in the keychain under the same key.",
+              "taskTitle": "Dependency audit",
+              "createdAt": .double(now - 35 * 60_000),
+              "updatedAt": .double(now - 35 * 60_000),
+              "unread": true,
+              "status": "open",
+              "link": [
+                "label": "Registry tokens",
+                "url": "https://npmjs.com",
+                "subtitle": "Access tokens",
+              ],
+              "facts": [
+                ["label": "Asked 2 times", "value": "First on Thursday"]
+              ],
+              "finished": [
+                "steps": 6,
+                "durationMs": 120_000,
+              ],
+            ],
+            [
+              "id": "msg-routine-todo-old",
+              "sessionId": "g-box-deps-prev",
+              "routineId": "r-deps",
+              "sender": ["kind": "routine", "id": "r-deps"],
+              "agentId": "codex",
+              "agentName": "Codex",
+              "kind": "report",
+              "renderKind": "question",
+              "title": "All packages are up to date",
+              "taskTitle": "Dependency audit",
+              "createdAt": .double(now - 72 * 3_600_000),
+              "updatedAt": .double(now - 72 * 3_600_000),
+              "unread": false,
+              "status": "done",
+            ],
             [
               "id": "msg-failed",
               "sessionId": "g-box-failed",
               "projectPath": "/srv/notes-api",
+              "sender": ["kind": "session", "id": "g-box-failed"],
               "agentId": "codex",
               "agentName": "Codex",
               "kind": "failed",
@@ -1157,142 +1385,165 @@
               "updatedAt": .double(now - 18 * 60_000),
               "unread": true,
               "status": "open",
-              "options": [
-                [
-                  "id": "retry-alt", "title": "Start on port 8788", "summary": "Keeps the existing worker intact.",
-                  "recommended": true, "pros": ["No downtime for current preview"],
-                  "cons": ["Updates local preview URL"],
-                ],
-                ["id": "restart", "title": "Restart listener on 8787", "summary": "Stops the stale process first."],
+              "finished": [
+                "steps": 4,
+                "durationMs": 4_000,
               ],
             ],
-            [
-              "id": "msg-done-api",
-              "sessionId": "g-box-done",
-              "projectPath": "/srv/notes-api",
-              "agentId": "claude-code",
-              "agentName": "Claude Code",
-              "kind": "hand_off",
-              "renderKind": "question",
-              "title": "Rotate the staging API key",
-              "taskTitle": "notes-api deploy",
-              "createdAt": .double(now - 26 * 3_600_000),
-              "updatedAt": .double(now - 25 * 3_600_000),
-              "unread": false,
-              "status": "done",
-              "done": [
-                "answer": ["text": "Did it myself"],
-                "at": .double(now - 25 * 3_600_000),
-                "label": "Did it myself",
-              ],
-            ],
-          ]
+          ],
         ]
       }
       return [
+        "muted": [],
         "items": [
           [
             "id": "msg-report",
             "sessionId": "g-ready",
             "projectPath": "/Users/dev/habit-tracker",
-            "agentId": "claude-code",
-            "agentName": "Claude Code",
+            "sender": ["kind": "session", "id": "g-ready"],
+            "agentId": "codex",
+            "agentName": "Codex",
             "kind": "report",
-            "renderKind": "approval",
-            "title": "Merge pull request #208?",
-            "context": "All checks passed on the JSON flag branch. Ready to merge when you give the word.",
+            "renderKind": "question",
+            "title": "Added JSON output for the weekly report",
+            "context": "All tests pass and the output matches the schema without breaking existing callers.",
             "taskTitle": "JSON flag for habits report",
-            "createdAt": .double(now - 3 * 60_000),
-            "updatedAt": .double(now - 3 * 60_000),
+            "createdAt": .double(now - 5 * 60_000),
+            "updatedAt": .double(now - 5 * 60_000),
+            "unread": true,
+            "status": "open",
+            "suggestions": ["Merge it", "Show me the summary"],
+            "finished": [
+              "steps": 28,
+              "durationMs": 1_440_000,
+              "pullRequests": [
+                ["url": "https://github.com/example/habit-tracker/pull/208", "repo": "habit-tracker", "number": 208]
+              ],
+            ],
+          ],
+          [
+            "id": "msg-report-old",
+            "sessionId": "g-ready",
+            "projectPath": "/Users/dev/habit-tracker",
+            "sender": ["kind": "session", "id": "g-ready"],
+            "agentId": "codex",
+            "agentName": "Codex",
+            "kind": "report",
+            "renderKind": "question",
+            "title": "Drafted the schema changes. Should dates use UTC?",
+            "taskTitle": "JSON flag for habits report",
+            "createdAt": .double(now - 26 * 3_600_000),
+            "updatedAt": .double(now - 25 * 3_600_000),
             "unread": false,
+            "status": "done",
+            "done": [
+              "answer": ["text": "Use local timezone."],
+              "at": .double(now - 25 * 3_600_000),
+            ],
+          ],
+          [
+            "id": "msg-bot-scout",
+            "sessionId": "g-bot-scout",
+            "botId": "b-scout",
+            "sender": ["kind": "bot", "id": "b-scout"],
+            "agentId": "codex",
+            "agentName": "Scout",
+            "kind": "report",
+            "renderKind": "question",
+            "title": "Nightly sweep finished green across 412 tests",
+            "taskTitle": "Scout",
+            "createdAt": .double(now - 22 * 60_000),
+            "updatedAt": .double(now - 22 * 60_000),
+            "unread": true,
             "status": "open",
           ],
           [
-            "id": "msg-handoff",
-            "sessionId": "g-ready",
-            "projectPath": "/Users/dev/kettu-ios",
+            "id": "msg-routine-fail",
+            "sessionId": "g-sweep-run",
+            "routineId": "r-sweep",
+            "sender": ["kind": "routine", "id": "r-sweep"],
             "agentId": "claude-code",
             "agentName": "Claude Code",
-            "kind": "hand_off",
+            "kind": "failed",
             "renderKind": "question",
-            "title": "Submit build 30 for review",
-            "context":
-              "Build 30 with the scroll fix is on TestFlight and passed the smoke test. Submitting it for review needs you in App Store Connect; I can’t sign in there.",
-            "taskTitle": "Fix the composer scroll jump",
-            "createdAt": .double(now - 9 * 60_000),
-            "updatedAt": .double(now - 9 * 60_000),
+            "title": "Build signing session expired",
+            "context": "The last 3 scheduled checks did not run. Sign in again and the next check runs at 16:00.",
+            "taskTitle": "Release build check",
+            "createdAt": .double(now - 45 * 60_000),
+            "updatedAt": .double(now - 45 * 60_000),
             "unread": true,
             "status": "open",
             "link": [
-              "label": "Open App Store Connect",
-              "url": "https://appstoreconnect.apple.com",
-              "subtitle": "kettu-ios · Version 0.0.10 (30)",
+              "label": "Developer portal",
+              "url": "https://developer.apple.com",
+              "subtitle": "Sign in",
             ],
-            "suggestions": ["Done, it’s submitted", "Remind me tonight", "Hold this release"],
-          ],
-          [
-            "id": "msg-pick",
-            "sessionId": "g-ready",
-            "projectPath": "/Users/dev/kettu-ios",
-            "agentId": "codex",
-            "agentName": "Codex",
-            "kind": "default_chosen",
-            "renderKind": "pick",
-            "title": "Folder icons for the project list",
-            "context":
-              "I went with B so the list could keep moving. Pick another one and I will switch it in the next commit.",
-            "taskTitle": "Refresh the project icons",
-            "createdAt": .double(now - 12 * 60_000),
-            "updatedAt": .double(now - 12 * 60_000),
-            "unread": true,
-            "status": "open",
-            "options": [
-              ["id": "a", "title": "A", "summary": "Outline"],
-              ["id": "b", "title": "B", "summary": "Filled tab", "recommended": true],
-              ["id": "c", "title": "C", "summary": "Two-tone"],
+            "suggestions": ["I signed in, run it now", "Pause it for a week"],
+            "finished": [
+              "steps": 2,
+              "durationMs": 4_000,
             ],
           ],
           [
-            "id": "msg-done-merge",
-            "sessionId": "g-ready",
-            "projectPath": "/Users/dev/habit-tracker",
+            "id": "msg-routine-fail-old",
+            "sessionId": "g-sweep-run-prev",
+            "routineId": "r-sweep",
+            "sender": ["kind": "routine", "id": "r-sweep"],
             "agentId": "claude-code",
             "agentName": "Claude Code",
             "kind": "report",
-            "renderKind": "approval",
-            "title": "Merge pull request #205?",
-            "taskTitle": "Streak badge colors",
-            "createdAt": .double(now - 2 * 3_600_000),
-            "updatedAt": .double(now - 90 * 60_000),
+            "renderKind": "question",
+            "title": "Two builds verified with no warnings",
+            "taskTitle": "Release build check",
+            "createdAt": .double(now - 50 * 3_600_000),
+            "updatedAt": .double(now - 50 * 3_600_000),
             "unread": false,
             "status": "done",
-            "done": [
-              "answer": "approve",
-              "at": .double(now - 90 * 60_000),
-              "label": "Merged",
+          ],
+          [
+            "id": "msg-handoff",
+            "sessionId": "g-handoff-s",
+            "projectPath": "/Users/dev/kettu-ios",
+            "sender": ["kind": "session", "id": "g-handoff-s"],
+            "agentId": "claude-code",
+            "agentName": "Claude Code",
+            "kind": "report",
+            "renderKind": "question",
+            "title": "Renamed 14 settings keys with backwards compatibility",
+            "context": "The previous keys stay readable until the next minor release.",
+            "taskTitle": "Clean up settings keys",
+            "createdAt": .double(now - 95 * 60_000),
+            "updatedAt": .double(now - 95 * 60_000),
+            "unread": true,
+            "status": "open",
+            "suggestions": ["Merge it", "Which keys changed?"],
+            "finished": [
+              "steps": 19,
+              "durationMs": 960_000,
             ],
           ],
           [
-            "id": "msg-done-default",
-            "sessionId": "g-ready",
-            "projectPath": "/Users/dev/habit-tracker",
-            "agentId": "codex",
-            "agentName": "Codex",
-            "kind": "default_chosen",
-            "renderKind": "pick",
-            "title": "Chart colors for the weekly view",
-            "taskTitle": "Weekly habit grid view",
-            "createdAt": .double(now - 22 * 3_600_000),
-            "updatedAt": .double(now - 20 * 3_600_000),
+            "id": "msg-pick",
+            "sessionId": "g-pick-s",
+            "projectPath": "/Users/dev/kettu-ios",
+            "sender": ["kind": "session", "id": "g-pick-s"],
+            "agentId": "claude-code",
+            "agentName": "Claude Code",
+            "kind": "report",
+            "renderKind": "question",
+            "title": "Rate limits stayed well below 60 requests a minute",
+            "context": "No account came close last week. Peak traffic was 22 requests per minute.",
+            "taskTitle": "Rate limits per account",
+            "createdAt": .double(now - 30 * 3_600_000),
+            "updatedAt": .double(now - 30 * 3_600_000),
             "unread": false,
             "status": "done",
-            "done": [
-              "answer": ["option": "b"],
-              "at": .double(now - 20 * 3_600_000),
-              "label": "Kept the default",
+            "finished": [
+              "steps": 33,
+              "durationMs": 1_620_000,
             ],
           ],
-        ]
+        ],
       ]
     }
 

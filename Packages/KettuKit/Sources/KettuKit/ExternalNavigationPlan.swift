@@ -3,8 +3,8 @@ import Foundation
 /// 外部入口（通知、灵动岛、小组件）可路由到的顶级 Tab。
 public enum ExternalNavTab: Hashable, Sendable {
   case home
+  case inbox
   case library
-  case routines
   case computers
 }
 
@@ -16,6 +16,7 @@ public enum ExternalNavRoute: Hashable, Sendable {
   case task(hostId: String, taskId: String)
   case bot(hostId: String, botId: String)
   case botChat(hostId: String, botId: String, chatId: String)
+  case routines(hostId: String?)
   case routine(hostId: String, routineId: String)
   case routineRun(hostId: String, sessionId: String)
   /// 非归属容器的其余页面（如搜索、总览、设置等）。
@@ -167,7 +168,15 @@ public enum ExternalNavigationPlanner {
     context: ExternalSessionContext,
     projectStyle: HomeProjectStyle = .drilldown
   ) -> [ExternalNavRoute]? {
-    guard currentStack.count == 1, let only = currentStack.first else { return nil }
+    let isRoutinePlaceholder =
+      tab == .library && currentStack.count == 2
+      && {
+        if case .routines = currentStack[0], case .routineRun(let h, let s) = currentStack[1] {
+          return h == context.hostId && s == context.sessionId
+        }
+        return false
+      }()
+    guard currentStack.count == 1 || isRoutinePlaceholder, let only = currentStack.last else { return nil }
     let matchesLeaf: Bool =
       switch only {
       case .session(let h, let s): h == context.hostId && s == context.sessionId
@@ -177,11 +186,12 @@ public enum ExternalNavigationPlanner {
     guard matchesLeaf else { return nil }
 
     let target = desiredSessionTarget(
-      hostId: context.hostId, sessionId: context.sessionId, context: context, hintRoutine: tab == .routines,
+      hostId: context.hostId, sessionId: context.sessionId, context: context, hintRoutine: tab == .library,
       projectStyle: projectStyle)
     // 不在用户阅读过程中突然切换 Tab，仅在同一 Tab 内补入父级页。
     guard target.tab == tab, !target.parents.isEmpty else { return nil }
-    return target.parents + [only]
+    let next = target.parents + [only]
+    return next == currentStack ? nil : next
   }
 
   /// 在展开树模式下从外部入口打开普通项目会话（非 Bot / Workflow / Routine）时，
@@ -237,8 +247,8 @@ public enum ExternalNavigationPlanner {
     guard let context else {
       if hintRoutine {
         return DesiredTarget(
-          tab: .routines,
-          parents: [],
+          tab: .library,
+          parents: [.routines(hostId: nil)],
           leaf: .routineRun(hostId: hostId, sessionId: sessionId),
           needsBackfill: true)
       }
@@ -288,12 +298,12 @@ public enum ExternalNavigationPlanner {
       let leaf = ExternalNavRoute.routineRun(hostId: hostId, sessionId: sessionId)
       if let routineId = context.routineId, !routineId.isEmpty {
         return DesiredTarget(
-          tab: .routines,
-          parents: [.routine(hostId: hostId, routineId: routineId)],
+          tab: .library,
+          parents: [.routines(hostId: nil), .routine(hostId: hostId, routineId: routineId)],
           leaf: leaf,
           needsBackfill: false)
       }
-      return DesiredTarget(tab: .routines, parents: [], leaf: leaf, needsBackfill: true)
+      return DesiredTarget(tab: .library, parents: [.routines(hostId: nil)], leaf: leaf, needsBackfill: true)
 
     case .task:
       let leaf = ExternalNavRoute.session(hostId: hostId, sessionId: sessionId)

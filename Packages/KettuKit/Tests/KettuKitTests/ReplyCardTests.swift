@@ -42,4 +42,94 @@ struct ReplyCardTests {
       #expect(ReplyCard.plain(reply.markdown) == reply.plain)
     }
   }
+
+  @Test("Extracts gallery items from ui gallery cards and unwraps backticks, links, and angle brackets")
+  func galleryItemsExtraction() {
+    let source = """
+      title: Sidebar verification
+      note: Captured on macOS
+      | File | Caption | Size | Note |
+      |---|---|---|---|
+      | /Users/alice/shots/sidebar-12797-light.png | Light sidebar | 272×820 | 2x |
+      | `shots/sidebar-dark.png` | Dark sidebar | 272×820 | |
+      | ![Preview](</Users/alice/My Shots/home (1).png> "Home") | Home screen | | Desktop |
+      | [Mobile shot](/Users/alice/Bob's Shots/phone.webp) | Phone | 390×844 | |
+      | https://example.com/demo.png | Hosted demo | | |
+      |   | Missing path row | 100 | |
+      | ![]( ) | Empty link row | | |
+      | `  ` | Empty code row | | |
+      """
+    let card = ReplyCard(name: "gallery", source: source, done: true)
+    #expect(card.title == "Sidebar verification")
+    #expect(card.note == "Captured on macOS")
+    #expect(
+      card.galleryItems == [
+        ReplyCard.GalleryItem(
+          path: "/Users/alice/shots/sidebar-12797-light.png", caption: "Light sidebar", detail: "272×820 · 2x"),
+        ReplyCard.GalleryItem(path: "shots/sidebar-dark.png", caption: "Dark sidebar", detail: "272×820"),
+        ReplyCard.GalleryItem(path: "/Users/alice/My Shots/home (1).png", caption: "Home screen", detail: "Desktop"),
+        ReplyCard.GalleryItem(path: "/Users/alice/Bob's Shots/phone.webp", caption: "Phone", detail: "390×844"),
+        ReplyCard.GalleryItem(path: "https://example.com/demo.png", caption: "Hosted demo", detail: ""),
+      ])
+  }
+
+  @Test("Returns no gallery items for non-gallery cards and handles partial streaming rows")
+  func galleryItemsNonGalleryAndStreaming() {
+    let filesCard = ReplyCard(
+      name: "files",
+      source: """
+        | Path | Note |
+        |---|---|
+        | shots/home.png | Added |
+        """,
+      done: true)
+    #expect(filesCard.galleryItems.isEmpty)
+
+    let streamingCard = ReplyCard(
+      name: "gallery",
+      source: """
+        title: Loading screens
+        | File | Caption |
+        |---|---|
+        | shots/first.png | First screen |
+        | shots/second.pn
+        """,
+      done: false)
+    #expect(streamingCard.galleryItems == [ReplyCard.GalleryItem(path: "shots/first.png", caption: "First screen")])
+  }
+
+  @Test("Extracts gallery paths from raw markdown while ignoring nested code fences")
+  func galleryPathsInRawMarkdown() {
+    let markdown = """
+      Real gallery:
+
+      ```ui gallery
+      title: Real
+      | File | Caption |
+      |---|---|
+      | /Users/alice/My Shots/a.png | A |
+      | `[B](shots/b.png)` | B |
+      ```
+
+      ````markdown
+      ```ui gallery
+      | File | Caption |
+      |---|---|
+      | shots/nested-example.png | Should be ignored |
+      ```
+      ````
+
+      ~~~ui gallery
+      | File | Caption |
+      |---|---|
+      | shots/tilde.webp | Tilde fence |
+      ~~~
+      """
+    #expect(
+      ReplyCard.galleryPaths(in: markdown) == [
+        "/Users/alice/My Shots/a.png",
+        "shots/b.png",
+        "shots/tilde.webp",
+      ])
+  }
 }

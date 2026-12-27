@@ -25,11 +25,14 @@ enum HomeRowEnd: Equatable {
   case none
   case waits
   case runs(live: Bool, step: String?)
+  case limitWait(String, spoken: String)
+  case limitStopped
   case failed(Bool)
   case unread
   case time(String)
   case pull(PullRequestRef, unread: Bool)
 
+  @MainActor
   static func of(_ node: HomeNode, run: RunLine?) -> HomeRowEnd {
     if node.needsYou { return .waits }
     if let task = node.task, task.status == .running {
@@ -37,6 +40,9 @@ enum HomeRowEnd: Equatable {
     }
     if HomeGroup(node) == .running {
       return .runs(live: node.host.state.isConnected, step: run?.plan.map { "\($0.number)/\($0.total)" })
+    }
+    if let session = node.session, let limitState = limitEnd(for: session, host: node.host) {
+      return limitState
     }
     switch node.session.flatMap(RowEnding.init) {
     case .limit?: return .failed(true)
@@ -46,6 +52,44 @@ enum HomeRowEnd: Equatable {
     if let pull = node.session?.pr { return .pull(pull, unread: node.unseen) }
     if node.unseen { return .unread }
     return node.updatedAt > 0 ? .time(RelativeTime.brief(node.host.clock.local(node.updatedAt))) : .none
+  }
+
+  /// Quota-exhausted wait/stop badge for hosts reporting `lastTurn.continuesAt` (number or null).
+  /// Older hosts omit `continuesAt` (`continueSchedule == nil`), returning nil to keep "Limit".
+  @MainActor
+  static func limitEnd(for session: SessionSummary, host: HostModel) -> HomeRowEnd? {
+    guard !session.working,
+      session.status == .ready || session.status == .closed,
+      let turn = session.lastTurn,
+      turn.isQuotaLimit,
+      let schedule = turn.continueSchedule
+    else { return nil }
+
+    let now = Date.now.timeIntervalSince1970 * 1000
+    switch schedule {
+    case .at(let ms):
+      let localMs = host.clock.local(ms)
+      guard localMs > now else { return nil }
+      let isToday = Calendar.current.isDateInToday(UsageFormat.date(localMs))
+      let display: String =
+        if isToday {
+          String(localized: "Continues \(UsageFormat.clock(localMs))")
+        } else {
+          String(localized: "Continues on \(UsageFormat.resetShort(localMs))")
+        }
+      let fullTime = UsageFormat.reset(localMs)
+      let spoken: String =
+        if let by = turn.continuesBy, by != session.agentId {
+          String(localized: "\(host.agentName(by)) continues at \(fullTime)")
+        } else {
+          String(localized: "Continues at \(fullTime)")
+        }
+      return .limitWait(display, spoken: spoken)
+    case .stopped:
+      let resetsAt = turn.limit?.resetsAt ?? turn.retryAt
+      if let resetsAt, host.clock.local(resetsAt) <= now { return nil }
+      return .limitStopped
+    }
   }
 }
 
@@ -66,6 +110,14 @@ struct HomeRowEndView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Running")
+      case .limitWait(let text, let spoken):
+        Text(verbatim: text)
+          .foregroundStyle(Palette.ink2)
+          .accessibilityLabel(Text(verbatim: spoken))
+      case .limitStopped:
+        Text(LocalizedStringResource("atLimit.home.stopped", defaultValue: "Stopped"))
+          .fontWeight(.medium)
+          .foregroundStyle(Palette.warning)
       case .failed(let limited):
         Text(limited ? "Limit" : "Failed").fontWeight(.medium).foregroundStyle(Palette.danger)
       case .unread: unread

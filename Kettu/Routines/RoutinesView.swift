@@ -62,6 +62,8 @@ struct RoutinesView: View {
               .accessibilityLabel("New routine")
             }
           }
+        }
+        if hostId == nil {
           chips
         }
         if app.hosts.isEmpty {
@@ -208,6 +210,7 @@ private struct RoutinesBar: ViewModifier {
           Text("Routines"), subtitle: host.map { Text(verbatim: $0.displayName) }, ground: Palette.desk
         )
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
           if let add {
             ToolbarItem(placement: .topBarTrailing) {

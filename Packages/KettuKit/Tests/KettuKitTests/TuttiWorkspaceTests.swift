@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import KettuKit
@@ -62,6 +63,7 @@ import Testing
     }, publicKey: { key })
   let member = try await workspace.login(identifier: "alice", password: "test-only")
   #expect(member.profile.id == "alice")
+  #expect(await workspace.status.account?.profile.id == "alice")
   let mine = await workspace.machines(owner: "alice")
   let other = await workspace.machines(owner: "bob")
   #expect(mine?.first?.publicKey == key)
@@ -78,7 +80,46 @@ import Testing
   #expect(other == nil)
   await workspace.check()
   await workspace.signOut()
+  #expect(await workspace.status.account == nil)
   let after = await workspace.machines(owner: "alice")
   #expect(after == nil)
   #expect(try store.read() == nil)
+}
+
+@Test func workspaceDeactivationRetiresTheInFlightRelayExchange() async throws {
+  let (started, signal) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+  let exchanges = Mutex(0)
+  let service = RelayRegionService(
+    main: TuttiWorkspace.origin, keys: [:], file: nil,
+    accessToken: { _ in
+      Issue.record("A workspace must only request scoped relay grants")
+      return nil
+    },
+    exchange: {
+      let number = exchanges.withLock { value in
+        value += 1
+        return value
+      }
+      if number == 1 {
+        await withCheckedContinuation { (resume: CheckedContinuation<Void, Never>) in
+          signal.yield(resume)
+        }
+      }
+      return RelayToken(token: "grant-\(number)", expiresAt: Date().addingTimeInterval(3600))
+    }, active: true)
+  let first = Task {
+    defer { signal.finish() }
+    return await service.token(refused: nil)
+  }
+  var iterator = started.makeAsyncIterator()
+  let pending = await iterator.next()
+  let resume = try #require(pending)
+  await service.setActive(false)
+  #expect(await service.token(refused: nil) == nil)
+  await service.setActive(true)
+  #expect(await service.token(refused: nil) == "grant-2")
+  resume.resume()
+  #expect(await first.value == nil)
+  #expect(await service.token(refused: nil) == "grant-2")
+  #expect(exchanges.withLock { $0 } == 2)
 }

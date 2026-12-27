@@ -1786,6 +1786,8 @@ export class BotManager {
   private deliverySweepTimer: ReturnType<typeof setInterval> | null = null
   /** Requests whose worktree is being removed. */
   private readonly deliveryCleaning = new Set<string>()
+  /** This host's scheduler owns the outcome. Restored rows still reconcile from stored sessions. */
+  private readonly activeRoutineRequests = new WeakSet<BotRequest>()
   /** Requests currently running `finishRequest`, preventing premature auto-archive before report scheduling. */
   private readonly finishingRequests = new Set<string>()
   /** Ref-counted requests whose completion reports are currently being flushed to Bot chats. */
@@ -17029,7 +17031,9 @@ export class BotManager {
       archivedAt: null,
     }
     this.requests.set(request.id, request)
+    if (!followUp) this.activeRoutineRequests.add(request)
     await this.persistRequests()
+    if (request.status !== 'running') return
     if (!followUp) this.syncMainDispatchCard(bot, request)
     this.emitRequest(request)
     await this.emitBotChanged(bot)
@@ -17053,7 +17057,15 @@ export class BotManager {
       return
     }
     if (req) {
+      this.activeRoutineRequests.delete(req)
+      if (BOT_TERMINAL_STATUSES.has(req.status)) return
       const prevStatus = req.status
+      if (req.sessionId) this.clearTrackedWorkPermissionsSync(req.sessionId, 'withdrawn', req.id)
+      req.waitingTitle = null
+      req.escalatedEntryId = null
+      req.escalatedSessionId = null
+      delete req.approvalWait
+      this.heldAnswers.delete(req.id)
       if (run.status === 'succeeded') {
         req.status = 'delivered'
         req.summary = run.output ?? null
@@ -17068,19 +17080,14 @@ export class BotManager {
       delete req.continuesAt
       req.endedAt = run.endedAt ?? this.now()
       req.updatedAt = this.now()
-      await this.persistRequests()
-      this.syncMainDispatchCard(bot, req)
-      this.emitRequest(req)
-      const latestBot = this.bots.get(bot.id)
-      if (
-        latestBot &&
-        req.status === 'delivered' &&
-        prevStatus !== 'delivered' &&
-        !this.isBotInFront(latestBot)
-      ) {
-        await this.setBotUnread(latestBot.id, true, { emit: false })
+      if (req.status === 'cancelled') {
+        await this.persistRequests()
+        this.syncMainDispatchCard(bot, req)
+        this.emitRequest(req)
+        await this.emitBotChanged(this.bots.get(bot.id) ?? bot)
+      } else {
+        await this.finishRequest(bot, req, prevStatus)
       }
-      await this.emitBotChanged(this.bots.get(bot.id) ?? bot)
     }
 
     if (run.status === 'failed' || run.status === 'timed_out') {
@@ -20091,6 +20098,15 @@ export class BotManager {
     }
     const ended =
       update.status === 'ready' || update.status === 'closed' || update.status === 'error'
+    // An idle turn can precede the aggregate answer, a timeout or a rejected child report.
+    if (
+      this.activeRoutineRequests.has(request) &&
+      (ended || update.status === 'failed') &&
+      !update.workPending &&
+      update.permissionCount === 0 &&
+      update.archivedAt == null
+    )
+      return
     if (
       ended &&
       stoppedAt !== undefined &&

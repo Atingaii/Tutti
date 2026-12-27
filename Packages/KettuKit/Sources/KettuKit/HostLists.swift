@@ -132,7 +132,7 @@ extension HostClient {
   /// Reads the tasks and the Bots side by side, each for itself too.
   public func work() async -> HostWorkReply {
     async let tasks = settled { try await items("tasks.list", id: "id", of: TaskSummary.self) }
-    async let bots = settled { try await bots() }
+    async let bots = settled { try await self.bots() }
     return await HostWorkReply(tasks: tasks, bots: bots)
   }
 

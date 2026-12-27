@@ -823,6 +823,34 @@ describe('project update and multi-folder host path qualification', () => {
 })
 
 describe('remote Bot memory and workspace routing', () => {
+  it('keeps Bot, request and chat routes with the first peer until it is forgotten', () => {
+    const botId = 'bot-shared-copy'
+    const requestId = 'work-shared-copy'
+    const bot = { id: botId, handle: 'shared', mainSessionId: 'main-shared-copy' }
+    const request = { id: requestId, botId, prompt: 'Review' }
+    const first = { bots: [bot], requests: [request] }
+    fromHost(HOST_A, 'bots.list', first)
+    fromHost(HOST_B, 'bots.list', first)
+    expect(botHost(botId)).toBe(HOST_A)
+    expect(sessionHost(bot.mainSessionId)).toBe(HOST_A)
+    expect(routeOf('bots.cancelRequest', { requestId })).toBe(HOST_A)
+
+    const other = { ...bot, id: 'other-copy', mainSessionId: 'other-main' }
+    fromHost(HOST_B, 'bots.list', {
+      bots: [other],
+      requests: [{ ...request, botId: other.id }],
+    })
+    expect(botHost(other.id)).toBe(HOST_B)
+    expect(routeOf('bots.cancelRequest', { requestId })).toBe(HOST_A)
+
+    forgetHostSessions(HOST_A)
+    fromHost(HOST_B, 'bots.list', first)
+    expect(botHost(botId)).toBe(HOST_B)
+    expect(sessionHost(bot.mainSessionId)).toBe(HOST_B)
+    expect(routeOf('bots.cancelRequest', { requestId })).toBe(HOST_B)
+    forgetHostSessions(HOST_B)
+  })
+
   it('routes bot-scoped and project-scoped memory requests to their owning host', () => {
     const remoteBot = 'bot-mem-remote-1'
     const localBot = 'bot-mem-local-1'

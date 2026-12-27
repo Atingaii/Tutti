@@ -1,6 +1,6 @@
 import { isActivelyRunning } from '@shared/agent-host'
 import type { TFunction } from 'i18next'
-import type { SessionSummary, SessionUsageItem } from '@shared/agent-host'
+import type { SessionSummary } from '@shared/agent-host'
 import {
   FINISHED_FILTER_THRESHOLD,
   FINISHED_PAGE_SIZE,
@@ -23,8 +23,7 @@ import {
   type CurrencyAmount,
   type SessionCostRollup,
 } from '@shared/turn-usage'
-import { hostAt } from '@renderer/lib/host'
-import { childSummaries, hostOfSession } from '@renderer/stores/sessions'
+import { childSummaries } from '@renderer/stores/sessions'
 
 export type { CurrencyAmount }
 
@@ -547,55 +546,6 @@ export function rollupFamilyUsage(
   }
 }
 
-export type FamilyUsageFetcher = (
-  hostId: string | null,
-  sessionIds: string[],
-) => Promise<{ sessions: SessionUsageItem[] }>
-
-const defaultFetcher: FamilyUsageFetcher = (hostId, sessionIds) =>
-  hostAt(hostId, 'sessions.usages', { sessionIds })
-
-/**
- * Fetches live or stored usages for every member in the family, grouped by host so both local and
- * remote hosts work. Any host failure marks only that host's members as `error` rather than zero.
- */
-export async function fetchFamilyUsages(
-  members: readonly Pick<SessionFamilyMember, 'summary'>[],
-  fetcher: FamilyUsageFetcher = defaultFetcher,
-): Promise<Record<string, MemberUsageState>> {
-  const byHost = new Map<string | null, string[]>()
-  for (const member of members) {
-    const hostId = hostOfSession(member.summary)
-    let list = byHost.get(hostId)
-    if (!list) {
-      list = []
-      byHost.set(hostId, list)
-    }
-    list.push(member.summary.id)
-  }
-
-  const out: Record<string, MemberUsageState> = {}
-  await Promise.all(
-    [...byHost].map(async ([hostId, sessionIds]) => {
-      try {
-        const { sessions } = await fetcher(hostId, sessionIds)
-        const returned = new Map<string, SessionUsage | null>()
-        for (const item of sessions) {
-          returned.set(item.sessionId, item.usage)
-        }
-        for (const id of sessionIds) {
-          out[id] = { loadState: 'ready', usage: returned.get(id) ?? null }
-        }
-      } catch {
-        for (const id of sessionIds) {
-          out[id] = { loadState: 'error', usage: null }
-        }
-      }
-    }),
-  )
-  return out
-}
-
 export function selectFamilyMember(
   member: SessionFamilyMember,
   actions: {
@@ -722,6 +672,8 @@ export function mergeFamilyUsageSources(
               }
             : fetchedUsage,
         }
+      } else if (!liveUsage && fetched?.loadState === 'error') {
+        merged[id] = fetched
       } else if (!liveUsage && !hasFetched && loading) {
         merged[id] = { loadState: 'loading', usage: null }
       } else if (

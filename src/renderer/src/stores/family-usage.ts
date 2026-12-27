@@ -1,5 +1,6 @@
-// Web usage snapshots live beyond the popover, but never beyond the signed-in workspace.
-import { useEffect, useEffectEvent, useMemo, useRef } from 'react'
+// Web snapshots belong to the signed-in workspace. Desktop reads live only while the menu is open.
+import { useEffect, useEffectEvent, useId, useMemo, useRef } from 'react'
+import type { SessionUsage } from '@shared/thread'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import {
@@ -57,6 +58,7 @@ if (isWorkspace) {
 function batchesFor(
   family: SessionFamily,
   scope = useWorkspaceStore.getState().historyScope,
+  desktopMenu?: string,
 ): Batch[] {
   const groups = new Map<string | null, Batch>()
   for (const { summary, status } of family.members) {
@@ -73,10 +75,10 @@ function batchesFor(
       status === 'background' ||
       status === 'waiting'
     batch.active ||= active
-    batch.status += active ? '1' : '0'
+    batch.status += desktopMenu ? status + '/' : active ? '1' : '0'
   }
   for (const batch of groups.values()) {
-    batch.key = JSON.stringify([scope, batch.host, batch.ids])
+    batch.key = JSON.stringify([scope, desktopMenu, batch.host, batch.ids])
   }
   return [...groups.values()]
 }
@@ -85,7 +87,7 @@ function save(key: string, snapshot: Snapshot): void {
   const next = new Map(useSnapshots.getState())
   next.delete(key)
   next.set(key, snapshot)
-  if (next.size > MAX_BATCHES) next.delete(next.keys().next().value!)
+  if (isWorkspace && next.size > MAX_BATCHES) next.delete(next.keys().next().value!)
   useSnapshots.setState(next, true)
 }
 
@@ -212,7 +214,7 @@ function watchBatch(batch: Batch, recentlyUpdated: boolean): () => void {
     ) {
       again = false
       notify(batch.host)
-    } else if (batch.active || settle || snapshot?.failed) {
+    } else if (batch.active || settle || (isWorkspace && snapshot?.failed)) {
       const period = batch.active || snapshot?.failed ? ACTIVE_MS : SETTLE_MS
       const age = !snapshot || snapshot.failed ? 0 : Date.now() - snapshot.readAt
       poll = setTimeout(
@@ -233,7 +235,7 @@ function watchBatch(batch: Batch, recentlyUpdated: boolean): () => void {
     }, CHANGE_MS)
   }
   const visible = () => {
-    if (!document.hidden) void read(false)
+    if (!document.hidden) void read(!isWorkspace)
   }
   watchers.add(notify)
   document.addEventListener('visibilitychange', visible)
@@ -244,12 +246,24 @@ function watchBatch(batch: Batch, recentlyUpdated: boolean): () => void {
     clearTimeout(poll)
     clearTimeout(changed)
     document.removeEventListener('visibilitychange', visible)
+    if (!isWorkspace) {
+      pending.delete(batch.key)
+      const next = new Map(useSnapshots.getState())
+      if (next.delete(batch.key)) useSnapshots.setState(next, true)
+    }
   }
 }
 
-export function useWebFamilyUsage(family: SessionFamily) {
+export function useFamilyUsage(
+  family: SessionFamily,
+  liveUsageById?: Readonly<Record<string, SessionUsage | null>>,
+) {
   const scope = useWorkspaceStore((s) => s.historyScope)
-  const batches = useMemo(() => batchesFor(family, scope), [family, scope])
+  const menuId = useId()
+  const batches = useMemo(
+    () => batchesFor(family, scope, isWorkspace ? undefined : menuId),
+    [family, scope, menuId],
+  )
   const snapshots = useSnapshots(useShallow((cache) => batches.map(({ key }) => cache.get(key))))
   const signature = JSON.stringify(batches.map(({ key, status }) => [key, status]))
   const watch = useEffectEvent(() => {
@@ -270,19 +284,19 @@ export function useWebFamilyUsage(family: SessionFamily) {
         Object.assign(rows, snapshot.rows)
         stale ||= snapshot.failed
       } else if (snapshot?.failed) {
+        stale ||= batch.ids.some((id) => Boolean(liveUsageById?.[id]))
         for (const id of batch.ids) rows[id] = { loadState: 'error', usage: null }
       }
     })
-    // Never fill missing rows from thread snapshots. They count completed
-    // turns and can be far behind the request ledger during a long turn.
+    // Only desktop has live replicas here. Web thread totals can lag the request ledger.
     const readAt = Math.min(...snapshots.map((snapshot) => snapshot?.readAt ?? 0))
     return {
-      usageById: mergeFamilyUsageSources(family.members, {}, rows, true),
+      usageById: mergeFamilyUsageSources(family.members, liveUsageById ?? {}, rows, true),
       stale,
       readAt: Number.isFinite(readAt) ? readAt : 0,
       reload: async () => {
         await Promise.all(batches.map((batch) => refresh(batch, true)))
       },
     }
-  }, [family.members, batches, snapshots])
+  }, [family.members, batches, snapshots, liveUsageById])
 }

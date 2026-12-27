@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { optionsOn, useAgentOptionsStore } from '@renderer/stores/agent-options'
 import { providerName } from '@renderer/stores/providers'
 import { GlideList } from '@renderer/components/glide-list'
@@ -30,7 +30,7 @@ import { Glyph } from '@renderer/features/shell/glyph'
 import { useTokenUnit } from '@renderer/hooks/use-token-unit'
 import { exactCount, money, shortAgo, tokens } from '@renderer/lib/format'
 import { isWorkspace } from '@renderer/lib/platform'
-import { useFamilyPrefetch, useWebFamilyUsage } from '@renderer/stores/family-usage'
+import { useFamilyPrefetch, useFamilyUsage } from '@renderer/stores/family-usage'
 import { cn } from '@renderer/lib/utils'
 import { agentName } from '@renderer/stores/agents'
 import { hostOfSession, sessionTitle } from '@renderer/stores/sessions'
@@ -48,7 +48,6 @@ import {
   familyCostRollupSubtitle,
   familyEstimatedCostNotes,
   familyRollupNotice,
-  fetchFamilyUsages,
   filterFinishedSubagents,
   formatFamilyCostTotals,
   formatMemberCost,
@@ -56,7 +55,6 @@ import {
   hasKnownCost,
   hasKnownTokens,
   isFinishedSubagent,
-  mergeFamilyUsageSources,
   paginateFinishedSubagents,
   parentChipText,
   partitionFamilyMembers,
@@ -204,23 +202,12 @@ interface FamilyPopoverProps {
 }
 
 export function SessionFamilyPopoverContent(props: FamilyPopoverProps) {
-  return isWorkspace ? <WebFamilyPopover {...props} /> : <LiveFamilyPopover {...props} />
-}
-
-function WebFamilyPopover(props: FamilyPopoverProps) {
-  const usage = useWebFamilyUsage(props.family)
-  return <FamilyPopover {...props} {...usage} />
+  return isWorkspace ? <FamilyPopover {...props} /> : <LiveFamilyPopover {...props} />
 }
 
 function LiveFamilyPopover(props: FamilyPopoverProps) {
   const { family } = props
   const memberIds = useMemo(() => family.members.map((m) => m.summary.id), [family.members])
-  const fetchKey = useMemo(
-    () =>
-      JSON.stringify(family.members.map((m) => [hostOfSession(m.summary), m.summary.id, m.status])),
-    [family.members],
-  )
-
   // Live usages already loaded in the renderer (including the active session's streaming turns).
   const liveUsageById = useThreadsStore(
     useShallow((state) => {
@@ -235,56 +222,7 @@ function LiveFamilyPopover(props: FamilyPopoverProps) {
     }),
   )
 
-  const [fetched, setFetched] = useState<{
-    key: string
-    byId: Record<string, MemberUsageState>
-  }>({ key: '', byId: {} })
-
-  const loading = fetched.key !== fetchKey
-
-  const recentlyUpdated = useEffectEvent(() =>
-    family.members.some(({ summary }) => Date.now() - summary.updatedAt < 45_000),
-  )
-  const fetchMembers = useEffectEvent(() => fetchFamilyUsages(family.members))
-  useEffect(() => {
-    let cancelled = false
-    let busy = false
-    // Allow the final log write to catch up once after the running -> idle transition.
-    let finalRead = !family.activity.hasActive && recentlyUpdated()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const refresh = async () => {
-      if (cancelled || busy || document.hidden) return
-      clearTimeout(timer)
-      busy = true
-      try {
-        const byId = await fetchMembers()
-        if (!cancelled) setFetched({ key: fetchKey, byId })
-      } finally {
-        busy = false
-        if (!cancelled && !document.hidden && (family.activity.hasActive || finalRead)) {
-          timer = setTimeout(refresh, family.activity.hasActive ? 12_000 : 32_000)
-          finalRead = false
-        }
-      }
-    }
-    const visible = () => {
-      if (document.hidden) clearTimeout(timer)
-      else void refresh()
-    }
-    void refresh()
-    document.addEventListener('visibilitychange', visible)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', visible)
-    }
-  }, [fetchKey, family.activity.hasActive])
-
-  const usageById = useMemo(
-    () => mergeFamilyUsageSources(family.members, liveUsageById, fetched.byId, loading),
-    [family.members, liveUsageById, fetched.byId, loading],
-  )
-  return <FamilyPopover {...props} usageById={usageById} stale={false} />
+  return <FamilyPopover {...props} liveUsageById={liveUsageById} />
 }
 
 function FamilyPopover({
@@ -292,16 +230,11 @@ function FamilyPopover({
   onClose,
   initialFinishedExpanded,
   initialFilterQuery = '',
-  usageById,
-  readAt,
-  reload,
-  stale,
+  liveUsageById,
 }: FamilyPopoverProps & {
-  usageById: Record<string, MemberUsageState>
-  stale: boolean
-  readAt?: number
-  reload?: () => Promise<void>
+  liveUsageById?: Record<string, SessionUsage | null>
 }) {
+  const { usageById, readAt, reload, stale } = useFamilyUsage(family, liveUsageById)
   const { t } = useTranslation('session')
   const tokenUnit = useTokenUnit()
   const [refreshing, setRefreshing] = useState(false)
@@ -464,7 +397,7 @@ function FamilyPopover({
             )}
           </div>
         </div>
-        {reload && (!!readAt || rollup.errorCount > 0) && (
+        {(!!readAt || stale || rollup.errorCount > 0) && (
           <div className="flex items-center justify-between gap-2 text-caption text-muted-foreground">
             {readAt ? (
               <span title={new Date(readAt).toLocaleString()}>

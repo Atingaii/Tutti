@@ -198,7 +198,7 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
   it.each<BotRequestSourceKind>(['channel', 'routine', 'webhook', 'handoff'])(
     'withholds private Bot memory in registered-project work triggered by %s',
     async (sourceKind) => {
-      const { sessions, attachCalls } = createHarness()
+      const { sessions, attachCalls, promptCalls } = createHarness()
       await sessions.load()
 
       const { sessionId } = await sessions.createBotWorkSession({
@@ -222,7 +222,13 @@ describe('SessionManager bot_work memory prompt assembly (#4951)', () => {
       expect(attachCalls).toHaveLength(1)
       const memoryText = attachCalls[0]!.memory?.text ?? ''
       expect(memoryText).not.toContain('When this work is done, in the same last turn')
-      expect(memoryText).not.not.toContain('When this work is done, in the same last turn')
+      expect(memoryText).toContain('Project memory (project-alpha):')
+      await vi.waitFor(() => expect(promptCalls).toHaveLength(1))
+      expect(promptCalls[0]).toContain('Handle external trigger')
+      const delivered = [memoryText, attachCalls[0]!.systemPromptAppend, promptCalls[0]].join('\n')
+      expect(delivered).not.toContain('When this work is done, in the same last turn')
+      expect(delivered).not.toContain('<kettu-bot-memory')
+      expect(delivered).not.toContain('Keep updates concise')
     },
   )
 

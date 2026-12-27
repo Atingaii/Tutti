@@ -46,6 +46,8 @@ export interface BotItemDecision {
   id: string
   revision: number
   state: 'proposal' | 'confirmed' | 'constraint' | 'pending' | 'revoked' | 'superseded'
+  /** Restrictive only. The original sentence is in text and only the owner can release it. */
+  holdMerge?: true
   text: string
   at: number
   sessionId: string
@@ -104,6 +106,7 @@ type BotItemChange =
   | { kind: 'link' | 'unlink'; requestId: string }
   | { kind: 'move'; requestId: string; targetItemId: string; targetRevision: number }
   | { kind: 'rename'; title: string }
+  | { kind: 'hold_merge'; text: string }
   | { kind: 'edit'; section: BotBriefSection; text: string }
   | {
       kind: 'decide'
@@ -290,6 +293,8 @@ function validAction(
         BOT_BRIEF_SECTIONS.some((key) => key === value.section) &&
         (value.text === '' || text(value.text, 4000))
       )
+    case 'hold_merge':
+      return change('text') && text(value.text, 2000)
     case 'decide':
       return (
         change('state', 'text', 'replaces', 'expiresAt', 'messageId', 'sessionId', 'requestId') &&

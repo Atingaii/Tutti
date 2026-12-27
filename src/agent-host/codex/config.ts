@@ -2,6 +2,8 @@
 // codex-acp offered, so sessions, their stored choices and Routines' modes carry over. Codex has
 // no session settings of its own between turns: every turn sends them.
 
+import { withCodexModes } from '@shared/codex-modes'
+import type { SessionProviderLaunchSpec } from '../providers/adapters'
 import { carriedEffort, loweredEffort } from '@shared/effort'
 import type { ConfigOption } from '@shared/thread'
 import { t } from '../i18n'
@@ -322,6 +324,20 @@ export function modelName(displayName: string): string {
   return displayName.replace(/^gpt-/i, '').split(/[-/]+/).filter(Boolean).map(capitalize).join(' ')
 }
 
+const effortsOf = (model: Model | undefined): string[] =>
+  model?.supportedReasoningEfforts.map((e) => e.reasoningEffort) ?? []
+
+/** The levels of a provider's model: those it lists with Codex's own modes, or the user's as set. */
+export function launchEffortLevels(
+  launch: Pick<SessionProviderLaunchSpec, 'effortLevels' | 'codexThreadConfig'> | undefined,
+  models: readonly Model[],
+): readonly string[] | undefined {
+  const levels = launch?.effortLevels
+  const thread = launch?.codexThreadConfig
+  if (!levels || !thread?.listedLevels) return levels
+  return withCodexModes(levels, effortsOf(findModel(models, thread.model)))
+}
+
 function capitalize(value: string): string {
   return value.charAt(0).toUpperCase() + value.slice(1)
 }
@@ -336,13 +352,13 @@ export function effortFor(
   wanted: string | null,
   customEffortLevels?: readonly string[],
 ): string | null {
-  if (!model) {
-    if (customEffortLevels === undefined) return wanted
+  if (customEffortLevels !== undefined) {
     if (customEffortLevels.length === 0) return null
     const carried = wanted ? carriedEffort(customEffortLevels, wanted) : null
     return carried ?? (customEffortLevels.includes('medium') ? 'medium' : customEffortLevels[0]!)
   }
-  const supported = model.supportedReasoningEfforts.map((e) => e.reasoningEffort)
+  if (!model) return wanted
+  const supported = effortsOf(model)
   const carried = wanted ? carriedEffort(supported, wanted) : null
   return carried ?? model.defaultReasoningEffort ?? null
 }
@@ -602,9 +618,9 @@ export function buildConfig(
     },
   ]
   const efforts = current?.supportedReasoningEfforts ?? []
-  if (efforts.length > 0 && settings.effort) {
+  if (customEffortLevels === undefined && efforts.length > 0 && settings.effort) {
     options.push(buildEffortOption(current!, settings.effort))
-  } else if (!current && customEffortLevels && customEffortLevels.length > 0) {
+  } else if (customEffortLevels && customEffortLevels.length > 0) {
     const resolvedEffort =
       (settings.effort ? carriedEffort(customEffortLevels, settings.effort) : null) ??
       (customEffortLevels.includes('medium') ? 'medium' : customEffortLevels[0]!)
@@ -651,9 +667,9 @@ export function applyOption(
       const model = findModel(models, settings.model)
       const supported =
         typeof value === 'string' &&
-        (model
-          ? model.supportedReasoningEfforts.some((e) => e.reasoningEffort === value)
-          : !customEffortLevels || customEffortLevels.includes(value))
+        (customEffortLevels !== undefined
+          ? customEffortLevels.includes(value)
+          : !model || effortsOf(model).includes(value))
       if (!supported) throw new ConfigValueError(optionId, value)
       return { ...settings, effort: value as string }
     }

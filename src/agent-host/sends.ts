@@ -2,6 +2,7 @@
 // often it is sent again: over a dropped connection, and after this host restarts.
 
 import path from 'node:path'
+import { HostError } from './errors'
 import { JsonFile, type LogFn } from './storage'
 
 /** A draft waits in its composer for days before it is sent again. */
@@ -19,6 +20,8 @@ interface SentRecord {
   scope: string
   id: string
   answer: SendAnswer
+  binding?: string
+  pending?: true
   at: number
 }
 
@@ -29,13 +32,16 @@ export interface SendsFile {
 
 function isSentRecord(value: unknown): value is SentRecord {
   if (typeof value !== 'object' || value === null) return false
-  const { scope, id, answer, at } = value as Record<string, unknown>
+  const { scope, id, answer, at, binding, pending } = value as Record<string, unknown>
   return (
     typeof scope === 'string' &&
     typeof id === 'string' &&
     scope.length <= ID_CHARS &&
     id.length <= ID_CHARS &&
     (answer === null || typeof answer === 'string') &&
+    (binding === undefined || (typeof binding === 'string' && /^[a-f0-9]{64}$/.test(binding))) &&
+    (pending === undefined ||
+      (pending === true && typeof binding === 'string' && answer === null)) &&
     typeof at === 'number' &&
     Number.isFinite(at)
   )
@@ -64,7 +70,7 @@ export function sendsFile(userDataPath: string, log: LogFn): JsonFile<SendsFile>
 const keyOf = (scope: string, id: string): string => JSON.stringify([scope, id])
 
 export class Sends {
-  private readonly running = new Map<string, Promise<SendAnswer>>()
+  private readonly running = new Map<string, { result: Promise<SendAnswer>; binding?: string }>()
   /** The oldest first. */
   private readonly sent = new Map<string, SentRecord>()
 
@@ -93,26 +99,77 @@ export class Sends {
     scope: string,
     id: string | undefined,
     send: () => Promise<SendAnswer>,
+    binding?: string,
+    checkpoint?: (answer: SendAnswer) => Promise<void>,
   ): Promise<SendAnswer> {
     if (id === undefined) return send()
     const key = keyOf(scope, id)
     this.prune()
     const before = this.sent.get(key)
-    if (before) return before.answer
     const running = this.running.get(key)
-    if (running) return running
-    const run = send().then((answer) => {
-      this.sent.set(key, { scope, id, answer, at: this.now() })
-      this.prune()
-      this.save()
-      return answer
-    })
-    this.running.set(key, run)
+    const existing = before ?? running
+    if (existing && binding !== existing.binding)
+      throw new HostError('conflict', 'This message id was used for another delivery.')
+    if (running) return running.result
+    if (before?.pending)
+      throw new HostError(
+        'conflict',
+        'The host restarted during delivery. Check this conversation before sending again.',
+      )
+    if (before) return before.answer
+    const run = this.deliver(key, scope, id, send, binding, checkpoint)
+    this.running.set(key, { result: run, binding })
     try {
       return await run
     } finally {
       this.running.delete(key)
     }
+  }
+
+  /** Only payload-bound sends have an effect that must be fenced across host restarts.
+   * The event body stays in the session store. This ledger contains no prompt text. */
+  private async deliver(
+    key: string,
+    scope: string,
+    id: string,
+    send: () => Promise<SendAnswer>,
+    binding?: string,
+    checkpoint?: (answer: SendAnswer) => Promise<void>,
+  ): Promise<SendAnswer> {
+    if (binding) {
+      this.sent.set(key, { scope, id, binding, answer: null, at: this.now(), pending: true })
+      this.save()
+      if (this.file && !(await this.file.flushWritten())) {
+        this.sent.delete(key)
+        this.save()
+        throw new HostError(
+          'unavailable',
+          'Could not save this message before delivery. Try again.',
+        )
+      }
+    }
+    let answer: SendAnswer
+    try {
+      answer = await send()
+    } catch (error) {
+      if (binding) {
+        this.sent.delete(key)
+        this.save()
+        await this.file?.flush()
+      }
+      throw error
+    }
+    if (checkpoint) await checkpoint(answer)
+    if (binding) this.sent.delete(key)
+    this.sent.set(key, { scope, id, answer, ...(binding ? { binding } : {}), at: this.now() })
+    this.prune()
+    this.save()
+    if (binding && this.file && !(await this.file.flushWritten()))
+      throw new HostError(
+        'unavailable',
+        'The delivery receipt is unconfirmed. Check the conversation before sending again.',
+      )
+    return answer
   }
 
   /**
@@ -126,14 +183,22 @@ export class Sends {
     again: (answer: SendAnswer) => T | Promise<T>,
     answerOf: (result: T) => SendAnswer = () => null,
     kept: (answer: SendAnswer) => boolean = () => true,
+    binding?: string,
+    checkpoint?: (answer: SendAnswer) => Promise<void>,
   ): Promise<T> {
     const before = id === undefined ? undefined : this.sent.get(keyOf(scope, id))
-    if (before && !kept(before.answer)) this.sent.delete(keyOf(scope, id!))
+    if (before && !before.pending && !kept(before.answer)) this.sent.delete(keyOf(scope, id!))
     let made: { result: T } | undefined
-    const answer = await this.once(scope, id, async () => {
-      made = { result: await send() }
-      return answerOf(made.result)
-    })
+    const answer = await this.once(
+      scope,
+      id,
+      async () => {
+        made = { result: await send() }
+        return answerOf(made.result)
+      },
+      binding,
+      checkpoint,
+    )
     return made ? made.result : again(answer)
   }
 
@@ -148,19 +213,28 @@ export class Sends {
     scope: string,
     id: string | undefined,
     send: () => Promise<unknown>,
+    binding?: string,
+    checkpoint?: () => Promise<void>,
   ): Promise<void> {
-    await this.once(scope, id, async () => {
-      await send()
-      return null
-    })
+    await this.once(
+      scope,
+      id,
+      async () => {
+        await send()
+        return null
+      },
+      binding,
+      checkpoint,
+    )
   }
 
   /** Whether the send ran, once one that runs now is through. */
   async ran(scope: string, id: string): Promise<boolean> {
     const key = keyOf(scope, id)
     this.prune()
-    if (this.sent.has(key)) return true
-    const running = this.running.get(key)
+    const before = this.sent.get(key)
+    if (before && !before.pending) return true
+    const running = this.running.get(key)?.result
     return running
       ? running.then(
           () => true,
@@ -180,9 +254,10 @@ export class Sends {
   ): Promise<{ sent: boolean; pending?: true }> {
     const key = keyOf(scope, id)
     this.prune()
-    if (this.sent.has(key)) return { sent: true }
-    const running = this.running.get(key)
-    if (!running) return { sent: false }
+    const before = this.sent.get(key)
+    if (before && !before.pending) return { sent: true }
+    const running = this.running.get(key)?.result
+    if (!running) return before?.pending ? { sent: false, pending: true } : { sent: false }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       return await Promise.race([
@@ -213,7 +288,7 @@ export class Sends {
     const oldest = this.now() - SENDS_KEPT_MS
     for (const [key, record] of this.sent) {
       if (record.at >= oldest && this.sent.size <= SENDS_KEPT_MAX) break
-      this.sent.delete(key)
+      if (!this.running.has(key)) this.sent.delete(key)
     }
   }
 

@@ -199,6 +199,7 @@ describe('Daemon Hosts.runBotRemoteCall', () => {
         case 'sessions.deleteBotWork':
         case 'bots.detachSession':
         case 'sessions.toolStop':
+        case 'bots.peer':
         case 'bots.moveIn':
           remote.send({ type: 'response', id: msg.id, result: null })
           return
@@ -279,6 +280,7 @@ describe('Daemon Hosts.runBotRemoteCall', () => {
     const allCalls: Record<BotRemoteCall['kind'], BotRemoteCall> = {
       account_context: { kind: 'account_context' },
       list_targets: { kind: 'list_targets' },
+      peer: { kind: 'peer', hostId: HOST_ONLINE, action: { kind: 'info', botId: 'bot-abcdef' } },
       dispatch_session: {
         kind: 'dispatch_session',
         hostId: HOST_ONLINE,
@@ -376,7 +378,7 @@ describe('Daemon Hosts.runBotRemoteCall', () => {
     }
 
     const kinds = Object.keys(allCalls) as BotRemoteCall['kind'][]
-    expect(kinds).toHaveLength(17)
+    expect(kinds).toHaveLength(18)
 
     for (const kind of kinds) {
       const answer = await hosts.runBotRemoteCall(allCalls[kind])

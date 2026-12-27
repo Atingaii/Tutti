@@ -27,6 +27,7 @@ export const BOT_SIDEBAR_DENSITIES: readonly BotSidebarDensity[] = [
 export type BotMenuItem =
   | 'newChat'
   | 'dailyBot'
+  | 'pin'
   | 'edit'
   | 'toggleChats'
   | 'rowSize'
@@ -51,7 +52,7 @@ export interface BotMenuContext {
  */
 export function botMenuGroups(ctx: BotMenuContext): BotMenuItem[][] {
   const groups: BotMenuItem[][] = [
-    ['newChat', ...(ctx.dailyBot ? (['dailyBot'] as const) : []), 'edit'],
+    ['newChat', 'pin', ...(ctx.dailyBot ? (['dailyBot'] as const) : []), 'edit'],
     [...(ctx.hasMultipleChats ? (['toggleChats'] as const) : []), 'rowSize'],
     [...(ctx.revealable ? (['showInFileManager'] as const) : []), 'export'],
     ['togglePause', 'delete'],
@@ -76,6 +77,7 @@ export function isBotMenuItemDisabled(
       return ctx.away
     case 'dailyBot':
       return ctx.away && ctx.dailyBot !== 'clear'
+    case 'pin':
     case 'edit':
     case 'toggleChats':
     case 'rowSize':

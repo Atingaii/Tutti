@@ -1,3 +1,4 @@
+import { hasListedLevels, withCodexModes } from './codex-modes'
 // 按智能体与按会话选用纯静态模型服务商的共享契约与兼容规则。
 // 仅直连上游（或用户自用的本地反代如 Magpie / CLIProxy），不包含内置本地网关概念。
 
@@ -616,6 +617,7 @@ const CODEX_EFFORT_LEVELS: readonly string[] = [
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ]
 const CODEX_DEFAULT_EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh']
 const CLAUDE_EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -742,15 +744,19 @@ export function providerModelEffortLevels(
  */
 export function buildProviderEffortOption(
   harnessId: HarnessId,
-  model?: Pick<ProviderModel, 'id' | 'reasoning' | 'reasoningLevels'> | null,
+  model?: Pick<ProviderModel, 'id' | 'reasoning' | 'reasoningLevels' | 'userModified'> &
+    Partial<Pick<ProviderModel, 'source'>> | null,
   currentValue?: string | null,
   protocol?: ProviderProtocol,
+  own?: readonly string[],
 ): ConfigOption | null {
   if (harnessId === 'deepseek' && protocol && protocol !== 'chat' && protocol !== 'responses')
     return null
   const optionId = providerEffortOptionId(harnessId)
   if (!optionId) return null
-  const levels = providerModelEffortLevels(harnessId, model)
+  const listed = providerModelEffortLevels(harnessId, model)
+  const levels = harnessId === 'codex' && own && hasListedLevels(model)
+    ? withCodexModes(listed, own) : listed
   if (levels.length === 0) return null
   const carried = currentValue ? carriedEffort(levels, currentValue) : null
   const value = carried ?? (levels.includes('medium') ? 'medium' : levels[0]!)

@@ -137,6 +137,8 @@ export function stripProxyEnv(env: Env): Env {
 }
 
 export interface ApplyProxyOptions {
+  /** Non-agent shells keep the exact names and overrides inherited from the user's shell. */
+  preserveShellCase?: boolean
   /** Active self-hosted relay URL whose hostname/IP should automatically bypass the proxy. */
   ownRelayUrl?: string | null
   /** Additional hostnames or IPs to merge into NO_PROXY when a proxy is active. */
@@ -252,6 +254,20 @@ export function ensureLoopbackNoProxy(
   return out
 }
 
+function environmentProxy(env: Env, platform: Platform, extra: readonly string[]): Env {
+  const inherited = ensureLoopbackNoProxy(env, platform, extra)
+  if (platform === 'win32' || !hasProxyEnv(inherited)) return inherited
+  // Some POSIX clients only read one case. Preserve explicit conflicts, even an empty override.
+  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY']) {
+    const lower = name.toLowerCase()
+    const value = inherited[name] ?? inherited[lower]
+    if (!value || !/^https?:\/\//i.test(value)) continue
+    inherited[name] ??= value
+    inherited[lower] ??= value
+  }
+  return inherited
+}
+
 function applyCustomProxy(
   env: Env,
   rawUrl: string,
@@ -288,7 +304,10 @@ export function applyProxy(
 ): Env {
   if (proxy.mode === 'off') return stripProxyEnv(env)
   const extra = extraNoProxyHosts(options)
-  if (proxy.mode !== 'custom') return ensureLoopbackNoProxy(env, platform, extra)
+  if (proxy.mode !== 'custom')
+    return options?.preserveShellCase
+      ? ensureLoopbackNoProxy(env, platform, extra)
+      : environmentProxy(env, platform, extra)
   return applyCustomProxy(env, proxy.url, proxy.noProxy, platform, extra)
 }
 
@@ -311,17 +330,7 @@ export function applyAgentProxy(
   if (effective.kind === 'custom') {
     return applyCustomProxy(env, effective.url, effective.noProxy, platform, extra)
   }
-  const inherited = ensureLoopbackNoProxy(env, platform, extra)
-  if (platform === 'win32' || !hasProxyEnv(inherited)) return inherited
-  // Some POSIX clients only read one case. Preserve explicit conflicts, even an empty override.
-  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY']) {
-    const lower = name.toLowerCase()
-    const value = inherited[name] ?? inherited[lower]
-    if (!value || !/^https?:\/\//i.test(value)) continue
-    inherited[name] ??= value
-    inherited[lower] ??= value
-  }
-  return inherited
+  return environmentProxy(env, platform, extra)
 }
 
 /** An agent's own configuration folder, which wins over the same variable from the shell. */
@@ -909,7 +918,7 @@ export class EnvironmentService {
     const proxyOptions = this.ownRelayUrl ? { ownRelayUrl: this.ownRelayUrl } : undefined
     const applied = agentId
       ? applyAgentProxy(base, this.proxy, this.agentProxies[agentId], platform, proxyOptions)
-      : applyProxy(base, this.proxy, platform, proxyOptions)
+      : applyProxy(base, this.proxy, platform, { ...proxyOptions, preserveShellCase: true })
     // Worktrees sit a level deeper than their projects, which passes MAX_PATH sooner on Windows.
     const env = withLongPaths(applied, platform)
     return agentId ? applyConfigFolder(env, this.configFolders[agentId], platform) : env

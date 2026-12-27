@@ -18,6 +18,7 @@ export interface BotDelegationPolicy {
 export const DELEGATION_LIMITS = {
   categories: 12,
   categoryChars: 80,
+  responsibilityChars: 60,
   projects: 24,
   roles: 12,
   concurrent: 6,
@@ -25,6 +26,15 @@ export const DELEGATION_LIMITS = {
 } as const
 
 export interface BotSpecialistView {
+  /** Present only after the new Bot exists on the home host, even if its first job failed. */
+  creation?: {
+    botId: string
+    sessionId: string
+    messageId: string
+    itemId: string
+    handoffId: string
+    status: NonNullable<BotSpecialistView['lastStatus']>
+  }
   id: string
   botId: string
   botName: string
@@ -171,7 +181,10 @@ export function parseDelegationChange(value: unknown): BotDelegationParams | nul
   return null
 }
 
-export function parseSpecialistJob(value: unknown): BotSpecialistJob | null {
+export function parseSpecialistJob(
+  value: unknown,
+  invalid: (reason: string) => null = () => null,
+): BotSpecialistJob | null {
   if (
     !fields(value, [
       'category',
@@ -186,7 +199,7 @@ export function parseSpecialistJob(value: unknown): BotSpecialistJob | null {
       'model',
     ])
   )
-    return null
+    return invalid('Supply one job object with only the documented fields.')
   const {
     category,
     responsibility,
@@ -199,20 +212,35 @@ export function parseSpecialistJob(value: unknown): BotSpecialistJob | null {
     agentId,
     model,
   } = value
+  if (!label(category, DELEGATION_LIMITS.categoryChars))
+    return invalid(
+      'job.category must be a single label up to ' +
+        DELEGATION_LIMITS.categoryChars +
+        ' characters.',
+    )
+  if (!label(responsibility, DELEGATION_LIMITS.responsibilityChars))
+    return invalid(
+      'job.responsibility must be a short, stable role name of at most ' +
+        DELEGATION_LIMITS.responsibilityChars +
+        ' characters. Put instructions in job.task.',
+    )
+  if (!multiline(ownerQuote, 2000))
+    return invalid(
+      'job.ownerQuote must be an exact owner sentence or line of up to 2000 characters.',
+    )
+  if (!multiline(task, 6000)) return invalid('job.task must contain 1 to 6000 characters.')
+  if (!multiline(expected, 1500)) return invalid('job.expected must contain 1 to 1500 characters.')
+  if (scope !== null && !project(scope))
+    return invalid('job.project must be null for non-project work, or a hostId and projectPath.')
+  if (!label(itemId, 256)) return invalid('job.itemId must identify an existing item.')
+  if (!integer(itemRevision, Number.MAX_SAFE_INTEGER))
+    return invalid('job.itemRevision must be the current positive revision from bot_items detail.')
   if (
-    !label(category, DELEGATION_LIMITS.categoryChars) ||
-    !label(responsibility, 60) ||
-    !multiline(ownerQuote, 2000) ||
-    !multiline(task, 6000) ||
-    !multiline(expected, 1500) ||
-    (scope !== null && !project(scope)) ||
-    !label(itemId, 256) ||
-    !integer(itemRevision, Number.MAX_SAFE_INTEGER) ||
     (agentId !== undefined && (!isAgentId(agentId) || harnessOf(agentId) !== 'codex')) ||
     (model !== undefined && !label(model, 512)) ||
     (agentId === undefined) !== (model === undefined)
   )
-    return null
+    return invalid('Supply both a Codex agentId and model, or omit both for a standing grant.')
   return {
     category,
     responsibility,

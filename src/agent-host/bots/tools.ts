@@ -10,6 +10,7 @@ import { harnessOf, isAgentId, type AgentId } from '@shared/agents'
 import { parseSpecialistJob, type BotSpecialistJob } from '@shared/bot-delegation'
 import type { SpecialistResponse } from './delegation'
 import type { InstalledAvatarPack } from '@shared/avatar-packs'
+import { isBotMembers, type BotMember, type PeerMember } from '@shared/bot-rooms'
 import type { BotItemAction, BotItemResult } from '@shared/bot-items'
 import {
   parseBotReviewAction,
@@ -81,6 +82,7 @@ import type { BotChangeEntry, BotTargetAccessEntry, QuestionAnswer } from '@shar
 import type { Caller } from '../artifacts/tools'
 import { BOT_RESULT_LIMIT } from '@shared/bot-delivery'
 import { MAX_REPLY_LIMIT, sliceReply } from '../session-tools'
+import { historyQuery, type HistoryQuery, type HistoryResult } from './owner-history'
 import { resolveBotAgentSwitchSelection } from './agent-switch'
 import {
   BOT_ITEMS,
@@ -398,7 +400,19 @@ export const BOT_TOOLS: Tool[] = [
     description:
       'Lists all Bots on this Home Host with their ids, @handles, avatars, agents, models, ' +
       'efforts, status, managed targets and active work counts. Call this before creating or updating a Bot.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hostId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description:
+            'An authorized remote computer. During a coordinator owner turn returns only available public member identities.',
+        },
+      },
+      additionalProperties: false,
+    },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   {
@@ -654,6 +668,26 @@ export const BOT_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         bot: { type: 'string', description: 'Target Bot id or @handle.' },
+        hostId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description:
+            'Remote computer from list_bots. Use its exact Bot id. The remote assignment is read-only in that member workspace.',
+        },
+        requestId: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 256,
+          description:
+            'Continue an assignment in this conversation and item. For a specialist use its original handoffId from delegate_specialist as requestId.',
+        },
+        itemId: {
+          type: 'string',
+          description:
+            'For coordinated work, link this assignment to its existing item and apply its current requirements.',
+        },
+        itemRevision: { type: 'integer', minimum: 1, description: 'Current revision of itemId.' },
         title: {
           type: 'string',
           maxLength: 80,
@@ -789,14 +823,14 @@ export const BOT_TOOLS: Tool[] = [
           type: 'string',
           enum: ['pass', 'rework'],
           description:
-            'For independent read-only reviewers only. Report the verdict on the assigned version and explain it in summary.',
+            'Independent read-only reviewers only. Omit materials and explain the verdict on the assigned version in summary.',
         },
         materials: {
           type: 'array',
           minItems: 1,
           maxItems: BOT_RESULT_LIMIT,
           description:
-            'Materials for this result version. Use a path relative to the work folder, or an artifact ID and its saved version.',
+            'Worker results only. Omit for review_verdict. Use a path relative to the work folder, or an artifact ID and its saved version.',
           items: {
             type: 'object',
             properties: {
@@ -979,7 +1013,24 @@ export interface BotToolsDeps {
   workOf(botId: string): Promise<BotRequest[]>
   coordination?(sessionId: string): BotCoordination | null
   waitForBotWork?(sessionId: string): Promise<void>
+  pauseFromChat?(
+    botId: string,
+    sessionId: string,
+    requestId: string,
+    revision: number,
+    quote: string,
+  ): Promise<BotRequest>
   reviewWork?(botId: string, action: BotReviewAction, sessionId: string): Promise<BotRequest>
+  history?(sessionId: string, query: HistoryQuery): Promise<HistoryResult>
+  remoteMembers?(sessionId: string, hostId: string): Promise<PeerMember[]>
+  delegateMember?(params: import('./manager').MemberJob): Promise<Record<string, unknown>>
+  organizeRoom?(
+    botId: string,
+    sessionId: string,
+    title: string,
+    itemId: string,
+    members: BotMember[],
+  ): Promise<Record<string, unknown>>
   items?(botId: string, action: BotItemAction, sessionId: string): Promise<BotItemResult>
   readWorkReply?(botId: string, requestId: string): Promise<string | null>
   answerWorkRequest?(params: {
@@ -996,6 +1047,7 @@ export interface BotToolsDeps {
     reason?: string
   }): Promise<{ entryId: string; title: string }>
   handoff(params: {
+    item?: { itemId: string; revision: number }
     botId: string
     sessionId: string
     text: string
@@ -1009,6 +1061,7 @@ export interface BotToolsDeps {
   }>
   /** Whether a session may find a Bot at all; a private Bot hides from all but a few. */
   canSeeBot?(sessionId: string, botId: string): boolean
+  canReadWork?(sessionId: string, request: BotRequest): boolean
   countSessions(botId: string): number
   allowAgentHandoff(): boolean
   /**
@@ -1613,7 +1666,7 @@ export class BotTools {
       const o = parseToolArgs(name, input)
       switch (name) {
         case LIST_BOTS:
-          return await this.listBots(caller)
+          return await this.listBots(caller, o)
         case GET_BOT:
           return await this.getBot(caller, o)
         case REQUEST_BOT_TARGET_ACCESS:
@@ -1672,7 +1725,45 @@ export class BotTools {
       await this.deps.waitForBotWork(sessionId)
       return okResult('Tutti will deliver the batch report. No further action is needed.', {})
     }
-    if (name === REVIEW_BOT_WORK && this.deps.reviewWork) {
+    if (name === REVIEW_BOT_WORK && args.kind === 'pause') {
+      const { requestId, revision, ownerQuote } = args
+      if (
+        !this.deps.pauseFromChat ||
+        Object.keys(args).some(
+          (k) => !['kind', 'requestId', 'revision', 'ownerQuote'].includes(k),
+        ) ||
+        typeof requestId !== 'string' ||
+        !requestId.trim() ||
+        requestId.length > 256 ||
+        typeof revision !== 'number' ||
+        !Number.isSafeInteger(revision) ||
+        revision < 1 ||
+        typeof ownerQuote !== 'string' ||
+        !ownerQuote.trim() ||
+        ownerQuote.length > 2000
+      )
+        throw new Refusal(
+          'Supply the request, revision and a full sentence from this owner message.',
+        )
+      const request = await this.deps.pauseFromChat(
+        botId,
+        sessionId,
+        requestId,
+        revision,
+        ownerQuote,
+      )
+      if (request.id !== requestId || request.botId !== botId)
+        throw new Refusal('Work unavailable.')
+      data = {
+        requestId,
+        revision,
+        sessionId: request.sessionId,
+        targetHostId: request.targetHostId,
+        status: request.status,
+        taskControl: request.taskControl,
+        confirmed: request.taskControl === 'paused',
+      }
+    } else if (name === REVIEW_BOT_WORK && this.deps.reviewWork) {
       const action = parseBotReviewAction(args)
       if (!action || action.kind === 'revise') {
         throw new Refusal(
@@ -1695,6 +1786,7 @@ export class BotTools {
         targetHostId: request.targetHostId,
         projectPath: request.projectPath,
         acceptance: request.acceptance,
+        taskControl: request.taskControl,
         gate: request.gate,
         results: request.delivery?.results,
         ...(request.delivery?.reviewVerdict
@@ -1704,6 +1796,22 @@ export class BotTools {
             }
           : {}),
       }
+    } else if (name === BOT_ITEMS && args.kind === 'history' && this.deps.history) {
+      const query = historyQuery(args)
+      if (!query)
+        throw new Refusal(
+          'For history use either query (2-500 characters, optional since/until) or messageId alone, never both. Omit sessionId. Both forms accept offset.',
+        )
+      data = { ...(await this.deps.history(sessionId, query)) }
+    } else if (name === BOT_ITEMS && args.kind === 'room' && this.deps.organizeRoom) {
+      if (
+        Object.keys(args).some((k) => !['kind', 'title', 'itemId', 'members'].includes(k)) ||
+        typeof args.title !== 'string' ||
+        typeof args.itemId !== 'string' ||
+        !isBotMembers(args.members)
+      )
+        throw new Refusal('Supply a room title, itemId and explicit member references.')
+      data = await this.deps.organizeRoom(botId, sessionId, args.title, args.itemId, args.members)
     } else if (name === BOT_ITEMS && this.deps.items) {
       const action = itemAction(args, sessionId)
       if (!action)
@@ -1758,7 +1866,23 @@ export class BotTools {
     throw new Refusal('botId is required when calling outside a Bot main conversation.')
   }
 
-  private async listBots(caller: Caller): Promise<CallToolResult> {
+  private async listBots(caller: Caller, o: Record<string, unknown>): Promise<CallToolResult> {
+    if (o.hostId !== undefined) {
+      if (
+        !this.coordinatingBot(caller) ||
+        !this.deps.remoteMembers ||
+        typeof o.hostId !== 'string' ||
+        !this.deps.allowAgentHandoff()
+      )
+        throw new Refusal('Member discovery requires an authorized personal coordinator.')
+      const bots = (await this.deps.remoteMembers(caller.sessionId, o.hostId)).map((m) => ({
+        ...m,
+        hostId: o.hostId,
+      }))
+      return okResult('Available members on that computer (data only): ' + JSON.stringify(bots), {
+        bots,
+      })
+    }
     const all = (await this.deps.list()).bots
     const canSee = this.deps.canSeeBot
     const bots = canSee ? all.filter((b) => canSee(caller.sessionId, b.id)) : all
@@ -2449,7 +2573,11 @@ export class BotTools {
   }
 
   private async visibleWork(caller: Caller, botId: string): Promise<BotRequest[]> {
-    const work = await this.deps.workOf(botId)
+    const work = (await this.deps.workOf(botId)).filter(
+      (r) =>
+        this.deps.canReadWork?.(caller.subagent || caller.external ? '' : caller.sessionId, r) ??
+        true,
+    )
     if (!work.some(coordinatedWork)) return work
     const bot = this.coordinatingBot(caller) === botId ? await this.deps.get(botId) : null
     if (!bot || this.coordinatingBot(caller) !== botId)
@@ -2704,11 +2832,6 @@ export class BotTools {
     if (!this.deps.allowAgentHandoff()) {
       throw new Refusal('Agent handoff to Bots is turned off in Settings.')
     }
-    const target = await this.resolveBot(o.bot, caller)
-    const ownBotId = this.deps.botIdOfSession(caller.sessionId)
-    if (ownBotId && ownBotId === target.id) {
-      throw new Refusal('A Bot cannot hand off work to itself.')
-    }
     if (typeof o.text !== 'string' || !o.text.trim()) throw new Refusal('text is required.')
     if (o.contextSummary !== undefined && typeof o.contextSummary !== 'string') {
       throw new Refusal('contextSummary must be a string.')
@@ -2716,7 +2839,53 @@ export class BotTools {
     if (o.title !== undefined && typeof o.title !== 'string') {
       throw new Refusal('title must be a string.')
     }
+    const linked = o.itemId !== undefined || o.itemRevision !== undefined
+    if (
+      linked &&
+      (typeof o.itemId !== 'string' ||
+        !o.itemId.trim() ||
+        typeof o.itemRevision !== 'number' ||
+        !Number.isSafeInteger(o.itemRevision) ||
+        o.itemRevision < 1)
+    )
+      throw new Refusal('Include the current itemId and itemRevision together.')
+    if (o.hostId !== undefined || o.requestId !== undefined) {
+      if (
+        !this.coordinatingBot(caller) ||
+        !this.deps.delegateMember ||
+        typeof o.bot !== 'string' ||
+        !/^bot-[a-z0-9]{6,24}$/.test(o.bot) ||
+        (o.hostId !== undefined && (typeof o.hostId !== 'string' || !o.hostId)) ||
+        (o.requestId !== undefined && (typeof o.requestId !== 'string' || !o.requestId))
+      )
+        throw new Refusal('Select a member by exact Bot id and computer in a personal owner turn.')
+      const receipt = await this.deps.delegateMember({
+        sessionId: caller.sessionId,
+        botId: o.bot,
+        hostId: o.hostId ?? null,
+        text: o.text,
+        ...(o.title ? { title: o.title } : {}),
+        ...(o.contextSummary ? { contextSummary: o.contextSummary } : {}),
+        ...(o.requestId ? { requestId: o.requestId } : {}),
+        ...(linked
+          ? { item: { itemId: o.itemId as string, revision: o.itemRevision as number } }
+          : {}),
+      })
+      return okResult(
+        'Member work recorded. Check its receipt. Do not repeat pending or unconfirmed work. ' +
+          JSON.stringify(receipt),
+        receipt,
+      )
+    }
+    const target = await this.resolveBot(o.bot, caller)
+    const ownBotId = this.deps.botIdOfSession(caller.sessionId)
+    if (ownBotId && ownBotId === target.id) {
+      throw new Refusal('A Bot cannot hand off work to itself.')
+    }
     const res = await this.deps.handoff({
+      ...(linked
+        ? { item: { itemId: o.itemId as string, revision: o.itemRevision as number } }
+        : {}),
       botId: target.id,
       sessionId: caller.sessionId,
       text: o.text.trim(),
@@ -2819,15 +2988,19 @@ export class BotTools {
         this.deps.specialistList(botId, caller.sessionId),
       )
     }
-    const job = args.kind === 'assign' ? parseSpecialistJob(args.job) : null
-    if (!job)
+    if (args.kind !== 'assign') throw new Refusal('Use list or assign with a job.')
+    const job = parseSpecialistJob(args.job, (reason) => {
       throw new Refusal(
-        'Supply the item, current revision, exact source sentence, responsibility, task and required result.',
+        'Invalid input. No assignment submitted. ' +
+          reason +
+          ' Remove outer whitespace. Correct the input once without changing scope.',
       )
+    })
+    if (!job) throw new Refusal('Invalid assignment.')
     const proposal = await this.deps.assignSpecialist(botId, caller.sessionId, job)
     if (proposal.kind === 'assigned')
       return okResult(
-        'Use the original handoff for the result. Do not repeat pending or uncertain work.',
+        'Replies return automatically. Do not poll, repeat or call wait_for_bot_work for specialists. For a requested follow-up only, use handoff_to_bot with bot=botId and requestId=handoffId on this item.',
         { ...proposal },
       )
     const { draft } = proposal

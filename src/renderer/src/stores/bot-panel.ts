@@ -8,11 +8,10 @@ import {
   type BotBrowserButtonState,
   type BotBrowserLayout,
 } from '@shared/bot-open-targets'
-import { botChats } from '@shared/bots'
 import { create } from 'zustand'
 import { markSwarmAutoOpenDismissed } from '@renderer/features/swarm/swarm-store'
 import { readJson, writeJson } from '@renderer/lib/storage'
-import { useBotsStore } from './bots'
+import { shownBotChatSession, useBotsStore } from './bots'
 import {
   botPanel,
   closeBotManage,
@@ -484,10 +483,7 @@ export function activeBotPanel(botId: string): string {
   const botsState = useBotsStore.getState()
   const bot = botsState.byId[botId]
   if (!bot) return botPanel(botId)
-  const openChats = botChats(bot).filter((chat) => !chat.archived)
-  const shownChatId = botsState.chatShown?.[botId] ?? null
-  const activeChat = openChats.find((item) => item.id === shownChatId) ?? openChats[0] ?? null
-  return activeChat?.sessionId ?? bot.mainSessionId ?? botPanel(botId)
+  return shownBotChatSession(botId) ?? bot.mainSessionId ?? botPanel(botId)
 }
 
 /** Opens a task detail in `botId`'s own column and closes any full-sheet overlay. */

@@ -366,7 +366,7 @@ function isOverlayVisible(
   getComputedStyle: (node: SwipeElementLike) => ComputedStyleLike | null,
 ): boolean {
   if (el.getAttribute('aria-hidden') === 'true') return false
-  if (el.closest?.('[inert], [data-closed], [hidden]')) return false
+  if (el.closest?.('[inert], [data-covered], [data-closed], [hidden]')) return false
   if (el.hasAttribute('inert') || el.hasAttribute('data-closed') || el.hasAttribute('hidden')) {
     return false
   }

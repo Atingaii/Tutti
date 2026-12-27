@@ -42,7 +42,13 @@ import { isWeb, menuCollisionPadding } from '@renderer/lib/platform'
 import { useFormattedShortcut } from '@renderer/lib/shortcuts'
 import { cn } from '@renderer/lib/utils'
 import { PLUGIN_REF_LIMITS } from '@shared/plugin-refs'
-import type { BotView } from '@shared/bots'
+import { botChats, type BotView } from '@shared/bots'
+import { memberKey } from '@shared/bot-rooms'
+import { useMembers } from '@renderer/features/bots/room-model'
+import { botHost } from '@renderer/lib/host'
+import { useResolveHostLabel } from '@renderer/stores/hosts'
+import { BotRecipients } from './bot-recipients'
+import { chatDraft, pickRecipient } from './bot-address'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { HostFolderDialog } from '@renderer/features/session/new-session/host-folder-dialog'
 import { parentOf } from '@renderer/features/session/new-session/host-folders'
@@ -72,7 +78,7 @@ import { BrowserAnnotationChips } from './browser-annotation-chips'
 import { HostFilePickerDialog } from './host-file-picker-dialog'
 import { DelegateAgentPickerPopover, DelegateRecipientChip } from './delegate-picker'
 import { setDraftDelegateTarget, type DelegateTarget } from './delegation'
-import { BOT_DRAFT_PREFIX } from './drafts'
+import { BOT_DRAFT_PREFIX, setDraftAddress } from './drafts'
 import { ComposerEditor } from './editor'
 import {
   formatGitHubRefInsertion,
@@ -444,6 +450,12 @@ export const PromptBox = memo(function PromptBox({
 
   const mentionKey = useBoxText(box, (text, caret) => {
     const found = mentionAt(text, caret)
+    if (
+      found &&
+      (/^\s*>/.test(text.slice(text.lastIndexOf('\n', found.start) + 1, found.start)) ||
+        (text.slice(0, found.start).match(/^`{3}|^~{3}/gm)?.length ?? 0) % 2 === 1)
+    )
+      return null
     return found ? `${found.start}:${found.query}` : null
   })
   const mention = useMemo(() => {
@@ -452,7 +464,18 @@ export const PromptBox = memo(function PromptBox({
     return { start: Number(mentionKey.slice(0, colon)), query: mentionKey.slice(colon + 1) }
   }, [mentionKey])
   if (mentionDismissed !== null && mention?.start !== mentionDismissed) setMentionDismissed(null)
-  const shown = mentionShown(mention, mentionDismissed, composition)
+  const [pastedMention, setPastedMention] = useState(false)
+  useLayoutEffect(() => {
+    const root = group.current
+    if (!root) return
+    const typed = (event: InputEvent) => {
+      if (event.inputType === 'insertFromPaste') setPastedMention(true)
+      else if (event.data && /[@＠]/.test(event.data)) setPastedMention(event.data.length !== 1)
+    }
+    root.addEventListener('beforeinput', typed, true)
+    return () => root.removeEventListener('beforeinput', typed, true)
+  }, [])
+  const shown = !pastedMention && mentionShown(mention, mentionDismissed, composition)
 
   // Detect whether this composer is in a Bot chat (either an existing `bot_main` session or an
   // empty Bot composer keyed with `bot:<botId>`).
@@ -469,6 +492,9 @@ export const PromptBox = memo(function PromptBox({
   }, [draft])
   const activeBotId = botId ?? sessionBotId ?? draftBotId
   const inBotChat = activeBotId !== null
+  const { t: tb } = useTranslation('bots')
+  const hostLabel = useResolveHostLabel()
+  const addressable = useMembers(shown && activeBotId ? activeBotId : '')
 
   // Tracks active "Reference files" browse mode and current drilled-in folder for this `@` trigger.
   const [browseScope, setBrowseScope] = useState<MentionBrowseScope | null>(null)
@@ -553,18 +579,56 @@ export const PromptBox = memo(function PromptBox({
     [grantedSessions.rows],
   )
   const botsById = useBotsStore((s) => (shown && !fileBrowseMode ? s.byId : null))
+  const chair = activeBotId ? botsById?.[activeBotId] : undefined
+  const addressChat = useMemo(
+    () =>
+      chair
+        ? botChats(chair).find(
+            (c) => chatDraft(chair, c) === draft && !c.archived && c.kind !== 'channel',
+          )
+        : undefined,
+    [chair, draft],
+  )
+  const choices = useMemo(
+    () =>
+      new Map(
+        [...addressable.values()]
+          .filter(
+            (c) =>
+              c.allowed &&
+              (!addressChat?.room ||
+                addressChat.room.members.some((m) => memberKey(m) === memberKey(c.member))),
+          )
+          .map((c) => [c.bot.id, c.member]),
+      ),
+    [addressable, addressChat],
+  )
   const botRows = useMemo<BotMentionRow[]>(() => {
     if (!shown || !mention || fileBrowseMode || !botsById) return []
     const q = mention.query.trim().toLowerCase()
     const limit = q === '' && projectSessionRows.length > 0 ? 4 : 6
     return sortedBots(botsById)
       .filter((b) => {
-        if (activeBotId && b.id === activeBotId) return false
+        if (activeBotId && b.id === activeBotId)
+          return (
+            !!addressChat?.room && !!q && (b.handle.includes(q) || b.name.toLowerCase().includes(q))
+          )
+        if (activeBotId && (!addressChat || !choices.has(b.id) || chair?.specialistOf)) return false
         return !q || b.handle.includes(q) || b.name.toLowerCase().includes(q)
       })
       .slice(0, limit)
       .map((bot) => ({ kind: 'bot', bot }))
-  }, [shown, mention, fileBrowseMode, botsById, activeBotId, projectSessionRows.length])
+  }, [
+    shown,
+    mention,
+    fileBrowseMode,
+    botsById,
+    activeBotId,
+    addressChat,
+    choices,
+    chair,
+    projectSessionRows.length,
+  ])
   const files = useMentionList(
     draft,
     projectPath,
@@ -882,6 +946,22 @@ export const PromptBox = memo(function PromptBox({
   const chooseBot = (row: BotMentionRow) => {
     if (!mention) return
     if (mention.start === 0) setDraftDelegateTarget(draft, null)
+    if (activeBotId) {
+      if (!chair || !addressChat) return
+      const target = choices.get(row.bot.id)
+      if (target) {
+        if (!pickRecipient(chair, addressChat, target)) return
+      } else if (row.bot.id === chair.id) {
+        setDraftAddress(draft, undefined)
+      } else return
+      const start = mention.start
+      update(
+        source.text.slice(0, start) + source.text.slice(start + 1 + mention.query.length),
+        start,
+      )
+      requestAnimationFrame(() => box.focus())
+      return
+    }
     const next = replaceMention(source.text, mention, row.bot.handle)
     update(next.text, next.caret)
   }
@@ -1272,9 +1352,18 @@ export const PromptBox = memo(function PromptBox({
 
   return (
     <>
-      <div ref={group} className="tutti-prompt" data-disabled={disabled || undefined}>
+      <div
+        ref={group}
+        className="tutti-prompt"
+        data-disabled={disabled || undefined}
+        onPasteCapture={() => setPastedMention(true)}
+        onKeyDownCapture={(e) => {
+          if (e.key === '@' || e.key === '＠') setPastedMention(false)
+        }}
+      >
         <ResizeGrip editor={editor} />
         {top}
+        {inBotChat && <BotRecipients draft={draft} />}
         <DelegateRecipientChip
           draft={draft}
           hostId={hostId}
@@ -1505,7 +1594,9 @@ export const PromptBox = memo(function PromptBox({
                           id={`${listId}-bots`}
                           className="flex h-6.5 shrink-0 items-center justify-between gap-2 px-2 text-small font-medium text-tertiary"
                         >
-                          <span className="shrink-0">{t('mentions.bots')}</span>
+                          <span className="shrink-0">
+                            {inBotChat ? tb('rooms.toBot') : t('mentions.bots')}
+                          </span>
                           {showBotDirectHint && (
                             <span className="min-w-0 truncate text-caption font-normal text-tertiary">
                               {t('mentions.botsDirectHint')}
@@ -1539,6 +1630,13 @@ export const PromptBox = memo(function PromptBox({
                               <span className="shrink-0 font-mono text-hint text-tertiary">
                                 @{row.bot.handle}
                               </span>
+                              {inBotChat && (
+                                <span className="ms-auto truncate text-hint text-tertiary">
+                                  {row.bot.id === activeBotId
+                                    ? tb('rooms.chair')
+                                    : hostLabel(botHost(row.bot.id))}
+                                </span>
+                              )}
                             </div>
                           )
                         })}

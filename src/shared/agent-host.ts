@@ -2542,7 +2542,10 @@ export interface HostContract extends CardContract {
    * Reports which Bot workbench this port currently shows (null when viewing another page), and
    * which of its chats by session ID (the main chat when absent).
    */
-  'bots.show': { params: { botId: string | null; chatSessionId?: string | null }; result: void }
+  'bots.show': {
+    params: { botId: string | null; chatSessionId?: string | null }
+    result: void | import('./bots').BotReturnChanges
+  }
   'bots.create': { params: BotDraft; result: BotView }
   'bots.update': { params: { botId: string; changes: BotChanges }; result: BotView }
   /**
@@ -2567,6 +2570,18 @@ export interface HostContract extends CardContract {
   }
   'bots.resetMain': { params: { botId: string }; result: BotView }
   /** Opens a new chat beside the main one, or the empty one already open. */
+  'bots.address': {
+    params: import('./bot-rooms').BotAddress
+    result: { sessionId: string; bot: BotView }
+  }
+  'bots.peer': {
+    params: import('./bot-rooms').BotPeerAction
+    result: import('./bot-rooms').BotPeerReply
+  }
+  'bots.room': {
+    params: { botId: string; action: import('./bot-rooms').BotRoomAction }
+    result: { chatId: string; bot: BotView }
+  }
   'bots.newChat': { params: { botId: string }; result: { chatId: string; bot: BotView } }
   /** Sends the user's message into one of a Bot's chats; the first one can pick its agent. */
   'bots.sendChat': {
@@ -4819,6 +4834,9 @@ export const HOST_METHODS = [
   'bots.setPaused',
   'bots.sendMain',
   'bots.resetMain',
+  'bots.address',
+  'bots.peer',
+  'bots.room',
   'bots.newChat',
   'bots.sendChat',
   'bots.archiveChat',

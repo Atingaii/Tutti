@@ -12,6 +12,7 @@
     "cancelled": "Cancelled"
   },
   "drawing": {
+    "refused": "The request did not pass the content check",
     "timedOut": "The image request timed out",
     "network": "Could not connect to the image service",
     "credits": "Not enough credits",
@@ -800,6 +801,8 @@
     "activity": {
       "waiting": "{{count}} waiting",
       "running": "{{count}} running",
+      "subagentsRunning_one": "{{count}} sub-agent running",
+      "subagentsRunning_other": "{{count}} sub-agents running",
       "active": "{{count}} active",
       "background": "{{count}} in background",
       "error": "{{count}} failed"
@@ -851,6 +854,8 @@
       "rowCostEstimated": "{{cost}} (estimated from built-in price list)",
       "rowCostEstimatedPartial": "{{cost}} (estimated from built-in price list; excludes unpriced turns)",
       "rowUnavailable": "Usage data unavailable for this session",
+      "rowContext": "Context usage · {{used}} of {{size}} tokens",
+      "contextShort": "{{percent}}% context",
       "rowLoadFailed": "Could not load usage data for this session",
       "loadingRow": "Loading usage data…",
       "rowTokensDetail": "{{total}} tokens (In {{input}} · Out {{output}})",

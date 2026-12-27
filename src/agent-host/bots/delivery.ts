@@ -88,6 +88,8 @@ export function parseDeliveryReport(o: Record<string, unknown>): BotDeliveryRepo
     o.review_verdict !== 'rework'
   )
     return 'review_verdict must be pass or rework.'
+  if (o.materials !== undefined && o.review_verdict !== undefined)
+    return 'Omit materials when reporting a review_verdict. Describe the evidence in summary.'
   if (o.materials !== undefined) {
     if (!Array.isArray(o.materials) || !o.materials.length || o.materials.length > BOT_RESULT_LIMIT)
       return `Report between 1 and ${BOT_RESULT_LIMIT} materials.`
@@ -179,6 +181,7 @@ export function deliveryFromReport(
     removed: change?.removed ?? previous?.removed ?? null,
     files: change?.files ?? previous?.files ?? null,
     ...(previous?.held ? { held: true as const } : {}),
+    ...(previous?.itemHold ? { itemHold: true as const } : {}),
     ...(choice ? { choice } : {}),
     ...(cleanedAt !== undefined ? { cleanedAt } : {}),
     ...(empty ? { empty: true as const } : {}),
@@ -300,6 +303,13 @@ export function deliveryNextText(delivery: BotDelivery): string {
       'your turn with a short note; the user picks what happens from the delivery card.'
     )
   }
+  if (delivery.held || delivery.itemHold) {
+    return (
+      'Recorded. The merge is on hold. Please do not merge or retry a merge. ' +
+      'Only finish previously authorized steps before the merge. Report any failed step ' +
+      'with report_delivery, leave the worktree in place and stop.'
+    )
+  }
   const failed = botDeliveryStuck(delivery)
   if (failed?.failed) {
     return (
@@ -308,15 +318,11 @@ export function deliveryNextText(delivery: BotDelivery): string {
       'short note on what failed.'
     )
   }
-  const hold = delivery.held
-    ? ' The user asked you to hold before merging: do not merge; stop once the steps before the merge are done.'
-    : ''
   return (
     'Recorded. Now deliver as the rule says, with git and gh, within your level. Call ' +
     'report_delivery again with the same summary and checks each time a step moves (running, ' +
     'done or failed), with the pull request number once it is open. Tutti removes the worktree ' +
-    'itself after the merge; do not remove it.' +
-    hold
+    'itself after the merge; do not remove it.'
   )
 }
 

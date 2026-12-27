@@ -29,7 +29,7 @@ const WATCH: MutationObserverInit = {
  */
 export function attachGlideFill(container: HTMLElement, options: GlideFillOptions): () => void {
   const fill = document.createElement('span')
-  fill.className = 'kettu-glide-fill'
+  fill.className = 'tutti-glide-fill'
   fill.setAttribute('aria-hidden', 'true')
   container.append(fill)
   container.setAttribute('data-glide-fill', '')
@@ -53,11 +53,15 @@ export function attachGlideFill(container: HTMLElement, options: GlideFillOption
   const place = (target: Element | null, pointing: boolean) => {
     if (!target?.isConnected) {
       mark(null, pointing, false)
+      // A translated child still extends the scrollable area when transparent.
+      fill.hidden = true
       fill.style.opacity = '0'
       shown = false
       return
     }
     // Over a row with its own fill it waits there unseen, so the next row is reached by a glide.
+    const moved = current !== target && current?.isConnected
+    fill.hidden = false
     const covered = !options.ownsFill?.(target)
     mark(target, pointing, covered)
     const box = container.getBoundingClientRect()
@@ -66,7 +70,7 @@ export function attachGlideFill(container: HTMLElement, options: GlideFillOption
     const scale = container.offsetWidth > 0 ? box.width / container.offsetWidth : 1
     const x = (rect.left - box.left) / scale - container.clientLeft + container.scrollLeft
     const y = (rect.top - box.top) / scale - container.clientTop + container.scrollTop
-    fill.dataset.glide = String(shown && !prefersReducedMotionDom())
+    fill.dataset.glide = String(!!moved && shown && !prefersReducedMotionDom())
     fill.style.transform = `translate(${x}px, ${y}px)`
     fill.style.width = `${rect.width / scale}px`
     fill.style.height = `${rect.height / scale}px`
@@ -81,6 +85,8 @@ export function attachGlideFill(container: HTMLElement, options: GlideFillOption
     if (!target || !container.contains(target)) return place(options.rest?.() ?? null, false)
     const row = options.resolve(target)
     if (row !== undefined) place(row ?? options.rest?.() ?? null, row !== null)
+    // A disclosure can move the same button thousands of pixels under a still pointer.
+    else if (current) place(current, true)
   }
 
   const resync = () => {

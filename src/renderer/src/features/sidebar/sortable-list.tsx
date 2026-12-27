@@ -1,5 +1,6 @@
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -300,7 +301,7 @@ function SortableBridges({ registry }: { registry: SortableRegistry }) {
   return entries.map((entry) => <SortableBridge key={entry.token} entry={entry} />)
 }
 
-function SortableBridge({ entry }: { entry: SortableEntry }) {
+const SortableBridge = memo(function SortableBridge({ entry }: { entry: SortableEntry }) {
   const { id, index, disabled } = useSyncExternalStore(
     entry.subscribe,
     entry.getProps,
@@ -323,7 +324,7 @@ function SortableBridge({ entry }: { entry: SortableEntry }) {
   useLayoutEffect(() => () => entry.setDragging(false), [entry])
 
   return null
-}
+})
 
 /** One group of a `SortableList`, picked up by the element `children` gives `handleRef`. */
 export function SortableGroup({

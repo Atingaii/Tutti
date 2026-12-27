@@ -1,3 +1,4 @@
+import { ModelsWithheld } from '@renderer/features/agents/model-refresh'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DragDropVerticalIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
@@ -238,6 +239,7 @@ export function FavoriteModelsGroup({ status }: { status: AgentStatus }) {
           }}
         />
       </div>
+      <ModelsWithheld hostId={hostId} status={status} className="pb-2 text-xs" />
       <RowGroup>
         {favorites.length > 0 && (
           <SortableList className="k-sort-rows" onMove={move}>

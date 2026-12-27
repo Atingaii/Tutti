@@ -5,6 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
+  '@dnd-kit/dom@0.5.1':
+    hash: 9bcccb66b3e762c3a6ab1febed0177982b35c0fd6c47f027575fb0501dac8da1
+    path: patches/@dnd-kit__dom@0.5.1.patch
   '@electron/notarize@2.5.0':
     hash: 75baf70d9bbc3a44306a85fc3feaa0d20f298ff073e41cc066494b4079e752ce
     path: patches/@electron__notarize@2.5.0.patch
@@ -7142,7 +7145,7 @@ snapshots:
       '@dnd-kit/geometry': 0.5.1
       tslib: 2.8.1
 
-  '@dnd-kit/dom@0.5.1':
+  '@dnd-kit/dom@0.5.1(patch_hash=9bcccb66b3e762c3a6ab1febed0177982b35c0fd6c47f027575fb0501dac8da1)':
     dependencies:
       '@dnd-kit/abstract': 0.5.1
       '@dnd-kit/collision': 0.5.1
@@ -7158,7 +7161,7 @@ snapshots:
   '@dnd-kit/react@0.5.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@dnd-kit/abstract': 0.5.1
-      '@dnd-kit/dom': 0.5.1
+      '@dnd-kit/dom': 0.5.1(patch_hash=9bcccb66b3e762c3a6ab1febed0177982b35c0fd6c47f027575fb0501dac8da1)
       '@dnd-kit/state': 0.5.1
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

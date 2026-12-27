@@ -1,0 +1,577 @@
+import { lazy, Suspense, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  Add01Icon,
+  ArrowLeft01Icon,
+  ArrowDown01Icon,
+  Tick02Icon,
+  UserGroupIcon,
+} from '@hugeicons/core-free-icons'
+import { limitSidebarRows } from '@shared/sidebar-drafts'
+import { memberKey, ROOM_MEMBER_LIMIT, type BotMember, type BotOrigin } from '@shared/bot-rooms'
+import { botChatOfSession, type BotRequest, type BotView } from '@shared/bots'
+import { Button } from '@renderer/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@renderer/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@renderer/components/ui/dropdown-menu'
+import { Input } from '@renderer/components/ui/input'
+import { Skeleton } from '@renderer/components/ui/skeleton'
+import { toBotPerspectiveHostId } from '@shared/bot-session-mentions'
+import { Glyph } from '@renderer/features/shell/glyph'
+import { botHost, errorMessage } from '@renderer/lib/host'
+import { onHost } from '@renderer/lib/host-paths'
+import { sortedBots, useBotsStore } from '@renderer/stores/bots'
+import { useDailyBotId } from '@renderer/stores/daily-bot'
+import { isAway, useHostsStore, useOtherHost, useResolveHostLabel } from '@renderer/stores/hosts'
+import { openBot, openRooms, openSession } from '@renderer/stores/view'
+import { BotAvatar } from './bot-avatar'
+import { openBotChat } from './open-bot-chat'
+import { WorkRow } from '../session/entries/collaboration'
+import {
+  changeRoom,
+  clientHost,
+  enterRoom,
+  useMembers,
+  useRoomWork,
+  worksFor,
+  type RoomChat,
+} from './room-model'
+import { pickRecipient } from '../session/composer/bot-address'
+
+export type RoomTarget = { bot: BotView; chat: RoomChat }
+
+function Face({ bot }: { bot: BotView }) {
+  return <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={22} />
+}
+
+export function RoomFaces({
+  bot,
+  chat,
+  onMember,
+}: RoomTarget & { onMember?: (member: BotMember) => void }) {
+  const { t } = useTranslation('bots')
+  const byId = useBotsStore((s) => s.byId)
+  const homes = useBotsStore((s) => s.homes)
+  const roster = [{ hostId: null, botId: bot.id }, ...chat.room.members]
+  return (
+    <span className="flex shrink-0 items-center -space-x-1">
+      {roster.slice(0, 4).map((member) => {
+        const target = byId[member.botId]
+        const known =
+          target &&
+          (homes[member.botId] ?? null) === clientHost(member.hostId, homes[bot.id] ?? null)
+        const label = known ? target.name : member.botId
+        const face = known ? <Face bot={target} /> : <Glyph icon={UserGroupIcon} size={16} />
+        const style =
+          'relative grid size-6 place-items-center rounded-lg bg-background text-tertiary'
+        return onMember ? (
+          <button
+            key={memberKey(member)}
+            type="button"
+            title={label}
+            aria-label={label}
+            onClick={() => onMember(member)}
+            className={style + ' focus-ring hover:z-10 hover:bg-subtle'}
+          >
+            {face}
+          </button>
+        ) : (
+          <span key={memberKey(member)} title={label} className={style}>
+            {face}
+          </span>
+        )
+      })}
+      {roster.length > 4 && (
+        <span
+          className="relative rounded-full bg-subtle px-1 text-hint text-secondary"
+          title={t('rooms.moreMembers', { count: roster.length })}
+        >
+          +{roster.length - 4}
+        </span>
+      )}
+    </span>
+  )
+}
+
+const NewBotPage = lazy(() => import('./new-bot-page'))
+
+export function RoomEditor({
+  close,
+  target,
+  from,
+}: {
+  close: () => void
+  target?: RoomTarget
+  from?: { bot: BotView; origin: BotOrigin; title: string; itemId?: string }
+}) {
+  const { t } = useTranslation('bots')
+  const byId = useBotsStore((s) => s.byId)
+  const label = useResolveHostLabel()
+  const daily = useDailyBotId()
+  const chairs = useMemo(() => sortedBots(byId).filter((b) => !b.specialistOf), [byId])
+  const [chairId, setChair] = useState(
+    target?.bot.id ?? from?.bot.id ?? daily ?? chairs.find((b) => !b.paused)?.id ?? '',
+  )
+  const chair = byId[chairId]
+  const choices = useMembers(chairId)
+  const [members, setMembers] = useState<BotMember[]>(target?.chat.room.members ?? [])
+  const [newHome, setNewHome] = useState<string | null>()
+  const [query, setQuery] = useState('')
+  const [title, setTitle] = useState(target?.chat.title ?? from?.title.slice(0, 120) ?? '')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const home = botHost(chairId)
+  const other = useOtherHost(home)
+  const away = !!home && (!other || isAway(other.connection))
+  const selected = new Set(members.map(memberKey))
+  const all = [
+    ...members,
+    ...[...choices.values()]
+      .filter((c) => c.allowed && !selected.has(memberKey(c.member)))
+      .map((c) => c.member),
+  ]
+  const shown = all.filter((m) => {
+    const b = choices.get(memberKey(m))?.bot
+    return (
+      !query.trim() ||
+      [b?.name, b?.handle, m.botId, label(clientHost(m.hostId, home))]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.trim().toLowerCase())
+    )
+  })
+  const toggle = (member: BotMember) => {
+    const key = memberKey(member)
+    setMembers(
+      selected.has(key) ? members.filter((m) => memberKey(m) !== key) : [...members, member],
+    )
+  }
+  const save = async () => {
+    if (!title.trim() || busy || !chair || away) return
+    setBusy(true)
+    setError('')
+    try {
+      const chatId = await changeRoom(
+        chair.id,
+        target
+          ? {
+              kind: 'update',
+              revision: target.chat.room.revision,
+              chatId: target.chat.id,
+              title: title.trim(),
+              members,
+            }
+          : {
+              kind: 'create',
+              members,
+              title: title.trim(),
+              ...(from
+                ? { origin: from.origin, ...(from.itemId ? { itemId: from.itemId } : {}) }
+                : {}),
+            },
+      )
+      close()
+      if (!target) enterRoom(chair.id, chatId)
+    } catch (e) {
+      setError(errorMessage(e))
+      setBusy(false)
+    }
+  }
+  if (newHome !== undefined) {
+    const cancel = () => setNewHome(undefined)
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) cancel()
+        }}
+      >
+        <DialogContent className="h-[90dvh] overflow-hidden p-0 sm:max-w-2xl">
+          <DialogHeader className="sr-only">
+            <DialogTitle>{t('rooms.newBot')}</DialogTitle>
+            <DialogDescription>{t('rooms.inviteHelp')}</DialogDescription>
+          </DialogHeader>
+          <Suspense fallback={<Skeleton className="size-full" />}>
+            <NewBotPage
+              key={newHome ?? ''}
+              hostId={newHome}
+              invitation={{
+                cancel,
+                changeHome: setNewHome,
+                created: (botId) => {
+                  const hostId = toBotPerspectiveHostId(
+                    newHome,
+                    home,
+                    useHostsStore.getState().status?.self.hostId,
+                  )
+                  if (!chair) setChair(botId)
+                  else if (hostId === undefined) setError(t('rooms.recheck'))
+                  else {
+                    setQuery('')
+                    toggle({ botId, hostId })
+                  }
+                  cancel()
+                },
+              }}
+            />
+          </Suspense>
+        </DialogContent>
+      </Dialog>
+    )
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close()
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t(target ? 'rooms.edit' : 'rooms.new')}</DialogTitle>
+          <DialogDescription>{t('rooms.inviteHelp')}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex min-w-0 flex-col gap-3"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void save()
+          }}
+        >
+          <Input
+            autoFocus
+            maxLength={120}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            aria-label={t('rooms.name')}
+            placeholder={t('rooms.name')}
+          />
+          <div className="flex min-w-0 items-center gap-3 text-small">
+            <span className="shrink-0 text-secondary">{t('rooms.chair')}</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!!target || !!from || !chairs.length}
+                    className="min-w-0 flex-1 justify-start"
+                  />
+                }
+              >
+                {chair && <Face bot={chair} />}
+                <span className="flex-1 truncate text-start">
+                  {chair ? chair.name + ' · ' + label(home) : t('rooms.selectHost')}
+                </span>
+                {!target && !from && <Glyph icon={ArrowDown01Icon} size={14} />}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-64 overflow-y-auto">
+                {chairs.map((b) => (
+                  <DropdownMenuItem
+                    key={b.id}
+                    disabled={b.paused}
+                    onClick={() => {
+                      if (b.id !== chairId) {
+                        setChair(b.id)
+                        setMembers([])
+                      }
+                    }}
+                  >
+                    <Face bot={b} />
+                    <span className="truncate">
+                      {b.name} @{b.handle} · {label(botHost(b.id))}
+                    </span>
+                    {b.id === chairId && <Glyph icon={Tick02Icon} size={14} />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-small text-secondary">
+            <span>
+              {t('rooms.members')} · {members.length}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={busy || members.length >= ROOM_MEMBER_LIMIT}
+              onClick={() => setNewHome(home)}
+            >
+              <Glyph icon={Add01Icon} size={14} />
+              {t('rooms.newBot')}
+            </Button>
+          </div>
+          {all.length > 6 && (
+            <Input
+              aria-label={t('rooms.find')}
+              placeholder={t('rooms.find')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          )}
+          <div className="max-h-52 min-w-0 overflow-y-auto">
+            {shown.map((m) => {
+              const key = memberKey(m)
+              const b = choices.get(key)?.bot
+              const active = selected.has(key)
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={active}
+                  disabled={!active && (members.length >= ROOM_MEMBER_LIMIT || b?.paused)}
+                  onClick={() => toggle(m)}
+                  className="focus-ring flex w-full items-center gap-2 rounded-lg p-2 text-start hover:bg-subtle disabled:opacity-50"
+                >
+                  {b ? <Face bot={b} /> : <Glyph icon={UserGroupIcon} size={18} />}
+                  <span className="flex min-w-0 flex-1 flex-col truncate text-ui">
+                    <span className="truncate">
+                      {b?.name ?? m.botId}{' '}
+                      {b && <span className="text-secondary">@{b.handle}</span>}
+                    </span>
+                    <span className="truncate text-hint text-tertiary">
+                      {label(clientHost(m.hostId, home))} ·{' '}
+                      {b
+                        ? b.paused
+                          ? t('rooms.paused')
+                          : b.description || b.agentId
+                        : t('rooms.unavailable')}
+                    </span>
+                  </span>
+                  {active && <Glyph icon={Tick02Icon} size={16} />}
+                </button>
+              )
+            })}
+            {!shown.length && (
+              <p className="p-3 text-center text-small text-secondary">
+                {t(chairs.length ? 'rooms.noneToInvite' : 'rooms.noBots')}
+              </p>
+            )}
+          </div>
+          {(error || away) && (
+            <p role="alert" className="text-small text-destructive">
+              {error || t('rooms.offline')}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="ghost" disabled={busy} onClick={close}>
+              {t('rooms.cancel')}
+            </Button>
+            <Button type="submit" disabled={!title.trim() || busy || !chair || away}>
+              {t(target ? 'rooms.save' : 'rooms.create')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function RoomMember({
+  bot,
+  chat,
+  member,
+  close,
+}: RoomTarget & { member: BotMember; close: () => void }) {
+  const { t } = useTranslation('bots')
+  const chair = member.botId === bot.id && member.hostId === null
+  const choice = useMembers(bot.id).get(memberKey(member))
+  const peer = chair ? bot : choice?.bot
+  const home = clientHost(member.hostId, botHost(bot.id))
+  const label = useResolveHostLabel()
+  const requests = useBotsStore((s) => s.requestsById)
+  const work = worksFor(bot, chat, member, requests)
+  const joined = chat.room.members.some((m) => memberKey(m) === memberKey(member))
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close()
+      }}
+    >
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            {peer && <Face bot={peer} />}
+            {peer?.name ?? member.botId}
+          </DialogTitle>
+          <DialogDescription>
+            {peer
+              ? '@' + peer.handle + ' · ' + label(home) + ' · ' + peer.agentId
+              : t('rooms.unavailable')}
+          </DialogDescription>
+        </DialogHeader>
+        {peer && (
+          <p className="text-small text-secondary">
+            {chair ? t('rooms.chair') + ' · ' : ''}
+            {peer.description}
+          </p>
+        )}
+        {work.map((w) => (
+          <Button
+            key={w.id}
+            variant="ghost"
+            disabled={!w.sessionId}
+            className="w-full justify-start"
+            onClick={() => {
+              if (w.sessionId) {
+                close()
+                openSession(w.sessionId, onHost(home, w.projectPath))
+              }
+            }}
+          >
+            <span className="truncate">{w.title}</span>
+            <span className="ms-auto text-hint text-secondary">{t('rooms.viewWork')}</span>
+          </Button>
+        ))}
+        <DialogFooter>
+          {peer && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                close()
+                openBot(peer.id)
+              }}
+            >
+              {t('rooms.viewBot')}
+            </Button>
+          )}
+          {!chair && peer && (
+            <Button
+              type="button"
+              disabled={!joined || !choice?.allowed || peer.paused || chat.room.archived}
+              onClick={() => {
+                pickRecipient(bot, chat, member)
+                close()
+              }}
+            >
+              {t('rooms.address', { name: peer.name })}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function RoomBrief({ bot, chat }: RoomTarget) {
+  const work = useRoomWork(bot, chat)
+  if (!work.length && !chat.room.origins?.length) return null
+  return (
+    <div className="mt-2 flex w-full max-w-prose flex-col gap-2 text-start text-small text-secondary">
+      <RoomLinks bot={bot} chat={chat} work={work} preview />
+    </div>
+  )
+}
+
+export function RoomWork({ bot, chat, work }: RoomTarget & { work: readonly BotRequest[] }) {
+  return (
+    <div className="kbp-scroll">
+      <div className="flex min-w-0 flex-col gap-3 p-3 text-small text-secondary">
+        <span className="flex min-w-0 items-center gap-2">
+          <RoomFaces bot={bot} chat={chat} />
+          <span className="truncate font-medium text-primary">{chat.title}</span>
+        </span>
+        <RoomLinks bot={bot} chat={chat} work={work} />
+      </div>
+    </div>
+  )
+}
+
+function RoomLinks({
+  bot,
+  chat,
+  work,
+  preview,
+}: RoomTarget & { work: readonly BotRequest[]; preview?: boolean }) {
+  const { t } = useTranslation('bots')
+  const { t: ts } = useTranslation('sidebar')
+  const [all, setAll] = useState(false)
+  const sources = chat.room.origins ?? []
+  const { rows, hidden } = limitSidebarRows(
+    work,
+    all,
+    (r) => r.status === 'waiting_user',
+    preview ? 3 : 8,
+    1,
+  )
+  return (
+    <>
+      {sources.map(({ sessionId, messageId }, i) => {
+        const original = botChatOfSession(bot, sessionId)
+        return (
+          <Button
+            key={sessionId + ':' + messageId}
+            size="xs"
+            variant="outline"
+            className="max-w-full self-start"
+            disabled={!original || original.archived}
+            onClick={() => openBotChat(bot.id, sessionId, messageId)}
+          >
+            <span className="truncate">
+              {t('rooms.source')}
+              {sources.length > 1 ? ' ' + (i + 1) : ''} · {bot.name}
+            </span>
+          </Button>
+        )
+      })}
+      {work.length || !preview ? (
+        <strong className="text-caption text-tertiary">{t('rooms.linked')}</strong>
+      ) : null}
+      {rows.map((r) => (
+        <WorkRow key={r.id} request={r} chair={bot} />
+      ))}
+      {!work.length && !preview && <p className="kbp-none">{t('rooms.noWork')}</p>}
+      {(all || hidden > 0) && (
+        <Button variant="ghost" size="xs" onClick={() => setAll(!all)} aria-expanded={all}>
+          {all ? ts('list.showLess') : ts('list.showMore', { count: hidden })}
+        </Button>
+      )}
+    </>
+  )
+}
+
+export function RoomHeader({ bot, chat }: RoomTarget) {
+  const { t } = useTranslation('bots')
+  const [editing, setEditing] = useState(false)
+  const [member, setMember] = useState<BotMember | null>(null)
+  return (
+    <>
+      <Button
+        type="button"
+        size="icon-compact"
+        variant="ghost"
+        aria-label={t('rooms.back')}
+        onClick={openRooms}
+      >
+        <Glyph icon={ArrowLeft01Icon} size={16} />
+      </Button>
+      <button
+        type="button"
+        className="kbw-ident min-w-0"
+        onClick={() => setEditing(true)}
+        aria-label={t('rooms.edit')}
+        title={chat.title}
+      >
+        <h1 className="kbw-ident__name">{chat.title}</h1>
+        <Glyph icon={ArrowDown01Icon} size={14} />
+      </button>
+      <RoomFaces bot={bot} chat={chat} onMember={setMember} />
+      {editing && <RoomEditor target={{ bot, chat }} close={() => setEditing(false)} />}
+      {member && <RoomMember member={member} bot={bot} chat={chat} close={() => setMember(null)} />}
+    </>
+  )
+}

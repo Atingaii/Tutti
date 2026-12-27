@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ANTIGRAVITY_FULL_ACCESS } from './agents'
 import {
   botChatLevel,
+  botTurnState,
   botDefaultWorkVisibility,
   botShowsWorkInProjects,
   botSpaceBreadcrumbs,
@@ -17,6 +18,29 @@ import {
   type BotChat,
   type BotRequestStatus,
 } from './bots'
+
+describe('scheduled quota continuations in host work updates', () => {
+  it('keeps a scheduled provider usage failure waiting even when the reset is unknown', () => {
+    const turn = {
+      reason: 'failed' as const,
+      failureReason: 'usage_limit' as const,
+      error: 'Usage limit reached',
+      endedAt: 100,
+      continuesAt: 1_800_100,
+    }
+    expect(botTurnState(turn)).toMatchObject({
+      lastTurnReason: 'limit',
+      lastTurnContinuesAt: 1_800_100,
+    })
+    for (const continuesAt of [null, undefined, NaN, Infinity]) {
+      const state = botTurnState({ ...turn, continuesAt })
+      expect(state.lastTurnReason).toBe('failed')
+      expect(state.lastTurnContinuesAt).toBeUndefined()
+    }
+    expect(botTurnState({ ...turn, failureReason: undefined }).lastTurnContinuesAt).toBeUndefined()
+    expect(botTurnState({ ...turn, reason: 'limit' }).lastTurnContinuesAt).toBe(1_800_100)
+  })
+})
 
 const CLAUDE_CHOICES = [
   { value: 'default' },

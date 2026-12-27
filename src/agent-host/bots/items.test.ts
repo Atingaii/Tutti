@@ -4,9 +4,10 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseBotItemAction, type BotItemMessage } from '@shared/bot-items'
 import type { BotRequest } from '@shared/bots'
+import { ContextDelivery, isContextBaseline } from './context-delivery'
 import { BotItems, type BotItemContext } from './items'
 import { BotStorage } from './storage'
-import { estimatedTokens } from './context-budget'
+import { estimatedTokens, rebuildShares } from './context-budget'
 
 const session = 'personal'
 const botId = 'bot-ownertest'
@@ -182,6 +183,57 @@ describe('private Bot item storage', () => {
     expect(updated.automatic.latest).toContain('blocked')
     await items.record(changed, fresh)
     expect((await items.apply(detail, fresh)).item!.revision).toBe(updated.revision)
+  })
+
+  it('pins an owner merge hold to the active item without accepting inferred or modified words', async () => {
+    const text = 'Continue the rollout. Do not merge either change.'
+    const source = { id: 'owner-1', role: 'user' as const, sessionId: session, text, at: 10 }
+    ctx.readMessages = async () => [source]
+    const first = (await items.apply({ kind: 'create', title: 'First', requestId: 'one' }, ctx))
+      .item!
+    const second = (await items.apply({ kind: 'create', title: 'Second' }, ctx)).item!
+    const turn = { sessionId: session, messageId: source.id, text }
+    const actor = { ...ctx, user: false, turn }
+    const hold = {
+      kind: 'hold_merge',
+      itemId: first.id,
+      revision: first.revision,
+      text: 'Do not merge either change.',
+    } as const
+    await expect(items.apply(hold, { ...ctx, user: false })).rejects.toThrow()
+    await expect(items.apply({ ...hold, text: 'merge either change.' }, actor)).rejects.toThrow()
+    await expect(
+      items.apply(hold, { ...actor, turn: { ...turn, messageId: 'prior' } }),
+    ).rejects.toThrow()
+    expect(parseBotItemAction({ ...hold, state: 'confirmed' })).toBeNull()
+    const saved = await items.apply(hold, actor)
+    expect(saved.item!.decisions[0]).toMatchObject({
+      messageId: source.id,
+      sessionId: session,
+      state: 'constraint',
+      holdMerge: true,
+      text: hold.text,
+    })
+    expect(saved.affectedRequestIds).toEqual(['one'])
+    const retry = await items.apply(hold, actor)
+    expect(retry.item!.revision).toBe(saved.item!.revision)
+    expect(retry.item!.decisions).toHaveLength(1)
+    expect(retry.affectedRequestIds?.length ?? 0).toBe(0)
+    const stored = new BotItems(folder)
+    expect(await stored.constraints(first.id, actor)).toEqual([hold.text])
+    expect(await stored.constraints(second.id, actor)).toEqual([])
+    await stored.apply(
+      {
+        kind: 'decide',
+        itemId: first.id,
+        revision: saved.item!.revision,
+        text: 'Released by owner',
+        state: 'revoked',
+        replaces: saved.item!.decisions[0]!.id,
+      },
+      ctx,
+    )
+    expect(await new BotItems(folder).constraints(first.id, actor)).toEqual([])
   })
 
   it('limits binding decisions to the owner and re-reads original messages after deletion', async () => {
@@ -676,6 +728,56 @@ describe('private Bot item storage', () => {
     expect(restored.requestIds).toEqual([])
   })
 
+  it('remembers delivered evidence by scope, while repeating constraints and waiting decisions', async () => {
+    const work = request('one')
+    ctx.requests = [work]
+    const { item } = await items.apply({ kind: 'create', title: 'Pairing', requestId: 'one' }, ctx)
+    const pinned = (
+      await items.apply(
+        {
+          kind: 'decide',
+          itemId: item!.id,
+          revision: item!.revision,
+          state: 'constraint',
+          text: 'Keep old Linux.',
+        },
+        ctx,
+      )
+    ).item!
+    await items.apply(
+      {
+        kind: 'decide',
+        itemId: pinned.id,
+        revision: pinned.revision,
+        state: 'pending',
+        text: 'Which host?',
+      },
+      ctx,
+    )
+    const key = 'f'.repeat(64)
+    const first = new ContextDelivery(key)
+    const original = await items.context({ ...ctx, delivery: first })
+    expect(original).toContain('readEvidence')
+    const saved = first.commit(key, undefined)!
+    expect(isContextBaseline(saved)).toBe(true)
+    expect(JSON.stringify(saved)).not.toContain('Keep old Linux.')
+    expect(first.commit(key, saved)).toBeUndefined()
+    const after = await new BotItems(folder).context({
+      ...ctx,
+      delivery: new ContextDelivery(key, structuredClone(saved)),
+    })
+    expect(after).not.toContain('readEvidence')
+    expect(after).toContain('Which host?')
+    expect(after).toContain('Keep old Linux.')
+    expect(after).toContain('No merge')
+    expect(
+      await items.context({ ...ctx, delivery: new ContextDelivery(key, saved, true) }),
+    ).toContain('readEvidence')
+    expect(
+      await items.context({ ...ctx, delivery: new ContextDelivery('b'.repeat(64), saved) }),
+    ).toContain('readEvidence')
+  })
+
   it('keeps a request locator when evidence exceeds the context budget', async () => {
     const work = request('one')
     work.acceptance!.criteria[0]!.evidenceRefs = Array.from(
@@ -690,6 +792,53 @@ describe('private Bot item storage', () => {
     expect(recall).toContain('No merge')
     expect(recall).toContain('version-C')
     expect(recall).not.toContain('xxxxxxxx')
+  })
+
+  it('rebuilds only the linked goal in a room and never includes adjacent private messages', async () => {
+    const work = request('one')
+    work.acceptance!.messageId = 'shared'
+    const source: BotItemMessage = {
+      id: 'shared',
+      sessionId: session,
+      role: 'user',
+      text: 'Keep pairing and no merge.',
+      at: 2,
+    }
+    const scope: BotItemContext = {
+      ...ctx,
+      requests: [work, request('two')],
+      readMessages: async () => [source, { ...source, id: 'next', text: 'Private discussion.' }],
+    }
+    const { item } = await items.apply(
+      { kind: 'create', title: 'Pairing', requestId: work.id },
+      scope,
+    )
+    const other = await items.apply({ kind: 'create', title: 'Layout', requestId: 'two' }, scope)
+    const linked: BotItemContext = {
+      ...scope,
+      sessionId: 'sibling',
+      roomItem: item!.id,
+      user: false,
+      turn: { sessionId: 'sibling', messageId: 'here', text: 'Continue.' },
+      shares: rebuildShares(3000),
+      contextTokens: 1500,
+    }
+    const text = await items.context(linked)
+    expect(text).toContain(item!.id)
+    expect(text).toContain('worker-one')
+    expect(text).toContain('No merge')
+    expect(text).not.toContain(other.item!.id)
+    expect(estimatedTokens(text)).toBeLessThanOrEqual(1500)
+    const original = {
+      kind: 'original' as const,
+      itemId: item!.id,
+      sessionId: session,
+      messageId: source.id,
+    }
+    expect((await items.apply(original, linked)).messages).toEqual([source])
+    expect((await items.apply(original, scope)).messages).toHaveLength(2)
+    await expect(items.apply({ kind: 'detail', itemId: other.item!.id }, linked)).rejects.toThrow()
+    await expect(items.apply({ kind: 'create', title: 'Unrelated goal' }, linked)).rejects.toThrow()
   })
 
   it('recalls separate targets from the real turn ahead of stale conversation context', async () => {

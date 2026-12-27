@@ -47,6 +47,7 @@ import { HostError } from '../errors'
 import type { Fetch } from '../proxy-fetch'
 import { detectProviderBalance, readProviderBalance } from './balance'
 import { reconcileStoredIds } from './disguised-ids'
+import { CodexKnownModels, type CodexKnownModelsDeps } from '../codex/known-models'
 import type { ProviderLibraryService } from './index'
 import {
   PROVIDERS_MANIFEST_KEYS,
@@ -144,6 +145,7 @@ interface StoredManifestCache {
 }
 
 export interface ProviderLibraryDeps {
+  codex?: Pick<CodexKnownModelsDeps, 'platform' | 'agents' | 'run'>
   userDataPath: string
   saveSecretKey(providerId: string, apiKey: string | null): Promise<void>
   modelsInUse?(providerId: string): ReadonlySet<string>
@@ -285,7 +287,9 @@ function deserializeBalanceSpec(raw: unknown): ProviderBalanceSpec | null {
 }
 
 function cloneProvider(provider: StoredProvider): StoredProvider {
-  return structuredClone(provider)
+  const copy = structuredClone(provider)
+  for (const model of copy.models) delete model.codexKeepsWindow
+  return copy
 }
 
 function keepModel(model: ProviderModel, inUse?: ReadonlySet<string>): boolean {
@@ -412,6 +416,8 @@ export class ProviderLibrary implements ProviderLibraryService {
   private readOnly = false
   private readonly entries = new Map<string, StoredProvider>()
   private readonly secretKeys = new Map<string, string>()
+  readonly codexModels: CodexKnownModels
+  private readonly checkedListeners = new Set<() => void>()
   private readonly modelsCheckedAt = new Map<string, number>()
   private readonly inFlightModelRefresh = new Map<string, Promise<boolean>>()
   private keysPlainText = false
@@ -427,6 +433,17 @@ export class ProviderLibrary implements ProviderLibraryService {
     this.fetchFn = deps.fetch ?? fetch
     this.now = deps.now ?? (() => Date.now())
     this.log = deps.log ?? (() => {})
+    this.codexModels = new CodexKnownModels({
+      platform: deps.codex?.platform ?? process.platform,
+      agents: () => deps.codex?.agents(),
+      ...(deps.codex?.run ? { run: deps.codex.run } : {}),
+      now: this.now,
+      wanted: () => !this.stopped &&
+        [...this.entries.values()].some(({ models }) => models.some((one) => one.contextFilled)),
+      changed: () => {
+        if (!this.stopped) for (const listener of this.checkedListeners) listener()
+      },
+    })
   }
 
   async load(): Promise<void> {
@@ -683,7 +700,11 @@ export class ProviderLibrary implements ProviderLibraryService {
       balance: isLocal ? null : stored.balance ? structuredClone(stored.balance) : null,
       budget: stored.budget ? { ...stored.budget } : null,
       status: structuredClone(stored.status),
-      models: structuredClone(stored.models),
+      models: structuredClone(stored.models).map((model) => {
+        if (this.codexModels.keepsWindow(model)) model.codexKeepsWindow = true
+        else delete model.codexKeepsWindow
+        return model
+      }),
       createdAt: stored.createdAt,
       updatedAt: stored.updatedAt,
     }
@@ -1815,8 +1836,14 @@ export class ProviderLibrary implements ProviderLibraryService {
     }
   }
 
+  onModelsChecked(listener: () => void): () => void {
+    this.checkedListeners.add(listener)
+    return () => { this.checkedListeners.delete(listener) }
+  }
+
   private notify(change?: ProviderModelsRenamed): void {
     for (const listener of this.listeners) listener(change)
+    void this.codexModels.refresh()
   }
 
   private async replaceProvider(previous: StoredProvider, next: StoredProvider): Promise<void> {

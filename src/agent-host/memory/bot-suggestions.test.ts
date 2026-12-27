@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { BotItem, BotItemDecision } from '@shared/bot-items'
@@ -120,6 +120,44 @@ describe('private Bot suggestion storage', () => {
     })
     expect(await memory.list({ layer: 'global' })).toEqual([])
     expect(await store().list(scope.botId, access)).toEqual([proposals[1]])
+  })
+
+  it('persists bounded idle scans and keeps unread older suggestions answerable across reloads', async () => {
+    const ids = Array.from({ length: 13 }, (_, i) => ({ id: 'private-item-' + i }))
+    const pages: string[][] = []
+    const read = {
+      ...access,
+      drafts: async (page: (rows: typeof ids) => typeof ids) => {
+        const selected = page(ids)
+        pages.push(selected.map((row) => row.id))
+        return selected
+          .filter((row) => row.id === ids[8]!.id)
+          .map((row) => {
+            const candidate = preference()
+            return { ...candidate, itemId: row.id }
+          })
+      },
+    }
+    idle = false
+    expect(await store().list(scope.botId, read)).toHaveLength(0)
+    expect(pages).toEqual([])
+    idle = true
+    expect(await store().list(scope.botId, read)).toHaveLength(0)
+    expect(pages[0]).toEqual(ids.slice(0, 5).map((row) => row.id))
+    const [card] = await store().list(scope.botId, read)
+    expect(card).toBeDefined()
+    expect(await store().list(scope.botId, read)).toEqual([card])
+    expect(pages.flat()).toContain(ids.at(-1)!.id)
+    expect(pages.every((p) => p.length === 5)).toBe(true)
+    await store().answer(scope.botId, read, {
+      sessionId: card!.sessionId,
+      entryId: card!.entryId,
+      decision: 'skip',
+    })
+    for (let i = 0; i < 4; i++) expect(await store().list(scope.botId, read)).toHaveLength(0)
+    const raw = await readFile(path.join(memory.botFolder(scope.botId), 'suggestions.json'), 'utf8')
+    expect(raw).not.toContain('private-item-')
+    expect(raw).not.toContain('include verification')
   })
 
   it('keeps dismissal and ignored cooldown across reloads', async () => {

@@ -329,6 +329,10 @@ function matchesCheck(expectation: string, e: BotEvidence): boolean {
   const runner = expected.match(/\b(vitest|pytest|node --test)\b/i)?.[1]
   if (runner && !label.toLowerCase().startsWith(runner.toLowerCase().split(' ')[0]! + ' '))
     return false
+  if (e.method === 'command') {
+    const count = expected.match(/\((\d+)\s*(?:tests?|(?:个)?(?:测试|用例|测试用例))\)$/i)
+    if (count && count[1] !== label.match(/ \((\d+) tests?\)$/)?.[1]) return false
+  }
   const target = label
     .replace(/^(?:Node|Vitest|pytest|Document) /, '')
     .replace(/ (?:\(\d+ tests?\)|lines \d+-\d+)$/, '')
@@ -516,7 +520,7 @@ export function reviewPrompt(a: BotAcceptance): string {
       summary: a.summary,
       ...(a.sourceQuotes ? { owner: { messageId: a.messageId, quotes: a.sourceQuotes } } : {}),
     }),
-    'For test evidence run one relevant file per direct command, such as pnpm exec vitest run <test-file>, node --test <absolute-test-file> or python3 -m pytest -q <absolute-test-file>. For document evidence read the requested numbered lines. Report limitations honestly.',
+    'For test evidence run one relevant file per direct command, such as pnpm exec vitest run <test-file>, node --test <absolute-test-file> or python3 -m pytest -q <absolute-test-file>. A file name alone does not prove any test ran. If Node hides case names, use node --test --experimental-test-isolation=none <absolute-test-file> for that one file where supported. For document evidence read the requested numbered lines. Report limitations honestly.',
     'Keep the deliverable available for inspection. Run the relevant checks against the final version and report skipped checks. Do not merge, publish, deploy, or contact anyone based on this review.',
   ].join('\n')
 }

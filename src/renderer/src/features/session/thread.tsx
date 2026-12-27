@@ -68,7 +68,9 @@ import {
   type ScaleHold,
   type ViewportScrollFollowState,
 } from './reading-position'
-import { playEntrance } from './thread-entrance'
+import { EachVisit } from '@renderer/features/split/each-visit'
+import { useSelectedText } from './use-selected-text'
+import { playEntrance, type Entrance } from './thread-entrance'
 import { TurnStatus } from './turn-status'
 import {
   buildItems,
@@ -614,36 +616,6 @@ function HoldOnScale({
     }
   }, [holdRef, viewport, content, following, paused, scrollToEnd])
   return null
-}
-
-/**
- * Whether text is selected in the thread. MessageScroller follows the end again once it is near
- * it, which would move the selection away while a reply streams, so a selection holds the thread.
- */
-function useSelectedText(viewport: RefObject<HTMLElement | null>): boolean {
-  const [selected, setSelected] = useState(false)
-  const selectedRef = useRef(false)
-  useEffect(() => {
-    const changed = (): void => {
-      const selection = document.getSelection()
-      if (!selection || selection.isCollapsed) {
-        if (selectedRef.current) {
-          selectedRef.current = false
-          setSelected(false)
-        }
-        return
-      }
-      const view = viewport.current
-      const next = !!view && view.contains(selection.anchorNode)
-      if (next !== selectedRef.current) {
-        selectedRef.current = next
-        setSelected(next)
-      }
-    }
-    document.addEventListener('selectionchange', changed)
-    return () => document.removeEventListener('selectionchange', changed)
-  }, [viewport])
-  return selected
 }
 
 /** Shown at the top while an older page loads there, after a beat so a quick one never flashes. */
@@ -1290,7 +1262,7 @@ export const Thread = memo(function Thread({
     [],
   )
   // From the first paint of its items, so the thread never shows before it enters.
-  const entrance = useRef<(() => void) | null>(null)
+  const entrance = useRef<Entrance | null>(null)
   useLayoutEffect(() => {
     if (entrance.current || items.length === 0 || !returnPositioned) return
     if (!viewport.current || !content.current) return
@@ -1324,7 +1296,7 @@ export const Thread = memo(function Thread({
   // Cleared too, so StrictMode's remount plays it again.
   useEffect(
     () => () => {
-      entrance.current?.()
+      entrance.current?.cancel()
       entrance.current = null
     },
     [],
@@ -1355,7 +1327,9 @@ export const Thread = memo(function Thread({
       defaultScrollPosition={returning ? 'start' : 'end'}
       scrollEdgeThreshold={STICK_TO_BOTTOM_THRESHOLD}
     >
-      <ScrollOnSend sent={sent} onSend={resumeFollowBottom} />
+      <EachVisit>
+        <ScrollOnSend sent={sent} onSend={resumeFollowBottom} />
+      </EachVisit>
       <MessageScroller
         data-kettu-region="thread"
         className="ks-thread min-h-0 flex-1 scroll-fade-y-overlay"
@@ -1443,14 +1417,16 @@ export const Thread = memo(function Thread({
             </MessageScrollerContent>
           </div>
         </MessageScrollerViewport>
-        <ReplyToSelection
-          key={`reply-${sessionId}`}
-          sessionId={sessionId}
-          agentName={agentName}
-          content={content}
-          viewport={viewport}
-          commenting={commenting}
-        />
+        <EachVisit>
+          <ReplyToSelection
+            key={`reply-${sessionId}`}
+            sessionId={sessionId}
+            agentName={agentName}
+            content={content}
+            viewport={viewport}
+            commenting={commenting}
+          />
+        </EachVisit>
         <JumpToLatest sessionId={sessionId} working={working} onJump={resumeFollowBottom} />
         <OlderLoading sessionId={sessionId} />
         <MessageUsage sessionId={sessionId} />
@@ -1462,13 +1438,15 @@ export const Thread = memo(function Thread({
           jumps={jumps}
         />
         <RevealTarget sessionId={sessionId} viewport={viewport} content={content} jumps={jumps} />
-        <FindInSession
-          key={`find-${sessionId}`}
-          sessionId={sessionId}
-          viewport={viewport}
-          content={content}
-          jumps={jumps}
-        />
+        <EachVisit>
+          <FindInSession
+            key={`find-${sessionId}`}
+            sessionId={sessionId}
+            viewport={viewport}
+            content={content}
+            jumps={jumps}
+          />
+        </EachVisit>
       </MessageScroller>
       <HoldOnScale
         holdRef={scaleHold}

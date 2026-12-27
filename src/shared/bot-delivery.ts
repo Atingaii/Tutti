@@ -79,6 +79,8 @@ export interface BotDelivery {
   files: number | null
   /** The user asked it to stop before merging. */
   held?: true
+  /** A separate item restriction. Continuing a manual hold must not release it. */
+  itemHold?: true
   choice?: BotDeliveryChoice
   /** When Tutti removed its worktree, after a merge or a discard. */
   cleanedAt?: number
@@ -289,6 +291,7 @@ export function parseBotDelivery(raw: unknown): BotDelivery | null {
     removed: count(o.removed),
     files: count(o.files),
     ...(o.held === true ? { held: true as const } : {}),
+    ...(o.itemHold === true ? { itemHold: true as const } : {}),
     ...(isBotDeliveryChoice(o.choice) ? { choice: o.choice } : {}),
     ...(typeof o.cleanedAt === 'number' ? { cleanedAt: o.cleanedAt } : {}),
     ...(o.empty === true ? { empty: true as const } : {}),
@@ -330,7 +333,8 @@ export function botDeliveryStuck(
   if (failed) return { step: failed, failed: true }
   if (delivery.stoppedAt === undefined) return null
   const left = steps.find(
-    (step) => step.state !== 'done' && !(delivery.held && step.kind === 'merge'),
+    (step) =>
+      step.state !== 'done' && !((delivery.held || delivery.itemHold) && step.kind === 'merge'),
   )
   return left ? { step: left, failed: false } : null
 }
@@ -368,7 +372,7 @@ export function isBotDeliveryPendingDecision(delivery: BotDelivery | null | unde
   if (!delivery || delivery.resultOnly || delivery.empty === true) return false
   if (delivery.cleanedAt !== undefined || delivery.choice === 'discard') return false
   if (botDeliveryMerged(delivery)) return false
-  if (delivery.held === true) return true
+  if (delivery.held || delivery.itemHold) return true
   const awaitingChoice =
     delivery.choice === undefined && (delivery.rule === null || !botDeliveryHasSteps(delivery))
   return awaitingChoice || botDeliveryStuck(delivery) !== null

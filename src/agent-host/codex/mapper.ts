@@ -1,11 +1,13 @@
 // Turns `codex app-server` items and their deltas into the patches and effects the ACP mapper
 // produces for the same work, so a Codex thread reads as it did through codex-acp.
 
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { CARRIED_MEDIA_BYTES, type MediaImageType } from '@shared/media'
 import { kettuGatewayCallOf } from '@shared/mcp-call'
 import { resetTimeText } from '@shared/plan-limits'
 import {
+  TOOL_OUTPUT_LIMIT,
   cutToolOutput,
   fenceToolOutput,
   trimToolOutputDelta,
@@ -151,11 +153,36 @@ export function commandFacts(
   }
 }
 
+function numberedRead(command: string, file: string | undefined, printed: string | null) {
+  if (
+    !file ||
+    !printed ||
+    printed.length > TOOL_OUTPUT_LIMIT ||
+    !path.isAbsolute(file) ||
+    !/^(?:[A-Za-z]:[\\/])?[\w./\\-]+\.(?:md|mdx|markdown|rst|adoc|txt)$/i.test(file) ||
+    file.includes('..') ||
+    (path.sep === '/' && file.includes('\\')) ||
+    (command !== 'nl -ba ' + file && command !== 'cat -n ' + file)
+  )
+    return
+  // Strip only the column padding. The verifier reconstructs every line number and tab from disk.
+  const rows = toLf(printed)
+    .replace(/\n$/, '')
+    .replace(/^ +(?=\d+\t)/gm, '')
+  return createHash('sha256').update(rows).digest('hex')
+}
+
 export function botToolExecution(
   ctx: MapperContext,
   callId: string,
   facts: Pick<ToolEntry, 'toolKind' | 'rawInput' | 'locations'>,
-  observed: { cwd: unknown; startedAt?: number; exitCode?: unknown; conflict?: boolean },
+  observed: {
+    cwd: unknown
+    startedAt?: number
+    exitCode?: unknown
+    conflict?: boolean
+    numberedRead?: string
+  },
 ): NonNullable<ToolEntry['execution']> {
   const entry = ctx.thread.byId[toolEntryId(ctx, callId)]
   const tool = entry?.kind === 'tool' ? entry : undefined
@@ -169,6 +196,7 @@ export function botToolExecution(
   const conflict =
     observed.conflict ||
     previous?.conflict ||
+    (previous?.numberedRead !== undefined && previous.numberedRead !== observed.numberedRead) ||
     (code != null && exitCode !== code) ||
     (previous &&
       (previous.cwd !== cwd ||
@@ -179,6 +207,8 @@ export function botToolExecution(
     cwd: previous?.cwd ?? cwd,
     ...(startedAt !== undefined ? { startedAt } : {}),
     ...(exitCode !== undefined ? { exitCode } : {}),
+    ...(observed.numberedRead ? { numberedRead: observed.numberedRead } : {}),
+    ...(previous?.directory && !conflict ? { directory: previous.directory } : {}),
     ...(conflict ? { conflict: true } : {}),
   }
 }
@@ -479,6 +509,14 @@ interface ReasoningParts {
   announced: boolean
 }
 
+/** An item the model writes itself, which a lost stream can leave unfinished. */
+type WrittenItem = Extract<ThreadItem, { type: 'agentMessage' | 'reasoning' | 'plan' }>
+
+function isWritten(item: ThreadItem): item is WrittenItem {
+  if (item.type === 'agentMessage') return !isAsyncQuestion(item)
+  return item.type === 'reasoning' || item.type === 'plan'
+}
+
 /** One Codex thread's mapper: what Tutti shows of its items, live and replayed. */
 export class ThreadMapper {
   /** What each running command printed so far. */
@@ -487,6 +525,10 @@ export class ThreadMapper {
   private readonly reasoningParts = new Map<string, ReasoningParts>()
   /** Thoughts with a summary, whose raw reasoning is not shown beside it. */
   private readonly summarized = new Set<string>()
+  /** The items the model has started writing and not finished, by item id. */
+  private readonly writing = new Map<string, { turnId: string; type: WrittenItem['type'] }>()
+  /** What a lost stream left unfinished, until the request sent again writes something. */
+  private abandoned: { turnId: string; entryIds: Set<string> } | null = null
   /** Deduplication keys for config warnings already emitted in this thread. */
   private readonly seenConfigWarnings = new Set<string>()
   /** Subagent thread ids that already received a fallback or formal title on this parent thread. */
@@ -558,9 +600,11 @@ export class ThreadMapper {
     if (!ctx.replaying) this.timeOutput(ctx, out, method, p)
     switch (method) {
       case 'item/started':
+        if (!ctx.replaying) this.writes(p.turnId, p.item as ThreadItem)
         this.item(ctx, out, p.item as ThreadItem, false)
         break
       case 'item/completed':
+        this.writing.delete((p.item as ThreadItem).id)
         this.item(ctx, out, p.item as ThreadItem, true)
         break
       case 'item/agentMessage/delta':
@@ -656,6 +700,70 @@ export class ThreadMapper {
       at: ctx.now,
     })
     return out
+  }
+
+  /** Notes an item the model starts: it writes one at a time, but a plan beside its message. */
+  private writes(turnId: unknown, item: ThreadItem): void {
+    if (!isWritten(item)) return
+    const turn = typeof turnId === 'string' ? turnId : ''
+    for (const [id, open] of this.writing) {
+      if (open.turnId !== turn || (open.type !== 'plan' && item.type !== 'plan')) {
+        this.writing.delete(id)
+      }
+    }
+    this.writing.set(item.id, { turnId: turn, type: item.type })
+  }
+
+  /**
+   * Whether an item that starts tells of a stream lost before it. Codex keeps the first lost
+   * WebSocket and the change to HTTPS to itself, so all there is to see is a message that never
+   * ended, or a plan, which keeps its id, starting over.
+   */
+  showsLostStream(turnId: string, item: ThreadItem): boolean {
+    if (!isWritten(item)) return false
+    if (item.type === 'plan') return this.writing.get(item.id)?.turnId === turnId
+    return [...this.writing].some(
+      ([id, open]) => id !== item.id && open.turnId === turnId && open.type === 'agentMessage',
+    )
+  }
+
+  /** Gives up what the model was writing: it ends as it is unless `takeAbandoned` takes it. */
+  streamLost(turnId: string, ctx: MapperContext): void {
+    const entryIds = new Set(this.abandoned?.turnId === turnId ? this.abandoned.entryIds : [])
+    for (const [itemId, open] of this.writing) {
+      if (open.turnId !== turnId) continue
+      for (const id of this.giveUp(ctx, itemId, open.type)) entryIds.add(id)
+    }
+    this.writing.clear()
+    this.abandoned = entryIds.size > 0 ? { turnId, entryIds } : null
+  }
+
+  /** Takes what a lost stream of the turn left off the thread; null when it left nothing. */
+  takeAbandoned(turnId: string): MapperOutput | null {
+    const { abandoned } = this
+    this.abandoned = null
+    if (abandoned?.turnId !== turnId) return null
+    return { patches: [], effects: [{ kind: 'retract', ids: [...abandoned.entryIds] }] }
+  }
+
+  /** Forgets an unfinished item; the ids of its entries. */
+  private giveUp(
+    ctx: MapperContext,
+    itemId: string,
+    type: WrittenItem['type'],
+  ): string[] {
+    if (type === 'plan') {
+      const id = findActiveToolEntryId(ctx, itemId)
+      return id === null ? [] : [id]
+    }
+    if (type === 'reasoning') {
+      const ids = this.reasoningParts.get(itemId)?.ids ?? []
+      this.reasoningParts.delete(itemId)
+      this.summarized.delete(itemId)
+      return ids
+    }
+    const id = findMessageEntryId(ctx, 'agent', itemId)
+    return id === null ? [] : [id]
   }
 
   private item(ctx: MapperContext, out: MapperOutput, item: ThreadItem, done: boolean): void {
@@ -1090,6 +1198,10 @@ export class ThreadMapper {
         cwd: item.cwd,
         startedAt: !done && !ctx.replaying ? ctx.now : undefined,
         exitCode: item.exitCode,
+        numberedRead:
+          done && item.status === 'completed' && item.exitCode === 0 && facts.toolKind === 'read'
+            ? numberedRead(script ?? item.command, facts.locations[0]?.path, item.aggregatedOutput)
+            : undefined,
         conflict:
           item.status === 'declined' ||
           (facts.toolKind === 'execute' && facts.rawInput !== (script ?? item.command)),

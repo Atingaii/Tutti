@@ -16,6 +16,8 @@ export const MAX_DEVICE_FIELD = 64
 /** A device that may connect to the host. */
 export interface PairedDevice {
   id: string
+  /** Host route vouched for by the current workspace roster, never a manual pairing. */
+  workspaceHostId?: string
   /** Its X25519 public key, in base64. */
   publicKey: string
   name: string
@@ -96,6 +98,8 @@ export type DeviceChangeFailure = 'not_renamed' | 'not_removed'
 /** The device a port to the agent host serves. */
 export interface PortDevice {
   id: string
+  /** Set by the authenticated server, independently of the peer's hello. */
+  workspaceHostId?: string
   name: string
   /** The device is a desktop app, whose main runs the browser calls of the turns it sends. */
   browser?: true
@@ -152,6 +156,7 @@ export function parsePortDevice(value: unknown): PortDevice | null {
   const {
     id,
     name,
+    workspaceHostId,
     browser,
     imageRefs,
     toolDigests,
@@ -163,6 +168,9 @@ export function parsePortDevice(value: unknown): PortDevice | null {
   return {
     id,
     name,
+    ...(typeof workspaceHostId === 'string' && DEVICE_ID.test(workspaceHostId)
+      ? { workspaceHostId }
+      : {}),
     ...(browser === true ? { browser } : {}),
     ...(imageRefs === true ? { imageRefs } : {}),
     ...(toolDigests === true ? { toolDigests } : {}),

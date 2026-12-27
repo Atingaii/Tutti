@@ -1,4 +1,5 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
+import { DELEGATION_LIMITS } from '@shared/bot-delegation'
 import {
   BOT_ITEM_FOCUS_LIMIT,
   BOT_ITEM_LIST_LIMIT,
@@ -66,7 +67,7 @@ const WAIT_FOR_BOT_WORK_TOOL: Tool = {
   name: WAIT_FOR_BOT_WORK,
   title: 'Wait for Bot work',
   description:
-    'End this turn and let Tutti wake this chat when the batch reports or needs input. ' +
+    'Only for active coordinated start_session work, never Bot handoffs or specialists. Wake this chat on reports or questions. ' +
     'Call once, alone, after all dispatches and verification links. On refusal, end the turn without retrying.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -75,14 +76,17 @@ const WAIT_FOR_BOT_WORK_TOOL: Tool = {
 export const REVIEW_BOT_WORK = 'review_bot_work'
 export const BOT_ITEMS = 'bot_items'
 const itemActions = [
+  'room',
   'list',
   'search',
   'detail',
   'return',
   'original',
+  'history',
   'create',
   'link',
   'decide',
+  'hold_merge',
   'rename',
   'focus',
   'publish',
@@ -96,7 +100,7 @@ export const COORDINATION_TOOLS: Tool[] = [
     name: DELEGATE_SPECIALIST,
     title: 'Assign a standing responsibility',
     description:
-      'Personal main chat only. Use list to see authorized responsibility categories, roles and limits. For a continuing independent responsibility that needs judgement and a dedicated identity, assign reuses its existing specialist or creates one and hands off one concrete task. Do not use for one-off work, mere discussion, recurring schedules or a project checkout. For project work, use a project worker first and pass only its authorized findings as text. The recipient works read-only in its own workspace. Give a whole unaltered sentence or line from this owner message and reuse the exact category and project. When there is no grant, choose only a Codex model the owner selected and wait for the proposed confirmation. Never retry a refusal or uncertain job. No scheduling, publishing or sending permission.',
+      'Personal main chat only. Use list to see authorized responsibility categories, roles and limits. For a continuing independent responsibility that needs judgement and a dedicated identity, assign reuses its existing specialist or creates one and hands off one concrete task. Do not use for one-off work, mere discussion, recurring schedules or a project checkout. For project work, use a project worker first and pass only its authorized findings as text. The recipient works read-only in its own workspace. Give a whole unaltered sentence or line from this owner message and reuse the exact category, responsibility (short role name, at most 60 characters) and project. When there is no grant, choose only a Codex model the owner selected and wait for the proposed confirmation. Only correct malformed inputs marked as not submitted. Never retry a refusal or uncertain job. No scheduling, publishing or sending permission.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -104,12 +108,13 @@ export const COORDINATION_TOOLS: Tool[] = [
         job: {
           type: 'object',
           properties: {
-            category: { type: 'string', minLength: 1, maxLength: 80 },
+            category: { type: 'string', minLength: 1, maxLength: DELEGATION_LIMITS.categoryChars },
             responsibility: {
               type: 'string',
               minLength: 1,
-              maxLength: 60,
-              description: 'A concise stable responsibility. Avoid personal data.',
+              maxLength: DELEGATION_LIMITS.responsibilityChars,
+              description:
+                'Short role name only. Reuse its exact spelling from list. Put details in task.',
             },
             ownerQuote: { type: 'string', minLength: 1, maxLength: 2000 },
             task: { type: 'string', minLength: 1, maxLength: 6000 },
@@ -158,6 +163,7 @@ export const COORDINATION_TOOLS: Tool[] = [
     name: REVIEW_BOT_WORK,
     title: 'Review Bot work',
     description:
+      'Only when the current owner asks you to pause: use pause with requestId, revision (1 if there is no review) and ownerQuote, the exact complete sentence. Report a pause only if confirmed. Never resume on your own. ' +
       'Inspect a request, recheck its evidence, assess each criterion, request a supplement for gaps, ' +
       'request rework for failures, or start an independent review when enabled. ' +
       "Use verify with another computer's verificationRequestId to require both sets of checks on the same version. " +
@@ -170,6 +176,7 @@ export const COORDINATION_TOOLS: Tool[] = [
           type: 'string',
           enum: [
             'inspect',
+            'pause',
             'result',
             'recheck',
             'assess',
@@ -180,6 +187,7 @@ export const COORDINATION_TOOLS: Tool[] = [
           ],
         },
         requestId: id,
+        ownerQuote: { type: 'string', minLength: 1, maxLength: 2000 },
         verificationRequestId: id,
         materialKey: {
           type: 'string',
@@ -222,6 +230,10 @@ export const COORDINATION_TOOLS: Tool[] = [
     title: 'Find and link Bot work',
     description:
       'List or search personal items. Use detail or return with itemId, original with itemId, sessionId and messageId. ' +
+      'Use history with query (at least 2 characters) and optional since/until to find earlier owner wording in this chat, even without an item. Read an original and corrections using only kind=history and messageId. Never include sessionId in history. Pass back nextOffset as offset until complete. An incomplete or unavailable record is not evidence of absence. ' +
+      'In the personal main owner turn, use room with title, itemId and members to open or reuse a shared discussion for that goal when multiple Bots need to compare findings, coordinate a handoff or the owner asks. Invite other Bots only, never yourself as chair. Use their botId (not roleId) and hostId (null here). Invitations never dispatch work. Prefer existing Bots and temporary workers for ordinary tasks. ' +
+      'If the owner forbids merging, call hold_merge separately for each affected item BEFORE dispatch or resumption. ' +
+      'Supply itemId, revision and text (the entire relevant sentence from this owner turn). It only restricts this item. Only the user can release it. ' +
       'Create with title. Link with itemId, revision and requestId. Use decide with itemId, revision, state and text ' +
       'to propose a decision or record a question. During an owner turn, rename with itemId, revision and title, ' +
       'focus the items the owner is actively discussing, or publish the exact ordered items you will show. ' +
@@ -231,9 +243,22 @@ export const COORDINATION_TOOLS: Tool[] = [
       type: 'object',
       properties: {
         kind: { type: 'string', enum: itemActions },
+        members: {
+          type: 'array',
+          maxItems: 24,
+          items: {
+            type: 'object',
+            properties: { botId: id, hostId: { type: ['string', 'null'] } },
+            required: ['botId', 'hostId'],
+            additionalProperties: false,
+          },
+        },
         itemId: id,
         requestId: id,
-        sessionId: id,
+        sessionId: {
+          ...id,
+          description: 'For original only. Omit for history, which is always local to this chat.',
+        },
         messageId: id,
         revision,
         title: { type: 'string', minLength: 1, maxLength: 200 },

@@ -2,6 +2,7 @@
 // avatars, cross-computer targets, plugin-provided external channels, Routines,
 // 6-step dispatch ledger, confirmation cards and starter templates.
 
+import { isBotRoom, type BotRoom } from './bot-rooms'
 import type { BotDelegationView } from './bot-delegation'
 import type { BotAcceptance, BotCoordination, BotGate, BotProof } from './bot-review'
 import { AVATAR_RIG_MAX_ASSETS, isAvatarRigAsset, isAvatarRigFile } from './avatar-rig'
@@ -40,6 +41,7 @@ import type {
   FormValues,
   FromSession,
   QuestionAnswer,
+  SessionFailureReason,
   SessionInterrupted,
   StopReason,
 } from './thread'
@@ -831,6 +833,13 @@ export type BotHandoffStatus = 'running' | 'completed' | 'failed'
 
 /** One job handed to a Bot, as its Tasks and the Collaboration tab list it. */
 export interface BotHandoffView {
+  groupReport?: 'pending' | 'uncertain' | 'sent' | 'suppressed'
+  groupReportId?: string
+
+  address?: import('./bot-rooms').BotAddressLink
+  requestId?: string
+  entryId?: string
+  messageId?: string
   id: string
   /** The Bot that handed it; null when one of the user's own sessions did. */
   fromBotId: string | null
@@ -927,7 +936,7 @@ export interface BotProposerInfo {
  * private chat or a group) holds. Every chat is its own `bot_main` session with its own context;
  * the Bot's persona, memory, folder, grants and task list are shared.
  */
-export type BotChatKind = 'main' | 'user' | 'channel'
+export type BotChatKind = 'main' | 'user' | 'channel' | 'room'
 
 /** Where a channel chat lives on its platform, so replies go back there. */
 export interface BotChatChannel {
@@ -948,6 +957,7 @@ export interface BotChatChannel {
 export interface BotChat {
   id: string
   kind: BotChatKind
+  room?: BotRoom
   /**
    * The chat's session, null until its first message. For the main chat this mirrors
    * `Bot.mainSessionId`, which stays the field older clients read.
@@ -981,7 +991,7 @@ export interface BotChatStart {
 export const DEFAULT_BOT_CHAT_LEVEL: BotGrantLevel = 'commands'
 
 export function isBotChatKind(value: unknown): value is BotChatKind {
-  return value === 'main' || value === 'user' || value === 'channel'
+  return value === 'main' || value === 'user' || value === 'channel' || value === 'room'
 }
 
 /** 判断某段对话是否具备成为默认对话的资格（仅未归档的个人对话，不含外部渠道私聊/群聊）。 */
@@ -1063,7 +1073,7 @@ export function botChats(
     ]
   }
   const list = raw.map((chat) => ({ ...chat }))
-  const hasOpen = list.some((chat) => !chat.archived)
+  const hasOpen = list.some((chat) => !chat.archived && !chat.room)
   if (!hasOpen) {
     return [
       {
@@ -1113,6 +1123,64 @@ export function botChatOfSession(
 ): BotChat | null {
   if (!sessionId) return null
   return botChats(bot).find((chat) => chat.sessionId === sessionId) ?? null
+}
+
+type ChatOwner = Pick<Bot, 'id' | 'chats' | 'mainSessionId' | 'createdAt'>
+
+/** A link narrows which work is relevant. Callers must additionally check grants. */
+function linkedWork(
+  chair: ChatOwner,
+  chat: BotChat,
+  sourceId: string,
+  messageId?: string | null,
+  itemId?: string,
+  member?: import('./bot-rooms').BotMember,
+): boolean {
+  if (chat.archived || chat.kind === 'channel') return false
+  if (chat.sessionId === sourceId) return true
+  const origin =
+    chair.chats?.find((c) => c.sessionId === sourceId) ?? botChatOfSession(chair, sourceId)
+  if (!origin || origin.kind === 'channel' || origin.archived || (origin.room && chat.room))
+    return false
+  const room = origin.room ?? chat.room
+  if (!room || (origin.room && room.archived)) return false
+  if (member && !room.members.some((m) => m.hostId === member.hostId && m.botId === member.botId))
+    return false
+  if (room.itemId && room.itemId !== itemId && (itemId || !member)) return false
+  return !!room.origins?.some(
+    (o) =>
+      o.sessionId === (chat.room ? origin.sessionId : chat.sessionId) &&
+      (!chat.room || o.messageId === messageId || (room.itemId && room.itemId === itemId)),
+  )
+}
+
+export function botHandoffInChat(chair: ChatOwner, chat: BotChat, work: BotHandoffView) {
+  return (
+    work.fromBotId === chair.id &&
+    linkedWork(chair, chat, work.fromSessionId, work.messageId, work.address?.itemId, {
+      hostId: work.address?.targetHostId ?? null,
+      botId: work.toBotId,
+    })
+  )
+}
+
+export function botWorkInChat(chair: ChatOwner, chat: BotChat, request: BotRequest): boolean {
+  const source = request.source
+  if (
+    request.parentRequestId ||
+    source.hostId != null ||
+    !source.sessionId ||
+    (source.kind !== 'handoff' && (source.kind !== 'main' || request.botId !== chair.id))
+  )
+    return false
+  return linkedWork(
+    chair,
+    chat,
+    source.sessionId,
+    source.messageId,
+    source.kind === 'handoff' ? source.chairItemId : (request.itemId ?? request.acceptance?.itemId),
+    source.kind === 'handoff' ? { hostId: null, botId: request.botId } : undefined,
+  )
 }
 
 /**
@@ -1360,6 +1428,8 @@ export function parseBotChat(raw: unknown): BotChat | null {
   const o = raw as Record<string, unknown>
   if (typeof o.id !== 'string' || o.id.length === 0 || o.id.length > 64) return null
   if (!isBotChatKind(o.kind)) return null
+  const room = isBotRoom(o.room) ? o.room : undefined
+  if (o.kind === 'room' ? !room : o.room !== undefined) return null
   const time = (value: unknown): number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0
   const channel = o.kind === 'channel' ? parseBotChatChannel(o.channel) : null
@@ -1368,6 +1438,7 @@ export function parseBotChat(raw: unknown): BotChat | null {
   return {
     id: o.id,
     kind: o.kind,
+    ...(room ? { room } : {}),
     sessionId: typeof o.sessionId === 'string' && o.sessionId.length > 0 ? o.sessionId : null,
     title: cleanChatText(o.title, BOT_CHAT_TITLE_CHARS),
     ...(o.titleManuallySet === true ? { titleManuallySet: true as const } : {}),
@@ -1492,6 +1563,15 @@ export interface Bot {
   idleDismissedAt?: number
   createdAt: number
   updatedAt: number
+}
+
+/** Stable links only. The work digest resolves each one against the live, authorized views. */
+export interface BotReturnChanges {
+  sessionId: string
+  requestIds: string[]
+  handoffIds: string[]
+  botIds: string[]
+  roomIds: string[]
 }
 
 /** Full Bot view sent to clients, combining bot.json, ROLE.md and live aggregate counts. */
@@ -1744,6 +1824,7 @@ export function botTurnState(
   turn:
     | {
         reason: StopReason | 'failed' | 'limit'
+        failureReason?: SessionFailureReason
         error?: string
         endedAt: number
         continuesAt?: number | null
@@ -1751,11 +1832,13 @@ export function botTurnState(
     | null
     | undefined,
 ) {
-  const continuesAt = botLimitContinueAt(turn)
+  // A worker may schedule a retry without knowing the provider's exact reset time.
+  const scheduledFailure = turn?.reason === 'failed' && turn.failureReason === 'usage_limit' && Number.isFinite(turn.continuesAt)
+  const continuesAt = botLimitContinueAt(scheduledFailure ? {reason: 'limit', continuesAt: turn.continuesAt} : turn)
   return {
     error: lastTurnError(turn),
     lastTurnEndedAt: turn?.endedAt ?? null,
-    lastTurnReason: turn?.reason ?? null,
+    lastTurnReason: scheduledFailure ? ('limit' as const) : turn?.reason ?? null,
     ...(continuesAt !== null ? { lastTurnContinuesAt: continuesAt } : {}),
   }
 }
@@ -1807,6 +1890,14 @@ export interface BotRequestSource {
   webhookKey?: string | null
   /** The hand-off a job handed in through the tools serves, when kind === 'handoff'. */
   handoffId?: string
+  /** Follow-up receipts never replace the original owner's message or the assignment id. */
+  addressTurns?: string[]
+  /** The sender's item, not an item or a grant belonging to the recipient. */
+  chairItemId?: string
+  byChair?: true
+  addressClaim?: string
+  /** Ignore idle snapshots from the turn before a directed follow-up. */
+  addressSince?: number
   /** Linked Routine and run IDs when triggered from a scheduled Routine. */
   routineId?: string
   reportMode?: import('./routines').ReportMode
@@ -2516,6 +2607,7 @@ export type BotWorkPermissionAnswer =
 
 /** Bridge calls from local AgentHost to main/remote-host for cross-computer dispatch and cloud auth. */
 export type BotRemoteCall =
+  | { kind: 'peer'; hostId: string; action: import('./bot-rooms').BotPeerAction }
   | { kind: 'list_targets' }
   | { kind: 'account_context' }
   | {
@@ -2585,7 +2677,9 @@ export interface BotWorkReceipt extends BotReceiptQuery {
 }
 
 export type BotWorkDeliveryParams =
-  ({ sessionId: string } & BotWorkDeliveryOp) | ({ op: 'receipt' } & BotReceiptQuery)
+  | ({ sessionId: string } & BotWorkDeliveryOp)
+  | ({ op: 'receipt' } & BotReceiptQuery)
+  | { op: 'restriction'; botId: string; requestId: string; sessionId: string }
 
 /**
  * What the Bot's home computer asks of a work session's delivery on another computer: the change
@@ -2601,6 +2695,7 @@ export type BotWorkDeliveryOp =
 /** What a work session on another computer answers about its delivery. */
 export type BotWorkDeliveryAnswer =
   | { receipt: BotWorkReceipt | null }
+  | { itemHold: boolean }
   | { proof: BotProof | null }
   | { delivery: BotDelivery | null }
   | { result: 'removed' | 'kept' | 'gone'; merged?: boolean }
@@ -2694,6 +2789,7 @@ export function parseBotAccountContext(
 
 /** Remote host lifecycle and session events pushed into the local BotManager. */
 export type BotRemoteEvent =
+  | { kind: 'peer_update'; hostId: string; handoffId: string; botId: string; requestId: string }
   | { kind: 'host_online'; hostId: string; hostName: string }
   | { kind: 'host_offline'; hostId: string }
   | { kind: 'host_renamed'; hostId: string; hostName: string }

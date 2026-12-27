@@ -9,6 +9,7 @@
 @import '@fontsource-variable/jetbrains-mono/wght.css';
 @import '@fontsource-variable/manrope/wght.css';
 @import './tokens.css';
+@import './registered-properties.css';
 @import './affect.css';
 @import './session.css';
 @import './control.css';

@@ -97,11 +97,15 @@ function validEvent(event: ItemEvent, item: StoredItem): boolean {
 }
 
 function validDecision(decision: BotItemDecision, item: StoredItem): boolean {
-  const { id, at, revision, state, sessionId, affectedRequestIds, ...input } = decision
+  const { id, at, revision, state, sessionId, affectedRequestIds, holdMerge, ...input } = decision
   return (
     typeof id === 'string' &&
     Number.isSafeInteger(at) &&
     revision <= item.revision &&
+    (holdMerge === undefined ||
+      (holdMerge === true &&
+        !!input.messageId &&
+        (state === 'constraint' || state === 'superseded'))) &&
     strings(affectedRequestIds) &&
     affectedRequestIds.every((requestId) => item.requestIds.includes(requestId)) &&
     (input.requestId === undefined || item.requestIds.includes(input.requestId)) &&

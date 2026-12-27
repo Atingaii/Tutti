@@ -1246,6 +1246,75 @@ describe('BotManager work-request routing, escalation, and copyAsMySession (#390
     }
   }
 
+  it.each(['archived', 'during escalation', 'closed while interrupted'])(
+    'withdraws the main approval exactly once for work %s',
+    async (when) => {
+      const h = createManagerHarness()
+      await h.manager.load()
+      const bot = await h.manager.create({
+        name: 'Dev',
+        handle: 'dev',
+        agentId: 'claude-code',
+        grants: [{ kind: 'project', hostId: null, path: '/Users/dev/app', level: 'commands' }],
+      })
+      const { sessionId: mainId } = await h.manager.sendMain({ botId: bot.id, text: 'Start' })
+      const work = await h.manager.dispatch({
+        botId: bot.id,
+        targetHostId: null,
+        projectPath: '/Users/dev/app',
+        title: 'Release prep',
+        prompt: 'Prepare release',
+      })
+      const workSessionId = work.sessionId!
+
+      const requestId = 'stale-card'
+      const snapshot = makePermissionSnapshot({
+        workSessionId,
+        botId: bot.id,
+        requestId,
+        toolTitle: 'Publish preview',
+        reason: 'risky',
+        requiresUser: true,
+      })
+      await h.manager.onWorkPermissionRequested(snapshot)
+      const start = Promise.withResolvers<void>()
+      const done = Promise.withResolvers<void>()
+      if (when === 'during escalation') {
+        vi.mocked(h.bridge.addBotWorkRequestEntry!).mockImplementationOnce(async () => {
+          start.resolve()
+          await done.promise
+          return 'late-card'
+        })
+      }
+      const prompt = h.manager.escalateWorkRequestFromBot({
+        botId: bot.id,
+        workSessionId,
+        requestId,
+        title: 'Publish preview',
+      })
+      if (when === 'during escalation') await start.promise
+      else await prompt
+      const closed = {
+        sessionId: workSessionId,
+        status: 'closed',
+        permissionCount: 0,
+        ...(when === 'closed while interrupted'
+          ? { lastTurnEndedAt: null }
+          : { archivedAt: 1_765_000_007_000 }),
+      }
+      await h.manager.onLocalSessionUpdate(closed)
+      done.resolve()
+      if (when === 'during escalation') await prompt.catch(() => {})
+      await h.manager.onLocalSessionUpdate(closed)
+      expect(h.settledCards).toEqual([{ mainSessionId: mainId, requestId, result: 'withdrawn' }])
+      await expect(
+        h.manager.answerEscalatedWorkRequest(mainId, requestId, { optionId: 'allow-once' }),
+      ).rejects.toThrow()
+      expect(h.forwardedAnswers).toEqual([])
+      expect((await h.manager.get(bot.id)).needsYouCount).toBe(0)
+    },
+  )
+
   it('wakes the Bot for questions, refuses self-approval on requiresUser, escalates and forwards user answers, and auto-escalates when Bot turn ends', async () => {
     const h = createManagerHarness()
     await h.manager.load()

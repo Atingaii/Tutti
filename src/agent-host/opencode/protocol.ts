@@ -197,6 +197,17 @@ export type MessageInfo =
     }
   | { type: 'model-switched' | 'agent-switched' | 'location-switched'; id: string }
 
+/** A command OpenCode runs, as its `shell.*` events and `GET /api/shell` tell of it. */
+export interface ShellInfo {
+  id: string
+  status: 'running' | 'exited' | 'timeout' | 'killed'
+  command: string
+  exit?: number
+  /** The session whose call started it, and whether the call asked for the background (2.6). */
+  metadata?: { sessionID?: string; background?: boolean; persistent?: boolean }
+  time: { started: number; completed?: number }
+}
+
 interface OfSession {
   sessionID: string
 }
@@ -269,6 +280,9 @@ export interface EventData {
   'session.compaction.delta': OfSession & { text: string }
   'session.compaction.ended': OfSession & { text?: string }
   'session.compaction.failed': OfSession & { error?: StructuredError }
+  'shell.created': { info: ShellInfo }
+  'shell.exited': { id: string; exit?: number; status: ShellInfo['status'] }
+  'shell.deleted': { id: string }
   'permission.asked': PermissionRequestInfo
   'permission.replied': OfSession & { requestID: string; reply: string }
   'form.created': { form: FormInfo }

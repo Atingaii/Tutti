@@ -44,6 +44,8 @@ export interface SpecialistJob {
 export interface SpecialistState {
   botId: string
   revision: number
+  // Owner edits invalidate in-flight proposals. Unrelated job receipts do not.
+  settingsRevision?: number
   policy: BotDelegationPolicy | null
   roles: SpecialistRole[]
   jobs: SpecialistJob[]
@@ -150,6 +152,8 @@ function validState(v: unknown): v is SpecialistState {
     !record(v) ||
     !id(v.botId) ||
     !natural(v.revision) ||
+    (v.settingsRevision !== undefined &&
+      (!natural(v.settingsRevision) || v.settingsRevision > v.revision)) ||
     (v.policy !== null && !isDelegationPolicy(v.policy)) ||
     !Array.isArray(v.roles) ||
     !v.roles.every(validRole) ||

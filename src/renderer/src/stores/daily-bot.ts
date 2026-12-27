@@ -179,6 +179,15 @@ export function clearDailyBot(bot?: { id: string; home: string | null }): void {
   }
 }
 
+export function useDailyBotId(): string | null {
+  const { target, primary } = useDailyBotIdentity()
+  return useBotsStore((s) => {
+    if (!target) return null
+    const route = s.homes[target.botId]
+    return route !== undefined && homeOf(route, primary) === target.homeHostId ? target.botId : null
+  })
+}
+
 export function useDailyBotShortcut(): { name: string | undefined } | null {
   const { target, primary } = useDailyBotIdentity()
   const name = useBotsStore((s) => {

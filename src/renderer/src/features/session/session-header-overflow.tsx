@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { GlideList } from '@renderer/components/glide-list'
 import {
-  AiChat02Icon,
   Alert02Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -27,7 +26,8 @@ import { sessionLinkProps, useLinkSessionId } from './open-link'
 import { PlanChipPopoverContent, PlanRing } from './plan-chip'
 import { useFamilyPrefetch } from '@renderer/stores/family-usage'
 import { SessionFamilyPopoverContent } from './session-family-menu'
-import { summarizeFamilyTrigger, type SessionFamily } from './session-family-model'
+import { parentChipText, summarizeFamilyTrigger, type SessionFamily } from './session-family-model'
+import { SUBAGENTS_ICON } from './subagent/icon'
 import type {
   BranchNavigatorState,
   SessionPlanState,
@@ -295,28 +295,9 @@ export function SessionHeaderOverflow({
                     ) : familySummary.tone === 'background' ? (
                       <BackgroundDots />
                     ) : (
-                      <Icon icon={AiChat02Icon} size={14} />
+                      <Icon icon={SUBAGENTS_ICON} size={14} />
                     )
-                  const sub =
-                    familySummary.tone === 'waiting'
-                      ? t('sessionFamily.activity.waiting', { count: familySummary.primaryCount })
-                      : familySummary.tone === 'running'
-                        ? t('sessionFamily.activity.running', { count: familySummary.primaryCount })
-                        : familySummary.tone === 'background'
-                          ? t('sessionFamily.activity.active', {
-                              count: familySummary.primaryCount,
-                            })
-                          : familySummary.tone === 'error'
-                            ? t('sessionFamily.activity.error', {
-                                count: familySummary.primaryCount,
-                              })
-                            : familySummary.tone === 'subagents'
-                              ? t('sessionFamily.subagentCount', {
-                                  count: familySummary.primaryCount,
-                                })
-                              : t('sessionFamily.subSessionCount', {
-                                  count: familySummary.primaryCount,
-                                })
+                  const sub = parentChipText(t, familySummary)
                   return (
                     <button
                       key={id}
@@ -332,7 +313,7 @@ export function SessionHeaderOverflow({
                         <span className="ks-overflow-row__sub">{sub}</span>
                       </span>
                       <span className="ks-overflow-row__end tabular">
-                        <span>{familySummary.primaryCount}</span>
+                        {familySummary.running > 0 && <span>{familySummary.running}</span>}
                         <Icon icon={ArrowRight01Icon} size={12} />
                       </span>
                     </button>

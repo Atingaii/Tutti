@@ -88,6 +88,7 @@ import { SwarmWorkerKilledBar } from '@renderer/features/swarm/swarm-worker-bar'
 import { DropOverlay } from './attachments/drop-overlay'
 import { useFileDrop } from './attachments/use-file-drop'
 import { cancelTurnWithRestore } from './composer/cancel-restore'
+import { EachVisit } from '@renderer/features/split/each-visit'
 import { Composer } from './composer/composer'
 import { readDraft } from './composer/drafts'
 import { ExtensionStatusBar, ExtensionWidgets } from './extension-ui'
@@ -1118,25 +1119,28 @@ function SessionBody({
                       // Its menus and its tray, grown upward, open over the thread above it.
                       <div className="relative z-10 flex min-h-0 flex-col has-aria-expanded:z-20">
                         {/* An agent removed or turned off: the session goes on with another one. */}
-                        <Composer
-                          key={sessionId}
-                          session={session}
-                          agentName={name}
-                          mustSwitch={agentRemoved || agentOff}
-                          swarmWorker={swarmDirect && swarmMember ? swarmMember : undefined}
-                          top={
-                            <ComposerTray
-                              key={sessionId}
-                              state={stateRow}
-                              session={session}
-                              agentId={summary.agentId}
-                              hostId={hostId}
-                              computerView={computer ? (session.computer ?? null) : null}
-                              showBackground={!showFloatingBoard && !swarmDirect}
-                              swarmWorker={swarmDirect && swarmMember ? swarmMember : undefined}
-                            />
-                          }
-                        />
+                        <EachVisit>
+                          {' '}
+                          <Composer
+                            key={sessionId}
+                            session={session}
+                            agentName={name}
+                            mustSwitch={agentRemoved || agentOff}
+                            swarmWorker={swarmDirect && swarmMember ? swarmMember : undefined}
+                            top={
+                              <ComposerTray
+                                key={sessionId}
+                                state={stateRow}
+                                session={session}
+                                agentId={summary.agentId}
+                                hostId={hostId}
+                                computerView={computer ? (session.computer ?? null) : null}
+                                showBackground={!showFloatingBoard && !swarmDirect}
+                                swarmWorker={swarmDirect && swarmMember ? swarmMember : undefined}
+                              />
+                            }
+                          />
+                        </EachVisit>
                       </div>
                     ) : (
                       <ComposerPlaceholder agentId={summary.agentId} hostId={hostId} />
@@ -1183,7 +1187,9 @@ function SessionBody({
             />
           )}
         </AnimatePresence>
-        <Announcer summary={summary} name={name} />
+        <EachVisit>
+          <Announcer summary={summary} name={name} />
+        </EachVisit>
       </div>
     </LinkSessionContext>
   )

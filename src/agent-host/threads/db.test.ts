@@ -2446,12 +2446,17 @@ describe("the thread database's comments", () => {
 
     const beforeDelete = db.artifactThreads({ id: ID, project: null })[0]!
     expect(isPending(beforeDelete)).toBe(true)
-    expect(beforeDelete.comments).toMatchObject([
-      { n: 0, author: owner, createdAt: 5, sentAt: 8, body: 'Make it orange' },
+    const deliveryId = expect.stringMatching(/^[0-9a-f]{32}$/)
+    expect(beforeDelete.comments).toEqual([
+      { n: 0, author: owner, createdAt: 5, sentAt: 8, body: 'Make it orange', deliveryId },
       { n: 1, author: agent, createdAt: 9, sentAt: null, body: 'Done' },
-      { n: 2, author: owner, createdAt: 10, sentAt: null, body: 'Follow-up 1' },
-      { n: 3, author: owner, createdAt: 11, sentAt: null, body: 'Follow-up 2' },
+      { n: 2, author: owner, createdAt: 10, sentAt: null, body: 'Follow-up 1', deliveryId },
+      { n: 3, author: owner, createdAt: 11, sentAt: null, body: 'Follow-up 2', deliveryId },
     ])
+    const ownerIds = beforeDelete.comments.flatMap((comment) =>
+      comment.deliveryId ? [comment.deliveryId] : [],
+    )
+    expect(new Set(ownerIds).size).toBe(3)
 
     // Deleting the first unsent follow-up keeps the second unsent follow-up and pending thread state.
     const afterFirst = db.deleteComment({ id: ID, project: null, threadId: T1, commentN: 2 })

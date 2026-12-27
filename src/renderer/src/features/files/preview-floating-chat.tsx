@@ -27,6 +27,7 @@ import { useShallow } from 'zustand/react/shallow'
 import type { UserContent } from '@shared/thread'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { eventOriginTarget } from '@renderer/lib/affect-popover'
+import { isOutOfReach } from '@renderer/lib/covered'
 import { queryProtectedOverlayLayers } from '@renderer/lib/protected-surface'
 import { toast } from '@renderer/components/ui/toast'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
@@ -109,7 +110,7 @@ function hasBlockingInnerOverlay(target: EventTarget | null): boolean {
     ...document.querySelectorAll<HTMLElement>(INNER_OVERLAY_SELECTOR),
     ...(queryProtectedOverlayLayers(INNER_OVERLAY_SELECTOR) as HTMLElement[]),
   ]
-  return candidates.some((el) => !el.closest('[inert]') && isElementVisible(el))
+  return candidates.some((el) => !isOutOfReach(el) && isElementVisible(el))
 }
 
 export interface PreviewFloatingChatProps {

@@ -12,11 +12,13 @@ import {
   normalizeBotChats,
   parseBotChat,
 } from '@shared/bots'
+import { canLinkMember, canResumeMember, ROOM_MEMBER_LIMIT } from '@shared/bot-rooms'
 import { DEFAULT_SETTINGS, type HostSettings } from '@shared/settings'
 import type { UserContent } from '@shared/thread'
 import { HostError, notFound } from '../errors'
 import type { BotWorkPermissionSnapshot } from '../sessions'
-import { BotManager, type BotSessionBridge } from './manager'
+import { BotManager, type BotSessionBridge, type BotManagerDeps } from './manager'
+import { BotStorage } from './storage'
 
 function makeHostSettings(): HostSettings {
   return {
@@ -179,7 +181,10 @@ function makeHarness(tmpDir: string) {
   }
 
   const managers: BotManager[] = []
-  function makeManager(settingsOverride?: Partial<HostSettings>): BotManager {
+  function makeManager(
+    settingsOverride?: Partial<HostSettings>,
+    remote?: BotManagerDeps['remote'],
+  ): BotManager {
     const manager = new BotManager({
       userDataPath: tmpDir,
       platform: 'darwin',
@@ -189,6 +194,7 @@ function makeHarness(tmpDir: string) {
       projects: () => [{ path: '/Users/dev/app', name: 'app', missing: false, lastOpenedAt: 1 }],
       agents: () => [],
       sessions: bridge,
+      remote,
       emit: () => {},
       log: () => {},
       reportDebounceMs: 5,
@@ -400,6 +406,855 @@ describe('BotManager chats', () => {
   afterEach(async () => {
     await h.disposeAll()
     await rm(tmpDir, { recursive: true, force: true })
+  })
+
+  it('persists room membership without consuming an empty chat or changing the default', async () => {
+    const first = h.makeManager()
+    const host = await first.create({ name: 'Lead', handle: 'lead', agentId: 'claude-code' })
+    const member = await first.create({ name: 'Test', handle: 'test', agentId: 'claude-code' })
+    const empty = await first.newChat(host.id)
+    const members = [{ botId: member.id, hostId: null }]
+    const { chatId } = await first.room(host.id, { kind: 'create', title: 'Review', members })
+    expect(chatId).not.toBe(empty.chatId)
+    expect(h.created).toHaveLength(0)
+    expect(h.sent).toHaveLength(0)
+    await expect(first.setDefaultChat(host.id, chatId)).rejects.toMatchObject({ code: 'forbidden' })
+    await first.room(host.id, { kind: 'update', chatId, revision: 1, pinned: true })
+    await expect(
+      first.room(host.id, { kind: 'update', chatId, revision: 1, members: [] }),
+    ).rejects.toMatchObject({ code: 'conflict' })
+    await first.dispose()
+    const second = h.makeManager()
+    const restored = await second.get(host.id)
+    const chat = botChats(restored).find((c) => c.id === chatId)!
+    expect(chat).toMatchObject({
+      kind: 'room',
+      title: 'Review',
+      room: { revision: 2, pinned: true, members },
+    })
+    expect(botDefaultChat(restored)?.id).toBe(botDefaultChat(host)?.id)
+    expect(
+      parseBotChat({ ...chat, room: { ...chat.room, members: [...members, ...members] } }),
+    ).toBeNull()
+    expect(parseBotChat({ ...chat, kind: 'user' })).toBeNull()
+    const sent = await second.sendChat({ botId: host.id, chatId, text: 'Discuss' })
+    expect(h.sent.map((row) => row.sessionId)).toEqual([sent.sessionId])
+    expect(sent.bot.mainSessionId).toBeNull()
+    await second.room(host.id, { kind: 'update', chatId, revision: 2, archived: true })
+    await expect(
+      second.sendChat({ botId: host.id, chatId, text: 'Blocked' }),
+    ).rejects.toMatchObject({ code: 'conflict' })
+    expect(h.sessions.get(sent.sessionId)?.archived).toBe(false)
+    await second.room(host.id, { kind: 'update', chatId, revision: 3, archived: false })
+    expect((await second.sendChat({ botId: host.id, chatId, text: 'Again' })).sessionId).toBe(
+      sent.sessionId,
+    )
+  })
+
+  it('keeps owner history across room pin and rename while rotating it on membership changes', async () => {
+    const first = h.makeManager()
+    const { id: botId } = await first.create({
+      name: 'Lead',
+      handle: 'lead',
+      agentId: 'claude-code',
+    })
+    const peer = await first.create({ name: 'Peer', handle: 'peer', agentId: 'claude-code' })
+    const members = [{ botId: peer.id, hostId: null }]
+    const { chatId } = await first.room(botId, { kind: 'create', title: 'Plan', members })
+    const { sessionId } = await first.sendChat({ botId, chatId, text: 'Keep the first limit.' })
+    const original = first.ownerContextScope(sessionId)
+    expect(original).toBeTruthy()
+    await first.room(botId, { kind: 'update', chatId, revision: 1, pinned: true })
+    expect(first.ownerContextScope(sessionId)).toBe(original)
+    await first.room(botId, { kind: 'update', chatId, revision: 2, title: 'Next', members })
+    await first.dispose()
+
+    const second = h.makeManager()
+    const chat = botChats(await second.get(botId)).find((c) => c.id === chatId)!
+    expect(chat.title).toBe('Next')
+    expect(chat.room).toMatchObject({ pinned: true, revision: 3 })
+    expect(chat.room?.contextRevision).toBe(1)
+    expect(parseBotChat({ ...chat, room: { ...chat.room, contextRevision: 4 } })).toBeNull()
+    expect(parseBotChat({ ...chat, room: { ...chat.room, contextRevision: 0 } })).toBeNull()
+    expect(second.ownerContextScope(sessionId)).toBe(original)
+    await expect(
+      second.room(botId, { kind: 'update', chatId, revision: 2, members: [] }),
+    ).rejects.toMatchObject({ code: 'conflict' })
+    await second.room(botId, { kind: 'update', chatId, revision: 3, members: [] })
+    const removed = second.ownerContextScope(sessionId)
+    expect(removed).toBeTruthy()
+    expect(removed).not.toBe(original)
+    await second.room(botId, { kind: 'update', chatId, revision: 4, members })
+    const added = second.ownerContextScope(sessionId)
+    expect(added).toBeTruthy()
+    expect(added).not.toBe(removed)
+    expect(added).not.toBe(original)
+  })
+
+  it('withdraws owner context and coordination from an archived room until restored', async () => {
+    const manager = h.makeManager()
+    const { id: botId } = await manager.create({
+      name: 'Lead',
+      handle: 'lead',
+      agentId: 'claude-code',
+    })
+    await manager.update(botId, { coordination: { enabled: true } })
+    const { chatId } = await manager.room(botId, { kind: 'create', title: 'Plan', members: [] })
+    const { sessionId } = await manager.sendChat({ botId, chatId, text: 'Discuss' })
+    const active = manager.ownerContextScope(sessionId)
+    expect(active).toBeTruthy()
+    expect(manager.coordination(sessionId)?.enabled).toBe(true)
+    await manager.room(botId, { kind: 'update', chatId, revision: 1, archived: true })
+    expect(manager.ownerContextScope(sessionId)).toBeNull()
+    expect(manager.coordination(sessionId)).toBeNull()
+    await manager.room(botId, { kind: 'update', chatId, revision: 2, archived: false })
+    expect(manager.ownerContextScope(sessionId)).toBeTruthy()
+    expect(manager.ownerContextScope(sessionId)).not.toBe(active)
+    expect(manager.coordination(sessionId)?.enabled).toBe(true)
+  })
+
+  it('lets the owner remove a full replacement roster and remembers every exclusion after restart', async () => {
+    const remote: NonNullable<BotManagerDeps['remote']> = async (call) => ({
+      ok: true,
+      data: call.kind === 'peer' ? { botId: call.action.botId, name: 'Peer', handle: 'peer' } : [],
+    })
+    const first = h.makeManager(undefined, remote)
+    const { id: botId } = await first.create({
+      name: 'Lead',
+      handle: 'lead',
+      agentId: 'claude-code',
+    })
+    const roster = (prefix: string) =>
+      Array.from({ length: ROOM_MEMBER_LIMIT }, (_, i) => ({
+        hostId: 'other',
+        botId: 'bot-' + prefix + String(i).padStart(6, '0'),
+      }))
+    const members = roster('a')
+    const replacement = roster('b')
+    const { chatId } = await first.room(botId, { kind: 'create', title: 'Review', members })
+    await expect(
+      first.room(botId, {
+        kind: 'update',
+        chatId,
+        revision: 1,
+        members: [...members, replacement[0]!],
+      }),
+    ).rejects.toThrow()
+    await first.room(botId, { kind: 'update', chatId, revision: 1, members: replacement })
+    await first.room(botId, { kind: 'update', chatId, revision: 2, members: [] })
+    await first.dispose()
+    const next = h.makeManager(undefined, remote)
+    const restored = botChats(await next.get(botId)).find((chat) => chat.id === chatId)!
+    expect(restored.room?.members).toEqual([])
+    expect(restored.room?.removed).toEqual([...members, ...replacement])
+    const invited = await next.room(botId, {
+      kind: 'update',
+      chatId,
+      revision: 3,
+      members: [members[0]!],
+    })
+    const updated = botChats(invited.bot).find((chat) => chat.id === chatId)!
+    expect(updated.room?.removed).toEqual([...members.slice(1), ...replacement])
+    expect(updated.room?.members).toEqual([members[0]])
+  })
+
+  it('rejects a forged member, another Bot’s room and an untrusted automatic invitation', async () => {
+    const manager = h.makeManager()
+    const host = await manager.create({ name: 'Lead', handle: 'lead', agentId: 'claude-code' })
+    const peer = await manager.create({ name: 'Peer', handle: 'peer', agentId: 'claude-code' })
+    const action = { kind: 'create' as const, title: 'Review', members: [] }
+    const { chatId } = await manager.room(host.id, action)
+    await expect(
+      manager.room(peer.id, { kind: 'update', chatId, revision: 1, pinned: true }),
+    ).rejects.toThrow()
+    await expect(
+      manager.room(host.id, { ...action, members: [{ botId: host.id, hostId: null }] }),
+    ).rejects.toThrow()
+    await expect(
+      manager.room(host.id, { ...action, members: [{ botId: 'missing', hostId: null }] }),
+    ).rejects.toThrow()
+    await expect(manager.room(host.id, action, 'webhook')).rejects.toMatchObject({
+      code: 'forbidden',
+    })
+    expect(h.sent).toHaveLength(0)
+  })
+
+  it('ties directed work to its chat, only reuses the chosen work and denies stale or cross-room sends', async () => {
+    const manager = h.makeManager()
+    const host = await manager.create({ name: 'Host', handle: 'chair', agentId: 'claude-code' })
+    const peer = await manager.create({ name: 'Test', handle: 'test', agentId: 'claude-code' })
+    const botId = host.id
+    const members = [{ botId: peer.id, hostId: null }]
+    const { chatId } = await manager.room(botId, { kind: 'create', title: 'Review', members })
+    h.bridge.addAddress = vi.fn(async () => {})
+    h.bridge.addHandoffEntry = vi.fn(() => 'entry')
+    h.bridge.updateHandoffEntry = vi.fn()
+    const input = {
+      botId,
+      chatId,
+      revision: 1,
+      recipients: members,
+      requestId: 'first',
+      text: 'Discuss only.',
+    }
+    const sent = await manager.address(input)
+    expect(h.created).toHaveLength(1)
+    expect(h.sent).toHaveLength(0)
+    const [work] = await manager.workOf(peer.id)
+    expect(work).toMatchObject({
+      level: 'read',
+      workspace: true,
+      source: { kind: 'handoff', sessionId: sent.sessionId },
+    })
+    expect(manager.reportsToChair(work!.id)).toBe(true)
+    // The same workspace is local at its owner and has a host ID on a connected client.
+    const seenFromPeer = { ...work!, targetHostId: 'member-home' }
+    expect(canResumeMember(work!)).toBe(true)
+    expect(canResumeMember(seenFromPeer)).toBe(false)
+    expect(canResumeMember(seenFromPeer, 'member-home')).toBe(true)
+    expect(canResumeMember(seenFromPeer, 'unrelated')).toBe(false)
+    const archived = { ...seenFromPeer, archivedAt: 1, status: 'delivered' as const }
+    expect(canResumeMember(archived, 'member-home')).toBe(false)
+    expect(canLinkMember(archived, 'member-home')).toBe(true)
+    expect(canLinkMember(archived)).toBe(false)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
+      expect.objectContaining({ bot: expect.objectContaining({ coordinated: true }) }),
+    )
+    expect(manager.authorizeBotWork('another-chat', work!.sessionId!, null)).toBe(false)
+    expect(manager.authorizeBotWork(sent.sessionId, work!.sessionId!, null)).toBe(true)
+    expect(manager.authorizeBotWork(sent.sessionId, work!.sessionId!, null, true)).toBe(false)
+    expect((await manager.get(peer.id)).mainSessionId).toBeNull()
+    await manager.address(input)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    await manager.onLocalSessionUpdate({
+      sessionId: work!.sessionId!,
+      status: 'ready',
+      permissionCount: 0,
+    })
+    await vi.waitFor(() =>
+      expect(h.bridge.updateHandoffEntry).toHaveBeenCalledWith(
+        sent.sessionId,
+        'entry',
+        expect.objectContaining({ status: 'completed' }),
+      ),
+    )
+    const resume = {
+      ...input,
+      requestId: 'next',
+      recipients: [{ ...members[0]!, requestId: work!.id }],
+    }
+    const other = await manager.room(botId, { kind: 'create', title: 'Other', members })
+    await expect(manager.address({ ...resume, chatId: other.chatId })).rejects.toMatchObject({
+      code: 'forbidden',
+    })
+    const previous = work!.endedAt! - 1
+    await manager.address(resume)
+    expect(h.sent.map((r) => r.sessionId)).toEqual([work!.sessionId])
+    const update = { sessionId: work!.sessionId!, status: 'ready' as const, permissionCount: 0 }
+    await manager.onLocalSessionUpdate({ ...update, lastTurnEndedAt: previous })
+    expect((await manager.workOf(peer.id))[0]!.status).toBe('running')
+    vi.mocked(h.bridge.readLatestReply).mockResolvedValue('Second answer.')
+    await manager.onLocalSessionUpdate({ ...update, lastTurnEndedAt: Date.now() + 1 })
+    expect((await manager.workOf(peer.id))[0]!.summary).toBe('Second answer.')
+    vi.mocked(h.bridge.sendMessage).mockRejectedValueOnce(new HostError('restricted', 'No send.'))
+    await expect(manager.address({ ...resume, requestId: 'blocked' })).rejects.toThrow('No send.')
+    await manager.address({ ...resume, requestId: 'allowed' })
+    expect(h.sent).toHaveLength(2)
+    expect((await manager.workOf(peer.id))[0]!.source.messageId).toMatch(/^address-/)
+    await expect(
+      manager.handoff({ sessionId: work!.sessionId!, botId: host.id, text: 'Unrelated' }),
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    await manager.room(botId, { kind: 'update', chatId, revision: 1, members: [] })
+    await expect(manager.address({ ...input, requestId: 'removed' })).rejects.toThrow()
+    await expect(manager.address({ ...input, revision: 2, requestId: 'removed' })).rejects.toThrow()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('scopes chair receipts to each room even when their opening entry IDs coincide', async () => {
+    let asks = 0
+    h.bridge.ownerInput = (sessionId) => ({ sessionId, messageId: 'e:1', text: 'Review this.' })
+    h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
+    h.bridge.updateHandoffEntry = vi.fn()
+    const manager = h.makeManager(undefined, async (call) => {
+      if (call.kind !== 'peer') return { ok: true, data: [] }
+      const data = await manager.peer(call.action, 'first')
+      if (call.action.kind === 'ask') asks++
+      return { ok: true, data }
+    })
+    const { id: botId } = await manager.create({
+      name: 'Chair',
+      handle: 'lead',
+      agentId: 'claude-code',
+    })
+    const peer = await manager.create({ name: 'Reader', handle: 'reader', agentId: 'claude-code' })
+    const target = { botId: peer.id, hostId: 'other' }
+    await manager.update(botId, { coordination: { enabled: true } })
+    const send = async (title: string) => {
+      const { chatId } = await manager.room(botId, { kind: 'create', title, members: [target] })
+      const { sessionId } = await manager.sendChat({ botId, chatId, text: 'Review this.' })
+      const job = { sessionId, ...target, text: 'Review ' + title }
+      const result = await manager.delegateMember(job)
+      expect((await manager.delegateMember(job)).handoffId).toBe(result.handoffId)
+      return result
+    }
+    const first = await send('North')
+    const second = await send('South')
+    expect(second.handoffId).not.toBe(first.handoffId)
+    expect(second.requestId).not.toBe(first.requestId)
+    expect(asks).toBe(2)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+  })
+
+  it('routes one coordinator instruction to an authorized remote member without inventing an owner entry', async () => {
+    let asks = 0
+    let message: string | undefined = 'owner-1'
+    h.bridge.ownerInput = (sessionId) =>
+      message ? { sessionId, messageId: message, text: 'Have the reviewer discuss it.' } : undefined
+    h.bridge.addAddress = vi.fn(async () => {})
+    h.bridge.addHandoffEntry = vi.fn(() => 'remote-card')
+    h.bridge.updateHandoffEntry = vi.fn()
+    const manager = h.makeManager(undefined, async (call) => {
+      if (call.kind !== 'peer') return { ok: true, data: [] }
+      const directory = await manager.peer(call.action, 'first')
+      if (call.action.kind === 'ask') asks++
+      return { ok: true, data: directory }
+    })
+    const { id } = await manager.create({ name: 'Chair', handle: 'lead', agentId: 'claude-code' })
+    const { id: member } = await manager.create({
+      name: 'Reviewer',
+      handle: 'review',
+      agentId: 'claude-code',
+    })
+    const muted = await manager.create({
+      name: 'Excluded',
+      handle: 'excluded',
+      agentId: 'claude-code',
+    })
+    await manager.update(muted.id, { collab: { acceptHandoffs: false } })
+    const { sessionId } = await manager.sendMain({
+      botId: id,
+      text: 'Have the reviewer discuss it.',
+    })
+    await expect(manager.remoteMembers(sessionId, 'other')).rejects.toThrow()
+    await manager.update(id, { coordination: { enabled: true } })
+    const members = await manager.remoteMembers(sessionId, 'other')
+    expect(members.some((m) => m.botId === member)).toBe(true)
+    expect(members.some((m) => m.botId === muted.id)).toBe(false)
+    const job = { sessionId, botId: member, hostId: 'other', text: 'Inspect the original wording.' }
+    const first = await manager.delegateMember(job)
+    const second = await manager.delegateMember(job)
+    expect(first.handoffId).toBe(second.handoffId)
+    expect(asks).toBe(1)
+    expect(h.bridge.addAddress).not.toHaveBeenCalled()
+    expect(h.bridge.addHandoffEntry).toHaveBeenCalledWith(
+      sessionId,
+      expect.objectContaining({ messageId: message }),
+    )
+    const [r] = await manager.workOf(member)
+    expect(r).toMatchObject({ level: 'read', workspace: true, source: { hostId: 'first' } })
+    expect(manager.authorizeBotWork('other', r!.sessionId!, null)).toBe(false)
+    message = undefined
+    await expect(manager.delegateMember(job)).rejects.toThrow()
+    expect(asks).toBe(1)
+  })
+
+  it('waits for a peer link only before delivery and rechecks membership on reconnect', async () => {
+    let online = true
+    let lookups = 0
+    let asks = 0
+    const manager = h.makeManager(undefined, async (call) => {
+      if (call.kind !== 'peer') return { ok: true, data: [] }
+      if (call.action.kind === 'info') lookups++
+      if (call.action.kind === 'ask') asks++
+      if (!online) return { ok: false, code: 'offline', message: 'Link offline.' }
+      return { ok: true, data: { botId: call.action.botId, name: 'Colleague', handle: 'peer' } }
+    })
+    const { id: botId } = await manager.create({
+      name: 'Owner',
+      handle: 'owner',
+      agentId: 'claude-code',
+    })
+    const members = [{ hostId: 'other', botId: 'bot-remote01' }]
+    const { chatId } = await manager.room(botId, { kind: 'create', members, title: 'Review' })
+    h.bridge.addAddress = vi.fn(async () => {})
+    online = false
+    const sending = manager.address({
+      botId,
+      chatId,
+      revision: 1,
+      text: 'Discussion',
+      requestId: 'check',
+      recipients: members,
+    })
+    const blocked = expect(sending).rejects.toMatchObject({ code: 'conflict' })
+    await vi.waitFor(() => expect(lookups).toBe(2))
+    await manager.room(botId, { kind: 'update', chatId, revision: 1, members: [] })
+    online = true
+    await manager.onRemoteEvent({ kind: 'host_online', hostId: 'other', hostName: 'Other' })
+    await blocked
+    expect(lookups).toBe(3)
+    expect(asks).toBe(0)
+    expect(h.bridge.addAddress).not.toHaveBeenCalled()
+  })
+
+  it('links a new session to finished work in the same room without reactivating or replacing it', async () => {
+    const manager = h.makeManager()
+    const { id: botId } = await manager.create({
+      name: 'Chair',
+      handle: 'chair',
+      agentId: 'claude-code',
+    })
+    const target = await manager.create({ name: 'Peer', handle: 'peer', agentId: 'claude-code' })
+    const member = { botId: target.id, hostId: null }
+    const create = (title: string) =>
+      manager.room(botId, { kind: 'create', title, members: [member] })
+    const { chatId } = await create('Original')
+    const other = await create('Other')
+    h.bridge.addAddress = vi.fn(async () => {})
+    h.bridge.addHandoffEntry = vi.fn(() => 'entry')
+    h.bridge.updateHandoffEntry = vi.fn()
+    const input = {
+      botId,
+      chatId,
+      revision: 1,
+      recipients: [member],
+      requestId: 'one',
+      text: 'Reading only.',
+    }
+    await manager.address(input)
+    const old = (await manager.workOf(target.id))[0]!
+    const after = {
+      ...input,
+      requestId: 'two',
+      recipients: [{ ...member, previousRequestId: old.id }],
+    }
+    await expect(manager.address(after)).rejects.toMatchObject({ code: 'conflict' })
+    await manager.onLocalSessionUpdate({
+      sessionId: old.sessionId!,
+      status: 'ready',
+      permissionCount: 0,
+    })
+    await vi.waitFor(async () =>
+      expect((await manager.workOf(target.id))[0]!.status).toBe('delivered'),
+    )
+    await manager.archiveRequest(old.id)
+    await expect(manager.address({ ...after, chatId: other.chatId })).rejects.toMatchObject({
+      code: 'forbidden',
+    })
+    await expect(
+      manager.address({ ...after, recipients: [{ ...after.recipients[0]!, requestId: old.id }] }),
+    ).rejects.toThrow()
+    await manager.address(after)
+    await manager.address(after)
+    const rows = await manager.workOf(target.id)
+    expect(rows).toHaveLength(2)
+    const previous = rows.find((r) => r.id === old.id)!
+    expect(previous.archivedAt).not.toBeNull()
+    expect(previous.supersededBy).toBeUndefined()
+    const successor = rows.find((r) => r.id !== old.id)!
+    expect(successor.sessionId).not.toBe(previous.sessionId)
+    expect(successor.level).toBe('read')
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+    expect(h.sent).toHaveLength(0)
+    await manager.dispose()
+    const restored = h.makeManager()
+    expect(
+      (await restored.get(botId)).handoffs?.find((row) => row.requestId === successor.id)?.address,
+    ).toMatchObject({ previousRequestId: old.id, reused: false })
+    await restored.dispose()
+  })
+
+  it('limits remote work receipts to the originating trusted computer and conversation', async () => {
+    const manager = h.makeManager()
+    const peer = await manager.create({ name: 'Peer', handle: 'peer', agentId: 'claude-code' })
+    const input = {
+      kind: 'ask' as const,
+      botId: peer.id,
+      scope: 'a'.repeat(64),
+      handoffId: 'ho-' + 'b'.repeat(32),
+      text: 'Discuss only.',
+    }
+    const [a, b] = await Promise.all([
+      manager.peer(input, 'machine'),
+      manager.peer(input, 'machine'),
+    ])
+    expect(a.work?.id).toBeTruthy()
+    expect(a.work?.id).toBe(b.work?.id)
+    expect(manager.reportsToChair(a.work!.id)).toBe(true)
+    expect(manager.authorizeBotWork('another-chat', a.work!.sessionId!, null)).toBe(false)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    expect((await manager.peer({ ...input, kind: 'read' }, 'other')).work).toBeUndefined()
+    expect(
+      (await manager.peer({ ...input, kind: 'read', scope: 'd'.repeat(64) }, 'machine')).work,
+    ).toBeUndefined()
+    await expect(
+      manager.peer({ ...input, handoffId: 'ho-' + 'c'.repeat(32), requestId: a.work!.id }, 'other'),
+    ).rejects.toThrow()
+    expect(h.sent).toHaveLength(0)
+    const again = { ...input, handoffId: 'ho-' + 'e'.repeat(32), requestId: a.work!.id }
+    await manager.peer(again, 'machine')
+    await manager.peer(again, 'machine')
+    expect(h.sent).toHaveLength(1)
+    expect((await manager.peer({ ...input, kind: 'read' }, 'machine')).work?.id).toBe(a.work!.id)
+    const original = (await manager.workOf(peer.id))[0]!
+    expect(original.source.messageId).toBe(input.handoffId)
+    await manager.dispose()
+    const restored = h.makeManager()
+    await restored.peer(again, 'machine')
+    expect(h.sent).toHaveLength(1)
+  })
+
+  it.each(['thread', 'ledger', 'later member'] as const)(
+    'ends unsent work after an interrupted %s write without reissuing a peer request',
+    async (fault) => {
+      let rows = 0
+      const asked: string[] = []
+      h.bridge.addAddress = vi.fn(async () => {})
+      h.bridge.addHandoffEntry = vi.fn(() => 'reply-' + ++rows)
+      h.bridge.updateHandoffEntry = vi.fn()
+      h.bridge.deliverReport = vi.fn(async () => true)
+      h.bridge.flushAddress = vi.fn(async () => {
+        if (fault === 'thread') throw new Error('Thread unavailable')
+      })
+      const members = ['bot-alpha01', 'bot-bravo01'].map((botId) => ({ hostId: 'other', botId }))
+      const remote: NonNullable<BotManagerDeps['remote']> = async (call) => {
+        if (call.kind !== 'peer') return { ok: true, data: [] }
+        const { botId } = call.action
+        if (call.action.kind === 'ask') {
+          asked.push(botId!)
+          return { ok: false, code: 'offline', message: 'Receipt pending' }
+        }
+        return { ok: true, data: { botId, name: 'Review', handle: 'review' } }
+      }
+      const first = h.makeManager(undefined, remote)
+      const { id: botId } = await first.create({
+        name: 'Lead',
+        handle: 'lead',
+        agentId: 'claude-code',
+      })
+      const { chatId } = await first.room(botId, { kind: 'create', members, title: 'Check' })
+      const input = {
+        botId,
+        chatId,
+        requestId: 'disk',
+        revision: 1,
+        text: 'Check',
+        recipients: members,
+      }
+      const save = BotStorage.prototype.saveHandoffs
+      let writes = 0
+      const spy = vi.spyOn(BotStorage.prototype, 'saveHandoffs').mockImplementation(async function (
+        this: BotStorage,
+        ...args
+      ) {
+        if (++writes === (fault === 'later member' ? 2 : 1) && fault !== 'thread')
+          throw new Error('Ledger unavailable')
+        return save.apply(this, args)
+      })
+      try {
+        await expect(first.address(input)).rejects.toThrow('unavailable')
+      } finally {
+        spy.mockRestore()
+      }
+      const expected = fault === 'later member' ? ['bot-alpha01'] : []
+      const status = fault === 'later member' ? ['running', 'failed'] : ['failed', 'failed']
+      const outcomes = async (m: BotManager) =>
+        (await m.get(botId)).handoffs
+          ?.slice()
+          .sort((a, b) => a.toBotId.localeCompare(b.toBotId))
+          .map((r) => r.status)
+      expect(asked).toEqual(expected)
+      expect(await outcomes(first)).toEqual(status)
+      expect(h.bridge.updateHandoffEntry).toHaveBeenCalledWith(
+        expect.any(String),
+        'reply-2',
+        expect.objectContaining({ status: 'failed', summary: expect.stringContaining('before') }),
+      )
+      await first.dispose()
+      const next = h.makeManager(undefined, remote)
+      await next.load()
+      expect(await outcomes(next)).toEqual(status)
+      await next.address(input)
+      expect(asked).toEqual(expected)
+      expect(h.bridge.deliverReport).not.toHaveBeenCalled()
+    },
+  )
+
+  it('reconciles a group interrupted between members without losing or replaying a recipient', async () => {
+    let rows = 0
+    h.bridge.addAddress = vi.fn(async () => {})
+    h.bridge.addHandoffEntry = vi.fn(() => 'reply-' + ++rows)
+    h.bridge.updateHandoffEntry = vi.fn()
+    h.bridge.addressResult = async (_, entry) => 'evidence of ' + entry
+    h.bridge.deliverReport = vi.fn(async () => true)
+    const members = ['bot-alpha01', 'bot-bravo01'].map((botId) => ({ hostId: 'other', botId }))
+    const sent: string[] = []
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const remote: NonNullable<BotManagerDeps['remote']> = async (call) => {
+      if (call.kind !== 'peer') return { ok: true, data: [] }
+      const { botId } = call.action
+      const data = { botId, name: 'Review', handle: 'review' }
+      if (call.action.kind === 'ask') {
+        sent.push(botId!)
+        await promise
+        return { ok: false, code: 'offline', message: 'Receipt interrupted.' }
+      }
+      if (call.action.kind === 'read' && sent.includes(botId!)) {
+        return {
+          ok: true,
+          data: {
+            ...data,
+            work: {
+              id: 'accepted',
+              sessionId: 'peer-session',
+              botId,
+              title: 'Review',
+              status: 'delivered',
+              agentId: 'claude-code',
+              projectPath: '',
+              projectName: '',
+              summary: 'Verified',
+              error: null,
+              updatedAt: 1500,
+            },
+          },
+        }
+      }
+      return { ok: true, data }
+    }
+    const first = h.makeManager(undefined, remote)
+    const { id: botId } = await first.create({
+      name: 'Host',
+      handle: 'host',
+      agentId: 'claude-code',
+    })
+    const { chatId } = await first.room(botId, { kind: 'create', members, title: 'Check' })
+    const delivery = first.address({
+      botId,
+      chatId,
+      requestId: 'group-1',
+      revision: 1,
+      text: 'Check the results.',
+      recipients: members,
+    })
+    await vi.waitFor(() => expect(sent).toEqual(['bot-alpha01']))
+    await first.dispose()
+    resolve()
+    await delivery.catch(() => {})
+    const next = h.makeManager(undefined, remote)
+    await next.load()
+    await vi.waitFor(async () => {
+      const rows = (await next.get(botId)).handoffs
+      expect(rows?.map((r) => [r.toBotId, r.status]).sort()).toEqual([
+        ['bot-alpha01', 'completed'],
+        ['bot-bravo01', 'failed'],
+      ])
+    })
+    expect(sent).toEqual(['bot-alpha01'])
+    expect(h.bridge.updateHandoffEntry).toHaveBeenCalledWith(
+      expect.any(String),
+      'reply-2',
+      expect.objectContaining({
+        status: 'failed',
+        summary: expect.stringContaining('interrupted'),
+      }),
+    )
+    await vi.waitFor(() => expect(h.bridge.deliverReport).toHaveBeenCalledTimes(1))
+  })
+
+  it('coalesces only explicit recipients and never changes a room into a personal chat', async () => {
+    const manager = h.makeManager()
+    const { id: botId } = await manager.create({
+      name: 'Host',
+      handle: 'chair',
+      agentId: 'claude-code',
+    })
+    const members = await Promise.all(
+      ['Alpha', 'Beta', 'Gamma'].map(async (name) => ({
+        hostId: null,
+        botId: (await manager.create({ name, handle: name.toLowerCase(), agentId: 'claude-code' }))
+          .id,
+      })),
+    )
+    const { chatId } = await manager.room(botId, { kind: 'create', title: 'Review', members })
+    let index = 0
+    h.bridge.addAddress = vi.fn(async () => {})
+    h.bridge.addHandoffEntry = vi.fn(() => 'entry-' + ++index)
+    h.bridge.updateHandoffEntry = vi.fn()
+    h.bridge.deliverReport = vi.fn(async () => true)
+    const recipients = members.slice(0, 2)
+    const input = {
+      botId,
+      chatId,
+      revision: 1,
+      recipients,
+      requestId: 'first',
+      text: 'See example @gamma.',
+    }
+    const { sessionId } = await manager.address(input)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+    expect(await manager.workOf(members[2]!.botId)).toHaveLength(0)
+    await expect(manager.deleteChat(botId, chatId)).rejects.toMatchObject({ code: 'conflict' })
+    await expect(manager.archiveChat(botId, chatId)).rejects.toMatchObject({ code: 'conflict' })
+    for (const target of recipients) {
+      expect(h.bridge.deliverReport).not.toHaveBeenCalled()
+      const [work] = await manager.workOf(target.botId)
+      await manager.onLocalSessionUpdate({
+        sessionId: work!.sessionId!,
+        status: 'ready',
+        permissionCount: 0,
+      })
+      await vi.waitFor(() =>
+        expect(h.bridge.updateHandoffEntry).toHaveBeenCalledWith(
+          sessionId,
+          'entry-' + (recipients.indexOf(target) + 1),
+          expect.objectContaining({ status: 'completed' }),
+        ),
+      )
+    }
+    await vi.waitFor(() => expect(h.bridge.deliverReport).toHaveBeenCalledTimes(1))
+    await manager.address(input)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+    expect(h.bridge.deliverReport).toHaveBeenCalledTimes(1)
+  })
+
+  it('recalls only linked member results in the chair chat and rechecks membership after a read', async () => {
+    const manager = h.makeManager()
+    const { id: botId } = await manager.create({
+      name: 'Lead',
+      handle: 'lead',
+      agentId: 'claude-code',
+    })
+    const member = await manager.create({ name: 'Test', handle: 'tester', agentId: 'claude-code' })
+    const { sessionId } = await manager.sendMain({ botId, text: 'Check the pairing flow.' })
+    const origin = { sessionId, messageId: 'owner-task' }
+    h.bridge.addAddress = vi.fn(async () => {})
+    h.bridge.addHandoffEntry = vi.fn(() => 'handoff')
+    h.bridge.readBotMessages = async () => [
+      { id: origin.messageId, sessionId, at: 1, role: 'user', text: 'Check the pairing flow.' },
+    ]
+    const members = [{ botId: member.id, hostId: null }]
+    const { chatId } = await manager.room(botId, {
+      kind: 'create',
+      members,
+      title: 'Review',
+      origin,
+    })
+    const other = await manager.room(botId, { kind: 'create', members, title: 'Other' })
+    const start = async (id: string) => {
+      const sent = await manager.address({
+        botId,
+        chatId: id,
+        revision: 1,
+        text: 'Check.',
+        requestId: id,
+        recipients: members,
+      })
+      const request = (await manager.workOf(member.id)).find(
+        (r) => r.source.sessionId === sent.sessionId,
+      )!
+      await manager.onLocalSessionUpdate({
+        sessionId: request.sessionId!,
+        status: 'ready',
+        permissionCount: 0,
+      })
+      await vi.waitFor(async () =>
+        expect(
+          (await manager.get(botId)).handoffs?.find((r) => r.fromSessionId === sent.sessionId)
+            ?.status,
+        ).toBe('completed'),
+      )
+      return sent.sessionId
+    }
+    const room = await start(chatId)
+    const privateRoom = await start(other.chatId)
+    h.bridge.addressResult = vi.fn(async (id) =>
+      id === room ? 'linked-status' : 'other-private-status',
+    )
+    const turn = { sessionId, messageId: 'next', text: 'Current progress?' }
+    const context = await manager.mainTurnContext(botId, turn, 2048)
+    expect(context).toContain('linked-status')
+    expect(context).not.toContain('other-private-status')
+    expect(h.bridge.addressResult).not.toHaveBeenCalledWith(privateRoom, expect.anything())
+    const remove = async () => {
+      await manager.room(botId, { kind: 'update', chatId, revision: 1, members: [] })
+    }
+    h.bridge.addressResult = async () => {
+      await remove()
+      return 'outdated-status'
+    }
+    expect((await manager.mainTurnContext(botId, turn, 2048)) ?? '').not.toContain(
+      'outdated-status',
+    )
+    expect((await manager.mainTurnContext(botId, turn, 2048)) ?? '').not.toContain(member.id)
+  })
+
+  it('queues one group receipt, restores an unclaimed report and never repeats an ambiguous delivery', async () => {
+    const queued: string[] = []
+    h.bridge.queueBotReport = async (_, id) => {
+      queued.push(id)
+    }
+    h.bridge.deliverReport = vi.fn(async () => true)
+    h.bridge.addAddress = vi.fn(async () => {})
+    let rows = 0
+    h.bridge.addHandoffEntry = () => 'reply-' + ++rows
+    h.bridge.addressResult = async (_, entry) => 'result of ' + entry
+    const first = h.makeManager()
+    const { id: botId } = await first.create({
+      name: 'Lead',
+      handle: 'lead',
+      agentId: 'claude-code',
+    })
+    const members = await Promise.all(
+      ['Ada', 'Ben'].map(async (name) => ({
+        botId: (await first.create({ name, handle: name.toLowerCase(), agentId: 'claude-code' }))
+          .id,
+        hostId: null,
+      })),
+    )
+    const { chatId } = await first.room(botId, { kind: 'create', title: 'Check', members })
+    const { sessionId } = await first.address({
+      botId,
+      chatId,
+      requestId: 'once',
+      revision: 1,
+      text: 'Review only.',
+      recipients: members,
+    })
+    for (const m of members) {
+      const [work] = await first.workOf(m.botId)
+      const update = { sessionId: work!.sessionId!, status: 'ready' as const, permissionCount: 0 }
+      await first.onLocalSessionUpdate(update)
+      await first.onLocalSessionUpdate(update)
+    }
+    await vi.waitFor(() => expect(queued).toHaveLength(1))
+    expect(h.bridge.deliverReport).not.toHaveBeenCalled()
+    const id = queued[0]!
+    expect(first.botReport(sessionId, id)?.text).toContain('result of reply-1')
+    expect(first.botReport('another', id)).toBeNull()
+    await first.dispose()
+    const second = h.makeManager()
+    await second.load()
+    await vi.waitFor(() => expect(queued).toEqual([id, id]))
+    expect(await second.claimBotReport(sessionId, id)).toBe(true)
+    expect(second.botReport(sessionId, id, true)?.text).toContain('result of reply-2')
+    expect(await second.claimBotReport(sessionId, id)).toBe(false)
+    second.finishBotReportClaim(sessionId, id, true)
+    await second.dispose()
+    const third = h.makeManager()
+    await third.load()
+    expect(third.botReport(sessionId, id)).toBeNull()
+    expect(queued).toEqual([id, id])
+    await third.dispose()
+    h.bridge.botReportReceipt = vi.fn(async () => ({ delivered: true, reviewed: true }))
+    const last = h.makeManager()
+    await last.load()
+    await vi.waitFor(async () =>
+      expect((await last.get(botId)).handoffs?.some((r) => r.groupReport === 'sent')).toBe(true),
+    )
+    expect(h.bridge.botReportReceipt).toHaveBeenCalledWith(sessionId, id)
+    expect(queued).toEqual([id, id])
   })
 
   it('moves earlier topics into chats that carry on, once', async () => {

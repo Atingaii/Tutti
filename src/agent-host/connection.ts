@@ -734,6 +734,8 @@ export interface AgentConnection {
    * version-based assumptions when a runtime rejects the underlying RPC method).
    */
   readonly supportsCompact?: boolean
+  /** A new session can safely take over an idle coordinator with its model and permissions intact. */
+  readonly supportsBotHandoff?: boolean
   readonly isClosed: boolean
   close(): void
 

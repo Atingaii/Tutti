@@ -103,7 +103,8 @@ export function retractionPatches(thread: ThreadState, ids: readonly string[]): 
   const removed = new Set(
     ids.filter((id) => {
       const entry = thread.byId[id]
-      return entry?.kind === 'thought' || (entry?.kind === 'agent' && !entry.attachments.length)
+      return entry?.kind === 'thought' || (entry?.kind === 'agent' && !entry.attachments.length) ||
+        (entry?.kind === 'tool' && entry.toolKind === 'switch_mode' && entry.status === 'in_progress' && entry.planVersion !== undefined)
     }),
   )
   if (!removed.size) return []
@@ -162,6 +163,7 @@ export type MapperEffect =
   // The agent finished its reply and is idle waiting for background work (sub-agents, background
   // commands, or scheduled timers) while keeping its prompt open.
   | { kind: 'waitingBackground'; waiting: boolean }
+  | { kind: 'roundResumed'; background: boolean }
   // The active turn entered or left an interruptible wait (such as clock.sleep or Sleep).
   | { kind: 'interruptibleWait'; id: string; active: boolean }
   // The agent's guess at the user's next message, after a turn ended.

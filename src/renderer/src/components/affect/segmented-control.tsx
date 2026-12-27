@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { layoutTogether } from "../../lib/layout-together";
 import { activeElementInRoot } from "../../lib/affect-popover";
 
 /*
@@ -97,6 +98,7 @@ export function SegmentedControl<T extends string = string>({
   latest.current = current;
   const gliding = useRef(false);
   const glideTimer = useRef(0);
+  const sized = useRef("");
   const placed = useRef<T | undefined>(undefined);
   const press = useRef<{ id: number; touch: boolean; drag: boolean; x: number; moved: boolean } | null>(null);
 
@@ -115,25 +117,29 @@ export function SegmentedControl<T extends string = string>({
   /** Buttons get the width of their content, so a changed label or count makes them – and the control – glide to the new size */
   const measure = () => {
     const els = buttons();
-    if (!els.length || !track.current) return;
+    const t = track.current;
+    if (!els.length || !t) return () => {};
     const cs = getComputedStyle(els[0]);
     const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
     const widths = els.map((b) => (b.firstElementChild as HTMLElement).offsetWidth + pad);
-    if (fullWidth) {
-      track.current.style.setProperty("--ui-segc-min", `${Math.max(...widths)}px`);
-      els.forEach((b) => (b.style.width = ""));
-    } else els.forEach((b, i) => (b.style.width = `${widths[i]}px`));
+    return () => {
+      if (fullWidth) {
+        t.style.setProperty("--ui-segc-min", `${Math.max(...widths)}px`);
+        els.forEach((b) => (b.style.width = ""));
+      } else els.forEach((b, i) => (b.style.width = `${widths[i]}px`));
+    };
   };
 
   /** Moves the pill (or line) under the active option. Without `animate` it follows at once – unless a glide is still running */
   const place = (animate: boolean) => {
     const t = track.current;
     const p = pill.current;
-    if (!t || !p) return;
+    if (!t || !p) return () => {};
     const btn = t.querySelector<HTMLElement>(":scope > .ui-segc__opt[data-active]");
     if (!btn || !btn.offsetWidth) {
-      p.style.opacity = "0";
-      return;
+      return () => {
+        p.style.opacity = "0";
+      };
     }
     let x = btn.offsetLeft;
     let w = btn.offsetWidth;
@@ -143,29 +149,31 @@ export function SegmentedControl<T extends string = string>({
       x += content.offsetLeft;
       w = content.offsetWidth;
     }
-    const instant = !p.dataset.ready || (!animate && !gliding.current);
-    const prev = parseFloat(p.style.left) || 0;
-    // The edge facing the target leads, the other one trails – the stretch
-    if (!instant && x !== prev) p.dataset.dir = x > prev ? "right" : "left";
-    if (instant) p.style.transition = "none";
-    p.style.opacity = "1";
-    p.style.left = `${x}px`;
-    p.style.right = `${t.clientWidth - x - w}px`;
-    if (instant) {
-      p.dataset.ready = "1";
-      void p.offsetWidth;
-      p.style.transition = "";
-    }
+    const right = t.clientWidth - x - w;
+    return () => {
+      const instant = !p.dataset.ready || (!animate && !gliding.current);
+      const prev = parseFloat(p.style.left) || 0;
+      // The edge facing the target leads, the other one trails – the stretch
+      if (!instant && x !== prev) p.dataset.dir = x > prev ? "right" : "left";
+      if (instant) p.style.transition = "none";
+      p.style.opacity = "1";
+      p.style.left = `${x}px`;
+      p.style.right = `${right}px`;
+      if (instant) p.dataset.ready = "1";
+    };
   };
 
   /** Soft edges only on the sides that can scroll */
   const fades = () => {
     const s = scroller.current;
-    if (!s) return;
+    if (!s) return () => {};
     const max = s.scrollWidth - s.clientWidth;
-    root.current?.toggleAttribute("data-overflow", max > 1);
-    s.style.setProperty("--ui-segc-fade-l", s.scrollLeft > 1 ? "24px" : "0px");
-    s.style.setProperty("--ui-segc-fade-r", s.scrollLeft < max - 1 ? "24px" : "0px");
+    const at = s.scrollLeft;
+    return () => {
+      root.current?.toggleAttribute("data-overflow", max > 1);
+      s.style.setProperty("--ui-segc-fade-l", at > 1 ? "24px" : "0px");
+      s.style.setProperty("--ui-segc-fade-r", at < max - 1 ? "24px" : "0px");
+    };
   };
 
   /** Keeps the active option in view when the control scrolls */
@@ -173,29 +181,58 @@ export function SegmentedControl<T extends string = string>({
     const s = scroller.current;
     const t = track.current;
     const btn = t?.querySelector<HTMLElement>(":scope > .ui-segc__opt[data-active]");
-    if (!s || !t || !btn || s.scrollWidth <= s.clientWidth + 1) return;
+    if (!s || !t || !btn || s.scrollWidth <= s.clientWidth + 1) return () => {};
     const left = t.offsetLeft + btn.offsetLeft - (s.clientWidth - btn.offsetWidth) / 2;
-    s.scrollTo({ left: Math.max(0, left), behavior: smooth ? "smooth" : "auto" });
+    return () => s.scrollTo({ left: Math.max(0, left), behavior: smooth ? "smooth" : "auto" });
   };
+
+  /** Every size the pill and the soft edges depend on */
+  const sizes = () => {
+    const s = scroller.current;
+    const t = track.current;
+    if (!s || !t) return "";
+    const els = buttons();
+    const parts = els.flatMap((b) => [b, b.firstElementChild as HTMLElement]);
+    const pad = els[0] && getComputedStyle(els[0]).paddingLeft;
+    return [s.clientWidth, s.scrollWidth, t.clientWidth, pad, ...parts.flatMap((el) => [el.offsetLeft, el.offsetWidth])].join();
+  };
+
+  /** Lets the pill glide again, once the layout has it where it was put at once */
+  function* settle() {
+    void pill.current?.offsetWidth;
+    yield;
+    if (pill.current) pill.current.style.transition = "";
+  }
+
+  /** Sizes the buttons, then puts the pill and the soft edges where those sizes want them, at once */
+  function* sync(reveals = false) {
+    const resize = measure();
+    yield;
+    resize();
+    yield;
+    sized.current = sizes();
+    const writes = [place(false), fades(), ...(reveals ? [reveal(false)] : [])];
+    yield;
+    writes.forEach((write) => write());
+    yield;
+    yield* settle();
+  }
 
   // Sizes: measured on mount and whenever a label, the container or the font changes
   useLayoutEffect(() => {
     const t = track.current;
     const s = scroller.current;
     if (!t || !s) return;
-    const sync = () => {
-      measure();
-      place(false);
-      fades();
-    };
-    sync();
+    layoutTogether(sync());
     // Width transitions only after the first measure, so nothing grows in on load
     const ready = requestAnimationFrame(() => root.current?.setAttribute("data-ready", ""));
     // One frame later, so setting widths inside the observer never loops
     let frame = 0;
     const ro = new ResizeObserver(() => {
+      // It also reports what it starts to watch, with the sizes just set
+      if (sizes() === sized.current) return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(sync);
+      frame = requestAnimationFrame(() => layoutTogether(sync()));
     });
     ro.observe(s);
     ro.observe(t);
@@ -208,20 +245,23 @@ export function SegmentedControl<T extends string = string>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.length, fullWidth, variant, size]);
 
-  // A new value: the pill glides there, focus follows if it was inside, and a scrolling control brings it into view
+  // A new value moves the pill, focuses it if necessary and brings it into view.
   useLayoutEffect(() => {
     if (placed.current === current) return;
     const first = placed.current === undefined;
     placed.current = current;
-    if (!first) {
-      gliding.current = true;
-      clearTimeout(glideTimer.current);
-      glideTimer.current = window.setTimeout(() => (gliding.current = false), 240);
+    if (first) {
+      layoutTogether(sync(true));
+      return;
     }
-    place(!first);
-    reveal(!first);
+    gliding.current = true;
+    clearTimeout(glideTimer.current);
+    glideTimer.current = window.setTimeout(() => (gliding.current = false), 240);
+    const writes = [place(true), reveal(true)];
+    writes.forEach((write) => write());
+    if (pill.current?.style.transition) layoutTogether(settle());
     const t = track.current;
-    if (!first && t && t.contains(activeElementInRoot(t))) buttons()[activeIndex]?.focus({ preventScroll: true });
+    if (t && t.contains(activeElementInRoot(t))) buttons()[activeIndex]?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current]);
 
@@ -323,7 +363,7 @@ export function SegmentedControl<T extends string = string>({
         {css}
       </style>
 
-      <div ref={scroller} className="ui-segc__scroller" onScroll={fades}>
+      <div ref={scroller} className="ui-segc__scroller" onScroll={() => fades()()}>
         <div
           ref={track}
           className="ui-segc__track"
@@ -394,11 +434,6 @@ export function SegmentedControl<T extends string = string>({
 const countText = (c: number | string | undefined) => (typeof c === "number" ? (Number.isFinite(c) ? c.toLocaleString("en-US") : null) : c);
 
 const css = /* css */ `
-/* Animatable custom properties: the equal segment width and the soft edges glide too */
-@property --ui-segc-min { syntax: "<length>"; inherits: true; initial-value: 0px; }
-@property --ui-segc-fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --ui-segc-fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
-
 .ui-segc {
   --ui-segc-ink: rgba(0, 0, 0, 0.88);
   --ui-segc-text: rgba(0, 0, 0, 0.61);

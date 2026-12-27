@@ -7,6 +7,7 @@
 import path from 'node:path'
 import { isAccountId } from '@shared/remote/protocol'
 import {
+  DEVICE_ID,
   deviceId,
   isDeviceField,
   isDeviceModel,
@@ -188,7 +189,7 @@ export class DeviceStore {
    * null when the device is not valid.
    */
   async add(
-    device: NewDevice,
+    device: NewDevice & { workspaceHostId?: string },
     authority: 'manual' | 'workspace' = 'manual',
   ): Promise<PairedDevice | null> {
     if ((authority === 'workspace') !== (this.file === null)) return null
@@ -202,6 +203,12 @@ export class DeviceStore {
     if (!this.byId.has(id) && this.byId.size >= MAX_DEVICES) return null
     const added: PairedDevice = {
       id,
+      ...(authority === 'workspace' &&
+      device.kind === 'daemon' &&
+      device.workspaceHostId &&
+      DEVICE_ID.test(device.workspaceHostId)
+        ? { workspaceHostId: device.workspaceHostId }
+        : {}),
       publicKey: device.publicKey,
       name: device.name,
       kind: device.kind,

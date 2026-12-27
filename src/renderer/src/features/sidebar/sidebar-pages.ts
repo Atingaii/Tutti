@@ -1,4 +1,4 @@
-import { SIDEBAR_PAGES, type SettingsPatch, type SidebarPage } from '@shared/settings'
+import { SIDEBAR_DISPLAY_PAGES, type SettingsPatch, type SidebarPage } from '@shared/settings'
 import { marketplaceBrowsing } from '@renderer/lib/product'
 import { toast } from '@renderer/components/ui/toast'
 import { errorMessage } from '@renderer/lib/host'
@@ -9,6 +9,7 @@ import {
   openOverview,
   openRemoteDesktopHub,
   openRoutines,
+  openRooms,
   openSettingsRow,
   openUsage,
 } from '@renderer/stores/view'
@@ -23,6 +24,7 @@ export const OPEN_PAGE: Record<SidebarPage, () => void> = {
   overview: openOverview,
   artifacts: openArtifacts,
   routines: openRoutines,
+  rooms: openRooms,
   marketplace: openMarketplace,
   usage: openUsage,
   remoteDesktop: () => openRemoteDesktopHub(),
@@ -35,7 +37,7 @@ export function pageRow(page: SidebarPage): string {
 
 /** Whether the order and hidden pages are as they first come. */
 export function isDefaultPages(order: readonly SidebarPage[], hidden: readonly SidebarPage[]) {
-  const defaults = SIDEBAR_PAGES.filter(availablePage)
+  const defaults = SIDEBAR_DISPLAY_PAGES.filter(availablePage)
   return (
     !hidden.some(availablePage) &&
     order.filter(availablePage).every((page, i) => page === defaults[i])
@@ -58,5 +60,5 @@ export function hidePage(page: SidebarPage): void {
 /** Opens the sidebar's group in Settings at a page's row, or at the first page's. */
 export function customizeSidebar(page?: SidebarPage): void {
   const first = useSettingsStore.getState().settings.appearance.sidebarOrder.find(availablePage)
-  openSettingsRow('appearance', null, pageRow(page ?? first ?? SIDEBAR_PAGES[0]))
+  openSettingsRow('appearance', null, pageRow(page ?? first ?? SIDEBAR_DISPLAY_PAGES[0]))
 }

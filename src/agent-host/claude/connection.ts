@@ -836,6 +836,8 @@ export interface ClaudeConnectionOptions {
 }
 
 export class ClaudeConnection implements AgentConnection {
+  readonly supportsBotHandoff = true
+
   readonly closed: Promise<void>
   private resolveClosed!: () => void
   private done = false

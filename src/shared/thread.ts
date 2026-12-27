@@ -1,6 +1,7 @@
 // Tutti's own session and thread model, shared by the agent host and the renderer.
 // It never imports ACP types; only the mapper in src/agent-host/acp/ does.
 
+import { isAddressLink, isBotSessionLink, type BotSessionLink } from './bot-rooms'
 import { isBotSpecialistCard, type BotSpecialistCard } from './bot-delegation'
 import { isArtifactCommentDelivery, type ArtifactCommentDelivery } from './artifact-comments'
 import { harnessOf, isAgentId, type AgentId } from './agents'
@@ -213,6 +214,8 @@ export interface SessionView {
   config: ConfigOption[]
   commands: SlashCommand[]
   usage: SessionUsage | null
+  /** A transport retry for the current turn. Cleared by new output or a change of status. */
+  modelWait?: { kind: 'retrying'; attempt?: number; maxAttempts?: number; observedAt: number } | null
   /** Ephemeral context snapshot; absent on hosts that only answer context requests. */
   context?: ContextReport
   error: { message: string; detail?: string } | null
@@ -626,6 +629,8 @@ export interface FromSessionEnded {
 
 /** The session that started or messaged another one through the session tools. */
 export interface FromSession {
+  /** Host-only key for an explicitly addressed follow-up. Never accepted from a client. */
+  botFollowUpId?: string
   sessionId: string
   title: string
   /** Optional origin host id when sent across paired hosts (null for local host). */
@@ -1244,6 +1249,8 @@ export type ThreadEntry =
       kind: 'user'
       id: string
       content: UserContent[]
+      /** Session identities confirmed by send_message during this owner turn. */
+      continued?: BotSessionLink[]
       at?: number
       steered?: boolean
       /** Set for a prompt another session's agent sent. */
@@ -1269,6 +1276,7 @@ export type ThreadEntry =
       agentRef?: string
       /** Hash of the host scope under which a personal opening was sent. Absent on legacy rows. */
       botOwnerScope?: string
+      toBots?: import('./bot-rooms').BotAddressee[]
       /** Home-host report identity and processing receipt, never inferred from message text. */
       botReport?: { requestIds?: readonly string[]; receipt?: 'delivered' | 'reviewed' }
       /** What plugins attached to the message before it went to the agent; the text stays as written. */
@@ -2585,6 +2593,8 @@ export interface BotHandoffDispatchRef {
 
 /** Lightweight inline row inside a normal session showing an @Bot handoff and its summary. */
 export interface BotHandoffEntry {
+  address?: import('./bot-rooms').BotAddressLink
+  messageId?: string
   kind: 'bot_handoff'
   id: string
   botId: string
@@ -2795,6 +2805,10 @@ export interface ToolEntry {
     readonly cwd: string
     readonly startedAt?: number
     readonly exitCode?: number
+    /** Digest of the complete numbered read when Codex omits the document body from the thread. */
+    readonly numberedRead?: string
+    /** Host observation of the work folder before any later tool activity. */
+    readonly directory?: string
     readonly conflict?: true
   }
   description?: string // what a command does, in the agent's words (Claude Code's Bash)
@@ -4028,6 +4042,7 @@ export function isThreadEntry(value: unknown): value is ThreadEntry {
     case 'user':
       return (
         isListOf(value.content, isUserContent) &&
+        (value.continued === undefined || isListOf(value.continued, isBotSessionLink)) &&
         (value.agentRef === undefined || typeof value.agentRef === 'string') &&
         (value.attached === undefined || isListOf(value.attached, isPluginAttached)) &&
         (value.channel === undefined || parseFromChannel(value.channel) !== undefined)
@@ -4390,6 +4405,8 @@ export function isThreadEntry(value: unknown): value is ThreadEntry {
         typeof value.prompt === 'string' &&
         (value.status === 'sent' || value.status === 'completed' || value.status === 'failed') &&
         (value.summary === null || typeof value.summary === 'string') &&
+        (value.address === undefined || isAddressLink(value.address)) &&
+        (value.messageId === undefined || typeof value.messageId === 'string') &&
         (value.dispatches === undefined || isListOf(value.dispatches, isBotHandoffDispatchRef)) &&
         (value.fromBot === undefined || value.fromBot === true) &&
         (value.title === undefined || typeof value.title === 'string') &&

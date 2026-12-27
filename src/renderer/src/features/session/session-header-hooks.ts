@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import type { ProjectScript, SessionBranchesResult, SessionSummary } from '@shared/agent-host'
 import { resolveHarnessCapabilities } from '@shared/harness-capabilities'
 import { useBotWorkReadOnly } from '@renderer/stores/bots'
@@ -39,6 +40,14 @@ import {
   supportsNativeBranches,
   type BranchSwitchBlockReason,
 } from './branch-navigator-model'
+import { buildSessionFamily, selectSessionFamilyMembers } from './session-family-model'
+
+export function useSessionFamily(sessionId: string) {
+  const members = useSessionsStore(
+    useShallow((state) => selectSessionFamilyMembers(state.byId, sessionId)),
+  )
+  return useMemo(() => buildSessionFamily(members, sessionId), [members, sessionId])
+}
 
 const READ_ONLY_MODES = new Set(['read-only', 'readonly', 'plan'])
 

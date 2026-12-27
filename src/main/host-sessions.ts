@@ -139,8 +139,20 @@ export class HostSessions {
     if (webContents.isDestroyed()) return
     const { port1, port2 } = this.channel()
     const window = this.attach(port1)
-    webContents.postMessage('host-sessions:port', null, [port2 as MessagePortMain])
-    webContents.once('destroyed', () => this.detach(window))
+    const close = (): void => {
+      this.detach(window)
+      port1.close()
+    }
+    // A reload closes the document's port without destroying the WebContents.
+    webContents.once('destroyed', close)
+    port1.on('close', () => webContents.removeListener('destroyed', close))
+    try {
+      webContents.postMessage('host-sessions:port', null, [port2 as MessagePortMain])
+    } catch (error) {
+      close()
+      port2.close()
+      throw error
+    }
   }
 
   /** A window's end: what tests and `connect` share. */

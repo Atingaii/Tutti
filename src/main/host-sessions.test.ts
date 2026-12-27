@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import type { WebContents } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import { HOST_REQUEST_LIMITS } from '@shared/host-request-limits'
 import { isOtherHostMethod } from '@shared/host-sessions'
@@ -49,6 +50,55 @@ const HOST_A = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const HOST_OFFLINE = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 
 describe('HostSessions remote harness update proxy', () => {
+  it('releases the window owner when a remote session port closes during a reload', () => {
+    const events = new EventEmitter()
+    const page = Object.assign(events, {
+      isDestroyed: () => false,
+      postMessage: () => undefined,
+    }) as unknown as WebContents
+    const ports: FakePort[] = []
+    const relay = new HostSessions({
+      channel: () => {
+        const [port1, port2] = portPair()
+        ports.push(port1)
+        return { port1, port2 }
+      },
+    })
+    try {
+      for (let i = 0; i < 16; i++) {
+        relay.connect(page)
+        expect(events.listenerCount('destroyed')).toBe(1)
+        ports[i]!.close()
+        expect(events.listenerCount('destroyed')).toBe(0)
+      }
+      relay.connect(page)
+      events.emit('destroyed')
+      expect(ports.at(-1)!.closed).toBe(true)
+      expect(events.listenerCount('destroyed')).toBe(0)
+    } finally {
+      relay.close()
+    }
+  })
+
+  it('closes both relay ports if the page disappears during the handoff', () => {
+    const [port1, port2] = portPair()
+    const page = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      postMessage: () => {
+        throw new Error('page left')
+      },
+    }) as unknown as WebContents
+    const relay = new HostSessions({ channel: () => ({ port1, port2 }) })
+    try {
+      expect(() => relay.connect(page)).toThrow('page left')
+      expect(port1.closed).toBe(true)
+      expect(port2.closed).toBe(true)
+      expect(page.listenerCount('destroyed')).toBe(0)
+    } finally {
+      relay.close()
+    }
+  })
+
   it('expires an unanswered call and ignores a late reply on a still-open port', async () => {
     vi.useFakeTimers()
     const relay = new HostSessions({ callTimeoutMs: 100 })

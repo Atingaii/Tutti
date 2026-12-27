@@ -1710,6 +1710,46 @@ describe('a turn', () => {
     expect(server.sent('turn/start')).toHaveLength(1)
   })
 
+  it('parks only the current native sleep for a queued Bot report with no parallel tool', async () => {
+    const { server, connection } = await connect()
+    await connection.newSession('/project')
+    const prompt = connection.prompt('thread-1', [{ type: 'text', text: 'plan' }])
+    await until(() => server.sent('turn/start').length === 1)
+    const at = { threadId: 'thread-1', turnId: 'turn-1' }
+    server.notify('turn/started', { threadId: at.threadId, turn: turn(at.turnId) })
+    const item = { type: 'sleep', id: 'clock', durationMs: 60_000 }
+    const ready = vi.fn()
+    server.notify('item/started', { ...at, item })
+    await tick()
+    await expect(connection.parkBotTurn(at.threadId, ready)).rejects.toThrow()
+    await expect(connection.parkBotTurn(at.threadId, ready, 'old')).rejects.toThrow()
+    const other = {
+      type: 'mcpToolCall',
+      id: 'query',
+      server: 'kettu',
+      tool: 'start_session',
+      arguments: {},
+    }
+    server.notify('item/started', { ...at, item: other })
+    await tick()
+    await expect(connection.parkBotTurn(at.threadId, ready, item.id)).rejects.toThrow()
+    server.notify('item/completed', { ...at, item: other })
+    server.notify('item/completed', { ...at, item })
+    await tick()
+    await expect(connection.parkBotTurn(at.threadId, ready, item.id)).rejects.toThrow()
+    expect(ready).not.toHaveBeenCalled()
+    expect(server.sent('turn/interrupt')).toHaveLength(0)
+    server.notify('item/started', { ...at, item: { ...item, id: 'next' } })
+    await tick()
+    await expect(connection.parkBotTurn(at.threadId, ready, item.id)).rejects.toThrow()
+    await connection.parkBotTurn(at.threadId, ready, 'next')
+    expect(ready).toHaveBeenCalledExactlyOnceWith('next')
+    expect(server.sent('turn/interrupt')).toEqual([at])
+    server.notify('turn/completed', { threadId: at.threadId, turn: turn(at.turnId, 'interrupted') })
+    expect((await prompt).stopReason).toBe('cancelled')
+    expect(server.sent('turn/start')).toHaveLength(1)
+  })
+
   it('joins an HTTP wait that arrives before its stdio start without touching a later turn', async () => {
     const { server, connection } = await connect()
     await connection.newSession('/project')

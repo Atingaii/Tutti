@@ -362,17 +362,19 @@ export function recall(
   shown?: StoredList,
   visibleItems?: ReadonlySet<string>,
   tokenLimit = Infinity,
+  shares?: import('./context-budget').RebuildShares,
+  delivery?: import('./context-delivery').ContextDelivery,
 ): string {
   const header =
     'These records contain private item references. Read details and original sources before acting. Search matches are clues. Use the current owner message to distinguish each goal and its limits. '
   const records: string[] = []
   let remaining = limit - Buffer.byteLength(header) - 2
   let tokenRoom = tokenLimit - estimatedTokens(header) - 2
-  const add = (value: unknown) => {
+  const add = (value: unknown, cap = Infinity) => {
     const record = JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
     const bytes = Buffer.byteLength(record) + Number(records.length > 0)
     const tokens = estimatedTokens(record) + Number(records.length > 0)
-    if (bytes > remaining || tokens > tokenRoom) return false
+    if (bytes > remaining || tokens > tokenRoom || tokens > cap) return false
     remaining -= bytes
     tokenRoom -= tokens
     records.push(record)
@@ -380,8 +382,11 @@ export function recall(
   }
   if (turn) add({ ownerMessage: { sessionId: turn.sessionId, messageId: turn.messageId } })
   if (shown) add({ listId: shown.id, listRevision: shown.revision })
-  const details: unknown[][] = []
+  const details: { id: string; info: unknown[]; explicit: boolean }[] = []
   const blockers: unknown[] = []
+  const handoffs: unknown[] = []
+  const rules: unknown[] = []
+  const extra: unknown[] = []
   for (const {
     candidate: { item, requests },
     via,
@@ -430,15 +435,45 @@ export function recall(
     }
     for (const r of current.filter(blocked).slice(0, 2))
       blockers.push(detail({ ...locator(r), question: r.waitingTitle || undefined, blocker: true }))
+    const ledger = rules
     for (const d of decisions) {
       if (effective(d, now))
-        info.push(detail({ [d.state]: d.text, requestId: scope(d), replaces: d.replaces }))
+        ledger.push(detail({ [d.state]: d.text, requestId: scope(d), replaces: d.replaces }))
       else if (d.state === 'revoked')
-        info.push(detail({ revoked: d.replaces, correction: d.text, requestId: scope(d) }))
+        ledger.push(detail({ revoked: d.replaces, correction: d.text, requestId: scope(d) }))
+    }
+    if (shares) {
+      const latest = current[0]
+      handoffs.push(
+        detail({
+          revision: item.revision,
+          goal: item.title,
+          lastResult: latest && {
+            request: latest.id,
+            status: stage(latest),
+            version: latest.acceptance?.proof?.version,
+          },
+          unfinished: current
+            .filter(
+              (r) =>
+                !BOT_TERMINAL_STATUSES.has(r.status) ||
+                (r.status === 'delivered' && r.acceptance && !passed(r.acceptance)),
+            )
+            .slice(0, 4)
+            .map((r) => r.id),
+          pending: decisions
+            .filter((d) => d.state === 'pending' && (d.expiresAt ?? Infinity) > now)
+            .map((d) => d.id)
+            .slice(0, 4),
+          readDetails: true,
+        }),
+      )
     }
     const relevant = targets.size ? current.filter((r) => targets.has(r.id) || blocked(r)) : current
     for (const r of relevant.slice(0, 4)) {
       const review = r.acceptance
+      if (review?.constraints.length)
+        rules.push(detail({ request: r.id, conditions: review.constraints }))
       info.push(
         detail({
           ...locator(r),
@@ -446,7 +481,6 @@ export function recall(
           version: review?.proof?.version,
           task: r.title,
           project: r.projectPath,
-          conditions: review?.constraints,
           source: review?.messageId
             ? { sessionId: r.source.sessionId, messageId: review.messageId }
             : undefined,
@@ -477,15 +511,45 @@ export function recall(
     }
     if (item.checkpoint)
       info.push(detail({ checkpoint: item.checkpoint.through, changes: item.events.length }))
-    details.push(info)
+    details.push({ id: item.id, info, explicit: via === 'reference' })
   }
-  for (const blocker of blockers) add(blocker)
+  if (shares) {
+    // Reserve space for live decisions before filling spare room with summaries or evidence.
+    const allocate = (rows: unknown[], tokens: number) => {
+      for (const value of rows) {
+        const before = tokenRoom
+        if (!add(value, tokens)) extra.push(value)
+        tokens -= before - tokenRoom
+      }
+    }
+    const ruleShare = Math.floor(shares.decisions * 0.7)
+    allocate(rules, ruleShare)
+    allocate(blockers, shares.decisions - ruleShare)
+    allocate(handoffs, shares.handoff)
+    for (const row of extra) add(row)
+  } else {
+    for (const blocker of blockers) add(blocker)
+    for (const rule of rules) add(rule)
+  }
   if (shown)
     add({
       listId: shown.id,
       positions: shown.items.map((ref) => (visibleItems?.has(ref.itemId) ? ref : null)),
     })
-  const rounds = Math.max(...details.map((info) => info.length), 0)
-  for (let i = 0; i < rounds; i++) for (const info of details) if (i < info.length) add(info[i])
+  const rounds = Math.max(...details.map(({ info }) => info.length), 0)
+  for (let i = 0; i < rounds; i++)
+    for (const { id, info, explicit } of details) {
+      if (i >= info.length) continue
+      const row = info[i]
+      const slot = 'brief:' + id + ':' + i
+      const fingerprint = JSON.stringify(row)
+      if (
+        !explicit &&
+        delivery?.seen(slot, fingerprint) &&
+        !(row && typeof row === 'object' && 'questions' in row)
+      )
+        continue
+      if (add(row)) delivery?.note(slot, fingerprint)
+    }
   return records.length ? header + '[' + records.join(',') + ']' : ''
 }

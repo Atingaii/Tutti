@@ -1,0 +1,56 @@
+diff --git a/index.js b/index.js
+--- a/index.js
++++ b/index.js
+@@ -236,8 +236,16 @@
+         operation();
+       }
+     }
++    // https://github.com/clauderic/dnd-kit - batch the registry scan before the scheduled DOM write.
++    const commit = signal(0);
++    let processed = 0;
+     this.registerEffect(() => {
+       var _a5;
++      if (commit.value === processed) {
++        queueMicrotask(() => { commit.value++; });
++        return;
++      }
++      processed = commit.value;
+       mutations.clear();
+       for (const draggable of this.manager.registry.draggables.value) {
+         const activator = (_a5 = draggable.handle) != null ? _a5 : draggable.element;
+@@ -287,6 +295,7 @@
+     });
+     this.destroy = () => {
+       super.destroy();
++      mutations.clear();
+       hiddenTextElement == null ? void 0 : hiddenTextElement.remove();
+       liveRegionElement == null ? void 0 : liveRegionElement.remove();
+       eventListeners.forEach((unsubscribe) => unsubscribe());
+diff --git a/index.cjs b/index.cjs
+--- a/index.cjs
++++ b/index.cjs
+@@ -237,8 +237,16 @@
+         operation();
+       }
+     }
++    // https://github.com/clauderic/dnd-kit - batch the registry scan before the scheduled DOM write.
++    const commit = state.signal(0);
++    let processed = 0;
+     this.registerEffect(() => {
+       var _a5;
++      if (commit.value === processed) {
++        queueMicrotask(() => { commit.value++; });
++        return;
++      }
++      processed = commit.value;
+       mutations.clear();
+       for (const draggable of this.manager.registry.draggables.value) {
+         const activator = (_a5 = draggable.handle) != null ? _a5 : draggable.element;
+@@ -288,6 +296,7 @@
+     });
+     this.destroy = () => {
+       super.destroy();
++      mutations.clear();
+       hiddenTextElement == null ? void 0 : hiddenTextElement.remove();
+       liveRegionElement == null ? void 0 : liveRegionElement.remove();
+       eventListeners.forEach((unsubscribe) => unsubscribe());

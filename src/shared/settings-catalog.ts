@@ -1309,6 +1309,7 @@ const ENTRIES = {
   'appearance.sidebar-overview': sidebarPage('overview'),
   'appearance.sidebar-artifacts': sidebarPage('artifacts'),
   'appearance.sidebar-routines': sidebarPage('routines'),
+  'appearance.sidebar-rooms': sidebarPage('rooms'),
   'appearance.sidebar-marketplace': sidebarPage('marketplace'),
   'appearance.sidebar-usage': sidebarPage('usage'),
   'appearance.sidebar-remoteDesktop': sidebarPage('remoteDesktop'),

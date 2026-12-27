@@ -894,6 +894,7 @@ function DraftComposer({
       modelMeta,
       pickedEffort,
       displayProvider.protocol,
+      cachedEntry?.levels[displayProvider.model]?.choices?.map((choice) => choice.value),
     )
     if (built?.id === PROVIDER_EFFORT_ID && !status?.customProviderEffort) return undefined
     if (!built || !isSelect(built)) return undefined
@@ -911,6 +912,7 @@ function DraftComposer({
     hostProviders,
     pickedEffort,
     cachedEntry?.rememberedEfforts,
+    cachedEntry?.levels,
     status?.customProviderEffort,
   ])
   const menuConfig = useMemo(() => {

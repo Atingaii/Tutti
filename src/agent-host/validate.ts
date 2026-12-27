@@ -1,6 +1,7 @@
 import { parseDelegationChange } from '@shared/bot-delegation'
 import { isArtifactCommentDelivery } from '@shared/artifact-comments'
 import { isCardRef, CARD_LIMITS } from '@shared/market-cards'
+import { isRoomAction, isPeerAction, isRecipients } from '@shared/bot-rooms'
 import { parseBotItemAction } from '@shared/bot-items'
 import { parseBotCoordination, parseBotReviewAction } from '@shared/bot-review'
 import type { McpImportChoice } from '@shared/mcp-discovery'
@@ -4797,6 +4798,13 @@ export function createValidators(platform: Platform): Validators {
     'sessions.deleteBotWork': session,
     'sessions.botWorkDelivery': (params) => {
       const o = fields(params)
+      if (o.op === 'restriction')
+        return {
+          op: 'restriction' as const,
+          sessionId: sessionId(o),
+          requestId: string(o, 'requestId', ID_CHARS),
+          botId: string(o, 'botId', ID_CHARS),
+        }
       if (o.op === 'receipt') {
         return {
           op: 'receipt' as const,
@@ -5131,6 +5139,35 @@ export function createValidators(platform: Platform): Validators {
       }
     },
     'bots.resetMain': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.peer': (params) => {
+      if (!isPeerAction(params)) throw invalidParams('Invalid peer request.')
+      return params
+    },
+    'bots.address': (params) => {
+      const o = fields(params)
+      if (
+        !isRecipients(o.recipients) ||
+        (o.revision !== undefined &&
+          (typeof o.revision !== 'number' || !Number.isSafeInteger(o.revision) || o.revision < 1))
+      )
+        throw invalidParams('Invalid Bot recipients.')
+      const text = boundedText(o, 'text', 12000)
+      if (!text.trim() || text.includes('\0')) throw invalidParams(t('validate.promptEmpty'))
+      return {
+        botId: string(o, 'botId', ID_CHARS),
+        chatId: string(o, 'chatId', ID_CHARS),
+        requestId: sendId(o),
+        recipients: o.recipients,
+        text,
+        ...(o.revision === undefined ? {} : { revision: o.revision }),
+        ...(o.start === undefined ? {} : { start: botChatStart(o.start) }),
+      }
+    },
+    'bots.room': (params) => {
+      const o = fields(params)
+      if (!isRoomAction(o.action)) throw invalidParams('Invalid room change.')
+      return { botId: string(o, 'botId', ID_CHARS), action: o.action }
+    },
     'bots.newChat': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
     'bots.sendChat': (params) => {
       const o = fields(params)

@@ -117,7 +117,6 @@ export class SpecialistCoordinator {
 
   private status(job: SpecialistJob): NonNullable<BotSpecialistView['lastStatus']> {
     return (
-      job.outcome ??
       this.home.status(job) ??
       (job.phase === 'refused' ? 'failed' : job.phase === 'reserved' ? 'pending' : 'uncertain')
     )
@@ -189,6 +188,7 @@ export class SpecialistCoordinator {
       ({
         id,
         botId: worker,
+        creatorId,
         category,
         responsibility,
         project,
@@ -197,8 +197,22 @@ export class SpecialistCoordinator {
       }): BotSpecialistView => {
         const jobs = state.jobs.filter((j) => j.roleId === id)
         const last = jobs.at(-1)
+        const first = jobs.find((j) => j.botId === creatorId)
+        const created = this.home.bots.get(creatorId)
         return {
           id,
+          ...(first && created?.specialistOf === botId
+            ? {
+                creation: {
+                  botId: creatorId,
+                  sessionId: first.sessionId,
+                  messageId: first.messageId,
+                  itemId: first.itemId,
+                  handoffId: first.handoffId,
+                  status: this.status(first),
+                },
+              }
+            : {}),
           botId: worker,
           botName: this.home.bots.get(worker)?.name ?? responsibility,
           category,
@@ -259,6 +273,7 @@ export class SpecialistCoordinator {
         owner.paused !== current.paused
       )
         conflict('Bot settings changed during the update.')
+      state.settingsRevision = state.revision + 1
       if (change.action === 'clear') {
         state.policy = null
         return
@@ -314,7 +329,9 @@ export class SpecialistCoordinator {
     const { input } = this.source(owner, session, job)
     const slot = roleKey(job.category, job.project, job.responsibility)
     const id = jobKey(owner, session, input.messageId, slot, job.itemId)
-    const fingerprint = digest(job)
+    // Revisions guard reads and approvals. A fast peer can advance one between reservation
+    // and dispatch. Keep the same assignment identity while rechecking its requirements.
+    const fingerprint = digest({ ...job, itemRevision: undefined })
     const inFlight = this.assignments.get(id)
     if (inFlight) {
       if (inFlight.fingerprint !== fingerprint)
@@ -328,14 +345,29 @@ export class SpecialistCoordinator {
     return result
   }
 
-  private checkLimits(state: SpecialistState, policy: BotDelegationPolicy | null, create: boolean) {
+  checkFollowUp(job: SpecialistJob, work: BotRequest) {
+    if (work.status === 'delivered' && !work.source.addressClaim)
+      this.checkLimits(this.ledger.read(job.owner), job.id, 'continue')
+  }
+
+  private checkLimits(
+    state: SpecialistState,
+    jobId: string,
+    action: 'create' | 'assign' | 'continue',
+  ) {
+    const { policy } = state
+    // Only live reservations hold capacity. An abandoned preflight is safe to resume later.
+    const reserved = state.jobs.filter(
+      (job) => job.phase === 'reserved' && job.id !== jobId && this.assignments.has(job.id),
+    ).length
     const { active, today } = this.counts(state)
-    if (active >= (policy?.maxConcurrent ?? 1))
+    if (active + reserved >= (policy?.maxConcurrent ?? 1))
       conflict('The current delegation concurrency limit has been reached.')
-    if (today >= (policy?.maxDaily ?? 50))
+    if (action === 'continue') return
+    if (today + reserved >= (policy?.maxDaily ?? 50))
       conflict('The current daily delegation budget has been reached.')
     if (
-      create &&
+      action === 'create' &&
       state.roles.filter((r) => r.status !== 'revoked').length >= (policy?.maxRoles ?? 12)
     )
       conflict('The specialist role limit has been reached.')
@@ -359,7 +391,7 @@ export class SpecialistCoordinator {
     if (original && original.status !== 'active')
       refuse('A paused or revoked responsibility cannot receive new work.')
     const existing = state.jobs.find((j) => j.id === id)
-    if (existing && existing.fingerprint !== fingerprint)
+    if (existing && existing.fingerprint !== fingerprint && existing.fingerprint !== digest(job))
       conflict('An earlier action in this request already claimed this role.')
     const receipt = (claim: SpecialistJob, reused: boolean): SpecialistAssignment => ({
       kind: 'assigned',
@@ -443,7 +475,7 @@ export class SpecialistCoordinator {
     ])
     if (approval !== undefined && approval !== key)
       conflict('The approval is stale. Review the current proposal.')
-    this.checkLimits(state, policy, !original)
+    this.checkLimits(state, id, original ? 'assign' : 'create')
     if (!auto && approval !== key)
       return {
         kind: 'approval',
@@ -487,8 +519,16 @@ export class SpecialistCoordinator {
       handoffId: existing?.handoffId ?? newId('ho'),
       at,
     }
-    await this.ledger.change(owner, state.revision, (d) => {
+    const exactRevision = auto && approval === undefined ? undefined : state.revision
+    await this.ledger.change(owner, exactRevision, (d) => {
       currentSource()
+      if (
+        d.settingsRevision !== state.settingsRevision ||
+        d.roles.find((r) => r.slot === slot)?.id !== original?.id ||
+        d.jobs.find((j) => j.id === id)?.phase !== existing?.phase
+      )
+        conflict('Delegation changed. Reload and review the current settings.')
+      this.checkLimits(d, id, original ? 'assign' : 'create')
       if (!original) d.roles.push(role)
       if (existing) d.jobs = d.jobs.filter((j) => j.id !== id)
       d.jobs.push(claim)
@@ -499,6 +539,7 @@ export class SpecialistCoordinator {
       const live = this.ledger.read(owner)
       const target = live.roles.find((r) => r.id === role.id)
       if (
+        live.settingsRevision !== state.settingsRevision ||
         target?.status !== 'active' ||
         target.botId !== worker ||
         digest(live.policy) !== digest(policy)
@@ -542,7 +583,7 @@ export class SpecialistCoordinator {
           const entry = d.jobs.find((j) => j.id === claim.id)
           if (!entry || entry.phase !== 'reserved')
             conflict('This assignment has already been claimed.')
-          this.checkLimits(d, policy, false)
+          this.checkLimits(d, id, 'assign')
           entry.phase = 'claiming'
           entry.at = this.home.now()
         })

@@ -1,3 +1,5 @@
+import { hasListedLevels } from '@shared/codex-modes'
+import { resolveBindingContextWindow } from './binding-window'
 // 各智能体的纯静态模型服务商适配器：
 // 1) 会话直连启动参数（直接连接上游或本机反代地址，按 authKind 与 headers 原样鉴权，无内置网关）；
 // 2) “同时写入终端配置”直写与精准清理（写入前强制通过 SealedConfigBackups 加密备份）；
@@ -164,6 +166,7 @@ export interface SessionProviderLaunchSpec {
     model: string
     config: Record<string, unknown>
     fallbackContextWindow?: number
+    listedLevels?: boolean
   }
   /** OpenCode 对应的 provider 键、目标模型引用与配置段（供 OPENCODE_CONFIG_CONTENT 注入）。 */
   opencodeProviderEntry?: {
@@ -268,21 +271,7 @@ export function terminalConfigPath(ctx: TerminalConfigContext): string | null {
   }
 }
 
-/** 解析生效的上下文窗口（绑定显式覆盖优先，其次取模型元数据）。 */
-export function resolveBindingContextWindow(
-  provider: ModelProvider,
-  binding: AgentProviderBinding,
-  modelId: string,
-): number | null {
-  if (typeof binding.contextWindow === 'number' && binding.contextWindow > 0) {
-    return binding.contextWindow
-  }
-  const found = provider.models.find((m) => m.id === modelId)
-  if (typeof found?.contextWindow === 'number' && found.contextWindow > 0) {
-    return found.contextWindow
-  }
-  return null
-}
+export { resolveBindingContextWindow } from './binding-window'
 
 function inferredContextWindow(
   window: number | null,
@@ -597,6 +586,7 @@ export function buildSessionProviderLaunch(
           model,
           config,
           ...(fallbackContextWindow ? { fallbackContextWindow } : {}),
+          ...(hasListedLevels(modelMeta) ? { listedLevels: true } : {}),
         },
         effortLevels,
       }

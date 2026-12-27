@@ -48,6 +48,7 @@ import {
   type BotHostTarget,
   type BotPairingCode,
   type BotRequest,
+  type BotReturnChanges,
   type BotStatus,
   type BotView,
   type BotWebhookInput,
@@ -59,6 +60,7 @@ import type { BotDeliveryAction } from '@shared/bot-delivery'
 import type { BotReviewAction } from '@shared/bot-review'
 import { isPermissionScope } from '@shared/routines'
 import type { UserContent } from '@shared/thread'
+import { useViewStore } from './view'
 import { botHost, errorMessage, fromHost, host, hostAt, learnBotHost } from '@renderer/lib/host'
 import { useSessionsStore } from './sessions'
 
@@ -264,6 +266,7 @@ interface BotsStore {
   /** The host each Bot lives on, null being this computer. */
   homes: Record<string, string | null>
   requestsById: Record<string, BotRequest>
+  returnChanges?: BotReturnChanges
   channels: BotChannelView[]
   /** The channels of the other hosts Bots live on, by host id; this computer's are `channels`. */
   remoteChannels: Record<string, BotChannelView[]>
@@ -319,7 +322,11 @@ interface BotsStore {
     botId: string,
     chatId: string,
     text: string,
-    options?: { content?: UserContent[]; start?: BotChatStart },
+    options?: {
+      content?: UserContent[]
+      start?: BotChatStart
+      address?: Pick<import('@shared/bot-rooms').BotAddress, 'recipients' | 'revision'>
+    },
   ): Promise<{ sessionId: string; bot: BotView }>
   archiveChat(botId: string, chatId: string): Promise<BotView>
   restoreChat(botId: string, chatId: string): Promise<BotView>
@@ -567,17 +574,20 @@ function resolveLegacyGrants(raw: BotView): BotGrant[] {
   return grantsFromAuthorizedHosts(hosts, fallbackLevel)
 }
 
-/**
- * Normalizes an incoming `BotView` payload from local or older paired remote hosts so missing
- * fields (such as `grants` from pre-grant daemons, legacy avatar presets, or partial `limits`)
- * never crash the renderer. Returns `raw` unchanged when already well-formed.
- */
 /** The session of the chat a Bot's page shows: the picked one while open, else the main chat's. */
 export function shownBotChatSession(botId: string): string | null {
   const state = useBotsStore.getState()
   const bot = state.byId[botId]
   if (!bot) return null
-  const chat = botChats(bot).find((item) => !item.archived && item.id === state.chatShown?.[botId])
+  const main = useViewStore.getState().main
+  if (main.kind === 'bot' && main.roomId && main.botId === botId)
+    return (
+      botChats(bot).find((item) => item.room && item.id === main.roomId && !item.archived)
+        ?.sessionId ?? null
+    )
+  const chat = botChats(bot).find(
+    (item) => !item.archived && !item.room && item.id === state.chatShown?.[botId],
+  )
   return (chat ? chat.sessionId : bot.mainSessionId) ?? null
 }
 
@@ -642,6 +652,11 @@ export function useSessionBotWorkReadOnly(sessionId: string | null | undefined):
   return useBotWorkReadOnly(summary)
 }
 
+/**
+ * Normalizes an incoming `BotView` payload from local or older paired remote hosts so missing
+ * fields (such as `grants` from pre-grant daemons, legacy avatar presets, or partial `limits`)
+ * never crash the renderer. Returns `raw` unchanged when already well-formed.
+ */
 export function normalizeBotView(raw: BotView): BotView {
   const avatarNormalized = normalizeBotAvatar(raw.avatar)
   const avatarChanged =
@@ -770,7 +785,10 @@ export function readBotMemoryAccess(
   })
 }
 
-function sendChat<M extends 'bots.sendChat' | 'bots.sendMain'>(method: M, params: HostParams<M>) {
+function sendChat<M extends 'bots.sendChat' | 'bots.sendMain' | 'bots.address'>(
+  method: M,
+  params: HostParams<M>,
+) {
   const hostId = botHost(params.botId)
   return sendOnce({
     hostId,
@@ -1057,7 +1075,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
   async sendChat(botId, chatId, text, options) {
     const bot = get().byId[botId]
     const chat = bot ? botChats(bot).find((item) => item.id === chatId) : undefined
-    if (chat?.kind === 'main') {
+    if (chat?.kind === 'main' && !options?.address) {
       return get().sendMain(botId, text, {
         ...(options?.content ? { content: options.content } : {}),
         ...(options?.start ? { start: options.start } : {}),
@@ -1078,13 +1096,21 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
       }
     }
     try {
-      const res = await sendChat('bots.sendChat', {
-        botId,
-        chatId,
-        text,
-        ...(options?.content ? { content: options.content } : {}),
-        ...(options?.start ? { start: options.start } : {}),
-      })
+      const res = options?.address
+        ? await sendChat('bots.address', {
+            botId,
+            chatId,
+            text,
+            ...options.address,
+            ...(options.start ? { start: options.start } : {}),
+          })
+        : await sendChat('bots.sendChat', {
+            botId,
+            chatId,
+            text,
+            ...(options?.content ? { content: options.content } : {}),
+            ...(options?.start ? { start: options.start } : {}),
+          })
       get().receiveBot(res.bot)
       return res
     } finally {
@@ -1102,7 +1128,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     const bot = await host('bots.archiveChat', { botId, chatId })
     get().receiveBot(bot)
     if (get().chatShown[botId] === chatId) {
-      const open = botChats(bot).filter((item) => !item.archived)
+      const open = botChats(bot).filter((item) => !item.archived && !item.room)
       get().showChat(botId, (open[0] ?? botChats(bot)[0])!.id)
     }
     return bot
@@ -1119,7 +1145,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     const bot = await host('bots.deleteChat', { botId, chatId })
     get().receiveBot(bot)
     if (get().chatShown[botId] === chatId) {
-      const open = botChats(bot).filter((item) => !item.archived)
+      const open = botChats(bot).filter((item) => !item.archived && !item.room)
       get().showChat(botId, (open[0] ?? botChats(bot)[0])!.id)
     }
     return bot
@@ -1699,14 +1725,26 @@ export function botByHandle(byId: Record<string, BotView>, handle: string): BotV
   return Object.values(byId).find((bot) => bot.handle === lower) ?? null
 }
 
+// Store updates replace the request map. Share one index across subscribers to the same snapshot.
+const requestsPerBot = new WeakMap<Record<string, BotRequest>, Map<string, BotRequest[]>>()
+
 /** Lists requests belonging to one Bot, newest first. */
 export function requestsOfBot(
   requestsById: Record<string, BotRequest>,
   botId: string,
 ): BotRequest[] {
-  return Object.values(requestsById)
-    .filter((req) => req.botId === botId)
-    .sort((a, b) => b.createdAt - a.createdAt)
+  let index = requestsPerBot.get(requestsById)
+  if (!index) {
+    index = new Map()
+    for (const request of Object.values(requestsById)) {
+      const rows = index.get(request.botId)
+      if (rows) rows.push(request)
+      else index.set(request.botId, [request])
+    }
+    for (const rows of index.values()) rows.sort((a, b) => b.createdAt - a.createdAt)
+    requestsPerBot.set(requestsById, index)
+  }
+  return index.get(botId)?.slice() ?? []
 }
 
 /** Whether a given Bot accepts traffic from an installed plugin Bot channel. */
@@ -1752,10 +1790,16 @@ export function botsHostOpened(hostId: string): void {
  * the host, and leave the list once it does not.
  */
 export function botsHostClosed(hostId: string): void {
+  // A read started on the old connection cannot reconcile a new roster, even on reconnect.
+  pendingBotLists.delete(hostId)
   if (connectsTo(hostId)) return
   useBotsStore.setState((state) => {
     const gone = new Set(Object.keys(state.homes).filter((id) => state.homes[id] === hostId))
-    if (gone.size === 0) return state
+    if (gone.size === 0 && !(hostId in state.remoteChannels) && !(hostId in state.syncedAt)) return state
+    const remoteChannels = { ...state.remoteChannels }
+    const syncedAt = { ...state.syncedAt }
+    delete remoteChannels[hostId]
+    delete syncedAt[hostId]
     const byId = { ...state.byId }
     const homes = { ...state.homes }
     for (const id of gone) {
@@ -1765,7 +1809,7 @@ export function botsHostClosed(hostId: string): void {
     const requestsById = Object.fromEntries(
       Object.entries(state.requestsById).filter(([, req]) => !gone.has(req.botId)),
     )
-    return { byId, homes, requestsById }
+    return { byId, homes, requestsById, remoteChannels, syncedAt }
   })
 }
 

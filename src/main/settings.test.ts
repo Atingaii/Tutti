@@ -24,6 +24,7 @@ import {
   hasUnsupportedSocksProxyCredentials,
   INBOX_MIN_FREE_BYTES_MAX,
   resolveEffectiveAgentProxy,
+  sidebarPagesForDisplay,
   stepZoom,
   TOKEN_UNITS,
   TURN_USAGE_DISPLAYS,
@@ -1712,6 +1713,31 @@ describe('the pages the sidebar lists', () => {
     const { appearance } = (await SettingsStore.load(dir)).get()
     expect(appearance.sidebarOrder).toEqual(ALL)
     expect(appearance.sidebarHidden).toEqual([])
+  })
+
+  it('retains the original order on disk until Rooms is ordered explicitly', async () => {
+    const old = ['usage', 'marketplace', 'overview', 'routines', 'artifacts', 'remoteDesktop']
+    await save({ version: 1, appearance: { sidebarOrder: old, sidebarHidden: ['overview'] } })
+    const settings = (await SettingsStore.load(dir)).get()
+    expect(sidebarPagesForDisplay(settings.appearance.sidebarOrder)).toEqual([
+      'usage',
+      'marketplace',
+      'overview',
+      'routines',
+      'rooms',
+      'artifacts',
+      'remoteDesktop',
+    ])
+    expect(settings.appearance.sidebarOrder).toEqual(old)
+    const moved = ['rooms', ...old]
+    const patch = { appearance: { sidebarOrder: moved, sidebarHidden: ['overview', 'rooms'] } }
+    expect(validateSettingsPatch(patch)).toEqual(patch)
+    await save({ version: 1, ...patch })
+    const loaded = (await SettingsStore.load(dir)).get().appearance
+    expect(sidebarPagesForDisplay(loaded.sidebarOrder)).toEqual(moved)
+    expect(loaded.sidebarHidden).toEqual(patch.appearance.sidebarHidden)
+    for (const bad of [moved.slice(0, -1), [...moved, 'rooms']])
+      expect(() => validateSettingsPatch({ appearance: { sidebarOrder: bad } })).toThrow()
   })
 
   it('keeps a stored order and hidden pages on load', async () => {

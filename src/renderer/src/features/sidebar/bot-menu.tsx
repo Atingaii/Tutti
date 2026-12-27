@@ -13,6 +13,8 @@ import {
   PencilEdit01Icon,
   PencilEdit02Icon,
   PlayIcon,
+  PinIcon,
+  PinOffIcon,
   Settings02Icon,
   UnfoldMoreIcon,
 } from '@hugeicons/core-free-icons'
@@ -61,11 +63,13 @@ import { errorMessage } from '@renderer/lib/host'
 import { fileManagerName, isWeb } from '@renderer/lib/platform'
 import { useBotsStore } from '@renderer/stores/bots'
 import { clearDailyBot, setDailyBot, useDailyBotMenuAction } from '@renderer/stores/daily-bot'
+import { useHostPreferenceKey } from '@renderer/stores/hosts'
 import { sessionTitle } from '@renderer/stores/sessions'
 import {
   openBotEditor,
   setBotDensity,
   toggleBotExpanded,
+  useViewStore,
   type BotSidebarDensity,
 } from '@renderer/stores/view'
 import {
@@ -101,6 +105,8 @@ export function BotMenuItems({
 }) {
   const { t } = useTranslation('bots')
   const dailyBot = useDailyBotMenuAction(bot, home)
+  const pinKey = JSON.stringify([useHostPreferenceKey(home), bot.id])
+  const pinned = useViewStore((s) => s.pinnedBots[pinKey] === true)
   // 仅桌面端且属于本机的 Bot 可在系统文件管理器中直接打开工作区目录。
   const revealable = !isWeb && home === null
   const groups = botMenuGroups({ hasMultipleChats, revealable, away, dailyBot })
@@ -153,6 +159,20 @@ export function BotMenuItems({
           >
             <MenuGlyph icon={Home01Icon} />
             {t(dailyBot === 'clear' ? 'dailyBot.clear' : 'dailyBot.set')}
+          </DropdownMenuItem>
+        )
+      case 'pin':
+        return (
+          <DropdownMenuItem
+            key={item}
+            onClick={() =>
+              useViewStore.setState((s) => ({
+                pinnedBots: { ...s.pinnedBots, [pinKey]: !s.pinnedBots[pinKey] },
+              }))
+            }
+          >
+            <MenuGlyph icon={pinned ? PinOffIcon : PinIcon} />
+            {t(pinned ? 'rooms.unpin' : 'rooms.pin')}
           </DropdownMenuItem>
         )
       case 'edit':

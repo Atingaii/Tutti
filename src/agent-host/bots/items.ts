@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { includesOwnerQuotes } from './owner-input'
 import { estimatedTokens } from './context-budget'
 import { setImmediate } from 'node:timers/promises'
 import {
@@ -57,8 +58,11 @@ export interface BotItemContext {
   windowTokens?: number
   remainingTokens?: number
   contextTokens?: number
+  shares?: import('./context-budget').RebuildShares
+  delivery?: import('./context-delivery').ContextDelivery
   toolTokens?: number
   replayTokens?: number
+  roomItem?: string | null
 }
 
 function authorized(ctx: BotItemContext): boolean {
@@ -94,7 +98,11 @@ async function original(
   )
   if (index === -1) return []
   return messages
-    .slice(Math.max(0, index - 2), index + 3)
+    .slice(
+      ...(ctx.roomItem !== undefined && ctx.sessionId !== sessionId
+        ? ([index, index + 1] as const)
+        : ([Math.max(0, index - 2), index + 3] as const)),
+    )
     .filter((m) => m.sessionId === sessionId && (m.role === 'user' || m.role === 'assistant'))
     .map(({ id, role, text, at }) => ({ sessionId, id, role, text, at }))
 }
@@ -132,6 +140,11 @@ async function visible(
   allowed: Map<string, BotRequest>,
   incoming?: BotRequest,
 ): Promise<Candidate | null> {
+  if (
+    ctx.roomItem !== undefined &&
+    (ctx.roomItem === null ? !item.sessionIds.includes(ctx.sessionId) : ctx.roomItem !== item.id)
+  )
+    return null
   if (item.sessionIds.some((id) => !ctx.sessionIds.includes(id))) return null
   const requests: BotRequest[] = incoming ? [incoming] : []
   for (const id of item.requestIds) {
@@ -290,16 +303,18 @@ async function decide(
   { item, requests }: Candidate,
   action: Extract<BotItemAction, { kind: 'decide' }>,
   ctx: BotItemContext,
+  hold?: BotItemMessage,
 ): Promise<string[]> {
   const { state, requestId, messageId, replaces, expiresAt } = action
   const sessionId = action.sessionId ?? ctx.sessionId
   if (
     ctx.user !== true &&
+    !hold &&
     (replaces || (state !== 'pending' && state !== 'proposal') || sessionId !== ctx.sessionId)
   ) {
     throw new Error('Owner confirmation required')
   }
-  if (messageId && !(await original(ctx, sessionId, messageId)).length)
+  if (messageId && !hold && !(await original(ctx, sessionId, messageId)).length)
     throw new Error('Original unavailable')
   const scope = requestId && requests.find((r) => r.id === requestId)
   if (requestId && !scope) throw new Error('Unlinked work')
@@ -329,6 +344,7 @@ async function decide(
     sessionId,
     at: now,
     text: action.text.trim(),
+    ...(hold ? { holdMerge: true } : {}),
     state,
     messageId,
     requestId,
@@ -418,6 +434,7 @@ function currentScope(ctx: BotItemContext) {
     current &&
     current.botId === ctx.botId &&
     current.sessionId === ctx.sessionId &&
+    current.roomItem === ctx.roomItem &&
     authorized(current)
   )
     return current
@@ -512,6 +529,16 @@ export class BotItems {
   private readonly store: ItemStore
   constructor(botFolder: string) {
     this.store = new ItemStore(botFolder)
+  }
+
+  async mergeHeld(botId: string, id: string, itemId?: string): Promise<boolean> {
+    const items = await this.store.load(botId)
+    const now = Date.now()
+    return items.some(
+      (item) =>
+        (item.id === itemId || item.requestIds.includes(id)) &&
+        item.decisions.some((d) => d.holdMerge && effective(d, now)),
+    )
   }
 
   async pinnedIds(botId: string): Promise<string[]> {
@@ -771,6 +798,28 @@ export class BotItems {
       if (!candidate) throw new Error('Item unavailable')
       if (item.archived && action.kind !== 'restore')
         throw new Error('Restore the item before editing it.')
+      let hold: BotItemMessage | undefined
+      if (action.kind === 'hold_merge') {
+        hold = await ownerTurn(ctx)
+        if (
+          !hold ||
+          !ctx.turn ||
+          !includesOwnerQuotes(hold.text, [action.text]) ||
+          !includesOwnerQuotes(ctx.turn.text, [action.text])
+        )
+          throw new Error('Quote a complete sentence from the current owner message.')
+        // A retried action may arrive after the owner released the hold. Never reinstate it.
+        if (
+          item.decisions.some(
+            (d) =>
+              d.holdMerge &&
+              d.sessionId === hold!.sessionId &&
+              d.messageId === hold!.id &&
+              d.text === action.text.trim(),
+          )
+        )
+          return { items: [], item: project(item, candidate.requests, Date.now()) }
+      }
       if (action.kind !== 'create' && action.revision !== item.revision)
         throw new Error('Item changed. Refresh and retry.')
       if (
@@ -778,6 +827,7 @@ export class BotItems {
         action.kind !== 'create' &&
         action.kind !== 'link' &&
         action.kind !== 'decide' &&
+        action.kind !== 'hold_merge' &&
         (action.kind !== 'rename' || !(await ownerTurn(ctx)))
       ) {
         throw new Error('Owner confirmation required')
@@ -837,6 +887,22 @@ export class BotItems {
           else delete item.manual[action.section]
           touch(item)
           break
+        case 'hold_merge':
+          if (!hold) throw new Error('Owner required')
+          affectedRequestIds = await decide(
+            candidate,
+            {
+              kind: 'decide',
+              itemId: item.id,
+              revision: item.revision,
+              messageId: hold.id,
+              state: 'constraint',
+              text: action.text,
+            },
+            ctx,
+            hold,
+          )
+          break
         case 'decide':
           affectedRequestIds = await decide(candidate, action, ctx)
           break
@@ -856,7 +922,11 @@ export class BotItems {
       const result = await visible(item, ctx, allowed)
       if (!result || !stillAllowed([result], currentScope(ctx)).length)
         throw new Error('Source unavailable')
-      if (action.kind === 'rename' && !ctx.user && !currentOwnerTurn(ctx))
+      if (
+        (action.kind === 'rename' || action.kind === 'hold_merge') &&
+        !ctx.user &&
+        !currentOwnerTurn(ctx)
+      )
         throw new Error('Foreground changed.')
       return { items: [], item: project(item, result.requests, Date.now()), affectedRequestIds }
     })
@@ -902,7 +972,9 @@ export class BotItems {
 
   async context(ctx: BotItemContext): Promise<string> {
     if (!authorized(ctx)) return ''
-    const maxBytes = 4096
+    const maxBytes = ctx.shares
+      ? Math.max(4096, 4 * (ctx.shares.handoff + ctx.shares.items + ctx.shares.decisions))
+      : 4096
     const limit = Math.min(
       ctx.contextTokens ?? Infinity,
       ctx.remainingTokens ?? ctx.windowTokens ?? Infinity,
@@ -935,7 +1007,12 @@ export class BotItems {
       const warning = 'Private item storage unavailable. Check authorized work history.'
       if (estimatedTokens(warning) > limit) return ''
       const current = [...requestMap(ctx).values()]
-        .filter((r) => !r.supersededBy && !r.acceptance?.messageId)
+        .filter(
+          (r) =>
+            !r.supersededBy &&
+            !r.acceptance?.messageId &&
+            (ctx.roomItem === undefined || r.source.sessionId === ctx.sessionId),
+        )
         .sort((a, b) => b.updatedAt - a.updatedAt)[0]
       if (!current) return warning
       const text =
@@ -959,6 +1036,7 @@ export class BotItems {
       }
       if (requestId) match.requestIds.add(requestId)
     }
+    if (ctx.roomItem) add(byId.get(ctx.roomItem), 'focus')
     const references = [...(turn?.references?.slice(0, 12) ?? []), ...queries]
     const input = turn?.text.toLowerCase()
     if (input) {
@@ -1008,6 +1086,8 @@ export class BotItems {
       shown,
       new Set(byId.keys()),
       limit,
+      ctx.shares,
+      ctx.delivery,
     )
     for (const { candidate } of matches.values()) this.checkBudget(candidate.item, ctx, text)
     return text

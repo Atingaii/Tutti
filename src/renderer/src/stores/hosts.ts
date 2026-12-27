@@ -234,6 +234,13 @@ export function useOtherHosts(): OtherHost[] {
   return useHostsStore(otherHosts)
 }
 
+/** On the web, the local route can refer to a different computer after switching hosts. */
+export function useHostPreferenceKey(hostId: string | null): string {
+  const local = useHostsStore((s) => hostId ?? s.status?.self.hostId)
+  const web = useWebHostStore((s) => (isWorkspace && !local ? s.host?.id : null))
+  return local ?? web ?? THIS_COMPUTER
+}
+
 /** The browser's serving computer has the same presence UI as its peers, but local routing. */
 export function useWorkspaceSelf(selected = true): OtherHost | null {
   const self = useHostsStore((s) => (isWorkspace && selected ? s.status?.self : null))

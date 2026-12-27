@@ -97,6 +97,7 @@ import {
   restoreDraftSessionMentions,
   setDraftSessionMentions,
 } from './session-mentions'
+import { draftAddress, setDraftAddress, type DraftAddress } from './drafts'
 import { useInputHistory } from './use-input-history'
 import { useStableCallback } from './use-stable-callback'
 
@@ -104,6 +105,7 @@ import { useStableCallback } from './use-stable-callback'
 
 /** What a send takes out of the box, and puts back when it fails. */
 export interface Taken {
+  address?: DraftAddress
   prompt: string
   held: DraftAttachment[]
   mentions: readonly PluginMentionRef[]
@@ -609,6 +611,7 @@ export function usePromptBox({
     const attachedArtifacts = draftArtifactAttachments(draft)
     const annotations = draftBrowserAnnotations(draft)
     const delegate = draftDelegateTarget(draft)
+    const address = draftAddress(draft)
     editor.current?.setText('')
     // A draft put back after a failed send opens no mention until the caret moves.
     source.set('', null)
@@ -634,6 +637,7 @@ export function usePromptBox({
       artifacts: attachedArtifacts,
       browserAnnotations: annotations,
       delegateTarget: delegate,
+      ...(address ? { address } : {}),
     }
   })
   /** A failed send's handler: its error, and its message back in the draft above what is there. */
@@ -648,6 +652,7 @@ export function usePromptBox({
       artifacts: attachedArtifacts,
       browserAnnotations: annotations,
       delegateTarget: delegate,
+      address,
     }: Taken) =>
       (e: unknown) => {
         setError(errorMessage(e))
@@ -659,6 +664,7 @@ export function usePromptBox({
         restoreDraftArtifactAttachments(draft, attachedArtifacts)
         restoreDraftBrowserAnnotations(draft, annotations)
         restoreDraftDelegateTarget(draft, delegate)
+        if (address && !draftAddress(draft)) setDraftAddress(draft, address)
       },
   )
 

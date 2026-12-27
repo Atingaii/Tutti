@@ -654,6 +654,7 @@
       "overview": "Overview",
       "artifacts": "Artifacts",
       "routines": "Routines",
+      "rooms": "Rooms",
       "marketplace": "Marketplace",
       "usage": "Usage",
       "description": "Listed in the sidebar. Hidden, it still opens from Search.",
@@ -1214,6 +1215,7 @@
       "draftNote": "Takes effect as soon as you enter a valid proxy URL; applies only to the built-in browser.",
       "customActiveNote": "Applies only to the built-in browser partition and takes effect immediately. Local dev servers and loopback addresses stay direct.",
       "directNote": "The built-in browser always connects directly, ignoring global and system proxies.",
+      "socksRefused": "{{agent}} cannot connect through a SOCKS proxy. Use an HTTP proxy address instead.",
       "followGlobalCustomNote": "Following the global custom proxy ({{url}}); local dev servers stay direct. <settingsLink>Open Advanced › Proxy</settingsLink>",
       "followSystemNote": "Following the system proxy. If you enable “Apply to built-in browser” in <settingsLink>Advanced › Proxy</settingsLink>, it will apply here too."
     },
@@ -1703,6 +1705,7 @@
       "draftNote": "Enter a valid proxy URL to save. Takes effect on this agent’s next start.",
       "customActiveNote": "Applies only to this agent and takes effect on its next start. Localhost addresses stay direct.",
       "directNote": "This agent connects directly, ignoring both global and environment proxy variables. Takes effect on its next start.",
+      "socksRefused": "{{agent}} cannot connect through a SOCKS proxy. Use an HTTP proxy address instead.",
       "followGlobalCustomNote": "Following the global custom proxy ({{url}}). <settingsLink>Open Advanced › Proxy</settingsLink>",
       "followEnvironmentNote": "Following the global proxy setting (environment & system). <settingsLink>Open Advanced › Proxy</settingsLink>",
       "addFollowCustomHint": "Follows Advanced › Proxy ({{url}}).",

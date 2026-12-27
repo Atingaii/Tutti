@@ -47,6 +47,67 @@ describe('Sends', () => {
     expect(send).toHaveBeenCalledTimes(5)
   })
 
+  it('binds a directed delivery receipt to its message and selected members across restart', async () => {
+    const dir = await folder()
+    const sends = new Sends(sendsFile(dir, () => {}))
+    await sends.load()
+    let resolve!: (id: string) => void
+    let active!: () => void
+    const started = new Promise<void>((ready) => {
+      active = ready
+    })
+    const work = vi.fn(
+      () =>
+        new Promise<string>((done) => {
+          resolve = done
+          active()
+        }),
+    )
+    const repeat = (instance: Sends, binding?: string) =>
+      instance.onceFor(
+        'bot',
+        'open',
+        work,
+        (id) => id!,
+        (answer) => answer,
+        undefined,
+        binding,
+      )
+    const first = repeat(sends, 'a'.repeat(64))
+    const other = repeat(sends, 'b'.repeat(64))
+    await expect(other).rejects.toMatchObject({ code: 'conflict' })
+    await started
+    const during = new Sends(sendsFile(dir, () => {}))
+    await during.load()
+    expect(await during.check('bot', 'open')).toEqual({ sent: false, pending: true })
+    await expect(repeat(during, 'a'.repeat(64))).rejects.toMatchObject({ code: 'conflict' })
+    expect(work).toHaveBeenCalledTimes(1)
+    resolve('session')
+    expect(await first).toBe('session')
+    const after = new Sends(sendsFile(dir, () => {}))
+    await after.load()
+    expect(await repeat(after, 'a'.repeat(64))).toBe('session')
+    await expect(repeat(after, 'b'.repeat(64))).rejects.toMatchObject({ code: 'conflict' })
+    await expect(repeat(after)).rejects.toMatchObject({ code: 'conflict' })
+    expect(work).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not submit a Bot message without durable admission and retries definite failures', async () => {
+    const dir = await folder()
+    const file = sendsFile(dir, () => {})
+    const sends = new Sends(file)
+    await sends.load()
+    const send = vi.fn(async () => 'session')
+    const submit = () => sends.once('bot', 'key', send, 'd'.repeat(64))
+    vi.spyOn(file, 'flushWritten').mockResolvedValueOnce(false)
+    await expect(submit()).rejects.toMatchObject({ code: 'unavailable' })
+    expect(send).not.toHaveBeenCalled()
+    send.mockRejectedValueOnce(new Error('Failed preflight'))
+    await expect(submit()).rejects.toThrow('Failed preflight')
+    await expect(submit()).resolves.toBe('session')
+    expect(send).toHaveBeenCalledTimes(2)
+  })
+
   it('knows a send after the host restarted', async () => {
     const dir = await folder()
     const before = new Sends(sendsFile(dir, () => {}))

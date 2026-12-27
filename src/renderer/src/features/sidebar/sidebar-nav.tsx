@@ -7,7 +7,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import type { SidebarPage } from '@shared/settings'
+import { sidebarPagesForDisplay, type SidebarPage } from '@shared/settings'
 import { isHiddenSidebarPageActive, partitionSidebarPages } from '@shared/sidebar-nav-hidden'
 import { newSession, resolveCurrentNewSessionDraft } from '@renderer/app/actions'
 import type { AppShellProps, ShellNavItem } from '@renderer/components/affect/app-shell'
@@ -29,6 +29,7 @@ import { useHasSessionDraft } from '@renderer/features/session/composer/drafts'
 import { MenuGlyph } from '@renderer/features/shell/glyph'
 import { formatShortcut } from '@renderer/lib/platform'
 import { clearDailyBot, openDailyBot, useDailyBotShortcut } from '@renderer/stores/daily-bot'
+import { useBotsStore } from '@renderer/stores/bots'
 import { usePendingSession } from '@renderer/stores/pending-sessions'
 import { useProjectsStore } from '@renderer/stores/projects'
 import { useSessionsStore } from '@renderer/stores/sessions'
@@ -65,10 +66,26 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
     overview: t('nav.overview'),
     artifacts: t('nav.artifacts'),
     routines: t('nav.routines'),
+    rooms: t('nav.rooms'),
     marketplace: t('nav.marketplace'),
     usage: tu('nav.usage'),
     remoteDesktop: trd('title'),
   }
+  const roomSessions = useBotsStore(
+    useShallow((s) =>
+      Object.values(s.byId).flatMap(
+        (bot) =>
+          bot.chats?.flatMap((chat) =>
+            chat.room && !chat.room.archived && !chat.archived && chat.sessionId
+              ? [chat.sessionId]
+              : [],
+          ) ?? [],
+      ),
+    ),
+  )
+  const unreadRooms = useSessionsStore(
+    (s) => roomSessions.filter((id) => s.byId[id]?.attention === 'unread').length,
+  )
   const routines = useRoutinesRow()
   const usageEnd = useUsageEnd()
   const overviewBadge = useOverviewBadge()
@@ -84,6 +101,7 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
       return 'artifacts'
     if (main.kind === 'routines' || main.kind === 'routine') return 'routines'
     if (main.kind === 'marketplace') return 'marketplace'
+    if (main.kind === 'rooms' || (main.kind === 'bot' && main.roomId)) return 'rooms'
     if (main.kind === 'usage') return 'usage'
     if (main.kind === 'remote-desktop-hub' || main.kind === 'remote-desktop') return 'remoteDesktop'
     return null
@@ -92,12 +110,13 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
   // 当聚焦 pane 正展示「正在启动会话」视图时，取消「新建会话」的高亮，提示可随时点击再开新会话。
   const resolvedCurrent = current === 'newSession' && focusedPending ? null : current
   const active = resolvedCurrent ?? (routineRun ? 'routines' : null)
-  const { order, hidden } = useSettingsStore(
+  const { order: storedOrder, hidden } = useSettingsStore(
     useShallow((s) => ({
       order: s.settings.appearance.sidebarOrder,
       hidden: s.settings.appearance.sidebarHidden,
     })),
   )
+  const order = sidebarPagesForDisplay(storedOrder)
   const ends: Record<SidebarPage, Partial<ShellNavItem>> = {
     overview: {
       end:
@@ -105,6 +124,7 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
     },
     artifacts: {},
     routines: { end: routines.end, ariaLabel: routines.name },
+    rooms: { end: unreadRooms ? <OverviewBadge waiting={unreadRooms} /> : undefined },
     marketplace: {},
     usage: { end: usageEnd },
     remoteDesktop: {

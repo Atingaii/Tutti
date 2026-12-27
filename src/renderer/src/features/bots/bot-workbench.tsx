@@ -101,6 +101,7 @@ import { useAddMenu } from '@renderer/features/session/composer/add-menu'
 import { TrayStyles } from '@renderer/features/session/composer/affect-styles'
 import { attachmentsBlock } from '@renderer/features/session/composer/attachments'
 import { COMPOSER_EDITOR_SIZE } from '@renderer/features/session/composer/box-height'
+import { sendAddress } from '@renderer/features/session/composer/bot-address'
 import { botDraftId, hasMessage } from '@renderer/features/session/composer/drafts'
 import { HostChip } from '@renderer/features/session/composer/host-chip'
 import type { SelectOption } from '@renderer/features/session/composer/levels'
@@ -121,6 +122,9 @@ import {
   StartingComposer,
   ThreadSkeleton,
 } from '@renderer/features/session/session-states'
+import { GlideList } from '@renderer/components/glide-list'
+import { SessionFamilyMenu } from '@renderer/features/session/session-family-menu'
+import { useSessionFamily } from '@renderer/features/session/session-header-hooks'
 import { SessionView } from '@renderer/features/session/session-view'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { useScrollbarGutter } from '@renderer/hooks/use-scrollbar-gutter'
@@ -192,6 +196,7 @@ import {
   botPanel,
   closeBotManage,
   openBotEditor,
+  openRooms,
   openBotManage,
   setBotPagePanel,
   toggleTerminal,
@@ -199,6 +204,8 @@ import {
 } from '@renderer/stores/view'
 import { AgentModelPicker } from './agent-model-picker'
 import { BotAvatar } from './bot-avatar'
+import { RoomHeader, RoomFaces, RoomBrief } from './room-controls'
+import { isRoomChat, useRoomActivity, type RoomChat } from './room-model'
 import { BotBrowserDrawer } from './bot-browser-drawer'
 import { BotDiffDialog } from './bot-diff-dialog'
 import { BotSwarmDrawer } from './bot-swarm-drawer'
@@ -249,7 +256,14 @@ export default function BotWorkbench({ botId }: { botId: string }) {
   const listWorkspace = useBotsStore((s) => s.listWorkspace)
   const loadMemoryProposals = useBotsStore((s) => s.loadMemoryProposals)
   const shownChatId = useBotsStore((s) => s.chatShown?.[botId] ?? null)
-  const chats = useMemo(() => (bot ? botChats(bot) : []), [bot])
+  const roomId = useViewStore((s) =>
+    s.main.kind === 'bot' && s.main.botId === botId ? s.main.roomId : undefined,
+  )
+  const chats = useMemo(
+    () =>
+      bot ? botChats(bot).filter((c) => (roomId ? c.id === roomId && !!c.room : !c.room)) : [],
+    [bot, roomId],
+  )
   const openChats = useMemo(() => chats.filter((chat) => !chat.archived), [chats])
   const chat = openChats.find((item) => item.id === shownChatId) ?? openChats[0] ?? null
   const chatSessionId = chat?.sessionId ?? null
@@ -325,7 +339,8 @@ export default function BotWorkbench({ botId }: { botId: string }) {
     return () => observer.disconnect()
   }, [botId, hasBot, preferredWidth])
 
-  const { floating, dockedWidth, floatWidth } = sheetLayout
+  const { dockedWidth, floatWidth } = sheetLayout
+  const floating = !!roomId || sheetLayout.floating
   const columnOpen = floating ? overlayOpen : dockedOpen
   const showColumnArea = settingsPage === null && memoryDoc === null && !recordShown
   const browserOpen = useViewStore(
@@ -595,9 +610,9 @@ export default function BotWorkbench({ botId }: { botId: string }) {
           SHEET,
         )}
       >
-        <p className="text-small text-secondary">{t('sidebar.empty')}</p>
-        <Button type="button" size="sm" onClick={() => openBotEditor(null)}>
-          {t('newBot')}
+        <p className="text-small text-secondary">{t(roomId ? 'rooms.missing' : 'sidebar.empty')}</p>
+        <Button type="button" size="sm" onClick={roomId ? openRooms : () => openBotEditor(null)}>
+          {t(roomId ? 'rooms.back' : 'newBot')}
         </Button>
       </div>
     )
@@ -643,6 +658,7 @@ export default function BotWorkbench({ botId }: { botId: string }) {
 
   const topBar = (
     <BotTopBar
+      room={isRoomChat(chat) ? chat : undefined}
       bot={bot}
       chatSessionId={chatSessionId}
       browserOpen={browserOpen}
@@ -663,17 +679,18 @@ export default function BotWorkbench({ botId }: { botId: string }) {
       }
     />
   )
-  const strip = <ChatStrip bot={bot} chats={openChats} shown={chat} />
+  const strip = !roomId && <ChatStrip bot={bot} chats={openChats} shown={chat} />
   const banner = <BotStateBanner bot={bot} home={home} hostName={hostName} />
   const awayBar = offline ? (
     <BotLockedComposer placeholder={t('state.offlineComposer', { host: hostName })} />
   ) : undefined
   const chatIdle =
     chatSummary?.status !== 'running' && chatSummary?.status !== 'awaiting_permission'
-  const lockedBar =
-    bot.paused && chatIdle ? (
-      <BotLockedComposer placeholder={t('state.pausedComposer', { name: bot.name })} />
-    ) : undefined
+  const lockedBar = chat.room?.archived ? (
+    <BotLockedComposer placeholder={t('rooms.locked')} />
+  ) : bot.paused && chatIdle ? (
+    <BotLockedComposer placeholder={t('state.pausedComposer', { name: bot.name })} />
+  ) : undefined
 
   let content: ReactNode
   if (memoryDoc) {
@@ -740,15 +757,19 @@ export default function BotWorkbench({ botId }: { botId: string }) {
         {topBar}
         {strip}
         {banner}
-        <BotEmptyComposer
-          key={`${bot.id}:${chat.id}`}
-          bot={bot}
-          chat={chat}
-          soleEmpty={openChats.length <= 1 && chat.sessionId === null}
-          offline={offline}
-          homeName={hostName}
-          hostId={homeHostId}
-        />
+        {chat.room?.archived ? (
+          <BotLockedComposer placeholder={t('rooms.locked')} />
+        ) : (
+          <BotEmptyComposer
+            key={`${bot.id}:${chat.id}`}
+            bot={bot}
+            chat={chat}
+            soleEmpty={!roomId && openChats.length <= 1 && chat.sessionId === null}
+            offline={offline}
+            homeName={hostName}
+            hostId={homeHostId}
+          />
+        )}
       </div>
     )
   }
@@ -877,7 +898,9 @@ export default function BotWorkbench({ botId }: { botId: string }) {
               inert={!columnOpen || undefined}
             >
               <BotProfileColumn
+                key={roomId ?? bot.id}
                 bot={bot}
+                room={isRoomChat(chat) ? chat : undefined}
                 hostName={hostName}
                 offlineHost={offline ? hostName : null}
                 floating
@@ -898,6 +921,7 @@ export default function BotWorkbench({ botId }: { botId: string }) {
  * is collapsed, one priority status button + the column toggle in the exact top-right corner).
  */
 export function BotTopBar({
+  room,
   bot,
   chatSessionId = null,
   browserOpen = false,
@@ -926,6 +950,7 @@ export function BotTopBar({
   floating?: boolean
   onOpenColumn?: () => void
   onCloseColumn?: () => void
+  room?: RoomChat
   historyTrigger?: ReactNode
 }) {
   const { t } = useTranslation('bots')
@@ -946,28 +971,32 @@ export function BotTopBar({
   return (
     <TopBar>
       <NoDrag className="kbw-ident-wrap min-w-0">
-        <button
-          type="button"
-          className="kbw-ident"
-          aria-label={t('page.settings')}
-          data-active={settingsShown ? '' : undefined}
-          onClick={toggleSettings}
-        >
-          <BotAvatar
-            avatar={bot.avatar}
-            name={bot.name}
-            botId={bot.id}
-            size={22}
-            status={bot.status}
-          />
-          <h1 className="kbw-ident__name">{bot.name}</h1>
-          {isBotPrivate(bot) && (
-            <span className="kbw-ident__lock" title={t('collab.privateMark')}>
-              <Glyph icon={SquareLock01Icon} size={13} />
-            </span>
-          )}
-          <span className="kbw-ident__handle">@{bot.handle}</span>
-        </button>
+        {room && inChat ? (
+          <RoomHeader key={room.id} bot={bot} chat={room} />
+        ) : (
+          <button
+            type="button"
+            className="kbw-ident"
+            aria-label={t('page.settings')}
+            data-active={settingsShown ? '' : undefined}
+            onClick={toggleSettings}
+          >
+            <BotAvatar
+              avatar={bot.avatar}
+              name={bot.name}
+              botId={bot.id}
+              size={22}
+              status={bot.status}
+            />
+            <h1 className="kbw-ident__name">{bot.name}</h1>
+            {isBotPrivate(bot) && (
+              <span className="kbw-ident__lock" title={t('collab.privateMark')}>
+                <Glyph icon={SquareLock01Icon} size={13} />
+              </span>
+            )}
+            <span className="kbw-ident__handle">@{bot.handle}</span>
+          </button>
+        )}
       </NoDrag>
       <span className="flex-1" />
       <NoDrag className="kbw-bar-actions">
@@ -980,6 +1009,7 @@ export function BotTopBar({
                 onToggle={onToggleSwarm}
               />
             )}
+            {chatSessionId && <BotFamilyMenu key={chatSessionId} sessionId={chatSessionId} />}
             {!isWeb && chatSessionId && onToggleBrowser && (
               <BotTopBarBrowserButton
                 sessionId={chatSessionId}
@@ -988,23 +1018,30 @@ export function BotTopBar({
               />
             )}
             {historyTrigger}
-            <button
-              type="button"
-              disabled={newChat.busy}
-              aria-label={t('newChat')}
-              title={t('newChat')}
-              className="kbw-bar-btn"
-              onClick={newChat.open}
-            >
-              <Glyph icon={Add01Icon} size={15} />
-              <span className="@max-[520px]/top-bar:hidden">{t('newChat')}</span>
-            </button>
+            {!room && (
+              <button
+                type="button"
+                disabled={newChat.busy}
+                aria-label={t('newChat')}
+                title={t('newChat')}
+                className="kbw-bar-btn"
+                onClick={newChat.open}
+              >
+                <Glyph icon={Add01Icon} size={15} />
+                <span className="@max-[520px]/top-bar:hidden">{t('newChat')}</span>
+              </button>
+            )}
           </>
         )}
         {showCollapsedControls && (
           <>
             <span aria-hidden className="kbw-bar-sep" />
-            {showStatusButton && <BotTopBarStatusButton bot={bot} />}
+            {showStatusButton &&
+              (room ? (
+                <RoomStatusButton bot={bot} chat={room} />
+              ) : (
+                <BotTopBarStatusButton bot={bot} />
+              ))}
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -1026,6 +1063,20 @@ export function BotTopBar({
         )}
       </NoDrag>
     </TopBar>
+  )
+}
+
+function BotFamilyMenu({ sessionId }: { sessionId: string }) {
+  const family = useSessionFamily(sessionId)
+  if (!family || family.parent) return null
+  return (
+    <GlideList
+      rows=".ks-chip"
+      className="ks-header-chips ks-glide-zone @max-[520px]/top-bar:[&_.ks-chip\\_\\_text]:hidden @max-[520px]/top-bar:[&_.ks-chip\\_\\_dim]:hidden"
+      glideClassName="rounded-[7px]"
+    >
+      <SessionFamilyMenu family={family} variant="chip" />
+    </GlideList>
   )
 }
 
@@ -1090,9 +1141,24 @@ function BotTopBarBrowserButton({
 }
 
 /** 仅在右侧 Bot 独立列收起时挂载的顶栏状态按钮，避免列展开时与 BotProfileColumn 重复计算任务计数。 */
+function RoomStatusButton({ bot, chat }: { bot: BotView; chat: RoomChat }) {
+  const counts = useRoomActivity(bot, chat)
+  return <WorkStatusButton bot={bot} counts={counts} />
+}
+
 function BotTopBarStatusButton({ bot }: { bot: BotView }) {
-  const { t } = useTranslation('bots')
   const counts = useBotColumnCounts(bot)
+  return <WorkStatusButton bot={bot} counts={counts} />
+}
+
+function WorkStatusButton({
+  bot,
+  counts,
+}: {
+  bot: BotView
+  counts: { totalWaiting: number; working: number }
+}) {
+  const { t } = useTranslation('bots')
   if (counts.totalWaiting > 0) {
     return (
       <button
@@ -2315,7 +2381,9 @@ export function BotEmptyComposer({
           }
         : undefined
     try {
-      if (isMain) {
+      if (taken.address) {
+        await sendAddress(bot, shownChat, taken.address, content, picked)
+      } else if (isMain) {
         await sendMain(bot.id, text, { content, ...(picked ? { start: picked } : {}) })
       } else {
         await sendChat(bot.id, shownChat.id, text, {
@@ -2373,9 +2441,11 @@ export function BotEmptyComposer({
     ? t('state.offlineComposer', { host: homeName })
     : bot.paused
       ? t('state.pausedComposer', { name: bot.name })
-      : showHero
-        ? t('page.placeholder', { name: bot.name })
-        : t('chats.placeholderNew')
+      : shownChat.room
+        ? t('rooms.placeholder', { name: bot.name })
+        : showHero
+          ? t('page.placeholder', { name: bot.name })
+          : t('chats.placeholderNew')
   const description = (bot.description ?? '').trim()
   const grants = Array.isArray(bot.grants) ? bot.grants : []
   const grantCount = grants.length
@@ -2524,10 +2594,19 @@ export function BotEmptyComposer({
       >
         <div className="kbw-chat-empty">
           <div className="kbw-chat-empty__inner">
-            <BotAvatar avatar={bot.avatar} name={bot.name} botId={bot.id} size={44} />
-            <h2 className="kbw-chat-empty__title">{t('chats.emptyTitle')}</h2>
-            <p className="kbw-chat-empty__desc">{t('chats.emptyBody', { name: bot.name })}</p>
-            {!offline && (
+            {isRoomChat(shownChat) ? (
+              <RoomFaces bot={bot} chat={shownChat} />
+            ) : (
+              <BotAvatar avatar={bot.avatar} name={bot.name} botId={bot.id} size={44} />
+            )}
+            <h2 className="kbw-chat-empty__title">
+              {shownChat.room ? shownChat.title : t('chats.emptyTitle')}
+            </h2>
+            <p className="kbw-chat-empty__desc">
+              {shownChat.room ? t('rooms.hint') : t('chats.emptyBody', { name: bot.name })}
+            </p>
+            {isRoomChat(shownChat) && <RoomBrief key={shownChat.id} bot={bot} chat={shownChat} />}
+            {!shownChat.room && !offline && (
               <div className="kbw-chat-empty__chips">
                 {starters.map((starter) => (
                   <Button

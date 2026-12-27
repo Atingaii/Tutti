@@ -1011,6 +1011,90 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
     return threads
   }
 
+  it('does not turn an unattended opening into a personal tool grant on steer', async () => {
+    const {sessions,fake}=setup(true)
+    await sessions.load()
+    const id=await createCoordinator(sessions)
+    await sessions.sendFromKettu(id,'Background wake')
+    await vi.waitFor(()=>expect(fake.prompts).toHaveLength(1))
+    const {itemId}=await sessions.queue(id,[{type:'text',text:'An additional comment'}])
+    await sessions.steer(id,itemId!)
+    expect(fake.steers).toHaveLength(1)
+    expect(sessions.currentBotInput(id)).toBeUndefined()
+    expect(sessions.isOwnerDirectBotMain(id)).toBe(false)
+    fake.prompts[0]!.done.resolve({stopReason:'end_turn'})
+  })
+
+  it('accepts a second question after a system notice and a direct owner steer', async () => {
+    const {sessions,fake}=setup(true)
+    await sessions.load()
+    const id=await createCoordinator(sessions)
+    await sessions.queue(id,[{type:'text',text:'Original request'}])
+    await vi.waitFor(()=>expect(fake.prompts).toHaveLength(1))
+    const callerTarget=fake.targets.get(fake.prompts[0]!.acpSessionId)!
+    const answer = async(key:string) => {
+    const questionPromise = callerTarget
+      .requestPermission(
+        {
+          toolCallId: key,
+          toolEntryId: key,
+          output: {
+            patches: [
+              {
+                op: 'entry.add',
+                entry: {
+                  kind: 'tool',
+                  id: key,
+                  title: 'Need confirmation',
+                  toolKind: 'other',
+                  status: 'in_progress',
+                  content: [],
+                  locations: [],
+                  permission: null,
+                  permissionResult: null,
+                },
+              },
+            ],
+            effects: [],
+          },
+          options: [{ id: 'opt-1', name: 'Proceed', kind: 'allow_once' }],
+          questions: [
+            {
+              header: 'Confirm',
+              question: 'Continue?',
+              multiSelect: false,
+              allowsText: false,
+              secret: false,
+              options: [{ label: 'Yes', description: 'Continue' }],
+            },
+          ],
+        },
+        new AbortController().signal,
+      )
+
+      await vi.waitFor(()=>expect(sessions.summary(id).permissionCount).toBe(1))
+      const snapshot=await sessions.open(id)
+      const card=snapshot.entries.find(entry=>entry.id===key)
+      if(card?.kind!=='tool'||!card.permission) throw new Error('A live owner question is required')
+      await sessions.respond(id,card.permission.requestId,{answers:[{question:0,choices:[0]}]})
+      await questionPromise
+    }
+    await answer('question-one')
+    const steer=async()=>{
+      const item=(await sessions.open(id)).session.queue[0]
+      if(item) await sessions.steer(id,item.id)
+    }
+    await sessions.sendFromKettu(id,'A background request finished')
+    await steer()
+    expect(sessions.currentBotInput(id)).toBeUndefined()
+    await sessions.queue(id,[{type:'text',text:'Use branch beta'}])
+    await steer()
+    await answer('question-two')
+    expect(sessions.currentBotInput(id)?.text).toContain('Use branch beta')
+    expect(fake.prompts).toHaveLength(1)
+    fake.prompts[0]!.done.resolve({stopReason:'end_turn'})
+  })
+
   it('requires the disclosed assignment key and consumes one decision across clients', async () => {
     const { sessions } = setup(false, undefined, { reports: { threads: openThreads() } })
     await sessions.load()
@@ -1096,9 +1180,11 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
     sessions.answerBotChange(id, intentional.entryId, 'decline')
   })
 
-  it.each([false, true])(
-    'keeps current owner text whole through a full window (native compact %s)',
-    async (native) => {
+  it.each(['append', 'native', 'renew', 'queued', 'unavailable'] as const)(
+    'keeps current owner text whole through a full window (%s)',
+    async (mode) => {
+      const native = mode !== 'append'
+      const swap = mode === 'renew' || mode === 'queued'
       const scopes = 'same-grant'
       const { sessions, fake } = setup(false, undefined, {
         reports: {
@@ -1108,6 +1194,8 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
           botTurnContext: async (_, turn) => 'Origin ' + turn.messageId,
         },
       })
+      if (swap || mode === 'unavailable')
+        Object.assign(fake.connection, { supportsBotHandoff: true })
       await sessions.load()
       const id = await createCoordinator(sessions)
       const owner = 'Preserve all previous clients.'
@@ -1139,11 +1227,20 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
         ],
         effects: [],
       })
+      if (mode === 'unavailable')
+        vi.spyOn(fake.connection, 'newSession').mockRejectedValueOnce(new Error('Cannot start'))
+      if (mode === 'queued') await sessions.queue(id, [{ type: 'text', text: correction }])
       fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
-      await vi.waitFor(async () => expect((await sessions.open(id)).session.status).toBe('ready'))
-      await sessions.queue(id, [{ type: 'text', text: correction }])
+      if (mode !== 'queued') {
+        await vi.waitFor(async () => expect((await sessions.open(id)).session.status).toBe('ready'))
+        await sessions.queue(id, [{ type: 'text', text: correction }])
+      }
       await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
-      if (native) {
+      if (swap) {
+        expect(fake.prompts[1]!.acpSessionId).not.toBe(fake.prompts[0]!.acpSessionId)
+        expect(fake.prompts[1]!.text).toContain(owner)
+        expect(fake.prompts[1]!.text).toContain('Private handoff')
+      } else if (native) {
         expect(fake.prompts[1]!.text).toBe('/compact')
         target.apply({
           patches: [
@@ -1176,6 +1273,214 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
         [{ type: 'text', text: owner }],
         [{ type: 'text', text: correction }],
       ])
+    },
+  )
+
+  it('advances the private delivery baseline only on accepted prompts and resets it at a new scope', async () => {
+    let phase = 'planning'
+    let scope = 'home'
+    const { sessions, fake } = setup(false, undefined, {
+      reports: {
+        threads: openThreads(),
+        botContextScope: () => scope,
+        botSegmentScope: () => scope,
+        botTurnContext: async (_bot, _turn, _budget, _shares, delivery) => {
+          if (delivery?.seen('task', phase)) return null
+          delivery?.note('task', phase)
+          return 'Phase ' + phase
+        },
+      },
+    })
+    await sessions.load()
+    const id = await createCoordinator(sessions)
+    const turn = async (cancel = false) => {
+      const n = fake.prompts.length
+      await sessions.queue(id, [{ type: 'text', text: 'Continue.' }])
+      await vi.waitFor(() => expect(fake.prompts).toHaveLength(n + 1))
+      const prompt = fake.prompts.at(-1)!
+      if (!cancel) prompt.sent?.('ref-' + n)
+      prompt.done.resolve({ stopReason: cancel ? 'cancelled' : 'end_turn' })
+      await vi.waitFor(async () => expect((await sessions.open(id)).session.status).toBe('ready'))
+      return prompt.text
+    }
+    expect(await turn(true)).toContain('Phase planning')
+    expect(await turn()).toContain('Phase planning')
+    expect(await turn()).not.toContain('Phase planning')
+    phase = 'received'
+    expect(await turn()).toContain('Phase received')
+    expect(await turn()).not.toContain('Phase received')
+    scope = 'updated'
+    expect(await turn()).toContain('Phase received')
+  })
+
+  it('keeps directed recipients as identities without changing the owner text or prompting the chair', async () => {
+    const { sessions, fake } = setup(false, undefined, { reports: { threads: openThreads() } })
+    await sessions.load()
+    const id = await createCoordinator(sessions)
+    const opening = 'address-' + 'd'.repeat(32)
+    const targets = [
+      { name: 'Review', hostId: null, botId: 'bot-testing' },
+      { name: 'Review', hostId: 'office', botId: 'bot-another' },
+    ]
+    const text = 'Leave @Review as a quotation.'
+    await sessions.addBotAddress(id, opening, text, undefined, targets)
+    await sessions.addBotAddress(id, opening, text, undefined, targets)
+    await expect(
+      sessions.addBotAddress(id, opening, text, undefined, [targets[0]!]),
+    ).rejects.toMatchObject({ code: 'conflict' })
+    const messages = (await sessions.open(id)).entries.filter((e) => e.kind === 'user')
+    expect(messages).toMatchObject([
+      { id: opening, shown: true, content: [{ type: 'text', text }], toBots: targets },
+    ])
+    expect(fake.prompts).toHaveLength(0)
+  })
+
+  it('finds an unlinked owner correction by filename across renewals and never crosses grants', async () => {
+    let grant = 'first'
+    const { sessions, fake } = setup(false, undefined, {
+      reports: {
+        threads: openThreads(),
+        botContextScope: () => grant,
+        botSegmentScope: () => grant,
+        botTurnContext: async () => null,
+      },
+    })
+    Object.assign(fake.connection, { supportsBotHandoff: true })
+    await sessions.load()
+    const id = await createCoordinator(sessions)
+    async function next(text: string, used = 5000) {
+      const n = fake.prompts.length
+      await sessions.queue(id, [{ type: 'text', text }])
+      await vi.waitFor(() => expect(fake.prompts).toHaveLength(n + 1))
+      const p = fake.prompts[n]!
+      fake.targets.get(p.acpSessionId)!.apply({
+        patches: [
+          {
+            op: 'session.update',
+            changes: { usage: { size: 100000, used, cost: null, tokens: null } },
+          },
+        ],
+        effects: [],
+      })
+      p.sent?.('ref-' + n)
+      return p
+    }
+    async function finish(p: Awaited<ReturnType<typeof next>>) {
+      p.done.resolve({ stopReason: 'end_turn' })
+      await vi.waitFor(async () => expect((await sessions.open(id)).session.status).toBe('ready'))
+    }
+    const old = 'Discuss rollout-96.md on v0.4.21 only.'
+    const correction = 'Never publish that file.'
+    await finish(await next(old, 46_000))
+    await finish(await next(correction))
+    for (let n = 0; n < 6; n++) await finish(await next('Other task ' + n))
+    const asking = await next('What did we decide earlier about rollout-96.md?')
+    const raw = await sessions.botHistory(id, { query: 'rollout-96.md' })
+    expect(raw.messages.map((m) => m.text)).toEqual([old])
+    expect(asking.text).toContain(raw.messages[0]!.id)
+    const around = await sessions.botHistory(id, { messageId: raw.messages[0]!.id })
+    expect(around.messages.map((m) => m.text)).toContain(correction)
+    expect(
+      (await sessions.botHistory(id, { query: 'rollout-96.md', until: 1 })).messages,
+    ).toHaveLength(0)
+    grant = 'second'
+    expect((await sessions.botHistory(id, { query: 'rollout-96.md' })).messages).toEqual([])
+    expect((await sessions.botHistory(id, { messageId: raw.messages[0]!.id })).messages).toEqual([])
+    await finish(asking)
+  })
+
+  it.each(['ready', 'revoked', 'failure'] as const)(
+    'renews a capable coordinator at the soft line without losing the owner thread (%s)',
+    async (change) => {
+      let grant = 'grant'
+      const { sessions, fake } = setup(false, undefined, {
+        reports: {
+          threads: openThreads(),
+          botContextScope: () => grant,
+          botSegmentScope: () => grant,
+          botTurnContext: async (_, turn) => 'Latest facts for ' + turn.messageId,
+        },
+      })
+      Object.assign(fake.connection, { supportsBotHandoff: true })
+      await sessions.load()
+      const sessionId = await createCoordinator(sessions)
+      const send = async (text: string, used: number) => {
+        const seq = fake.prompts.length
+        await sessions.queue(sessionId, [{ type: 'text', text }])
+        await vi.waitFor(() => expect(fake.prompts).toHaveLength(seq + 1))
+        const p = fake.prompts[seq]!
+        fake.targets.get(p.acpSessionId)!.apply({
+          patches: [
+            {
+              op: 'entry.add',
+              entry: {
+                kind: 'agent',
+                id: 'answer-' + seq,
+                markdown: 'Reply ' + seq,
+                attachments: [],
+                streaming: false,
+              },
+            },
+            {
+              op: 'session.update',
+              changes: { usage: { size: 100_000, used, cost: null, tokens: null } },
+            },
+          ],
+          effects: [],
+        })
+        p.sent?.('ref-' + seq)
+        p.done.resolve({ stopReason: 'end_turn' })
+        await vi.waitFor(async () =>
+          expect((await sessions.open(sessionId)).session.status).toBe('ready'),
+        )
+        return p
+      }
+      const first = await send('Only discuss the rollout.', 44_999)
+      const last = await send('Do not merge either change.', 45_000)
+      expect(last.acpSessionId).toBe(first.acpSessionId)
+      const create = fake.connection.newSession.bind(fake.connection)
+      if (change !== 'ready')
+        vi.spyOn(fake.connection, 'newSession').mockImplementationOnce(async (...args) => {
+          if (change === 'failure') throw new Error('Renewal unavailable')
+          grant = 'changed'
+          return create(...args)
+        })
+      const next = await send('Check progress once.', 9000)
+      if (change === 'failure') expect(next.acpSessionId).toBe(last.acpSessionId)
+      else expect(next.acpSessionId).not.toBe(last.acpSessionId)
+      if (change === 'ready') {
+        expect(next.text).toContain('Only discuss the rollout.')
+        expect(next.text).toContain('Do not merge either change.')
+      } else {
+        expect(next.text).not.toContain('Only discuss the rollout.')
+        expect(next.text).not.toContain('Do not merge either change.')
+      }
+      expect(next.text).toContain('Latest facts for ')
+      expect(next.text.split('Check progress once.')).toHaveLength(2)
+      const follow = await send('Continue from there.', 10_000)
+      expect(follow.acpSessionId).toBe(next.acpSessionId)
+      expect(follow.text).not.toContain('Private handoff')
+      expect(
+        (await sessions.open(sessionId)).entries
+          .filter((e) => e.kind === 'user')
+          .map((e) => e.content),
+      ).toEqual(
+        [
+          'Only discuss the rollout.',
+          'Do not merge either change.',
+          'Check progress once.',
+          'Continue from there.',
+        ].map((text) => [{ type: 'text', text }]),
+      )
+      expect(fake.prompts).toHaveLength(4)
+      if (change !== 'failure') {
+        await send('Review the second project.', 46_000)
+        const renewed = await send('Return both findings.', 5_000)
+        expect(renewed.acpSessionId).not.toBe(follow.acpSessionId)
+        expect(renewed.text).toContain('Continue from there.')
+        expect(renewed.text.includes('Do not merge either change.')).toBe(change === 'ready')
+        expect(renewed.text.split('Private handoff')).toHaveLength(2)
+      }
     },
   )
 
@@ -1522,6 +1827,55 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
     await vi.waitFor(() => expect(finish).toHaveBeenCalledExactlyOnceWith(chat, id, false))
     expect(fake.prompts).toHaveLength(0)
     threads.entry = entry
+  })
+
+  it('uses one SQLite entry and one provider turn when a queued report grows', async () => {
+    const threads = openThreads()
+    const key = newReportId()
+    const requestIds = ['first']
+    const claim = vi.fn(async () => true)
+    const { sessions, fake } = setup(true, undefined, {
+      reports: {
+        threads,
+        botReport: (_, id) =>
+          id === key
+            ? {
+                text: requestIds.join(', '),
+                requestIds: [...requestIds],
+                from: {
+                  sessionId: 'work',
+                  title: requestIds.join(', '),
+                  ended: { agent: 'Codex', stopReason: 'end_turn', completedAt: 42 },
+                },
+              }
+            : null,
+        claimBotReport: claim,
+        finishBotReportClaim: vi.fn(),
+      },
+    })
+    await sessions.load()
+    const chat = await createCoordinator(sessions)
+    await sessions.queue(chat, [{ type: 'text', text: 'Check all three projects' }])
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    await sessions.queueBotReport(chat, key)
+    for (const id of ['second', 'third']) {
+      requestIds.push(id)
+      await sessions.queueBotReport(chat, key)
+    }
+    expect(sessions.pendingInterSessionOf(chat)).toHaveLength(1)
+    expect(claim).not.toHaveBeenCalled()
+    fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    expect(fake.prompts[1]!.text).toBe('first, second, third')
+    expect(claim).toHaveBeenCalledTimes(1)
+    expect(sessions.pendingInterSessionOf(chat)).toHaveLength(0)
+    expect((await threads.entry(chat, key))?.entry).toMatchObject({
+      kind: 'user',
+      content: [{ text: 'first, second, third' }],
+      botReport: { requestIds },
+    })
+    expect((await sessions.open(chat)).entries.filter(isReport)).toHaveLength(1)
+    fake.prompts[1]!.done.resolve({ stopReason: 'end_turn' })
   })
 
   it('checks a keyed report at dispatch, after a user turn, and records just one row', async () => {

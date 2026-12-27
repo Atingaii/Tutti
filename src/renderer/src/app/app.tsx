@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence } from 'motion/react'
 import { useTranslation } from 'react-i18next'
+import { useCoverGuard } from '@renderer/lib/covered'
 import { AppShell } from '@renderer/components/affect/app-shell'
 import { Toaster, useToastArea } from '@renderer/components/ui/toast'
 import { ThemeRecoveryBanner } from '@renderer/components/theme-recovery-banner'
@@ -167,6 +168,8 @@ function useMountedOnce(active: boolean): boolean {
 
 export function App() {
   const settingsOpen = useViewStore((s) => s.settings.open)
+  const workbench = useRef<HTMLDivElement>(null)
+  useCoverGuard(workbench, settingsOpen)
   // A browser shows another computer's host, whose own app ran its onboarding.
   const onboarding = useSettingsStore((s) => !isWeb && s.loaded && !s.settings.onboarding.done)
   const cloud = useSettingsStore((s) => s.settings.cloud.enabled)
@@ -224,7 +227,9 @@ export function App() {
           <div className="relative min-h-0 flex-1">
             {/* The workbench stays in view under Settings, which opens over it. */}
             <div
-              inert={settingsOpen || onboarding}
+              ref={workbench}
+              data-covered={settingsOpen ? '' : undefined}
+              inert={onboarding}
               data-arriving={arriving ? '' : undefined}
               // The main area is the last to settle.
               onAnimationEnd={(event) => {

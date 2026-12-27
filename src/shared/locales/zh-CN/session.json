@@ -12,6 +12,7 @@
     "cancelled": "已取消"
   },
   "drawing": {
+    "refused": "图片请求未通过内容检查",
     "timedOut": "生成图片超时",
     "network": "无法连接图片服务",
     "credits": "可用额度不足",
@@ -771,6 +772,7 @@
     "activity": {
       "waiting": "{{count}} 个待确认",
       "running": "{{count}} 个运行中",
+      "subagentsRunning_other": "{{count}} 个子智能体运行中",
       "active": "{{count}} 个活跃",
       "background": "{{count}} 个后台运行",
       "error": "{{count}} 个出错"
@@ -820,6 +822,8 @@
       "rowCostEstimated": "{{cost}}（按内置价目表估算）",
       "rowCostEstimatedPartial": "{{cost}}（按内置价目表估算，不含无定价轮次）",
       "rowUnavailable": "该会话暂无可用用量数据",
+      "rowContext": "上下文已用 {{used}} / {{size}} tokens",
+      "contextShort": "上下文 {{percent}}%",
       "rowLoadFailed": "无法加载该会话的用量数据",
       "loadingRow": "正在加载用量数据…",
       "rowTokensDetail": "{{total}} tokens（输入 {{input}} · 输出 {{output}}）",

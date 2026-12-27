@@ -9,12 +9,15 @@ import {
   BubbleChatIcon,
   Home01Icon,
   MoreHorizontalIcon,
+  PinIcon,
   SquareLock01Icon,
   UnfoldMoreIcon,
 } from '@hugeicons/core-free-icons'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import type { SessionSummary } from '@shared/agent-host'
+import { limitSidebarRows } from '@shared/sidebar-drafts'
 import { collectBotWorkflowTasks, resolveBotLiveSidebarState } from '@shared/bot-sidebar-state'
 import {
   BOT_WORKING_STATUSES,
@@ -43,6 +46,7 @@ import { toast } from '@renderer/components/ui/toast'
 import { BotAvatar, type BotAvatarSize } from '@renderer/features/bots/bot-avatar'
 import { useBotChannels } from '@renderer/features/bots/bot-page-model'
 import { ChannelMark } from '@renderer/features/bots/channel-mark'
+import { formatBadgeCount } from '@renderer/features/overview/inbox-model'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { HostIcon } from '@renderer/features/settings/remote-parts'
 import { Glyph } from '@renderer/features/shell/glyph'
@@ -54,7 +58,7 @@ import { optionsOn, useAgentOptionsStore } from '@renderer/stores/agent-options'
 import { agentName } from '@renderer/stores/agents'
 import { openBotColumn } from '@renderer/stores/bot-panel'
 import { botsOn, requestsOfBot, useBotsStore } from '@renderer/stores/bots'
-import { useOtherHost, useResolvedHostLabel } from '@renderer/stores/hosts'
+import { useHostPreferenceKey, useOtherHost, useResolvedHostLabel } from '@renderer/stores/hosts'
 import {
   activeBotSessionsByBotId,
   botWorkTrees,
@@ -119,14 +123,19 @@ const DENSITY_AVATAR_SIZE: Record<BotSidebarDensity, BotAvatarSize> = {
 /** 获取指定主机的 Bot 列表，按本机拖拽排序优先，其余按创建时间排序。 */
 function useHostBots(hostId: string | null): BotView[] {
   const bots = useBotsStore(useShallow((s) => botsOn(s.byId, s.homes, hostId)))
-  const order = useViewStore((s) => s.botOrder[hostId ?? THIS_COMPUTER])
+  const home = useHostPreferenceKey(hostId)
+  const order = useViewStore((s) => s.botOrder[home] ?? s.botOrder[hostId ?? THIS_COMPUTER])
+  const pins = useViewStore((s) => s.pinnedBots)
   return useMemo(() => {
     const place = (id: string) => {
       const at = order?.indexOf(id) ?? -1
       return at < 0 ? Number.MAX_SAFE_INTEGER : at
     }
-    return [...bots].sort((a, b) => place(a.id) - place(b.id) || a.createdAt - b.createdAt)
-  }, [bots, order])
+    const pin = (bot: BotView) => Number(!!pins[JSON.stringify([home, bot.id])])
+    return [...bots].sort(
+      (a, b) => pin(b) - pin(a) || place(a.id) - place(b.id) || a.createdAt - b.createdAt,
+    )
+  }, [bots, order, pins, home])
 }
 
 /** 调整单主机内 Bot 的拖拽顺序并持久化到本设备。 */
@@ -351,30 +360,117 @@ export function HostBots({ hostId, away }: { hostId: string | null; away: boolea
 function BotList({ hostId, away }: { hostId: string | null; away: boolean }) {
   const bots = useHostBots(hostId)
   const density = useViewStore((s) => s.botDensity)
-  const movable = !away && bots.length > 1
+  const key = useHostPreferenceKey(hostId)
+  const all = useViewStore((s) => s.allHostBots[key] === true)
+  const { t } = useTranslation('sidebar')
+  const { t: tb } = useTranslation(['bots', 'sidebar'])
+  const homeName = useOtherHost(hostId)?.name
+  const activeSessionId = useViewStore((s) =>
+    !s.settings.open && s.main.kind === 'session' ? s.main.sessionId : null,
+  )
+  const activeWorker = useSessionsStore((s) => {
+    const active = activeSessionId ? s.byId[activeSessionId] : null
+    return active?.origin === 'bot_work' ? active.bot?.botId : undefined
+  })
+  const { rows, hidden, tail, unseen } = useMemo(() => {
+    const limited = limitSidebarRows(bots, all, () => false, 3, 1)
+    const tail = limited.hidden ? bots.slice(-limited.hidden) : []
+    return {
+      ...limited,
+      tail,
+      unseen: tail.map((bot) => ({
+        unread: bot.unread,
+        chats: botChats(bot).filter((c) => !c.archived && !c.room),
+      })),
+    }
+  }, [bots, all])
+  const waiting = tail.filter((bot) => bot.needsYouCount > 0).length
+  const busy = tail.filter((bot) => bot.status === 'running' || bot.activeCount > 0).length
+  const unread = useSessionsStore((s) =>
+    unseen.reduce(
+      (count, bot) =>
+        count +
+        Number(
+          bot.unread ||
+            bot.chats.some((c) => c.sessionId && s.byId[c.sessionId]?.attention === 'unread'),
+        ),
+      0,
+    ),
+  )
+  const label = all ? t('list.showLess') : t('list.showMore', { count: hidden })
+  const waitingLabel = waiting ? tb('rooms.waitingCount', { count: waiting }) : ''
+  const runningLabel = busy ? tb('rooms.runningCount', { count: busy }) : ''
+  const unreadLabel = unread ? tb('rooms.unreadCount', { count: unread }) : ''
+  const status = [waitingLabel, runningLabel, unreadLabel].filter(Boolean).join(' · ')
+  const movable = !away && rows.length > 1
   return (
     <div className="tutti-bot-list" data-density={density}>
       <SortableList
         className="tutti-bot-rows"
-        onMove={(from, to) => moveBot(hostId, bots, from, to)}
+        onMove={(from, to) => moveBot(key, bots, from, to)}
         onPress={(id) => openBot(id)}
       >
-        {bots.map((bot, index) => (
-          <SortableGroup key={bot.id} id={bot.id} index={index} disabled={!movable}>
-            {(handleRef) => (
-              <BotRow bot={bot} away={away} density={density} handleRef={handleRef} />
-            )}
-          </SortableGroup>
+        {rows.map((bot, index) => (
+          <BotListItem
+            key={bot.id}
+            bot={bot}
+            away={away}
+            home={hostId}
+            homeName={homeName}
+            machine={key}
+            viewingOwnWork={bot.id === activeWorker}
+            density={density}
+            movable={movable}
+            index={index}
+            t={tb}
+          />
         ))}
       </SortableList>
+      {bots.length > 3 && (
+        <button
+          type="button"
+          aria-expanded={all}
+          aria-label={status ? label + ' · ' + status : label}
+          data-kettu-slot="sidebar-item"
+          data-sidebar-row=""
+          className="ui-as-side__item tutti-side-more"
+          onClick={() =>
+            useViewStore.setState((s) => ({ allHostBots: { ...s.allHostBots, [key]: !all } }))
+          }
+        >
+          <span className="ui-as-side__text">{label}</span>
+          {status && (
+            <span
+              aria-hidden
+              title={status}
+              className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-caption text-tertiary tabular-nums"
+            >
+              {waiting > 0 && (
+                <span className="tutti-overview-badge__pill" title={waitingLabel}>
+                  {formatBadgeCount(waiting)}
+                </span>
+              )}
+              <SidebarRunningPill count={busy} label={runningLabel} tone="subtle" />
+              {unread > 0 && (
+                <span className="inline-flex items-center gap-1" title={unreadLabel}>
+                  <span className="size-(--status-dot-size) rounded-(--status-dot-radius) bg-(--status-dot-unread)" />
+                  {formatBadgeCount(unread)}
+                </span>
+              )}
+            </span>
+          )}
+        </button>
+      )}
     </div>
   )
 }
 
 const EMPTY_BOT_TREES: SessionNode[] = []
+type BotRowText = TFunction<['bots', 'sidebar']>
 
 /** 独立时间叶子组件，避免每 30 秒时钟刷新带动整张 Bot 卡片重渲染。 */
 const BotRowTime = memo(function BotRowTime({
+  t,
   away,
   running,
   lastActivityAt,
@@ -382,8 +478,8 @@ const BotRowTime = memo(function BotRowTime({
   away: boolean
   running: boolean
   lastActivityAt: number | null
+  t: BotRowText
 }) {
-  const { t } = useTranslation('bots')
   const now = useNow()
   if (away) return null
   const text = running
@@ -395,45 +491,68 @@ const BotRowTime = memo(function BotRowTime({
   return <span className="tutti-bot-row__time">{text}</span>
 })
 
+interface BotRowProps {
+  bot: BotView
+  away: boolean
+  home: string | null
+  homeName: string | undefined
+  machine: string
+  viewingOwnWork: boolean
+  density: BotSidebarDensity
+  t: BotRowText
+}
+
+const BotListItem = memo(function BotListItem({
+  index,
+  movable,
+  ...row
+}: BotRowProps & { index: number; movable: boolean }) {
+  // A disabled drag handle would also mark the navigation button as disabled.
+  return movable ? (
+    <SortableGroup id={row.bot.id} index={index} disabled={false}>
+      {(handleRef) => <BotRow {...row} handleRef={handleRef} />}
+    </SortableGroup>
+  ) : (
+    <div className="tutti-side-sortable">
+      <BotRow {...row} />
+    </div>
+  )
+})
+
 /**
  * 侧边栏单条 Bot 行：平铺两行结构，支持右键菜单、`...` 更多菜单与 `+` 一键新建对话。
  */
 const BotRow = memo(function BotRow({
+  t,
   bot,
   away,
+  home,
+  homeName,
+  machine,
+  viewingOwnWork,
   density,
   handleRef,
-}: {
-  bot: BotView
-  away: boolean
-  density: BotSidebarDensity
-  handleRef: (element: Element | null) => void
+}: BotRowProps & {
+  handleRef?: (element: Element | null) => void
 }) {
-  const { t } = useTranslation(['bots', 'sidebar'])
-  const activeSessionId = useViewStore((s) =>
-    !s.settings.open && s.main.kind === 'session' ? s.main.sessionId : null,
-  )
-  const viewingOwnWork = useSessionsStore((s) => {
-    if (!activeSessionId) return false
-    const active = s.byId[activeSessionId]
-    return active?.origin === 'bot_work' && active.bot?.botId === bot.id
-  })
   const current =
     useViewStore(
       (s) =>
         !s.settings.open &&
-        ((s.main.kind === 'bot' && s.main.botId === bot.id) ||
+        ((s.main.kind === 'bot' && !s.main.roomId && s.main.botId === bot.id) ||
           (s.main.kind === 'bot-edit' && s.main.botId === bot.id)),
     ) || viewingOwnWork
   const viewing = useViewStore(
-    (s) => !s.settings.open && s.main.kind === 'bot' && s.main.botId === bot.id,
+    (s) => !s.settings.open && s.main.kind === 'bot' && !s.main.roomId && s.main.botId === bot.id,
   )
   const expanded = useViewStore((s) => s.expandedBots[bot.id] === true)
   const shownChatId = useBotsStore((s) => s.chatShown?.[bot.id] ?? null)
-  const home = useBotsStore((s) => s.homes[bot.id] ?? null)
-  const homeName = useOtherHost(home)?.name
+  const pinned = useViewStore((s) => s.pinnedBots[JSON.stringify([machine, bot.id])] === true)
   const requests = useBotsStore(useShallow((s) => requestsOfBot(s.requestsById, bot.id)))
-  const openChats = useMemo(() => botChats(bot).filter((chat) => !chat.archived), [bot])
+  const openChats = useMemo(
+    () => botChats(bot).filter((chat) => !chat.archived && !chat.room),
+    [bot],
+  )
 
   // 仅订阅该 Bot 关联的开放对话会话，避免其他普通会话更新导致 Bot 卡片无谓重渲染。
   const chatSummaries = useSessionsStore(
@@ -599,6 +718,7 @@ const BotRow = memo(function BotRow({
       <span className="tutti-bot-row__text">
         <span className="tutti-bot-row__head">
           <span className="ui-as-side__text tutti-bot-row__name">{bot.name}</span>
+          {pinned && <Glyph icon={PinIcon} size={12} className="shrink-0 text-tertiary" />}
           <span className="tutti-bot-row__agent" title={modelShort}>
             <AgentMark agent={bot.agentId} hostId={home} size={12} className="shrink-0" />
           </span>
@@ -608,7 +728,12 @@ const BotRow = memo(function BotRow({
             </span>
           )}
           <span className="tutti-bot-row__top-end">
-            <BotRowTime away={away} running={status.running} lastActivityAt={lastActivityAt} />
+            <BotRowTime
+              t={t}
+              away={away}
+              running={status.running}
+              lastActivityAt={lastActivityAt}
+            />
             {showRowRunningBadge ? (
               <SidebarRunningPill
                 count={runningSessionCount}
@@ -641,6 +766,7 @@ const BotRow = memo(function BotRow({
           </span>
         </span>
         <BotRowSub
+          t={t}
           home={home}
           line={line}
           idleSummary={idleSummary}
@@ -778,6 +904,7 @@ const BotRow = memo(function BotRow({
 
 /** 卡片第二行：高可读实时状态、最新消息预览或职责摘要。 */
 function BotRowSub({
+  t,
   home,
   line,
   idleSummary,
@@ -793,8 +920,8 @@ function BotRowSub({
   homeName: string | undefined
   unread: boolean
   onOpenNeedsYou?: () => void
+  t: BotRowText
 }) {
-  const { t } = useTranslation('bots')
   const lineHost =
     line.kind === 'working' ? line.host : line.kind === 'waiting-host' ? line.host : null
   const resolvedLineHostName = useResolvedHostLabel(lineHost?.hostId, lineHost?.name, home)

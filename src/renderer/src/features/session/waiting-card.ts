@@ -1,3 +1,4 @@
+import { isOutOfReach } from '@renderer/lib/covered'
 import { queryProtectedEntryControl } from '@renderer/lib/protected-surface'
 import { useThreadsStore } from '@renderer/stores/threads'
 import { openSuggestion } from './entries/workflow-tools'
@@ -60,8 +61,9 @@ export function pressWaitingCard(sessionId: string, key: CardKey): boolean {
           : `:is([data-answer-option="${key}"], [data-review-row="${key - 1}"], .ui-xcc__rows > .ui-xcc__row:nth-child(${key}))`
   const selector = `${scope} ${controlSelector}`
   const target =
-    [...document.querySelectorAll<HTMLElement>(selector)].find((el) => !el.closest('[inert]')) ??
-    queryProtectedEntryControl(id, controlSelector)
+    [...document.querySelectorAll<HTMLElement>(selector)].find(
+      (el) => !isOutOfReach(el) && el.checkVisibility({ visibilityProperty: true }),
+    ) ?? queryProtectedEntryControl(id, controlSelector)
   if (!target) return false
   // A blank composer must never consent to a new delegation or a scheduled check.
   if ((key === 'enter' || key === 'confirm') && target.closest('.ks-permission--explicit')) {

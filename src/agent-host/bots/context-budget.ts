@@ -10,6 +10,29 @@ export interface BotWindow {
   rebuild: number
 }
 
+/** Starting shares for rebuilding a private prompt, in tokens after the owner's input. */
+export function rebuildShares(tokens: number, historyTokens = 0) {
+  const total = Math.max(0, Math.floor(tokens))
+  const share = (percent: number) => Math.floor((total * percent) / 100)
+  const recent = share(22)
+  const earlier = share(20)
+  const decisions = share(10)
+  const items = share(10)
+  const work = share(8)
+  const handoff = total - recent - earlier - decisions - items - work
+  // A complete correction may borrow summary space, never the ledger, brief or work budget.
+  const borrowed = Math.min(handoff, Math.max(0, historyTokens - recent - earlier))
+  return {
+    handoff: handoff - borrowed,
+    recent: recent + borrowed,
+    earlier,
+    decisions,
+    items,
+    work,
+  }
+}
+export type RebuildShares = ReturnType<typeof rebuildShares>
+
 function positive(n: number | null | undefined): n is number {
   return typeof n === 'number' && n > 0 && Number.isSafeInteger(n)
 }

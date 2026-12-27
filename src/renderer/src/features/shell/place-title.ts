@@ -33,12 +33,19 @@ export function placeTitle(place: HistoryPlace): string {
       return t('history.places.overview')
     case 'usage':
       return t('history.places.usage')
+    case 'rooms':
+      return t('history.places.rooms')
     case 'routines':
       return t('history.places.routines')
     case 'routine':
       if (place.routineId === null) return t('history.places.newRoutine')
       return useRoutinesStore.getState().byId[place.routineId]?.name ?? t('history.places.routines')
     case 'bot':
+      if (place.roomId)
+        return (
+          useBotsStore.getState().byId[place.botId]?.chats?.find((chat) => chat.id === place.roomId)
+            ?.title ?? t('history.places.rooms')
+        )
       return useBotsStore.getState().byId[place.botId]?.name ?? i18n.t('bots:title')
     case 'bot-edit':
       return place.botId

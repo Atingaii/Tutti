@@ -15,8 +15,14 @@ import {
   partitionFamilyMembers,
   type FamilyMemberStatus,
 } from '@shared/session-family-finished'
+import { subagentRunning } from '@shared/session-groups'
 import type { SessionUsage, SessionUsageCost } from '@shared/thread'
-import { rollupSessionCosts, type CurrencyAmount, type SessionCostRollup } from '@shared/turn-usage'
+import {
+  hasValidSessionCost,
+  rollupSessionCosts,
+  type CurrencyAmount,
+  type SessionCostRollup,
+} from '@shared/turn-usage'
 import { hostAt } from '@renderer/lib/host'
 import { childSummaries, hostOfSession } from '@renderer/stores/sessions'
 
@@ -268,6 +274,13 @@ export function resolveSessionFamily(
   return buildSessionFamily(members, currentId)
 }
 
+/** Window occupancy is independent of cumulative tokens and billable usage. */
+export function contextShare(usage: SessionUsage | null | undefined): number | null {
+  if (!usage || usage.pending || !Number.isFinite(usage.used) || !Number.isFinite(usage.size))
+    return null
+  return usage.used > 0 && usage.size > 0 ? usage.used / usage.size : null
+}
+
 /** Whether `usage` carries valid numeric token totals (explicit `0` counts as known). */
 export function hasKnownTokens(usage: SessionUsage | null | undefined): boolean {
   const tok = usage?.tokens
@@ -282,14 +295,7 @@ export function hasKnownTokens(usage: SessionUsage | null | undefined): boolean 
 
 /** Whether `usage` carries a valid cost figure (explicit `0` counts as known). */
 export function hasKnownCost(usage: SessionUsage | null | undefined): boolean {
-  const cost = usage?.cost
-  return (
-    cost !== null &&
-    cost !== undefined &&
-    Number.isFinite(cost.amount) &&
-    typeof cost.currency === 'string' &&
-    cost.currency.trim().length > 0
-  )
+  return hasValidSessionCost(usage?.cost)
 }
 
 /** 判断会话费用是否来自内置价目表估算兜底（未携带 `source` 的旧数据兼容视为实报）。 */
@@ -404,7 +410,13 @@ export function formatMemberUsageTooltip(
   const usage = usageState.usage
   const tokOk = hasKnownTokens(usage)
   const costOk = hasKnownCost(usage)
-  if (!tokOk && !costOk) return t('sessionFamily.usage.rowUnavailable')
+  if (!tokOk && !costOk) {
+    if (!usage || contextShare(usage) === null) return t('sessionFamily.usage.rowUnavailable')
+    return t('sessionFamily.usage.rowContext', {
+      used: formatters.exactCount(usage.used),
+      size: formatters.exactCount(usage.size),
+    })
+  }
 
   const parts: string[] = []
   if (tokOk && usage?.tokens) {
@@ -584,25 +596,15 @@ export async function fetchFamilyUsages(
   return out
 }
 
-/** Navigates to a clicked family member (using `backTo` for the direct parent) and closes the popover. */
 export function selectFamilyMember(
   member: SessionFamilyMember,
   actions: {
     onClose: () => void
-    backTo: (view: { kind: 'session'; sessionId: string }, open: () => void) => void
-    openSession: (sessionId: string, projectPath: string) => void
+    open: (session: SessionSummary, back: boolean) => void
   },
 ): void {
   actions.onClose()
-  if (member.isCurrent) return
-  const target = member.summary
-  if (member.isDirectParent) {
-    actions.backTo({ kind: 'session', sessionId: target.id }, () =>
-      actions.openSession(target.id, target.projectPath),
-    )
-    return
-  }
-  actions.openSession(target.id, target.projectPath)
+  if (!member.isCurrent) actions.open(member.summary, member.isDirectParent)
 }
 
 export interface FamilyMemberPartition {
@@ -618,79 +620,63 @@ export type FamilyTriggerTone =
   'waiting' | 'running' | 'background' | 'error' | 'subagents' | 'default'
 
 export interface FamilyTriggerSummary {
-  /** Activity aggregated over descendants only (excluding the family root). */
-  childActivity: FamilyActivity
-  /** Visual and wording mode for the header parent chip. */
   tone: FamilyTriggerTone
-  /** Highlighted count shown as the chip's primary label. */
   primaryCount: number
-  /** Total descendant count in the family (`family.childCount`). */
-  totalCount: number
-  /** Whether to display a subdued total alongside the active count. */
-  showSubduedTotal: boolean
+  running: number
+  runningSubagents: number
 }
 
-/**
- * Derives the header parent chip state so active/running sub-agents stand out instead of
- * emphasizing large historical finished counts.
- */
+// A sub-session has its own sub-agent tree. Only the root's tree drives its counter.
+// https://github.com/KettuAI/Kettu/blob/v0.1.110/src/renderer/src/features/session/session-family-model.ts
 export function summarizeFamilyTrigger(family: SessionFamily): FamilyTriggerSummary {
-  const children = family.members.filter((m) => !m.isRoot)
-  const childActivity = summarizeFamilyActivity(children)
-  const totalCount = family.childCount
+  const children = family.members.filter((member) => !member.isRoot)
+  const activity = summarizeFamilyActivity(children)
+  const tree = new Set([family.root.id])
+  let runningSubagents = 0
+  let runningChildren = 0
+  for (const { summary } of children) {
+    const active = subagentRunning(summary)
+    if (active) runningChildren++
+    if (summary.origin === 'subagent' && summary.parentId && tree.has(summary.parentId)) {
+      tree.add(summary.id)
+      if (active) runningSubagents++
+    }
+  }
+  const running = runningSubagents || runningChildren
+  const summary = (tone: FamilyTriggerTone, primaryCount: number): FamilyTriggerSummary => ({
+    running,
+    runningSubagents,
+    primaryCount,
+    tone,
+  })
+  if (activity.waitingCount) return summary('waiting', activity.waitingCount)
+  const active = activity.runningCount + activity.startingCount
+  if (active) return summary('running', running || active)
+  if (activity.backgroundCount) return summary('background', activity.backgroundCount)
+  if (activity.errorCount) return summary('error', activity.errorCount)
+  return summary(tree.size === family.members.length ? 'subagents' : 'default', family.childCount)
+}
 
-  if (childActivity.waitingCount > 0) {
-    return {
-      childActivity,
-      tone: 'waiting',
-      primaryCount: childActivity.waitingCount,
-      totalCount,
-      showSubduedTotal: totalCount > childActivity.waitingCount,
-    }
-  }
-  const running = childActivity.runningCount + childActivity.startingCount
-  if (running > 0) {
-    return {
-      childActivity,
-      tone: 'running',
-      primaryCount: running,
-      totalCount,
-      showSubduedTotal: totalCount > running,
-    }
-  }
-  if (childActivity.backgroundCount > 0) {
-    return {
-      childActivity,
-      tone: 'background',
-      primaryCount: childActivity.backgroundCount,
-      totalCount,
-      showSubduedTotal: totalCount > childActivity.backgroundCount,
-    }
-  }
-  if (childActivity.errorCount > 0) {
-    return {
-      childActivity,
-      tone: 'error',
-      primaryCount: childActivity.errorCount,
-      totalCount,
-      showSubduedTotal: totalCount > childActivity.errorCount,
-    }
-  }
-  if (children.length > 0 && children.every((m) => m.summary.origin === 'subagent')) {
-    return {
-      childActivity,
-      tone: 'subagents',
-      primaryCount: totalCount,
-      totalCount,
-      showSubduedTotal: false,
-    }
-  }
-  return {
-    childActivity,
-    tone: 'default',
-    primaryCount: totalCount,
-    totalCount,
-    showSubduedTotal: false,
+export function runningText(t: TFunction<'session'>, summary: FamilyTriggerSummary): string {
+  return summary.runningSubagents
+    ? t('sessionFamily.activity.subagentsRunning', { count: summary.runningSubagents })
+    : t('sessionFamily.activity.running', { count: summary.running })
+}
+
+export function parentChipText(t: TFunction<'session'>, summary: FamilyTriggerSummary): string {
+  switch (summary.tone) {
+    case 'waiting':
+      return t('sessionFamily.activity.waiting', { count: summary.primaryCount })
+    case 'running':
+      return runningText(t, summary)
+    case 'background':
+      return t('sessionFamily.activity.active', { count: summary.primaryCount })
+    case 'error':
+      return t('sessionFamily.activity.error', { count: summary.primaryCount })
+    case 'subagents':
+      return t('sessionFamily.subagentCount', { count: summary.primaryCount })
+    case 'default':
+      return t('sessionFamily.subSessionCount', { count: summary.primaryCount })
   }
 }
 
@@ -738,7 +724,11 @@ export function mergeFamilyUsageSources(
         }
       } else if (!liveUsage && !hasFetched && loading) {
         merged[id] = { loadState: 'loading', usage: null }
-      } else if (!liveUsage && fetchedUsage) {
+      } else if (
+        fetchedUsage &&
+        !hasKnownTokens(liveUsage) &&
+        (hasKnownTokens(fetchedUsage) || (!liveUsage?.pending && contextShare(liveUsage) === null))
+      ) {
         merged[id] = { loadState: 'ready', usage: fetchedUsage }
       } else {
         merged[id] = { loadState: 'ready', usage: liveUsage }
@@ -756,6 +746,7 @@ export function mergeFamilyUsageSources(
       !selected.usage?.accountedBy &&
       !hasKnownTokens(selected.usage) &&
       (!selected.usage?.cost || selected.usage.cost.amount === 0) &&
+      contextShare(selected.usage) === null &&
       isActivelyRunning(member.summary)
     ) {
       // An initial zero before the first measurement is not a settled free request.

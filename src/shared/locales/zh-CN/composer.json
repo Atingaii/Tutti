@@ -100,6 +100,11 @@
     "stopUnknownConfirm": "仍要切换"
   },
   "agentPicker": {
+    "withheld": {
+      "text": "没有 Claude、GPT 等模型",
+      "hint": "{{agent}} 会按联网所在的地区决定是否列出 Claude、GPT 和 Gemini。请检查它使用的代理，再打开一个新会话重新读取模型。",
+      "open": "检查代理"
+    },
     "label": "智能体和模型：{{agent}}，{{model}}",
     "labelAgentOnly": "智能体：{{agent}}",
     "labelEmpty": "选择智能体和模型",

@@ -28,6 +28,32 @@ const BASE_REPORT: BotDeliveryReport = {
 }
 
 describe('Bot report materials', () => {
+  it('preserves a merge hold when a worker reports a failed step or a retry', () => {
+    for (const state of ['failed', 'todo'] as const) {
+      const report: BotDeliveryReport = {
+        ...BASE_REPORT,
+        rule: 'Merge after tests pass',
+        steps: [{ kind: 'merge', state }],
+      }
+      for (const restriction of [{ itemHold: true }, { held: true }] as const) {
+        const previous = { ...deliveryFromReport(undefined, report, null, 1), ...restriction }
+        const saved = deliveryFromReport(previous, report, null, 2)
+        const next = deliveryNextText(saved)
+        expect(next).toMatch(/do not merge/i)
+        expect(next).not.toMatch(/now deliver|fix what failed/i)
+        expect(saved).toMatchObject(restriction)
+      }
+    }
+  })
+
+  it('rejects mixed reviewer verdicts and worker material reports at the tool boundary', () => {
+    const verdict = { summary: 'Read the exact version', review_verdict: 'rework' }
+    const materials = [{ role: 'evidence', kind: 'file', path: 'release.txt' }]
+    expect(parseDeliveryReport(verdict)).toMatchObject({ reviewVerdict: 'rework' })
+    expect(parseDeliveryReport({ summary: 'Worker', materials })).toMatchObject({ materials })
+    expect(parseDeliveryReport({ ...verdict, materials })).toMatch(/omit materials/i)
+  })
+
   it('admits bounded relative file references and explicit artifact versions', () => {
     const final = { role: 'final', kind: 'file', path: 'reports/comparison.md' }
     const artifact = { role: 'evidence', kind: 'artifact', id: 'art_example', version: 2 }

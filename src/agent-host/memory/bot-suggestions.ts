@@ -22,9 +22,11 @@ export type BotSuggestionDraft = {
   sessionId: string
   suggestion: Suggestion
   version: string
+  itemId: string
 }
 type Disposition = {
   key: string
+  item?: string
   state: 'shown' | 'snoozed' | 'rejected' | 'saved'
   at: number
 }
@@ -65,6 +67,7 @@ export function preferenceDraft(
     body: decision.text,
   }
   return {
+    itemId: item.id,
     key: digest(['preference', fold(decision.text)]),
     sessionId: decision.sessionId,
     suggestion: { kind: 'preference', draft },
@@ -85,6 +88,7 @@ export function procedureDraft(
     body: [steps.trim(), criteria.trim()].filter(Boolean).join('\n\n'),
   }
   return {
+    itemId: item.id,
     key: digest(['procedure', procedure.id]),
     sessionId,
     suggestion: { kind, draft, verifiedRuns: evidence.length },
@@ -92,10 +96,38 @@ export function procedureDraft(
   }
 }
 
+type ScanState = { cursor?: string; records: Disposition[] }
+export type SuggestionPage = <T extends { id: string }>(items: T[]) => T[]
+
+// Recheck visible sources first so the next scan cannot invalidate an answer.
+// Keep only opaque positions. Never copy decisions or original messages to this store.
+function suggestionPage(state: ScanState): SuggestionPage {
+  return (items) => {
+    const limit = 5
+    if (items.length <= limit) {
+      delete state.cursor
+      return items
+    }
+    const ids = items.map((item) => digest(item.id))
+    const shown = new Set(
+      state.records.filter((r) => r.state === 'shown' && r.item).map((r) => r.item),
+    )
+    const pending = items.filter((_, index) => shown.has(ids[index])).slice(0, MAX_CARDS)
+    const selected = new Set(pending.length ? pending : [items[0]!])
+    let pos = state.cursor ? ids.indexOf(state.cursor) : -1
+    for (let i = 0; i < items.length && selected.size < limit; i++) {
+      pos = (pos + 1) % items.length
+      selected.add(items[pos]!)
+    }
+    state.cursor = ids[pos]!
+    return [...selected]
+  }
+}
+
 interface Scope {
   active(): boolean
   idle(): boolean
-  drafts(): Promise<BotSuggestionDraft[]>
+  drafts(page: SuggestionPage): Promise<BotSuggestionDraft[]>
 }
 
 function represented(key: string, draft: MemoryDraft, memory: readonly MemoryEntry[]): boolean {
@@ -136,36 +168,40 @@ export class BotMemorySuggestions {
     return path.join(this.memory.botFolder(botId), 'suggestions.json')
   }
 
-  private async read(botId: string): Promise<Disposition[]> {
+  private async read(botId: string): Promise<ScanState> {
     const file = this.file(botId)
     try {
       const stat = await lstat(file)
       if (!stat.isFile() || stat.size > 65_536) throw new Error('Unsafe Bot suggestion store')
-      const state = JSON.parse(await readFile(file, 'utf8')) as {
-        version: number
-        records: Disposition[]
-      }
+      const state = JSON.parse(await readFile(file, 'utf8')) as ScanState & { version: number }
       if (
         state.version !== 1 ||
+        (state.cursor !== undefined && !/^[a-f0-9]{64}$/.test(state.cursor)) ||
         !Array.isArray(state.records) ||
         state.records.length > MAX_HISTORY ||
         new Set(state.records.map((record) => record.key)).size !== state.records.length ||
         !state.records.every(
           (record) =>
             /^[a-f0-9]{64}$/.test(record.key) &&
+            (record.item === undefined || /^[a-f0-9]{64}$/.test(record.item)) &&
             Number.isSafeInteger(record.at) &&
             ['shown', 'snoozed', 'rejected', 'saved'].includes(record.state),
         )
       )
         throw new Error('Invalid Bot suggestion store')
-      return state.records
+      return { records: state.records, cursor: state.cursor }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { records: [] }
       throw error
     }
   }
 
-  private async write(botId: string, scope: Scope, records: Disposition[]): Promise<void> {
+  private async write(
+    botId: string,
+    scope: Scope,
+    records: Disposition[],
+    cursor?: string,
+  ): Promise<void> {
     this.requireAccess(scope)
     const file = this.file(botId)
     const dir = path.dirname(file)
@@ -177,12 +213,13 @@ export class BotMemorySuggestions {
     if (!(await lstat(dir)).isDirectory() || (tmp && (!tmp.isFile() || tmp.nlink > 1)))
       throw new Error('Unsafe Bot suggestion store')
     this.requireAccess(scope)
-    await writeFileAtomic(file, JSON.stringify({ version: 1, records }) + '\n')
+    await writeFileAtomic(file, JSON.stringify({ version: 1, records, cursor }) + '\n')
   }
 
-  private async cards(botId: string, scope: Scope, records: Disposition[], at: number) {
+  private async cards(botId: string, scope: Scope, scan: ScanState, at: number) {
     this.requireAccess(scope)
-    const drafts = await scope.drafts()
+    const { records } = scan
+    const drafts = await scope.drafts(suggestionPage(scan))
     this.requireAccess(scope)
     if (!drafts.length) return []
     const memory = await this.memory.list({ layer: 'bot', botId })
@@ -245,16 +282,21 @@ export class BotMemorySuggestions {
       if (!this.memory.enabled || !scope.active() || !scope.idle()) return []
       const before = await this.read(botId)
       const at = this.now()
-      const records = this.current(before, at)
-      const cards = await this.cards(botId, scope, records, at)
+      const scan = { records: this.current(before.records, at), cursor: before.cursor }
+      const { records } = scan
+      const cards = await this.cards(botId, scope, scan, at)
+      if (!scope.idle()) return []
       const updated = [
         ...records,
         ...cards.flatMap(({ draft, record }): Disposition[] =>
-          record ? [] : [{ key: draft.key, state: 'shown', at }],
+          record ? [] : [{ key: draft.key, item: digest(draft.itemId), state: 'shown', at }],
         ),
       ].slice(0, MAX_HISTORY)
-      if (JSON.stringify(before) !== JSON.stringify(updated))
-        await this.write(botId, scope, updated)
+      if (
+        before.cursor !== scan.cursor ||
+        JSON.stringify(before.records) !== JSON.stringify(updated)
+      )
+        await this.write(botId, scope, updated, scan.cursor)
       this.requireAccess(scope)
       return cards.map(({ card }) => card)
     })
@@ -273,8 +315,9 @@ export class BotMemorySuggestions {
     return this.exclusive(botId, async () => {
       this.requireAccess(scope)
       const at = this.now()
-      const records = this.current(await this.read(botId), at)
-      const match = (await this.cards(botId, scope, records, at)).find(
+      const previous = await this.read(botId)
+      const records = this.current(previous.records, at)
+      const match = (await this.cards(botId, scope, { records, cursor: previous.cursor }, at)).find(
         ({ card, record }) =>
           record && card.sessionId === input.sessionId && card.entryId === input.entryId,
       )
@@ -296,6 +339,7 @@ export class BotMemorySuggestions {
         botId,
         scope,
         records.map((record) => (record.key === key ? { key, state, at } : record)),
+        previous.cursor,
       )
     })
   }

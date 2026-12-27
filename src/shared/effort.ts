@@ -14,6 +14,7 @@ const EFFORT_ORDER: readonly string[] = [
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ]
 
 const LOW_EFFORT_RANK = EFFORT_ORDER.indexOf('low')
@@ -365,7 +366,7 @@ export function reconcileThoughtLevelForModelSwitch(input: {
 }
 
 /**
- * The lowest effort level of `offered` that Tutti can rank (`none` through `ultra`), or null when
+ * The lowest effort level of `offered` that Tutti can rank (`none` through `persistent`), or null when
  * none of `offered` is ranked.
  */
 export function lowestEffort(offered: readonly string[]): string | null {

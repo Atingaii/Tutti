@@ -45,6 +45,7 @@ import { useSettingsStore } from '@renderer/stores/settings'
 import { useThreadsStore } from '@renderer/stores/threads'
 import { ConfirmedLink } from '../link-confirm'
 import { Markdown } from '../markdown'
+import { Collaboration, RoomSender, SentRecipients } from './collaboration'
 import { ReplyContext } from '../markdown/live'
 import { CarriedImage } from '../media/carried-image'
 import { CarriedMedia } from '../media/carried-media'
@@ -94,6 +95,7 @@ export const UserEntry = memo(function UserEntry({
   endId,
 }: EntryProps & { endId?: string }) {
   const entry = useEntry(sessionId, entryId, 'user')
+  const inBot = useSessionsStore((s) => s.byId[sessionId]?.origin === 'bot_main')
   const usageMenu = useMessageUsageMenu(sessionId, entryId, entry?.at)
   const end = useEntry(sessionId, endId ?? '', 'turn_end')
   const animation = useEntryAnimation(sessionId, entryId)
@@ -165,62 +167,72 @@ export const UserEntry = memo(function UserEntry({
   const fallbackBot = !entry.from && !entry.kettu ? fallbackBotSummary : null
   const externalInput = Boolean(entry.from || entry.kettu || fallbackBot)
   return (
-    <div data-kettu-slot="message-user" className={cn('ks-user', animation)}>
-      {entry.channel && (
-        <ChannelSource sessionId={sessionId} channel={entry.channel} at={entry.at} />
-      )}
-      {attachments.length > 0 && (
-        <div className="flex w-full justify-end pb-1">
-          <SentAttachments sessionId={sessionId} entryId={entryId} attachments={attachments} />
-        </div>
-      )}
-      {/* A message of attachments alone has no bubble. */}
-      {rest.length > 0 &&
-        (entry.from ? (
-          // A prompt sent by another session's agent or Bot: right-aligned quoted card with sender header.
-          <FromSessionCard from={entry.from}>
-            <UserContentView content={rest} sessionId={sessionId} entryId={entryId} markdown />
-          </FromSessionCard>
-        ) : fallbackBot ? (
-          <FromBotCard bot={fallbackBot}>
-            <UserContentView content={rest} sessionId={sessionId} entryId={entryId} markdown />
-          </FromBotCard>
-        ) : entry.kettu ? (
-          <TuttiCard>
-            <UserContentView content={rest} sessionId={sessionId} entryId={entryId} markdown />
-          </TuttiCard>
-        ) : genuiNotice ? (
-          <GenUiActionRow notice={genuiNotice} />
-        ) : (
-          <div
-            onContextMenu={usageMenu.open}
-            data-kettu-slot="message-user-bubble"
-            className="ks-user__bubble"
-            data-run-notice={runNotice ? '' : undefined}
-          >
-            {runNotice ? (
-              <ReplyRunChip terminalId={runNotice.terminalId} command={runNotice.command} />
-            ) : (
-              <UserContentView content={rest} sessionId={sessionId} entryId={entryId} />
-            )}
+    <>
+      <div data-kettu-slot="message-user" className={cn('ks-user', animation)}>
+        {inBot && !externalInput && <RoomSender sessionId={sessionId} user />}
+        {entry.channel && (
+          <ChannelSource sessionId={sessionId} channel={entry.channel} at={entry.at} />
+        )}
+        {attachments.length > 0 && (
+          <div className="flex w-full justify-end pb-1">
+            <SentAttachments sessionId={sessionId} entryId={entryId} attachments={attachments} />
           </div>
+        )}
+        {/* A message of attachments alone has no bubble. */}
+        {rest.length > 0 &&
+          (entry.from ? (
+            // A prompt sent by another session's agent or Bot: right-aligned quoted card with sender header.
+            <FromSessionCard from={entry.from}>
+              <UserContentView content={rest} sessionId={sessionId} entryId={entryId} markdown />
+            </FromSessionCard>
+          ) : fallbackBot ? (
+            <FromBotCard bot={fallbackBot}>
+              <UserContentView content={rest} sessionId={sessionId} entryId={entryId} markdown />
+            </FromBotCard>
+          ) : entry.kettu ? (
+            <TuttiCard>
+              <UserContentView content={rest} sessionId={sessionId} entryId={entryId} markdown />
+            </TuttiCard>
+          ) : genuiNotice ? (
+            <GenUiActionRow notice={genuiNotice} />
+          ) : (
+            <div
+              onContextMenu={usageMenu.open}
+              data-kettu-slot="message-user-bubble"
+              className="ks-user__bubble"
+              data-run-notice={runNotice ? '' : undefined}
+            >
+              {inBot && entry.toBots?.length ? (
+                <div>
+                  <SentRecipients sessionId={sessionId} targets={entry.toBots} />
+                </div>
+              ) : null}
+              {runNotice ? (
+                <ReplyRunChip terminalId={runNotice.terminalId} command={runNotice.command} />
+              ) : (
+                <UserContentView content={rest} sessionId={sessionId} entryId={entryId} />
+              )}
+            </div>
+          ))}
+        {command && !externalInput && <SentCommandNote command={command} />}
+        {entry.attached?.map((attached) => (
+          <AttachedNote key={attached.pluginId} attached={attached} />
         ))}
-      {command && !externalInput && <SentCommandNote command={command} />}
-      {entry.attached?.map((attached) => (
-        <AttachedNote key={attached.pluginId} attached={attached} />
-      ))}
-      {first && routine && <RoutineSent routine={routine} />}
-      {usageMenu.menu}
-      <UserActions
-        sessionId={sessionId}
-        entryId={entryId}
-        content={entry.content}
-        at={entry.at}
-        device={entry.device}
-        steered={entry.steered}
-        end={end}
-      />
-    </div>
+        {first && routine && <RoutineSent routine={routine} />}
+        {usageMenu.menu}
+        <UserActions
+          discuss={inBot && !externalInput && !entry.shown && !entry.channel && !entry.approval}
+          sessionId={sessionId}
+          entryId={entryId}
+          content={entry.content}
+          at={entry.at}
+          device={entry.device}
+          steered={entry.steered}
+          end={end}
+        />
+      </div>
+      {inBot && !externalInput && <Collaboration sessionId={sessionId} entryId={entryId} />}
+    </>
   )
 })
 
@@ -258,6 +270,7 @@ const NO_SOURCES: AnswerSource[] = []
 export const AgentEntry = memo(function AgentEntry({ sessionId, entryId }: EntryProps) {
   const { t } = useTranslation('session')
   const entry = useEntry(sessionId, entryId, 'agent')
+  const inBot = useSessionsStore((s) => s.byId[sessionId]?.origin === 'bot_main')
   const animation = useEntryAnimation(sessionId, entryId)
   const writing = useThreadsStore((s) => replicaWritingId(s.replicas[sessionId]) === entryId)
   // A reply shown already written never shows its label, so only one written while shown has the
@@ -290,6 +303,7 @@ export const AgentEntry = memo(function AgentEntry({ sessionId, entryId }: Entry
       data-agent-message=""
       data-entry-id={entryId}
     >
+      {inBot && <RoomSender sessionId={sessionId} />}
       <AIAnswer
         sources={NO_SOURCES}
         answer=""

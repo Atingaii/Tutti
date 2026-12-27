@@ -1013,12 +1013,14 @@ export class RemoteHost {
     const window = BrowserWindow.fromWebContents(webContents)
     if (!window) return
     const windowId = window.id
-    this.eventWindows.set(windowId, webContents)
-    webContents.once('destroyed', () => {
-      if (this.eventWindows.get(windowId) === webContents) {
-        this.eventWindows.delete(windowId)
-      }
-    })
+    if (this.eventWindows.get(windowId) !== webContents) {
+      this.eventWindows.set(windowId, webContents)
+      webContents.once('destroyed', () => {
+        if (this.eventWindows.get(windowId) === webContents) {
+          this.eventWindows.delete(windowId)
+        }
+      })
+    }
     if (this.host?.state === 'ready') {
       this.handOffWindowEvents(this.host, windowId, webContents)
     }

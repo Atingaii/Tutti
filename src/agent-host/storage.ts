@@ -1,5 +1,7 @@
 // The host's JSON files: versioned, migrated at load, written atomically and debounced.
 
+import { isContextBaseline, type BotContextBaseline } from './bots/context-delivery'
+import { isSegmentCheckpoint, type SegmentCheckpoint } from './bots/segment'
 import { isArtifactCommentDelivery } from '@shared/artifact-comments'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
@@ -558,6 +560,7 @@ export interface SessionRecord {
   botContext?: string
   /** That session's change as last reported, with the user's answers its home sent back. */
   botDelivery?: BotDelivery
+  botContextBaseline?: BotContextBaseline
   description: string | null
   branch: string | null
   queue?: QueuedPrompt[] // prompts that were waiting when it was saved
@@ -724,6 +727,7 @@ export interface OutsideValues {
 
 /** What a session's new agent is to be given with its first turn, kept until that turn goes. */
 export interface PendingCarry {
+  segment?: SegmentCheckpoint
   /** The takeover entry; the conversation carried is the one before it. */
   entryId: string
   /** The first turn the agent has not seen: 1 for one that never had the session. */
@@ -1126,6 +1130,11 @@ const isNullable =
   (value: unknown): value is V | null =>
     value === null || guard(value)
 
+function projectPaths(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((entry): entry is string => isString(entry) && entry !== ''))]
+}
+
 export function parseProjectsFile(data: Record<string, unknown>): ProjectsFile | string {
   if (!Array.isArray(data.projects)) return 'projects is not a list'
   const projectGroups = parseProjectGroups(data.projectGroups)
@@ -1141,34 +1150,9 @@ export function parseProjectsFile(data: Record<string, unknown>): ProjectsFile |
     ) {
       return `project ${index} is malformed`
     }
-    const folders = Array.isArray(item.folders)
-      ? [
-          ...new Set(
-            item.folders.filter(
-              (folder): folder is string =>
-                isString(folder) && folder !== '' && folder !== item.path,
-            ),
-          ),
-        ]
-      : []
-    const ignoreRepositories = Array.isArray(item.ignoreRepositories)
-      ? [
-          ...new Set(
-            item.ignoreRepositories.filter(
-              (entry): entry is string => isString(entry) && entry !== '',
-            ),
-          ),
-        ]
-      : []
-    const rememberedRepositories = Array.isArray(item.rememberedRepositories)
-      ? [
-          ...new Set(
-            item.rememberedRepositories.filter(
-              (entry): entry is string => isString(entry) && entry !== '',
-            ),
-          ),
-        ]
-      : []
+    const folders = projectPaths(item.folders).filter((folder) => folder !== item.path)
+    const ignoreRepositories = projectPaths(item.ignoreRepositories)
+    const rememberedRepositories = projectPaths(item.rememberedRepositories)
     const icon = parseProjectIcon(item.icon)
     const scripts = parseProjectScripts(item.scripts)
     const sessionOrder = parseSessionOrder(item.sessionOrder)
@@ -1656,6 +1640,7 @@ function carryOf(value: unknown): { carry?: PendingCarry } {
     carry: {
       entryId: value.entryId,
       fromTurn: value.fromTurn,
+      ...(isSegmentCheckpoint(value.segment) ? { segment: value.segment } : {}),
       ...(value.summarize === true ? { summarize: true } : {}),
       ...(values && Object.keys(values).length > 0 ? { values } : {}),
     },
@@ -1879,6 +1864,9 @@ export function parseSessionsFile(data: Record<string, unknown>): SessionsFile |
         ? { routineAllowSubsessions: item.routineAllowSubsessions }
         : {}),
       ...botRefOf(item.bot),
+      ...(item.origin === 'bot_main' && isContextBaseline(item.botContextBaseline)
+        ? { botContextBaseline: item.botContextBaseline }
+        : {}),
       ...(isString(item.botContext) ? { botContext: item.botContext } : {}),
       ...(parseBotDelivery(item.botDelivery)
         ? { botDelivery: parseBotDelivery(item.botDelivery)! }

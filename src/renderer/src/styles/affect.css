@@ -1011,6 +1011,14 @@
 .ui-as-chat-folder-row {
   contain: layout style;
 }
+/* Leave offscreen project rows in keyboard and drag order. Reserve just the row, since expanded
+   children have their own list, and keep focus outlines and open controls outside paint containment. */
+.ui-as-chat-folder__chats
+  > li
+  > .ui-as-chat-row:not(:focus-within, [data-menu], [data-badge-open]) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--sidebar-row-height);
+}
 /* While a project folder shows all rows, stick its header to the top of the sidebar scroller with
    an opaque sidebar ground, a bottom hairline only while stuck, and a compact Show less button
    before the hover tools without shifting layout or dodging the pointer. */

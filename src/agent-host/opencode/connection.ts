@@ -186,6 +186,10 @@ interface Session {
   reportedSubagents: Set<string>
   /** 是否正通过 `backgroundRunning` 保护子代理回流交接窗口，避免 0ms 空闲释放竞态。 */
   handoff: boolean
+  /** The only wake-up is a report of a command the user stopped. */
+  quietReport?: 'queued' | 'running'
+  backgroundInbox?: Set<string>
+  holdingCommands?: boolean
   /** 交接窗口兜底超时定时器，超时后查询 `/inbox` 与 `/active` 决定补唤醒或释放。 */
   handoffTimer: ReturnType<typeof setTimeout> | null
 }
@@ -562,18 +566,24 @@ export class OpenCodeConnection implements AgentConnection {
       if (!this.done && session && !session.hidden && !session.listed) return session
     },
     root: (id) => this.rootOf(id),
+    display: (id) => this.targets.has(id) ? id : this.rootOf(id),
+    returning: (id) => !!this.sessions.get(id)?.quietReport,
     publish: (id, tasks, ended) => {
       const root = this.sessions.get(id)
       if (!root || root.hidden || this.done) return
       const active = tasks.some((task) => task.status === 'running')
-      if (ended && !active && !root.running && !root.turn) this.armHandoff(root)
-      this.deliver(id, {
-        patches: [],
-        effects: [
-          { kind: 'tasks', tasks },
-          { kind: 'backgroundRunning', running: active || root.handoff, listed: active },
-        ],
-      })
+      if (ended && !active) {
+        const parent = root.parentId && this.sessions.get(this.rootOf(id))
+        if (parent && !parent.running && !parent.turn) this.holdHandoff(parent)
+        else if (!root.running && !root.turn) this.armHandoff(root)
+      }
+      const effects: MapperOutput['effects'] = [{ kind: 'tasks', tasks }]
+      const holding = active || root.handoff
+      if (holding !== !!root.holdingCommands) {
+        root.holdingCommands = holding
+        effects.push({ kind: 'backgroundRunning', running: holding, listed: active })
+      }
+      this.deliver(id, { patches: [], effects })
     },
   })
   private readonly targets = new Map<string, SessionTarget>()
@@ -2338,6 +2348,16 @@ export class OpenCodeConnection implements AgentConnection {
     const session = this.sessions.get(sessionId)
     if (!session) return
     this.hooks.traffic('in', event)
+    if (session.quietReport && session.turn) delete session.quietReport
+    if (session.quietReport === 'running') {
+      if (event.type === 'session.execution.interrupted' || event.type === 'session.execution.succeeded' || event.type === 'session.execution.failed') {
+        delete session.quietReport
+        session.eventEpoch++
+        return
+      }
+      if (event.type === 'session.inbox.enqueued') delete session.quietReport
+      else if (event.type !== 'session.deleted') return
+    }
     switch (event.type as EventType) {
       case 'session.inbox.enqueued':
         session.eventEpoch++
@@ -2346,11 +2366,21 @@ export class OpenCodeConnection implements AgentConnection {
       case 'session.inbox.delivered': {
         session.eventEpoch++
         const { inboxID } = data<'session.inbox.delivered'>()
-        if (typeof inboxID === 'string') session.midTurnInbox.delete(inboxID)
+        if (typeof inboxID === 'string') {
+          session.midTurnInbox.delete(inboxID)
+          if (session.backgroundInbox?.delete(inboxID)) {
+            this.deliver(session.id, { patches: [], effects: [{kind: 'roundResumed', background: true}] })
+          }
+        }
         return
       }
       case 'session.execution.started':
         session.eventEpoch++
+        if (session.quietReport === 'queued' && !session.turn) {
+          session.quietReport = 'running'
+          void this.api.request('POST', '/api/session/' + session.id + '/interrupt').catch(() => {})
+          return
+        }
         this.started(session)
         break
       case 'session.execution.succeeded':
@@ -2502,8 +2532,19 @@ export class OpenCodeConnection implements AgentConnection {
    * 在 `session.execution.started` 到达前即开启 own turn，消除入队到启动之间的释放空窗。
    */
   private enqueued(session: Session, data: EventData['session.inbox.enqueued']): void {
-    if (session.parentId || session.hidden) return
-    const childId = data.item?.payload?.metadata?.childID
+    if (session.hidden) return
+    const meta = data.item?.payload?.metadata
+    const childId = meta?.childID
+    const shell = data.item?.type === 'synthetic' && meta?.source === 'shell' && typeof meta.jobID === 'string'
+    delete session.quietReport
+    if (shell && this.shells.reported(session.id, meta.shellID) && !session.turn && !session.running) {
+      session.quietReport = 'queued'
+      return
+    }
+    if (session.parentId) return
+    if (shell || typeof childId === 'string' || meta?.source === 'subagent') {
+      ;(session.backgroundInbox ??= new Set()).add(data.inboxID)
+    }
     if (typeof childId === 'string' && childId !== '') {
       if (session.awaitingSubagents.has(childId)) {
         session.awaitingSubagents.delete(childId)
@@ -2550,6 +2591,7 @@ export class OpenCodeConnection implements AgentConnection {
     if (!session.handoff) return
     session.handoff = false
     if (notify && !this.done && !this.shells.running(session.id)) {
+      session.holdingCommands = false
       this.deliver(session.id, backgroundRunning(false))
     }
   }
@@ -2628,6 +2670,8 @@ export class OpenCodeConnection implements AgentConnection {
   ): void {
     session.running = false
     session.stopping = false
+    this.shells.turnEnded(session.id)
+    session.backgroundInbox?.clear()
     this.withdraw(session, 'The turn ended')
     if (session.parentId) {
       const rootId = this.rootOf(session.id)

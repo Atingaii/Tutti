@@ -721,6 +721,51 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
   const HOST_ID = '0123456789abcdef0123456789abcdef'
   const OFFLINE_HOST_ID = 'fedcba9876543210fedcba9876543210'
 
+  it('routes only a restriction read through the authenticated workspace device binding', async () => {
+    const callHost = vi.fn(async () => ({ itemHold: true }))
+    const base = {
+      hosts: [makeHost([SESSION_SCOPE_FEATURE])],
+      openHostIds: new Set([HOST_ID]),
+      getAccountContext: async () => ({ hostId: 'home', accessToken: null }),
+      callHost,
+      devices: [{ id: OFFLINE_HOST_ID, workspaceHostId: HOST_ID }],
+    }
+    const call = {
+      kind: 'work_delivery' as const,
+      hostId: OFFLINE_HOST_ID,
+      op: 'restriction' as const,
+      sessionId: 'leaf',
+      botId: 'b',
+      requestId: 'req',
+    }
+    expect(await handleBotRemoteCall({ ...base, call })).toEqual({
+      ok: true,
+      data: { itemHold: true },
+    })
+    expect(callHost).toHaveBeenCalledWith(HOST_ID, 'sessions.botWorkDelivery', {
+      op: 'restriction',
+      sessionId: 'leaf',
+      botId: 'b',
+      requestId: 'req',
+    })
+    expect(await handleBotRemoteCall({ ...base, devices: [], call })).toMatchObject({
+      ok: false,
+      code: 'offline',
+    })
+    expect(
+      await handleBotRemoteCall({
+        ...base,
+        call: {
+          kind: 'work_delivery',
+          hostId: OFFLINE_HOST_ID,
+          sessionId: 'leaf',
+          op: 'read',
+        },
+      }),
+    ).toMatchObject({ ok: false, code: 'offline' })
+    expect(callHost).toHaveBeenCalledTimes(1)
+  })
+
   const sampleMoveBundle: BotMoveBundle = {
     toHostId: HOST_ID,
     bot: {
@@ -800,6 +845,7 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
         case 'sessions.deleteBotWork':
         case 'bots.detachSession':
         case 'sessions.toolStop':
+        case 'bots.peer':
         case 'bots.moveIn':
           return null
         case 'sessions.snapshot':
@@ -837,6 +883,7 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
     const allCalls: Record<BotRemoteCall['kind'], BotRemoteCall> = {
       account_context: { kind: 'account_context' },
       list_targets: { kind: 'list_targets' },
+      peer: { kind: 'peer', hostId: HOST_ID, action: { kind: 'info', botId: 'bot-abcdef' } },
       dispatch_session: makeCall({ hostId: HOST_ID }),
       check_folder: { kind: 'check_folder', hostId: HOST_ID, path: '/srv/api' },
       send_session: {
@@ -874,7 +921,7 @@ describe('handleBotRemoteCall exhaustive dispatcher', () => {
     }
 
     const kinds = Object.keys(allCalls) as BotRemoteCall['kind'][]
-    expect(kinds).toHaveLength(17)
+    expect(kinds).toHaveLength(18)
 
     const results = {} as Record<BotRemoteCall['kind'], Awaited<ReturnType<typeof run>>>
     for (const kind of kinds) {

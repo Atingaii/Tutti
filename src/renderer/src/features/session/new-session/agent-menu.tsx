@@ -372,6 +372,7 @@ export function AgentMenu({
       entry ?? { id: activeProvider.model },
       typeof current === 'string' ? current : null,
       activeProvider.protocol,
+      entries[shownStatus.id]?.levels[activeProvider.model]?.choices?.map((choice) => choice.value),
     )
     const native = (base ?? []).filter(
       (o) =>

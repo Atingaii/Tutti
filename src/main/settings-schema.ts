@@ -75,6 +75,7 @@ import {
   NEW_SESSION_WORKSPACES,
   ONBOARDING_STEPS,
   RUNNING_SENDS,
+  SIDEBAR_DISPLAY_PAGES,
   SIDEBAR_PAGES,
   THIS_COMPUTER_NAMES,
   THOUGHT_EXPAND_MODES,
@@ -511,7 +512,7 @@ const isNotificationSoundMap: Check = (value, path) => {
   return null
 }
 
-const PAGES_LIST = SIDEBAR_PAGES.map((page) => JSON.stringify(page)).join(', ')
+const PAGES_LIST = SIDEBAR_DISPLAY_PAGES.map((page) => JSON.stringify(page)).join(', ')
 
 /** Pages of the sidebar, each at most once. */
 const isSidebarPages: Check = (value, path) =>
@@ -519,11 +520,13 @@ const isSidebarPages: Check = (value, path) =>
     ? null
     : `"${path}" must list pages of ${PAGES_LIST}, each at most once`
 
-/** The sidebar's order: every page once. */
+/** All v1 pages remain mandatory. Explicit Rooms placement is optional. */
 const isSidebarOrder: Check = (value, path) =>
-  isSidebarPages(value, path) === null && (value as unknown[]).length === SIDEBAR_PAGES.length
+  isSidebarPages(value, path) === null &&
+  Array.isArray(value) &&
+  SIDEBAR_PAGES.every((page) => value.includes(page))
     ? null
-    : `"${path}" must list each of ${PAGES_LIST} once`
+    : `"${path}" must list each original page once and may include rooms once`
 
 /** Menu bar panel widgets: valid { kind, size } items, each kind at most once. */
 const isTrayWidgets: Check = (value, path) =>

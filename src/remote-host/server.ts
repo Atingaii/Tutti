@@ -1238,6 +1238,7 @@ class DeviceConnection {
     this.state = 'opening'
     const port = await this.server.options.openAgentPort({
       id: device.id,
+      ...(device.workspaceHostId ? { workspaceHostId: device.workspaceHostId } : {}),
       name: device.name,
       ...(hello.features?.includes(BROWSER_FEATURE) ? { browser: true as const } : {}),
       ...(hello.features?.includes(IMAGE_REFS_FEATURE) ? { imageRefs: true as const } : {}),

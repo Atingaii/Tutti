@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentOptions, AgentStatus } from '@shared/agent-host'
+import { HostError } from '../errors'
 import { resolveBotAgentSwitchSelection } from './agent-switch'
 import {
   BOT_CHAT_TITLE_CHARS,
@@ -221,6 +222,54 @@ describe('owner-only Bot coordination', () => {
     })
     return { tools, caller, coordination, reviewWork, items }
   }
+
+  it('reports invalid specialist job fields before approval without echoing their contents', async () => {
+    const h = createHarness()
+    const assign = vi.fn<NonNullable<BotToolsDeps['assignSpecialist']>>(async () => {
+      throw new HostError('forbidden', 'The owner revoked this permission.')
+    })
+    const tools = new BotTools({
+      ...h.deps,
+      botIdOfSession: () => 'bot-owner',
+      coordination: () => ({ enabled: true }),
+      canCreateBot: () => true,
+      assignSpecialist: assign,
+    })
+    const job = {
+      category: 'Quality',
+      responsibility: 'Review',
+      ownerQuote: 'Review this.',
+      task: 'Review this report.',
+      expected: 'A table',
+      project: null,
+      itemId: 'item-1',
+      itemRevision: 1,
+    }
+    const call = (changes: Record<string, unknown>) =>
+      tools.call(h.caller, 'delegate_specialist', { kind: 'assign', job: { ...job, ...changes } })
+    for (const [field, value, detail] of [
+      ['responsibility', 'private text '.repeat(5) + 'more', '60'],
+      ['itemRevision', 0, 'positive'],
+      ['ownerQuote', ' ', 'sentence'],
+      ['project', undefined, 'null'],
+      ['agentId', 'codex', 'model'],
+      ['task', 'private text '.repeat(600), '6000'],
+    ] as const) {
+      const invalid = await call({ [field]: value })
+      expect(invalid.isError).toBe(true)
+      expect(resultText(invalid)).toContain('No assignment submitted')
+      expect(resultText(invalid)).toContain(field)
+      expect(resultText(invalid)).toContain(detail)
+      expect(resultText(invalid)).not.toContain('private text')
+    }
+    expect(assign).not.toHaveBeenCalled()
+    expect(h.asks).toHaveLength(0)
+    const denied = await call({ responsibility: 'x'.repeat(60) })
+    expect(assign).toHaveBeenCalledTimes(1)
+    expect(denied.isError).toBe(true)
+    expect(resultText(denied)).toContain('revoked')
+    expect(resultText(denied)).not.toContain('No assignment submitted')
+  })
 
   it('keeps a one-time specialist approval on its own message and denies external calls', async () => {
     const h = createHarness()

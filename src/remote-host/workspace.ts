@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { normalizeDeviceName, type NewDevice } from '@shared/remote/device'
+import { deviceId, normalizeDeviceName, type NewDevice } from '@shared/remote/device'
 import { isClientId } from '@shared/remote/protocol'
 import { RELAY_HOST_ID } from '@shared/remote/relay'
 import type { WorkspaceBinding } from '@shared/remote/workspace'
@@ -434,7 +434,7 @@ export class WorkspaceTrust {
     const { devices } = server.options
     const client = this.options.client()
     const account = binding.accountId
-    const keys = new Map<string, NewDevice>()
+    const keys = new Map<string, NewDevice & { hostKey?: string }>()
     for (const browser of browsers) {
       const publicKey = storedKey(browser.key)
       keys.set(publicKey, {
@@ -446,10 +446,13 @@ export class WorkspaceTrust {
         account,
       })
     }
+    // The authenticated connection identifies a device key. The reverse RPC needs the
+    // distinct host key bound to it by this account, never an id supplied in a request.
     for (const computer of computers) {
       const publicKey = storedKey(computer.deviceKey)
       keys.set(publicKey, {
         publicKey,
+        hostKey: storedKey(computer.hostKey),
         name: computer.name,
         kind: 'daemon',
         platform: 'linux',
@@ -459,9 +462,14 @@ export class WorkspaceTrust {
     }
     const peers = new Map(computers.map((computer) => [storedKey(computer.hostKey), computer]))
     const hosts = client?.options.hosts
+    const routes = new Map(hosts?.list().map((host) => [host.publicKey, host.id]))
 
     // Remove permission before introducing new entries, including during an in-progress handshake.
-    const removed = devices.list().filter((device) => !keys.has(device.publicKey))
+    const removed = devices.list().filter((device) => {
+      const current = keys.get(device.publicKey)
+      if (!current || current.kind !== device.kind) return true
+      return current.hostKey && hosts && routes.get(current.hostKey) !== device.workspaceHostId
+    })
     const obsolete =
       hosts?.list().filter((host) => host.removed || !peers.has(host.publicKey)) ?? []
     await Promise.all([
@@ -472,7 +480,14 @@ export class WorkspaceTrust {
     const newDevices = [...keys.values()].filter(
       (device) => !devices.withKey(Buffer.from(device.publicKey, 'base64')),
     )
-    await Promise.all(newDevices.map((device) => devices.add(device, 'workspace')))
+    await Promise.all(
+      newDevices.map(async ({ hostKey, ...device }) => {
+        const workspaceHostId = hostKey
+          ? (routes.get(hostKey) ?? (await deviceId(Buffer.from(hostKey, 'base64'))))
+          : undefined
+        if (this.active) await devices.add({ ...device, workspaceHostId }, 'workspace')
+      }),
+    )
     if (newDevices.length) server.options.changed()
     if (!client || !hosts || !this.active) return
     const known = new Set(hosts.list().map((host) => host.publicKey))

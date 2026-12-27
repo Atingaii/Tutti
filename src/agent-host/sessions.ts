@@ -2,9 +2,23 @@
 // session lifecycle, sub-sessions, and the session index.
 
 import type { BotItemTurn } from '@shared/bot-items'
+import {
+  originalMatches,
+  earlierOwners,
+  type HistoryQuery,
+  type HistoryResult,
+} from './bots/owner-history'
 import { ownerInput } from './bots/owner-input'
+import { ContextDelivery } from './bots/context-delivery'
 import { BotSegment, type SegmentSource } from './bots/segment'
-import { botWindow, estimatedTokens, availableTokens, type BotWindow } from './bots/context-budget'
+import {
+  botWindow,
+  rebuildShares,
+  estimatedTokens,
+  availableTokens,
+  type BotWindow,
+  type RebuildShares,
+} from './bots/context-budget'
 import type { ArtifactCommentDelivery } from '@shared/artifact-comments'
 import {
   buildProviderEffortOption,
@@ -985,6 +999,7 @@ const WHOLE_HOLD_MS = 10 * 60_000
  * was renewed automatically; carries all entries before the next prompt without a takeover card.
  */
 const RECOVERED_CARRY_ID = '__recovered__'
+const BOT_SEGMENT_CARRY_ID = '__bot_segment__'
 
 /**
  * Antigravity 历史消息点降级分叉的 carry 标记前缀：紧随其后的是分叉提示 notice 的 entryId，
@@ -999,7 +1014,10 @@ const forkCarryNoticeId = (carry: PendingCarry | undefined): string | null =>
   isForkCarry(carry) ? carry.entryId.slice(FORK_CARRY_PREFIX.length) : null
 
 const isTakeoverCarry = (carry: PendingCarry | undefined): carry is PendingCarry =>
-  carry !== undefined && carry.entryId !== RECOVERED_CARRY_ID && !isForkCarry(carry)
+  carry !== undefined &&
+  carry.entryId !== RECOVERED_CARRY_ID &&
+  carry.entryId !== BOT_SEGMENT_CARRY_ID &&
+  !isForkCarry(carry)
 
 /** 会话列表增量同步保留的最大删除墓碑数；客户端落后超出该窗口时自动回退全量同步。 */
 /** 判断补丁是否属于可按低频合批的纯流式文本/输出增量。 */
@@ -1455,7 +1473,13 @@ export interface SessionManagerDeps {
   /** Brings an archived chat back as one of its Bot's chats; false when no Bot keeps it. */
   restoreBotChat?(sessionId: string): Promise<boolean>
   /** Returns the hidden `<kettu-bot-context>` system block for one of a Bot's chats. */
-  botTurnContext?(botId: string, turn: BotItemTurn, tokenBudget?: number): Promise<string | null>
+  botTurnContext?(
+    botId: string,
+    turn: BotItemTurn,
+    tokenBudget?: number,
+    shares?: RebuildShares,
+    delivery?: ContextDelivery,
+  ): Promise<string | null>
   botContextScope?(sessionId: string): string | null
   botSegmentScope?(sessionId: string): string | null
   botMainContext?(botId: string, sessionId: string, publicOnly: boolean): Promise<string | null>
@@ -1465,6 +1489,7 @@ export interface SessionManagerDeps {
   botMentionTargets?(sessionId: string, handles: readonly string[]): Promise<BotMentionTarget[]>
   /** Whether `sessionId` is a Bot main session with active in-flight dispatched work. */
   botMainHasActiveWork?(sessionId: string): boolean
+  reportsToChair?(requestId: string): boolean
   botWorkWaiting?(sessionId: string): boolean
   botReport?(sessionId: string, id: string, claimed?: boolean): BotReport | null
   claimBotReport?(sessionId: string, id: string): Promise<boolean>
@@ -1607,6 +1632,8 @@ function elapsedCancelMs(start: number, end: number): number {
 }
 
 interface Turn {
+  /** Root witnessed before the first command of coordinated Codex work. */
+  botRoot?: Promise<import('./bots/work-proof').BotTurnRoot | undefined>
   /** The most recent owner steer, independent of the opening entry used for rewind. */
   ownerSteerId?: string
   /** Stable host-generated identifier for this turn (used to deduplicate auto inbox reports). */
@@ -1772,6 +1799,8 @@ interface StartedModeHold {
 
 interface Live {
   botSegment?: BotSegment
+  botSegmentOpening?: string
+  botDeliveries?: Map<string, ContextDelivery>
   botWindow?: { model: string; output?: number | null }
   botRecovery?: { key: string; window: BotWindow }
   id: string
@@ -5400,6 +5429,38 @@ export class SessionManager {
     this.syncRunningSnapshot()
   }
 
+  private async observeBotCommand(live: Live, tool: ToolEntry): Promise<void> {
+    const bot = live.record.bot
+    const root = workDir(live.record)
+    const since = live.thread.session.turnStartedAt ?? undefined
+    const initial = live.turn?.botRoot
+    const { recordBotCommandRoot } = await import('./bots/work-proof')
+    const directory = await recordBotCommandRoot(root, tool, since, await initial)
+    const current = live.thread.byId[tool.id]
+    if (
+      !directory ||
+      this.live.get(live.id) !== live ||
+      live.closing ||
+      live.replaying ||
+      live.record.bot !== bot ||
+      workDir(live.record) !== root ||
+      current?.kind !== 'tool' ||
+      current.rawInput !== tool.rawInput ||
+      !current.execution ||
+      current.execution.conflict ||
+      current.execution.directory ||
+      current.execution.startedAt !== tool.execution?.startedAt
+    )
+      return
+    this.emit(live, [
+      {
+        op: 'entry.update',
+        id: tool.id,
+        changes: { execution: { ...current.execution, directory } },
+      },
+    ])
+  }
+
   private emit(live: Live, patches: readonly Patch[], options?: { deferTouch?: boolean }): boolean {
     let plan = false
     let activity = false
@@ -5451,6 +5512,24 @@ export class SessionManager {
       const applied = this.applyWithPlanLinks(live, patch)
       if (!applied.applied) continue
       if (
+        patch.op === 'entry.add' &&
+        patch.entry.kind === 'tool' &&
+        !live.replaying &&
+        live.record.origin === 'bot_work' &&
+        live.record.bot?.sourceKind === 'main'
+      ) {
+        const tool = patch.entry
+        if (
+          tool.toolKind === 'execute' &&
+          tool.execution?.startedAt !== undefined &&
+          tool.rawInput?.includes('test')
+        ) {
+          // A missing observation keeps the stricter timestamp cutoff for command evidence.
+          void this.observeBotCommand(live, tool).catch(() => {})
+        }
+        if (live.turn?.botRoot && tool.toolKind !== 'read') delete live.turn.botRoot
+      }
+      if (
         !live.replaying &&
         live.turn &&
         !live.turn.ended &&
@@ -5492,8 +5571,13 @@ export class SessionManager {
       this.updateLate(live, late, patch)
       return false
     }
-    if (live.botSegment && (patch.op === 'thread.reset' || patch.op === 'thread.truncate')) {
-      live.botSegment.invalidate()
+    if (
+      live.record.origin === 'bot_main' &&
+      (patch.op === 'thread.reset' || patch.op === 'thread.truncate')
+    ) {
+      live.botSegment?.invalidate()
+      delete live.record.botContextBaseline
+      live.botDeliveries?.clear()
       delete live.botRecovery
     }
     const normalized = compactToolDiffPatch(live.thread, patch)
@@ -10120,6 +10204,132 @@ export class SessionManager {
     return { sessionId: live.id, branch: live.record.branch }
   }
 
+  /** A directed owner message is visible here but never replayed as a chair instruction. */
+  captureBotFollowUp(sessionId: string) {
+    const input = this.currentBotInput(sessionId)
+    if (!input) return
+    return (hostId: string | null, target: string) => {
+      const live = this.live.get(sessionId)
+      const entry = live?.thread.byId[input.messageId]
+      if (!live || entry?.kind !== 'user' || live.removing || live.closing) return
+      const prior = entry.continued ?? []
+      if (prior.some((r) => r.hostId === hostId && r.sessionId === target)) return
+      this.emit(live, [
+        {
+          op: 'entry.update',
+          id: entry.id,
+          changes: { continued: [...prior, { sessionId: target, hostId }] },
+        },
+      ])
+      this.checkpoint(live)
+    }
+  }
+
+  /** A bound client receipt can leave the host only after the thread and its queue. */
+  async checkpointBotInput(sessionId: string | null): Promise<void> {
+    const live = sessionId && this.live.get(sessionId)
+    if (!live || live.record.origin !== 'bot_main' || !live.saved || live.closing)
+      throw new HostError('unavailable', 'Check the Bot conversation before sending again.')
+    await this.flushed(live)
+    if (live.writeFailures || !(await this.deps.file.flushWritten()))
+      throw new HostError(
+        'unavailable',
+        'Could not confirm this Bot message on disk. Check the conversation.',
+      )
+  }
+
+  async botFollowUpRecorded(sessionId: string, requestId: string, id: string) {
+    const record = this.records.get(sessionId)
+    if (
+      !record ||
+      record.origin !== 'bot_work' ||
+      record.bot?.role !== 'work' ||
+      record.bot.requestId !== requestId ||
+      record.rewound ||
+      !/^ho-[a-f0-9]{32}$/.test(id)
+    )
+      return false
+    const key = 'follow-' + id
+    const live = this.live.get(sessionId)
+    if (live?.thread.session.queue.some((q) => q.from?.botFollowUpId === id)) return true
+    const entry = live?.thread.byId[key] ?? (await this.readEntry(record, key))?.entry
+    return entry?.kind === 'user' && entry.id === key && !!entry.from && !entry.shown
+  }
+
+  async flushBotAddress(sessionId: string): Promise<void> {
+    const live = this.live.get(sessionId)
+    if (!live || live.closing || live.removing || live.record.origin !== 'bot_main')
+      throw new HostError('conflict', 'The original chat is unavailable.')
+    await this.flushed(live)
+  }
+
+  async botAddressResult(sessionId: string, entryId: string): Promise<string | null> {
+    const record = this.records.get(sessionId)
+    if (!record || record.origin !== 'bot_main') return null
+    const entry =
+      this.live.get(sessionId)?.thread.byId[entryId] ??
+      (await this.readEntry(record, entryId))?.entry
+    return entry?.kind === 'bot_handoff' && entry.address && entry.status !== 'sent'
+      ? entry.summary
+      : null
+  }
+
+  async addBotAddress(
+    sessionId: string,
+    id: string,
+    text: string,
+    device: FromDevice | undefined,
+    targets: import('@shared/bot-rooms').BotAddressee[],
+  ): Promise<void> {
+    const live = await this.revive(sessionId)
+    if (
+      this.stopped ||
+      live.closing ||
+      live.removing ||
+      this.isArchived(live.record) ||
+      live.record.origin !== 'bot_main'
+    )
+      throw new HostError('conflict', 'The original chat is unavailable.')
+    const prior = live.thread.byId[id] ?? (await this.readEntry(live.record, id))?.entry
+    if (prior) {
+      if (
+        prior.kind !== 'user' ||
+        !prior.shown ||
+        prior.content.length !== 1 ||
+        prior.content[0]?.type !== 'text' ||
+        prior.content[0].text !== text ||
+        prior.toBots?.length !== targets.length ||
+        targets.some((target, i) => {
+          const stored = prior.toBots?.[i]
+          return (
+            stored?.hostId !== target.hostId ||
+            stored.botId !== target.botId ||
+            stored.requestId !== target.requestId ||
+            stored.previousRequestId !== target.previousRequestId
+          )
+        })
+      )
+        throw new HostError('conflict', 'The directed message changed.')
+      return
+    }
+    this.emit(live, [
+      {
+        op: 'entry.add',
+        entry: {
+          kind: 'user',
+          id,
+          content: [{ type: 'text', text }],
+          at: this.now(),
+          shown: true,
+          toBots: targets,
+          ...(device ? { device } : {}),
+        },
+      },
+    ])
+    this.touch(live.id)
+    await this.flushed(live)
+  }
+
   /** Appends an @Bot handoff event row inside a regular user session or Bot main chat. */
   addBotHandoffEntry(
     sessionId: string,
@@ -10128,6 +10338,8 @@ export class SessionManager {
       botName: string
       botHandle: string
       botSessionId: string | null
+      address?: import('@shared/bot-rooms').BotAddressLink
+      messageId?: string
       prompt: string
       title?: string
       fromBot?: true
@@ -10142,6 +10354,8 @@ export class SessionManager {
       botName: params.botName,
       botHandle: params.botHandle,
       botSessionId: params.botSessionId,
+      ...(params.address ? { address: params.address } : {}),
+      ...(params.messageId ? { messageId: params.messageId } : {}),
       prompt: params.prompt,
       status: 'sent',
       summary: null,
@@ -10179,7 +10393,10 @@ export class SessionManager {
         return
       }
     }
-    if (live.thread.byId[entryId]?.kind !== 'bot_handoff') return
+    if (!live.thread.byId[entryId] && live.positions.has(entryId)) await this.ensureWhole(live)
+    const current = live.thread.byId[entryId]
+    if (current?.kind !== 'bot_handoff' || (changes.status === 'sent' && current.status !== 'sent'))
+      return
     this.emit(live, [{ op: 'entry.update', id: entryId, changes }])
     if (
       (changes.status === 'completed' || changes.status === 'failed') &&
@@ -10190,6 +10407,7 @@ export class SessionManager {
     }
     this.checkpoint(live)
     this.touch(live.id)
+    if (current.address && changes.status !== 'sent') await this.flushed(live)
   }
 
   /** Appends a visible notice entry to a Bot main session thread, reviving closed threads without starting an agent. */
@@ -10483,6 +10701,7 @@ export class SessionManager {
     sessionId: string,
     report: BotDeliveryReport,
     recordResult?: (revision: number, now: number) => Promise<BotResultBatch | null>,
+    check?: (ref: BotSessionRef) => Promise<boolean | null>,
   ): Promise<string> {
     const record = this.recordOf(sessionId)
     if (!this.isRemoteBotWork(sessionId)) {
@@ -10521,9 +10740,22 @@ export class SessionManager {
     )
       throw new HostError('conflict', 'The source work for these materials changed. Report again.')
     const change = result ? null : await this.botWorkChange(sessionId)
+    const ref = record.bot
+    const restriction = ref?.coordinated && !result ? ((await check?.(ref)) ?? null) : undefined
+    if (
+      this.recordOf(sessionId) !== record ||
+      record.bot !== ref ||
+      record.botDelivery !== previous ||
+      !this.isRemoteBotWork(sessionId)
+    )
+      throw new HostError('conflict', 'The work changed during delivery. Check again.')
     const delivery = deliveryFromReport(previous, report, change, now, result, !!result)
+    if (restriction === true || restriction === null) delivery.itemHold = true
+    else if (restriction === false) delete delivery.itemHold
     record.botDelivery = delivery
     this.saveRecord(sessionId)
+    if (restriction === null)
+      return 'Recorded locally. The current delivery instructions could not be confirmed. Leave the change in its worktree. Do not publish or merge. End this turn and wait for the owner.'
     return result ? deliveryNextText({ ...delivery, resultOnly: true }) : deliveryNextText(delivery)
   }
 
@@ -10595,6 +10827,158 @@ export class SessionManager {
     return ownerInput(sessionId, entry.id, entry.content)
   }
 
+  /** Only the owner's ordinary queue may defer native overflow recovery to a ready segment. */
+  private tryBotHandoffFirst(live: Live, queued?: QueuedPrompt): boolean {
+    return !!(
+      live.record.origin === 'bot_main' &&
+      !queued?.from &&
+      !queued?.kettu &&
+      !queued?.approval &&
+      !queued?.channel &&
+      !live.record.carry &&
+      !this.hasRealBackgroundWork(live) &&
+      this.botSegmentStamp(live) &&
+      (live.connection ?? this.deps.agents.runtime(live.record.agentId)?.connection)
+        ?.supportsBotHandoff
+    )
+  }
+
+  /** Reuse the existing fresh-session attach and keep Tutti's session, queue and thread. */
+  private async startBotSegment(live: Live, turn: Turn): Promise<void> {
+    const { record } = live
+    const opening = turn.entryId && live.thread.byId[turn.entryId]
+    const native = record.acpSessionId
+    if (
+      !native ||
+      !opening ||
+      opening.kind !== 'user' ||
+      opening.shown ||
+      opening.botReport ||
+      opening.channel ||
+      opening.approval ||
+      opening.from ||
+      opening.kettu ||
+      !live.userTurn ||
+      live.channelTurn ||
+      turn.interSession ||
+      turn.byAgent ||
+      turn.autoCompact ||
+      opensWithSlash(turn.content) ||
+      record.carry ||
+      record.rewound ||
+      live.attaching ||
+      live.detaching ||
+      live.handoff ||
+      live.background ||
+      live.thread.session.waitingBackground ||
+      this.hasRealBackgroundWork(live) ||
+      !this.canReopen(live) ||
+      this.waitingCountOf(live) ||
+      this.sideRuns.has(live.id) ||
+      this.sideQueues.has(live.id) ||
+      !(live.connection ?? this.deps.agents.runtime(record.agentId)?.connection)?.supportsBotHandoff
+    )
+      return
+    const stamp = this.botSegmentStamp(live)
+    const source = stamp && this.botSegmentSource(live, stamp)
+    if (!source || source.window.used < source.window.soft) return
+    const ready = (live.botSegment ??= new BotSegment())
+    const input = ownerInput(live.id, opening.id, turn.content)
+    if (source.window.used >= source.window.hard && !availableTokens(source.window, input.text)) {
+      // Only the bounded, local extraction job may delay an otherwise unsendable turn.
+      if (ready.prepare(source)) await ready.waitFor(180)
+      if (
+        live.turn !== turn ||
+        turn.ended ||
+        turn.cancelRequested ||
+        this.botSegmentStamp(live) !== stamp
+      )
+        return
+    }
+    const checkpoint = ready.checkpoint(source, native, opening.id)
+    if (!checkpoint) return
+    await this.flushed(live)
+    if (
+      live.turn !== turn ||
+      turn.ended ||
+      turn.cancelRequested ||
+      this.botSegmentStamp(live) !== stamp
+    )
+      return
+    await this.letGo(live)
+    const latest = this.botSegmentSource(live, stamp)
+    if (
+      !latest ||
+      live.turn !== turn ||
+      turn.ended ||
+      turn.cancelRequested ||
+      record.carry ||
+      live.connection ||
+      this.hasRealBackgroundWork(live) ||
+      this.botSegmentStamp(live) !== stamp ||
+      !ready.checkpoint(latest, native, opening.id)
+    )
+      return
+    record.carry = { entryId: BOT_SEGMENT_CARRY_ID, fromTurn: 1, segment: checkpoint }
+    record.acpSessionId = ''
+    try {
+      await this.connect(live)
+    } catch (error) {
+      if (record.acpSessionId !== '' || record.carry?.segment !== checkpoint) throw error
+      // No new session was created and no prompt was sent. Resume the original as usual.
+      record.acpSessionId = native
+      delete record.carry
+      ready.invalidate()
+      this.save(live)
+      this.deps.diagnostics.log(
+        'warn',
+        'Coordinator handoff unavailable. Keeping the current session.',
+      )
+      return
+    }
+    if (record.carry?.segment !== checkpoint || live.turn !== turn || turn.ended) return
+    if (record.acpSessionId === native) {
+      delete record.carry
+      this.save(live)
+      return
+    }
+    const { usage } = live.thread.session
+    delete live.botRecovery
+    delete record.cache
+    live.lastBreakdown = null
+    live.lastCacheSample = null
+    this.update(live, {
+      usage: usage ? { used: 0, size: 0, cost: usage.cost, tokens: usage.tokens } : null,
+      context: undefined,
+      turnCache: undefined,
+      lastRequest: undefined,
+      cacheDrop: null,
+    })
+    this.save(live)
+  }
+
+  private acceptBotSegment(live: Live, entryId: string) {
+    live.botSegment?.acknowledge(entryId)
+    const { record } = live
+    const pending = live.botDeliveries?.get(entryId)
+    if (pending) {
+      live.botDeliveries?.delete(entryId)
+      const delivered = pending.commit(this.botSegmentStamp(live), record.botContextBaseline)
+      if (delivered) {
+        record.botContextBaseline = delivered
+        this.save(live)
+      }
+    }
+    const carry = record.carry
+    if (carry?.entryId !== BOT_SEGMENT_CARRY_ID || live.botSegmentOpening !== entryId) return
+    delete record.carry
+    delete live.botSegmentOpening
+    record.carried = { entryId, carry }
+    const key = this.botSegmentStamp(live)
+    live.botSegment?.invalidate(key ? { key } : undefined)
+    this.save(live)
+  }
+
   private async ownerContext(
     live: Live,
     messageId: string,
@@ -10612,14 +10996,42 @@ export class SessionManager {
     const input = ownerInput(live.id, messageId, content)
     const stamp = this.botSegmentStamp(live)
     const source = stamp ? this.botSegmentSource(live, stamp) : undefined
+    const pending = live.record.carry
+    const checkpoint =
+      pending?.entryId === BOT_SEGMENT_CARRY_ID &&
+      pending.segment &&
+      pending.segment.native !== live.record.acpSessionId &&
+      this.botSegmentStamp(live, pending.segment.native) === pending.segment.key
+        ? pending.segment
+        : null
+    if (pending?.entryId === BOT_SEGMENT_CARRY_ID) live.botSegmentOpening = messageId
     const room = source ? availableTokens(source.window, input.text) : Infinity
-    const budget = source ? Math.min(room, source.window.rebuild) : undefined
+    const budget = checkpoint
+      ? Math.min(room, checkpoint.budget)
+      : source
+        ? Math.min(room, source.window.rebuild)
+        : undefined
     if (source && source.window.used >= source.window.soft) {
       const segment = (live.botSegment ??= new BotSegment())
       const building = segment.prepare(source)
       if (building && source.window.used >= source.window.hard && !room) await segment.waitFor(48)
     }
-    const active = await this.deps.botTurnContext(bot.botId, input, budget)
+    const shares =
+      checkpoint && budget !== undefined
+        ? rebuildShares(budget, checkpoint.historyTokens)
+        : source
+          ? live.botSegment?.allocation(source, room)
+          : undefined
+    const delivery = stamp
+      ? new ContextDelivery(stamp, live.record.botContextBaseline, !!shares)
+      : undefined
+    const active = await this.deps.botTurnContext(
+      bot.botId,
+      input,
+      shares ? shares.handoff + shares.items + shares.decisions + shares.work : budget,
+      shares,
+      delivery,
+    )
     if (
       live.closing ||
       this.live.get(live.id) !== live ||
@@ -10634,13 +11046,42 @@ export class SessionManager {
         2
       : 0
     const offer =
-      latest && remaining > 0 ? live.botSegment?.take(latest, messageId, remaining) : null
-    const text = offer ? offer.text + '\n' + (active ?? '') : active
+      latest && remaining > 0 ? live.botSegment?.take(latest, messageId, remaining, shares) : null
+    const history =
+      checkpoint && shares && budget !== undefined
+        ? await BotSegment.resume(
+            live.thread,
+            checkpoint,
+            budget - estimatedTokens(active ?? '') - 2,
+            shares,
+            this.botSegmentStamp(live, ''),
+            live.positions,
+            live.windowFrom > 0 && this.deps.threads
+              ? async (from, until) => {
+                  if (this.botSegmentStamp(live) !== stamp || live.closing || live.record.rewound)
+                    return
+                  const page = await this.deps.threads
+                    ?.page(live.id, until, from, 'refs', true, true)
+                    .catch(() => null)
+                  return page?.entries
+                }
+              : undefined,
+          )
+        : offer?.text
+    const text = history ? history + '\n' + (active ?? '') : active
     const memoryScope = this.deps.botContextScope?.(live.id)
     if (this.deps.botContextScope && !memoryScope) return null
     const capacity =
       budget !== undefined ? Math.max(0, budget - estimatedTokens(text ?? '') - 2) : 900
-    const memory = await this.ownerBotMemory(live, bot.botId, capacity)
+    const scope = stamp && this.botSegmentStamp(live, '')
+    const references = scope
+      ? earlierOwners(live.thread, scope, messageId, input.text, capacity)
+      : null
+    const memory = await this.ownerBotMemory(
+      live,
+      bot.botId,
+      Math.max(0, capacity - (references ? estimatedTokens(references) + 2 : 0)),
+    )
     if (
       live.closing ||
       this.live.get(live.id) !== live ||
@@ -10649,10 +11090,34 @@ export class SessionManager {
       this.deps.botContextScope?.(live.id) !== memoryScope
     )
       return null
-    return [memory, text].filter(Boolean).join('\n\n') || null
+    if (active && delivery) {
+      const pending = (live.botDeliveries ??= new Map())
+      pending.set(messageId, delivery)
+      if (pending.size > 4) pending.delete(pending.keys().next().value!)
+    }
+    const packet = [memory, references, text].filter(Boolean).join('\n\n')
+    const finalSource = stamp && this.botSegmentSource(live, stamp)
+    if (finalSource) {
+      const available = Math.min(
+        finalSource.window.rebuild,
+        availableTokens(finalSource.window, input.text),
+      )
+      if (estimatedTokens(packet, available + 1) <= available) return packet || null
+      if (text && estimatedTokens(text, available + 1) <= available) return text
+      live.botSegment?.discardOffer(messageId)
+      if (active && estimatedTokens(active, available + 1) <= available) return active
+      delivery?.cancel()
+      return null
+    }
+    if (source) {
+      delivery?.cancel()
+      live.botSegment?.discardOffer(messageId)
+      return null
+    }
+    return packet || null
   }
 
-  private botSegmentStamp(live: Live): string | undefined {
+  private botSegmentStamp(live: Live, native = live.record.acpSessionId): string | undefined {
     const r = live.record
     if (
       r.origin !== 'bot_main' ||
@@ -10673,7 +11138,7 @@ export class SessionManager {
         JSON.stringify([
           policy,
           live.id,
-          r.acpSessionId,
+          native,
           r.agentId,
           r.model,
           r.provider?.providerId,
@@ -10693,7 +11158,14 @@ export class SessionManager {
     const window =
       botWindow(live.thread.session.usage, limit) ??
       (live.botRecovery?.key === key ? live.botRecovery.window : null)
-    if (window) return { key, thread: live.thread, window }
+    if (window)
+      return {
+        key,
+        ownerScope: this.botSegmentStamp(live, ''),
+        thread: live.thread,
+        window,
+        completeFrom: live.windowFrom > 0 ? this.indexAt(live, live.windowFrom) : 0,
+      }
     return
   }
 
@@ -10834,6 +11306,38 @@ ${bounded}
       : null
   }
 
+  async botHistory(sessionId: string, query: HistoryQuery): Promise<HistoryResult> {
+    const live = this.live.get(sessionId)
+    const stamp = live && this.botSegmentStamp(live)
+    const scope = live && this.botSegmentStamp(live, '')
+    const unavailable = { messages: [], unavailable: true }
+    if (!live || !stamp || !scope || this.isArchived(live.record)) return unavailable
+    const current = this.currentBotInput(sessionId)?.messageId
+    const valid = () => this.botSegmentStamp(live) === stamp && !this.isArchived(live.record)
+    if ('query' in query) {
+      if (!this.deps.threads) return unavailable
+      const result = await this.find(sessionId, query.query)
+      if (!valid()) return unavailable
+      const ids = result.matches
+        .filter((hit) => hit.role === 'user')
+        .map((hit) => hit.entryId)
+        .reverse()
+      return {
+        ...originalMatches(live.thread, scope, current, query, ids),
+        incomplete: result.capped || !!result.indexing,
+      }
+    }
+    const stored = await this.deps.threads?.conversationAround?.(sessionId, query.messageId)
+    if (!valid()) return unavailable
+    const nearby =
+      stored && this.isCurrent(live.record, stored.head)
+        ? stored.entries
+            .filter((e) => live.positions.has(e.id))
+            .map((e) => stripLegacyBotContextFromEntry(e))
+        : undefined
+    return originalMatches(live.thread, scope, current, query, [], nearby)
+  }
+
   async botMessages(
     sessionId: string,
     messageId: string,
@@ -10953,11 +11457,13 @@ ${bounded}
         ? {
             ...current,
             ...(op.delivery.held ? { held: true as const } : {}),
+            ...(op.delivery.itemHold ? { itemHold: true as const } : {}),
             ...(op.delivery.choice ? { choice: op.delivery.choice } : {}),
             ...(op.delivery.cleanedAt !== undefined ? { cleanedAt: op.delivery.cleanedAt } : {}),
           }
         : op.delivery
       if (!op.delivery.held && record.botDelivery.held) delete record.botDelivery.held
+      if (!op.delivery.itemHold && record.botDelivery.itemHold) delete record.botDelivery.itemHold
       this.saveRecord(sessionId)
       return {}
     }
@@ -13276,6 +13782,9 @@ ${bounded}
             }
           : {}),
       }
+    }
+    if (live.thread.session.modelWait && (next.status && next.status !== 'running' || next.waitingBackground || 'turnStartedAt' in next)) {
+      next = { ...next, modelWait: null }
     }
     this.emit(live, [{ op: 'session.update', changes: next }])
     if ('status' in next || 'background' in next || 'waitingBackground' in next) {
@@ -17001,6 +17510,9 @@ ${bounded}
       (hasTurnStreamActivity(live.thread, patches, output.effects) ||
         (hadUsagePatch && usageProgressed(usageBefore, live.thread.session.usage)))
     ) {
+      if (live.thread.session.modelWait && !patches.some((patch) => patch.op === 'session.update' && patch.changes.modelWait)) {
+        this.update(live, { modelWait: null })
+      }
       this.noteTurnStreamActivity(live.turn)
     }
     if (hadUsagePatch) live.usageVersion++
@@ -17037,6 +17549,8 @@ ${bounded}
     // A compacted context lost what went ahead of a prompt, so the next prompt sends it again.
     if (!live.replaying && output.patches.some((patch) => compacted(live.thread, patch))) {
       live.compactedSinceBaseline = true
+      delete live.record.botContextBaseline
+      live.botDeliveries?.clear()
       // 压缩完成后标记 Bot 主对话上下文为脏，确保下一轮自动重新注入角色、记忆目录与活跃工作摘要，防止失忆。
       if (live.record.origin === 'bot_main') {
         this.dirtyBotContextSessions.add(live.id)
@@ -17148,6 +17662,7 @@ ${bounded}
           live.thread = applyPatchInPlace(live.thread, patch)
           live.queue.push(patch)
         }
+        for (const id of effect.ids) live.scope.thoughts.delete(id)
         // Track the cut only after restoring the surviving rows, so their positions stay put.
         this.track(live, cut)
         this.rewriteFrom(live, from)
@@ -17248,12 +17763,19 @@ ${bounded}
         live.scheduled = effect.jobs
         this.refreshRelease(live)
         break
+      case 'roundResumed':
+        this.setWaitingBackground(live, false)
+        this.noteTurnStreamActivity(live.turn)
+        break
       case 'waitingBackground':
         this.setWaitingBackground(live, effect.waiting)
         break
       case 'interruptibleWait':
-        if (effect.active) live.interruptibleWaits.add(effect.id)
-        else live.interruptibleWaits.delete(effect.id)
+        if (effect.active) {
+          live.interruptibleWaits.add(effect.id)
+          if (effect.id.startsWith('sleep:') && live.pendingInterSession.length)
+            this.scheduleInterSessionDelivery(live)
+        } else live.interruptibleWaits.delete(effect.id)
         break
       case 'tasks':
         this.update(live, { background: effect.tasks })
@@ -25929,6 +26451,7 @@ ${bounded}
       !isCompactCommand(content) &&
       isContextWindowFull(live.thread.session.usage) &&
       this.botSegmentStamp(live) &&
+      !this.tryBotHandoffFirst(live) &&
       this.canAutoCompact(live) &&
       !this.hasRealBackgroundWork(live)
     ) {
@@ -26145,6 +26668,7 @@ ${bounded}
         modelMeta ?? { id: provider.model },
         saved === undefined && prevPid === nextPid ? prevEffortVal : null,
         provider.protocol,
+        this.deps.options?.get(live.record.agentId)?.levels[provider.model]?.choices?.map((c) => c.value),
       )
       const restored = supportedRememberedEffort(nextEffort ?? undefined, saved)
       if (nextEffort && restored !== null) nextEffort.value = restored
@@ -27241,7 +27765,11 @@ ${bounded}
           !existing.channel
         )
       })
-    const entryId = reportId ?? this.nextId(live)
+    const entryId =
+      reportId ??
+      (from?.botFollowUpId && live.record.origin === 'bot_work'
+        ? 'follow-' + from.botFollowUpId
+        : this.nextId(live))
     const entry: ThreadEntry = {
       kind: 'user',
       id: entryId,
@@ -27591,6 +28119,7 @@ ${bounded}
       language?: string
       channel?: FromChannel
       botTaskResume?: () => void
+      beforeBotSend?: () => void
     },
   ): Promise<{ itemId: string | null }> {
     this.assertRegistered(sessionId)
@@ -27656,6 +28185,7 @@ ${bounded}
       options?.botTaskResume?.()
       if (!options?.botTaskResume && (kettu || from))
         this.assertBotTaskAcceptsSend(live.record, from)
+      options?.beforeBotSend?.()
       const { status, queue, queuePaused } = live.thread.session
       if (
         canSend(status) &&
@@ -27836,7 +28366,7 @@ ${bounded}
         !opensWithSlash(resolved.wire)
           ? this.nextId(live)
           : undefined
-      const botOwnerScope = ownerId ? this.botSegmentStamp(live) : undefined
+      const botOwnerScope = ownerId ? this.botSegmentStamp(live, '') : undefined
       const owner = ownerId ? await this.ownerContext(live, ownerId, resolved.shown) : null
       if (!live.turn || live.turn !== steerTurn || live.turn.ended || !live.connection)
         return queueAtFront()
@@ -27880,7 +28410,7 @@ ${bounded}
       this.emit(live, [{ op: 'entry.add', entry }])
       if (ownerId && live.turn === steerTurn && !live.turn.ended) {
         live.turn.ownerSteerId = ownerId
-        live.botSegment?.acknowledge(ownerId)
+        this.acceptBotSegment(live, ownerId)
         live.botSegment?.invalidate()
       }
       this.keepOrigin(live, entry)
@@ -28160,7 +28690,7 @@ ${bounded}
       !opensWithSlash(resolved.wire)
         ? this.nextId(live)
         : undefined
-    const botOwnerScope = ownerId ? this.botSegmentStamp(live) : undefined
+    const botOwnerScope = ownerId ? this.botSegmentStamp(live, '') : undefined
     const owner = ownerId ? await this.ownerContext(live, ownerId, resolved.shown) : null
     if (!live.turn || live.turn !== steerTurn || live.turn.ended || !live.connection) {
       throw new HostError('busy', t('session.noTurn'))
@@ -28226,8 +28756,18 @@ ${bounded}
     }
     this.emit(live, [{ op: 'entry.add', entry: steered }])
     if (ownerId && live.turn === steerTurn && !live.turn.ended) {
+      // A notice can temporarily suspend an owner turn. A direct steer resumes it
+      // only when the opening itself was personal, never for an unattended wake.
+      const opening = live.turn.entryId && live.thread.byId[live.turn.entryId]
+      if (!live.userTurn && !fromWaiting && !live.channelTurn && !live.turn.interSession &&
+          opening && opening.kind === 'user' && !opening.channel && !opening.kettu &&
+          !opening.from && !opening.approval && !opening.shown &&
+          !isExternalBotSource(live.record.bot?.sourceKind)) {
+        live.userTurn = true
+        this.deps.onUserPrompt?.(live.id)
+      }
       live.turn.ownerSteerId = ownerId
-      live.botSegment?.acknowledge(ownerId)
+      this.acceptBotSegment(live, ownerId)
       live.botSegment?.invalidate()
     }
     this.keepOrigin(live, steered)
@@ -28444,6 +28984,7 @@ ${bounded}
     if (
       !isCompactCommand(next.content) &&
       isContextWindowFull(live.thread.session.usage) &&
+      !this.tryBotHandoffFirst(live, next) &&
       this.canAutoCompact(live)
     ) {
       if (dropped.length > 0) {
@@ -28578,6 +29119,17 @@ ${bounded}
     }
     if (live.record.origin === 'bot_main') this.deps.onBotTurnStarted?.(live.id)
     live.turn = turn
+    if (
+      live.record.origin === 'bot_work' &&
+      live.record.bot?.sourceKind === 'main' &&
+      live.record.bot.coordinated &&
+      harnessOf(live.record.agentId) === 'codex'
+    ) {
+      const root = workDir(live.record)
+      turn.botRoot = import('./bots/work-proof')
+        .then(({ observeBotTurnRoot }) => observeBotTurnRoot(root))
+        .catch(() => undefined)
+    }
     live.planProgressDirty = true
     live.cutNoticeId = null
     this.stopSuggesting(live.id)
@@ -30197,6 +30749,42 @@ ${bounded}
           await this.detachStale(live)
           if (cancelledBeforePrompt()) return
         }
+        if (
+          !attempt &&
+          live.record.origin === 'bot_main' &&
+          live.userTurn &&
+          !live.channelTurn &&
+          !turn.autoCompact &&
+          !turn.interSession &&
+          !turn.byAgent
+        ) {
+          const recover =
+            isContextWindowFull(live.thread.session.usage) &&
+            !isCompactCommand(turn.content) &&
+            this.tryBotHandoffFirst(live) &&
+            this.canAutoCompact(live)
+          await this.startBotSegment(live, turn)
+          if (cancelledBeforePrompt()) return
+          if (recover && isContextWindowFull(live.thread.session.usage)) {
+            // A missing or invalidated candidate (or an unsuccessful renewal) must
+            // fall back before any owner input reaches the overfull connection.
+            this.startAutoCompact(
+              live,
+              {
+                replay: {
+                  content: turn.content,
+                  written: turn.written,
+                  entryId: turn.entryId,
+                  portId: turn.portId,
+                  interSession: false,
+                  userTurn: true,
+                },
+              },
+              turn,
+            )
+            return
+          }
+        }
         const hadConnectionBeforeConnect = live.connection !== null
         connection = await this.connect(
           live,
@@ -30302,9 +30890,10 @@ ${bounded}
           }
         }
         const carry = live.record.carry
-        const carried = carry
-          ? await this.withCarried(live, connection, carry, resolved.wire, turn.entryId)
-          : resolved.wire
+        const carried =
+          carry && carry.entryId !== BOT_SEGMENT_CARRY_ID
+            ? await this.withCarried(live, connection, carry, resolved.wire, turn.entryId)
+            : resolved.wire
         if (cancelledBeforePrompt()) return
         // A slash command must open the prompt to be one, so what goes ahead waits for the next.
         const slash = opensWithSlash(resolved.wire)
@@ -30336,13 +30925,13 @@ ${bounded}
           live.userTurn &&
           !live.channelTurn
         ) {
-          const botOwnerScope = this.botSegmentStamp(live)
+          const botOwnerScope = this.botSegmentStamp(live, '')
           const context = await this.ownerContext(live, opening.id, opening.content)
           if (cancelledBeforePrompt()) return
           if (
             botOwnerScope &&
             !opening.botOwnerScope &&
-            this.botSegmentStamp(live) === botOwnerScope
+            this.botSegmentStamp(live, '') === botOwnerScope
           ) {
             this.emit(live, [{ op: 'entry.update', id: opening.id, changes: { botOwnerScope } }])
           }
@@ -30461,7 +31050,7 @@ ${bounded}
           if (reportId && isTurnStale()) return
           this.emit(live, [{ op: 'entry.update', id: entryId, changes: { agentRef: ref } }])
           if (reportId) this.noteBotReport(live, reportId, 'delivered')
-          if (!isTurnStale()) live.botSegment?.acknowledge(entryId)
+          if (!isTurnStale()) this.acceptBotSegment(live, entryId)
         }
         let triggerStall: (() => void) | null = null
         const stalledPromise =
@@ -30614,7 +31203,7 @@ ${bounded}
           return
         }
         if (entryId && !isTurnStale() && result.stopReason === 'end_turn')
-          live.botSegment?.acknowledge(entryId)
+          this.acceptBotSegment(live, entryId)
         if (reportId && !isTurnStale()) {
           const reviewed =
             !turn.cancelRequested &&
@@ -30863,7 +31452,11 @@ ${bounded}
   }
 
   /** Starts a Tutti-initiated `/compact` turn to recover from context overflow. */
-  private startAutoCompact(live: Live, options: NonNullable<Turn['autoCompact']> = {}): void {
+  private startAutoCompact(
+    live: Live,
+    options: NonNullable<Turn['autoCompact']> = {},
+    unsent?: Turn,
+  ): void {
     const stamp = this.botSegmentStamp(live)
     const source = stamp && this.botSegmentSource(live, stamp)
     if (source) {
@@ -30875,16 +31468,13 @@ ${bounded}
     live.used = true
     live.userTurn = false
     live.channelTurn = false
-    const now = this.now()
-    const turn = this.openTurn(
-      live,
-      now,
-      [{ type: 'text', text: '/compact' }],
-      null,
-      null,
-      false,
-      false,
-    )
+    const content: UserContent[] = [{ type: 'text', text: '/compact' }]
+    const turn = unsent ?? this.openTurn(live, this.now(), content, null, null, false, false)
+    if (unsent) {
+      turn.content = turn.written = content
+      turn.portId = turn.entryId = null
+      live.sender = null
+    }
     turn.autoCompact = options
     void this.runTurn(live, turn)
   }
@@ -31237,6 +31827,14 @@ ${bounded}
     reply: string | null,
     changed: number,
   ): void {
+    const bot = live.record.bot
+    if (
+      stopReason === 'end_turn' &&
+      bot?.role === 'work' &&
+      bot.requestId &&
+      this.deps.reportsToChair?.(bot.requestId)
+    )
+      return
     const text = reply ?? turnEndText(stopReason)
     const soundScenario: NotificationSoundScenario | undefined =
       live.record.origin === 'bot_main' || live.record.origin === 'bot_work'
@@ -32658,7 +33256,13 @@ ${bounded}
         (userFirst || !hasInterSession) &&
         hasQueue &&
         isCompactCommand(live.thread.session.queue[0]!.content)
-      if (nextIsCompact) {
+      const ownerHandoff =
+        !wasManualCompact &&
+        stopReason === 'end_turn' &&
+        hasQueue &&
+        (userFirst || !hasInterSession) &&
+        this.tryBotHandoffFirst(live, live.thread.session.queue[0]!)
+      if (nextIsCompact || ownerHandoff) {
         const next = () => this.drainQueue(live, chosen)
         if (!this.applyPendingSwitchAfterTurn(live, next)) next()
       } else if (!wasManualCompact && (hasInterSession || hasQueue) && this.canAutoCompact(live)) {
@@ -34400,7 +35004,11 @@ ${bounded}
   }
 
   /** End only the requesting foreground turn. Never use the Stop fallback to force a wait. */
-  async parkBotTurn(sessionId: string, prepared?: Promise<void>): Promise<void> {
+  async parkBotTurn(
+    sessionId: string,
+    prepared?: Promise<void>,
+    wake?: { reportId: string; sleepId: string },
+  ): Promise<void> {
     const live = this.live.get(sessionId)
     const turn = live?.turn
     const connection = live?.connection
@@ -34426,44 +35034,49 @@ ${bounded}
     )
     try {
       void connection
-        .parkBotTurn(live.record.acpSessionId, (callId) => {
-          if (
-            live.turn !== turn ||
-            live.connection !== connection ||
-            turn.ended ||
-            turn.cancelRequested ||
-            turn.botWait ||
-            turn.byAgent ||
-            !turn.promptDispatched ||
-            live.closing ||
-            live.removing ||
-            live.channelTurn ||
-            live.record.origin !== 'bot_main' ||
-            isExternalBotSource(live.record.bot?.sourceKind) ||
-            !this.deps.botWorkWaiting?.(sessionId) ||
-            live.thread.session.status !== 'running' ||
-            live.thread.session.queue.length ||
-            live.pendingInterSession.length ||
-            live.deliveringInterSession ||
-            live.autoSteering ||
-            this.blockingWaitingCount(live) ||
-            this.backgroundWork(live) ||
-            live.titleWriting ||
-            this.titling.has(sessionId) ||
-            this.regeneratingTitles.has(sessionId) ||
-            this.sideRuns.has(sessionId) ||
-            this.sideQueues.has(sessionId)
-          ) {
-            throw new HostError(
-              'busy',
-              'This turn cannot safely wait. End the turn without retrying.',
-            )
-          }
-          wait.callId = callId
-          turn.botWait = wait
-          live.unreadSuggestTurnId = null
-          this.disarmSilentStall(turn)
-        })
+        .parkBotTurn(
+          live.record.acpSessionId,
+          (callId) => {
+            if (
+              live.turn !== turn ||
+              live.connection !== connection ||
+              turn.ended ||
+              turn.cancelRequested ||
+              turn.botWait ||
+              turn.byAgent ||
+              !turn.promptDispatched ||
+              live.closing ||
+              live.removing ||
+              live.channelTurn ||
+              live.record.origin !== 'bot_main' ||
+              isExternalBotSource(live.record.bot?.sourceKind) ||
+              live.thread.session.status !== 'running' ||
+              live.thread.session.queue.length ||
+              (wake
+                ? !this.canWakeForReport(live, wake.reportId, wake.sleepId)
+                : !this.deps.botWorkWaiting?.(sessionId) || live.pendingInterSession.length > 0) ||
+              live.deliveringInterSession ||
+              live.autoSteering ||
+              this.blockingWaitingCount(live) ||
+              this.backgroundWork(live) ||
+              live.titleWriting ||
+              this.titling.has(sessionId) ||
+              this.regeneratingTitles.has(sessionId) ||
+              this.sideRuns.has(sessionId) ||
+              this.sideQueues.has(sessionId)
+            ) {
+              throw new HostError(
+                'busy',
+                'This turn cannot safely wait. End the turn without retrying.',
+              )
+            }
+            wait.callId = callId
+            turn.botWait = wait
+            live.unreadSuggestTurnId = null
+            this.disarmSilentStall(turn)
+          },
+          wake?.sleepId,
+        )
         .catch(ended.reject)
       await ended.promise
       if (!turn.ended || turn.cancelRequested || !wait.confirmed)
@@ -40836,6 +41449,21 @@ ${bounded}
     return 'injected'
   }
 
+  private canWakeForReport(live: Live, reportId: string, sleepId: string): boolean {
+    const opening = live.turn?.ownerSteerId ?? live.turn?.entryId
+    return !!(
+      opening &&
+      live.userTurn &&
+      !live.replaying &&
+      this.isOwnerDirectBotMain(live.id) &&
+      live.interruptibleWaits.size === 1 &&
+      live.interruptibleWaits.has('sleep:' + sleepId) &&
+      live.pendingInterSession[0]?.id === reportId &&
+      this.canWakeInterruptible(live) &&
+      this.deps.botReport?.(live.id, reportId)?.opening === opening
+    )
+  }
+
   /** Flushes pending inter-session reports/messages via idle turn start or live steering. */
   private async flushInterSession(live: Live): Promise<void> {
     if (this.deps.workflowQuiet?.(live.id)) return
@@ -40864,8 +41492,27 @@ ${bounded}
     if (this.drainInterSessionSync(live)) return
     if (!this.canSteerInterSession(live)) return
     const batch = this.takeInterSessionBatch(live)
-    // A Bot's message never joins the user's turn; it waits for a turn of its own.
-    if (batch.length === 0 || batch[0]!.from?.bot || isBotReportId(batch[0]!.id)) return
+    // Reports keep their own turn. A coordinator sleeping on this work may yield to its report.
+    const first = batch[0]
+    if (!first) return
+    if (isBotReportId(first.id)) {
+      const wait = live.interruptibleWaits.values().next().value
+      if (
+        wait?.startsWith('sleep:') &&
+        !live.turn?.botWait &&
+        live.connection instanceof CodexConnection
+      ) {
+        const sleepId = wait.slice('sleep:'.length)
+        if (this.canWakeForReport(live, first.id, sleepId)) {
+          // If the turn changes, leave the durable receipt queued for normal delivery.
+          await this.parkBotTurn(live.id, undefined, { reportId: first.id, sleepId }).catch(
+            () => {},
+          )
+        }
+      }
+      return
+    }
+    if (first.from?.bot) return
     live.deliveringInterSession = true
     let outcome: 'injected' | 'promptRequired' = 'promptRequired'
     try {
@@ -44718,7 +45365,7 @@ function routineStartCancelled(): Error {
 }
 
 /** Whether a prompt starts with `/` so nothing may be prepended ahead of it. */
-function opensWithSlash(wire: readonly PromptBlock[]): boolean {
+function opensWithSlash(wire: readonly (PromptBlock | UserContent)[]): boolean {
   const first = wire[0]
   return first?.type === 'text' && first.text.startsWith('/')
 }

@@ -410,7 +410,7 @@ export function queryProtectedEntryControl(
   for (const surface of registeredSurfaces) {
     const anchor = surface.placeholder
     if (anchor) {
-      if (anchor.closest('[inert], [data-base-ui-inert]')) continue
+      if (isPlaceholderSuppressed(anchor)) continue
       const matchesEntry =
         anchor.matches(entrySelector) ||
         anchor.closest(entrySelector) !== null ||
@@ -420,7 +420,12 @@ export function queryProtectedEntryControl(
       continue
     }
     const found = surface.shadowRoot.querySelector<HTMLElement>(controlSelector)
-    if (found && !found.closest('[inert]')) return found
+    if (
+      found &&
+      !isPlaceholderSuppressed(found) &&
+      found.checkVisibility({ visibilityProperty: true })
+    )
+      return found
   }
   return null
 }
@@ -500,7 +505,11 @@ export function findScrollableAncestor(element: HTMLElement | null): HTMLElement
 
 export function isPlaceholderSuppressed(element: HTMLElement): boolean {
   if (!element.isConnected) return true
-  if (element.closest('[inert], [data-base-ui-inert], [data-closed], [aria-hidden="true"]')) {
+  if (
+    element.closest(
+      '[inert], [data-covered], [data-base-ui-inert], [data-closed], [aria-hidden="true"]',
+    )
+  ) {
     return true
   }
   return false

@@ -13,6 +13,7 @@ import { cn } from '@renderer/lib/utils'
 import { useBotsStore } from '@renderer/stores/bots'
 import { openBot, openSession } from '@renderer/stores/view'
 import { useEntry, useEntryAnimation } from '../use-thread'
+import { BotAddressReply } from './collaboration'
 import { HandoffSentCard } from './handoff-cards'
 
 function dispatchBadgeTone(status: BotRequestStatus): string {
@@ -49,6 +50,7 @@ export const BotHandoffEntry = memo(function BotHandoffEntry({
   )
 
   if (!entry) return null
+  if (entry.address) return <BotAddressReply sessionId={sessionId} entry={entry} />
   if (entry.title) {
     return <HandoffSentCard entry={{ ...entry, title: entry.title }} className={animation} />
   }

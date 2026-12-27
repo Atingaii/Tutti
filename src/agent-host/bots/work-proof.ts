@@ -364,23 +364,101 @@ async function gitRoot(root: string) {
   return { common: await canonical(common), dir: await canonical(dir), head }
 }
 
+// A later command can recreate mount points. Keep the names private and never
+// accept a different list of files as a timestamp-only change to the root.
+async function commandDirectory(root: string, folder: Stats, since?: number) {
+  const entries: string[] = []
+  const deadline = Date.now() + 1500
+  let count = 0
+  for await (const entry of await opendir(root)) {
+    if (++count > MAX_FILES || entry.name.includes('\ufffd') || Date.now() > deadline) return
+    if (entry.isDirectory() && since !== undefined) {
+      const child = path.join(root, entry.name)
+      const before = await lstat(child)
+      if (!before.isDirectory()) return
+      // Only an empty mount created during this turn may disappear.
+      if (before.birthtimeMs >= since) {
+        const dir = await opendir(child)
+        try {
+          if (!(await dir.read())) {
+            if (stamp(await lstat(child)) !== stamp(before)) return
+            continue
+          }
+        } finally {
+          await dir.close()
+        }
+      }
+    }
+    entries.push((entry.isDirectory() ? 'd' : entry.isFile() ? 'f' : 'x') + entry.name)
+  }
+  if (stamp(await lstat(root)) !== stamp(folder)) return
+  return digest(JSON.stringify([folder.dev, folder.ino, folder.mode, entries.sort()]))
+}
+
+export interface BotTurnRoot {
+  root: string
+  directory: string
+  observedAt: number
+}
+
+export async function observeBotTurnRoot(root: string): Promise<BotTurnRoot | undefined> {
+  if (!path.isAbsolute(root)) return
+  const folder = await lstat(root)
+  if (!folder.isDirectory() || !samePath(root, await canonical(root), platform)) return
+  const directory = await commandDirectory(root, folder)
+  if (directory) return { root, directory, observedAt: Date.now() }
+}
+
+export async function recordBotCommandRoot(
+  root: string,
+  tool: ToolEntry,
+  since?: number,
+  initial?: BotTurnRoot,
+) {
+  const facts = tool.execution
+  const input = directCommand(tool)
+  if (
+    !input ||
+    !/^(?:node +--test|(?:pnpm +(?:exec +)?|npx +)?vitest +run|(?:python3? +-m +)?pytest) /.test(
+      input,
+    ) ||
+    !facts?.startedAt ||
+    facts.conflict ||
+    facts.directory ||
+    !samePath(root, facts.cwd, platform) ||
+    !path.isAbsolute(root) ||
+    (tool.status !== 'in_progress' && tool.status !== 'completed' && tool.status !== 'failed')
+  )
+    return
+  const folder = await lstat(root)
+  if (!folder.isDirectory() || !samePath(root, await canonical(root), platform)) return
+  if (Math.max(folder.mtimeMs, folder.ctimeMs) <= facts.startedAt) {
+    const directory = await commandDirectory(root, folder, since).catch(() => undefined)
+    if (directory) return directory
+  }
+  // The provider can report the start after its temporary mounts are already gone.
+  // The turn snapshot must still agree with the rechecked directory and all file stamps.
+  if (initial?.root === root && initial.observedAt < facts.startedAt) return initial.directory
+}
+
 async function workspace(
   root: string,
   project: string,
   branch: string | undefined,
   documents: Set<string>,
+  earliestObserved: number,
 ) {
   const files = new Map<string, string>()
   const paths = new Set<string>()
   const metadata = new Map<string, string | null>()
   const hash = createHash('sha256')
-  let latest = 0
+  let latestEntry = 0
   let bytes = 0
   const deadline = Date.now() + 10000
   function record(file: string, stat: Stats | null) {
     if (Date.now() > deadline || metadata.size >= MAX_FILES) throw new Error('Snapshot limit')
     metadata.set(file, stat ? stamp(stat) : null)
-    if (stat) latest = Math.max(latest, stat.mtimeMs, stat.ctimeMs)
+    if (stat && file !== root) latestEntry = Math.max(latestEntry, stat.mtimeMs, stat.ctimeMs)
   }
   async function inspect(file: string) {
     if (metadata.has(file)) return
@@ -424,6 +502,8 @@ async function workspace(
   const folder = await lstat(root)
   if (!folder.isDirectory() || !samePath(root, await canonical(root), platform)) return null
   record(root, folder)
+  const latestRoot = Math.max(folder.mtimeMs, folder.ctimeMs)
+  const directory = latestRoot > earliestObserved ? await commandDirectory(root, folder) : undefined
   const dotGit = await statIfPresent(path.join(root, '.git'))
   let prefix = 'snapshot'
   if (dotGit) {
@@ -523,10 +603,28 @@ async function workspace(
     const now = await statIfPresent(file)
     if (Date.now() > deadline || before !== (now ? stamp(now) : null)) return null
   }
-  return { version: prefix + ':' + hash.digest('hex'), latest, files, paths }
+  const latest = Math.max(latestEntry, latestRoot)
+  return {
+    version: prefix + ':' + hash.digest('hex'),
+    latest,
+    latestEntry,
+    directory,
+    files,
+    paths,
+  }
 }
 
 function outputOf(tool: ToolEntry): string | null {
+  const read = tool.execution?.numberedRead
+  if (read !== undefined) {
+    return tool.toolKind === 'read' &&
+      !tool.content.length &&
+      tool.execution?.startedAt !== undefined &&
+      tool.execution.exitCode === 0 &&
+      /^[0-9a-f]{64}$/.test(read)
+      ? read
+      : null
+  }
   const item = tool.content[0]
   if (
     tool.content.length !== 1 ||
@@ -644,8 +742,9 @@ function command(tool: ToolEntry, output: string, root: string, files: Set<strin
     }
     count = vitestCount(summary[2], failed) ?? 0
     runner = 'Vitest'
-  } else if (cmd === 'node --test') {
-    if (!absolute || roots.length || !/\.[cm]?[jt]s$/.test(name)) return null
+  } else if (/^node --test(?: --(?:experimental-)?test-isolation=none)?$/.test(cmd)) {
+    if (index !== args.length || !absolute || roots.length || !/\.[cm]?[jt]s$/.test(name))
+      return null
     const rows = [
       ...text.matchAll(
         /^([#ℹ]) tests (\d+)\n\1 suites \d+\n\1 pass (\d+)\n\1 fail (\d+)\n\1 cancelled 0\n\1 skipped 0\n\1 todo 0\n\1 duration_ms [\d.]+$/gm,
@@ -653,7 +752,8 @@ function command(tool: ToolEntry, output: string, root: string, files: Set<strin
     ]
     if (rows.length !== 1 || (!failed && !text.endsWith(rows[0][0]))) return null
     const [, format, total, passes, failures] = rows[0]
-    const records = format === '#' ? /^(not )?ok \d+ - .+$/gm : /^[ \t]*([✔✖]) .+ \([\d.]+ms\)$/gm
+    const records =
+      format === '#' ? /^(not )?ok \d+ - (.+)$/gm : /^[ \t]*([✔✖]) (.+) \([\d.]+ms\)$/gm
     const results = [...text.slice(0, rows[0].index).matchAll(records)]
     count = Number(total)
     if (
@@ -662,6 +762,10 @@ function command(tool: ToolEntry, output: string, root: string, files: Set<strin
       results.length !== count ||
       results.filter((row) => row[1] === 'not ' || row[1] === '✖').length !== Number(failures)
     )
+      return null
+    // Node also reports a single file as a passing test when it saw no registered cases.
+    const title = results[0]?.[2]
+    if (!failed && count === 1 && title && samePath(path.resolve(root, title), file, platform))
       return null
     runner = 'Node'
   } else if (/^(?:python3? -m )?pytest(?: -q)?$/.test(cmd)) {
@@ -721,6 +825,12 @@ function documentLabel(
 ): string | null {
   if (!content || tool.status !== 'completed') return null
   const lines = content.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
+  if (tool.execution?.numberedRead !== undefined) {
+    if (!lines.some((line) => line.trim())) return null
+    const rows = lines.map((line, i) => i + 1 + '\t' + line).join('\n')
+    if (rows.length > TOOL_OUTPUT_LIMIT || digest(rows) !== output) return null
+    return `Document ${targetName(root, file)} lines 1-${lines.length}`
+  }
   const seen = output.split('\n')
   let start = tool.locations[0]?.line ?? 1
   let separator = '\t'
@@ -882,11 +992,19 @@ export async function readBotProof(
       source.root,
     )
     const documents = new Set<string>()
-    for (const { tool } of candidates) {
+    let earliestObserved = Infinity
+    for (const { tool, at } of candidates) {
+      if (tool.execution?.directory) earliestObserved = Math.min(earliestObserved, at)
       const file = documentPath(source.root, tool)
       if (file) documents.add(file)
     }
-    const tree = await workspace(source.root, await canonical(project), source.branch, documents)
+    const tree = await workspace(
+      source.root,
+      await canonical(project),
+      source.branch,
+      documents,
+      earliestObserved,
+    )
     if (!tree || !isDeepStrictEqual(source, target(sessions, query, callerId))) return null
     const { version } = tree
     const missingStart =
@@ -896,8 +1014,13 @@ export async function readBotProof(
       )
     const evidence: BotEvidence[] = []
     for (const { tool, promptId, at, output } of candidates) {
-      if (tree.latest > at) continue
       const file = documentPath(source.root, tool)
+      if (tree.latest > at) {
+        if (tree.latest > source.ended || tree.latestEntry > at) continue
+        const observed = tool.execution?.directory
+        if (file ? !tool.execution?.numberedRead : !observed || observed !== tree.directory)
+          continue
+      }
       const label = file
         ? documentLabel(tool, output, source.root, file, tree.files.get(file))
         : tool.toolKind === 'execute'

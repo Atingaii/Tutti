@@ -9,6 +9,7 @@ import {
   fastTier,
   findModel,
   initialServiceTier,
+  launchEffortLevels,
   modelSpeedTiers,
   peerSpeedOptionId,
   resolveCrossSpeedOption,
@@ -116,6 +117,31 @@ function baseSettings(model: string, serviceTier: string | null = null): Setting
 }
 
 describe('codex speed tiers config', () => {
+  it("adds Codex's own modes to the levels a provider lists, not to the user's (#11973)", () => {
+    const own = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
+    const astra: Model = {
+      ...MODELS[0]!,
+      id: 'gpt-6.3-astra',
+      model: 'gpt-6.3-astra',
+      supportedReasoningEfforts: own.map((level) => ({ reasoningEffort: level, description: '' })),
+    }
+    const levels = (effortLevels: string[], model = astra.id, listedLevels = true) =>
+      launchEffortLevels(
+        {
+          effortLevels,
+          codexThreadConfig: { modelProvider: 'kettu_p', model, config: {}, listedLevels },
+        },
+        [...MODELS, astra],
+      )
+    expect(levels(['low', 'high', 'max'])).toEqual(['low', 'high', 'max', 'ultra', 'persistent'])
+    expect(levels(own)).toEqual(own)
+    // They stand above max, Codex has them for its own models only, and the user's list is final.
+    expect(levels(['low', 'high'])).toEqual(['low', 'high'])
+    expect(levels(['low', 'max'], 'glm-5.4')).toEqual(['low', 'max'])
+    expect(levels(['low', 'max'], astra.id, false)).toEqual(['low', 'max'])
+    expect(launchEffortLevels(undefined, [astra])).toBeUndefined()
+  })
+
   it('reads all non-standard speed tiers from serviceTiers and falls back to additionalSpeedTiers', () => {
     expect(modelSpeedTiers(MULTI_TIER_MODEL)).toEqual([
       { id: 'priority', name: 'Fast', description: '2x speed, increased usage' },

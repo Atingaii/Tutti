@@ -1,7 +1,6 @@
 import { cardsChanged } from '@renderer/stores/market-cards'
 import type { HostEvent } from '@shared/agent-host'
 import type { AgentId } from '@shared/agents'
-import { botChats } from '@shared/bots'
 import { FrontSessionsTracker } from '@shared/front-sessions'
 import { hostDisplayName, type HostStatus } from '@shared/remote/hosts'
 import {
@@ -117,7 +116,13 @@ import { loadPluginRefs } from '@renderer/stores/plugin-refs'
 import { memoryChanged } from '@renderer/stores/memory'
 import { findProjectForSession, projectFolders, useProjectsStore } from '@renderer/stores/projects'
 import { sessionFolder } from '@renderer/lib/session-folder'
-import { botsHostClosed, botsHostOpened, followBotHosts, useBotsStore } from '@renderer/stores/bots'
+import {
+  botsHostClosed,
+  botsHostOpened,
+  followBotHosts,
+  useBotsStore,
+  shownBotChatSession,
+} from '@renderer/stores/bots'
 import { routinesHostClosed, routinesHostOpened, useRoutinesStore } from '@renderer/stores/routines'
 import { useIdleReleaseStore } from '@renderer/stores/idle-release'
 import { useProtocolBridgeStore } from '@renderer/stores/protocol-bridge'
@@ -644,6 +649,7 @@ const frontSessions = new FrontSessionsTracker()
 let shownBot: string | null | undefined = undefined
 /** The chat session told last as the shown Bot's, null being its main chat. */
 let shownBotChat: string | null = null
+let botVisit = 0
 /** The host told last which of its Bots is shown, null being this computer. */
 let shownBotHost: string | null = null
 // 主窗口处于隐藏、最小化或应用隐藏态时页面仍保活，但不上报前台查看的会话，直到恢复可见。
@@ -662,12 +668,7 @@ function visibleFrontSessionIds(): string[] {
   const activeBotId = shownBotId(state)
   const botsState = useBotsStore.getState()
   const activeBot = activeBotId ? botsState.byId[activeBotId] : undefined
-  const shownChat = activeBot
-    ? botChats(activeBot).find(
-        (chat) => !chat.archived && chat.id === botsState.chatShown?.[activeBot.id],
-      )
-    : undefined
-  const botMainSessionId = (shownChat ? shownChat.sessionId : activeBot?.mainSessionId) ?? null
+  const botMainSessionId = activeBot ? shownBotChatSession(activeBot.id) : null
   const layoutShown = shownLayoutSessions(state)
   return botMainSessionId && !layoutShown.includes(botMainSessionId)
     ? [...layoutShown, botMainSessionId]
@@ -685,12 +686,7 @@ function showFront(again = false): void {
   const botsState = useBotsStore.getState()
   const activeBot = activeBotId ? botsState.byId[activeBotId] : undefined
   // The Bot's page shows one of its chats, the main one unless another was picked.
-  const shownChat = activeBot
-    ? botChats(activeBot).find(
-        (chat) => !chat.archived && chat.id === botsState.chatShown?.[activeBot.id],
-      )
-    : undefined
-  const botMainSessionId = (shownChat ? shownChat.sessionId : activeBot?.mainSessionId) ?? null
+  const botMainSessionId = activeBot ? shownBotChatSession(activeBot.id) : null
   const botHome =
     activeBotId === null ? shownBotHost : (botsState.homes?.[activeBotId] ?? botHost(activeBotId))
   if (
@@ -751,8 +747,12 @@ function showFront(again = false): void {
     shownChatUnread ||
     again
   ) {
+    const entered =
+      activeBotId !== shownBot || botMainSessionId !== shownBotChat || botHome !== shownBotHost
+    const visit = entered ? ++botVisit : botVisit
     shownBot = activeBotId
     shownBotChat = botMainSessionId
+    if (entered && botsState.returnChanges) useBotsStore.setState({ returnChanges: undefined })
     if (activeBotId !== null) {
       botsState.clearUnreadLocal(activeBotId)
     }
@@ -773,8 +773,21 @@ function showFront(again = false): void {
       'bots.show',
       activeBotId !== null && botMainSessionId !== null
         ? { botId: activeBotId, chatSessionId: botMainSessionId }
-        : { botId: activeBotId },
-    ).catch(() => {})
+        : { botId: state.main.kind === 'bot' && state.main.roomId ? null : activeBotId },
+    )
+      .then((changes) => {
+        if (
+          changes &&
+          visit === botVisit &&
+          changes.sessionId === shownBotChat &&
+          Array.isArray(changes.requestIds) &&
+          Array.isArray(changes.botIds) &&
+          Array.isArray(changes.handoffIds) &&
+          Array.isArray(changes.roomIds)
+        )
+          useBotsStore.setState({ returnChanges: changes })
+      })
+      .catch(() => {})
   }
 }
 

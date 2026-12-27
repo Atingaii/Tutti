@@ -1840,7 +1840,20 @@ async function start(): Promise<void> {
       const wantsBridge = agentHost.wantsHostBridgeEvents
       if (!wantsBot && !wantsBridge) return
       const typed = event as HostEvent
-      if (typed?.type === 'session.summary') {
+      if (
+        typed?.type === 'bot.request' &&
+        wantsBot &&
+        typed.request.source.kind === 'handoff' &&
+        typed.request.source.messageId?.startsWith('ho-')
+      ) {
+        agentHost.pushBotRemoteEvent({
+          kind: 'peer_update',
+          hostId,
+          botId: typed.request.botId,
+          handoffId: typed.request.source.addressTurns?.at(-1) ?? typed.request.source.messageId,
+          requestId: typed.request.id,
+        })
+      } else if (typed?.type === 'session.summary') {
         const s = typed.summary
         if (wantsBot) {
           agentHost.pushBotRemoteEvent(botRemoteSessionUpdateEvent(hostId, s))
@@ -1894,6 +1907,7 @@ async function start(): Promise<void> {
   botRemoteHandler = async (call: BotRemoteCall): Promise<BotRemoteAnswer> => {
     return handleBotRemoteCall({
       call,
+      devices: remoteHost.devices,
       hosts: remoteHost.hosts ?? [],
       openHostIds: new Set(hostSessions.openHosts()),
       getAccountContext: async () => {

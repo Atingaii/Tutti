@@ -1800,7 +1800,7 @@ button.k-u-legend__item:hover {
   letter-spacing: -0.02em;
   color: var(--strong);
 }
-.k-u-bd__sum > span + span {
+.k-u-bd__sum > span:where(:last-child) {
   margin-top: 6px;
   color: var(--text);
 }

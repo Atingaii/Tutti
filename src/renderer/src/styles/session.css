@@ -954,58 +954,53 @@
 .ui-tcc-group[data-open] > .ui-tcc-group__top > .ui-tcc__trail {
   display: none;
 }
-.ks-gen-gallery-wrap {
-  container-type: inline-size;
-}
 .ks-gen-gallery {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
-  align-items: start;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.ks-gen-gallery[data-single] {
-  display: block;
+.ks-gen-row {
+  display: flex;
+  gap: var(--space-2);
 }
-.ks-gen-gallery[data-single] .ks-gen-failure {
-  padding: var(--space-3) var(--space-4);
+.ks-gen-tile {
+  position: relative;
+  flex-basis: 0;
+  min-width: 0;
+  container-type: size;
+}
+.ks-gen-more {
+  position: absolute;
+  inset: 0;
+  background: var(--media-badge);
+  color: var(--media-foreground);
+  border-radius: var(--radius-code);
+  cursor: pointer;
+}
+.ks-gen-more:hover {
+  text-decoration: underline;
+}
+.ks-gen-failure {
   gap: var(--space-1);
+  overflow-wrap: anywhere;
 }
-.ks-gen-gallery:not([data-single]) {
-  grid-auto-rows: min(7rem, 28cqw);
-  align-items: stretch;
-}
-.ks-gen-gallery[data-waiting] {
-  grid-auto-rows: 1fr;
-}
-.ks-gen-gallery[data-waiting] > [role='status'] {
-  width: 100%;
-  max-height: 7rem;
-}
-.ks-gen-gallery:not([data-single]) .ks-gen-local {
+.ks-gen-local {
   display: grid;
   place-items: center;
   overflow: hidden;
   border-radius: var(--radius-code);
   background: var(--bg-subtle);
 }
-.ks-gen-gallery:not([data-single]) .ks-gen-local > span:has(> button[data-viewer-key]) {
+.ks-gen-local > span:has(> button[data-viewer-key]) {
   max-height: 100%;
   margin: 0;
 }
-.ks-gen-gallery:not([data-single]) .ks-gen-local button[data-viewer-key] {
+.ks-gen-local button[data-viewer-key] {
   min-height: 0;
 }
-.ks-gen-gallery:not([data-single]) .ks-gen-local img {
+.ks-gen-local img {
   object-fit: contain;
   max-height: 100%;
-}
-@container (min-width: 26rem) {
-  .ks-gen-gallery[data-count='3'] {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .ks-gen-gallery[data-count='4'] {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
 }
 .ks-tool-note {
   color: var(--thread-muted);

@@ -121,6 +121,8 @@ import {
 } from './cross-host-delegation'
 import { canOfferDelegation, isDelegatableAgentStatus, setDraftDelegateTarget } from './delegation'
 import { formatPromptReferences, formatPromptMentions } from './prompt-references'
+import { sendAddress } from './bot-address'
+import { draftAddress } from './drafts'
 import { artifactCommentBlocks, draftQuotes, serializeComposerQuotes } from './draft-quotes'
 import { mentionSurfacesOf } from './mention-surfaces'
 import { OptionMenu } from './control-row'
@@ -277,6 +279,7 @@ export const Composer = memo(function Composer({
       model ?? { id: provider.model },
       typeof pick === 'string' ? pick : null,
       provider.protocol,
+      pendingEntry?.levels[provider.model]?.choices?.map((choice) => choice.value),
     )
     const effort =
       pick === undefined
@@ -622,6 +625,7 @@ export const Composer = memo(function Composer({
   const commands = useSlashCommands(hostId, builtin, session.commands)
   // Intercept `/swarm board` locally to open the Swarm pane without sending it to the model.
   const openSwarmBoardLocally = (): boolean => {
+    if (isBotMain && draftAddress(sessionId)) return false
     if (!swarmPaneAvailable) return false
     const raw = box.editor.current?.text() ?? box.source.text
     if (!isSwarmBoardCommand(raw)) return false
@@ -635,6 +639,7 @@ export const Composer = memo(function Composer({
     return true
   }
   const askBeside = (): boolean => {
+    if (isBotMain && draftAddress(sessionId)) return false
     if (!sideOn) return false
     const raw = box.editor.current?.text() ?? box.source.text
     const question = sideQuestionOf(serializeComposerQuotes(raw, draftQuotes(sessionId)))
@@ -926,6 +931,10 @@ export const Composer = memo(function Composer({
       return
     }
     if (askBeside()) return
+    if (isBotMain && draftAddress(sessionId)) {
+      if (now.canSend || now.canQueue) queue(false)
+      return
+    }
     if (handoffToBot()) return
     if (handoffStaged && now.canSend) {
       void handOver()?.catch((reason: unknown) => setConfigError(errorMessage(reason)))
@@ -1430,6 +1439,16 @@ export const Composer = memo(function Composer({
 
   /** With `shown`, the session is free, so the message shows in the thread as it goes. */
   const queue = (steer: boolean, shown = false) => {
+    if (isBotMain && draftAddress(sessionId)) {
+      if (commentsOf(sessionId).length || selection || handoffStaged || browserAnnotations.length) {
+        box.setError(tBots('rooms.blockedDraft'))
+        return
+      }
+      const { taken, content } = takeContent()
+      if (taken.address)
+        void sendAddress(ownBot, botChat, taken.address, content).catch(box.restore(taken))
+      return
+    }
     const { taken, sent, content, commentIds, summary } = takeContent()
     const trackedId = trackComposerSend(sessionId, {
       taken,

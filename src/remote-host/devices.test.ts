@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { deviceId } from '@shared/remote/device'
+import { deviceId, parsePortDevice } from '@shared/remote/device'
 import { generateKeyPair } from '@shared/remote/noise'
 import { DeviceStore } from './devices'
 
@@ -20,6 +20,33 @@ async function folder(): Promise<string> {
 }
 
 describe("a paired device's account", () => {
+  it('keeps workspace routing separate from manual pairing and the authenticated device id', async () => {
+    const workspace = DeviceStore.workspace()
+    const local = await DeviceStore.load(await folder(), log)
+    const device = {
+      publicKey: Buffer.from((await generateKeyPair()).publicKey).toString('base64'),
+      name: 'Peer',
+      kind: 'daemon',
+      platform: 'linux',
+      model: '',
+      workspaceHostId: '1'.repeat(32),
+    }
+    const added = await workspace.add(device, 'workspace')
+    expect(added?.id).not.toBe(device.workspaceHostId)
+    expect(parsePortDevice(added)).toMatchObject({
+      id: added?.id,
+      workspaceHostId: device.workspaceHostId,
+    })
+    expect(parsePortDevice({ ...added, workspaceHostId: 'invalid' })).not.toHaveProperty(
+      'workspaceHostId',
+    )
+    expect(await local.add(device)).not.toHaveProperty('workspaceHostId')
+    expect(await local.add(device, 'workspace')).toBeNull()
+    expect(await workspace.add({ ...device, kind: 'web' }, 'workspace')).not.toHaveProperty(
+      'workspaceHostId',
+    )
+  })
+
   it('reads as none from a file kept before accounts, and is kept as its hellos name it', async () => {
     const dir = await folder()
     const key = await generateKeyPair()

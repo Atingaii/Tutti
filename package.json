@@ -21,7 +21,7 @@
     "dev": "vite build -c vite.viewers.config.mts && electron-vite dev",
     "dev:web": "vite -c vite.web.config.mts",
     "dev:web:hosted": "vite build -c vite.viewers.config.mts && vite -c vite.web.config.mts --mode hosted",
-    "build:workspace": "TUTTI_DAEMON_BUILD_VERSION=0.1.134 vite build -c vite.daemon.config.mts && vite build -c vite.viewers.config.mts && TUTTI_DAEMON_BUILD_VERSION=0.1.134 vite build -c vite.web.config.mts --mode workspace",
+    "build:workspace": "TUTTI_DAEMON_BUILD_VERSION=0.1.135 vite build -c vite.daemon.config.mts && vite build -c vite.viewers.config.mts && TUTTI_DAEMON_BUILD_VERSION=0.1.135 vite build -c vite.web.config.mts --mode workspace",
     "build:web:hosted": "vite build -c vite.viewers.config.mts && vite build -c vite.web.config.mts --mode hosted",
     "dev:web:relay": "vite build -c vite.viewers.config.mts && vite -c vite.web.config.mts --mode relay",
     "build:web:relay": "vite build -c vite.viewers.config.mts && vite build -c vite.web.config.mts --mode relay",
@@ -189,6 +189,7 @@
       "node-pty"
     ],
     "patchedDependencies": {
+      "@dnd-kit/dom@0.5.1": "patches/@dnd-kit__dom@0.5.1.patch",
       "app-builder-lib@26.18.0": "patches/app-builder-lib@26.18.0.patch",
       "@pierre/theming@1.0.1": "patches/@pierre__theming@1.0.1.patch",
       "@electron/notarize@2.5.0": "patches/@electron__notarize@2.5.0.patch",

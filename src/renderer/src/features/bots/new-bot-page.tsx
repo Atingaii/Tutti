@@ -76,7 +76,13 @@ export default function NewBotPage({
   example,
   prefill = null,
   hostId: home = null,
+  invitation,
 }: {
+  invitation?: {
+    cancel: () => void
+    changeHome: (home: string | null) => void
+    created: (botId: string) => void
+  }
   example?: BotExampleId | null
   /** Draft fields filled in when opened from "Edit first" on a create_bot proposal card. */
   prefill?: BotPrefillDraft | null
@@ -195,6 +201,7 @@ export default function NewBotPage({
   )
 
   const leave = () => {
+    if (invitation) return invitation.cancel()
     if (prefill?.proposal && useViewStore.getState().history.back.length > 0) {
       back()
       return
@@ -239,7 +246,8 @@ export default function NewBotPage({
           createdBotId: bot.id,
         }).catch(() => undefined)
       }
-      openBot(bot.id)
+      if (invitation) invitation.created(bot.id)
+      else openBot(bot.id)
     } catch (error) {
       toast(errorMessage(error), undefined, { tone: 'warning' })
     } finally {
@@ -253,9 +261,9 @@ export default function NewBotPage({
   ]
 
   return (
-    <div className="kbn-page">
+    <div className={invitation ? 'kbn-page ui-as' : 'kbn-page'}>
       <BotSettingsStyles />
-      <TopBar>{null}</TopBar>
+      {!invitation && <TopBar>{null}</TopBar>}
       <div className="kbn-scroll">
         <form
           className="kbn tutti-sd"
@@ -357,7 +365,9 @@ export default function NewBotPage({
                     icon: h.id === null ? LaptopIcon : ComputerIcon,
                     checked: h.id === home,
                     onSelect: () => {
-                      if (h.id !== home) openBotEditor(null, { replace: true, hostId: h.id })
+                      if (h.id === home) return
+                      if (invitation) invitation.changeHome(h.id)
+                      else openBotEditor(null, { replace: true, hostId: h.id })
                     },
                   }))}
                   title={t('create.chooseHome')}

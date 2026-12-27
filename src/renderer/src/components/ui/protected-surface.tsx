@@ -61,7 +61,13 @@ function subscribeSuppression(listener: () => void): () => void {
     suppressionObserver.observe(document.documentElement, {
       attributes: true,
       subtree: true,
-      attributeFilter: ['inert', 'data-base-ui-inert', 'data-closed', 'aria-hidden'],
+      attributeFilter: [
+        'inert',
+        'data-covered',
+        'data-base-ui-inert',
+        'data-closed',
+        'aria-hidden',
+      ],
     })
   }
   return () => {

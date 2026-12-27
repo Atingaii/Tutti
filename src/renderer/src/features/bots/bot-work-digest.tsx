@@ -4,7 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { botDeliveryWaits } from '@shared/bot-delivery'
 import { aggregateBotNeedsYou } from '@shared/bot-needs-you'
-import { botTaskIdOf, groupBotAttempts, type BotRequest, type BotView } from '@shared/bots'
+import {
+  botChats,
+  botTaskIdOf,
+  groupBotAttempts,
+  type BotRequest,
+  type BotView,
+} from '@shared/bots'
 import { emitAppEvent } from '@renderer/app/events'
 import { Button } from '@renderer/components/ui/button'
 import {
@@ -21,6 +27,9 @@ import { useNow } from '@renderer/lib/use-now'
 import { openBotColumn, openBotTask, setBotRecord } from '@renderer/stores/bot-panel'
 import { requestsOfBot, useBotsStore } from '@renderer/stores/bots'
 import { revealMessage } from '@renderer/stores/reveal'
+import { openBot } from '@renderer/stores/view'
+import { WorkRow } from '@renderer/features/session/entries/collaboration'
+import { openBotChat } from './open-bot-chat'
 import { useSessionsStore } from '@renderer/stores/sessions'
 import { BotResultMaterials, BotResultMetadata } from './bot-result-metadata'
 import { TaskReviewProgress } from './bot-task-rows'
@@ -88,6 +97,36 @@ export function BotWorkDigest({
   const [openingCard, setOpeningCard] = useState(false)
   const [cardError, setCardError] = useState('')
   const { needs, results, ongoing } = useWorkDigest(bot, sessionId)
+  const changes = useBotsStore((s) =>
+    s.returnChanges?.sessionId === sessionId ? s.returnChanges : undefined,
+  )
+  const tasks = useBotsStore(
+    useShallow(
+      (s) =>
+        changes?.requestIds.flatMap((id) => {
+          const r = s.requestsById[id]
+          return r &&
+            r.botId === bot.id &&
+            !r.supersededBy &&
+            r.archivedAt === null &&
+            r.source.sessionId === sessionId
+            ? [r]
+            : []
+        }) ?? [],
+    ),
+  )
+  const roles =
+    bot.delegation?.roles.filter(
+      (role) => role.creation?.sessionId === sessionId && changes?.botIds.includes(role.botId),
+    ) ?? []
+  const rooms = changes
+    ? botChats(bot).filter(
+        (c) => c.room && !c.room.archived && !c.archived && changes.roomIds.includes(c.id),
+      )
+    : []
+  const handed =
+    bot.handoffs?.filter((h) => h.fromBotId === bot.id && changes?.handoffIds.includes(h.id)) ?? []
+  const changed = tasks.length + roles.length + rooms.length + handed.length > 0
   const summary = useSessionsStore(
     useShallow((s) => {
       const current = s.byId[sessionId]
@@ -118,7 +157,7 @@ export function BotWorkDigest({
     { name: 'ongoing', requests: ongoing, count: ongoing.length },
   ]
   const visible = sections.filter((section) => section.count > 0)
-  if (visible.length === 0) return null
+  if (!changed && visible.length === 0) return null
 
   const openTask = (request: BotRequest) => {
     setOpen(false)
@@ -176,6 +215,8 @@ export function BotWorkDigest({
           setFocusComposer(false)
           setCardError('')
         }
+        if (!next && changes && useBotsStore.getState().returnChanges === changes)
+          useBotsStore.setState({ returnChanges: undefined })
         setOpen(next)
       }}
     >
@@ -191,6 +232,7 @@ export function BotWorkDigest({
       >
         <Glyph icon={Task01Icon} size={14} />
         <span className="sr-only">{t('workDigest.title')}</span>
+        {changed && <span className="font-medium text-primary">{t('rooms.sinceAway')}</span>}
         {visible.map(({ name, count }) => (
           <span key={name} className={name === 'needsYou' ? 'font-medium text-warning' : undefined}>
             {t(`workDigest.${name}`)} <b className="font-medium tabular-nums">{count}</b>
@@ -206,6 +248,69 @@ export function BotWorkDigest({
       >
         <PopoverTitle className="sr-only">{t('workDigest.title')}</PopoverTitle>
         {offline && <p className="px-2 text-caption text-secondary">{t('workDigest.offline')}</p>}
+        {changed && (
+          <section className="grid min-w-0 gap-1 border-b border-subtle p-2 text-caption text-secondary">
+            <h3 className="font-medium">{t('rooms.updates')}</h3>
+            {roles.map((r) => (
+              <Button
+                key={r.id}
+                size="xs"
+                variant="ghost"
+                className="max-w-full justify-start"
+                onClick={() => {
+                  setOpen(false)
+                  openBot(r.botId)
+                }}
+              >
+                <span className="truncate">
+                  {t('rooms.created')} · {r.botName} · {r.responsibility}
+                </span>
+              </Button>
+            ))}
+            {rooms.slice(0, VISIBLE_PER_GROUP).map((r) => (
+              <Button
+                key={r.id}
+                size="xs"
+                variant="ghost"
+                className="max-w-full justify-start"
+                onClick={() => {
+                  setOpen(false)
+                  openBot(bot.id, { roomId: r.id })
+                }}
+              >
+                <span className="truncate">
+                  {r.title} · {t('rooms.openRoom')}
+                </span>
+              </Button>
+            ))}
+            {handed.slice(0, VISIBLE_PER_GROUP).map((h) => (
+              <Button
+                key={h.id}
+                size="xs"
+                variant="ghost"
+                className="max-w-full justify-start"
+                onClick={() => {
+                  setOpen(false)
+                  openBotChat(bot.id, h.fromSessionId, h.entryId ?? h.messageId)
+                }}
+              >
+                <span className="truncate">
+                  {h.title} ·{' '}
+                  {t(
+                    h.status === 'completed'
+                      ? 'handoff.back'
+                      : h.status === 'failed'
+                        ? 'rooms.failed'
+                        : 'rooms.running',
+                  )}
+                </span>
+              </Button>
+            ))}
+            {tasks.slice(0, VISIBLE_PER_GROUP).map((r) => (
+              <WorkRow key={r.id} request={r} chair={bot} />
+            ))}
+          </section>
+        )}
         {visible.map(({ name, requests, count }) => (
           <section key={name} data-bot-digest-group={name} className="grid min-w-0 gap-1">
             <h3 className="px-2 text-caption font-medium text-secondary">

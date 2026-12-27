@@ -9,6 +9,7 @@ import {
   Store01Icon,
   TimeScheduleIcon,
   UserMultipleIcon,
+  UserGroupIcon,
 } from '@hugeicons/core-free-icons'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
@@ -61,6 +62,8 @@ function PageIcon({ place }: { place: HistoryPlace }) {
       return <Glyph icon={KanbanIcon} size={15} />
     case 'usage':
       return <Glyph icon={PieChartIcon} size={15} />
+    case 'rooms':
+      return <Glyph icon={UserGroupIcon} size={15} />
     case 'routines':
     case 'routine':
       return <Glyph icon={TimeScheduleIcon} size={15} />

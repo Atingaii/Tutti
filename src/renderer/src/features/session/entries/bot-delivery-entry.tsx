@@ -62,7 +62,8 @@ function DeliveryCard({ entry, className }: { entry: Delivery; className?: strin
   const merged = botDeliveryMerged(delivery)
   const settled = discarded || delivery.cleanedAt !== undefined
   const mergeStep = delivery.steps.find((step) => step.kind === 'merge')
-  const canHold = !settled && mergeStep !== undefined && mergeStep.state !== 'done'
+  const itemHold = delivery.itemHold && !merged && !settled
+  const canHold = !itemHold && !settled && mergeStep !== undefined && mergeStep.state !== 'done'
   const projectPath = onHost(entry.targetHostId, entry.projectPath)
 
   const run = (action: BotDeliveryAction): void => {
@@ -244,7 +245,7 @@ function DeliveryCard({ entry, className }: { entry: Delivery; className?: strin
               <Glyph icon={GitPullRequestIcon} size={14} />
               {t('delivery.pushPr')}
             </Button>
-            <Button size="dialog" disabled={busy} onClick={() => run('merge')}>
+            <Button size="dialog" disabled={busy || itemHold} onClick={() => run('merge')}>
               <Glyph icon={GitMergeIcon} size={14} />
               {delivery.base
                 ? t('delivery.merge', { base: delivery.base })
@@ -278,7 +279,8 @@ function DeliveryCard({ entry, className }: { entry: Delivery; className?: strin
           </>
         )}
       </div>
-      {waits && !stuck && (
+      {itemHold && <div className="ks-botdl__hint">{t('rooms.mergeBlocked')}</div>}
+      {waits && !stuck && !itemHold && (
         <div className="ks-botdl__hint">{t('delivery.hint', { name: botName })}</div>
       )}
     </div>

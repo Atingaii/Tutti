@@ -14,6 +14,7 @@ import {
   type ProgramOptions,
   type ProgramRun,
 } from '../adapter-install'
+import { itemStarts, streamLost } from './lost-stream'
 import { WAIT_FOR_BOT_WORK } from '../bots/coordination-tools'
 import { codexModelsOn, type GatewayList } from '../providers/gateway'
 import { SERVICE_NAME } from '../service-name'
@@ -104,6 +105,7 @@ import {
   ConfigValueError,
   DEFAULT_MODE,
   effortFor,
+  launchEffortLevels,
   fastTier,
   findModel,
   initialServiceTier,
@@ -639,6 +641,7 @@ interface Running {
   id: string
   tools?: Set<string>
   waitCall?: string
+  sleepCall?: string
   waitStarted?: () => void
   usage: TokenUsageBreakdown | null
   error: TurnError | null
@@ -852,6 +855,8 @@ type PendingItem =
   { kind: 'notification'; delivery: Delivery } | { kind: 'effects'; effects: MapperEffect[] }
 
 export class CodexConnection implements AgentConnection {
+  readonly supportsBotHandoff = true
+
   private readonly rpc: RpcPeer
   private readonly closeTransport: () => void
   private readonly threads = new Map<string, ThreadRecord>()
@@ -1475,11 +1480,10 @@ export class CodexConnection implements AgentConnection {
     id: string,
     cwd: string,
     response: ThreadResponse,
-    options: Pick<SessionOptions, 'hidden' | 'skillRoots' | 'personalFollowUp'>,
+    options: Pick<SessionOptions, 'hidden' | 'skillRoots' | 'personalFollowUp' | 'providerLaunch'>,
     base?: Settings,
     additionalDirectories?: readonly string[],
     customProvider?: boolean,
-    customEffortLevels?: readonly string[],
   ): Promise<ThreadRecord> {
     const models = await this.listModels()
     this.rereadModels()
@@ -1498,8 +1502,8 @@ export class CodexConnection implements AgentConnection {
       (isCustomModelProvider(response.modelProvider ?? response.thread.modelProvider) ||
         (seen?.customProvider ?? false))
     const resolvedCustomEffortLevels =
-      customEffortLevels !== undefined
-        ? customEffortLevels
+      options.providerLaunch?.effortLevels !== undefined
+        ? launchEffortLevels(options.providerLaunch, models)
         : seen?.customEffortLevels !== undefined
           ? seen.customEffortLevels
           : isCustom
@@ -1635,7 +1639,6 @@ export class CodexConnection implements AgentConnection {
       options.additionalDirectories ?? [],
       Boolean(codexProvider) ||
         isCustomModelProvider(response.modelProvider ?? response.thread.modelProvider),
-      options.providerLaunch?.effortLevels,
     )
     record.dynamicMcpServers = builtConfig.dynamicMcpServers
     record.settings = { ...record.settings, mode: initialMode }
@@ -1713,7 +1716,6 @@ export class CodexConnection implements AgentConnection {
       options.additionalDirectories ?? [],
       Boolean(codexProvider) ||
         isCustomModelProvider(response.modelProvider ?? response.thread.modelProvider),
-      options.providerLaunch?.effortLevels,
     )
     record.dynamicMcpServers = builtConfig.dynamicMcpServers
     if (options.personalFollowUp) record.settings = { ...record.settings, mode: 'read-only' }
@@ -2850,6 +2852,9 @@ export class CodexConnection implements AgentConnection {
   private toTarget(threadId: string, target: SessionTarget, { method, params }: Delivery): void {
     const record = this.thread(threadId)
     const p = (params ?? {}) as Record<string, unknown>
+    if (method === 'item/started') {
+      itemStarts(record.mapper, p, target, () => this.flushCodexSuggestionBoundary(threadId, target, true))
+    }
     if (method === 'item/agentMessage/delta') {
       const itemId = typeof p.itemId === 'string' ? p.itemId : null
       const delta = typeof p.delta === 'string' ? p.delta : ''
@@ -3138,10 +3143,11 @@ export class CodexConnection implements AgentConnection {
         if (
           running &&
           running.id === p.turnId &&
-          (isToolResultItem(item) || item.type === 'contextCompaction')
+          (isToolResultItem(item) || item.type === 'contextCompaction' || item.type === 'sleep')
         ) {
           if (method === 'item/started') {
             ;(running.tools ??= new Set()).add(item.id)
+            if (item.type === 'sleep') running.sleepCall = item.id
             if (
               item.type === 'mcpToolCall' &&
               item.server === SERVICE_NAME &&
@@ -3155,6 +3161,7 @@ export class CodexConnection implements AgentConnection {
           } else {
             running.tools?.delete(item.id)
             if (running.waitCall === item.id) delete running.waitCall
+            if (running.sleepCall === item.id) delete running.sleepCall
           }
         }
         for (const child of childThreads(item)) {
@@ -3392,12 +3399,26 @@ export class CodexConnection implements AgentConnection {
   }
 
   private turnError(params: Record<string, unknown>): void {
-    if (params.willRetry === true) return
     const threadId = typeof params.threadId === 'string' ? params.threadId : null
-    const running = threadId ? this.threads.get(threadId)?.running : null
-    if (running && (!params.turnId || params.turnId === running.id)) {
-      running.error = params.error as TurnError
+    if (!threadId) return
+    const record = this.threads.get(threadId)
+    const running = record?.running
+    if (!running || (params.turnId && params.turnId !== running.id)) return
+    const error = params.error as TurnError
+    if (params.willRetry !== true) {
+      running.error = error
+      return
     }
+    const target = this.targets.get(threadId)
+    if (!target || target.context().replaying) return
+    streamLost(record.mapper, running.id, target, () => this.flushCodexSuggestionBoundary(threadId, target, true))
+    const count = /^Reconnecting\.\.\. (\d+)\/(\d+)$/.exec(error?.message?.trim() ?? '')
+    const modelWait = {
+      kind: 'retrying' as const,
+      ...(count ? { attempt: Number(count[1]), maxAttempts: Number(count[2]) } : {}),
+      observedAt: target.context().now,
+    }
+    target.apply({ patches: [{ op: 'session.update', changes: { modelWait } }], effects: [] })
   }
 
   private turnCompleted(threadId: string, turn: Turn): void {
@@ -3886,10 +3907,20 @@ export class CodexConnection implements AgentConnection {
   }
 
   /** A late MCP request must never interrupt a replacement turn or a parallel dispatch. */
-  async parkBotTurn(sessionId: string, ready: (callId: string) => void): Promise<void> {
+  async parkBotTurn(
+    sessionId: string,
+    ready: (callId: string) => void,
+    sleepId?: string,
+  ): Promise<void> {
     const record = this.threads.get(sessionId)
     const running = record?.running
-    if (running && !running.waitCall && !running.tools?.size && !running.waitStarted) {
+    if (
+      sleepId === undefined &&
+      running &&
+      !running.waitCall &&
+      !running.tools?.size &&
+      !running.waitStarted
+    ) {
       const started = Promise.withResolvers<void>()
       running.waitStarted = started.resolve
       const timer = setTimeout(started.resolve, BOT_WAIT_NOTIFICATION_MS)
@@ -3900,11 +3931,14 @@ export class CodexConnection implements AgentConnection {
         delete running.waitStarted
       }
     }
+    const callId = sleepId === undefined ? running?.waitCall : running?.sleepCall
     if (
-      !running?.waitCall ||
+      !running ||
+      !callId ||
+      (sleepId !== undefined && callId !== sleepId) ||
       record?.running !== running ||
       running.tools?.size !== 1 ||
-      !running.tools.has(running.waitCall) ||
+      !running.tools.has(callId) ||
       record?.prompting?.turnId !== running.id ||
       record.prompting.cancel ||
       record.hidden ||
@@ -3912,7 +3946,7 @@ export class CodexConnection implements AgentConnection {
     ) {
       throw new Error('Only an isolated wait in the current Codex turn can end it.')
     }
-    ready(running.waitCall)
+    ready(callId)
     await this.interrupt(sessionId, running.id)
   }
 

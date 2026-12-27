@@ -82,6 +82,15 @@ usage, terminals, Bots, avatar pack motion and workflows adapted on
 https://github.com/KettuAI/Kettu/compare/fa9cc1b0ddae67b0c1570882ae911d35f452688f...e7581846de48f4ff2115d0a0b046841d55588bbf
 https://github.com/KettuAI/Kettu/tree/0e3d8a98b6cd5d7410866d980ccec1dc14649d93
 
+The session family controls and activity and context summaries were
+selectively adapted for Tutti on 2026-12-27 from Kettu v0.1.110 by
+Amigoer and contributors.
+https://github.com/KettuAI/Kettu/tree/99d56daa6ee4b95e3397f98008198e5e4474fcc2/src/renderer/src/features/session
+
+Selected session, model catalog, viewer, agent and workflow fixes were
+adapted on 2026-12-27 from Kettu v0.1.110 by Amigoer and contributors.
+https://github.com/KettuAI/Kettu/compare/e7581846de48f4ff2115d0a0b046841d55588bbf...99d56daa6ee4b95e3397f98008198e5e4474fcc2
+
 The independent workspace relay service is based on KettuAI/relay v0.1.8
 and retains its own AGPL-3.0 license and notices. The build in
 tools/workspace/relay-bridge produces its corresponding source archive.

@@ -1,3 +1,4 @@
+import { isRecipients, type BotRecipient } from '@shared/bot-rooms'
 import { isArtifactCommentDelivery, type ArtifactCommentDelivery } from '@shared/artifact-comments'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { useSyncExternalStore } from 'react'
@@ -170,7 +171,29 @@ export interface DraftQuote {
   turnNumber?: number
 }
 
+export interface DraftAddress {
+  botId: string
+  chatId: string
+  revision?: number
+  recipients: BotRecipient[]
+  choose?: string[]
+}
+function readAddress(raw: unknown): DraftAddress | undefined {
+  if (!raw || typeof raw !== 'object') return
+  const a = raw as Partial<DraftAddress>
+  if (
+    typeof a.botId === 'string' &&
+    typeof a.chatId === 'string' &&
+    isRecipients(a.recipients) &&
+    (a.revision === undefined || Number.isSafeInteger(a.revision)) &&
+    (a.choose === undefined ||
+      (Array.isArray(a.choose) && a.choose.every((k) => typeof k === 'string')))
+  )
+    return a as DraftAddress
+  return
+}
 interface Draft {
+  address?: DraftAddress
   text: string
   attachments: SavedAttachment[]
   comments: DraftComment[]
@@ -358,6 +381,7 @@ export function parseDraft(raw: string): Draft {
               })
               .slice(0, MAX_BROWSER_ANNOTATIONS)
           : []
+        const address = readAddress(value.address)
         const delegateTarget = isDelegateTarget(value.delegateTarget) ? value.delegateTarget : null
         return {
           text: normalizeLineBreaks(value.text),
@@ -370,6 +394,7 @@ export function parseDraft(raw: string): Draft {
           artifacts,
           browserAnnotations,
           delegateTarget,
+          ...(address ? { address } : {}),
         }
       }
     } catch {
@@ -399,7 +424,8 @@ const store = createDebouncedDraftStore<Draft>({
     draft.comments.length === 0 &&
     draft.artifacts.length === 0 &&
     draft.browserAnnotations.length === 0 &&
-    draft.delegateTarget === null,
+    draft.delegateTarget === null &&
+    !draft.address,
   prepareForPersistence: (draft) => {
     let persisted = draft
     if (persisted.quotes.length > 0) {
@@ -519,6 +545,26 @@ export function readDraftBrowserAnnotations(sessionId: string): BrowserElementAn
   return read(sessionId).browserAnnotations
 }
 
+const addressListeners = new Set<() => void>()
+function subscribeToAddress(listener: () => void) {
+  addressListeners.add(listener)
+  return () => {
+    addressListeners.delete(listener)
+  }
+}
+
+export function draftAddress(id: string) {
+  return read(id).address
+}
+export function useDraftAddress(id: string) {
+  const value = useSyncExternalStore(subscribeToAddress, () => JSON.stringify(draftAddress(id)))
+  return value ? (JSON.parse(value) as DraftAddress) : undefined
+}
+export function setDraftAddress(id: string, address?: DraftAddress) {
+  if (!address && !draftAddress(id)) return
+  write(id, { ...read(id), address })
+  for (const listener of addressListeners) listener()
+}
 export function readDraftDelegateTarget(sessionId: string): DelegateTarget | null {
   return read(sessionId).delegateTarget
 }
@@ -613,7 +659,9 @@ export function draftedSessions(): string[] {
 }
 
 export function clearDraft(sessionId: string): void {
+  const addressed = !!draftAddress(sessionId)
   store.clear(sessionId)
+  if (addressed) for (const listener of addressListeners) listener()
 }
 
 /**

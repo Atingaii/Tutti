@@ -620,12 +620,25 @@ function unknownBotRemoteCall(call: never): BotRemoteAnswer {
  */
 export async function handleBotRemoteCall(params: {
   call: BotRemoteCall
+  devices?: readonly { id: string; workspaceHostId?: string }[]
   hosts: readonly HostStatus[]
   openHostIds: ReadonlySet<string>
   getAccountContext(): Promise<BotAccountContextData>
   callHost(hostId: string, method: string, payload: unknown): Promise<unknown>
 }): Promise<BotRemoteAnswer> {
-  const { call, hosts, openHostIds, getAccountContext, callHost } = params
+  const { hosts, openHostIds, getAccountContext, callHost } = params
+  const original = params.call
+  // A remote session stores its owner device id. Only the read back to that owner
+  // needs a workspace route. Writes must still use the assigned target as is.
+  const call =
+    original.kind === 'work_delivery' && original.op === 'restriction'
+      ? {
+          ...original,
+          hostId:
+            params.devices?.find((d) => d.id === original.hostId)?.workspaceHostId ??
+            original.hostId,
+        }
+      : original
   try {
     if (call.kind === 'account_context') {
       return { ok: true, data: await getAccountContext() }
@@ -638,6 +651,8 @@ export async function handleBotRemoteCall(params: {
       return { ok: false, code: 'offline', message: `Host ${call.hostId} is offline.` }
     }
     switch (call.kind) {
+      case 'peer':
+        return { ok: true, data: await callHost(call.hostId, 'bots.peer', call.action) }
       case 'dispatch_session': {
         const targetHost = hosts.find((host) => host.id === call.hostId)
         return await dispatchRemoteBotSession({ call, host: targetHost, callHost })

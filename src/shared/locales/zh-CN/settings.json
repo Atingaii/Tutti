@@ -653,6 +653,7 @@
       "overview": "总览",
       "artifacts": "产物",
       "routines": "定时任务",
+      "rooms": "房间",
       "marketplace": "市场",
       "usage": "用量",
       "description": "在侧边栏列出。隐藏后仍能从搜索打开。",
@@ -1212,6 +1213,7 @@
       "draftNote": "填入有效代理 URL 后立即生效，仅作用于内置浏览器。",
       "customActiveNote": "仅作用于内置浏览器会话分区，保存后即时生效；本地开发服务器与回环地址仍保持直连。",
       "directNote": "内置浏览器将始终直连网络，忽略全局代理与系统代理。",
+      "socksRefused": "{{agent}} 无法通过 SOCKS 代理联网，请改用 HTTP 代理地址。",
       "followGlobalCustomNote": "当前跟随全局自定义代理（{{url}}），本地开发服务器保持直连。<settingsLink>查看全局代理</settingsLink>",
       "followSystemNote": "当前跟随系统代理。若在<settingsLink>高级 › 代理</settingsLink>中将全局自定义代理应用到内置浏览器，此处也会同步生效。"
     },
@@ -1698,6 +1700,7 @@
       "draftNote": "填入有效代理 URL 后保存，在该智能体下次启动时生效。",
       "customActiveNote": "仅作用于这个智能体，在下次启动时生效；本机回环地址始终保持直连。",
       "directNote": "这个智能体将始终直连网络，忽略全局代理与环境变量代理，在下次启动时生效。",
+      "socksRefused": "{{agent}} 无法通过 SOCKS 代理联网，请改用 HTTP 代理地址。",
       "followGlobalCustomNote": "当前跟随全局自定义代理（{{url}}）。<settingsLink>查看全局代理</settingsLink>",
       "followEnvironmentNote": "当前跟随全局代理（环境变量与系统代理）。<settingsLink>查看全局代理</settingsLink>",
       "addFollowCustomHint": "跟随「高级 › 代理」（{{url}}）。",

@@ -2,7 +2,7 @@ import type { TaskLogResult } from '@shared/agent-host'
 import type { BackgroundTaskView } from '@shared/thread'
 import { AgentRequestError } from '../connection'
 import { t } from '../i18n'
-import type { ServerEvent } from './protocol'
+import type { ServerEvent, ShellInfo } from './protocol'
 import { locationQuery, ServerError, type ServerApi } from './server'
 
 interface ShellSession {
@@ -15,6 +15,8 @@ interface Shell {
   owner: ShellSession
   root: string
   visible: boolean
+  stopped?: boolean
+  reported?: boolean
   task: BackgroundTaskView
 }
 
@@ -29,6 +31,18 @@ function object(value: unknown): value is Record<string, unknown> {
 
 function validId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,256}$/.test(value)
+}
+
+function statusOf({ status, exit }: ShellInfo): BackgroundTaskView['status'] {
+  if (status === 'running') return 'running'
+  if (status === 'killed') return 'stopped'
+  return status === 'exited' && exit === 0 ? 'completed' : 'failed'
+}
+
+function summaryOf({ status, exit }: ShellInfo): string | null {
+  if (status === 'timeout') return t('opencode.background.timedOut')
+  if (status !== 'exited' || exit === undefined) return null
+  return t('opencode.background.exited', { code: exit })
 }
 
 function unavailable(): AgentRequestError {
@@ -46,6 +60,8 @@ export class OpenCodeShells {
       api: () => ServerApi
       session: (id: string) => ShellSession | undefined
       root: (id: string) => string
+      display: (id: string) => string
+      returning: (id: string) => boolean
       publish: (root: string, tasks: BackgroundTaskView[], ended: boolean) => void
     },
   ) {}
@@ -87,7 +103,7 @@ export class OpenCodeShells {
     const command = info.command.slice(0, 4096)
     return {
       owner,
-      root: this.host.root(owner.id),
+      root: this.host.display(owner.id),
       visible: info.metadata.background === true,
       task: {
         id: info.id,
@@ -139,11 +155,42 @@ export class OpenCodeShells {
           : data.status === 'exited' && data.exit === 0
             ? 'completed'
             : 'failed'
-      this.end(data.id, status, false)
+      const summary = data.status === 'timeout'
+        ? t('opencode.background.timedOut')
+        : data.status === 'exited' && typeof data.exit === 'number'
+          ? t('opencode.background.exited', { code: data.exit })
+          : null
+      this.end(data.id, status, false, summary)
     }
   }
 
-  private end(id: string, status: BackgroundTaskView['status'], removed: boolean): void {
+  /** A call still running after its owner's turn has moved to the background. */
+  turnEnded(session: string): void {
+    const dirty = new Set<string>()
+    for (const shell of this.byId.values()) {
+      if (shell.owner.id !== session || shell.visible || shell.task.status !== 'running') continue
+      shell.visible = true
+      dirty.add(shell.root)
+    }
+    for (const root of dirty) this.publish(root)
+  }
+
+  /** A stop can be followed by a synthetic report before or after the exit event. */
+  reported(owner: string, id: unknown): boolean {
+    if (!validId(id)) return false
+    const shell = this.byId.get(id)
+    if (!shell || shell.owner.id !== owner) return false
+    shell.reported = true
+    return shell.stopped === true
+  }
+
+  private end(
+    id: string,
+    status: BackgroundTaskView['status'],
+    removed: boolean,
+    summary: string | null = null,
+    endedAt = Date.now(),
+  ): void {
     this.touch(id)
     const s = this.byId.get(id)
     if (!s) return
@@ -155,11 +202,11 @@ export class OpenCodeShells {
     if (!running && (!removed || !s.task.outputReadable)) return
     s.task = {
       ...s.task,
-      ...(running ? { status, endedAt: Date.now() } : {}),
+      ...(running ? { status, endedAt, summary } : {}),
       ...(removed ? { outputReadable: false } : {}),
       stopCapability: 'none',
     }
-    this.publish(s.root, running)
+    this.publish(s.root, running && !s.stopped && !s.reported)
   }
 
   /** Only reconcile shells for the exact sessions that were attached at the start of this read.
@@ -198,8 +245,23 @@ export class OpenCodeShells {
           s.task.status !== 'running'
         )
           continue
-        this.byId.delete(id)
-        if (s.visible) dirty.add(s.root)
+        // The active list omits completed commands. A missed exit may still have a log.
+        let info: ShellInfo | undefined
+        try {
+          const detail = await this.host.api().request<{ data?: ShellInfo }>(
+            'GET', '/api/shell/' + encodeURIComponent(id) + '?' + locationQuery(cwd),
+          )
+          info = detail?.data
+        } catch (error) {
+          if (!(error instanceof ServerError && error.tag === 'ShellNotFoundError')) continue
+        }
+        if (this.reads.get(cwd) !== read) return
+        if (read.touched.has(id) || this.byId.get(id) !== s || this.host.session(s.owner.id) !== s.owner) continue
+        if (!info) {
+          this.end(id, 'stopped', true)
+        } else if (info.id === id && info.metadata?.sessionID === s.owner.id && info.status !== 'running') {
+          this.end(id, statusOf(info), false, summaryOf(info), info.time?.completed)
+        }
       }
       for (const root of dirty) this.publish(root)
     } catch {
@@ -218,7 +280,8 @@ export class OpenCodeShells {
 
   async stop(root: string, id: string): Promise<void> {
     const s = this.owned(root, id)
-    if (s.task.status !== 'running') throw unavailable()
+    if (s.task.status !== 'running' || s.stopped) throw unavailable()
+    s.stopped = true
     try {
       await this.host
         .api()
@@ -227,7 +290,10 @@ export class OpenCodeShells {
           '/api/shell/' + encodeURIComponent(id) + '?' + locationQuery(s.owner.cwd),
         )
     } catch (error) {
-      if (!(error instanceof ServerError && error.tag === 'ShellNotFoundError')) throw error
+      if (!(error instanceof ServerError && error.tag === 'ShellNotFoundError')) {
+        s.stopped = false
+        throw error
+      }
     }
     if (this.byId.get(id) === s) this.end(id, 'stopped', true)
   }
@@ -268,7 +334,10 @@ export class OpenCodeShells {
         page.cursor > cursor + limit
       )
         throw unavailable()
-      return page
+      // Some server versions report the start cursor, others return the next offset.
+      return { ...page, cursor: page.cursor === cursor
+        ? Math.min(page.size, cursor + limit, cursor + Buffer.byteLength(page.output))
+        : page.cursor }
     }
     const max = Math.min(65536, Math.max(1, options?.maxBytes ?? 8192))
     const first = await read(0, max)
@@ -281,24 +350,26 @@ export class OpenCodeShells {
     return {
       output: page.output,
       startOffset: start,
-      endOffset: page.cursor,
+      endOffset: Math.min(page.cursor, end),
       totalBytes: page.size,
       hasEarlier: start > 0,
     }
   }
 
   async close(session: string): Promise<void> {
+    const scope = [...this.byId.values()].filter((s) =>
+      (this.host.root(s.owner.id) === session || s.owner.id === session) && s.visible,
+    )
     const results = await Promise.allSettled(
-      [...this.byId.values()]
-        .filter(
-          (s) =>
-            (s.root === session || s.owner.id === session) &&
-            s.visible &&
-            s.task.status === 'running',
-        )
-        .map((s) => this.stop(s.root, s.task.id)),
+      scope.filter(s => s.task.status === 'running').map(s => this.stop(s.root, s.task.id)),
     )
     for (const result of results) if (result.status === 'rejected') throw result.reason
+    // Keep the owner attached until the automatic report has been stopped (old servers omit it).
+    const until = Date.now() + 1000
+    while (Date.now() < until && scope.some(s => s.stopped &&
+      this.host.session(s.owner.id) === s.owner && (!s.reported || this.host.returning(s.owner.id)))) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
   }
 
   forget(owner: string): void {

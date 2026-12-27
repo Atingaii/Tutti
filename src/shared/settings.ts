@@ -552,10 +552,19 @@ export const SIDEBAR_PAGES = [
   'usage',
   'remoteDesktop',
 ] as const
-export type SidebarPage = (typeof SIDEBAR_PAGES)[number]
+export type SidebarPage = (typeof SIDEBAR_PAGES)[number] | 'rooms'
+
+/** Keep the v1 order on disk until the owner moves a page. Old clients validate the exact list. */
+export function sidebarPagesForDisplay(order: readonly SidebarPage[]): readonly SidebarPage[] {
+  if (order.includes('rooms')) return order
+  const at = order.indexOf('routines') + 1
+  return [...order.slice(0, at), 'rooms', ...order.slice(at)]
+}
+
+export const SIDEBAR_DISPLAY_PAGES = sidebarPagesForDisplay(SIDEBAR_PAGES)
 
 export function isSidebarPage(value: unknown): value is SidebarPage {
-  return (SIDEBAR_PAGES as readonly unknown[]).includes(value)
+  return (SIDEBAR_DISPLAY_PAGES as readonly unknown[]).includes(value)
 }
 
 /** The known pages of a stored list, each once; anything else, such as a later version's, dropped. */

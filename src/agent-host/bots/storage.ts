@@ -1,6 +1,7 @@
 // Local persistence for Bots: each Bot gets its own folder (bot.json, ROLE.md, avatar and
 // empty isolated workspace); the dispatch ledger lives in <userDataPath>/state/bots-requests.json.
 
+import { isAddressLink } from '@shared/bot-rooms'
 import { isBotReportId, type ReportLedger, type ReportMember } from './report-queue'
 import { heldOnDisk, storedReview, storedGate } from './review'
 import { parseBotCoordination } from '@shared/bot-review'
@@ -214,6 +215,9 @@ export type BotHandoffPhase = 'awaiting_main' | 'waiting_requests' | 'awaiting_s
 
 /** Persisted tracking record for an in-flight @Bot handoff awaiting its final outcome. */
 export interface BotHandoffRecord {
+  awaitingDispatch?: true
+  address?: import('@shared/bot-rooms').BotAddressLink
+  messageId?: string
   id: string
   botId: string
   sourceSessionId: string
@@ -306,6 +310,7 @@ export interface BotRuntimeState {
   mainTurnQueues: Record<string, BotMainTurnSlot[]>
   mainTurnArmed: string[]
   /** Bot memories outside sessions proposed, per Bot, until the user answers them. */
+  seenWork: Record<string, string[]>
   memoryProposals: Record<string, BotMemoryProposal[]>
   /** The latest calls of each Bot's webhook entries, the newest first. */
   webhookDeliveries: Record<string, BotWebhookDelivery[]>
@@ -331,6 +336,7 @@ export function emptyBotRuntimeState(): BotRuntimeState {
     temporaryGrants: {},
     mainTurnQueues: {},
     mainTurnArmed: [],
+    seenWork: {},
     memoryProposals: {},
     webhookDeliveries: {},
     pausedCalls: {},
@@ -483,6 +489,13 @@ function parseRuntime(raw: unknown): BotRuntimeState {
   state.temporaryGrants = botKeyed(raw.temporaryGrants, list(parseTemporaryGrant))
   state.mainTurnQueues = botKeyed(raw.mainTurnQueues, list(parseSlot))
   state.mainTurnArmed = stringList(raw.mainTurnArmed)
+  state.seenWork = botKeyed(raw.seenWork, (v) =>
+    Array.isArray(v) &&
+    v.length <= 768 &&
+    v.every((key) => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key))
+      ? v
+      : null,
+  )
   state.memoryProposals = botKeyed(raw.memoryProposals, list(parseMemoryProposal))
   state.webhookDeliveries = botKeyed(raw.webhookDeliveries, (v) => {
     const kept = normalizeBotWebhookDeliveries(v)
@@ -1386,6 +1399,14 @@ function parseRequest(raw: unknown): BotRequest | null {
     typeof o.source === 'object' && o.source !== null
       ? (o.source as BotRequest['source'])
       : { kind: 'main' as const }
+  const followUp = (id: unknown) => typeof id === 'string' && /^ho-[a-f0-9]{32}$/.test(id)
+  if (
+    (source.addressClaim !== undefined && !followUp(source.addressClaim)) ||
+    (source.addressTurns !== undefined &&
+      (!Array.isArray(source.addressTurns) || !source.addressTurns.every(followUp))) ||
+    (source.addressSince !== undefined && !Number.isSafeInteger(source.addressSince))
+  )
+    return null
   const platform =
     o.targetPlatform === 'darwin' || o.targetPlatform === 'win32' || o.targetPlatform === 'linux'
       ? o.targetPlatform
@@ -1621,6 +1642,9 @@ function parseHandoff(raw: unknown): BotHandoffRecord | null {
     typeof o.fromBotId === 'string' && BOT_ID_RE.test(o.fromBotId) ? o.fromBotId : null
   return {
     id: o.id,
+    ...(isAddressLink(o.address) ? { address: o.address } : {}),
+    ...(o.awaitingDispatch === true ? { awaitingDispatch: true } : {}),
+    ...(typeof o.messageId === 'string' ? { messageId: o.messageId } : {}),
     botId: o.botId,
     sourceSessionId: o.sourceSessionId,
     entryId: o.entryId,
@@ -1680,6 +1704,19 @@ function parseHandoffView(raw: unknown): BotHandoffView | null {
   return {
     id: o.id,
     fromBotId,
+    ...(isAddressLink(o.address) ? { address: o.address } : {}),
+    ...(typeof o.requestId === 'string' ? { requestId: o.requestId } : {}),
+    ...(typeof o.entryId === 'string' ? { entryId: o.entryId } : {}),
+    ...(typeof o.messageId === 'string' ? { messageId: o.messageId } : {}),
+    ...(typeof o.groupReportId === 'string' && isBotReportId(o.groupReportId)
+      ? { groupReportId: o.groupReportId }
+      : {}),
+    ...(o.groupReport === 'pending' ||
+    o.groupReport === 'sent' ||
+    o.groupReport === 'uncertain' ||
+    o.groupReport === 'suppressed'
+      ? { groupReport: o.groupReport }
+      : {}),
     toBotId: o.toBotId,
     fromSessionId: o.fromSessionId,
     title: o.title.slice(0, BOT_HANDOFF_TITLE_CHARS),

@@ -583,6 +583,12 @@ function digestsFor<T extends { entries: ThreadEntry[] }>(
   return !device || device.toolDigests ? digestEntries(page) : page
 }
 
+function botInputBinding(method: string, content: unknown) {
+  return createHash('sha256')
+    .update(JSON.stringify([method, content]))
+    .digest('hex')
+}
+
 // The same local id on a different paired client must not confirm an earlier send.
 function clientSendId(device: PortDevice | null, id: string): string
 function clientSendId(device: PortDevice | null, id?: string): string | undefined
@@ -1796,7 +1802,14 @@ export class AgentHost {
     this.botTools = new BotTools({
       waitForBotWork: (sessionId) => this.bots.waitForBotWork(sessionId),
       coordination: (sessionId) => this.bots.coordination(sessionId),
+      history: (sessionId, query) => this.sessions.botHistory(sessionId, query),
+      remoteMembers: (sessionId, hostId) => this.bots.remoteMembers(sessionId, hostId),
+      delegateMember: (params) => this.bots.delegateMember(params),
+      organizeRoom: (botId, sessionId, title, itemId, members) =>
+        this.bots.organizeRoom(botId, sessionId, title, itemId, members),
       items: (botId, action, caller) => this.bots.items(botId, action, caller),
+      pauseFromChat: (botId, sessionId, requestId, revision, quote) =>
+        this.bots.pauseFromChat(botId, sessionId, requestId, revision, quote),
       reviewWork: (botId, action, caller) => this.bots.reviewWork(botId, action, caller),
       list: () => this.bots.list(),
       listAvatarPacks: () => this.bots.avatarPacks.list(),
@@ -1837,7 +1850,9 @@ export class AgentHost {
           )
         }
         return remote
-          ? this.sessions.reportRemoteBotDelivery(sessionId, report, recordResult)
+          ? this.sessions.reportRemoteBotDelivery(sessionId, report, recordResult, (ref) =>
+              this.bots.homeDeliveryRestriction(sessionId, ref),
+            )
           : this.bots.reportDelivery(sessionId, report, recordResult)
       },
       handoff: (params) => this.bots.handoff(params),
@@ -1845,6 +1860,7 @@ export class AgentHost {
         this.bots.assignSpecialist(botId, session, job, key),
       specialistList: (botId, session) => this.bots.specialistList(botId, session),
       canSeeBot: (sessionId, botId) => this.bots.canSeeBot(sessionId, botId),
+      canReadWork: (sessionId, request) => this.bots.canReadWork(sessionId, request),
       countSessions: (botId) => this.bots.countSessions(botId),
       allowAgentHandoff: () => this.settings.bots?.allowAgentHandoff !== false,
       canCreateBot: (sessionId) =>
@@ -1922,6 +1938,7 @@ export class AgentHost {
     this.registryListing = registryListingFile(options.userDataPath, log)
     this.harnessManifest = harnessManifestFile(options.userDataPath, log)
     this.providerLibrary = new ProviderLibrary({
+      codex: { platform, agents: () => this.agents },
       userDataPath: options.userDataPath,
       saveSecretKey: (providerId, apiKey) => this.askProviderKey(providerId, apiKey),
       modelsRenamed: async (change) => {
@@ -1967,6 +1984,7 @@ export class AgentHost {
     })
     this.providers = this.providerLibrary
     this.agentProvidersStore = agentProvidersFile(options.userDataPath, log)
+    this.providerLibrary.onModelsChecked(() => this.hub.broadcast({ type: 'providers.changed' }))
     this.providerLibrary.onChange((renamed) => {
       this.hub.broadcast({ type: 'providers.changed', ...(renamed ? { renamed } : {}) })
     })
@@ -2748,6 +2766,7 @@ export class AgentHost {
         botSender: (botId) => this.bots.senderOf(botId),
         sendFromBot: (sessionId, text, from, options) =>
           this.sessions.sendFromBot(sessionId, text, from, options),
+        captureFollowUp: (id) => this.sessions.captureBotFollowUp(id),
         handoffFollowUp: (callerSessionId, targetSessionId, text) =>
           this.bots.handoffFollowUp(callerSessionId, targetSessionId, text),
         rearmBotWork: (targetHostId, sessionId) =>
@@ -3638,8 +3657,8 @@ export class AgentHost {
         this.bots?.grantMcpTool(botId, server, tool) ?? Promise.resolve(false),
       restoreBotChat: (sessionId) =>
         this.bots?.restoreChatBySession(sessionId) ?? Promise.resolve(false),
-      botTurnContext: (botId, turn, budget) =>
-        this.bots?.mainTurnContext(botId, turn, budget) ?? Promise.resolve(null),
+      botTurnContext: (botId, turn, budget, shares, delivery) =>
+        this.bots?.mainTurnContext(botId, turn, budget, shares, delivery) ?? Promise.resolve(null),
       botContextScope: (sessionId) => this.bots?.ownerContextScope(sessionId) ?? null,
       botSegmentScope: (sessionId) =>
         this.bots?.coordination(sessionId) ? this.bots.ownerContextScope(sessionId) : null,
@@ -3662,6 +3681,7 @@ export class AgentHost {
       onBotViewed: (sessionId) => void this.bots.onSessionSeen(sessionId),
       stopBotReports: (sessionId) => this.bots.stopWaitingForBotWork(sessionId),
       onBotTurnStarted: (sessionId) => this.bots?.onBotTurnStarted(sessionId),
+      reportsToChair: (id) => this.bots?.reportsToChair(id) ?? false,
       botMainHasActiveWork: (sessionId) =>
         this.bots?.hasActiveWorkForMainSession(sessionId) ?? false,
       botPaused: (botId) => this.bots?.isPaused(botId) ?? false,
@@ -4206,6 +4226,12 @@ export class AgentHost {
         recheckExternallyRemovedBotWorktree: (sessionId, options) =>
           this.sessions.recheckExternallyRemovedBotWorktree(sessionId, options),
         removeBotWorktree: (sessionId, why) => this.sessions.removeBotWorktree(sessionId, why),
+        followUpRecorded: (sessionId, requestId, id) =>
+          this.sessions.botFollowUpRecorded(sessionId, requestId, id),
+        flushAddress: (sessionId) => this.sessions.flushBotAddress(sessionId),
+        addressResult: (sessionId, id) => this.sessions.botAddressResult(sessionId, id),
+        addAddress: (sessionId, id, text, device, targets) =>
+          this.sessions.addBotAddress(sessionId, id, text, device, targets),
         addHandoffEntry: (sessionId, params) => this.sessions.addBotHandoffEntry(sessionId, params),
         updateHandoffEntry: (sessionId, entryId, changes) =>
           this.sessions.updateBotHandoffEntry(sessionId, entryId, changes),
@@ -4886,6 +4912,7 @@ export class AgentHost {
     await host.migrateLegacyApiKeys(remembered).catch((error: unknown) => {
       writeLog('warn', 'providers', `旧版 API Key 迁移失败: ${(error as Error).message}`)
     })
+    void host.providerLibrary.codexModels.refresh()
     await host.agentProviders.refreshOpenCodeCache(false).catch((error: unknown) => {
       writeLog(
         'warn',
@@ -5596,6 +5623,7 @@ export class AgentHost {
       })
     }
     const removed = await this.agents.settingsChanged(previous, next)
+    void this.providerLibrary.codexModels.refresh()
     const turnedOff = next.disabledAgents.filter((id) => !previous.disabledAgents.includes(id))
     const gone = [...removed, ...turnedOff]
     if (gone.length > 0) await this.sessions.agentsRemoved(gone)
@@ -7012,6 +7040,7 @@ export class AgentHost {
     } else {
       this.providerLibrary.setSecretKeys({}, false)
     }
+    void this.providerLibrary.codexModels.refresh()
     void this.agentProviders.refreshOpenCodeCache(true).catch(() => {})
     // Left out when there are none.
     this.botWebhookSecrets =
@@ -7527,7 +7556,9 @@ export class AgentHost {
     const levels: AgentOptions['levels'] = {}
     const noLevels: string[] = []
     for (const model of models) {
-      const option = buildProviderEffortOption(harnessOf(agentId), model)
+      const option = buildProviderEffortOption(
+        harnessOf(agentId), model, null, undefined, native?.levels[model.id]?.choices?.map((c) => c.value),
+      )
       if (option) levels[model.id] = option
       else noLevels.push(model.id)
     }
@@ -9939,11 +9970,20 @@ export class AgentHost {
       'sessions.show': ({ sessionIds, focused }, { portId }) =>
         sessions.show(sessionIds, portId, focused),
       'sessions.prompt': ({ sessionId, content, language, requestId }, { portId, device }) => {
+        this.bots.assertRoomWritable(sessionId)
         sessions.assertUserWritable(sessionId)
-        return this.sends.onceVoid(sessionId, clientSendId(device, requestId), () => {
-          this.shareSurfaces(sessionId, content)
-          return sessions.prompt(sessionId, content, portId, fromDevice(device), language)
-        })
+        const owner = requestId && this.bots.botIdOfChat(sessionId)
+        return this.sends.onceVoid(
+          sessionId,
+          clientSendId(device, requestId),
+          () => {
+            this.bots.assertRoomWritable(sessionId)
+            this.shareSurfaces(sessionId, content)
+            return sessions.prompt(sessionId, content, portId, fromDevice(device), language)
+          },
+          owner ? botInputBinding('prompt', content) : undefined,
+          owner ? () => sessions.checkpointBotInput(sessionId) : undefined,
+        )
       },
       'sessions.checkSend': ({ scope, requestId }, { device }) =>
         this.sends.check(scope, clientSendId(device, requestId)),
@@ -10280,6 +10320,15 @@ export class AgentHost {
         return sessions.controlBotWork(params, device.id)
       },
       'sessions.botWorkDelivery': async (params, { device }) => {
+        if (params.op === 'restriction') {
+          if (!device?.id) throw new HostError('forbidden', 'The executing computer is required.')
+          return {
+            itemHold: await this.bots.deliveryRestriction(
+              params,
+              device.workspaceHostId ?? device.id,
+            ),
+          }
+        }
         if (params.op === 'receipt') {
           if (!device?.id) throw new HostError('forbidden', 'The originating computer is required.')
           return { receipt: sessions.botWorkReceipt(params, device.id) }
@@ -10308,10 +10357,13 @@ export class AgentHost {
         { portId, device },
       ) => {
         sessions.assertUserWritable(sessionId)
+        this.bots.assertRoomWritable(sessionId)
+        const owner = requestId && this.bots.botIdOfChat(sessionId)
         return this.sends.onceFor(
           sessionId,
           clientSendId(device, requestId),
           () => {
+            this.bots.assertRoomWritable(sessionId)
             this.shareSurfaces(sessionId, content)
             return sessions.queue(
               sessionId,
@@ -10319,11 +10371,18 @@ export class AgentHost {
               portId,
               fromDevice(device),
               comments,
-              language === undefined ? undefined : { language },
+              owner
+                ? { language, beforeBotSend: () => this.bots.assertRoomWritable(sessionId) }
+                : language === undefined
+                  ? undefined
+                  : { language },
             )
           },
           (itemId) => ({ itemId }),
           (result) => result.itemId,
+          undefined,
+          owner ? botInputBinding('queue', [content, comments]) : undefined,
+          owner ? () => sessions.checkpointBotInput(sessionId) : undefined,
         )
       },
       'sessions.runCommand': (params, { portId, device }) => {
@@ -10451,8 +10510,45 @@ export class AgentHost {
           () => this.bots.sendMain(params, { portId, device: fromDevice(device) }),
           async (sessionId) => ({ sessionId: sessionId!, bot: await this.bots.get(params.botId) }),
           (result) => result.sessionId,
+          undefined,
+          requestId ? botInputBinding('sendMain', params) : undefined,
+          (sessionId) => sessions.checkpointBotInput(sessionId),
         ),
       'bots.resetMain': ({ botId }) => this.bots.resetMain(botId),
+      'bots.peer': (params, { device }) => {
+        if (!device)
+          throw new HostError('restricted', 'Only a trusted computer can request peer work.')
+        return this.bots.peer(params, device.id)
+      },
+      'bots.address': (params, { device }) => {
+        const id = clientSendId(device, params.requestId)
+        return this.sends.onceFor(
+          params.botId,
+          id,
+          () => this.bots.address({ ...params, requestId: id }, fromDevice(device)),
+          async (sessionId) => ({ sessionId: sessionId!, bot: await this.bots.get(params.botId) }),
+          (result) => result.sessionId,
+          undefined,
+          createHash('sha256')
+            .update(
+              JSON.stringify([
+                params.chatId,
+                params.text,
+                params.revision,
+                params.recipients.map((r) => [
+                  r.hostId,
+                  r.botId,
+                  r.requestId,
+                  ...(r.previousRequestId ? [r.previousRequestId] : []),
+                ]),
+                params.start,
+              ]),
+            )
+            .digest('hex'),
+          (sessionId) => sessions.checkpointBotInput(sessionId),
+        )
+      },
+      'bots.room': ({ botId, action }) => this.bots.room(botId, action),
       'bots.newChat': ({ botId }) => this.bots.newChat(botId),
       'bots.sendChat': ({ requestId, ...params }, { portId, device }) =>
         this.sends.onceFor(
@@ -10461,6 +10557,9 @@ export class AgentHost {
           () => this.bots.sendChat(params, { portId, device: fromDevice(device) }),
           async (sessionId) => ({ sessionId: sessionId!, bot: await this.bots.get(params.botId) }),
           (result) => result.sessionId,
+          undefined,
+          requestId ? botInputBinding('sendChat', params) : undefined,
+          (sessionId) => sessions.checkpointBotInput(sessionId),
         ),
       'bots.archiveChat': ({ botId, chatId }) => this.bots.archiveChat(botId, chatId),
       'bots.deleteChat': ({ botId, chatId }) => this.bots.deleteChat(botId, chatId),

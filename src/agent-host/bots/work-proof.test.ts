@@ -18,7 +18,13 @@ import { TestThread } from '../opencode/testing'
 import type { SessionManager } from '../sessions'
 import type { BotDeliveryReport } from './delivery'
 import { beginReview, findings, passed as accepted, withProof } from './review'
-import { readBotProof, recheckBotResult, recordBotResult } from './work-proof'
+import {
+  readBotProof,
+  recheckBotResult,
+  recordBotResult,
+  recordBotCommandRoot,
+  observeBotTurnRoot,
+} from './work-proof'
 import { WorkReviews } from './work-reviews'
 
 let project: string
@@ -634,6 +640,70 @@ describe('Bot work evidence from stored thread entries', () => {
     expect(await pending).toBeNull()
   })
 
+  it('requires test names, not the Node runner fallback for an empty file', async () => {
+    const file = path.join(project, 'tests', 'pair.js')
+    const cmd = 'node --test ' + file
+    const one = node.replace('✔ pairing (1ms)\n', '').replaceAll(' 2\n', ' 1\n')
+    const tap =
+      'TAP version 13\n# Subtest: legacy\nok 1 - legacy\n1..1\n' +
+      one.slice(one.indexOf('ℹ tests')).replaceAll('ℹ', '#')
+    const h = await fixture([
+      run('tap-file', cmd, tap.replaceAll('legacy', file)),
+      run('spec-file', cmd, one.replace('legacy', file)),
+      run('relative-file', cmd, tap.replaceAll('legacy', 'tests/pair.js')),
+      run('tap-case', cmd, tap),
+      run('spec-case', cmd, one),
+    ])
+    expect((await h.proof())?.evidence.map((e) => e.entryId)).toEqual(['tap-case', 'spec-case'])
+  })
+
+  it('accepts named cases from a single Node test file only with supported runner options', async () => {
+    const file = path.join(project, 'tests', 'pair.js')
+    const h = await fixture([
+      run('v22', 'node --test --experimental-test-isolation=none ' + file, node),
+      run('v24', 'node --test --test-isolation=none ' + file, node),
+      run('filtered', 'node --test --test-name-pattern=pair ' + file, node),
+      run('relative', 'node --test --test-isolation=none tests/pair.js', node),
+      run('positional', 'node --test ' + file + ' --test-isolation=none', node),
+      run('missing', 'node --test --test-isolation=none ' + file + '.js', node),
+    ])
+    expect((await h.proof())?.evidence.map((e) => [e.entryId, e.label])).toEqual([
+      ['v22', 'Node tests/pair.js (2 tests)'],
+      ['v24', 'Node tests/pair.js (2 tests)'],
+    ])
+  })
+
+  it('checks explicit test counts against the executed suite when accepting the result', async () => {
+    const h = await fixture([success()])
+    const proof = (await h.proof())!
+    const decide = (evidence: string) => {
+      const review = withProof(
+        beginReview({ done_when: [{ text: 'Preserve pairing', evidence }] }, h.query.since),
+        proof,
+      )
+      return findings(review, {
+        kind: 'assess',
+        requestId: proof.requestId,
+        revision: review.revision,
+        version: proof.version,
+        findings: [
+          {
+            criterionId: review.criteria[0]!.id,
+            evidenceRefs: [proof.evidence[0]!.id],
+            outcome: 'passed',
+            reason: 'The required tests passed.',
+          },
+        ],
+      })
+    }
+    const check = 'Vitest tests/pairing.test.ts'
+    expect(accepted(decide(check + ' (2 tests)'))).toBe(true)
+    expect(accepted(decide(check + ' (2 个用例)'))).toBe(true)
+    expect(() => decide(check + ' (3 tests)')).toThrow('no matching execution evidence')
+    expect(() => decide(check + ' (3 个用例)')).toThrow('no matching execution evidence')
+    expect(() => decide(check + ' (1 test)')).toThrow('no matching execution evidence')
+  })
+
   it('recognizes direct Node and pytest summaries and keeps skipped runs out', async () => {
     const file = path.join(project, 'tests', 'pair.js')
     const py = path.join(project, 'tests', 'test_pair.py')
@@ -879,6 +949,240 @@ describe('Bot work evidence from stored thread entries', () => {
           { method: 'document', label: 'Document guide.md lines 2-3' },
         ])
     }
+  })
+
+  it('retains a finished command across later tool mounts only with the same observed root', async () => {
+    const h = await fixture(codex)
+    const check = h.entries.find((e): e is ToolEntry => e.kind === 'tool')!
+    const before = await h.proof()
+    expect(before?.evidence).toHaveLength(1)
+    const directory = await recordBotCommandRoot(project, check)
+    expect(directory).toMatch(/^[a-f0-9]{64}$/)
+    const execution = check.execution!
+    check.execution = { ...execution, directory }
+    await wait(10)
+    const mount = path.join(project, '.codex')
+    await mkdir(mount)
+    await rm(mount, { recursive: true })
+    // A post-turn mutation never qualifies, even if the same names came back.
+    expect((await h.proof())?.evidence).toEqual([])
+    await wait(5)
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect(await h.proof()).toEqual(before)
+    expect(await recordBotCommandRoot(project, check)).toBeUndefined()
+    check.execution = execution
+    expect((await h.proof())?.evidence).toEqual([])
+    check.execution = { ...execution, directory: '0'.repeat(64) }
+    expect((await h.proof())?.evidence).toEqual([])
+    check.execution = { ...execution, directory }
+    await writeFile(path.join(project, 'tests', 'pair.js'), 'fixture')
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect((await h.proof())?.evidence).toEqual([])
+  })
+
+  it('uses an early root only when command startup raced a mount change', async () => {
+    const early = await observeBotTurnRoot(project)
+    expect(early).toBeTruthy()
+    const h = await fixture(codex)
+    const tool = h.entries.find((e): e is ToolEntry => e.kind === 'tool')!
+    const { startedAt } = tool.execution!
+    await wait(10)
+    const dir = path.join(project, 'temporary')
+    await mkdir(dir)
+    await rm(dir, { recursive: true })
+    await wait(5)
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect(await recordBotCommandRoot(project, tool)).toBeUndefined()
+    const late = await observeBotTurnRoot(project)
+    expect(await recordBotCommandRoot(project, tool, startedAt, late)).toBeUndefined()
+    expect(
+      await recordBotCommandRoot(project, tool, startedAt, { ...early!, root: tmpdir() }),
+    ).toBeUndefined()
+    const directory = await recordBotCommandRoot(project, tool, startedAt, early)
+    expect(directory).toBe(early!.directory)
+    tool.execution = { ...tool.execution!, directory }
+    expect((await h.proof())?.evidence).toHaveLength(1)
+    await writeFile(path.join(project, 'tests', 'pair.js'), 'updated')
+    await wait(5)
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect((await h.proof())?.evidence).toEqual([])
+  })
+
+  it('requires agreement with a directory seen before a late command notification', async () => {
+    const existing = path.join(project, 'required.cjs')
+    await writeFile(existing, 'required')
+    const early = await observeBotTurnRoot(project)
+    const h = await fixture(codex)
+    const tool = h.entries.find((e): e is ToolEntry => e.kind === 'tool')!
+    await wait(10)
+    await rm(existing)
+    await wait(5)
+    h.summary.lastTurn!.endedAt = Date.now()
+    const directory = await recordBotCommandRoot(project, tool, tool.execution!.startedAt, early)
+    tool.execution = { ...tool.execution!, directory }
+    expect((await h.proof())?.evidence).toEqual([])
+  })
+
+  it('observes in-flight commands while ignoring only new empty mount directories', async () => {
+    await mkdir(path.join(project, 'kept'))
+    await wait(10)
+    const since = Date.now()
+    await wait(10)
+    const mount = path.join(project, 'temporary')
+    await mkdir(mount)
+    const h = await fixture(codex)
+    const tool = h.entries.find((e): e is ToolEntry => e.kind === 'tool')!
+    const directory = await recordBotCommandRoot(project, { ...tool, status: 'in_progress' }, since)
+    expect(directory).toBeTruthy()
+    tool.execution = { ...tool.execution!, directory }
+    await wait(10)
+    await rm(mount, { recursive: true })
+    await wait(5)
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect((await h.proof())?.evidence).toHaveLength(1)
+    await rm(path.join(project, 'kept'), { recursive: true })
+    await wait(5)
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect((await h.proof())?.evidence).toEqual([])
+  })
+
+  it('refuses an in-turn deletion of a nonempty directory', async () => {
+    const since = Date.now()
+    const dir = path.join(project, 'setup')
+    await mkdir(dir)
+    await writeFile(path.join(dir, 'value.txt'), 'required')
+    const h = await fixture(codex)
+    const tool = h.entries.find((e): e is ToolEntry => e.kind === 'tool')!
+    const directory = await recordBotCommandRoot(project, { ...tool, status: 'in_progress' }, since)
+    expect(directory).toBeTruthy()
+    tool.execution = { ...tool.execution!, directory }
+    await wait(10)
+    await rm(dir, { recursive: true })
+    await wait(5)
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect((await h.proof())?.evidence).toEqual([])
+  })
+
+  it('cannot excuse a real deletion or refresh late command evidence', async () => {
+    const deleted = path.join(project, 'setup.txt')
+    await writeFile(deleted, 'required')
+    const h = await fixture(codex)
+    const tool = h.entries.find((e): e is ToolEntry => e.kind === 'tool')!
+    const execution = tool.execution!
+    const input = 'cat tests/pair.js'
+    expect(
+      await recordBotCommandRoot(project, { ...tool, title: input, rawInput: input }),
+    ).toBeUndefined()
+    const directory = await recordBotCommandRoot(project, tool)
+    expect(directory).toBeTruthy()
+    for (const changes of [
+      { cwd: tmpdir() },
+      { conflict: true as const },
+      { startedAt: undefined },
+    ]) {
+      expect(
+        await recordBotCommandRoot(project, { ...tool, execution: { ...execution, ...changes } }),
+      ).toBeUndefined()
+    }
+    await wait(10)
+    await rm(deleted)
+    await wait(5)
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect(await recordBotCommandRoot(project, tool)).toBeUndefined()
+    tool.execution = { ...execution, directory }
+    expect((await h.proof())?.evidence).toEqual([])
+  })
+
+  it('keeps full numbered reads across transient sandbox mounts, never a stale check', async () => {
+    const files = ['release.txt', 'compat.txt']
+    for (const name of files) await writeFile(path.join(project, name), name + '\n')
+    const h = await fixture((at) => [
+      ...codex(at),
+      ...files.flatMap((name, i) => {
+        const file = path.join(project, name)
+        const command = 'nl -ba ' + file
+        return codex(at, {
+          id: 'read_' + i,
+          command: "/bin/bash -lc '" + command + "'",
+          commandActions: [{ type: 'read', command, path: file, name }],
+          aggregatedOutput: '     1\t' + name + '\n',
+        })
+      }),
+    ])
+    const baseline = await h.proof()
+    expect(baseline?.evidence).toHaveLength(3)
+    const mount = path.join(project, '.codex')
+    await wait(10)
+    await mkdir(mount)
+    await rm(mount, { recursive: true })
+    expect((await h.proof())?.evidence).toEqual([])
+    h.summary.lastTurn!.endedAt = Date.now()
+    const after = await h.proof()
+    expect(after?.version).toBe(baseline?.version)
+    expect(after?.evidence).toEqual(baseline!.evidence.slice(1))
+    await writeFile(path.join(project, 'tests', 'pair.js'), 'different')
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect((await h.proof())?.evidence).toEqual([])
+  })
+
+  it('does not restore a matching document digest after a file rewrite during the turn', async () => {
+    const file = path.join(project, 'release.txt')
+    const command = 'cat -n ' + file
+    await writeFile(file, 'Approved\n')
+    const h = await fixture((at) =>
+      codex(at, {
+        command: "/bin/bash -lc '" + command + "'",
+        commandActions: [{ type: 'read', command, path: file, name: 'release.txt' }],
+        aggregatedOutput: '     1\tApproved\n',
+      }),
+    )
+    expect((await h.proof())?.evidence).toHaveLength(1)
+    await wait(10)
+    await writeFile(file, 'Approved\n')
+    h.summary.lastTurn!.endedAt = Date.now()
+    expect((await h.proof())?.evidence).toEqual([])
+  })
+
+  it('checks a native Codex numbered read while keeping document contents out of the thread', async () => {
+    const file = path.join(project, 'guide.md')
+    const command = 'nl -ba ' + file
+    const output = '     1\tOpen the checklist\n     2\t\n     3\tConfirm the fixture\n'
+    await writeFile(file, 'Open the checklist\n\nConfirm the fixture\n')
+    const input: Partial<Command> = {
+      command: "/bin/bash -lc '" + command + "'",
+      commandActions: [{ type: 'read', command, path: file, name: 'guide.md' }],
+      aggregatedOutput: output,
+    }
+    const h = await fixture((at) => codex(at, input))
+    expect(h.entries[1]).toMatchObject({ toolKind: 'read', content: [] })
+    expect(JSON.stringify(h.entries)).not.toContain('Open the checklist')
+    const proof = await h.proof()
+    expect(proof?.evidence).toMatchObject([
+      { method: 'document', label: 'Document guide.md lines 1-3' },
+    ])
+    expect(JSON.stringify(proof)).not.toContain('Confirm the fixture')
+    const rejected: Partial<Command>[] = [
+      { command: command + ' | head' },
+      { command: 'cat ' + file },
+      { command: 'nl -ba guide.md' },
+      { command: 'nl -ba ' + file + '.other' },
+      { aggregatedOutput: '     1\tOpen the checklist\n' },
+      { aggregatedOutput: output.replace('3\t', '4\t') },
+      { aggregatedOutput: output.replace('Confirm', 'Ignore') },
+      { aggregatedOutput: null },
+      { exitCode: 1 },
+      { cwd: tmpdir() },
+    ]
+    for (const override of rejected) {
+      const changed = await fixture((at) => codex(at, { ...input, ...override }))
+      expect((await changed.proof())?.evidence).toEqual([])
+    }
+    const conflict = await fixture((at) =>
+      codex(at, input, undefined, { aggregatedOutput: output.replace('Open', 'Close') }),
+    )
+    expect((await conflict.proof())?.evidence).toEqual([])
+    await writeFile(file, 'Updated checklist\n\nConfirm the fixture\n')
+    expect((await h.proof())?.evidence).toEqual([])
   })
 
   it('uses only a direct numbered print of the exact document in the Codex worktree', async () => {

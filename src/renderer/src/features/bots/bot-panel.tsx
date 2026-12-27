@@ -107,6 +107,8 @@ import { BotAvatar } from './bot-avatar'
 import { BotItemDisclosure } from './bot-item-disclosure'
 import { useBotLastSync } from './bot-last-sync'
 import { useBotChannels, usePersonalBotChat } from './bot-page-model'
+import { RoomWork } from './room-controls'
+import { useRoomWork, type RoomChat } from './room-model'
 import { BotResultMaterials, BotResultMetadata } from './bot-result-metadata'
 import { BotTaskControls } from './bot-task-controls'
 import { useTaskWorkerOffline } from './use-task-worker-offline'
@@ -210,6 +212,7 @@ function firstRoleSentence(role: string | null | undefined): string {
  */
 export function BotProfileColumn({
   bot,
+  room,
   hostName,
   offlineHost,
   floating,
@@ -217,6 +220,7 @@ export function BotProfileColumn({
   onClose,
 }: {
   bot: BotView
+  room?: RoomChat
   hostName: string
   offlineHost: string | null
   floating: boolean
@@ -224,7 +228,7 @@ export function BotProfileColumn({
   onClose: () => void
 }) {
   const { t } = useTranslation('bots')
-  const view = useBotPanelStore((s) => s.view[bot.id] ?? 'tasks')
+  const view = useBotPanelStore((s) => (room ? 'tasks' : (s.view[bot.id] ?? 'tasks')))
   const personal = usePersonalBotChat(bot.id)
   const focus = useBotPanelStore((s) => (s.focus?.botId === bot.id ? s.focus : null))
   const [tasksPage, setTasksPage] = useState<TasksPage>(() => focusPage(focus) ?? { kind: 'list' })
@@ -283,7 +287,12 @@ export function BotProfileColumn({
   const scrollRef = useRef<HTMLDivElement>(null)
   const idRef = useRef<HTMLDivElement>(null)
 
-  const requests = useBotsStore(useShallow((s) => requestsOfBot(s.requestsById, bot.id)))
+  const linked = useRoomWork(bot, room)
+  const requests = useBotsStore(
+    useShallow((s) =>
+      room ? linked.filter((r) => r.botId === bot.id) : requestsOfBot(s.requestsById, bot.id),
+    ),
+  )
   const proposals = useBotsStore((s) => s.memoryProposals[bot.id])
   const addToSpace = useBotsStore((s) => s.addToSpace)
   const channels = useBotChannels(bot.id)
@@ -571,6 +580,10 @@ export function BotProfileColumn({
               onBack={() => setTasksPage({ kind: 'list' })}
             />
           )}
+        </div>
+      ) : room ? (
+        <div className="kbp-body">
+          <RoomWork bot={bot} chat={room} work={linked} />
         </div>
       ) : view === 'space' && previewFile !== null ? (
         <div className="kbp-body">

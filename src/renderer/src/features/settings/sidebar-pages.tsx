@@ -1,6 +1,6 @@
 import { DragDropVerticalIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { SIDEBAR_PAGES, type SidebarPage } from '@shared/settings'
+import { SIDEBAR_DISPLAY_PAGES, sidebarPagesForDisplay, type SidebarPage } from '@shared/settings'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { SortableGroup, SortableList } from '@renderer/features/sidebar/sortable-list'
 import { isDefaultPages, PAGE_ICON, pageRow } from '@renderer/features/sidebar/sidebar-pages'
@@ -13,7 +13,7 @@ import { useApply } from './use-apply'
 const useAppearance = () => useHostScope().useSettingsStore((s) => s.settings.appearance)
 
 function pageOf(row: RowDef): SidebarPage | undefined {
-  return SIDEBAR_PAGES.find((page) => pageRow(page) === row.id)
+  return SIDEBAR_DISPLAY_PAGES.find((page) => pageRow(page) === row.id)
 }
 
 /**
@@ -22,7 +22,8 @@ function pageOf(row: RowDef): SidebarPage | undefined {
  */
 export function SidebarCard({ rows }: { rows: RowDef[] }) {
   const { t } = useTranslation('settings')
-  const { sidebarOrder: order, sidebarHidden: hidden } = useAppearance()
+  const { sidebarOrder, sidebarHidden: hidden } = useAppearance()
+  const order = sidebarPagesForDisplay(sidebarOrder)
   const [apply, error] = useApply()
   const pages = rows.flatMap((row) => {
     const page = pageOf(row)
@@ -84,7 +85,7 @@ export function SidebarCard({ rows }: { rows: RowDef[] }) {
             onClick={() =>
               apply({
                 appearance: {
-                  sidebarOrder: withOrder(SIDEBAR_PAGES.filter(isShown)),
+                  sidebarOrder: withOrder(SIDEBAR_DISPLAY_PAGES.filter(isShown)),
                   sidebarHidden: hidden.filter((page) => !isShown(page)),
                 },
               })

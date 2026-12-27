@@ -72,6 +72,7 @@ import { AgentMarkHost } from '@renderer/components/agents/agent-mark-host'
 import { useAgentDot } from '@renderer/components/agents/use-agent-dot'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { SettingsGlyph } from '@renderer/features/account/avatar'
+import { ModelsWithheld } from '@renderer/features/agents/model-refresh'
 import { harnessProblem } from '@renderer/features/agents/harness-problem'
 import { EffortAmbientGlow, EffortControl } from '@renderer/features/agents/effort-control'
 import { effortGlowRank, kimiEffortLabel } from '@renderer/features/agents/effort-rank'
@@ -356,6 +357,7 @@ function resolveProviderEffortOption({
   providerView,
   providerRecord,
   fallbackOption,
+  known,
   supported,
   pickedValue,
 }: {
@@ -363,6 +365,7 @@ function resolveProviderEffortOption({
   providerView: SessionProviderView | null
   providerRecord: ModelProvider | undefined
   fallbackOption: SelectOption | undefined
+  known: Record<string, ConfigOption> | undefined
   supported?: boolean
   pickedValue?: string
 }): SelectOption | undefined {
@@ -375,6 +378,7 @@ function resolveProviderEffortOption({
     model,
     pickedValue ?? String(fallbackOption?.value ?? ''),
     providerView.protocol,
+    known?.[providerView.model]?.choices?.map((choice) => choice.value),
   )
   if (!option || !isSelect(option)) return undefined
   if (option.id === PROVIDER_EFFORT_ID && !supported) return undefined
@@ -676,11 +680,13 @@ export const AgentModelPicker = memo(function AgentModelPicker({
             providerRecord: activeProviderRecord,
             supported: activeStatus?.customProviderEffort,
             fallbackOption: rawCurrentEffortOpt,
+            known: ownOptions?.levels,
           }),
     [
       isBotMode,
       confirmedEffort,
       rawCurrentEffortOpt,
+      ownOptions?.levels,
       activeHarnessId,
       activeProvider,
       activeProviderRecord,
@@ -1030,6 +1036,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
         providerView: shownActiveProvider,
         providerRecord: activeProviderRecord,
         supported: shownStatus?.customProviderEffort,
+        known: shownOptions?.levels,
         pickedValue: botChoice.effort ?? undefined,
         fallbackOption: rawShownEffortOpt,
       })
@@ -1202,7 +1209,10 @@ export const AgentModelPicker = memo(function AgentModelPicker({
         const isRouterAuto = provider.isLocal && entry.id.toLowerCase() === 'auto'
         const displayName = resolveProviderModelName(entry.id, entry.name, shownLists.all)
         const rating = isRouterAuto ? null : modelRating({ value: entry.id, name: displayName })
-        const ctx = entry.contextWindow ? formatContextTokens(entry.contextWindow) : null
+        const ctx =
+          entry.contextWindow && !(shownHarnessId === 'codex' && entry.codexKeepsWindow)
+            ? formatContextTokens(entry.contextWindow)
+            : null
         const desc = isRouterAuto
           ? t('providers.routerModelDesc', { name: provider.name })
           : [provider.name, displayName !== entry.id ? entry.id : '', ctx]
@@ -1258,9 +1268,10 @@ export const AgentModelPicker = memo(function AgentModelPicker({
         activeEntry?.name,
         shownLists.all,
       )
-      const activeCtx = activeEntry?.contextWindow
-        ? formatContextTokens(activeEntry.contextWindow)
-        : null
+      const activeCtx =
+        activeEntry?.contextWindow && !(shownHarnessId === 'codex' && activeEntry.codexKeepsWindow)
+          ? formatContextTokens(activeEntry.contextWindow)
+          : null
       const activeDesc =
         [
           activeName,
@@ -1754,6 +1765,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
         supported: shownStatus?.customProviderEffort,
         pickedValue: wanted ?? undefined,
         fallbackOption: undefined,
+        known: shownOptions?.levels,
       })
       const nextEffort = typeof effort?.value === 'string' ? effort.value : null
       recordRecentMenuModel(hostId, shownId, pickedId)
@@ -2089,6 +2101,21 @@ export const AgentModelPicker = memo(function AgentModelPicker({
               hasProvider={hasBoundProviders}
             />
           )}
+          listFooter={
+            isOpen &&
+            !isRolesView &&
+            !reading &&
+            !cardBody &&
+            shownStatus &&
+            !shownActiveProvider ? (
+              <ModelsWithheld
+                hostId={hostId}
+                status={shownStatus}
+                onLeave={() => changeOpen(false)}
+                className="px-2 py-1 text-xs"
+              />
+            ) : undefined
+          }
           busy={busyText}
           idleCaption={idleCaption}
           models={isRolesView ? roleRows : reading || cardBody ? [] : groupedModels}

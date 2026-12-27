@@ -124,7 +124,8 @@ type PageView =
       botId?: string
     }
   // Bot workbench and create/edit configuration screens.
-  | { kind: 'bot'; botId: string }
+  | { kind: 'rooms' }
+  | { kind: 'bot'; botId: string; roomId?: string }
   | {
       kind: 'bot-edit'
       botId: string | null
@@ -459,6 +460,8 @@ interface ViewStore {
    * this device, like the hosts' order.
    */
   botOrder: Record<string, string[]>
+  pinnedBots: Record<string, boolean>
+  allHostBots: Record<string, boolean>
   /** 侧边栏 Bot 卡片缩放密度（紧凑 / 舒适 / 详览），按本设备持久化。 */
   botDensity: BotSidebarDensity
   /** 用户在侧边栏中手动展开子对话列表的 Bot ID 集合。 */
@@ -536,6 +539,8 @@ interface Persisted {
   hostFilter?: string | null
   hostOrder?: string[]
   botOrder?: Record<string, string[]>
+  pinnedBots?: Record<string, boolean>
+  allHostBots?: Record<string, boolean>
   botDensity?: BotSidebarDensity
   expandedBots?: Record<string, boolean>
   expandedParents: Record<string, boolean>
@@ -604,6 +609,8 @@ export const useViewStore = create<ViewStore>()(() => ({
     ? saved.hostOrder.filter((id): id is string => typeof id === 'string')
     : [],
   botOrder: savedBotOrder(saved.botOrder),
+  pinnedBots: savedBooleanMap(saved.pinnedBots),
+  allHostBots: savedBooleanMap(saved.allHostBots),
   botDensity: readBotSidebarDensity(saved.botDensity),
   expandedBots: savedBooleanMap(saved.expandedBots),
   expandedParents: saved.expandedParents ?? {},
@@ -895,6 +902,8 @@ useViewStore.subscribe((state, previous) => {
     state.hostFilter === previous.hostFilter &&
     state.hostOrder === previous.hostOrder &&
     state.botOrder === previous.botOrder &&
+    state.allHostBots === previous.allHostBots &&
+    state.pinnedBots === previous.pinnedBots &&
     state.botDensity === previous.botDensity &&
     state.expandedBots === previous.expandedBots &&
     state.expandedParents === previous.expandedParents &&
@@ -919,44 +928,55 @@ useViewStore.subscribe((state, previous) => {
     return
   }
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(() => {
-    const persisted: Persisted = {
-      projectPath: state.projectPath,
-      lastSessionId: state.main.kind === 'session' ? state.main.sessionId : null,
-      sidebarCollapsed: state.sidebarCollapsed,
-      collapsedProjects: state.collapsedProjects,
-      projectSort: state.projectSort,
-      hostFilter: state.hostFilter,
-      hostOrder: state.hostOrder,
-      botOrder: state.botOrder,
-      botDensity: state.botDensity,
-      expandedBots: state.expandedBots,
-      // 限制持久化展开的父会话数量，防止 500+ 父会话下 localStorage 体积持续膨胀。
-      expandedParents: remembered(state.expandedParents),
-      familyFinishedExpanded: remembered(state.familyFinishedExpanded),
-      showFinishedSubagents: state.showFinishedSubagents,
-      sidePanes: remembered(state.sidePane),
-      sideLast: remembered(state.sideLast),
-      sideTabs: remembered(state.sideTabs),
-      sideOrder: remembered(state.sideOrder),
-      sideDocs: remembered(state.sideDocs),
-      sideDoc: remembered(state.sideDoc),
-      sideFile: remembered(state.sideFile),
-      terminalPlacement: state.terminalPlacement,
-      bottomTerminals: remembered(state.bottomTerminalOpen),
-      boardPlacement: state.boardPlacement,
-      newSessionBoardMode: state.newSessionBoardMode,
-      boardLastOpen: state.boardLastOpen,
-      floatingBoardOpen: remembered(state.floatingBoardOpen),
-      layout: saveLayout(state.layout),
-      artifactsDisplay: state.artifactsView,
-    }
-    // 跳过非持久化 UI 状态变化产生的重复 localStorage 写入。
-    const text = JSON.stringify(persisted)
-    if (text === lastSavedViewJson) return
-    if (writeRaw(KEY, text)) lastSavedViewJson = text
-  }, 300)
+  saveTimer = setTimeout(flushView, 300)
 })
+
+// A reload immediately after a pin or disclosure must keep the last user action.
+function flushView(): void {
+  if (saveTimer === undefined) return
+  clearTimeout(saveTimer)
+  saveTimer = undefined
+  const state = useViewStore.getState()
+  const persisted: Persisted = {
+    projectPath: state.projectPath,
+    lastSessionId: state.main.kind === 'session' ? state.main.sessionId : null,
+    sidebarCollapsed: state.sidebarCollapsed,
+    collapsedProjects: state.collapsedProjects,
+    projectSort: state.projectSort,
+    hostFilter: state.hostFilter,
+    hostOrder: state.hostOrder,
+    botOrder: state.botOrder,
+    allHostBots: state.allHostBots,
+    pinnedBots: state.pinnedBots,
+    botDensity: state.botDensity,
+    expandedBots: state.expandedBots,
+    // 限制持久化展开的父会话数量，防止 500+ 父会话下 localStorage 体积持续膨胀。
+    expandedParents: remembered(state.expandedParents),
+    familyFinishedExpanded: remembered(state.familyFinishedExpanded),
+    showFinishedSubagents: state.showFinishedSubagents,
+    sidePanes: remembered(state.sidePane),
+    sideLast: remembered(state.sideLast),
+    sideTabs: remembered(state.sideTabs),
+    sideOrder: remembered(state.sideOrder),
+    sideDocs: remembered(state.sideDocs),
+    sideDoc: remembered(state.sideDoc),
+    sideFile: remembered(state.sideFile),
+    terminalPlacement: state.terminalPlacement,
+    bottomTerminals: remembered(state.bottomTerminalOpen),
+    boardPlacement: state.boardPlacement,
+    newSessionBoardMode: state.newSessionBoardMode,
+    boardLastOpen: state.boardLastOpen,
+    floatingBoardOpen: remembered(state.floatingBoardOpen),
+    layout: saveLayout(state.layout),
+    artifactsDisplay: state.artifactsView,
+  }
+  // 跳过非持久化 UI 状态变化产生的重复 localStorage 写入。
+  const text = JSON.stringify(persisted)
+  if (text === lastSavedViewJson) return
+  if (writeRaw(KEY, text)) lastSavedViewJson = text
+}
+
+if (typeof window !== 'undefined') window.addEventListener('pagehide', flushView)
 
 useViewStore.subscribe((state, previous) => {
   if (!state.sidebarDrawer && previous.sidebarDrawer) armStopGuard()
@@ -2342,12 +2362,23 @@ export function toggleBotExpanded(botId: string): void {
   })
 }
 
+export function openRooms(): void {
+  useViewStore.setState((s) => ({
+    main: { kind: 'rooms' },
+    botManage: null,
+    settings: { ...s.settings, open: false },
+  }))
+}
+
 /** Opens the workbench view for a specific Bot. */
-export function openBot(botId: string, { replace = false }: { replace?: boolean } = {}): void {
+export function openBot(
+  botId: string,
+  { replace = false, roomId }: { replace?: boolean; roomId?: string } = {},
+): void {
   // A Bot opens on its chat, never on the settings it was left on.
   const open = () =>
     useViewStore.setState((s) => ({
-      main: { kind: 'bot', botId },
+      main: { kind: 'bot', botId, ...(roomId ? { roomId } : {}) },
       botManage: null,
       settings: { ...s.settings, open: false },
     }))
@@ -4393,7 +4424,7 @@ export function viewKey(view: HistoryView): string {
     case 'routine':
       return `routine:${view.routineId ?? view.example ?? (view.duplicate ? `copy:${view.duplicate.sourceId}` : '')}`
     case 'bot':
-      return `bot:${view.botId}`
+      return view.roomId ? `room:${view.botId}:${view.roomId}` : `bot:${view.botId}`
     case 'bot-edit':
       return `bot-edit:${view.botId ?? view.example ?? 'new'}${view.hostId ? `@${view.hostId}` : ''}`
     case 'artifacts':

@@ -185,6 +185,7 @@ interface CoordinatedStart {
 }
 
 export interface SessionToolsDeps {
+  captureFollowUp?(sessionId: string): ((hostId: string | null, target: string) => void) | undefined
   /** The session, or null for one Tutti does not list: a subagent, prepared or unknown. */
   info(sessionId: string): ToolSession | null
   /** The project's top-level sessions and their sub-sessions, newest first. */
@@ -4731,6 +4732,7 @@ export class SessionTools {
   }
 
   private async send(caller: Caller, o: Args): Promise<CallToolResult> {
+    const confirmed = caller.external ? undefined : this.deps.captureFollowUp?.(caller.sessionId)
     const ownerId = this.ownerId(caller)
     const external = caller.external !== undefined
     const value = text(o, 'text')
@@ -4860,6 +4862,7 @@ export class SessionTools {
         }
       }
       const label = `session ${targetId} on "${remoteHost.name}"`
+      if (botId) confirmed?.(remoteHost.hostId, targetId)
       if (bot) return this.botSent(label, targetId, bot, delivery, urgent, allowBotNow)
       const message =
         delivery.delivered === 'sent'
@@ -4894,6 +4897,7 @@ export class SessionTools {
         mapHostError(error)
       }
       if (followed) {
+        if (botId) confirmed?.(null, session.id)
         return result(
           `Passed on to "${titleOf(session)}" (id: ${session.id}) as a follow-up for the job you ` +
             'handed over; its answer still comes back here as one report.',
@@ -4973,6 +4977,7 @@ export class SessionTools {
             })
           }
         }
+        confirmed?.(null, session.id)
         return this.botSent(
           `"${titleOf(session)}" (id: ${session.id})`,
           session.id,
@@ -5018,6 +5023,7 @@ export class SessionTools {
         sessionError: session.error ?? null,
       })
     }
+    if (botId) confirmed?.(null, session.id)
     const { delivered, reason } = delivery
     const title = titleOf(session)
     const label = `"${title}" (id: ${session.id})`

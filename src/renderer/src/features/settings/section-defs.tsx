@@ -24,7 +24,7 @@ import type { ArtifactConsentRow } from '@shared/artifact-capabilities'
 import { originLabel } from '@shared/browser'
 import { isHarnessInstalled } from '@shared/harness-install-state'
 import { hostDisplayName } from '@shared/remote/hosts'
-import { DEFAULT_SETTINGS, USER_FONT_ROLES } from '@shared/settings'
+import { DEFAULT_SETTINGS, sidebarPagesForDisplay, USER_FONT_ROLES } from '@shared/settings'
 import type { AgentId, HarnessId } from '@shared/thread'
 import { useFormattedShortcut } from '@renderer/lib/shortcuts'
 import { useCloudOff } from '@renderer/lib/cloud'
@@ -571,7 +571,9 @@ export function useAppearanceSection(clientOnly = false): SectionDef {
   const sidebar = group('sidebar', t('appearance.groups.sidebar'), {
     card: (rows) => <SidebarCard rows={rows} />,
   })
-  const sidebarOrder = useHostScope().useSettingsStore((s) => s.settings.appearance.sidebarOrder)
+  const sidebarOrder = sidebarPagesForDisplay(
+    useHostScope().useSettingsStore((s) => s.settings.appearance.sidebarOrder),
+  )
   const remoteDesktopAvailable = useRemoteDesktopAvailability().available
   const visibleSidebarOrder = remoteDesktopAvailable
     ? sidebarOrder

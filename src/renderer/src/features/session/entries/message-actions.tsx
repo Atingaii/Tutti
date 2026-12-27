@@ -1,9 +1,13 @@
 import { isWeb } from '@renderer/lib/platform'
 import { showUsageSince } from '../message-usage'
 import { useBookmarkAction } from '../outline/bookmarks'
-import { memo, useRef, useState } from 'react'
+import { memo, useRef, useState, lazy, Suspense } from 'react'
+import { botChatOfSession } from '@shared/bots'
+import { useBotsStore } from '@renderer/stores/bots'
+import { useSessionsStore } from '@renderer/stores/sessions'
 import {
   ChartLineData01Icon,
+  UserGroupIcon,
   ArrowTurnDownIcon,
   PencilEdit02Icon,
 } from '@hugeicons/core-free-icons'
@@ -45,7 +49,12 @@ function useCopyLabels(copyMessage: string) {
  * device), the time, Edit from here where the message can be edited from, and Copy. A turn
  * cancelled before any reply also offers Edit beside its end.
  */
+const Discuss = lazy(() =>
+  import('@renderer/features/bots/room-controls').then((m) => ({ default: m.RoomEditor })),
+)
+
 export function UserActions({
+  discuss,
   sessionId,
   entryId,
   content,
@@ -56,6 +65,7 @@ export function UserActions({
 }: {
   sessionId: string
   entryId: string
+  discuss?: boolean
   content: UserContent[]
   at?: number
   device?: FromDevice
@@ -66,6 +76,19 @@ export function UserActions({
   const { t } = useTranslation('session')
   const bookmark = useBookmarkAction(sessionId, entryId)
   const labels = useCopyLabels(t('userActions.copyMessage'))
+  const { t: tb } = useTranslation('bots')
+  const [room, setRoom] = useState(false)
+  const chairId = useSessionsStore((s) => (discuss ? s.byId[sessionId]?.bot?.botId : undefined))
+  const chair = useBotsStore((s) => (chairId ? s.byId[chairId] : undefined))
+  const chat = chair && botChatOfSession(chair, sessionId)
+  const canDiscuss =
+    chair &&
+    !chair.specialistOf &&
+    chat &&
+    !chat.room &&
+    !chat.archived &&
+    chat.kind !== 'channel' &&
+    !entryId.startsWith('sending-')
   const editable = useEditable(sessionId, entryId)
   const edit = useEditFrom(sessionId, entryId)
   const [timeOpen, setTimeOpen] = useState(false)
@@ -123,6 +146,17 @@ export function UserActions({
         className={editable ? 'ks-user__actions--edit' : undefined}
         leadingActions={[
           bookmark,
+          ...(canDiscuss
+            ? [
+                {
+                  key: 'discuss',
+                  tip: tb('rooms.newFrom'),
+                  label: tb('rooms.newFrom'),
+                  icon: <Glyph icon={UserGroupIcon} />,
+                  onClick: () => setRoom(true),
+                },
+              ]
+            : []),
           ...(!isWeb && at && !entryId.startsWith('sending-')
             ? [
                 {
@@ -148,6 +182,18 @@ export function UserActions({
             : []),
         ]}
       />
+      {room && chair && (
+        <Suspense fallback={null}>
+          <Discuss
+            close={() => setRoom(false)}
+            from={{
+              bot: chair,
+              origin: { sessionId, messageId: entryId },
+              title: userText(content).trim().split('\n')[0] ?? '',
+            }}
+          />
+        </Suspense>
+      )}
       {edit.popover}
     </span>
   )

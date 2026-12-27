@@ -70,6 +70,7 @@ jobs:
       # The release key stays on the signing host.
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 2
           name: Tutti-android-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
@@ -132,6 +133,7 @@ jobs:
           zip -q ../Tutti-Browser-Connector.zip *
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 2
           name: Tutti-Browser-Connector
           path: out/Tutti-Browser-Connector.zip
           if-no-files-found: error
@@ -237,11 +239,13 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
+          retention-days: 2
           name: Screens-${{ matrix.target }}-${{ matrix.arch }}
           path: screens/*.png
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:
+          retention-days: 2
           name: Tutti-${{ matrix.target }}-${{ matrix.arch }}
           path: |
             dist/*.dmg

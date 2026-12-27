@@ -625,7 +625,24 @@ export class Hosts {
       event: (hostId, event) => {
         if (!this.wantsBotRemoteEvents && !this.wantsHostBridgeEvents) return
         const typed = event as HostEvent
-        if (typed?.type === 'session.summary') {
+        if (
+          typed?.type === 'bot.request' &&
+          this.wantsBotRemoteEvents &&
+          typed.request.source.kind === 'handoff' &&
+          typed.request.source.messageId?.startsWith('ho-')
+        ) {
+          this.agent.post({
+            type: 'host:bot-remote-event',
+            event: {
+              kind: 'peer_update',
+              hostId,
+              botId: typed.request.botId,
+              handoffId:
+                typed.request.source.addressTurns?.at(-1) ?? typed.request.source.messageId,
+              requestId: typed.request.id,
+            },
+          })
+        } else if (typed?.type === 'session.summary') {
           const summary = typed.summary
           if (this.wantsBotRemoteEvents) {
             this.agent.post({
@@ -2143,6 +2160,7 @@ export class Hosts {
   runBotRemoteCall(call: BotRemoteCall): Promise<BotRemoteAnswer> {
     return handleBotRemoteCall({
       call,
+      devices: this.remoteStatus?.devices,
       hosts: this.remoteHosts,
       openHostIds: new Set(this.hostPool.openHosts()),
       getAccountContext: async () => {

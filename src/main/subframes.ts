@@ -110,7 +110,8 @@ export function watchSubframes(contents: WebContents, options: SubframeOptions):
     forget()
   }
   const isInPage = (id: number): boolean =>
-    !contents.isDestroyed() && contents.mainFrame.framesInSubtree.some((f) => f.frameTreeNodeId === id)
+    !contents.isDestroyed() &&
+    contents.mainFrame.framesInSubtree.some((f) => f.frameTreeNodeId === id)
   const isCardChild = (frame: WebFrameMain, branch: WebFrameMain): boolean =>
     frame.parent === branch &&
     branch.parent === contents.mainFrame &&

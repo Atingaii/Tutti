@@ -65,6 +65,18 @@ jobs:
           EOF
       - name: Test the Android protocol
         run: ./gradlew :kettu-kit:test
+      - name: Run app tests, verify the debug build and lint
+        run: ./gradlew --continue :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+      - name: Retain Android test and lint evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          retention-days: 3
+          name: Tutti-android-checks
+          path: |
+            kettu-kit/build/test-results/test/*.xml
+            app/build/test-results/testDebugUnitTest/*.xml
+            app/build/reports/lint-results-debug.xml
       - name: Build the release APK
         run: ./gradlew :app:assembleRelease
       # The release key stays on the signing host.
@@ -75,10 +87,6 @@ jobs:
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           compression-level: 0
-      - name: Run app tests and verify the debug build
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
-      - name: Run Android lint
-        run: ./gradlew :app:lintDebug
   quality:
     if: ${{ inputs.verify_only || !inputs.android_only }}
     runs-on: ubuntu-24.04

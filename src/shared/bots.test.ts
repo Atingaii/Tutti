@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ANTIGRAVITY_FULL_ACCESS } from './agents'
 import {
   botChatLevel,
+  botLimitContinueAt,
   botTurnState,
   botDefaultWorkVisibility,
   botShowsWorkInProjects,
@@ -28,15 +29,19 @@ describe('scheduled quota continuations in host work updates', () => {
       endedAt: 100,
       continuesAt: 1_800_100,
     }
+    expect(botLimitContinueAt(turn)).toBe(1_800_100)
     expect(botTurnState(turn)).toMatchObject({
       lastTurnReason: 'limit',
       lastTurnContinuesAt: 1_800_100,
     })
-    for (const continuesAt of [null, undefined, NaN, Infinity]) {
+    for (const continuesAt of [null, undefined, NaN, Infinity, 0, -1]) {
+      expect(botLimitContinueAt({ ...turn, continuesAt })).toBeNull()
       const state = botTurnState({ ...turn, continuesAt })
       expect(state.lastTurnReason).toBe('failed')
       expect(state.lastTurnContinuesAt).toBeUndefined()
     }
+    expect(botLimitContinueAt({ ...turn, failureReason: undefined })).toBeNull()
+    expect(botLimitContinueAt({ ...turn, reason: 'end_turn' })).toBeNull()
     expect(botTurnState({ ...turn, failureReason: undefined }).lastTurnContinuesAt).toBeUndefined()
     expect(botTurnState({ ...turn, reason: 'limit' }).lastTurnContinuesAt).toBe(1_800_100)
   })

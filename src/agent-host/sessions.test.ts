@@ -26637,6 +26637,78 @@ describe('limit cancelContinue and byAgent wakeup (#4766)', () => {
     }
   }
 
+  it('restores only planned quota failures and preserves cancellation across restarts', async () => {
+    const now = 1_800_000_000_000
+    const at = now + 60_000
+    const harness = createLimitHarness(now)
+    const { file } = harness.makeManager()
+    const work: SessionRecord = {
+      id: 'planned',
+      agentId: 'claude-code',
+      acpSessionId: 'acp-planned',
+      projectPath: dir,
+      title: 'Pending work',
+      createdAt: now,
+      updatedAt: now,
+      lastViewedAt: now,
+      parentId: null,
+      origin: 'bot_work',
+      description: null,
+      branch: null,
+      lastTurn: {
+        reason: 'failed',
+        failureReason: 'usage_limit',
+        endedAt: now,
+        error: 'Usage limit reached',
+        continuesAt: at,
+      },
+    }
+    file.save({
+      version: 1,
+      sessions: [
+        work,
+        { ...work, id: 'archived', archivedAt: now },
+        { ...work, id: 'child', origin: 'subagent', parentId: work.id },
+        { ...work, id: 'disabled' },
+        {
+          ...work,
+          id: 'unplanned',
+          lastTurn: { reason: 'failed', failureReason: 'usage_limit', endedAt: now, retryAt: at },
+        },
+      ],
+    })
+    await file.flush()
+
+    const { sessions } = harness.makeManager()
+    await sessions.load()
+    const { continueDue } = sessions as unknown as { continueDue: ReadonlyMap<string, number> }
+    expect([...continueDue.keys()].sort()).toEqual(['disabled', 'planned'])
+    expect(continueDue.get(work.id)).toBeGreaterThanOrEqual(at)
+    expect(sessions.summary(work.id).lastTurn).toMatchObject({
+      reason: 'limit',
+      failureReason: 'usage_limit',
+      error: 'Usage limit reached',
+      continuesAt: at,
+    })
+    expect(sessions.summary('unplanned').lastTurn?.reason).toBe('failed')
+    await sessions.cancelContinue(work.id)
+    expect(continueDue.has(work.id)).toBe(false)
+    await sessions.flush()
+    sessions.shutdown()
+
+    const off = harness.makeManager(false)
+    await off.sessions.load()
+    expect(off.sessions.summary(work.id).lastTurn?.continuesAt).toBeNull()
+    expect(off.sessions.summary('disabled').lastTurn?.continuesAt).toBeNull()
+    await off.sessions.flush()
+    off.sessions.shutdown()
+
+    const restarted = harness.makeManager()
+    await restarted.sessions.load()
+    const timers = restarted.sessions as unknown as { continueDue: ReadonlyMap<string, number> }
+    expect(timers.continueDue.size).toBe(0)
+  })
+
   it('点过「不自动继续」后，byAgent 后台唤醒再次撞上同一限额窗口不会重排期也不会叠出重复失败卡', async () => {
     const repo = path.join(dir, 'repo-limit-cancel-by-agent')
     await mkdir(repo, { recursive: true })

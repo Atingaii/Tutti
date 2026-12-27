@@ -415,3 +415,41 @@ describe('UtilityHost idle auto-shutdown and execArgv', () => {
     expect(host.state).toBe('idle')
   })
 })
+
+it('tells each process how many before it crashed with no healthy run between', async () => {
+  vi.useFakeTimers()
+  const { runtime, children } = createFakeRuntime()
+  const told: number[] = []
+  const host = new UtilityHostCore<ToChild, FromChild>(
+    {
+      label: 'test-host',
+      modulePath: '/fake/host.js',
+      serviceName: 'Test Host',
+      initMessage: (failedStarts) => {
+        told.push(failedStarts)
+        return { type: 'init' }
+      },
+      shutdownMessage: { type: 'shutdown' },
+      readyType: 'ready',
+      stoppedType: 'stopped',
+      onMessage: () => {},
+      now: () => Date.now(),
+    },
+    runtime,
+  )
+  const crash = async () => {
+    children.at(-1)!.emit('exit', 1)
+    await vi.advanceTimersByTimeAsync(5_000)
+  }
+
+  host.start()
+  await crash()
+  children.at(-1)!.emitReady()
+  await crash()
+  children.at(-1)!.emitReady()
+  expect(told).toEqual([0, 1, 2])
+
+  await vi.advanceTimersByTimeAsync(180_000)
+  await crash()
+  expect(told).toEqual([0, 1, 2, 1])
+})

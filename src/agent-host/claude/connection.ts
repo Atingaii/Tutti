@@ -142,9 +142,9 @@ import {
   hasDirectRef,
   rewindCut,
   RewindPointMissing,
-  transcriptRecords,
   type TranscriptRecord,
 } from './rewind'
+import { readTranscriptRecords, type ReadTranscriptOptions } from './transcript-stream'
 import { TerminalCommands } from './terminal-commands'
 import { askedQuestions } from './tools'
 import type {
@@ -833,6 +833,8 @@ export const CLAUDE_PROMPT_SUGGESTIONS_MIN_VERSION = '2.1.280'
 export interface ClaudeConnectionOptions {
   /** 覆盖后台任务结束后的唤醒交接保护窗口时长（毫秒），供测试注入。 */
   wakeupHandoffMs?: number
+  /** Override streaming JSONL transcript reader chunk/line limits, for tests. */
+  transcriptOptions?: ReadTranscriptOptions
 }
 
 export class ClaudeConnection implements AgentConnection {
@@ -860,6 +862,7 @@ export class ClaudeConnection implements AgentConnection {
   private account: string | null = null
   private readonly terminalCommands: TerminalCommands
   private readonly wakeupHandoffMs: number
+  private readonly transcriptOptions?: ReadTranscriptOptions
 
   constructor(
     private readonly context: HostedContext,
@@ -872,6 +875,7 @@ export class ClaudeConnection implements AgentConnection {
       context.hooks.log(level, message),
     )
     this.wakeupHandoffMs = options?.wakeupHandoffMs ?? WAKEUP_HANDOFF_MS
+    this.transcriptOptions = options?.transcriptOptions
   }
 
   get isClosed(): boolean {
@@ -941,7 +945,7 @@ export class ClaudeConnection implements AgentConnection {
     return configured ? normalizeCliPath(configured, env, platform) : path.join(home, '.claude')
   }
 
-  /** A session's transcript as records, read whole; a cut needs the turns a compaction folded. */
+  /** A session's transcript as records, streamed line by line; a cut needs the turns a compaction folded. */
   private async transcript(sessionId: string, cwd: string, missingPoint = false) {
     const root = path.join(this.configFolder(), 'projects')
     const file = await findClaudeTranscript(root, cwd, sessionId)
@@ -949,7 +953,7 @@ export class ClaudeConnection implements AgentConnection {
       if (missingPoint) throw new RewindPointMissingError(t('rewind.noPoint'))
       throw new AgentRequestError('agent_error', t('agentRun.noSession', { id: sessionId }))
     }
-    return transcriptRecords(await readFile(file, 'utf8'))
+    return await readTranscriptRecords(file, this.transcriptOptions)
   }
 
   async initialize(_appVersion: string, signal?: AbortSignal): Promise<AgentInit> {
@@ -1345,7 +1349,7 @@ export class ClaudeConnection implements AgentConnection {
     title: string | null,
   ): Promise<RewoundSession> {
     const sdk = this.requireSdk()
-    let source: ReturnType<typeof transcriptRecords>
+    let source: TranscriptRecord[]
     let upTo: string | null
     try {
       source = await this.transcript(sessionId, cwd, true)

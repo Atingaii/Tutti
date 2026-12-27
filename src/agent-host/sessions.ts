@@ -34837,8 +34837,8 @@ ${bounded}
 
   /**
    * The agent's session is cut before the edited message, the same one or a new one carrying on
-   * with what came before; only then are the set-aside entries dropped. A cut that fails leaves
-   * everything as it was, for Put back or another try.
+   * with what came before. Keep recoverable RPC failures available for retry or Put back.
+   * A local history that cannot be decoded would otherwise block every subsequent send.
    */
   private async cutAgentSession(live: Live): Promise<void> {
     await this.ensureWhole(live)
@@ -34852,7 +34852,15 @@ ${bounded}
       const runtime = await this.deps.agents.ensureReady(record.agentId)
       const { connection } = runtime
       if (!runtime.init.capabilities.rewind || !connection.rewindSession) {
-        throw new HostError('restricted', t('rewind.unsupported', { agent }))
+        if (live.record === record && record.rewound === rewound) {
+          await this.restoreFailedRewind(live, record, rewound)
+        }
+        throw new HostError(
+          'restricted',
+          t('rewind.failedMissing', {
+            reason: t('rewind.unsupported', { agent }),
+          }),
+        )
       }
       if (connection.rewindsOpen) {
         await this.connect(live)
@@ -34886,8 +34894,12 @@ ${bounded}
             !hasAgentOutput(asideEntries)
           ) {
             cut = { sessionId: from }
-          } else if (error instanceof RewindPointMissingError) {
-            // 底层历史确已缺失目标回退点：清除坏回退挂起态并恢复原对话，给出可操作兜底提示。
+          } else if (
+            error instanceof RewindPointMissingError ||
+            error instanceof RangeError ||
+            error instanceof SyntaxError ||
+            (error instanceof Error && 'code' in error && error.code === 'ERR_STRING_TOO_LONG')
+          ) {
             if (live.record === record && record.rewound === rewound) {
               await this.restoreFailedRewind(live, record, rewound)
             }

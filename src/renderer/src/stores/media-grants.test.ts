@@ -16,6 +16,7 @@ import {
   peekMedia,
   subscribeMedia,
 } from '@renderer/features/session/media/grants'
+import { markdownFiles } from '@renderer/features/session/media/viewer-items'
 import {
   createMediaFileState,
   reduceMediaFileState,
@@ -362,5 +363,39 @@ describe('media grants cache', () => {
       unsubA()
       unsubB()
     }
+  })
+})
+
+describe('markdownFiles with ui gallery cards', () => {
+  it('extracts local gallery images in order, deduplicates prose mentions, and skips URLs and nested fences', () => {
+    const markdown = [
+      'Before.',
+      '',
+      '```ui gallery',
+      'title: Sidebar screenshots',
+      '| File | Caption |',
+      '|---|---|',
+      '| /Users/me/scratch/sidebar-light.png | Light mode |',
+      '| ![Dark](</Users/me/My Shots/sidebar (2).png>) | Dark mode |',
+      '| https://example.com/remote.png | External link |',
+      '| notes.md | Not an image |',
+      '```',
+      '',
+      'Also mentions `/Users/me/scratch/sidebar-light.png` and `/Users/me/scratch/extra.png`.',
+      '',
+      '````markdown',
+      '```ui gallery',
+      '| File | Caption |',
+      '|---|---|',
+      '| /Users/me/scratch/nested-code.png | Should stay code |',
+      '```',
+      '````',
+    ].join('\n')
+
+    expect(markdownFiles(markdown, '/Users/me/project')).toEqual([
+      { path: '/Users/me/scratch/sidebar-light.png', alt: 'Light mode' },
+      { path: '/Users/me/My Shots/sidebar (2).png', alt: 'Dark mode' },
+      { path: '/Users/me/scratch/extra.png', alt: '' },
+    ])
   })
 })

@@ -2678,14 +2678,13 @@ export class TaskEngine implements TaskSessionHooks {
         branch: lane.worktree?.branch ?? null,
       }
       const files = round.inputFiles?.length ? await this.filePrompt(round) : ''
-      // Before the prompt goes, so what the agent writes counts as this round's.
-      round.startedAt = this.now()
       let sessionId = round.sessionId
       let cancelledDuringStart = false
       let delivery: StepSendDelivery = 'sent'
       let delivered = false
       let dropped = false
       if (sessionId && this.deps.sessions.has(sessionId)) {
+        round.startedAt = this.now()
         const reusedId = sessionId
         this.bySession.set(reusedId, { taskId, roundId })
         this.deps.events.sessionBound?.(reusedId)
@@ -2817,6 +2816,8 @@ export class TaskEngine implements TaskSessionHooks {
           this.isAutoModeTask(task) &&
           isInAutoModelPool(pool, round.by!.agentId, round.by!.model)
         const route = decodeProviderModelChoice(round.by!.model ?? '')
+        // Count writes from the first prompt, but never mark a refused model as started.
+        round.startedAt = this.now()
         const summary = await this.deps.sessions.createStep({
           ...(route
             ? { provider: { providerId: route.providerId, model: route.modelId } }

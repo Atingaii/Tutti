@@ -216,3 +216,84 @@ describe('personal Bot follow-up authorization', () => {
     expect(create).not.toHaveBeenCalled()
   })
 })
+
+describe('Routine confirmation at the calling session boundary', () => {
+  function setup(rank: 1 | 2 | 3 | 4 | null, overrides: Partial<RoutineView> = {}) {
+    const current = makeRoutine(overrides)
+    const asks: RoutineAsk[] = []
+    const create = vi.fn(async () => current)
+    const update = vi.fn(async () => current)
+    const runNow = vi.fn(async () => ({ id: 'run-1', status: 'running' }) as RoutineRun)
+    const tools = new RoutineTools({
+      list: async () => ({ routines: [current], problem: null }),
+      create,
+      update,
+      runNow,
+      delete: async () => {},
+      agents: () => [makeAgent('claude-code')],
+      agentOptions: () => null,
+      readOptions: async () => {},
+      sessionAgent: () => 'claude-code',
+      sessionProject: () => '/repo/app',
+      project: async (p) => p,
+      directApply: () => true,
+      sessionRank: () => rank,
+      ask: (_id, fields) => {
+        asks.push(fields)
+        return { entryId: 'card', answer: Promise.resolve({ decision: 'decline' as const }) }
+      },
+      settle: () => {},
+      now: () => 1_700_000_000_000,
+    })
+    const caller = { sessionId: 'chat', project: '/repo/app' }
+    return { asks, create, update, runNow, tools, caller, routine: current.id }
+  }
+
+  it.each([
+    [null, { scope: 'edit' }],
+    [1, { permissionMode: 'accept-edits' }],
+    [2, { scope: 'commands' }],
+    [3, { permissionMode: 'full-access' }],
+    [3, { allowSubsessions: true }],
+    [3, { project: '/repo/other' }],
+  ] as const)('asks before creating beyond rank %s with %j', async (rank, settings) => {
+    const h = setup(rank)
+    await h.tools.call(h.caller, CREATE_ROUTINE, {
+      prompt: 'Check',
+      schedule: { kind: 'every', minutes: 60 },
+      ...settings,
+    })
+    expect(h.asks.map((c) => c.action)).toEqual(['create'])
+    expect(h.create).not.toHaveBeenCalled()
+  })
+
+  it('checks the old and new privileges and the target of a run', async () => {
+    const h = setup(2, { permissionMode: 'full-access' })
+    await h.tools.call(h.caller, UPDATE_ROUTINE, { routine: h.routine, permissionMode: 'ask' })
+    await h.tools.call(h.caller, RUN_ROUTINE, { routine: h.routine })
+    expect(h.asks.map((c) => c.action)).toEqual(['update', 'run'])
+    expect(h.update).not.toHaveBeenCalled()
+    expect(h.runNow).not.toHaveBeenCalled()
+    const next = setup(1)
+    await next.tools.call(next.caller, UPDATE_ROUTINE, { routine: next.routine, scope: 'commands' })
+    expect(next.asks).toHaveLength(1)
+    expect(next.update).not.toHaveBeenCalled()
+  })
+
+  it.each([{ readRoots: ['/outside'] }, { botId: 'bot-2' }])(
+    'asks before running with %j',
+    async (settings) => {
+      const h = setup(3, settings)
+      await h.tools.call(h.caller, RUN_ROUTINE, { routine: h.routine })
+      expect(h.asks.map((c) => c.action)).toEqual(['run'])
+      expect(h.runNow).not.toHaveBeenCalled()
+    },
+  )
+
+  it('keeps direct changes within the current project and permission level', async () => {
+    const h = setup(2)
+    await h.tools.call(h.caller, UPDATE_ROUTINE, { routine: h.routine, scope: 'edit' })
+    expect(h.asks).toHaveLength(0)
+    expect(h.update).toHaveBeenCalledTimes(1)
+  })
+})

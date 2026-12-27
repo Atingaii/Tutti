@@ -8448,6 +8448,11 @@ steps:
       ['check', 'stopped'],
       ['check', 'stuck'],
     ])
+    expect(rounds.slice(1).map((r) => [r.startedAt, r.sessionId])).toEqual([
+      [null, null],
+      [null, null],
+    ])
+    expect(h.created).toHaveLength(1)
     expect(rounds[2]!.stuck).toMatchObject({ reason: 'start_failed' })
     h.engine.close()
   })

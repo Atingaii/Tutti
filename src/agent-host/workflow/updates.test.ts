@@ -37,6 +37,18 @@ describe('TaskUpdates', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
+  it('publishes a terminal state before the result, without a stale update afterwards', () => {
+    const send = vi.fn()
+    const updates = new TaskUpdates(send)
+    updates.changed(view('a', 1))
+    updates.changed(view('a', 2))
+    updates.changed({ ...view('a', 3), status: 'done' })
+    expect(send.mock.calls.map(([task]) => task.updatedAt)).toEqual([1, 3])
+    vi.advanceTimersByTime(UPDATE_GAP_MS * 2)
+    expect(send).toHaveBeenCalledTimes(2)
+    updates.close()
+  })
+
   it('releases pending broadcasts when the agent host shuts down', () => {
     const send = vi.fn()
     const updates = new TaskUpdates(send)
@@ -44,6 +56,7 @@ describe('TaskUpdates', () => {
     updates.changed(view('a', 2))
     updates.changed(view('b', 3))
     updates.close()
+    updates.changed(view('b', 4))
     expect(vi.getTimerCount()).toBe(0)
     vi.advanceTimersByTime(UPDATE_GAP_MS * 2)
     expect(send).toHaveBeenCalledTimes(2)

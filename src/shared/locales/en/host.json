@@ -1879,6 +1879,7 @@
     "toolGone": "Tutti cannot find {{name}} in the Marketplace now"
   },
   "tasks": {
+    "heldAtStart": "Paused because Tutti failed to start twice with this workflow running. Choose Retry to continue.",
     "notFound": "No such task",
     "noStep": "No such step on this task",
     "cannotStep": "{{agent}} cannot do workflow steps",

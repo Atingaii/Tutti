@@ -146,9 +146,13 @@ export interface BusyTerminal {
 /** What the floating label and the stop shortcut ask of the session holding the computer. */
 export type ComputerControlAction = 'take-over' | 'hand-back' | 'stop'
 
+// Retry without starting local workflow steps after consecutive host crashes.
+export const HOLD_TASKS_AFTER = 2
+
 export type MainToHost =
   | {
       type: 'host:init'
+      holdTasks?: boolean
       userDataPath: string
       appVersion: string
       platform: Platform

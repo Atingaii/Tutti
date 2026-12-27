@@ -42,7 +42,7 @@ export interface ForkedHostConfig<ToChild, FromChild extends { type: string }> {
   /** Names the folder of the socket the host takes ports on; null for a host that takes none. */
   socketName: string | null
   env: NodeJS.ProcessEnv
-  initMessage(socketPath: string | null): ToChild
+  initMessage(socketPath: string | null, failedStarts: number): ToChild
   /** What follows init at each start, before any other message, as main's UtilityHost sends. */
   startMessages?(): ToChild[]
   shutdownMessage: ToChild
@@ -324,7 +324,7 @@ export class ForkedHost<ToChild, FromChild extends { type: string }> {
     )
     this.startupTimer = setTimeout(() => stalled(maxStartMs, 'total'), maxStartMs)
     try {
-      const init = this.config.initMessage(socketPath)
+      const init = this.config.initMessage(socketPath, this.policy.failedStarts)
       const messages = this.config.startMessages?.() ?? []
       child.send(init as object)
       for (const message of messages) child.send(message as object)

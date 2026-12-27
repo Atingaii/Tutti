@@ -51,6 +51,7 @@ import type {
   SettingsCallAnswer,
   ThemeCallAnswer,
 } from '@shared/host-control'
+import { HOLD_TASKS_AFTER } from '@shared/host-control'
 import {
   isComputerApp,
   isComputerFrame,
@@ -571,8 +572,9 @@ export class AgentHost {
       channel: 'agent-host',
       modulePath: agentHostPath,
       serviceName: 'Tutti Agent Host',
-      initMessage: () => ({
+      initMessage: (failedStarts) => ({
         type: 'host:init',
+        holdTasks: failedStarts >= HOLD_TASKS_AFTER,
         userDataPath: app.getPath('userData'),
         appVersion: app.getVersion(),
         platform: process.platform,

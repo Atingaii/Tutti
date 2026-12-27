@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ImageNotFound01Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import type { ReplyCard } from '@shared/reply-cards'
+import { galleryItemsOf, type ReplyCard } from '@shared/reply-cards'
 import { ConfirmedLink } from '../link-confirm'
 import { FrameRing } from '../media/frame'
 import { useMediaFile } from '../media/use-media-file'
@@ -13,36 +13,81 @@ const GAP = 14
 const PER_ROW = 4
 /** The aspect a picture is given until its own is known. */
 const GUESS = 4 / 3
+/** Minimum column width so captions stay readable instead of collapsing into narrow columns. */
+const MIN_COL_WIDE = 180
+/** Bounds for a tile's outer frame aspect so tall portraits and wide banners never crush captions. */
+const MIN_BOX_ASPECT = 0.68
+const MIN_PORTRAIT_BOX_ASPECT = 0.76
+const MAX_BOX_ASPECT = 2.4
+/** Ratios below this count as portrait so a row of tall screenshots gets extra vertical room. */
+const PORTRAIT_CUTOFF = 0.85
+/** Captions up to this length without a separate detail cell read as bold short labels. */
+const SHORT_CAPTION_LIMIT = 28
 
-const pathOf = (cell: string): string =>
-  (/\(([^)\s]+)\)/.exec(cell)?.[1] ?? cell).replaceAll('`', '').trim()
+function clampBoxAspect(actual: number, minBox: number): number {
+  return Math.max(minBox, Math.min(MAX_BOX_ASPECT, actual))
+}
 
-/** Pictures side by side at one height, each as wide as it is; each opens in the viewer. */
+/** Pictures side by side at one height, uncropped with readable captions; each opens in the viewer. */
 export function Gallery({ card }: { card: ReplyCard }) {
-  const { width, narrow } = useCard()
+  const { width, narrow, large } = useCard()
   const [aspects, setAspects] = useState<Readonly<Record<string, number>>>({})
   const learn = useCallback(
     (path: string, aspect: number) =>
-      setAspects((old) => (old[path] === aspect ? old : { ...old, [path]: aspect })),
+      setAspects((old) =>
+        old[path] !== undefined && Math.abs(old[path] - aspect) < 0.005
+          ? old
+          : { ...old, [path]: aspect },
+      ),
     [],
   )
-  const pictures = card.rows.map((row) => ({
-    path: pathOf(row[0] ?? ''),
-    name: row[1] ?? '',
-    detail: row.slice(2).filter(Boolean).join(' · '),
-  }))
+  const pictures = galleryItemsOf(card)
   const waiting = card.done ? 0 : Math.max(0, 3 - pictures.length)
-  const aspectOf = (path: string) => Math.max(0.3, Math.min(4, aspects[path] ?? GUESS))
-  const highest = narrow ? 196 : 268
+  const actualAspectOf = (path: string) => {
+    const known = aspects[path]
+    return known && Number.isFinite(known) && known > 0 ? known : GUESS
+  }
+  const perRow = narrow
+    ? PER_ROW
+    : Math.max(1, Math.min(PER_ROW, Math.floor((width + GAP) / (MIN_COL_WIDE + GAP))))
   const rows: (typeof pictures)[] = []
-  for (let i = 0; i < pictures.length; i += PER_ROW) rows.push(pictures.slice(i, i + PER_ROW))
+  for (let i = 0; i < pictures.length; i += perRow) rows.push(pictures.slice(i, i + perRow))
   if (rows.length === 0) rows.push([])
+
   return rows.map((row, r) => {
     const extra = r === rows.length - 1 ? waiting : 0
-    const sum = row.reduce((all, { path }) => all + aspectOf(path), 0) + extra * GUESS
+    const allPortrait =
+      row.length > 0 &&
+      extra === 0 &&
+      row.every(({ path }) => {
+        const known = aspects[path]
+        return known !== undefined && known < PORTRAIT_CUTOFF
+      })
+    const minBox = allPortrait ? MIN_PORTRAIT_BOX_ASPECT : MIN_BOX_ASPECT
+    const boxAspectOf = (path: string) => clampBoxAspect(actualAspectOf(path), minBox)
+    const highest = large
+      ? allPortrait
+        ? 580
+        : 440
+      : narrow
+        ? allPortrait
+          ? 280
+          : 204
+        : allPortrait
+          ? 420
+          : 280
+    const sum = row.reduce((all, { path }) => all + boxAspectOf(path), 0) + extra * GUESS
     const gaps = GAP * (row.length + extra - 1)
-    // Too narrow to show them side by side at a useful size: a strip to slide.
-    const slides = narrow && (width - gaps) / sum < 140
+    const minRowBox = row.reduce(
+      (min, { path }) => Math.min(min, boxAspectOf(path)),
+      extra > 0 ? GUESS : MAX_BOX_ASPECT,
+    )
+    const naturalHeight = sum > 0 ? (width - gaps) / sum : highest
+    // Too narrow to show them side by side at a useful size or readable caption width: a strip to slide.
+    const slides =
+      narrow && row.length + extra > 1 && (naturalHeight < 140 || minRowBox * naturalHeight < 156)
+    const slideHeight = allPortrait ? 260 : 200
+    const maxSlideWidth = Math.max(200, Math.floor(width * 0.86))
     return (
       <div
         key={r}
@@ -50,32 +95,45 @@ export function Gallery({ card }: { card: ReplyCard }) {
         data-slides={slides || undefined}
         style={{ maxWidth: slides ? undefined : px(Math.ceil(sum * highest + gaps)) }}
       >
-        {row.map(({ path, name, detail }, i) => (
-          <figure
-            key={i}
-            style={
-              slides
-                ? { width: px(Math.round(aspectOf(path) * 200)), flex: 'none' }
-                : { flex: `${aspectOf(path)} 1 0` }
-            }
-          >
-            <Picture key={path} path={path} name={name} aspect={aspectOf(path)} onAspect={learn} />
-            {(name || detail) && (
-              <figcaption>
-                {name && (
-                  <b>
-                    <CardText>{name}</CardText>
-                  </b>
-                )}
-                {detail && (
-                  <span>
-                    <CardText>{detail}</CardText>
-                  </span>
-                )}
-              </figcaption>
-            )}
-          </figure>
-        ))}
+        {row.map(({ path, caption, detail }, i) => {
+          const actual = actualAspectOf(path)
+          const box = clampBoxAspect(actual, minBox)
+          const framedStage = aspects[path] !== undefined && Math.abs(actual - box) > 0.04
+          const slideWidth = Math.min(maxSlideWidth, Math.max(196, Math.round(box * slideHeight)))
+          return (
+            <figure
+              key={`${i}:${path}`}
+              style={slides ? { width: px(slideWidth), flex: 'none' } : { flex: `${box} 1 0` }}
+            >
+              <Picture
+                path={path}
+                name={caption}
+                boxAspect={box}
+                framedStage={framedStage}
+                onAspect={learn}
+              />
+              {(caption || detail) && (
+                <figcaption>
+                  {caption &&
+                    (detail || caption.length <= SHORT_CAPTION_LIMIT ? (
+                      <b>
+                        <CardText>{caption}</CardText>
+                      </b>
+                    ) : (
+                      <span className="rc-gallery-caption">
+                        <CardText>{caption}</CardText>
+                      </span>
+                    ))}
+                  {detail && (
+                    <span>
+                      <CardText>{detail}</CardText>
+                    </span>
+                  )}
+                </figcaption>
+              )}
+            </figure>
+          )
+        })}
         {Array.from({ length: extra }, (_, i) => (
           <figure key={`wait-${i}`} style={{ flex: `${GUESS} 1 0` }}>
             <Wait width="100%" className="rc-picture-wait" />
@@ -89,19 +147,33 @@ export function Gallery({ card }: { card: ReplyCard }) {
 function Picture({
   path,
   name,
-  aspect,
+  boxAspect,
+  framedStage,
   onAspect,
 }: {
   path: string
   name: string
-  aspect: number
+  boxAspect: number
+  framedStage: boolean
   onAspect: (path: string, aspect: number) => void
 }) {
   const { t } = useTranslation('session')
   const near = useRef<HTMLSpanElement>(null)
   const media = useMediaFile(path, 'image', near)
   const { shown } = media
-  const box: CSSProperties = { aspectRatio: String(aspect) }
+  const grantWidth =
+    shown.kind === 'granted' && shown.grant.kind === 'image' ? shown.grant.width : undefined
+  const grantHeight =
+    shown.kind === 'granted' && shown.grant.kind === 'image' ? shown.grant.height : undefined
+
+  // Learn natural aspect from the host's media grant before the image finishes decoding.
+  useEffect(() => {
+    if (grantWidth && grantHeight && grantHeight > 0) {
+      onAspect(path, grantWidth / grantHeight)
+    }
+  }, [grantWidth, grantHeight, onAspect, path])
+
+  const box: CSSProperties = { aspectRatio: String(boxAspect) }
   if (/^https?:/i.test(path)) {
     return (
       <span className="rc-picture" style={box}>
@@ -117,11 +189,13 @@ function Picture({
           type="button"
           className="rc-picture"
           style={box}
+          data-stage={framedStage || undefined}
           data-viewer-key={media.viewerKey}
           aria-label={t('media.openImage', { name: name || media.name })}
           onClick={(event) => media.open(event.currentTarget, name)}
         >
           <img
+            className={grant.mimeType === 'image/svg+xml' ? 'rc-picture-svg' : undefined}
             src={grant.url}
             alt=""
             draggable={false}
@@ -144,6 +218,27 @@ function Picture({
       </span>
     )
   }
+  if (media.enabled && (shown.kind === 'failed' || shown.kind === 'missing')) {
+    return (
+      <span ref={near} className="block">
+        <button
+          type="button"
+          className="rc-picture rc-picture-retry"
+          style={box}
+          title={
+            shown.kind === 'failed'
+              ? t('media.cannotReadShort', { message: shown.message })
+              : t('media.notFound', { path })
+          }
+          aria-label={t('media.retryFile', { name: media.name })}
+          onClick={media.retry}
+        >
+          <Icon icon={ImageNotFound01Icon} size={18} />
+          <span>{media.name}</span>
+        </button>
+      </span>
+    )
+  }
   return (
     <span
       ref={near}
@@ -154,11 +249,9 @@ function Picture({
           ? path
           : shown.kind === 'unsupported'
             ? t('media.unsupported')
-            : shown.kind === 'failed'
-              ? t('media.cannotReadShort', { message: shown.message })
-              : shown.kind === 'granted' && shown.grant.tooLarge
-                ? t('media.tooLargeShort')
-                : t('media.notFound', { path })
+            : shown.kind === 'granted' && shown.grant.tooLarge
+              ? t('media.tooLargeShort')
+              : t('media.notFound', { path })
       }
     >
       <Icon icon={ImageNotFound01Icon} size={18} />

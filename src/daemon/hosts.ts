@@ -56,6 +56,7 @@ import type {
   TerminalHostToMain,
   ThemeCallAnswer,
 } from '@shared/host-control'
+import { HOLD_TASKS_AFTER } from '@shared/host-control'
 import { pushedAttention } from '@shared/attention'
 import { mcpBridgeFile } from '@shared/mcp-bridge'
 import { BROWSER_UNAVAILABLE } from '@shared/browser'
@@ -457,8 +458,9 @@ export class Hosts {
       env: { ...options.env, TUTTI_WORKSPACE: options.workspace ? '1' : '0' },
       inspector: (url) => options.inspector?.('agent-host', url),
       timings: options.timings,
-      initMessage: (socketPath) => ({
+      initMessage: (socketPath, failedStarts) => ({
         type: 'host:init',
+        holdTasks: failedStarts >= HOLD_TASKS_AFTER,
         userDataPath: options.dataPath,
         appVersion: options.version,
         platform: process.platform,

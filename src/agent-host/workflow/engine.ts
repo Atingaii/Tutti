@@ -938,7 +938,7 @@ export class TaskEngine implements TaskSessionHooks {
 
   // Loading and the lock every change takes.
 
-  async load(options?: { deferRemote?: boolean }): Promise<void> {
+  async load(options?: { deferRemote?: boolean; hold?: boolean }): Promise<void> {
     const tasks = await this.deps.store.all()
     let hasRemoteWork = false
     for (const task of tasks) {
@@ -970,7 +970,11 @@ export class TaskEngine implements TaskSessionHooks {
             round.asking = false
             changed = true
           }
-          if (round.state === 'starting') {
+          const held = options?.hold ? heldAtStart(round) : null
+          if (held) {
+            this.stick(round, held, t('tasks.heldAtStart'))
+            changed = true
+          } else if (round.state === 'starting') {
             // Its session may not have been made before the restart; make it again.
             round.state = 'queued'
             changed = true
@@ -7077,6 +7081,14 @@ function firstLine(text: string): string {
 /** Stopped attempts stay in history but no longer advance the workflow. */
 function effectiveRounds(task: TaskRecord): number {
   return task.rounds.reduce((count, round) => (round.state === 'stopped' ? count : count + 1), 0)
+}
+
+function heldAtStart(round: RoundRecord): StuckReason | null {
+  if (round.state === 'queued' || round.state === 'starting') return 'start_failed'
+  if (round.limited || round.awaitingUser || round.hostId) return null
+  // Both go on in the session the round has.
+  if (round.state === 'picking') return 'no_pick'
+  return round.state === 'working' ? 'no_report' : null
 }
 
 /** A round here that was queued and given up before it started, so it did nothing. */

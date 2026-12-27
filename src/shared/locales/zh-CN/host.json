@@ -1866,6 +1866,7 @@
     "toolGone": "现在在市场里找不到 {{name}}"
   },
   "tasks": {
+    "heldAtStart": "此工作流运行期间，Tutti 连续两次启动失败，已暂停这一步。点击「重试」继续。",
     "notFound": "没有这个需求",
     "noStep": "这个需求里没有这一步",
     "cannotStep": "{{agent}} 不能做 工作流 的步骤",

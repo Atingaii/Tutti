@@ -434,6 +434,7 @@ import {
 } from './attachments'
 import { RoutinesManager, type RoutineTimings } from './routines/manager'
 import { AutoFixService } from './autofix/service'
+import { TaskUpdates } from './workflow/updates'
 import { TaskEngine, type TaskSessionHooksRef, type WrittenDocument } from './workflow/engine'
 import {
   DEFAULT_WORKFLOW_STEP_AGENT,
@@ -659,6 +660,7 @@ const FOLDER_HELD_HARNESSES: ReadonlySet<HarnessId> = new Set([
 ])
 
 export interface HostOptions {
+  holdTasks?: boolean
   userDataPath: string
   appVersion: string
   platform: Platform
@@ -863,6 +865,9 @@ export class AgentHost {
   /** The user's workflow library. */
   readonly workflowLibrary: WorkflowLibrary
   /** The tasks that run through workflows. */
+  private readonly taskUpdates = new TaskUpdates((task) =>
+    this.broadcast({ type: 'task.changed', task }),
+  )
   readonly tasks: TaskEngine
   /** Automated PR CI / Review monitor and repair orchestrator. */
   readonly autofix: AutoFixService
@@ -4493,10 +4498,11 @@ export class AgentHost {
               label: 'Workflow closed',
             })
           }
-          this.broadcast({ type: 'task.changed', task })
+          this.taskUpdates.changed(task)
           this.scheduleActivity()
         },
         removed: (taskId) => {
+          this.taskUpdates.removed(taskId)
           this.broadcast({ type: 'task.removed', taskId })
           this.scheduleActivity()
         },
@@ -4903,7 +4909,7 @@ export class AgentHost {
     // After the sessions, whose step sessions it messages when it resumes. Defer remote IPC until
     // after `host:ready` so slow or unreachable paired hosts can never block host startup.
     progress('workflows')
-    await host.tasks.load({ deferRemote: true })
+    await host.tasks.load({ deferRemote: true, hold: options.holdTasks })
     await host.autofix.load()
     // After the tasks, whose drafts keep their texts.
     await host.workflowSuggestions.sweep()
@@ -9282,6 +9288,7 @@ export class AgentHost {
       this.activityTimer = null
     }
     this.stopping ??= (async () => {
+      this.taskUpdates.close()
       this.tasks.close()
       this.autofix.beginShutdown()
       await this.routines.shutdown()

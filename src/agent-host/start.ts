@@ -75,6 +75,7 @@ export function startAgentHost(control: ControlChannel<MainToHost, HostToMain>):
       return
     }
     host = AgentHost.start({
+      holdTasks: message.holdTasks,
       userDataPath: message.userDataPath,
       appVersion: message.appVersion,
       platform: message.platform,

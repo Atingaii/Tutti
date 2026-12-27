@@ -14,7 +14,7 @@ import {
 } from '@shared/bots'
 import { canLinkMember, canResumeMember, ROOM_MEMBER_LIMIT } from '@shared/bot-rooms'
 import { DEFAULT_SETTINGS, type HostSettings } from '@shared/settings'
-import type { UserContent } from '@shared/thread'
+import type { BotHandoffDispatchRef, UserContent } from '@shared/thread'
 import { HostError, notFound } from '../errors'
 import type { BotWorkPermissionSnapshot } from '../sessions'
 import { BotManager, type BotSessionBridge, type BotManagerDeps } from './manager'
@@ -892,6 +892,71 @@ describe('BotManager chats', () => {
     expect(asks).toHaveLength(1)
     expect(h.bridge.addHandoffEntry).toHaveBeenCalledTimes(1)
     expect(h.bridge.deliverReport).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a failed peer assignment with its real sender and no success marker', async () => {
+    const remote = makeHarness(path.join(tmpDir, 'other'))
+    try {
+      const worker = remote.makeManager()
+      const peer = await worker.create({ name: 'Reviewer', handle: 'review', agentId: 'codex' })
+      let summary: string | null = null
+      let dispatches: BotHandoffDispatchRef[] | undefined
+      let handoffId = ''
+      h.bridge.projectSource = () => ({ opening: 'input' })
+      h.bridge.addHandoffEntry = () => 'card'
+      h.bridge.updateHandoffEntry = (_, __, result) => {
+        summary = result.summary
+        dispatches = result.dispatches
+      }
+      h.bridge.addressResult = async () => summary
+      h.bridge.deliverReport = vi.fn(async () => true)
+      const manager = h.makeManager(undefined, async (call) => {
+        if (call.kind !== 'peer') return { ok: true, data: [] }
+        if (call.action.kind === 'ask') handoffId = call.action.handoffId
+        return { ok: true, data: await worker.peer(call.action, 'source') }
+      })
+      const receipt = await manager.handoff({
+        sessionId: 'project',
+        targetHostId: 'other',
+        botId: peer.id,
+        opening: 'input',
+        text: 'Check the plan',
+      })
+      const [job] = await worker.workOf(peer.id)
+      expect(job).toMatchObject({
+        id: receipt.requestId,
+        level: 'read',
+        workspace: true,
+        source: { hostId: 'source', messageId: handoffId },
+      })
+      expect(job!.sessionId).toBeTruthy()
+      await worker.onLocalSessionUpdate({
+        sessionId: job!.sessionId!,
+        status: 'failed',
+        permissionCount: 0,
+        error: 'Agent stopped',
+      })
+      await manager.onRemoteEvent({
+        kind: 'peer_update',
+        hostId: 'other',
+        handoffId,
+        botId: peer.id,
+        requestId: job!.id,
+      })
+      expect(dispatches).toMatchObject([{ sessionId: job!.sessionId, status: 'failed' }])
+      expect(h.bridge.deliverReport).toHaveBeenCalledWith(
+        'project',
+        expect.stringContaining('Agent stopped'),
+        expect.objectContaining({
+          sessionId: job!.sessionId,
+          hostId: 'other',
+          ended: expect.objectContaining({ stopReason: null }),
+        }),
+      )
+      expect(remote.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    } finally {
+      await remote.disposeAll()
+    }
   })
 
   it('stops project delivery if the owner turn changes during peer discovery', async () => {

@@ -687,6 +687,12 @@ final class HostModel: Identifiable {
     return officialOrigins.contains(normalized) ? nil : raw
   }
 
+  // Workspace versions have a separate release sequence. Require an explicit setting there.
+  var canShowAntigravityThreshold: Bool {
+    knownRelay?.urls.contains(TuttiWorkspace.origin) != true
+      || admin.settings?.agents["antigravity"]?.autoCompactThreshold != nil
+  }
+
   /// Whether this host can also be reached over cloud Kettu relays (Official Pro or Community Pool).
   var usesKettuRelay: Bool {
     let main = app?.account.services.relay ?? CloudServices.current.relay

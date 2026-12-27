@@ -199,7 +199,7 @@ struct ContextSheet: View {
       default: return String(localized: "Auto-compacts with \(UsageFormat.tokens(value)) left")
       }
     }
-    guard let view, AgentMark.harness(view.agentId) == "antigravity",
+    guard let view, AgentMark.harness(view.agentId) == "antigravity", session.host.canShowAntigravityThreshold,
       let settings = session.host.admin.settings
     else { return nil }
     let threshold = settings.agents["antigravity"]?.autoCompactThreshold

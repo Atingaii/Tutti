@@ -511,11 +511,12 @@ struct AgentPage: View {
   }
 
   private func setAntigravityThreshold(_ value: HostSettings.Harness.AutoCompactThreshold?) {
+    guard host.canShowAntigravityThreshold && antigravityThresholdSupported else { return }
     run { try await admin.update(HostSettingsPatch().autoCompactThreshold("antigravity", value)) }
   }
 
   @ViewBuilder private func context(_ agent: AgentStatus) -> some View {
-    let showAntigravity = agent.harnessKey == "antigravity" && admin.settings != nil
+    let showAntigravity = agent.harnessKey == "antigravity" && admin.settings != nil && host.canShowAntigravityThreshold
     if showAntigravity || compact != nil || (compactOld && claude != nil) || claude != nil {
       Section {
         if showAntigravity {

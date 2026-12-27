@@ -72,6 +72,12 @@ class CountFormsTest {
     }
 
     @Test
+    fun `product labels survive English count inflection`() {
+        assertEquals("1 entry changed outside Tutti", KettuStrings.tf("%lld entries changed outside Kettu", 1))
+        assertEquals("2 entries changed outside Tutti", KettuStrings.tf("%lld entries changed outside Kettu", 2))
+    }
+
+    @Test
     fun `every form reads as its own text for several`() {
         // These keys are singular, or bend the word themselves.
         val singular = setOf("%lld Bot", "%lld session", "%lld routine", "%lld workflow", "^[%lld running](inflect: true)")

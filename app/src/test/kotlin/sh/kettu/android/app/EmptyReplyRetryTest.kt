@@ -93,6 +93,18 @@ class EmptyReplyRetryTest {
     }
 
     @Test
+    fun `a stored old host failure follows the active language without rewriting host errors`() {
+        withSession(answer = { throw HostRpcException("method_not_found", "method_not_found") }) { session, _ ->
+            session.retryEmptyReply("end")
+            val retry = requireNotNull(session.state.value.emptyReplyRetry)
+            assertEquals("Tutti on that computer is too old to send it again. Update it there.", retry.displayError)
+            KettuStrings.currentLocale = "zh-CN"
+            assertEquals("那台电脑上的 Tutti 版本太旧，无法重新发送，请先在那边更新。", retry.displayError)
+            assertEquals("Kettu path", retry.copy(error = "Kettu path").displayError)
+        }
+    }
+
+    @Test
     fun `sends nothing while a turn runs`() {
         withSession(status = "running", answer = {}) { session, channel ->
             assertFalse(session.state.value.canRetryEmptyReply("end"))

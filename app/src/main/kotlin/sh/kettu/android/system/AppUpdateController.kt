@@ -373,7 +373,7 @@ class AppUpdateController internal constructor(
      *   a strictly newer release is confirmed on the update feed.
      */
     fun checkForUpdates(manual: Boolean = false) {
-        if (!manual && (!_automaticChecks.value || _dialogVisible.value)) return
+        if (!manual && !_automaticChecks.value) return
         var prevJob: Job? = null
         var checkJob: Job? = null
         synchronized(downloadLock) {
@@ -382,6 +382,12 @@ class AppUpdateController internal constructor(
                 return
             }
             val currentState = _state.value
+            // A deferred install opens the dialog on resume. Keep checking for a newer package
+            // without replacing a verified one on a failed check or a matching version.
+            if (!manual && _dialogVisible.value &&
+                currentState !is AppUpdateState.ReadyToInstall &&
+                currentState !is AppUpdateState.NeedsInstallPermission
+            ) return
             if (currentState is AppUpdateState.Downloading || currentState is AppUpdateState.Verifying) {
                 if (manual) _dialogVisible.value = true
                 return

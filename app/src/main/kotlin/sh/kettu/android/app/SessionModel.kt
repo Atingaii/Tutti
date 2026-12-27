@@ -313,9 +313,16 @@ data class EmptyReplyRetry(
     val endId: String,
     val requestId: String,
     val sending: Boolean = false,
-    /** Why it was not sent. */
+    /** A stable catalog key for known failures, or the original error text. */
     val error: String? = null,
-)
+) {
+    val displayError: String?
+        get() = if (error == OLD_HOST) KettuStrings.t(OLD_HOST) else error
+
+    companion object {
+        const val OLD_HOST = "Kettu on that computer is too old to send it again. Update it there."
+    }
+}
 
 /** 单个会话页完整可观察状态快照。 */
 data class SessionUiState(
@@ -2503,7 +2510,7 @@ class SessionModel(
             } catch (e: Exception) {
                 val tooOld = (e as? HostRpcException)?.code in listOf("unknown_method", "method_not_found")
                 val words = if (tooOld) {
-                    KettuStrings.t("Kettu on that computer is too old to send it again. Update it there.")
+                    EmptyReplyRetry.OLD_HOST
                 } else {
                     failureWords(e, host.state.value.name)
                 }

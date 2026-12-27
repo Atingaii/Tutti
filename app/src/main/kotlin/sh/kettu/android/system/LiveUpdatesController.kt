@@ -295,7 +295,7 @@ class LiveUpdatesController(
     }
 
     private fun buildContent(state: LiveUpdateState, nowMs: Long): LiveUpdateRenderedContent =
-        buildLiveUpdateContent(state, nowMs)
+        buildLiveUpdateContent(state, nowMs, context.getString(R.string.app_name))
 
     @RequiresApi(Build.VERSION_CODES.BAKLAVA)
     private fun buildPromotedNotification(
@@ -913,11 +913,15 @@ internal fun formatLiveActivePlanStepBody(activeStep: LiveActivePlanStep): Strin
  * - Lock screen redacted mode: displays only aggregate counts and guidance copy without leaking
  *   session titles, plans, or approval details.
  */
-internal fun buildLiveUpdateContent(state: LiveUpdateState, nowMs: Long): LiveUpdateRenderedContent {
-    val hostName = LiveUpdateMarkdown.cleanSingleLine(state.leadHostName, 48).ifBlank { KettuStrings.t("Kettu") }
+internal fun buildLiveUpdateContent(
+    state: LiveUpdateState,
+    nowMs: Long,
+    appName: String = "Kettu",
+): LiveUpdateRenderedContent {
+    val hostName = LiveUpdateMarkdown.cleanSingleLine(state.leadHostName, 48).ifBlank { appName }
     val chip = buildLiveShortCriticalChip(state, nowMs)
     val redactedTitle = buildLiveRedactedTitle(state, hostName)
-    val redactedBody = buildLiveRedactedBody(state, nowMs)
+    val redactedBody = buildLiveRedactedBody(state, nowMs, appName)
 
     if (state.redacted) {
         return LiveUpdateRenderedContent(
@@ -1325,10 +1329,10 @@ private fun buildLiveRedactedTitle(state: LiveUpdateState, hostName: String): St
     -> hostName
 }
 
-private fun buildLiveRedactedBody(state: LiveUpdateState, nowMs: Long): String = when (state.phase) {
-    LiveUpdatePhase.WAITING -> KettuStrings.t("Tap to answer in Kettu")
+private fun buildLiveRedactedBody(state: LiveUpdateState, nowMs: Long, appName: String): String = when (state.phase) {
+    LiveUpdatePhase.WAITING -> KettuStrings.tf("Tap to answer in %@", appName)
     LiveUpdatePhase.RUNNING -> if (state.isMultiAgent) {
-        KettuStrings.t("Tap to view in Kettu")
+        KettuStrings.tf("Tap to view in %@", appName)
     } else {
         KettuStrings.t("Session running")
     }

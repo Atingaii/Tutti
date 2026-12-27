@@ -178,6 +178,26 @@ class GenUiHtmlSandboxTest {
     }
 
     @Test
+    fun `the gesture connection forwards editor arguments once and returns the editor result`() {
+        val calls = mutableListOf<List<Any?>>()
+        val editor = Proxy.newProxyInstance(
+            InputConnection::class.java.classLoader,
+            arrayOf(InputConnection::class.java),
+        ) { _, method, args ->
+            calls.add(listOf(method.name) + args.orEmpty().toList())
+            method.name == "commitText"
+        } as InputConnection
+        val gate = GenUiUserGestureGate(activationWindowMs = 5_000L, nowMs = { 1_000L })
+        val connection = GenUiGestureInputConnection(editor, gate)
+        assertTrue(connection.commitText("test", 1))
+        assertFalse(gate.isActive())
+        assertFalse(connection.performEditorAction(EditorInfo.IME_ACTION_SEND))
+        assertEquals(listOf(listOf("commitText", "test", 1), listOf("performEditorAction", EditorInfo.IME_ACTION_SEND)), calls)
+        assertTrue(gate.consumeIfActive())
+        assertFalse(gate.consumeIfActive())
+    }
+
+    @Test
     fun `soft keyboard editor action, Enter key, and committed newline allow one submit after tap window expires while ordinary typing does not`() {
         var now = 1_000L
         val gate = GenUiUserGestureGate(activationWindowMs = 5_000L, nowMs = { now })

@@ -382,6 +382,34 @@ class LiveUpdatesControllerTest {
     }
 
     @Test
+    fun `redacted notifications use the installed app label without exposing the private session`() {
+        val reducer = LiveUpdateReducer()
+        val sessions = listOf(
+            snapshot(sessionId = "one", title = "Hidden name", turnStartedAtMs = 1_000L),
+            snapshot(sessionId = "two", title = "Other project", turnStartedAtMs = 2_000L),
+        )
+        fun render(items: List<LiveSessionSnapshot>): LiveUpdateRenderedContent {
+            val state = reducer.reduce(items, appInForeground = false, showLockScreenDetails = false, nowMs = 5_000L)
+            assertTrue(state.redacted)
+            assertEquals(LiveNotificationActionsSpec.None, resolveLiveNotificationActions(state))
+            return buildLiveUpdateContent(state, nowMs = 5_000L, appName = "Tutti")
+        }
+        withLocale("en") {
+            val running = render(sessions)
+            assertEquals("Tap to view in Tutti", running.redactedBody)
+            assertEquals(running.redactedBody, running.expandedBody)
+            assertEquals("2 sessions running", running.title)
+        }
+        withLocale("zh-CN") {
+            val waiting = render(listOf(sessions[0].copy(status = SessionStatus.AWAITING_PERMISSION, permissionCount = 1), sessions[1]))
+            assertEquals("点击在 Tutti 中回复", waiting.redactedBody)
+            assertEquals(waiting.redactedBody, waiting.body)
+            assertEquals(waiting.redactedBody, waiting.expandedBody)
+            assertNull(waiting.subText)
+        }
+    }
+
+    @Test
     fun `lock screen privacy redaction hides titles and actions while preserving aggregate counts`() {
         val reducer = LiveUpdateReducer()
         val runningSessions = listOf(

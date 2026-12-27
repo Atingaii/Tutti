@@ -4126,7 +4126,7 @@ internal fun EmptyReplyUnderTurn(
     EmptyReplyRow(
         sending = press?.sending == true,
         enabled = isOnline && state.canRetryEmptyReply(endId),
-        error = press?.error,
+        error = press?.displayError,
         onRetry = if (reply.retryable && !archived) ({ onRetry(endId) }) else null,
     )
 }

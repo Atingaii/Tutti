@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The two cards on top, each its part's answer in short and the switch to it.
 struct UsageTiles: View {
-  @Binding var part: UsagePart
+  let part: UsagePart
+  let select: (UsagePart) -> Void
   let tile: UsageTile?
   let reading: Bool
   let quota: QuotaBoard
@@ -53,7 +54,7 @@ struct UsageTiles: View {
     let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
     return Button {
       // Lifting the finger that read a bar is not a tap on the card.
-      if day == nil, account == nil { part = its }
+      if day == nil, account == nil { select(its) }
     } label: {
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 6) {

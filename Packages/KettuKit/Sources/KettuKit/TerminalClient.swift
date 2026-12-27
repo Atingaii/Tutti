@@ -37,9 +37,12 @@ public struct TerminalClient: Sendable {
     try await channel.request("terminals.rename", ["id": .string(id), "name": .string(name)]).decode()
   }
 
-  /// The output so far, to show first; the terminal's data events follow from now on.
-  public func attach(_ id: String) async throws -> String {
-    try await channel.request("terminals.attach", ["id": .string(id)])["replay"]?.stringValue ?? ""
+  /// The output so far, to show first. The events after `ChannelMessage.answered(mark)` go on from
+  /// where it ends; `TerminalOutput` joins the two. `marked` is false when the channel does not say
+  /// that place.
+  public func attach(_ id: String, mark: UUID) async throws -> (replay: String, marked: Bool) {
+    let (result, marked) = try await channel.request("terminals.attach", ["id": .string(id)], mark: mark)
+    return (result["replay"]?.stringValue ?? "", marked)
   }
 
   public func input(_ id: String, data: String) async throws {

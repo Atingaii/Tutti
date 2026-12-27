@@ -263,7 +263,9 @@ public final class SessionScreens {
         } else {
           send(claims.didWatch(sessionId, at: .now))
           let open = results.indices.contains(2 * index + 1) ? results[2 * index + 1] : .failure(CancellationError())
-          snapshots[sessionId] = open.flatMap { value in Result<SessionSnapshot, any Error> { try value.decode() } }
+          let snapshot = open.flatMap { value in Result<SessionSnapshot, any Error> { try value.decode() } }
+          client.clock.read(hostNow: (try? snapshot.get())?.hostNow, at: .now)
+          snapshots[sessionId] = snapshot
         }
       } else if previouslyWatched.contains(sessionId) {
         onUnwatch?(sessionId)

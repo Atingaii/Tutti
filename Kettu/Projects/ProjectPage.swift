@@ -2,20 +2,18 @@ import KettuKit
 import SwiftUI
 import UIKit
 
-/// 项目会话页（含无项目会话页）：按桌面侧栏排序展示该项目的全部置顶与分组会话；
-/// 顶栏采用居中项目标志与下拉切换菜单（方案 D），可原地切换同电脑其他项目或自定义项目图标。
+/// A project's page, or the page of the sessions without one: its files, changes, terminal and
+/// routines a tap away, then its sessions with what waits for the user first, what runs next and the
+/// rest as the desktop's sidebar orders them. The title switches to the computer's other projects.
 struct ProjectPage: View {
   let host: HostModel
   /// 初始路由传入的项目路径；无项目页为 nil。
   let path: String?
   @Environment(AppModel.self) private var app
-  @Environment(\.splitSidebarDocked) private var splitSidebarDocked
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.isSplitRoot) private var isSplitRoot
   /// 当前展示的项目路径，支持通过顶栏菜单原地切换同电脑的其他项目而不堆叠导航栈。
   @State private var activePath: String?
   @State private var runs = RunLines()
-  @State private var views = TaskViews()
   @State private var asks = PendingAsks()
   @State private var query = ""
   /// The reads stop while another page covers this one, so they do not hold up the session
@@ -32,7 +30,7 @@ struct ProjectPage: View {
   @State private var removing = false
   @State private var failure: String?
   @State private var pushed: Pushed?
-  @State private var showingActiveBots = false
+  @FocusState private var searching: Bool
 
   init(host: HostModel, path: String?) {
     self.host = host
@@ -56,25 +54,22 @@ struct ProjectPage: View {
 
   /// 外部仍有其他会话等待审批时，用带狐狸橙角标的液态玻璃返回按钮透传全局提醒；
   /// 侧边栏常驻展示时已自带全局总览角标与请求条，保持原生返回按钮避免重复提醒。
-  private var showsBadgedBackButton: Bool { !splitSidebarDocked && waitingElsewhere > 0 }
+  private var showsBadgedBackButton: Bool { !isSplitRoot && waitingElsewhere > 0 }
 
   /// Current project aggregate row matching Home and Sidebar.
   private var item: HomeProject {
-    HomeProject.rows([host], hiddenBotIds: app.hiddenProjectBotIds).first { $0.project?.path == activePath }
+    HomeProject.rows([host], shownBotIds: app.shownProjectBotIds).first { $0.project?.path == activePath }
       ?? HomeProject(host: host, project: project, nodes: [])
   }
 
   /// Same-host project switcher choices matching Home and Sidebar ordering.
   private var switcherChoices: [HomeProject] {
-    var rows = HomeProject.rows([host], hiddenBotIds: app.hiddenProjectBotIds)
+    var rows = HomeProject.rows([host], shownBotIds: app.shownProjectBotIds)
     if !rows.contains(where: { $0.project?.path == activePath }) {
       rows.insert(item, at: 0)
     }
     return rows
   }
-
-  /// 存在可切换项目或当前为真实项目（支持自定义图标）时展示标题切换菜单。
-  private var hasTitleMenu: Bool { switcherChoices.count > 1 || project != nil }
 
   var body: some View {
     Group {
@@ -93,38 +88,36 @@ struct ProjectPage: View {
   private func page(_ nodes: [HomeNode]) -> some View {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     let shown = trimmed.isEmpty ? nodes : nodes.filter { $0.matches(trimmed) }
-    let groups = groups(shown)
+    let bots = botsAtWork.filter { trimmed.isEmpty || $0.shownTitle.localizedCaseInsensitiveContains(trimmed) }
+    let asking = shown.filter(\.needsYou)
+    let running = shown.filter { !$0.needsYou && $0.running }
+    // A search lists every match by itself, not under its Bot.
+    let rest = groups(
+      shown.filter { !$0.needsYou && !$0.running }, foldingIn: trimmed.isEmpty ? project?.path : nil)
     let archived = archivedCount
     return List {
       Group {
-        ForEach(groups) { group in
-          if let title = title(group.kind, pinnedShown: groups.first?.kind == .pinned) {
-            SectionTitle(text: title, count: group.nodes.count) { EmptyView() }
+        if trimmed.isEmpty { tiles }
+        if !nodes.isEmpty { search(nodes.count) }
+        section(
+          Text("Needs you").foregroundStyle(Palette.att), .needsYou, asking, bots.filter(\.waits))
+        section(Text("Running"), .running, running, bots.filter { !$0.waits })
+        ForEach(rest) { group in
+          if let title = title(group.kind, titled: rest.count < 2 && asking.isEmpty && running.isEmpty) {
+            SectionTitle(text: title, count: nil) { EmptyView() }
           }
-          ForEach(group.nodes) { node in rows(node) }
+          ForEach(group.rows) { listed($0) }
         }
-        if archived > 0 && trimmed.isEmpty {
-          archivedRow(archived)
-        }
+        if archived > 0 && trimmed.isEmpty { archivedRow(archived) }
+        if shown.isEmpty && bots.isEmpty { empty(trimmed) }
       }
       .plainRow()
     }
     .environment(\.defaultMinListRowHeight, 0)
     .plainList()
-    .overlay {
-      if shown.isEmpty {
-        if !trimmed.isEmpty {
-          ContentUnavailableView.search(text: trimmed)
-        } else {
-          ContentUnavailableView("No sessions yet", image: .sessions, description: emptyNote)
-        }
-      }
-    }
+    .kettuScrollEdgeSoftTop()
+    .scrollDismissesKeyboard(.immediately)
     .kettuAnchoredBottomBar(extraBottomMargin: 24, ignoresKeyboardOnContent: false) { newSessionBar }
-    .searchable(
-      text: $query, placement: .navigationBarDrawer(displayMode: .always),
-      prompt: Text("Search ^[\(nodes.count) session](inflect: true)")
-    )
     .navigationTitle(name)
     .navigationBarTitleDisplayMode(.inline)
     .navigationBarBackButtonHidden(showsBadgedBackButton)
@@ -133,16 +126,13 @@ struct ProjectPage: View {
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
     }
-    .toolbar { toolbar(sessionCount: nodes.count) }
+    .toolbar { toolbar }
     .navigationDestination(item: $pushed) { page in destination(page) }
     .sheet(isPresented: $importing) {
-      if let project { ImportSessionsSheet(host: host, project: project) }
+      if let project { ImportSessionsSheet(host: host, project: project).popHost() }
     }
     .sheet(isPresented: $editingProject) {
-      if let project { EditProjectSheet(host: host, project: project) { dismiss() } }
-    }
-    .sheet(isPresented: $showingActiveBots) {
-      ProjectBotsAtWorkSheet(host: host, projectName: project?.name ?? String(localized: "Project"), items: botsAtWork)
+      if let project { EditProjectSheet(host: host, project: project) { app.goBack() }.popHost() }
     }
     .removeProjectConfirmation($askingRemove, host: host, project: project, remove: remove)
     .alert(
@@ -165,16 +155,76 @@ struct ProjectPage: View {
     .task(id: onScreen ? runs.key(followed(nodes)) : nil) {
       if onScreen { await runs.follow(followed(nodes)) }
     }
-    .task(id: onScreen ? views.key(opened(nodes)) : nil) {
-      if onScreen { await views.refresh(opened(nodes)) }
-    }
     .task(id: onScreen ? asks.key(askSources(nodes)) : nil) {
       if onScreen { await asks.refresh(askSources(nodes)) }
     }
-    .task(id: onScreen ? missingSteps(nodes) : nil) {
-      if onScreen { await loadSteps(nodes) }
-    }
     .task(id: "\(online):\(activePath ?? "")") { await readStatus() }
+  }
+
+  // MARK: Above the list
+
+  /// Files and Changes open on the project's latest session, in whose folder they work.
+  @ViewBuilder private var tiles: some View {
+    if let project, !project.missing {
+      let session = item.panelSession.map { SessionRef(hostId: host.id, sessionId: $0.id) }
+      HStack(spacing: 8) {
+        if let session {
+          ProjectToolTile(icon: .folder, title: Text("Files")) { app.open(.sessionPanel(session, .files)) }
+          if repo {
+            ProjectToolTile(icon: .branch, title: Text("Changes")) { app.open(.sessionPanel(session, .changes)) }
+          }
+        }
+        if host.terminalAllowed, online {
+          ProjectToolTile(icon: .terminal, title: Text("Terminal")) { pushed = .terminal }
+        }
+        ProjectToolTile(icon: .routines, title: Text("Routines")) { app.open(.routines(hostId: host.id)) }
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 4)
+      .buttonStyle(.plain)
+    }
+  }
+
+  private func search(_ count: Int) -> some View {
+    HStack(spacing: 8) {
+      Image(icon: .search).font(Typography.icon(17)).foregroundStyle(Palette.ink3).accessibilityHidden(true)
+      TextField(text: $query) {
+        Text("Search ^[\(count) session](inflect: true)").foregroundStyle(Palette.ink3)
+      }
+      .font(Typography.scaled(16, relativeTo: .callout))
+      .foregroundStyle(Palette.ink)
+      .submitLabel(.search)
+      .focused($searching)
+      .autocorrectionDisabled()
+      if !query.isEmpty {
+        Button {
+          query = ""
+        } label: {
+          Image(icon: .xCircle).font(Typography.icon(17)).foregroundStyle(Palette.ink3)
+            .frame(width: 30, height: 38).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Clear")
+      }
+    }
+    .padding(.leading, 11)
+    .padding(.trailing, query.isEmpty ? 11 : 3)
+    .frame(minHeight: 38)
+    .background(Palette.selected, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .contentShape(Rectangle())
+    .onTapGesture { searching = true }
+    .padding(.horizontal, 16)
+    .padding(.top, 14)
+  }
+
+  @ViewBuilder private func empty(_ trimmed: String) -> some View {
+    if trimmed.isEmpty, let notice = ListGapNotice(host, of: [.sessions]) {
+      notice.padding(.top, 14)
+    } else if trimmed.isEmpty {
+      ContentUnavailableView("No sessions yet", image: .sessions, description: emptyNote).padding(.top, 60)
+    } else {
+      ContentUnavailableView.search(text: trimmed).padding(.top, 40)
+    }
   }
 
   /// 原地切换到同电脑的另一个项目（或无项目页），清空临时搜索词并触发新项目 Git 状态刷新。
@@ -194,16 +244,16 @@ struct ProjectPage: View {
 
   // MARK: Rows
 
-  private func groups(_ nodes: [HomeNode]) -> [ProjectSessionGroup] {
+  private func groups(_ nodes: [HomeNode], foldingIn path: String?) -> [ProjectSessionGroup] {
     let sort = (project == nil ? host.noProject?.sessionSort : project?.sessionSort) ?? .activity
     let order = project == nil ? host.noProject?.sessionOrder : project?.sessionOrder
     return ProjectSessionOrder.groups(
-      nodes, sort: sort, order: order, pinnedSort: host.noProject?.pinnedSessionSort ?? .pin,
+      nodes, foldingIn: path, sort: sort, order: order, pinnedSort: host.noProject?.pinnedSessionSort ?? .pin,
       pinnedOrder: host.noProject?.pinnedSessionOrder)
   }
 
-  /// A group's title; the rest ordered by name or by hand take one only under Pinned.
-  private func title(_ kind: ProjectSessionGroup.Kind, pinnedShown: Bool) -> Text? {
+  /// A group's title; sessions ordered by name or by hand take none when nothing else is listed.
+  private func title(_ kind: ProjectSessionGroup.Kind, titled alone: Bool) -> Text? {
     switch kind {
     case .pinned: Text("Pinned")
     case .today: Text("Today")
@@ -212,43 +262,48 @@ struct ProjectPage: View {
     case .month(let date):
       Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
         ? Text(date, format: .dateTime.month(.wide)) : Text(date, format: .dateTime.month(.wide).year())
-    case .all: pinnedShown ? Text("Sessions") : nil
+    case .all: alone ? nil : Text("Sessions")
     }
   }
 
-  /// A parent's row, and what hangs under it as the row below.
-  @ViewBuilder private func rows(_ node: HomeNode) -> some View {
-    let open = app.folds.isOpen(node)
-    let group = HomeGroup(node)
-    switch node.kind {
-    case .session(let summary):
-      SessionNodeRow(
-        node: node, summary: summary, group: group, line: runs.line(host, summary), open: open, inProject: true,
-        request: asker(node).flatMap { request($0) }
-      ) {
-        app.folds.set(node, open: !open)
-      }
-      .equatable()
-      let swarmMembers = host.swarmSidebarMembers(for: summary)
-      if !swarmMembers.isEmpty {
-        ForEach(swarmMembers) { member in
-          SwarmSessionMemberRow(
-            member: member,
-            leadingIndent: 52,
-            trailingPadding: 20,
-            offline: host.isOffline
-          ) {
-            app.openSwarmSidebarMember(host: host, coordinator: summary, member: member)
-          }
-        }
-      }
-    case .task(let task):
-      TaskNodeRow(node: node, task: task, group: group, open: open, view: views.view(host, task.id), inProject: true) {
-        app.folds.set(node, open: !open)
+  /// What waits or runs: the sessions and tasks, then what Bots do here on their own.
+  @ViewBuilder private func section(
+    _ title: Text, _ part: ProjectPart, _ nodes: [HomeNode], _ bots: [SessionSummary]
+  ) -> some View {
+    if !nodes.isEmpty || !bots.isEmpty {
+      SectionTitle(text: title, count: nodes.count + bots.count) { EmptyView() }
+      ForEach(nodes) { row($0, part) }
+      ForEach(bots) { summary in
+        ProjectSessionRow(host: host, summary: summary, part: part, line: runs.line(host, summary), request: nil)
+          .equatable()
       }
     }
-    if open, !node.children.isEmpty {
-      TreeKidsRow(node: node, views: views, runs: runs)
+  }
+
+  /// A session or a task, or a Bot's work sessions, which open under its row.
+  @ViewBuilder private func listed(_ item: HomeRow) -> some View {
+    if item.botId == nil {
+      ForEach(item.nodes) { row($0, .rest) }
+    } else {
+      let open = app.folds.isOpen(key: item.id, defaultOpen: false)
+      ProjectBotWorkRow(host: host, row: item, open: open) {
+        withAnimation(.snappy(duration: 0.22)) { app.folds.set(key: item.id, open: !open) }
+      }
+      if open {
+        ForEach(item.nodes) { row($0, .rest, underBot: true).padding(.leading, 42) }
+      }
+    }
+  }
+
+  @ViewBuilder private func row(_ node: HomeNode, _ part: ProjectPart, underBot: Bool = false) -> some View {
+    switch node.kind {
+    case .session(let summary):
+      ProjectSessionRow(
+        host: host, summary: summary, part: part, line: runs.line(host, summary),
+        request: part == .needsYou ? asker(node).flatMap(request) : nil, underBot: underBot
+      )
+      .equatable()
+    case .task(let task): ProjectTaskRow(host: host, task: task, part: part)
     }
   }
 
@@ -283,148 +338,58 @@ struct ProjectPage: View {
 
   // MARK: Bars
 
-  @ToolbarContentBuilder private func toolbar(sessionCount: Int) -> some ToolbarContent {
+  @ToolbarContentBuilder private var toolbar: some ToolbarContent {
     if showsBadgedBackButton {
       ToolbarItem(placement: .topBarLeading) {
-        SessionBackButton(count: waitingElsewhere) { dismiss() }
+        SessionBackButton(count: waitingElsewhere) { app.goBack() }
       }
       .kettuSharedBackgroundHidden()
     }
     ToolbarItem(placement: .principal) {
-      titleControl(sessionCount: sessionCount)
-    }
-    let activeBots = botsAtWork
-    if let first = activeBots.first {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          showingActiveBots = true
-        } label: {
-          BotAvatarView(
-            avatar: first.bot.avatar,
-            size: 28,
-            isPrivate: first.bot.isPrivate,
-            host: first.home,
-            botId: first.bot.id,
-            fallbackName: first.bot.name
-          )
-          .overlay(alignment: .bottomTrailing) {
-            if activeBots.count > 1 {
-              Text("\(activeBots.count)")
-                .font(Typography.scaled(9.5, .bold, relativeTo: .caption2))
-                .foregroundStyle(.white)
-                .frame(minWidth: 15, minHeight: 15)
-                .background(Palette.primaryInk, in: Circle())
-                .offset(x: 6, y: 4)
-            } else {
-              TypingBadge(live: first.home.state.isConnected).scaleEffect(0.8).offset(x: 6, y: 4)
-            }
-          }
-        }
-        .accessibilityLabel(Text("\(first.bot.name) is working here"))
-      }
-      KettuToolbarSpacer()
+      titleControl
     }
     if let project {
       ToolbarItem(placement: .topBarTrailing) {
-        menu(project)
+        PopButton(items: { menu(project) }) { Image(icon: .more) }
+          .accessibilityLabel("Project options")
       }
     }
   }
 
-  /// 方案 D 顶栏中部控件：居中项目标志 + 名称 + 下拉箭，点击弹出原生系统项目切换与自定义图标菜单。
-  @ViewBuilder private func titleControl(sessionCount: Int) -> some View {
-    let maxWidth: CGFloat = botsAtWork.isEmpty ? 238 : 184
-    if hasTitleMenu {
-      let choices = switcherChoices
-      let duplicateNames = Set(
-        Dictionary(grouping: choices.compactMap(\.project), by: \.name)
-          .filter { $0.value.count > 1 }
-          .keys
-      )
-      let menuInk = UIColor(Palette.ink).resolvedColor(
-        with: UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-      )
-      let selection = Binding<String?>(
-        get: { activePath },
-        set: { switchProject(to: $0) }
-      )
-      Menu {
-        Picker("Projects on \(host.displayName)", selection: selection) {
-          ForEach(choices) { choice in
-            let sessionLine = Text("^[\(choice.nodes.count) session](inflect: true)")
-            let subtitleText: Text =
-              if let itemProject = choice.project, duplicateNames.contains(itemProject.name) {
-                Text("\(Text(verbatim: NewSessionView.shortPath(itemProject.path))) · \(sessionLine)")
-              } else {
-                sessionLine
-              }
-            Label {
-              choice.name
-              subtitleText
-            } icon: {
-              Image(
-                projectIcon: choice.project?.icon,
-                repo: choice.project?.isRepository == true,
-                dashed: choice.project == nil,
-                colorScheme: colorScheme
-              )
-            }
-            .tag(choice.project?.path as String?)
-          }
-        }
-        .pickerStyle(.inline)
-        if project != nil {
-          Section {
-            Button {
-              editingProject = true
-            } label: {
-              Label {
-                Text("Edit project…")
-              } icon: {
-                Image(icon: .edit, tint: menuInk)
-              }
-            }
-            .disabled(!online)
-          }
-        }
-      } label: {
-        titleLabel(sessionCount: sessionCount, showsCaret: true)
-          .frame(maxWidth: maxWidth)
-          .contentShape(Rectangle())
+  /// The project's name over its computer and branch, which opens the list of the others.
+  @ViewBuilder private var titleControl: some View {
+    let choices = switcherChoices
+    if choices.count > 1 {
+      PickButton(
+        title: Text("Switch project"), prompt: Text("Search projects"), items: switcher(choices)
+      ) {
+        titleLabel(caret: true)
       }
-      .menuOrder(.fixed)
-      .menuIndicator(.hidden)
       .buttonStyle(.plain)
-      .tint(Palette.ink)
       .accessibilityHint(Text("Switch project"))
     } else {
-      titleLabel(sessionCount: sessionCount, showsCaret: false)
-        .frame(maxWidth: maxWidth)
+      titleLabel(caret: false)
     }
   }
 
-  /// 居中双行项目标题视图：主行项目图标 + 项目名 + 可选下拉箭，副行恢复宿主机 OS 图标 + 会话数。
-  private func titleLabel(sessionCount: Int, showsCaret: Bool) -> some View {
+  private func switcher(_ choices: [HomeProject]) -> [PopItem] {
+    [.head(String(localized: "Projects on \(host.displayName)"))]
+      + choices.map { choice in
+        .row(
+          choice.project?.name ?? String(localized: "No project"),
+          art: ProjectIconMark(
+            icon: choice.project?.icon, size: 18, fallback: .folder(repo: choice.project?.isRepository == true),
+            dynamicType: false),
+          value: choice.nodes.isEmpty ? nil : choice.nodes.count.formatted(), on: choice.project?.path == activePath
+        ) { switchProject(to: choice.project?.path) }
+      }
+  }
+
+  private func titleLabel(caret: Bool) -> some View {
     VStack(spacing: 1) {
       HStack(spacing: 6) {
-        if let project {
-          ProjectIconMark(
-            icon: project.icon,
-            size: 17,
-            fallback: .folder(repo: repo),
-            dynamicType: false
-          )
-          .fixedSize()
-        } else {
-          DashedFolder(size: 17)
-            .fixedSize()
-        }
-        name
-          .font(.headline)
-          .foregroundStyle(Palette.ink)
-          .lineLimit(1)
-          .truncationMode(.tail)
-        if showsCaret {
+        name.font(.headline).foregroundStyle(Palette.ink)
+        if caret {
           Image(icon: .chevronDown)
             .font(Typography.icon(13))
             .foregroundStyle(.secondary)
@@ -435,84 +400,53 @@ struct ProjectPage: View {
       }
       HStack(spacing: 4) {
         HostIcon(host.info, size: 11, relativeTo: .caption)
-        Text("\(Text(verbatim: host.displayName)) · \(Text("^[\(sessionCount) session](inflect: true)"))")
-          .lineLimit(1)
-          .truncationMode(.middle)
+        if let branch = status?.head.branch, repo {
+          Text(verbatim: "\(host.displayName) \u{00B7} \(branch)")
+        } else {
+          Text(verbatim: host.displayName)
+        }
       }
       .font(.caption)
       .foregroundStyle(.secondary)
+      .truncationMode(.middle)
     }
+    .lineLimit(1)
+    .modifier(TitleGround())
+    .frame(maxWidth: 238)
+    .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
   }
 
-  /// The project's panels, opened on its latest session in its own folder, and what the desktop's
-  /// project menu does.
-  private func menu(_ project: Project) -> some View {
-    Menu {
-      if let session = item.panelSession {
-        Section {
-          ForEach([SessionPanel.files, .changes, .artifacts]) { panel in
-            Button {
-              app.open(.sessionPanel(SessionRef(hostId: host.id, sessionId: session.id), panel))
-            } label: {
-              Label(panel.title, image: panel.icon)
-            }
-          }
-        }
-      }
-      Section {
-        Button {
-          importing = true
-        } label: {
-          Label("Import sessions…", image: .download)
-        }
-        .disabled(!online || project.missing)
-        if host.terminalAllowed {
-          Button {
-            pushed = .terminal
-          } label: {
-            Label("Open in terminal", image: .terminal)
-          }
-          .disabled(!online || project.missing)
-        }
-        if repo {
-          Button {
-            pushed = .worktreeSettings
-          } label: {
-            Label("Worktree settings…", image: .gitFork)
-          }
-          .disabled(!online || project.missing)
-        }
-        if !worktrees.isEmpty {
-          Button {
-            pushed = .worktrees
-          } label: {
-            Label("Worktrees \(worktrees.count)", image: .branch)
-          }
-        }
-        Button {
-          editingProject = true
-        } label: {
-          Label("Edit project…", image: .edit)
-        }
-        .disabled(!online)
-      }
-      Section {
-        Button {
-          askingArchive = true
-        } label: {
-          Label("Archive project…", image: .archive)
-        }
-        .disabled(!online)
-        Button("Remove project…", image: .trash, role: .destructive) { askingRemove = true }
-          .destructiveMenuIcon()
-          .disabled(!online || removing)
-      }
-    } label: {
-      Image(icon: .more)
+  private func menu(_ project: Project) -> [PopItem] {
+    let ready = online && !project.missing
+    var items: [PopItem] = []
+    if let session = item.panelSession {
+      items.append(
+        .row(String(localized: "Artifacts"), icon: .artifacts) {
+          app.open(.sessionPanel(SessionRef(hostId: host.id, sessionId: session.id), .artifacts))
+        })
     }
-    .menuOrder(.fixed)
-    .accessibilityLabel("Project options")
+    if !worktrees.isEmpty {
+      items.append(
+        .row(String(localized: "Worktrees"), icon: .branch, value: worktrees.count.formatted()) {
+          pushed = .worktrees
+        })
+    }
+    if repo {
+      items.append(
+        .row(String(localized: "Worktree settings"), icon: .gitFork, disabled: !ready) { pushed = .worktreeSettings })
+    }
+    if !items.isEmpty { items.append(.line) }
+    items += [
+      .row(String(localized: "Edit project…"), icon: .edit, disabled: !online) { editingProject = true },
+      .row(String(localized: "Import sessions…"), icon: .download, disabled: !ready) { importing = true },
+      .line,
+      .row(String(localized: "Archive project…"), icon: .archive, disabled: !online) { askingArchive = true },
+      .row(String(localized: "Remove project…"), icon: .trash, danger: true, disabled: !online || removing) {
+        askingRemove = true
+      },
+    ]
+    return items
   }
 
   @ViewBuilder private func destination(_ page: Pushed) -> some View {
@@ -528,25 +462,16 @@ struct ProjectPage: View {
     }
   }
 
-  /// 当前项目下正在运行或待审批的 Bot 工作会话清单（按最近更新时间倒序），供右上角只读活跃任务浮层展示。
-  private var botsAtWork: [ProjectBotWorkItem] {
+  /// What Bots do here in sessions of their own, the latest first.
+  private var botsAtWork: [SessionSummary] {
     guard let activePath else { return [] }
-    let activeSummaries = host.summaries.values
+    let listed = Set(item.nodes.compactMap(\.session?.id))
+    return host.summaries.values
       .filter {
         $0.origin == .botWork && $0.archivedAt == nil && ($0.working || $0.waits) && !$0.scratch
-          && $0.projectPath == activePath
+          && $0.projectPath == activePath && !listed.contains($0.id)
       }
       .sorted { $0.updatedAt > $1.updatedAt }
-    return activeSummaries.compactMap { summary -> ProjectBotWorkItem? in
-      guard let ref = summary.bot else { return nil }
-      let homes = ([ref.homeHostId.flatMap(app.host)].compactMap { $0 }) + [host] + app.hosts
-      for home in homes {
-        if let bot = home.bot(ref.botId) {
-          return ProjectBotWorkItem(bot: bot, home: home, summary: summary)
-        }
-      }
-      return nil
-    }
   }
 
   private var newSessionBar: some View {
@@ -561,14 +486,16 @@ struct ProjectPage: View {
 
   /// The agent New session starts with here and its model: the last session's on this computer,
   /// else the first in its menu, as New session picks it.
-  private var startAgent: (id: String, model: String)? {
+  private var startAgent: (id: String, model: ModelTitle)? {
     let agents = host.agents.menuAgents
     let last = app.lastSessionPlace
     let wanted = last?.host === host ? last?.agentId ?? "claude-code" : "claude-code"
     guard let id = agents.contains(where: { $0.id == wanted }) ? wanted : agents.first?.id else { return nil }
-    let options = host.agentOptions.first { $0.agentId == id }?.startConfig(picks: [:]) ?? []
-    let model = options.first { $0.category == .model && !$0.isBoolean }?.valueName
-    return (id, model ?? host.agentName(id))
+    let provider = host.defaultProviderView(for: id)
+    let options = host.startOptions(of: id, picks: [:], provider: provider)
+    return (
+      id, host.modelTitle(options, provider: provider, agentId: id) ?? ModelTitle(name: host.agentName(id))
+    )
   }
 
   // MARK: What the rows read
@@ -592,42 +519,9 @@ struct ProjectPage: View {
     }
   }
 
-  /// The running sessions a row shows: the parents' own, and the children of open ones.
+  /// The sessions with a turn running, whose rows say what it is at.
   private func followed(_ nodes: [HomeNode]) -> [HomeSession] {
-    nodes.flatMap { node -> [HomeSession] in
-      var rows: [HomeSession] = []
-      if let summary = node.session, summary.status.isRunning { rows.append((host, summary)) }
-      guard app.folds.isOpen(node) else { return rows }
-      for child in node.children {
-        if case .session(let summary) = child.kind, summary.status.isRunning { rows.append((host, summary)) }
-      }
-      return rows
-    }
-  }
-
-  /// The tasks whose steps hang open, whose rounds the rows show.
-  private func opened(_ nodes: [HomeNode]) -> [HomeNode] {
-    nodes.filter { $0.isTask && app.folds.isOpen($0) }
-  }
-
-  /// The step sessions of the tasks shown that the list does not have yet.
-  private func missingSteps(_ nodes: [HomeNode]) -> String {
-    guard online else { return "" }
-    return nodes.compactMap { node -> String? in
-      guard let task = node.task else { return nil }
-      let missing = task.steps.compactMap(\.sessionId).filter { host.summaries[$0] == nil }
-      return missing.isEmpty ? nil : "\(task.id):\(missing.joined(separator: ","))"
-    }
-    .joined(separator: ";")
-  }
-
-  private func loadSteps(_ nodes: [HomeNode]) async {
-    for node in nodes {
-      guard let task = node.task, online,
-        task.steps.contains(where: { $0.sessionId.map { host.summaries[$0] == nil } ?? false })
-      else { continue }
-      await host.loadTaskSessions(task.id)
-    }
+    nodes.compactMap { node in node.session.flatMap { $0.status.isRunning ? (host, $0) : nil } }
   }
 
   // MARK: The project
@@ -644,7 +538,7 @@ struct ProjectPage: View {
     Task {
       do {
         _ = try await host.client.archiveProject(project.path)
-        dismiss()
+        app.goBack()
       } catch {
         failure = error.localizedDescription
       }
@@ -658,14 +552,15 @@ struct ProjectPage: View {
       defer { removing = false }
       do {
         try await host.client.removeProject(project.path)
-        dismiss()
+        app.goBack()
       } catch {
         failure = error.localizedDescription
       }
     }
   }
 
-  /// 读取当前项目是否为 Git 仓库以及 Worktree 分支模板；切换项目时忽略已取消或过期的回调。
+  /// Reads whether the project is a repository and how its worktree branches are named, ignoring an
+  /// answer that comes after the page moved to another project.
   private func readStatus() async {
     guard online, let targetPath = activePath else { return }
     let watch = GitWatch(client: host.client, projectPath: targetPath)
@@ -681,7 +576,7 @@ struct ProjectPage: View {
 /// model New session starts with.
 private struct ProjectNewSessionBar: View {
   let title: Text
-  let agent: (id: String, model: String)?
+  let agent: (id: String, model: ModelTitle)?
   let enabled: Bool
   let action: () -> Void
 
@@ -698,19 +593,14 @@ private struct ProjectNewSessionBar: View {
         if let agent {
           HStack(spacing: 6) {
             AgentMark(agent.id, size: 15)
-            Text(verbatim: agent.model)
-              .font(Typography.scaled(14.5, .medium, relativeTo: .subheadline))
-              .foregroundStyle(Palette.ink)
+            ModelName(model: agent.model, ink: Palette.ink)
+              .font(Typography.scaled(14.5, relativeTo: .subheadline))
               .lineLimit(1)
           }
-          .padding(.horizontal, 12)
-          .frame(height: 38)
-          .background(Palette.subtle, in: Capsule())
         }
       }
-      .padding(.leading, 18)
-      .padding(.trailing, 8)
-      .frame(height: 54)
+      .padding(.horizontal, 18)
+      .frame(minHeight: 56)
       .contentShape(Capsule())
       .kettuGlass(in: Capsule(), interactive: true, fallback: .tray)
     }
@@ -757,115 +647,5 @@ private struct ProjectWorktreesPage: View {
       }
     }
     .formPage(Text("Worktrees"))
-  }
-}
-
-/// 项目内活跃 Bot 工作会话条目。
-private struct ProjectBotWorkItem: Identifiable {
-  let bot: BotView
-  let home: HostModel
-  let summary: SessionSummary
-
-  var id: String { summary.id }
-}
-
-/// 项目右上角活跃 Bot 头像点开的只读活跃任务浮层：列出正在此项目干活的 Bot，
-/// 可进入只读工作会话查看进展，或一键打开对应 Bot 主页。
-private struct ProjectBotsAtWorkSheet: View {
-  let host: HostModel
-  let projectName: String
-  let items: [ProjectBotWorkItem]
-
-  @Environment(AppModel.self) private var app
-  @Environment(\.splitSidebarDocked) private var splitSidebarDocked
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.inSplitLayout) private var inSplitLayout
-
-  var body: some View {
-    NavigationStack {
-      List {
-        if items.isEmpty {
-          ContentUnavailableView(
-            "No Bots working here",
-            image: .taskDaily,
-            description: Text("Active Bot tasks in \(projectName) appear here.")
-          )
-          .listRowBackground(Color.clear)
-        } else {
-          Section {
-            ForEach(items) { item in
-              VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 11) {
-                  BotAvatarView(
-                    avatar: item.bot.avatar,
-                    size: 40,
-                    status: item.summary.waits ? .needsYou : .running,
-                    isPrivate: item.bot.isPrivate,
-                    host: item.home,
-                    botId: item.bot.id,
-                    fallbackName: item.bot.name,
-                    ground: Palette.card
-                  )
-                  VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                      Text(verbatim: item.bot.name)
-                        .font(Typography.scaled(15, .semibold, relativeTo: .callout))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                      if item.summary.waits {
-                        Text("Needs you")
-                          .font(Typography.scaled(10.5, .semibold, relativeTo: .caption2))
-                          .foregroundStyle(Palette.att)
-                          .padding(.horizontal, 6)
-                          .padding(.vertical, 2)
-                          .background(Palette.attTint, in: Capsule())
-                      } else {
-                        DotMatrix(phase: .chase, size: 12)
-                      }
-                    }
-                    Text(verbatim: item.summary.shownTitle)
-                      .font(Typography.scaled(13.5, relativeTo: .footnote))
-                      .foregroundStyle(Palette.ink2)
-                      .lineLimit(2)
-                  }
-                  Spacer(minLength: 4)
-                }
-
-                HStack(spacing: 8) {
-                  Button {
-                    dismiss()
-                    app.open(SessionRef(hostId: host.id, sessionId: item.summary.id), regular: inSplitLayout)
-                  } label: {
-                    Label("View work session", image: .external)
-                  }
-                  .buttonStyle(.secondary(.small))
-
-                  Button {
-                    dismiss()
-                    app.open(BotRef(hostId: item.home.id, botId: item.bot.id))
-                  } label: {
-                    Text("Open \(item.bot.name)")
-                  }
-                  .buttonStyle(.primary(.small))
-                }
-              }
-              .padding(.vertical, 4)
-            }
-          } footer: {
-            Text("Bot work sessions are read-only. Tell the Bot from its page or the session footer to steer.")
-          }
-        }
-      }
-      .navigationTitle("Bots active in \(projectName)")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { dismiss() }
-            .fontWeight(.semibold)
-        }
-      }
-    }
-    .presentationDetents([.medium, .large])
-    .kettuSheet(desk: true)
   }
 }

@@ -69,10 +69,6 @@ enum InboxDoneEntry: Identifiable, Hashable {
 @MainActor
 final class AgentInboxStore {
   private(set) var state = AgentInboxReducerState()
-  /// Blocking item ids deferred via `Later`, mapped to deferral epoch ms.
-  private(set) var deferredBlockingAt: [String: Double] = [:]
-  /// Blocking item ids already opened/viewed in the reading detail page on this device.
-  private(set) var seenBlockingIds: Set<String> = []
   /// Blocking items answered during this app session, shown in Done tab beside `agentInbox` done items.
   private(set) var doneBlocking: [DoneBlockingRecord] = []
   /// Per-message inline error when an RPC (`answer`, `archive`, `later`, `reopen`) fails.
@@ -85,10 +81,6 @@ final class AgentInboxStore {
 
   func openMessages(nowMs: Double = Date.now.timeIntervalSince1970 * 1000) -> [ScopedAgentInboxItem] {
     state.openItems(nowMs: nowMs)
-  }
-
-  func doneMessages() -> [ScopedAgentInboxItem] {
-    state.doneItems()
   }
 
   var unreadOpenMessagesCount: Int {
@@ -117,15 +109,6 @@ final class AgentInboxStore {
     )
   }
 
-  /// Blocking items ordered with non-deferred newest first and `Later`-deferred items at the end.
-  func orderedBlocking(_ items: [NeedItem]) -> [NeedItem] {
-    InboxOrdering.orderBlocking(items, id: \.id, askedAt: \.askedAt, deferredAt: deferredBlockingAt)
-  }
-
-  func isBlockingUnread(_ item: NeedItem) -> Bool {
-    !seenBlockingIds.contains(item.id)
-  }
-
   func error(for scopedId: String) -> String? {
     errors[scopedId]
   }
@@ -143,8 +126,6 @@ final class AgentInboxStore {
   func removeHost(_ hostId: String) {
     state.removeHost(hostId)
     doneBlocking.removeAll { $0.hostId == hostId }
-    deferredBlockingAt = deferredBlockingAt.filter { !$0.key.hasPrefix("\(hostId)/") }
-    seenBlockingIds = seenBlockingIds.filter { !$0.hasPrefix("\(hostId)/") }
     errors = errors.filter { !$0.key.hasPrefix("\(hostId)/") }
   }
 
@@ -176,30 +157,11 @@ final class AgentInboxStore {
 
   // MARK: - Blocking Item Local Helpers
 
-  func markBlockingSeen(_ itemId: String) {
-    seenBlockingIds.insert(itemId)
-  }
-
-  func deferBlocking(_ itemId: String) {
-    deferredBlockingAt[itemId] = Date.now.timeIntervalSince1970 * 1000
-  }
-
   func recordDoneBlocking(_ record: DoneBlockingRecord) {
-    deferredBlockingAt.removeValue(forKey: record.id)
     doneBlocking.removeAll { $0.id == record.id }
     doneBlocking.insert(record, at: 0)
     if doneBlocking.count > 200 {
       doneBlocking = Array(doneBlocking.prefix(200))
-    }
-  }
-
-  /// Prunes deferred/seen ids that are no longer active waiting items.
-  func pruneBlocking(activeIds: Set<String>) {
-    if !deferredBlockingAt.isEmpty {
-      deferredBlockingAt = deferredBlockingAt.filter { activeIds.contains($0.key) }
-    }
-    if seenBlockingIds.count > 200 {
-      seenBlockingIds = seenBlockingIds.filter { activeIds.contains($0) }
     }
   }
 
@@ -226,7 +188,7 @@ final class AgentInboxStore {
   func markAllRead(hosts: [HostModel]) {
     let affected = state.markAllRead()
     guard !affected.isEmpty else { return }
-    let hostsById = Dictionary(uniqueKeysWithValues: hosts.map { ($0.id, $0) })
+    let hostsById = Dictionary(hosts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     Task { @MainActor in
       await withTaskGroup(of: Void.self) { group in
         for hostId in affected {

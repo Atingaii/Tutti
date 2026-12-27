@@ -87,25 +87,29 @@ public struct ComputerUseStatus: Hashable, Sendable {
   public var sessionType: ComputerSessionType?
   /// Linux desktop environment name; nil when none was detected.
   public var desktop: String?
+  /// Whether macOS lets Kettu read the whole disk; nil when the host cannot tell or is no Mac.
+  public var fullDiskAccess: Bool?
 
   public init(
     driver: Bool,
     accessibility: ComputerPermission? = nil,
     screenRecording: ComputerPermission? = nil,
     sessionType: ComputerSessionType? = nil,
-    desktop: String? = nil
+    desktop: String? = nil,
+    fullDiskAccess: Bool? = nil
   ) {
     self.driver = driver
     self.accessibility = accessibility
     self.screenRecording = screenRecording
     self.sessionType = sessionType
     self.desktop = desktop
+    self.fullDiskAccess = fullDiskAccess
   }
 }
 
 extension ComputerUseStatus: Codable {
   private enum Keys: String, CodingKey {
-    case driver, accessibility, screenRecording, sessionType, desktop
+    case driver, accessibility, screenRecording, sessionType, desktop, fullDiskAccess
   }
 
   public init(from decoder: any Decoder) throws {
@@ -115,6 +119,22 @@ extension ComputerUseStatus: Codable {
     screenRecording = try container.decodeIfPresent(ComputerPermission.self, forKey: .screenRecording)
     sessionType = try container.decodeIfPresent(ComputerSessionType.self, forKey: .sessionType)
     desktop = try container.decodeIfPresent(String.self, forKey: .desktop)
+    // `granted`, `denied` or `unknown`.
+    switch try? container.decodeIfPresent(String.self, forKey: .fullDiskAccess) {
+    case "granted": fullDiskAccess = true
+    case "denied": fullDiskAccess = false
+    default: fullDiskAccess = nil
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: Keys.self)
+    try container.encode(driver, forKey: .driver)
+    try container.encodeIfPresent(accessibility, forKey: .accessibility)
+    try container.encodeIfPresent(screenRecording, forKey: .screenRecording)
+    try container.encodeIfPresent(sessionType, forKey: .sessionType)
+    try container.encodeIfPresent(desktop, forKey: .desktop)
+    try container.encodeIfPresent(fullDiskAccess.map { $0 ? "granted" : "denied" }, forKey: .fullDiskAccess)
   }
 }
 

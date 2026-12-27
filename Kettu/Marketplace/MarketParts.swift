@@ -81,25 +81,21 @@ enum MarketHue: Int, CaseIterable {
 }
 
 /// What a tile shows: a service's mark, a plugin's own logo, a remote icon with graceful fallback,
-/// a remote server's site icon, an icon in a product's hue, an initial monogram, an icon on the
-/// sunk gray, an agent's mark for its own plugin, or Kettu's icon for what Kettu builds in.
+/// a remote server's site icon, an icon on the sunk gray, an agent's mark for its own plugin, or Kettu's icon for what Kettu builds in.
 enum MarketTileArt {
   case mark(BrandMark)
   case logo(UIImage)
-  case remote(url: String, fallbackIcon: ImageResource, hue: MarketHue, monogram: String?)
+  case remote(url: String, fallbackIcon: ImageResource)
   case site(UIImage)
-  case tinted(ImageResource, MarketHue)
-  case monogram(String, MarketHue)
   case glyph(ImageResource)
   case agent(String)
   case kettu
 
-  private static let skills: [String: (ImageResource, MarketHue)] = [
-    "pdf": (.pdf, .fox), "docx": (.doc, .blue), "xlsx": (.table, .teal), "pptx": (.slides, .amber),
-    "webapp-testing": (.test, .teal), "mcp-builder": (.mcp, .slate), "skill-creator": (.sparkles, .violet),
-    "frontend-design": (.paint, .pink), "canvas-design": (.design, .pink), "algorithmic-art": (.shapes, .violet),
-    "theme-factory": (.paint, .amber), "brand-guidelines": (.bookmark, .fox), "slack-gif-creator": (.image, .pink),
-    "internal-comms": (.chat, .blue), "web-artifacts-builder": (.globe, .teal), "doc-coauthoring": (.edit, .blue),
+  private static let skills: [String: ImageResource] = [
+    "pdf": .pdf, "docx": .doc, "xlsx": .table, "pptx": .slides, "webapp-testing": .test, "mcp-builder": .mcp,
+    "skill-creator": .sparkles, "frontend-design": .paint, "canvas-design": .design, "algorithmic-art": .shapes,
+    "theme-factory": .paint, "brand-guidelines": .bookmark, "slack-gif-creator": .image, "internal-comms": .chat,
+    "web-artifacts-builder": .globe, "doc-coauthoring": .edit,
   ]
 
   private static let workflows: [(Regex<Substring>, ImageResource)] = [
@@ -120,33 +116,20 @@ enum MarketTileArt {
     return String(first).uppercased()
   }
 
-  /// 云端条目（插件 / Skill / MCP / Workflow）的瓷砖视觉：优先真实云端图标（data URL 或远程 URL），
-  /// 其次品牌徽标，最后按品类提供柔和色调与首字母兜底，杜绝空白占位方块。
+  /// A listing's tile: its own icon, its service's mark, else its kind's icon.
   static func community(kind: String, slug: String, name: String? = nil, icon: String? = nil) -> MarketTileArt {
     if let image = PluginIcon.image(from: icon) { return .logo(image) }
-    let hue = MarketHue.of(slug.isEmpty ? (name ?? kind) : slug)
-    let fallbackIcon: ImageResource =
+    let kindIcon: ImageResource =
       switch kind {
-      case "skill": skills[slug]?.0 ?? .sparkles
+      case "skill": skills[slug] ?? .sparkles
       case "agent-plugin", "plugin": plugin
       case "workflow": workflowIcon(slug.isEmpty ? (name ?? "") : slug)
       case "theme": .paint
       default: server
       }
-    let letter = monogram(from: name ?? slug)
-    if let icon, MarketRemoteIconStore.isRemoteURL(icon) {
-      return .remote(url: icon, fallbackIcon: fallbackIcon, hue: hue, monogram: letter)
-    }
+    if let icon, MarketRemoteIconStore.isRemoteURL(icon) { return .remote(url: icon, fallbackIcon: kindIcon) }
     if !slug.isEmpty, let mark = BrandMark.named(slug) { return .mark(mark) }
-    switch kind {
-    case "skill": return skills[slug].map { .tinted($0.0, $0.1) } ?? .tinted(.sparkles, hue)
-    case "agent-plugin", "plugin":
-      if let letter { return .monogram(letter, hue) }
-      return .tinted(plugin, hue)
-    case "workflow": return .tinted(fallbackIcon, hue)
-    case "theme": return .tinted(.paint, hue)
-    default: return .tinted(server, hue)
-    }
+    return .glyph(kindIcon)
   }
 
   /// A workflow's icon from what its name says it does.
@@ -160,19 +143,33 @@ enum MarketTileArt {
     case .server(let server):
       if let mark = BrandMark.named(server.brand) { return .mark(mark) }
       if let site { return .site(site) }
-      return .tinted(Self.server, MarketHue.of(server.id))
+      return .glyph(Self.server)
     case .kept(let kept):
-      if let listing = CommunityIds.listing(of: kept.id) { return .tinted(Self.server, MarketHue.of(listing)) }
+      if let listing = CommunityIds.listing(of: kept.id) { return .glyph(Self.server) }
       if let mark = BrandMark.named(kept.name) { return .mark(mark) }
       if let site { return .site(site) }
-      return .tinted(Self.server, MarketHue.of(kept.id))
+      return .glyph(Self.server)
     case .skill(let skill): return skillArt(skill.name)
     case .keptSkill(let skill): return skillArt(skill.name)
     }
   }
 
   static func skillArt(_ name: String) -> MarketTileArt {
-    skills[name].map { .tinted($0.0, $0.1) } ?? .tinted(.sparkles, MarketHue.of(name))
+    .glyph(skills[name] ?? .sparkles)
+  }
+}
+
+/// What leads a row about an item: its mark or logo on a tile, or its kind's icon alone.
+struct MarketRowMark: View {
+  let art: MarketTileArt
+
+  var body: some View {
+    if case .glyph(let icon) = art {
+      Image(icon: icon).font(Typography.icon(20)).foregroundStyle(Palette.iconInk).frame(width: 32)
+        .accessibilityHidden(true)
+    } else {
+      MarketTile(art: art, size: .row)
+    }
   }
 }
 
@@ -210,27 +207,14 @@ struct MarketTile: View {
           .background(Palette.card, in: shape)
           .clipShape(shape)
           .overlay(shape.strokeBorder(Palette.line, lineWidth: 0.5))
-      case .remote(let url, let fallbackIcon, let hue, let monogram):
-        RemoteMarketTileImage(
-          url: url, fallbackIcon: fallbackIcon, hue: hue, monogram: monogram, size: size)
+      case .remote(let url, let fallbackIcon):
+        RemoteMarketTileImage(url: url, fallbackIcon: fallbackIcon, size: size)
       case .site(let image):
         Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
           .frame(width: size.glyph, height: size.glyph)
           .clipShape(RoundedRectangle(cornerRadius: size.glyph / 5, style: .continuous))
           .frame(width: size.side, height: size.side)
           .background { Color.clear.raised(.card, in: shape) }
-      case .tinted(let icon, let hue):
-        Image(icon: icon).font(.system(size: size.glyph)).foregroundStyle(hue.ink)
-          .frame(width: size.side, height: size.side)
-          .background(hue.ground, in: shape)
-          .overlay(shape.strokeBorder(hue.ring, lineWidth: 0.5))
-      case .monogram(let letter, let hue):
-        Text(verbatim: letter)
-          .font(.system(size: size.glyph * 0.86, weight: .semibold, design: .rounded))
-          .foregroundStyle(hue.ink)
-          .frame(width: size.side, height: size.side)
-          .background(hue.ground, in: shape)
-          .overlay(shape.strokeBorder(hue.ring, lineWidth: 0.5))
       case .glyph(let icon):
         Image(icon: icon).font(.system(size: size.glyph * 0.92)).foregroundStyle(Palette.ink2)
           .frame(width: size.side, height: size.side)
@@ -250,12 +234,10 @@ struct MarketTile: View {
   }
 }
 
-/// 异步渲染远程云端图标，优先命中内存缓存，未完成或失败时优雅回退至首字母或柔和品类图标。
+/// An icon read from the web, with its kind's icon until it is here or when it does not come.
 private struct RemoteMarketTileImage: View {
   let url: String
   let fallbackIcon: ImageResource
-  let hue: MarketHue
-  let monogram: String?
   let size: MarketTileSize
   @State private var loaded: UIImage?
 
@@ -269,18 +251,8 @@ private struct RemoteMarketTileImage: View {
           .background(Palette.card, in: shape)
           .clipShape(shape)
           .overlay(shape.strokeBorder(Palette.line, lineWidth: 0.5))
-      } else if let monogram {
-        Text(verbatim: monogram)
-          .font(.system(size: size.glyph * 0.86, weight: .semibold, design: .rounded))
-          .foregroundStyle(hue.ink)
-          .frame(width: size.side, height: size.side)
-          .background(hue.ground, in: shape)
-          .overlay(shape.strokeBorder(hue.ring, lineWidth: 0.5))
       } else {
-        Image(icon: fallbackIcon).font(.system(size: size.glyph)).foregroundStyle(hue.ink)
-          .frame(width: size.side, height: size.side)
-          .background(hue.ground, in: shape)
-          .overlay(shape.strokeBorder(hue.ring, lineWidth: 0.5))
+        MarketTile(art: .glyph(fallbackIcon), size: size)
       }
     }
     .task(id: url) {
@@ -345,21 +317,6 @@ struct MarketVerified: View {
   var body: some View {
     Image(icon: .badgeCheck).font(Typography.icon(size)).foregroundStyle(Palette.control)
       .accessibilityLabel(Text("Official"))
-  }
-}
-
-/// What ends a row once it is installed (`.tile.inst`): the size of the button it replaces, a
-/// green check on the success tint with a thin green edge.
-struct MarketDone: View {
-  var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-    Image(icon: .check)
-      .font(Typography.icon(17, .semibold))
-      .foregroundStyle(Palette.success)
-      .frame(width: 30, height: 30)
-      .background(Palette.successTint, in: shape)
-      .overlay(shape.strokeBorder(Palette.successEdge, lineWidth: 0.5))
-      .accessibilityLabel(Text("Installed"))
   }
 }
 
@@ -436,7 +393,7 @@ struct MarketRow<Facts: View, Trailing: View>: View {
         if let description, !description.isEmpty {
           Text(verbatim: description)
             .font(Typography.scaled(13.5, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink2)
+            .foregroundStyle(Palette.ink3)
             .lineSpacing(1.5)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
@@ -595,7 +552,7 @@ struct MarketCheck: View {
   }
 }
 
-/// Subtle gray pill button with blue text for Discover rows (`Install`, `Update`).
+/// The button at a Discover row's end, such as Install or Update.
 struct MarketPillButton: View {
   let title: LocalizedStringKey
   var busy = false
@@ -603,41 +560,22 @@ struct MarketPillButton: View {
 
   var body: some View {
     Button(action: action) {
-      Group {
-        if busy {
-          DotMatrix(phase: .chase, size: 14, tint: Palette.control)
-        } else {
-          Text(title)
-            .font(Typography.scaled(13.5, .semibold, relativeTo: .footnote))
-            .foregroundStyle(Palette.control)
-        }
-      }
-      .padding(.horizontal, 14)
-      .frame(minWidth: 68, minHeight: 30)
-      .background(Palette.subtle, in: Capsule())
-      .contentShape(Capsule())
+      if busy { DotMatrix(phase: .chase, size: 14, tint: Palette.primaryInk).frame(minWidth: 34) } else { Text(title) }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.primary(.small))
+    .fixedSize()
     .disabled(busy)
   }
 }
 
-/// Quiet `✓ Installed` status text at the trailing end of a Discover row.
+/// What ends the row of something that is installed.
 struct MarketInstalledLabel: View {
   var body: some View {
-    HStack(spacing: 3) {
-      Image(icon: .check)
-        .font(Typography.icon(13, .semibold))
-      Text("Installed")
-        .font(Typography.scaled(13, .medium, relativeTo: .footnote))
-    }
-    .foregroundStyle(Palette.ink3)
-    .fixedSize()
-    .accessibilityLabel(Text("Installed"))
+    Text("Installed").font(Typography.scaled(14, relativeTo: .subheadline)).foregroundStyle(Palette.ink3).fixedSize()
   }
 }
 
-/// Full-width solid Kettu-blue capsule CTA used on item pages and install sheets.
+/// A sheet's main button, the whole width.
 struct MarketBlueCapsuleButton: View {
   let title: Text
   var icon: ImageResource?
@@ -647,29 +585,21 @@ struct MarketBlueCapsuleButton: View {
 
   var body: some View {
     Button(action: action) {
-      ZStack {
-        if busy {
-          DotMatrix(phase: .chase, size: 16, tint: .white)
-        } else {
-          HStack(spacing: 6) {
-            if let icon { Image(icon: icon).font(Typography.icon(17, .semibold)) }
-            title
-          }
-          .font(Typography.scaled(16, .semibold, relativeTo: .body))
-          .foregroundStyle(.white)
+      if busy {
+        DotMatrix(phase: .chase, size: 16, tint: Palette.primaryInk)
+      } else {
+        HStack(spacing: 7) {
+          if let icon { Image(icon: icon).font(Typography.icon(17)) }
+          title
         }
       }
-      .frame(maxWidth: .infinity, minHeight: 50)
-      .background(Palette.control, in: Capsule())
-      .contentShape(Capsule())
-      .opacity(disabled ? 0.45 : 1)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.primary(.large, fill: true))
     .disabled(busy || disabled)
   }
 }
 
-/// Full-width secondary capsule button for secondary actions (`Done`, `Cancel install`, `✓ Installed`).
+/// A sheet's other button, such as Done or Cancel install.
 struct MarketGrayCapsuleButton: View {
   let title: Text
   var icon: ImageResource?
@@ -679,29 +609,22 @@ struct MarketGrayCapsuleButton: View {
 
   var body: some View {
     Button(action: action) {
-      HStack(spacing: 6) {
-        if let icon { Image(icon: icon).font(Typography.icon(16, .semibold)) }
+      HStack(spacing: 7) {
+        if let icon { Image(icon: icon).font(Typography.icon(16)) }
         title
       }
-      .font(Typography.scaled(16, .medium, relativeTo: .body))
       .foregroundStyle(tint)
-      .frame(maxWidth: .infinity, minHeight: 48)
-      .background(Palette.subtle, in: Capsule())
-      .contentShape(Capsule())
-      .opacity(disabled ? 0.55 : 1)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.secondary(.large, fill: true))
     .disabled(disabled)
   }
 }
 
-/// Discover single-column row: 44pt tile, name with at most one trust signal, two-line summary,
-/// `publisher · kind` meta line (kind omitted inside type filters), and one trailing button.
+/// A Discover row: its tile, its name, two lines about it, its kind and publisher, and what ends it.
 struct MarketDiscoverRow<Trailing: View>: View {
   let art: MarketTileArt
   let title: String
-  var verified = false
-  /// Shown only for non-official community items with installs > 0; mutually exclusive with `verified`.
+  /// How often a community item was installed, once it was.
   var installsText: String?
   var description: String?
   let publisher: String
@@ -713,19 +636,14 @@ struct MarketDiscoverRow<Trailing: View>: View {
     HStack(alignment: .center, spacing: 12) {
       MarketTile(art: art, size: .discover)
       VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 5) {
-          Text(verbatim: title)
-            .font(Typography.scaled(15.5, .semibold, relativeTo: .callout))
-            .foregroundStyle(Palette.ink)
-            .lineLimit(1)
-          if verified {
-            MarketVerified(size: 14)
-          }
-        }
+        Text(verbatim: title)
+          .font(Typography.scaled(15.5, .semibold, relativeTo: .callout))
+          .foregroundStyle(Palette.ink)
+          .lineLimit(1)
         if let description, !description.isEmpty {
           Text(verbatim: description)
             .font(Typography.scaled(13.5, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink2)
+            .foregroundStyle(Palette.ink3)
             .lineSpacing(1.5)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
@@ -746,45 +664,28 @@ struct MarketDiscoverRow<Trailing: View>: View {
 
   private var metaLine: Text {
     var parts: [String] = []
-    if !publisher.isEmpty { parts.append(publisher) }
     if let kindLabel, !kindLabel.isEmpty { parts.append(kindLabel) }
-    if !verified, let installsText, !installsText.isEmpty { parts.append(installsText) }
+    if !publisher.isEmpty { parts.append(publisher) }
+    if let installsText, !installsText.isEmpty { parts.append(installsText) }
     return Text(verbatim: parts.joined(separator: " · "))
   }
 }
 
-/// Discover group section header: bold title, quiet count, optional subtitle and trailing `See all >` link.
+/// A section's title with its count and what ends the line, such as a link.
 struct MarketGroupHeader<Trailing: View>: View {
   let title: Text
   var count: Int?
-  var subtitle: Text?
   @ViewBuilder var trailing: Trailing
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      HStack(alignment: .firstTextBaseline, spacing: 6) {
-        title
-          .font(Typography.scaled(17, .semibold, relativeTo: .headline))
-          .foregroundStyle(Palette.ink)
-          .textCase(nil)
-        if let count {
-          Text(verbatim: "\(count)")
-            .font(Typography.scaled(14, .regular, relativeTo: .subheadline))
-            .foregroundStyle(Palette.ink3)
-            .monospacedDigit()
-        }
-        Spacer(minLength: 8)
-        trailing
+    HStack(spacing: 6) {
+      title
+      if let count {
+        Text(count, format: .number).monospacedDigit().fontWeight(.regular).foregroundStyle(Palette.faint)
       }
-      if let subtitle {
-        subtitle
-          .font(Typography.scaled(12.5, relativeTo: .caption))
-          .foregroundStyle(Palette.ink3)
-          .textCase(nil)
-          .fixedSize(horizontal: false, vertical: true)
-      }
+      Spacer(minLength: 8)
+      trailing
     }
-    .padding(.bottom, 2)
   }
 }
 
@@ -864,19 +765,18 @@ struct MarketToastView: View {
   }
 }
 
-/// A sheet's head: what the sheet does, its close button, and a note under them.
+/// A drawer's head: what it does, its close button, and a note under them.
 struct MarketSheetHead: View {
   let title: String
   var note: String?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      SheetHeader(title: Text(title)) { SheetCloseButton() }
-        .padding(.leading, -20)
-        .padding(.trailing, -16)
+      DrawerBar(title: Text(title)).padding(.horizontal, -20)
       if let note {
-        Text(note).font(.footnote).foregroundStyle(.secondary)
+        Text(note).font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3).lineSpacing(3)
           .fixedSize(horizontal: false, vertical: true)
+          .padding(.horizontal, 4)
           .padding(.bottom, 14)
       }
     }
@@ -901,24 +801,9 @@ struct MarketSheetCard<Content: View>: View {
 }
 
 extension View {
-  /// A bottom sheet as tall as what it holds.
-  func marketSheet(height: Binding<CGFloat>) -> some View {
-    self
-      .padding(.horizontal, 24)
-      .padding(.bottom, 12)
-      // Measured at its own height, so a detent once too short cannot hold it short.
-      .fixedSize(horizontal: false, vertical: true)
-      .onGeometryChange(for: CGFloat.self) {
-        GeometrySafety.nonNegativeFinite($0.size.height)
-      } action: { measured in
-        guard measured > 0, GeometrySafety.valueChangedMeaningfully(from: height.wrappedValue, to: measured) else {
-          return
-        }
-        height.wrappedValue = measured
-      }
-      .presentationDetents([.height(GeometrySafety.detentHeight(height.wrappedValue, minimum: 200, fallback: 200))])
-      .presentationDragIndicator(.visible)
-      .presentationBackground(ViewerSheets.ground)
+  /// A drawer as tall as what it holds, up to the screen.
+  func marketDrawer() -> some View {
+    padding(.horizontal, 20).padding(.bottom, 12).drawerHeight(.fit)
   }
 }
 
@@ -937,20 +822,17 @@ struct MarketBar<Content: View>: View {
 }
 
 /// The bar's round ••• (`.gb-more`), for a menu of what else can be done.
-struct MarketBarMore<Items: View>: View {
-  @ViewBuilder var items: Items
+struct MarketBarMore: View {
+  let items: () -> [PopItem]
 
   var body: some View {
-    Menu {
-      items
-    } label: {
+    PopButton(items: items) {
       Image(icon: .more).font(Typography.icon(20)).foregroundStyle(Palette.ink)
         .frame(width: 40, height: 40)
         .background { Color.clear.raised(.control, in: Circle()) }
         .contentShape(Circle())
     }
-    .menuOrder(.fixed)
-    .tint(Palette.ink)
+    .buttonStyle(.plain)
     .accessibilityLabel(Text("More"))
   }
 }

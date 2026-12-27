@@ -976,8 +976,7 @@ struct DecisionDoneLine: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
-      let nowMs = context.date.timeIntervalSince1970 * 1000
-      let canUndo = entry.canUndo(nowMs: nowMs)
+      let canUndo = entry.canUndo(nowMs: model.host.clock.hostMs(context.date))
       DoneLine(
         mark: mark,
         answer: answerTitle,

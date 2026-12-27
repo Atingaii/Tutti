@@ -1,6 +1,15 @@
 import Foundation
+import KettuKit
 import MetricKit
 import os
+
+private nonisolated struct UncheckedMetricPayloads: @unchecked Sendable {
+  let payloads: [MXMetricPayload]
+}
+
+private nonisolated struct UncheckedMetricDiagnostics: @unchecked Sendable {
+  let payloads: [MXDiagnosticPayload]
+}
 
 /// What iOS measures of this app in builds from TestFlight and the App Store, kept for 30 days so a
 /// problem report can carry it: each day's launch times, hang time and exits, memory exits
@@ -16,17 +25,30 @@ final class MetricReports: NSObject, MXMetricManagerSubscriber {
 
   func start() {
     MXMetricManager.shared.add(self)
-    Self.keep(
-      MXMetricManager.shared.pastPayloads.compactMap(Self.daily)
-        + MXMetricManager.shared.pastDiagnosticPayloads.compactMap(Self.caught))
+    let pastMetrics = UncheckedMetricPayloads(payloads: MXMetricManager.shared.pastPayloads)
+    let pastDiagnostics = UncheckedMetricDiagnostics(payloads: MXMetricManager.shared.pastDiagnosticPayloads)
+    guard !pastMetrics.payloads.isEmpty || !pastDiagnostics.payloads.isEmpty else { return }
+    LargeStackWorker.shared.enqueue {
+      Self.keep(
+        pastMetrics.payloads.compactMap(Self.daily)
+          + pastDiagnostics.payloads.compactMap(Self.caught))
+    }
   }
 
   nonisolated func didReceive(_ payloads: [MXMetricPayload]) {
-    Self.keep(payloads.compactMap(Self.daily))
+    guard !payloads.isEmpty else { return }
+    let box = UncheckedMetricPayloads(payloads: payloads)
+    LargeStackWorker.shared.enqueue {
+      Self.keep(box.payloads.compactMap(Self.daily))
+    }
   }
 
   nonisolated func didReceive(_ payloads: [MXDiagnosticPayload]) {
-    Self.keep(payloads.compactMap(Self.caught))
+    guard !payloads.isEmpty else { return }
+    let box = UncheckedMetricDiagnostics(payloads: payloads)
+    LargeStackWorker.shared.enqueue {
+      Self.keep(box.payloads.compactMap(Self.caught))
+    }
   }
 
   /// The kept reports, newest first; those older than 30 days are deleted.
@@ -80,7 +102,8 @@ final class MetricReports: NSObject, MXMetricManagerSubscriber {
   }
 
   nonisolated private static func object(_ data: Data) -> Any {
-    (try? JSONSerialization.jsonObject(with: data)) ?? [:]
+    let bounded = DiagnosticPayloadSafety.sanitizeDiagnosticJSON(data)
+    return (try? JSONSerialization.jsonObject(with: bounded)) ?? [:]
   }
 
   nonisolated private static func keep(_ reports: [(name: String, json: Data)]) {

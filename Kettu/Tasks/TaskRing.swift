@@ -56,37 +56,43 @@ struct TaskRing: View {
 
   var body: some View {
     let breathes = !reduceMotion && states.contains(.running)
-    Group {
-      // 静态环形零 TimelineView；运行态用 15fps 单层 Canvas 绘制替代 30fps 重建十余个 Circle().trim()。
-      if breathes {
-        TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { context in
-          let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-          ringCanvas(breath: 0.62 + 0.38 * cos(phase * 2 * .pi))
+    ring(breathes: breathes)
+      .overlay {
+        // The running steps breathe in layers of their own, so the ring itself is drawn once.
+        if breathes {
+          LoopArcs(
+            arcs: arcs.filter { $0.state == .running }.map {
+              .init(start: $0.start, end: $0.end, color: color($0.state))
+            },
+            line: line, low: 0.24, period: 1.6)
         }
-      } else {
-        ringCanvas(breath: 1)
       }
-    }
-    .frame(width: size, height: size)
-    .accessibilityHidden(true)
+      .frame(width: size, height: size)
+      .accessibilityHidden(true)
   }
 
-  private func ringCanvas(breath: Double) -> some View {
+  /// Each step's segment, clockwise from the top, in degrees from the right.
+  private var arcs: [(state: StepState, start: Double, end: Double)] {
     let count = max(states.count, 1)
     let step = 1 / Double(count)
     // Past twelve steps the segments join, as on the desktop.
     let gap = count > 12 || count == 1 ? 0 : (2.2 + line) / (Double.pi * Double(size - line))
-    return Canvas { context, canvasSize in
+    return states.enumerated().map { index, state in
+      (state, (Double(index) * step + gap / 2) * 360 - 90, (Double(index + 1) * step - gap / 2) * 360 - 90)
+    }
+  }
+
+  private func ring(breathes: Bool) -> some View {
+    Canvas { context, canvasSize in
       let radius = max(1, min(canvasSize.width, canvasSize.height) / 2 - line / 2)
       let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
       let style = StrokeStyle(lineWidth: line, lineCap: .round)
-      for (index, state) in states.enumerated() {
-        let start = (Double(index) * step + gap / 2) * 360 - 90
-        let end = (Double(index + 1) * step - gap / 2) * 360 - 90
+      for arc in arcs where !(breathes && arc.state == .running) {
         var path = Path()
         path.addArc(
-          center: center, radius: radius, startAngle: .degrees(start), endAngle: .degrees(end), clockwise: false)
-        context.stroke(path, with: .color(color(state).opacity(state == .running ? breath : 1)), style: style)
+          center: center, radius: radius, startAngle: .degrees(arc.start), endAngle: .degrees(arc.end),
+          clockwise: false)
+        context.stroke(path, with: .color(color(arc.state)), style: style)
       }
     }
   }

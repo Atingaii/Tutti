@@ -2,10 +2,9 @@ import KettuHighlight
 import KettuKit
 import SwiftUI
 
-/// A workflow's page in a host's Marketplace: the head card with what it is for and its facts;
-/// when it waits for approval, why, with Delete and Approve at the foot; each step with who does
-/// it for every task; the MCP servers and Skills it uses and whether this computer has them. Pins
-/// live in that computer's settings, never in the workflow's file.
+/// A workflow on one computer: what it is for, its steps with who does each, what it uses and the
+/// tasks that ran through it lately. Who does a step is kept in that computer's settings, never in
+/// the workflow's file.
 struct WorkflowPage: View {
   let host: HostModel
   let workflowId: String
@@ -20,7 +19,7 @@ struct WorkflowPage: View {
   @State private var removing = false
   @State private var checking = false
   @State private var checked: String?
-  /// What the computer keeps and how its servers are connected, for Uses.
+  /// What the computer keeps and how its servers are connected, for what it uses.
   @State private var kept: MarketSettings?
   @State private var connections: [String: MarketConnection] = [:]
 
@@ -30,40 +29,15 @@ struct WorkflowPage: View {
     let entry = library.entry(workflowId)
     Form {
       if let entry {
-        head(entry)
+        if let about = entry.shownDescription, !about.isEmpty { lead(about) }
         if entry.awaitsApproval && entry.workflow != nil { approval(entry) }
         if !entry.problems.isEmpty { problems(entry) }
         if let workflow = entry.workflow {
           steps(entry, workflow)
           uses(workflow)
-          Section {
-            MarketFlowNotes(workflow: workflow)
-          }
         }
-        if let file = entry.file {
-          Section {
-            Button {
-              viewingFile = true
-            } label: {
-              LabeledContent {
-                Text(verbatim: WorkflowFiles.shortPath(file)).font(Typography.mono(13)).lineLimit(1)
-                  .truncationMode(.head)
-              } label: {
-                Label(
-                  entry.approval == .changed ? LocalizedStringKey("Changes") : LocalizedStringKey("File"), image: .doc)
-              }
-            }
-            .foregroundStyle(Palette.ink)
-          } footer: {
-            if entry.approval == .changed, entry.workflow == nil,
-              entry.approvedAt != nil || entry.changedAt != nil
-            {
-              FormFootnoteMark {
-                WorkflowChangedTimes(approvedAt: entry.approvedAt, changedAt: entry.changedAt)
-              }
-            }
-          }
-        }
+        lately(entry)
+        about(entry)
       } else if !library.loaded {
         FormLoadingRow().formBareRow()
       } else {
@@ -74,33 +48,37 @@ struct WorkflowPage: View {
         .formBareRow()
       }
     }
-    .formPage(Text(verbatim: ""))
-    .contentMargins(.top, -16, for: .scrollContent)
+    .formPage(Text(verbatim: entry?.shownName ?? ""), subtitle: Text("Workflow"))
     .toolbar {
-      if let entry, entry.source != .official {
-        ToolbarItem(placement: .topBarTrailing) { menu(entry) }
+      if let entry, !menu(entry).isEmpty {
+        ToolbarItem(placement: .topBarTrailing) {
+          PopButton(items: { menu(entry) }) { Image(icon: .more) }.accessibilityLabel("More")
+        }
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if let entry, entry.awaitsApproval, entry.workflow != nil {
         approvalBar(entry)
-      } else if let entry, !entry.awaitsApproval, entry.workflow != nil, entry.problems.isEmpty {
-        startTaskBar(entry)
+      } else if let entry, entry.usable {
+        MarketBar {
+          MarketBarAction(title: Text("Run it")) { run(entry) }.disabled(!host.state.isConnected)
+        }
       }
     }
     .ignoresSafeArea(.keyboard, edges: .bottom)
     .task { await library.follow() }
-    .task {
+    .task(id: host.state.isConnected) {
+      guard host.state.isConnected else { return }
       async let settings = try? host.client.marketplace()
       async let links = try? host.client.marketConnections()
       kept = await settings
       connections = await links ?? [:]
     }
-    .sheet(item: $picking) { choice in
+    .drawer(item: $picking) { choice in
       if let entry { pinSheet(choice, entry: entry) }
     }
     .sheet(isPresented: $viewingFile) {
-      if let entry { WorkflowFileSheet(host: host, entry: entry) }
+      if let entry { WorkflowFileSheet(host: host, entry: entry).popHost() }
     }
     .confirmationDialog(
       Text("Delete \(entry?.shownName ?? "")?"), isPresented: $removing, titleVisibility: .visible
@@ -121,44 +99,15 @@ struct WorkflowPage: View {
     }
   }
 
-  // MARK: Head
-
-  private func head(_ entry: WorkflowEntry) -> some View {
+  private func lead(_ text: String) -> some View {
     Section {
-      MarketHeadCard(art: entry.art, title: entry.shownName, line: entry.shownDescription) {
-        MarketByLine(parts: byline(entry), markAt: entry.source == .official ? 1 : nil)
-      } facts: {
-        if let workflow = entry.workflow {
-          MarketFactGrid(columns: 2, facts: facts(entry, workflow))
-        }
-      }
+      Text(verbatim: text).font(Typography.scaled(14.5, relativeTo: .subheadline)).foregroundStyle(Palette.ink3)
+        .lineSpacing(3)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .formBareRow()
     }
-  }
-
-  /// "Workflow · acme/workflows" with GitHub's mark, or who else it came from.
-  private func byline(_ entry: WorkflowEntry) -> [Text] {
-    let from: Text =
-      if case .github = entry.origin {
-        Text("\(Image(icon: .github)) \(WorkflowFiles.byline(entry, host: host))")
-      } else if entry.source == .official {
-        Text("Tutti official")
-      } else {
-        Text(verbatim: WorkflowFiles.byline(entry, host: host))
-      }
-    return [Text("Workflow"), from]
-  }
-
-  /// How many steps and how many are the user's, and how many tasks ran through it here.
-  private func facts(_ entry: WorkflowEntry, _ workflow: Workflow) -> [MarketFactGrid.Fact] {
-    let waits = WorkflowShape(workflow: workflow).waits
-    let steps: Text =
-      waits > 0
-      ? Text("\(Text(verbatim: "\(workflow.steps.count) · "))\(Text("\(waits) for you"))")
-      : Text(verbatim: "\(workflow.steps.count)")
-    var facts = [MarketFactGrid.Fact(name: Text("Steps"), value: AnyView(steps.monospacedDigit()))]
-    let tasks = host.tasks.values.count { $0.workflowId == entry.id }
-    facts.append(MarketFactGrid.Fact(name: Text("Tasks here"), value: AnyView(Text(tasks, format: .number))))
-    return facts
   }
 
   // MARK: Approval
@@ -169,24 +118,18 @@ struct WorkflowPage: View {
         VStack(alignment: .leading, spacing: 6) {
           Text(verbatim: approvalText(entry))
           if entry.approval == .changed, entry.approvedAt != nil || entry.changedAt != nil {
-            WorkflowChangedTimes(approvedAt: entry.approvedAt, changedAt: entry.changedAt)
+            WorkflowChangedTimes(approvedAt: entry.approvedAt, changedAt: entry.changedAt, clock: host.clock)
               .font(Typography.scaled(12.5, relativeTo: .caption))
               .opacity(0.85)
           }
           if let notice { Text(verbatim: notice).fontWeight(.medium) }
           if entry.approval == .changed, entry.file != nil {
-            Button {
-              viewingFile = true
-            } label: {
-              Text("View changes")
-            }
-            .buttonStyle(.secondary(.small))
-            .padding(.top, 2)
+            Button("View changes") { viewingFile = true }
+              .buttonStyle(.secondary(.small))
+              .padding(.top, 2)
           }
         }
       }
-      // 13 under the head card, inside the section's own spacing.
-      .padding(.top, -9)
       .formBareRow()
     }
   }
@@ -216,43 +159,49 @@ struct WorkflowPage: View {
     case .file(let name):
       return String(localized: "Added from \(name).") + " " + check
     case .community(_, let version, let handle, _):
-      return String(localized: "Version \(version) from @\(handle) on the Kettu Marketplace.") + " " + check
+      return String(localized: "Version \(version) from @\(handle) on the Tutti Marketplace.") + " " + check
     default:
       return String(localized: "A file put in this host's workflow folder.") + " " + check
     }
   }
 
-  /// Start a new task preselected with this approved workflow.
-  private func startTaskBar(_ entry: WorkflowEntry) -> some View {
-    MarketBar {
-      MarketBarAction(title: Text("Start task with this workflow"), icon: .newSession) {
-        let projectPath = host.projects.first?.path
-        if let projectPath {
-          var choice = WorkflowChoice()
-          choice.choose(entry.id, host: host.id, project: projectPath)
-        }
-        app.startNewSession(NewSessionTarget(hostId: host.id, projectPath: projectPath))
-      }
-      .disabled(!host.state.isConnected)
-    }
-  }
-
-  /// Delete and Approve (`.glassbar`), while it waits for approval.
+  /// Delete at the left, Approve at the right, while it waits for approval.
   private func approvalBar(_ entry: WorkflowEntry) -> some View {
     MarketBar {
       Button {
         removing = true
       } label: {
-        HStack(spacing: 6) {
-          Image(icon: .trash).font(Typography.icon(18)).foregroundStyle(Palette.danger)
-          Text("Delete")
+        Text("Delete").foregroundStyle(Palette.danger).frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.secondary(.large, fill: true))
+      Button {
+        approve(entry)
+      } label: {
+        ZStack {
+          if approving {
+            DotMatrix(phase: .chase, size: 16, tint: Palette.success)
+          } else {
+            HStack(spacing: 6) {
+              Image(icon: .check).font(Typography.icon(18))
+              Text("Approve")
+            }
+          }
         }
         .frame(maxWidth: .infinity)
       }
-      .buttonStyle(.secondary(.large, fill: true))
-      MarketBarAction(title: Text("Approve"), icon: .check, busy: approving) { approve(entry) }
-        .disabled(!host.state.isConnected)
+      .buttonStyle(ApproveButtonStyle())
+      .disabled(approving || !host.state.isConnected)
     }
+  }
+
+  /// A new session with this workflow chosen.
+  private func run(_ entry: WorkflowEntry) {
+    let project = host.projects.first?.path
+    if let project {
+      var choice = WorkflowChoice()
+      choice.choose(entry.id, host: host.id, project: project)
+    }
+    app.startNewSession(NewSessionTarget(hostId: host.id, projectPath: project))
   }
 
   private func approve(_ entry: WorkflowEntry) {
@@ -304,106 +253,89 @@ struct WorkflowPage: View {
   private func steps(_ entry: WorkflowEntry, _ workflow: Workflow) -> some View {
     Section {
       ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
-        stepRow(entry, workflow, step, index: index)
-      }
-    } header: {
-      Text("Steps")
-    } footer: {
-      FormFootnoteMark {
-        if entry.awaitsApproval {
-          Text("Who does each step can be pinned once you approve it.")
-        } else {
-          Text(
-            "Pins hold for every task of this workflow on \(host.displayName) and stay out of its file, so sharing it never shares your agents. A task can still change a step before it starts; the first step otherwise takes the agent you start with."
-          )
-        }
-      }
-    }
-  }
-
-  /// A step (`.srow`): its number, its name with You review, what it does, and who does it.
-  private func stepRow(_ entry: WorkflowEntry, _ workflow: Workflow, _ step: WorkflowStep, index: Int) -> some View {
-    let name = workflow.shownName(step.id)
-    let pin = entry.pins[step.id]
-    let canPin = !entry.awaitsApproval && entry.problems.isEmpty
-    return HStack(alignment: .top, spacing: 11) {
-      Text(index + 1, format: .number)
-        .font(Typography.scaled(12, .medium, relativeTo: .caption))
-        .foregroundStyle(Palette.ink2)
-        .monospacedDigit()
-        .frame(width: 20, height: 20)
-        .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .padding(.top, 1)
-      VStack(alignment: .leading, spacing: 3.5) {
-        HStack(spacing: 7) {
-          Text(verbatim: name).font(Typography.scaled(15.5, .medium, relativeTo: .callout)).lineLimit(1)
-          if step.youReview && step.by == .agent {
-            Text("You review").font(Typography.scaled(12, .medium, relativeTo: .caption))
-              .foregroundStyle(Palette.warning)
-          }
-          if pin != nil {
-            Text(LocalizedStringResource("Pinned step", defaultValue: "Pinned"))
-              .font(Typography.scaled(12, .medium, relativeTo: .caption)).foregroundStyle(Palette.ink3)
-          }
-        }
-        if let line = subline(workflow, step) {
-          Text(verbatim: line).font(Typography.scaled(13, relativeTo: .footnote)).foregroundStyle(Palette.ink3)
-            .lineLimit(2)
-        }
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-      Group {
-        if step.by == .you {
-          StepPickLabel(who: .you, host: host, chevron: false)
-        } else if pinning.contains(step.id) {
-          DotMatrix(phase: .chase, size: 14, tint: Palette.ink3)
-        } else if canPin {
+        if step.by == .agent && !entry.awaitsApproval && entry.problems.isEmpty {
           Button {
             picking = StepChoice(step: step, index: index)
           } label: {
-            StepPickLabel(who: pin.map { .agent($0) } ?? .auto, host: host)
+            stepRow(entry, workflow, step)
           }
           .buttonStyle(.plain)
           .disabled(!host.state.isConnected)
-          .accessibilityLabel(Text("Who does \(name)"))
+          .accessibilityHint(Text("Choose who does it"))
         } else {
-          HStack(spacing: 5) {
-            Image(icon: .sparkles).font(Typography.icon(14)).foregroundStyle(Palette.violet)
-            Text("Auto")
-          }
-          .font(Typography.scaled(13.5, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink2)
+          stepRow(entry, workflow, step)
         }
       }
-      .frame(maxHeight: .infinity, alignment: .center)
+    } header: {
+      CountedHeader(title: Text("Steps"), count: workflow.steps.count)
+    } footer: {
+      FormFootnoteMark {
+        if entry.awaitsApproval {
+          Text("You can choose who does each step once you approve it.")
+        } else {
+          Text("Tap a step to choose who does it on \(host.displayName). A task can still choose for itself.")
+        }
+      }
     }
-    .formRowInsets(EdgeInsets(top: 13, leading: 14, bottom: 13, trailing: 14))
   }
 
-  /// What a step does: another agent's review, the first line of its prompt, its hint.
-  private func subline(_ workflow: Workflow, _ step: WorkflowStep) -> String? {
+  /// A step: who does it, its name, and that it stops for the user.
+  private func stepRow(_ entry: WorkflowEntry, _ workflow: Workflow, _ step: WorkflowStep) -> some View {
+    HStack(spacing: 12) {
+      Group {
+        if pinning.contains(step.id) {
+          DotMatrix(phase: .chase, size: 14, tint: Palette.ink3)
+        } else if step.by == .you {
+          Image(icon: .eye).font(Typography.icon(20)).foregroundStyle(Palette.iconInk)
+        } else if let pin = entry.pins[step.id] {
+          AgentMark(pin.agentId, size: 20)
+        } else {
+          Image(icon: .sparkles).font(Typography.icon(20)).foregroundStyle(Palette.iconInk)
+        }
+      }
+      .frame(width: 22)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(verbatim: workflow.shownName(step.id)).foregroundStyle(Palette.ink)
+          .fixedSize(horizontal: false, vertical: true)
+        Text(verbatim: who(entry, workflow, step))
+          .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3).lineLimit(2)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+      if step.youReview || step.by == .you { Pill(Text("You approve"), tone: .fox) }
+    }
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
+  }
+
+  /// Who does a step, and how it may go back.
+  private func who(_ entry: WorkflowEntry, _ workflow: Workflow, _ step: WorkflowStep) -> String {
     var parts: [String] = []
-    if !step.reviewOf.isEmpty {
-      parts.append(String(localized: "Another agent"))
+    if step.by == .you {
+      let ask = step.hint ?? step.prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+      parts.append(ask.isEmpty ? String(localized: "You") : ask)
+    } else if let pin = entry.pins[step.id] {
+      parts.append(host.agentName(pin.agentId))
+      if let model = pin.model {
+        parts.append(host.modelTitle(model, agentId: pin.agentId).words)
+      }
+    } else if !step.reviewOf.isEmpty {
+      let others = step.reviewOf.map { workflow.shownName($0) }.formatted(.list(type: .or))
+      parts.append(String(localized: "Another agent than \(others)"))
+    } else {
+      parts.append(String(localized: "Auto"))
     }
-    if workflow.steps.first(where: { $0.id == step.id })?.outcomes.contains(where: {
-      workflow.isBack(from: step.id, $0)
-    })
-      == true
-    {
-      parts.append(String(localized: "can send back"))
+    if let back = step.outcomes.first(where: { workflow.isBack(from: step.id, $0) }), let to = back.to.first {
+      parts.append(
+        to == step.id
+          ? String(localized: "can go again")
+          : String(localized: "can send back to \(workflow.shownName(to))"))
     }
-    if parts.isEmpty, let line = step.prompt.split(whereSeparator: \.isNewline).first {
-      parts.append(String(line))
-    }
-    if let hint = step.hint, !hint.isEmpty { parts.append("\u{201C}\(hint)\u{201D}") }
-    return parts.isEmpty ? nil : parts.joined(separator: "; ")
+    return parts.joined(separator: " · ")
   }
 
-  // MARK: Uses
+  // MARK: What it uses
 
-  /// The MCP servers and Skills its steps name, and whether this computer has them.
   @ViewBuilder private func uses(_ workflow: Workflow) -> some View {
     let servers = Self.unique(workflow.steps.flatMap(\.tools.mcp))
     let skills = Self.unique(workflow.steps.flatMap(\.tools.skills))
@@ -411,35 +343,15 @@ struct WorkflowPage: View {
       Section {
         ForEach(servers, id: \.self) { name in
           let server = kept?.mcp.first { $0.name == name || $0.id == name }
-          MarketRow(
-            tile: MarketTile(
-              art: server.map { MarketTileArt.of(.kept($0)) } ?? .tinted(MarketTileArt.server, MarketHue.of(name)),
-              size: .list),
-            title: server?.title ?? name, tight: true
-          ) {
-            MarketFacts(kind: MarketKind.of(kind: "mcp-server"), parts: [serverState(server)])
-          } trailing: {
-            if server?.on == true { MarketDone() }
-          }
-          .marketRowInsets(tight: true)
+          useRow(
+            art: server.map { MarketTileArt.of(.kept($0)) } ?? .glyph(MarketTileArt.server),
+            name: server?.title ?? name, state: serverState(server))
         }
         ForEach(skills, id: \.self) { name in
           let skill = kept?.skills.first { $0.name == name || $0.id == name }
-          MarketRow(
-            tile: MarketTile(art: MarketTileArt.skillArt(skill?.name ?? name), size: .list),
-            title: MarketText.title(skill?.name ?? name), tight: true
-          ) {
-            MarketFacts(
-              kind: MarketKind.of(kind: "skill"),
-              parts: [
-                skill == nil
-                  ? Text("Not installed on \(host.displayName)").foregroundStyle(Palette.warning)
-                  : Text("Installed on \(host.displayName)")
-              ])
-          } trailing: {
-            if skill?.on == true { MarketDone() }
-          }
-          .marketRowInsets(tight: true)
+          useRow(
+            art: MarketTileArt.skillArt(skill?.name ?? name), name: MarketText.title(skill?.name ?? name),
+            state: skill == nil ? Text("Not installed").foregroundStyle(Palette.att) : Text("Ready"))
         }
       } header: {
         Text("Uses")
@@ -447,14 +359,23 @@ struct WorkflowPage: View {
     }
   }
 
-  private func serverState(_ server: MarketServer?) -> Text {
-    guard let server else { return Text("Not installed on \(host.displayName)").foregroundStyle(Palette.warning) }
-    if !server.on { return Text("Off on \(host.displayName)") }
-    guard server.spec.oauthFlow != nil else { return Text("Installed on \(host.displayName)") }
-    if case .connected? = connections[server.id] {
-      return Text("Connected on \(host.displayName)").foregroundStyle(Palette.success)
+  private func useRow(art: MarketTileArt, name: String, state: Text) -> some View {
+    LabeledContent {
+      state
+    } label: {
+      HStack(spacing: 12) {
+        MarketTile(art: art, size: .small)
+        Text(verbatim: name).foregroundStyle(Palette.ink).lineLimit(1)
+      }
     }
-    return Text("Not connected on \(host.displayName)").foregroundStyle(Palette.warning)
+  }
+
+  private func serverState(_ server: MarketServer?) -> Text {
+    guard let server else { return Text("Not installed").foregroundStyle(Palette.att) }
+    if !server.on { return Text("Off") }
+    guard server.spec.oauthFlow != nil else { return Text("Ready") }
+    if case .connected? = connections[server.id] { return Text("Ready") }
+    return Text("Not signed in").foregroundStyle(Palette.att)
   }
 
   private static func unique(_ names: [String]) -> [String] {
@@ -463,7 +384,83 @@ struct WorkflowPage: View {
     }
   }
 
-  /// Who does a step for every task of the workflow on this computer.
+  // MARK: Lately
+
+  @ViewBuilder private func lately(_ entry: WorkflowEntry) -> some View {
+    let lines = host.tasks.values.filter { $0.workflowId == entry.id }
+      .sorted { $0.updatedAt > $1.updatedAt }
+      .prefix(3)
+      .map { TaskLine(host: host, task: $0, view: app.requests.views.view(host, $0.id)) }
+    if !lines.isEmpty {
+      Section {
+        ForEach(lines) { line in
+          Button {
+            app.open(.task(TaskRef(hostId: host.id, taskId: line.task.id)))
+          } label: {
+            HStack(spacing: 12) {
+              Image(icon: .workflowSquare).font(Typography.icon(20)).foregroundStyle(Palette.iconInk).frame(width: 22)
+              VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: line.task.title).foregroundStyle(Palette.ink).lineLimit(1)
+                Text(verbatim: host.projectName(line.task.projectPath))
+                  .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3).lineLimit(1)
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              DeskChevron(value: line.ended)
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+      } header: {
+        Text("Lately")
+      }
+    }
+  }
+
+  // MARK: Where it comes from
+
+  private func about(_ entry: WorkflowEntry) -> some View {
+    Section {
+      if !entry.awaitsApproval, entry.workflow != nil {
+        Toggle(isOn: Binding(get: { entry.isEnabled }, set: { set(entry, on: $0) })) {
+          Text("Offer it for new sessions")
+        }
+        .toggleStyle(.soft)
+        .disabled(!host.state.isConnected)
+      }
+      LabeledContent {
+        Text(verbatim: entry.source == .official ? "Tutti" : WorkflowFiles.byline(entry, host: host))
+      } label: {
+        Text("From")
+      }
+      if let file = entry.file {
+        Button {
+          viewingFile = true
+        } label: {
+          LabeledContent {
+            DeskChevron(
+              value: Text(verbatim: (WorkflowFiles.shortPath(file) as NSString).lastPathComponent))
+          } label: {
+            Text(entry.approval == .changed ? LocalizedStringKey("Changes") : LocalizedStringKey("File"))
+              .foregroundStyle(Palette.ink)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+    } header: {
+      Text("About")
+    }
+  }
+
+  private func set(_ entry: WorkflowEntry, on: Bool) {
+    Task {
+      do { _ = try await library.setEnabled(entry.id, enabled: on) } catch { failure = error.localizedDescription }
+    }
+  }
+
+  // MARK: Who does a step
+
   private func pinSheet(_ choice: StepChoice, entry: WorkflowEntry) -> some View {
     let workflow = entry.workflow
     return StepPickSheet(
@@ -497,36 +494,30 @@ struct WorkflowPage: View {
 
   // MARK: The menu
 
-  private func menu(_ entry: WorkflowEntry) -> some View {
-    Menu {
-      if case .github = entry.origin {
-        Button {
-          checkForUpdate(entry)
-        } label: {
-          Label(checking ? "Checking…" : "Check for update", image: .refresh)
-        }
-        .disabled(checking)
-      }
-      if entry.file != nil {
-        Button {
-          viewingFile = true
-        } label: {
-          Label(
-            entry.approval == .changed ? LocalizedStringKey("View changes") : LocalizedStringKey("View file"),
-            image: .doc)
-        }
-      }
-      Divider()
-      Button(role: .destructive) {
-        removing = true
-      } label: {
-        Label("Delete…", image: .trash)
-      }
-      .destructiveMenuIcon()
-    } label: {
-      Image(icon: .more)
+  private func menu(_ entry: WorkflowEntry) -> [PopItem] {
+    guard entry.source != .official else { return [] }
+    var items: [PopItem] = []
+    switch entry.origin {
+    case .github?, .community?:
+      items.append(
+        .row(
+          checking ? String(localized: "Checking…") : String(localized: "Check for updates"), icon: .refresh,
+          disabled: checking || !host.state.isConnected
+        ) { checkForUpdate(entry) })
+    default: break
     }
-    .accessibilityLabel("More")
+    if entry.file != nil {
+      items.append(
+        .row(
+          entry.approval == .changed ? String(localized: "View changes") : String(localized: "View file"), icon: .doc
+        ) { viewingFile = true })
+    }
+    if !items.isEmpty { items.append(.line) }
+    items.append(
+      .row(String(localized: "Delete…"), icon: .trash, danger: true, disabled: !host.state.isConnected) {
+        removing = true
+      })
+    return items
   }
 
   private func checkForUpdate(_ entry: WorkflowEntry) {
@@ -534,12 +525,29 @@ struct WorkflowPage: View {
     Task {
       defer { checking = false }
       do {
-        let refresh = try await host.client.refreshWorkflow(entry.id)
-        library.keep(refresh.entry)
-        checked =
-          refresh.changed
-          ? String(localized: "\(entry.shownName) changed; approve the new version to use it")
-          : String(localized: "\(entry.shownName) is up to date")
+        if case .community(let listingId, let version, _, _)? = entry.origin {
+          let read = try await host.client.communityInstalled(refresh: true)
+          await library.load()
+          let standing = read.standings[listingId]
+          if let newer = standing?.update(from: version) {
+            checked = String(localized: "\(entry.shownName) \(newer) is available.")
+          } else if case .takenDown? = standing {
+            checked = String(localized: "\(entry.shownName) is no longer listed in the Marketplace.")
+          } else if case .gone? = standing {
+            checked = String(localized: "\(entry.shownName) is no longer listed in the Marketplace.")
+          } else if case .unknown(let reason)? = standing, !reason.isEmpty {
+            failure = reason
+          } else {
+            checked = String(localized: "\(entry.shownName) is up to date.")
+          }
+        } else {
+          let refresh = try await host.client.refreshWorkflow(entry.id)
+          library.keep(refresh.entry)
+          checked =
+            refresh.changed
+            ? String(localized: "\(entry.shownName) changed; approve the new version to use it")
+            : String(localized: "\(entry.shownName) is up to date")
+        }
       } catch {
         failure = error.localizedDescription
       }
@@ -564,10 +572,11 @@ struct WorkflowPage: View {
 struct WorkflowChangedTimes: View {
   let approvedAt: Double?
   let changedAt: Double?
+  let clock: HostClock
   @State private var exact = false
 
   var body: some View {
-    if let text = Self.line(approvedAt: approvedAt, changedAt: changedAt, exact: exact) {
+    if let text = Self.line(approvedAt: approvedAt, changedAt: changedAt, clock: clock, exact: exact) {
       Button {
         exact.toggle()
       } label: {
@@ -576,17 +585,18 @@ struct WorkflowChangedTimes: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       .buttonStyle(.plain)
-      .accessibilityLabel(Text(verbatim: Self.line(approvedAt: approvedAt, changedAt: changedAt, exact: true) ?? text))
+      .accessibilityLabel(
+        Text(verbatim: Self.line(approvedAt: approvedAt, changedAt: changedAt, clock: clock, exact: true) ?? text))
     }
   }
 
-  static func line(approvedAt: Double?, changedAt: Double?, exact: Bool = false) -> String? {
+  static func line(approvedAt: Double?, changedAt: Double?, clock: HostClock, exact: Bool = false) -> String? {
     var parts: [String] = []
     if let approvedAt {
-      parts.append(String(localized: "Approved \(format(approvedAt, exact: exact))"))
+      parts.append(String(localized: "Approved \(format(exact ? approvedAt : clock.local(approvedAt), exact: exact))"))
     }
     if let changedAt {
-      parts.append(String(localized: "Changed \(format(changedAt, exact: exact))"))
+      parts.append(String(localized: "Changed \(format(exact ? changedAt : clock.local(changedAt), exact: exact))"))
     }
     return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
   }
@@ -641,7 +651,7 @@ struct WorkflowFileSheet: View {
         if read, failure == nil, hasDiff || hasTimes { header }
         content
       }
-      .navigationTitle(Text(verbatim: title))
+      .kettuNavigationTitle(Text(verbatim: title), ground: Color(.systemBackground))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
@@ -667,7 +677,7 @@ struct WorkflowFileSheet: View {
       if hasTimes || hasCounts {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           if hasTimes {
-            WorkflowChangedTimes(approvedAt: approvedAt, changedAt: changedAt)
+            WorkflowChangedTimes(approvedAt: approvedAt, changedAt: changedAt, clock: host.clock)
               .font(Typography.scaled(12.5, relativeTo: .caption))
               .foregroundStyle(Palette.ink3)
           }
@@ -691,7 +701,6 @@ struct WorkflowFileSheet: View {
         }
         .padding(.bottom, 24)
       }
-      .kettuScrollEdgeHardTop()
     } else if let code {
       CodeView(code: code)
     } else if let failure {

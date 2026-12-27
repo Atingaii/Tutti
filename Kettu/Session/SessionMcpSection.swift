@@ -29,7 +29,6 @@ struct SessionMcpSection: View {
     VStack(spacing: 0) {
       if !changed.isEmpty || !(servers ?? []).isEmpty {
         ContextSection(
-          icon: AnyView(Image(icon: .mcp)),
           title: Text(
             "\(Text("MCP servers")) \(Text(verbatim: servers.map { String($0.count) } ?? "").fontWeight(.regular).foregroundStyle(Palette.ink3))"
           ),
@@ -71,7 +70,7 @@ struct SessionMcpSection: View {
     .sheet(item: $reviewing) { server in
       McpToolReviewSheet(host: host, serverId: server.serverId, title: server.title, changes: server.changes)
     }
-    .sheet(item: $signingIn) { server in
+    .drawer(item: $signingIn) { server in
       SessionMcpSignIn(host: host, server: server)
     }
   }
@@ -287,34 +286,23 @@ private struct SessionMcpRow: View {
     } else if server.state == .needsSignIn && signsInHere && !server.project {
       button(Text("Sign in")) { act(.signIn) }
     } else {
-      Menu {
-        Button {
-          act(.reconnect)
-        } label: {
-          Label("Reconnect", image: .refresh)
-        }
-        .disabled(!server.routed)
-        Button {
-          act(.turnOff)
-        } label: {
-          Label("Turn off for this session", image: .power)
-        }
-        .disabled(!server.routed)
-        if !server.project {
-          Button {
-            act(.open)
-          } label: {
-            Label("Open server page", image: .external)
-          }
-        }
-      } label: {
+      PopButton(items: {
+        [
+          .row(String(localized: "Reconnect"), icon: .refresh, disabled: !server.routed) { act(.reconnect) },
+          .row(String(localized: "Turn off for this session"), icon: .power, disabled: !server.routed) {
+            act(.turnOff)
+          },
+        ]
+          + (server.project
+            ? [] : [.row(String(localized: "Open server page"), icon: .external) { act(.open) }])
+      }) {
         Image(icon: .more)
           .font(Typography.icon(18))
           .foregroundStyle(Palette.ink3)
           .frame(width: 30, height: 30)
           .contentShape(Rectangle())
       }
-      .menuOrder(.fixed)
+      .buttonStyle(.plain)
       .accessibilityLabel(Text("More for \(server.name)"))
     }
   }
@@ -344,7 +332,7 @@ private struct McpServerTile: View {
   private var art: MarketTileArt {
     if let mark = BrandMark.named(server.name) { return .mark(mark) }
     if let url = siteURL, let icon = SiteIcons.shared.icon(for: url) { return .site(icon) }
-    return .tinted(MarketTileArt.server, MarketHue.of(server.serverId))
+    return .glyph(MarketTileArt.server)
   }
 }
 
@@ -358,7 +346,7 @@ private struct SessionMcpSignIn: View {
   init(host: HostModel, server: MarketServer) {
     self.host = host
     self.server = server
-    _model = State(initialValue: MarketplaceModel(host: host))
+    _model = State(initialValue: MarketplaceModel.of(host))
   }
 
   var body: some View {

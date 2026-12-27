@@ -128,8 +128,10 @@ private struct FollowsLoad: ViewModifier {
 
   func body(content: Content) -> some View {
     let on = phase == .active && host.state.isConnected && host.load.offered
-    content.task(id: on) {
-      guard on else { return }
+    // Which computer, too: a view can go on to show another one without being made anew.
+    let followed = on ? ObjectIdentifier(host) : nil
+    content.task(id: followed) {
+      guard followed != nil else { return }
       await host.load.follow()
     }
   }

@@ -1,20 +1,12 @@
 import KettuKit
 import SwiftUI
 
-/// Sessions by state and then by day. Pushed from a computer's page it lists that computer's;
-/// on iPad and wide foldable screens it is the sidebar, with the sections above the sessions of
-/// the computers shown.
+/// A computer's sessions by state and then by day.
 struct SessionListView: View {
-  /// The sidebar's selection on iPad; nil for the pushed page, where a row opens its session.
-  var sidebar: Binding<SidebarItem?>?
-  /// One computer's sessions, from its page; nil for the sidebar, which follows the computer filter.
-  var hostId: String?
+  let hostId: String
   var filter = HostSessionFilter.all
   @Environment(AppModel.self) private var app
   @State private var projectFilter: String?
-  /// Tracks the latest selection whose parent was auto-expanded so manual collapses stick until
-  /// the user selects a different child session or sub-agent.
-  @State private var lastAutoExpanded: SessionRef?
 
   private struct Entry: Identifiable {
     let host: HostModel
@@ -38,10 +30,7 @@ struct SessionListView: View {
 
   private typealias Group = (id: String, title: LocalizedStringResource, rows: [Entry])
 
-  private var hosts: [HostModel] {
-    guard let chosen = (hostId ?? app.hostFilter).flatMap(app.host) else { return app.hosts }
-    return [chosen]
-  }
+  private var hosts: [HostModel] { app.host(hostId).map { [$0] } ?? [] }
 
   private var rows: [Entry] {
     hosts.flatMap { host in
@@ -64,163 +53,16 @@ struct SessionListView: View {
     .sorted { $0.summary.updatedAt > $1.summary.updatedAt }
   }
 
-  /// True once the currently selected session has a loaded summary on its host, allowing delayed
-  /// auto-expansion on cold launch without observing every summary change.
-  private var selectedSummaryLoaded: Bool {
-    guard let selected = app.selection, let host = app.host(selected.hostId) else { return false }
-    return host.summary(selected.sessionId) != nil
-  }
-
   var body: some View {
-    SwiftUI.Group {
-      if let sidebar { sidebarList(sidebar) } else { page }
-    }
-    .onChange(of: app.hostFilter) { projectFilter = nil }
-  }
-
-  // MARK: Sidebar
-
-  private func sidebarList(_ selection: Binding<SidebarItem?>) -> some View {
-    List(selection: selection) {
-      Section {
-        // The same four as the iPhone's tabs, without counts: the request bar says what waits.
-        sectionRow(.sessions, "Sessions", .sessions)
-        sectionRow(.artifacts, "Artifacts", .artifacts)
-        sectionRow(.routines, "Routines", .routines)
-        sectionRow(.usage, "Usage", .usage)
-      }
-      Section {
-        HostFilterChips()
-        if projects.count > 1 { projectMenu }
-      }
-      .listRowSeparator(.hidden)
-      .listRowBackground(Color.clear)
-      .selectionDisabled()
-      let groups = groups
-      if groups.isEmpty {
-        Text("No sessions yet").foregroundStyle(.secondary).selectionDisabled()
-      }
-      ForEach(groups, id: \.id) { group in
-        Section {
-          ForEach(group.rows) { row in
-            let foldKey = row.id
-            let swarmMembers = row.host.swarmSidebarMembers(for: row.summary)
-            let swarmMemberIds = Set(swarmMembers.compactMap(\.sessionId))
-            let visibleChildren = row.children.filter { !swarmMemberIds.contains($0.summary.id) }
-            let hasChildren = !visibleChildren.isEmpty
-            let open = hasChildren && app.folds.isOpen(key: foldKey, defaultOpen: row.defaultOpen)
-            SessionRow(
-              host: row.host,
-              summary: row.summary,
-              subagents: row.host.nonSwarmSubagents(of: row.summary, from: row.subagents),
-              foldedChildren: hasChildren && !open ? visibleChildren.count : nil,
-              childrenOpen: hasChildren ? open : nil,
-              toggleChildren: hasChildren ? { app.folds.set(key: foldKey, open: !open) } : nil,
-              compact: true
-            )
-            .contextMenu { SessionMenuItems(host: row.host, summary: row.summary) }
-            .sessionSwipeActions(app: app, host: row.host, summary: row.summary)
-            .tag(SidebarItem.session(SessionRef(hostId: row.host.id, sessionId: row.summary.id)))
-
-            if !swarmMembers.isEmpty {
-              ForEach(swarmMembers) { member in
-                sidebarSwarmMemberRow(host: row.host, coordinator: row.summary, member: member)
-              }
-            }
-
-            if open {
-              ForEach(visibleChildren) { child in
-                sidebarChildRow(host: row.host, child: child)
-              }
-            }
-          }
-        } header: {
-          Text(group.title.shown)
-        }
-      }
-    }
-    .listStyle(.sidebar)
-    .navigationTitle("")
-    .navigationBarTitleDisplayMode(.inline)
-    .onChange(of: app.selection, initial: true) { _, selected in
-      ensureSelectedParentExpanded(for: selected)
-    }
-    .onChange(of: selectedSummaryLoaded) { _, loaded in
-      if loaded { ensureSelectedParentExpanded(for: app.selection) }
-    }
-    .toolbar {
-      AccountToolbarItem(column: .sidebar)
-      ToolbarItem(placement: .topBarTrailing) { SearchButton() }
-      KettuToolbarSpacer(placement: .topBarTrailing)
-      ToolbarItem(placement: .topBarTrailing) { NewSessionButton() }
-    }
-  }
-
-  @ViewBuilder
-  private func sidebarSwarmMemberRow(
-    host: HostModel,
-    coordinator: SessionSummary,
-    member: SwarmSidebarMember
-  ) -> some View {
-    if let sid = member.sessionId, let memberSummary = host.summary(sid) {
-      let ref = SessionRef(hostId: host.id, sessionId: sid)
-      SidebarSwarmMemberRow(member: member, offline: host.isOffline)
-        .contextMenu { SessionMenuItems(host: host, summary: memberSummary) }
-        .tag(SidebarItem.session(ref))
-    } else {
-      Button {
-        app.openSwarmSidebarMember(host: host, coordinator: coordinator, member: member)
-      } label: {
-        SidebarSwarmMemberRow(member: member, offline: host.isOffline)
-      }
-      .buttonStyle(.plain)
-    }
-  }
-
-  @ViewBuilder
-  private func sidebarChildRow(host: HostModel, child: SessionSubagents.ExpandableChild) -> some View {
-    let ref = SessionRef(hostId: host.id, sessionId: child.summary.id)
-    if child.isSubagent {
-      SidebarChildRow(host: host, child: child)
-        .contextMenu { SessionMenuItems(host: host, summary: child.summary) }
-        .tag(SidebarItem.session(ref))
-    } else {
-      SidebarChildRow(host: host, child: child)
-        .contextMenu { SessionMenuItems(host: host, summary: child.summary) }
-        .sessionSwipeActions(app: app, host: host, summary: child.summary)
-        .tag(SidebarItem.session(ref))
-    }
-  }
-
-  /// Auto-expands the top-level parent row when a descendant session or sub-agent is selected,
-  /// without fighting explicit collapses afterward.
-  private func ensureSelectedParentExpanded(for selected: SessionRef?) {
-    guard let selected else {
-      lastAutoExpanded = nil
-      return
-    }
-    guard selected != lastAutoExpanded else { return }
-    guard let host = app.host(selected.hostId), host.summaries[selected.sessionId] != nil else { return }
-    lastAutoExpanded = selected
-    if let rootId = SessionSubagents.rootParentId(of: selected.sessionId, in: host.summaries) {
-      app.folds.set(key: "\(host.id)/\(rootId)", open: true)
-    }
-  }
-
-  private func sectionRow(_ section: AppSection, _ title: LocalizedStringKey, _ icon: ImageResource) -> some View {
-    Label(title, image: icon).tag(SidebarItem.section(section))
-  }
-
-  // MARK: Page
-
-  private var page: some View {
     List {
       SwiftUI.Group {
         if projects.count > 1 {
           projectMenu.padding(.horizontal, 24).padding(.top, 14)
         }
         let groups = groups
-        if groups.isEmpty {
+        if let notice = app.host(hostId).flatMap({ ListGapNotice($0, of: [.sessions]) }) {
+          notice
+        } else if groups.isEmpty {
           empty.font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 24).padding(.top, 22)
         }
         ForEach(groups, id: \.id) { group in
@@ -247,12 +89,12 @@ struct SessionListView: View {
     }
     .plainList()
     .contentMargins(.bottom, 24, for: .scrollContent)
-    .navigationTitle(title)
+    .kettuNavigationTitle(Text(verbatim: title))
     .navigationBarTitleDisplayMode(.inline)
   }
 
   private var title: String {
-    let name = hostId.flatMap(app.host)?.displayName ?? ""
+    let name = app.host(hostId)?.displayName ?? ""
     switch filter {
     case .all: return name
     case .running: return String(localized: "Running on \(name)")
@@ -261,7 +103,7 @@ struct SessionListView: View {
   }
 
   private var empty: Text {
-    if filter == .all, let host = hostId.flatMap(app.host) { return Text("No sessions on \(host.displayName) yet.") }
+    if filter == .all, let host = app.host(hostId) { return Text("No sessions on \(host.displayName) yet.") }
     return Text("No sessions yet")
   }
 
@@ -285,6 +127,19 @@ struct SessionListView: View {
             .tag(Optional(project.path))
           case .emoji(let emoji):
             Text(verbatim: "\(emoji) \(project.name)").tag(Optional(project.path))
+          case .image(let value, let dataUrl):
+            if let dataUrl,
+              let rendered = ProjectIconImageCache.menuImage(value: value, dataUrl: dataUrl, size: 18)
+            {
+              Label {
+                Text(verbatim: project.name)
+              } icon: {
+                Image(uiImage: rendered)
+              }
+              .tag(Optional(project.path))
+            } else {
+              Text(verbatim: project.name).tag(Optional(project.path))
+            }
           }
         }
       }
@@ -351,79 +206,4 @@ struct SessionListView: View {
   }
 
   private static func date(_ summary: SessionSummary) -> Date { Date(timeIntervalSince1970: summary.updatedAt / 1000) }
-}
-
-/// Indented child sub-session or sub-agent row inside the regular-width split sidebar, carrying
-/// its depth indentation, hierarchy mark, agent emblem, title, and live state mark.
-private struct SidebarChildRow: View {
-  let host: HostModel
-  let child: SessionSubagents.ExpandableChild
-
-  private var summary: SessionSummary { child.summary }
-  private var active: Bool { summary.attention == .unread || summary.working || summary.waits }
-
-  private var title: String {
-    SessionSubagents.displayTitle(
-      for: summary,
-      subagentFallback: String(localized: "Sub-agent"),
-      sessionFallback: String(localized: "New session")
-    )
-  }
-
-  var body: some View {
-    HStack(spacing: 8) {
-      Image(icon: child.isSubagent ? .bot : .subsession)
-        .font(Typography.icon(11.5))
-        .foregroundStyle(child.isSubagent ? Palette.ink3 : Palette.faint)
-        .frame(width: 13)
-        .accessibilityHidden(true)
-      Bubble(size: 22) {
-        AgentMark(summary.agentId, size: AgentMark.harness(summary.agentId) == "codex" ? 13 : 12)
-      }
-      Text(verbatim: title)
-        .font(.subheadline)
-        .fontWeight(active ? .medium : .regular)
-        .foregroundStyle(active ? Palette.ink : Palette.ink.opacity(0.88))
-        .lineLimit(1)
-      Spacer(minLength: 4)
-      SubSessionStateMark(summary: summary, size: 11)
-    }
-    .padding(.leading, child.depth >= 2 ? 30 : 14)
-    .padding(.vertical, 3)
-    .opacity(host.isOffline ? 0.45 : 1)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(child.isSubagent ? Text("Sub-agent, \(title)") : Text(verbatim: title))
-  }
-}
-
-/// Indented Swarm member row inside the regular-width split sidebar.
-private struct SidebarSwarmMemberRow: View {
-  let member: SwarmSidebarMember
-  let offline: Bool
-
-  var body: some View {
-    HStack(spacing: 8) {
-      SwarmMemberMark(name: member.name, colorKey: member.colorKey, size: 16)
-      Text(verbatim: member.name)
-        .font(.subheadline)
-        .fontWeight(member.needsYou || member.working ? .medium : .regular)
-        .foregroundStyle(member.needsYou || member.working ? Palette.ink : Palette.ink.opacity(0.88))
-        .lineLimit(1)
-        .truncationMode(.tail)
-      Spacer(minLength: 4)
-      if member.needsYou {
-        Circle()
-          .fill(Palette.att)
-          .frame(width: 7, height: 7)
-          .accessibilityLabel("Needs you")
-      } else if member.working {
-        SwarmRingSpinner(size: 13)
-          .accessibilityLabel("Working")
-      }
-    }
-    .padding(.leading, 14)
-    .padding(.vertical, 3)
-    .opacity(offline ? 0.45 : 1)
-    .accessibilityElement(children: .combine)
-  }
 }

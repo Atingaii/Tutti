@@ -1,11 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// The app's icon: the default fox-orange Kettu, five plain versions, and nine origami variants.
+/// The app's icon: the default fox-orange Kettu, five plain versions, nine origami variants,
+/// and four of a fox curled into its tail.
 enum AppIconChoice: String, CaseIterable, Identifiable {
   case kettu, ink, paper, orangeFlat, inkSheets, paperSheets
   case origamiKettu, origamiWarm, origamiOrange, origamiInk, origamiPaper, origamiNight
   case origamiSage, origamiIndigo, origamiRose
+  case curledWarm, curledNight, curledSnow, curledInk
 
   static let classicCases: [AppIconChoice] = [
     .kettu, .ink, .paper, .orangeFlat, .inkSheets, .paperSheets,
@@ -15,6 +17,10 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     .origamiKettu, .origamiWarm, .origamiOrange,
     .origamiInk, .origamiPaper, .origamiNight,
     .origamiSage, .origamiIndigo, .origamiRose,
+  ]
+
+  static let curledCases: [AppIconChoice] = [
+    .curledWarm, .curledNight, .curledSnow, .curledInk,
   ]
 
   var id: String { rawValue }
@@ -42,6 +48,10 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     case .origamiSage: "AppIcon-OrigamiSage"
     case .origamiIndigo: "AppIcon-OrigamiIndigo"
     case .origamiRose: "AppIcon-OrigamiRose"
+    case .curledWarm: "AppIcon-CurledWarm"
+    case .curledNight: "AppIcon-CurledNight"
+    case .curledSnow: "AppIcon-CurledSnow"
+    case .curledInk: "AppIcon-CurledInk"
     }
   }
 
@@ -62,6 +72,10 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     case .origamiSage: String(localized: "Origami Sage")
     case .origamiIndigo: String(localized: "Origami Indigo")
     case .origamiRose: String(localized: "Origami Rose")
+    case .curledWarm: String(localized: "Curled Warm")
+    case .curledNight: String(localized: "Curled Night")
+    case .curledSnow: String(localized: "Curled Snow")
+    case .curledInk: String(localized: "Curled Ink")
     }
   }
 
@@ -83,11 +97,15 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     case .origamiSage: Image(.appIconPreviewOrigamiSage)
     case .origamiIndigo: Image(.appIconPreviewOrigamiIndigo)
     case .origamiRose: Image(.appIconPreviewOrigamiRose)
+    case .curledWarm: Image(.appIconPreviewCurledWarm)
+    case .curledNight: Image(.appIconPreviewCurledNight)
+    case .curledSnow: Image(.appIconPreviewCurledSnow)
+    case .curledInk: Image(.appIconPreviewCurledInk)
     }
   }
 }
 
-/// Picks the app's icon across the Classic and Origami sets, the chosen one ringed and checked.
+/// Picks the app's icon across the Classic, Origami and Curled Fox sets, the chosen one ringed and checked.
 /// iOS confirms each change with a notice of its own.
 struct AppIconView: View {
   @State private var choice = AppIconChoice.current
@@ -104,10 +122,15 @@ struct AppIconView: View {
         grid(AppIconChoice.origamiCases)
       } header: {
         Text("Origami")
+      }
+      Section {
+        grid(AppIconChoice.curledCases, columns: 2)
+      } header: {
+        Text("Curled Fox")
       } footer: {
         FormFootnoteMark {
           Text(
-            "Tutti follows the Home Screen's dark and tinted icon styles. The plain and origami ones stay as they are.")
+            "Tutti follows the Home Screen's dark and tinted icon styles. The other icons stay as they are.")
           Text(
             "It changes on the Home Screen, in the App Switcher and on notifications at once. iOS shows a short notice."
           )
@@ -115,18 +138,12 @@ struct AppIconView: View {
         }
       }
     }
-    .formPage(Text("App icon"))
-    .alert(
-      "Couldn't change the icon", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
-    ) {
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text(failure ?? "")
-    }
+    .formPage(Text("App icon"), subtitle: Text("On this \(UIDevice.current.model)"))
+    .failureAlert($failure, title: "Couldn't change the icon")
   }
 
-  private func grid(_ items: [AppIconChoice]) -> some View {
-    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 20) {
+  private func grid(_ items: [AppIconChoice], columns: Int = 3) -> some View {
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 20) {
       ForEach(items) { cell($0) }
     }
     .formRowInsets(EdgeInsets(top: 22, leading: 12, bottom: 18, trailing: 12))

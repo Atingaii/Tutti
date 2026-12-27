@@ -96,6 +96,39 @@
       ]
     }
 
+    /// The demo's second computer: a database server of its own, a skill both have and no plugins.
+    static let box: any HostChannel = {
+      var answers = ComputersGallery.answers()
+      let market = (try? JSONDecoder().decode([String: JSONValue].self, from: Data(fixture.utf8))) ?? [:]
+      for (method, answer) in market where method.hasPrefix("market.") { answers[method] = answer }
+      let installed: JSONValue = [
+        "mcp": [
+          [
+            "id": "custom:postgres", "name": "postgres", "title": "Postgres", "source": "custom", "version": nil,
+            "spec": ["type": "stdio", "command": "npx", "args": ["-y", "mcp-postgres"]], "agents": ["codex"],
+            "on": true,
+          ]
+        ],
+        "skills": [
+          [
+            "id": "anthropics/skills/pdf", "name": "pdf", "description": "Reads, fills and makes PDF files.",
+            "source": "catalog", "origin": "anthropics/skills", "version": "4f2c9e1", "agents": "all", "on": true,
+          ]
+        ],
+      ]
+      answers["marketplace"] = installed
+      if case .object(var settings) = answers["settings.get"] ?? [:] {
+        settings["marketplace"] = installed
+        answers["settings.get"] = .object(settings)
+      }
+      answers["market.connections"] = [:]
+      answers["market.communityInstalled"] = ["standings": [:]]
+      answers["mcp.status"] = status
+      answers["plugins.list"] = ["plugins": []]
+      answers["plugins.refs"] = ["plugins": []]
+      return Channel(answers: answers)
+    }()
+
     /// Answers by method, a session's, a listing's or a server's own first.
     private final class Channel: HostChannel {
       let answers: [String: JSONValue]

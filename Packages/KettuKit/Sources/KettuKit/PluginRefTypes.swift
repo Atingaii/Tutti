@@ -113,16 +113,17 @@ extension [SlashCommand] {
   /// it is and a file command with its source before it, as `plugin:command`, which is what the
   /// host runs.
   public func merged(withKettu kettu: [KettuCommand]) -> [SlashCommand] {
-    let agentNames = Set(map(\.name))
+    var seenAgent: Set<String> = []
+    let uniqueAgent = filter { seenAgent.insert($0.name).inserted }
     var counts: [String: Int] = [:]
     for command in kettu { counts[command.name, default: 0] += 1 }
     let files = kettu.map { command in
-      let clash = agentNames.contains(command.name) || counts[command.name, default: 0] > 1
+      let clash = seenAgent.contains(command.name) || counts[command.name, default: 0] > 1
       return SlashCommand(
         name: clash ? "\(command.origin.qualifier):\(command.name)" : command.name,
         description: command.description, inputHint: command.inputHint, source: CommandSource(command.origin))
     }
-    return files + self
+    return files + uniqueAgent
   }
 }
 
@@ -133,6 +134,12 @@ public struct RoleSuggests: Hashable, Sendable, Codable {
   /// A model's id or name as the agent lists it.
   public var model: String?
   public var effort: String?
+
+  public init(agent: String? = nil, model: String? = nil, effort: String? = nil) {
+    self.agent = agent
+    self.model = model
+    self.effort = effort
+  }
 }
 
 extension RoleSuggests {

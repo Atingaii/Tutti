@@ -27,6 +27,12 @@ struct SessionTitleLabel: View {
   /// When true, viewers are shown in the `AlsoOpenOnCapsule` glass pill below the title instead of inline here.
   var hideViewersInSubtitle = false
   var showViewers: (() -> Void)? = nil
+  /// The title opens its menu.
+  var opens = true
+  /// At the start of the page instead of centered in the bar.
+  var leading = false
+  /// The plan is drawn over the line under the title, which only holds its room.
+  var planBelow = false
 
   private var inlineOpenOn: Int { hideViewersInSubtitle ? 0 : openOn }
 
@@ -37,13 +43,13 @@ struct SessionTitleLabel: View {
   }
 
   var body: some View {
-    VStack(spacing: 1) {
+    VStack(alignment: leading ? .leading : .center, spacing: 1) {
       HStack(spacing: 6) {
         Text(title)
           .font(.headline)
           .foregroundStyle(Palette.ink)
           .lineLimit(1)
-        if subagentOf == nil {
+        if opens {
           Image(icon: .chevronDown)
             .font(Typography.icon(13))
             .foregroundStyle(.secondary)
@@ -51,7 +57,9 @@ struct SessionTitleLabel: View {
             .background(Palette.selected, in: Circle())
         }
       }
-      if let connecting {
+      if planBelow {
+        PlanTitleLine.room
+      } else if let connecting {
         HStack(spacing: 6) {
           ConnectionMark(signal: back ? .online : connecting.signal, size: 6)
           Text(verbatim: back ? String(localized: "Back online") : connecting.signalSentence).lineLimit(1)
@@ -202,62 +210,19 @@ enum PullRequestLook {
   }
 }
 
-/// The panel button: three dots on iPhone (opening the Workbench sheet or panel menu) and the side
-/// panel icon on iPad split layouts, with a blue dot when something new landed since it was opened.
+/// The tools button, with a blue dot when something new landed since they were opened: three dots
+/// where it opens a sheet or a menu, the side panel only where it shows and hides a column.
 struct PanelButtonLabel: View {
   let dot: Bool
-  var sidebar = false
+  var column = false
 
   var body: some View {
-    Image(icon: sidebar ? .panel : .more)
+    Image(icon: column ? .panel : .more)
+      // The three dots are low, and the blue one would sit beside them as a fourth.
+      .frame(minHeight: 17)
       .overlay(alignment: .topTrailing) {
         if dot { Circle().fill(Palette.control).frame(width: 7, height: 7).offset(x: 6, y: -7) }
       }
-  }
-}
-
-/// Quick-access panel icon for the outer-display vertical bar, mirroring `PanelButtonLabel`'s
-/// subtle blue update dot when fresh changes or artifacts arrived since the panel was last opened.
-struct VerticalBarPanelIcon: View {
-  let icon: ImageResource
-  let dot: Bool
-
-  var body: some View {
-    Image(icon: icon)
-      .overlay(alignment: .topTrailing) {
-        if dot { Circle().fill(Palette.control).frame(width: 7, height: 7).offset(x: 6, y: -7) }
-      }
-  }
-}
-
-/// Compact jump-to-latest glyph anchored at the thumb end of the outer-display vertical bar.
-/// Rests subtly dimmed when already at the latest entry, and reflects `JumpState` while scrolled up.
-struct VerticalBarJumpIcon: View {
-  let state: JumpState
-  let highlighted: Bool
-
-  var body: some View {
-    if !highlighted {
-      Image(icon: .arrowDown)
-        .foregroundStyle(Palette.ink3)
-    } else {
-      switch state {
-      case .idle:
-        Image(icon: .arrowDown)
-          .foregroundStyle(Palette.ink)
-      case .running:
-        DotMatrix(phase: .chase).scaleEffect(14 / 16)
-      case .waiting:
-        WaitDot()
-      case .newBelow:
-        Image(icon: .arrowDown)
-          .foregroundStyle(Palette.fox)
-      case .failed:
-        Text(verbatim: "!")
-          .font(.system(size: 17, weight: .bold))
-          .foregroundStyle(Palette.dangerStrong)
-      }
-    }
   }
 }
 
@@ -363,11 +328,11 @@ struct SessionBackButton: View {
     count > 99 ? "99+" : count.formatted()
   }
 
-  /// 按位数微调右上角水平偏移（已计入 2pt 切口外环尺寸），避免压住返回箭头。
-  private var badgeOffsetX: CGFloat {
-    if count > 99 { return 12 }
-    if count >= 10 { return 9 }
-    return 6
+  /// 角标左边的位置（已计入 2pt 切口外环尺寸），按位数定。左边和底边固定，字号变大时角标往右上长，不压住返回箭头。
+  private var badgeLeading: CGFloat {
+    if count > 99 { return 20 }
+    if count >= 10 { return 24 }
+    return 27
   }
 
   var body: some View {
@@ -377,11 +342,13 @@ struct SessionBackButton: View {
         .offset(x: -1)
         .frame(width: 44, height: 44)
     }
-    .overlay(alignment: .topTrailing) {
+    .overlay(alignment: .topLeading) {
       if count > 0 {
         Text(verbatim: badgeText)
-          .font(Typography.scaled(11.5, .semibold, relativeTo: .caption2))
+          // Capped in points, at its size under xxLarge: a scaled font does not follow `dynamicTypeSize`.
+          .font(Typography.scaled(11.5, .semibold, relativeTo: .caption2, maximumPointSize: 15.5))
           .monospacedDigit()
+          .lineLimit(1).fixedSize()
           .foregroundStyle(.white)
           .padding(.horizontal, 5.5)
           .frame(minWidth: 19, minHeight: 19)
@@ -389,7 +356,9 @@ struct SessionBackButton: View {
           .padding(2)
           .background(Palette.app, in: Capsule())
           .shadow(color: Palette.attDot.opacity(0.24), radius: 2, y: 1)
-          .offset(x: badgeOffsetX, y: -4)
+          .fixedSize()
+          .frame(width: 0, height: 19, alignment: .bottomLeading)
+          .offset(x: badgeLeading)
           .allowsHitTesting(false)
           .accessibilityHidden(true)
       }

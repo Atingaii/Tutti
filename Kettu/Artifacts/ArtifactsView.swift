@@ -1,10 +1,9 @@
 import KettuKit
 import SwiftUI
 
-/// The artifacts of the computers the tabs' filter shows, as the desktop's page has them: tabs for
-/// the kinds, a filter by agent and project, the order and the layout, then the cards, with
-/// Recently deleted at the end; from a session's panel, only its project's, newest first. An
-/// offline computer's artifacts come from this iPhone's copy.
+/// Every computer's artifacts by project, narrowed by kind, with the order and the other filters
+/// behind the bar's sliders; from a session's panel, only its project's, newest first. An offline
+/// computer's artifacts come from this iPhone's copy.
 struct ArtifactsView: View {
   enum Scope: Hashable {
     case project(hostId: String, path: String)
@@ -17,24 +16,21 @@ struct ArtifactsView: View {
   @Environment(AppModel.self) private var app
   @State private var model = ArtifactsModel()
   @State private var filter = ""
-  @State private var searching = false
-  @FocusState private var searchFocused: Bool
   /// The kind the page is narrowed to; nil for all.
   @State private var kindFilter: ArtifactKind?
+  /// The computer it is narrowed to; nil for all.
+  @State private var hostPick: String?
   /// The agents and the projects it is narrowed to; none of either keeps all.
   @State private var agentFilter: Set<String> = []
   @State private var projectFilter: Set<String> = []
-  /// The order and the layout hold from one visit to the next, as on the desktop.
+  /// The order holds from one visit to the next.
   @AppStorage("artifacts.sort") private var sort = ArtifactSort.recent
-  @AppStorage("artifacts.grouped") private var grouped = false
   private struct OpenedArtifact: Hashable {
     var hostId: String
     var id: String
     var opening: ViewerSheet? = nil
   }
 
-  @Environment(\.inSplitLayout) private var inSplitLayout
-  @Environment(\.splitSidebarDocked) private var splitSidebarDocked
   @State private var opened: OpenedArtifact?
   @State private var showDeleted = false
   @State private var openSession: SessionRef?
@@ -45,27 +41,13 @@ struct ArtifactsView: View {
   @State private var selectedIds: Set<String> = []
   @State private var confirmingBatchDelete = false
   @State private var deletingBatch = false
-  /// The filter's or the order's menu, open under its button.
-  @State private var toolMenu: ToolMenu?
-  /// 记录工具栏底边坐标的非观察引用盒，避免列表滚动时每帧写入 SwiftUI 状态。
-  @State private var toolsBottomBox = ToolsBottomBox()
-  /// 菜单打开时使用的顶边偏移量，仅在弹出或菜单开启期间几何变化时更新。
-  @State private var menuTop: CGFloat = 0
   /// Measured container width for responsive multi-column card density on unfolded Duo & iPad screens.
   @State private var gridWidth: CGFloat = 0
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  private final class ToolsBottomBox {
-    var value: CGFloat = 0
-  }
-
-  private enum ToolMenu { case filter, sort }
-  private nonisolated static let space = "artifacts"
 
   private var hosts: [HostModel] {
     switch scope {
     case .project(let hostId, _): app.hosts.filter { $0.id == hostId }
-    case nil: app.hostFilter.flatMap(app.host).map { [$0] } ?? app.hosts
+    case nil: hostPick.flatMap(app.host).map { [$0] } ?? app.hosts
     }
   }
 
@@ -103,18 +85,19 @@ struct ArtifactsView: View {
     }
   }
 
-  /// When each artifact was opened here or written, whichever is later.
-  private var recency: [String: Double] {
+  /// When each artifact was opened here or written, whichever is later (reads UserDefaults once).
+  private func recencyMap(for all: [Item]) -> [String: Double] {
+    let openedAt = ArtifactOpens.snapshot()
     var recency: [String: Double] = [:]
-    for host in hosts {
-      let rank = ArtifactOpens.recency(host.id)
-      for item in allItems where item.host.id == host.id { recency[item.id] = rank(item.artifact) }
+    recency.reserveCapacity(all.count)
+    for item in all {
+      recency[item.id] = max(openedAt[item.id] ?? 0, item.artifact.updatedAt)
     }
     return recency
   }
 
-  private func items(_ recency: [String: Double]) -> [Item] {
-    let shown = allItems.filter { item in
+  private func items(from all: [Item], recency: [String: Double]) -> [Item] {
+    let shown = all.filter { item in
       if let kindFilter, item.artifact.kind != kindFilter { return false }
       if !agentFilter.isEmpty, !agentFilter.contains(agentId(item) ?? "") { return false }
       if !projectFilter.isEmpty, !projectFilter.contains(projectKey(item)) { return false }
@@ -128,18 +111,20 @@ struct ArtifactsView: View {
     }
   }
 
-  private func agentId(_ item: Item) -> String? { item.host.summaries[item.artifact.sessionId]?.agentId }
+  private func agentId(_ item: Item) -> String? { item.host.summary(item.artifact.sessionId)?.agentId }
 
   private func projectKey(_ item: Item) -> String {
     item.host.id + "\n" + (item.artifact.scratch ? "" : item.artifact.project)
   }
 
-  private var filtered: Bool { kindFilter != nil || !agentFilter.isEmpty || !projectFilter.isEmpty }
+  private var narrowed: Bool { hostPick != nil || !agentFilter.isEmpty || !projectFilter.isEmpty }
+  private var filtered: Bool { kindFilter != nil || narrowed }
 
   private func clearFilters() {
     kindFilter = nil
     agentFilter = []
     projectFilter = []
+    hostPick = nil
     filter = ""
   }
 
@@ -172,7 +157,7 @@ struct ArtifactsView: View {
   }
 
   private var loading: Bool { connected.contains { !model.loaded.contains($0.id) } }
-  private var nothingAnywhere: Bool { !loading && allItems.isEmpty && !connected.isEmpty }
+  private func isNothingAnywhere(all: [Item]) -> Bool { !loading && all.isEmpty && !connected.isEmpty }
   private var deletedCount: Int {
     connected.reduce(0) { total, host in
       total
@@ -184,33 +169,31 @@ struct ArtifactsView: View {
   }
 
   var body: some View {
-    let recency = recency
-    let items = items(recency)
+    let all = allItems
+    let nothingAnywhere = isNothingAnywhere(all: all)
+    let recency = recencyMap(for: all)
+    let items = items(from: all, recency: recency)
     let selectableItems = items.filter { !$0.copy }
     let activeSelected = activeSelectedItems(in: selectableItems)
     let allVisibleSelected = !selectableItems.isEmpty && activeSelected.count == selectableItems.count
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
         if scope == nil {
-          if inSplitLayout && !splitSidebarDocked {
-            HostFilterChips().padding(.horizontal, 20).padding(.top, 8)
-          }
-          if nothingAnywhere {
+          if nothingAnywhere && !filtered {
             ArtifactsEmpty()
           } else {
-            hello
-            tools
-            if searching { searchField }
-            if grouped {
-              ForEach(groups(items)) { group in
-                projectGroupHeader(group)
-                grid(group.items, recency, hostNames: false)
-              }
-            } else {
-              grid(items, recency, hostNames: hosts.count > 1).padding(.top, 14)
+            SearchField(prompt: Text("Search artifacts"), text: $filter, raised: true)
+              .submitLabel(.search)
+              .autocorrectionDisabled()
+              .padding(.horizontal, 16)
+              .padding(.top, 6)
+            kinds
+            let shown = groups(items)
+            ForEach(shown) { group in
+              projectGroupHeader(group, naming: shown.count { $0.name == group.name } > 1)
+              grid(group.items, recency)
             }
-            notes(empty: items.isEmpty)
-            if !connected.isEmpty && !selecting { libraryDeletedLink }
+            notes(empty: items.isEmpty, allEmpty: all.isEmpty)
           }
         } else {
           if !items.isEmpty {
@@ -221,8 +204,8 @@ struct ArtifactsView: View {
             .padding(.top, -10)
           }
           // The project's newest first, whatever order the tab keeps.
-          grid(items.sorted { $0.artifact.updatedAt > $1.artifact.updatedAt }, [:], hostNames: false)
-          notes(empty: items.isEmpty)
+          grid(items.sorted { $0.artifact.updatedAt > $1.artifact.updatedAt }, [:])
+          notes(empty: items.isEmpty, allEmpty: all.isEmpty)
           if deletedCount > 0 && !selecting { libraryDeletedLink }
         }
       }
@@ -236,49 +219,18 @@ struct ArtifactsView: View {
         gridWidth = width
       }
     }
-    .coordinateSpace(.named(Self.space))
-    .allowsHitTesting(toolMenu == nil)
-    .overlay {
-      // A tap or drag outside an open menu closes it and does not reach what is under it.
-      if toolMenu != nil {
-        Color.black.opacity(0.06).ignoresSafeArea()
-          .onTapGesture(perform: closeMenu)
-          .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in closeMenu() })
-          .accessibilityHidden(true)
-          .transition(.opacity)
-      }
-    }
-    .overlay(alignment: .topTrailing) {
-      if let toolMenu {
-        GeometryReader { geometry in
-          let maxHeight = FloatingMenuLayout.maxHeightBelow(
-            containerHeight: geometry.size.height,
-            topOffset: 0
-          )
-          Group {
-            switch toolMenu {
-            case .filter: filterMenu(maxHeight: maxHeight)
-            case .sort: sortMenu(maxHeight: maxHeight)
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-        .padding(.top, menuTop + 8)
-        .padding(.trailing, 16)
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
-      }
-    }
     .modifier(
       ArtifactsChrome(
         host: scopeHost,
         projectPath: scopePath,
-        searchable: !nothingAnywhere,
+        counts: counts(all),
+        narrowed: narrowed,
+        menu: nothingAnywhere && !filtered ? nil : { menuItems(canSelect: !selectableItems.isEmpty) },
         canSelect: !selectableItems.isEmpty,
         selecting: selecting,
         selectedCount: activeSelected.count,
         allSelected: allVisibleSelected,
         deleting: deletingBatch,
-        search: { toggleSearch() },
         enterSelection: { enterSelection() },
         exitSelection: { exitSelection() },
         toggleSelectAll: { toggleSelectAll(in: selectableItems) },
@@ -294,26 +246,17 @@ struct ArtifactsView: View {
     .navigationDestination(item: $openSession) { ref in
       if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
     }
-    .onChange(of: opened) { _, next in if next != nil { toolMenu = nil } }
-    .onChange(of: showDeleted) { _, shown in if shown { toolMenu = nil } }
-    .onChange(of: openSession) { _, next in if next != nil { toolMenu = nil } }
-    .onChange(of: app.hostFilter) {
-      toolMenu = nil
-      if selecting { exitSelection() }
-    }
-    .onChange(of: app.section) {
-      toolMenu = nil
-      if selecting { exitSelection() }
-    }
+    .onChange(of: app.section) { if selecting { exitSelection() } }
     .onChange(of: selectableItems.isEmpty) { _, isEmpty in
       if isEmpty && selecting { exitSelection() }
     }
-    .onDisappear {
-      toolMenu = nil
-      if selecting { exitSelection() }
+    .onDisappear { if selecting { exitSelection() } }
+    .task(id: connected.map(\.id)) {
+      model.seedFromCache(for: connected)
+      await Task.yield()
+      await model.follow(connected)
     }
-    .task(id: connected.map(\.id)) { await model.follow(connected) }
-    .onChange(of: offline.map(\.id), initial: true) { model.readCopies(offline) }
+    .task(id: offline.map(\.id)) { await model.readCopiesAsync(offline) }
     .textAlert("Rename artifact", isPresented: renamingShown, text: newTitle, placeholder: "Title", confirm: "Rename") {
       rename($0)
     }
@@ -347,110 +290,103 @@ struct ArtifactsView: View {
     Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })
   }
 
-  private func toggleSearch() {
-    withAnimation(.snappy) { searching.toggle() }
-    if searching { searchFocused = true } else { filter = "" }
-  }
-
   // MARK: Parts
 
-  private func closeMenu() {
-    withAnimation(.easeOut(duration: 0.15)) { toolMenu = nil }
+  /// "24 in 5 projects", or that they are being read.
+  private func counts(_ all: [Item]) -> Text? {
+    guard scope == nil else { return nil }
+    if all.isEmpty { return loading ? Text("Loading…") : nil }
+    let projects = Set(all.map(projectKey)).count
+    return projects == 1 ? Text("\(all.count) in 1 project") : Text("\(all.count) in \(projects) projects")
   }
 
-  private func toggle(_ next: ToolMenu) {
-    if toolMenu != next {
-      menuTop = toolsBottomBox.value
+  private var kinds: some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        kindChip(nil)
+        ForEach([ArtifactKind.web, .canvas, .document, .slides, .sheet], id: \.self) { kindChip($0) }
+      }
+      .padding(.horizontal, 16)
     }
-    withAnimation(.snappy(duration: 0.25)) { toolMenu = toolMenu == next ? nil : next }
-  }
-
-  /// The tab's opening sentence: how many artifacts there are, then which are being written and where.
-  private var hello: some View {
-    let all = allItems
-    let counted = all.count { kindFilter == nil || $0.artifact.kind == kindFilter }
-    let writing = all.filter { !$0.copy && !$0.artifact.editing.isEmpty }
-    let reading = loading && all.isEmpty
-    return TabHello(title: reading ? Text("Artifacts") : Text("\(counted) artifacts")) {
-      if reading {
-        HStack(spacing: 7) {
-          ProgressView().controlSize(.small)
-          Text("Reading the artifacts…")
-        }
-      } else if !writing.isEmpty {
-        let hostIds = Set(writing.map(\.host.id))
-        HStack(spacing: 5) {
-          DotMatrix(phase: .write, size: 13)
-          Text("\(writing.count) is being written").fontWeight(.medium).foregroundStyle(Palette.ink)
-          if hostIds.count == 1, let host = writing.first?.host {
-            Text("on \(host.displayName)")
-          } else {
-            Text("on \(hostIds.count) computers")
-          }
-        }
-        .accessibilityElement(children: .combine)
-      }
-    }
-    .padding(.top, 6)
-  }
-
-  /// The kinds as chips, which scroll under the two round buttons at the row's end: the filter by
-  /// agent and project, and the order and layout.
-  private var tools: some View {
-    HStack(spacing: 8) {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 8) {
-          kindChip(nil)
-          ForEach([ArtifactKind.document, .slides, .sheet, .web, .canvas], id: \.self) { kindChip($0) }
-        }
-        .padding(.leading, 20)
-        .padding(.trailing, 12)
-      }
-      .mask {
-        HStack(spacing: 0) {
-          Color.black
-          LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 30)
-        }
-      }
-      roundButton(.filter, on: toolMenu == .filter || !agentFilter.isEmpty || !projectFilter.isEmpty) {
-        toggle(.filter)
-      }
-      .accessibilityLabel("Filter")
-      roundButton(.sort, on: toolMenu == .sort || grouped || sort != .recent) { toggle(.sort) }
-        .accessibilityLabel("Sort and layout")
-    }
-    .padding(.trailing, 16)
-    .padding(.top, 16)
-    .onGeometryChange(for: CGFloat.self) {
-      $0.frame(in: .named(Self.space)).maxY
-    } action: {
-      toolsBottomBox.value = $0
-      // 仅在下拉菜单已经展开时才同步状态，平时滚动零状态写入。
-      if toolMenu != nil, abs(menuTop - $0) >= 0.5 {
-        menuTop = $0
-      }
-    }
+    .padding(.top, 12)
+    .sensoryFeedback(.selection, trigger: kindFilter)
   }
 
   private func kindChip(_ kind: ArtifactKind?) -> some View {
-    FilterChip(title: Text(verbatim: kind?.pluralName ?? String(localized: "All")), on: kindFilter == kind) {
+    FilterChip(
+      title: Text(verbatim: kind?.pluralName ?? String(localized: "All")), on: kindFilter == kind
+    ) {
       kindFilter = kind
     }
   }
 
-  /// A round button at the kind row's end (`.rbtn`): the ink fill while its menu is open or it
-  /// holds something other than the default.
-  private func roundButton(_ icon: ImageResource, on: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Image(icon: icon)
-        .font(Typography.icon(17))
-        .foregroundStyle(on ? Palette.onFill : Palette.ink2)
-        .frame(width: 32, height: 32)
-        .background(on ? Palette.inkFill : Palette.subtle, in: Circle())
-        .contentShape(Circle())
+  /// What the sliders hold: the order, what to narrow to, then Select and Recently deleted.
+  private func menuItems(canSelect: Bool) -> [PopItem] {
+    var items: [PopItem] = [.head(String(localized: "Sort"))]
+    for (order, name, icon) in [
+      (ArtifactSort.recent, String(localized: "Recently opened"), ImageResource.clock),
+      (.updated, String(localized: "Recently updated"), .history), (.name, String(localized: "Name"), .text),
+    ] {
+      items.append(.row(name, icon: icon, on: sort == order) { sort = order })
     }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(on ? .isSelected : [])
+    items.append(.line)
+    if app.hosts.count > 1 {
+      items.append(
+        .more(
+          String(localized: "Computer"), icon: .computer,
+          value: hostPick.flatMap(app.host)?.displayName ?? String(localized: "All"),
+          [.row(String(localized: "All computers"), icon: .computer, on: hostPick == nil) { hostPick = nil }]
+            + app.hosts.map { host in
+              .row(host.displayName, art: HostIcon(host.info, size: 18, relativeTo: .body), on: hostPick == host.id) {
+                hostPick = host.id
+              }
+            }))
+    }
+    let agents = agentChoices
+    if agents.count > 1 {
+      items.append(
+        .more(
+          String(localized: "Agent"), icon: .bot, value: chosen(agentFilter, of: agents.map { ($0.id, $0.name) }),
+          [.row(String(localized: "Any agent"), icon: .bot, on: agentFilter.isEmpty) { agentFilter = [] }]
+            + agents.map { choice in
+              .row(choice.name, art: AgentMark(choice.id, size: 18), on: agentFilter.contains(choice.id)) {
+                flip(&agentFilter, choice.id)
+              }
+            }))
+    }
+    let projects = projectChoices
+    if projects.count > 1 {
+      items.append(
+        .more(
+          String(localized: "Project"), icon: .folder,
+          value: chosen(projectFilter, of: projects.map { ($0.key, $0.name) }),
+          [.row(String(localized: "All projects"), icon: .layers, on: projectFilter.isEmpty) { projectFilter = [] }]
+            + projects.map { choice in
+              .row(
+                choice.name,
+                art: ProjectIconMark(
+                  icon: choice.icon, size: 18, fallback: .line(Palette.iconInk), defaultIconTint: Palette.iconInk),
+                on: projectFilter.contains(choice.key)
+              ) { flip(&projectFilter, choice.key) }
+            }))
+    }
+    if case .line = items.last?.kind {} else { items.append(.line) }
+    if canSelect { items.append(.row(String(localized: "Select"), icon: .checkCircle) { enterSelection() }) }
+    if !connected.isEmpty {
+      items.append(
+        .row(String(localized: "Recently deleted"), icon: .trash, value: deletedCount.formatted()) {
+          showDeleted = true
+        })
+    }
+    return items
+  }
+
+  private func chosen(_ set: Set<String>, of names: [(String, String)]) -> String {
+    switch set.count {
+    case 0: String(localized: "All")
+    case 1: names.first { set.contains($0.0) }?.1 ?? String(localized: "All")
+    default: set.count.formatted()
+    }
   }
 
   /// The agents that made the artifacts shown, by name.
@@ -479,16 +415,15 @@ struct ArtifactsView: View {
     return choices.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
   }
 
-  private func projectGroupHeader(_ group: ProjectGroup) -> some View {
+  /// `naming` adds its computer, where two of them hold a project of the same name.
+  private func projectGroupHeader(_ group: ProjectGroup, naming: Bool) -> some View {
     HStack(spacing: 8) {
       HStack(spacing: 6) {
-        if let icon = group.icon {
+        if let first = group.items.first?.artifact, !first.scratch {
           ProjectIconMark(
-            icon: icon,
-            size: 14,
-            fallback: .line(Palette.ink3),
-            defaultIconTint: Palette.ink3,
-            relativeTo: .footnote
+            icon: group.icon, size: 15,
+            fallback: .folder(repo: group.host.project(first.project)?.isRepository == true),
+            defaultIconTint: Palette.ink3, relativeTo: .footnote
           )
           .fixedSize()
         }
@@ -502,134 +437,24 @@ struct ArtifactsView: View {
       Spacer(minLength: 0)
       if selecting {
         groupSelectButton(for: group)
-      } else {
+      } else if naming {
         HStack(spacing: 5) {
           HostIcon(group.host.info, size: 12, relativeTo: .footnote)
           Text(verbatim: group.host.displayName).lineLimit(1)
         }
-        .font(.footnote)
-        .foregroundStyle(.tertiary)
+        .fontWeight(.regular)
+        .foregroundStyle(Palette.faint)
       }
     }
-    .font(Typography.section)
+    .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
     .foregroundStyle(Palette.ink3)
-    .padding(.horizontal, 20)
+    .padding(.horizontal, 32)
     .padding(.top, 22)
-    .padding(.bottom, 6)
+    .padding(.bottom, 8)
   }
 
   private func flip(_ set: inout Set<String>, _ value: String) {
     if set.contains(value) { set.remove(value) } else { set.insert(value) }
-  }
-
-  /// The filter: Any agent and each agent that made what is shown, then All projects and each
-  /// project; several of each can be chosen before the menu is put away.
-  private func filterMenu(maxHeight: CGFloat?) -> some View {
-    MenuCard(maxHeight: maxHeight) {
-      filterRows
-    }
-    .frame(width: 252)
-  }
-
-  private var filterRows: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      MenuHead(text: Text("Agent"))
-      MenuButton(title: Text("Any agent"), on: agentFilter.isEmpty) {
-        agentFilter = []
-      } lead: {
-        MenuIcon(.bot)
-      }
-      ForEach(agentChoices, id: \.id) { choice in
-        MenuButton(title: Text(verbatim: choice.name), on: agentFilter.contains(choice.id)) {
-          flip(&agentFilter, choice.id)
-        } lead: {
-          AgentMark(choice.id, size: 18)
-        }
-      }
-      MenuRule()
-      MenuHead(text: Text("Project"))
-      MenuButton(title: Text("All projects"), on: projectFilter.isEmpty) {
-        projectFilter = []
-      } lead: {
-        MenuIcon(.folderLibrary)
-      }
-      ForEach(projectChoices, id: \.key) { choice in
-        MenuButton(title: Text(verbatim: choice.name), on: projectFilter.contains(choice.key)) {
-          flip(&projectFilter, choice.key)
-        } lead: {
-          if choice.scratch {
-            MenuIcon(.dashed)
-          } else {
-            ProjectIconMark(
-              icon: choice.icon,
-              size: 18,
-              fallback: .line(Palette.iconInk),
-              defaultIconTint: Palette.iconInk
-            )
-          }
-        }
-      }
-    }
-  }
-
-  /// The order and the layout, each a choice of one.
-  private func sortMenu(maxHeight: CGFloat?) -> some View {
-    MenuCard(maxHeight: maxHeight) {
-      MenuHead(text: Text("Sort"))
-      MenuButton(title: Text("Recently opened"), on: sort == .recent) {
-        sort = .recent
-      } lead: {
-        MenuIcon(.clock)
-      }
-      MenuButton(title: Text("Recently updated"), on: sort == .updated) {
-        sort = .updated
-      } lead: {
-        MenuIcon(.history)
-      }
-      MenuButton(title: Text("Name"), on: sort == .name) {
-        sort = .name
-      } lead: {
-        MenuIcon(.text)
-      }
-      MenuRule()
-      MenuHead(text: Text("Layout"))
-      MenuButton(title: Text("Flat"), on: !grouped) {
-        grouped = false
-      } lead: {
-        MenuIcon(.grid)
-      }
-      MenuButton(title: Text("By project"), on: grouped) {
-        grouped = true
-      } lead: {
-        MenuIcon(.folder)
-      }
-    }
-    .frame(width: 244)
-  }
-
-  /// The title filter, shown from the bar's search button.
-  private var searchField: some View {
-    HStack(spacing: 8) {
-      Image(icon: .search).font(Typography.icon(17)).foregroundStyle(.secondary)
-      TextField("Filter by title", text: $filter)
-        .focused($searchFocused)
-        .submitLabel(.search)
-      if !filter.isEmpty {
-        Button {
-          filter = ""
-        } label: {
-          Image(icon: .xCircle).foregroundStyle(.tertiary).frame(width: 32, height: 32)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Clear")
-      }
-    }
-    .padding(.leading, 11)
-    .padding(.trailing, 4)
-    .frame(minHeight: 38)
-    .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    .padding(.horizontal, 16)
-    .padding(.top, 14)
   }
 
   private var gridColumns: [GridItem] {
@@ -641,13 +466,13 @@ struct ArtifactsView: View {
     } else {
       count = 2
     }
-    return Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: count)
+    return Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: count)
   }
 
-  private func grid(_ items: [Item], _ recency: [String: Double], hostNames: Bool) -> some View {
+  private func grid(_ items: [Item], _ recency: [String: Double]) -> some View {
     LazyVGrid(
       columns: gridColumns,
-      spacing: 10
+      spacing: 12
     ) {
       ForEach(items) { item in
         let isSelected = selecting && !item.copy && selectedIds.contains(item.id)
@@ -663,7 +488,7 @@ struct ArtifactsView: View {
             host: item.host, artifact: item.artifact,
             access: item.copy ? nil : model.access(item.host.id, item.artifact.id),
             // The time the order goes by: when it was opened here or written, or when it was written.
-            time: sort == .updated ? nil : recency[item.id], hostName: hostNames ? item.host.displayName : nil,
+            time: sort == .updated ? nil : recency[item.id],
             tag: scope != nil && item.artifact.sessionId == sessionId ? "This session" : nil,
             selecting: selecting,
             selected: isSelected,
@@ -738,7 +563,6 @@ struct ArtifactsView: View {
   }
 
   private func enterSelection(preselecting id: String? = nil) {
-    toolMenu = nil
     withAnimation(.snappy(duration: 0.2)) {
       selectedIds = id.map { [$0] } ?? []
       selecting = true
@@ -814,7 +638,7 @@ struct ArtifactsView: View {
         if deleted.count == 1, let only = deleted.first {
           String(localized: "Moved \u{201C}\(only.artifact.title)\u{201D} to Recently deleted")
         } else {
-          String(localized: "Moved ^[\(deleted.count) artifact](inflect: true) to Recently deleted")
+          String(counted: "Moved ^[\(deleted.count) artifact](inflect: true) to Recently deleted")
         }
       app.toast = Toast(message: message) {
         model.undeleteArtifacts(deleted)
@@ -822,7 +646,7 @@ struct ArtifactsView: View {
     }
   }
 
-  @ViewBuilder private func notes(empty: Bool) -> some View {
+  @ViewBuilder private func notes(empty: Bool, allEmpty: Bool) -> some View {
     if empty {
       Group {
         if loading {
@@ -845,7 +669,7 @@ struct ArtifactsView: View {
               .padding(.horizontal, 24)
               .padding(.top, 8)
           }
-        } else if let host = hosts.first, hosts.count == 1, !host.state.isConnected, allItems.isEmpty {
+        } else if let host = hosts.first, hosts.count == 1, !host.state.isConnected, allEmpty {
           footnote(Text("\(host.displayName) is offline. Its artifacts show here once it is back."))
         }
       }
@@ -895,19 +719,20 @@ struct ArtifactsView: View {
 private struct ArtifactsChrome: ViewModifier {
   let host: HostModel?
   let projectPath: String?
-  let searchable: Bool
+  /// How many there are, under the title.
+  let counts: Text?
+  /// The sliders carry a dot while they hold a filter.
+  let narrowed: Bool
+  let menu: (() -> [PopItem])?
   let canSelect: Bool
   let selecting: Bool
   let selectedCount: Int
   let allSelected: Bool
   let deleting: Bool
-  let search: () -> Void
   let enterSelection: () -> Void
   let exitSelection: () -> Void
   let toggleSelectAll: () -> Void
   let requestDelete: () -> Void
-  @Environment(\.inSplitLayout) private var inSplitLayout
-  @Environment(\.splitSidebarDocked) private var splitSidebarDocked
 
   func body(content: Content) -> some View {
     let chromed = applyTopChrome(to: content)
@@ -934,31 +759,17 @@ private struct ArtifactsChrome: ViewModifier {
         )
         .navigationBarBackButtonHidden(selecting)
         .toolbar {
-          selectionToolbarItems(includeSearch: false)
-        }
-    } else if inSplitLayout {
-      content
-        .listGround()
-        .navigationTitle(selecting ? selectionNavTitle : Text("Artifacts"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          if !selecting { AccountToolbarItem() }
-          selectionToolbarItems(includeSearch: searchable)
+          selectionToolbarItems
         }
     } else {
       content
-        .listGround()
-        .toolbarVisibility(selecting ? .hidden : .automatic, for: .tabBar)
-        .tabTopBar(search: selecting ? .hidden : (searchable ? .own(search) : .hidden)) {
-          if selecting {
-            GlassButton(prominent: true, action: exitSelection) {
-              Text("Done")
-                .font(Typography.scaled(15, .semibold, relativeTo: .callout))
-                .padding(.horizontal, 12)
-            }
-            .disabled(deleting)
-          }
-        }
+        .deskGround()
+        .kettuNavigationTitle(
+          selecting ? selectionNavTitle : Text("Artifacts"), subtitle: selecting ? nil : counts, ground: Palette.desk
+        )
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(selecting)
+        .toolbar { selectionToolbarItems }
     }
   }
 
@@ -967,7 +778,7 @@ private struct ArtifactsChrome: ViewModifier {
   }
 
   @ToolbarContentBuilder
-  private func selectionToolbarItems(includeSearch: Bool) -> some ToolbarContent {
+  private var selectionToolbarItems: some ToolbarContent {
     if selecting {
       ToolbarItem(placement: .topBarLeading) {
         Button(allSelected ? "Deselect all" : "Select all", action: toggleSelectAll)
@@ -984,12 +795,15 @@ private struct ArtifactsChrome: ViewModifier {
           Button("Select", action: enterSelection)
         }
       }
-      if includeSearch {
+      if host == nil, let menu {
         ToolbarItem(placement: .topBarTrailing) {
-          Button(action: search) {
-            Image(icon: .search)
+          PopButton(items: menu) {
+            Image(icon: .sliders)
+              .overlay(alignment: .topTrailing) {
+                if narrowed { Circle().fill(Palette.control).frame(width: 7, height: 7).offset(x: 3, y: -3) }
+              }
           }
-          .accessibilityLabel("Search")
+          .accessibilityLabel("Sort and filter")
         }
       }
     }
@@ -1049,80 +863,28 @@ private struct ArtifactsSelectionBar: View {
   }
 }
 
-/// Nothing on the computers shown yet: what shows here, then the four kinds to ask an agent for,
-/// each starting New session with a first message for it, and New session itself.
+/// No artifact anywhere yet: what shows here, then the kinds to ask an agent for, each starting a
+/// session with a first message for it.
 private struct ArtifactsEmpty: View {
   @Environment(AppModel.self) private var app
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      TabHello(title: Text("No artifacts yet")) {
-        Text("Documents, slide decks, pages and canvases the agents made, in every project, show here.")
-          .lineLimit(nil)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      .padding(.top, 6)
-      SectionTitle("Ask an agent for one")
-      VStack(spacing: 0) {
-        ForEach(Array(ArtifactsEmpty.kinds.enumerated()), id: \.offset) { index, kind in
-          if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 64) }
-          ask(kind)
+      DeskNote(Text("Reports, decks, pages and canvases your agents make show here, from every project."))
+      DeskHeader(Text("Ask an agent for one"))
+      DeskCard {
+        ForEach([ArtifactKind.web, .canvas, .document, .slides, .sheet], id: \.self) { kind in
+          Button {
+            app.startNewSession(NewSessionTarget(draft: draft(kind)))
+          } label: {
+            DeskRow(Text(verbatim: kind.shortName), icon: kind.tileIcon, note: Text(line(kind)), noteLines: 2) {
+              DeskChevron()
+            }
+          }
         }
       }
-      .raised(.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-      .padding(.horizontal, 16)
-      Text("Or ask in any session. Agents make artifacts as they work; there is no blank one to start by hand.")
-        .font(Typography.scaled(13, relativeTo: .footnote))
-        .foregroundStyle(Palette.ink3)
-        .lineSpacing(2)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 32)
-        .padding(.top, 10)
-      Button {
-        app.startNewSession()
-      } label: {
-        Label {
-          Text("New session")
-        } icon: {
-          Image(icon: .newSession).font(Typography.icon(18))
-        }
-      }
-      .buttonStyle(.primary(.large, fill: true))
-      .padding(.horizontal, 16)
-      .padding(.top, 18)
+      .buttonStyle(DeskPressStyle())
     }
-  }
-
-  private static let kinds: [ArtifactKind] = [.document, .slides, .sheet, .web, .canvas]
-
-  private func ask(_ kind: ArtifactKind) -> some View {
-    Button {
-      app.startNewSession(NewSessionTarget(draft: draft(kind)))
-    } label: {
-      HStack(spacing: 12) {
-        Image(icon: kind.tileIcon)
-          .font(Typography.icon(20))
-          .foregroundStyle(kind.color)
-          .frame(width: 40, height: 40)
-          .background(kind.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        VStack(alignment: .leading, spacing: 0) {
-          Text(verbatim: kind.shortName)
-            .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
-            .foregroundStyle(Palette.ink)
-          Text(line(kind))
-            .font(Typography.scaled(13, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink3)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        Image(icon: .chevronRight).font(Typography.icon(16)).foregroundStyle(Palette.faint)
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 10)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(PanelRowStyle())
   }
 
   private func line(_ kind: ArtifactKind) -> LocalizedStringKey {

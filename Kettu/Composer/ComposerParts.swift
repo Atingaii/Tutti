@@ -96,24 +96,6 @@ struct TrayConnectionBadge: View {
   }
 }
 
-/// An agent's mark with a green dot while its computer is online.
-struct OnlineMark: View {
-  let agentId: String
-  var size: CGFloat = 18
-  var online = true
-
-  var body: some View {
-    AgentMark(agentId, size: size)
-      .overlay(alignment: .bottomTrailing) {
-        if online {
-          Circle().fill(Palette.online).frame(width: size / 3, height: size / 3)
-            .overlay(Circle().stroke(Palette.card, lineWidth: 1.5))
-            .offset(x: 2, y: 2)
-        }
-      }
-  }
-}
-
 /// 悬浮在输入框托盘上方的提示条卡片（如等待回答、限额切换提示、离线待发消息），
 /// 采用四周连续圆角并与下方输入托盘保持 8pt 间距，避免与托盘 30pt 液态玻璃圆角冲突。
 struct ComposerTab<Content: View>: View {
@@ -276,63 +258,58 @@ struct ComposerChipStyle: ButtonStyle {
   }
 }
 
-/// What the model button shows: the agent's mark, the model with a speed indicator while a faster
-/// tier is active (a blue bolt for legacy boolean Fast mode, or a tinted Fast / Ultrafast badge
-/// for `service-tier`), then the effort or Ultracode.
+/// What the model button shows: the agent's mark, where the model comes from, the model with a speed
+/// indicator while a faster tier is active (a blue bolt for legacy boolean Fast mode, or a tinted
+/// Fast / Ultrafast badge for `service-tier`), then the effort or Ultracode.
 struct ModelChipLabel: View {
-  let agentId: String
-  let options: [ConfigOption]
-  let fallback: String
-  var online = true
-  /// The role a session is being started as, before the model: "Reviewer \u{00B7} Opus".
-  var role: String?
-  /// Active custom provider display name when the session routes through a custom provider.
-  var providerName: String? = nil
-  /// Active custom provider model display name when a custom provider is selected.
-  var modelOverride: String? = nil
-  /// Hides official model/effort/speed fallback when official models are disabled and no provider is active.
-  var hideOfficialModel = false
+  private let agentId: String
+  private let online: Bool
+  private let role: String?
+  private let title: ModelTitle
+  private let effortName: String?
+  private let speed: ActiveSpeed?
+  private let ultra: Bool
+
+  /// `provider` serves the model, nil for the agent's own. `role` is what a session is being started
+  /// as, before the model: "Reviewer \u{00B7} Opus". `hideOfficialModel` leaves the agent's own
+  /// model, effort and speed out, for when its account is turned off.
+  init(
+    host: HostModel, agentId: String, options: [ConfigOption], provider: SessionProviderView? = nil,
+    online: Bool = true, role: String? = nil, hideOfficialModel: Bool = false
+  ) {
+    self.agentId = agentId
+    self.online = online
+    self.role = role
+    let shown = hideOfficialModel && provider == nil ? [] : options
+    title =
+      host.modelTitle(shown, provider: provider, agentId: agentId) ?? ModelTitle(name: host.agentName(agentId))
+    effortName = shown.first { $0.category == .thoughtLevel && !$0.isBoolean }?.shownEffortName
+    speed = provider == nil ? shown.activeSpeed : nil
+    ultra = ComposerOptions.ultracodeOn(shown)
+  }
+
+  /// The button for VoiceOver, with all of what the row may have to cut.
+  var words: Text {
+    let details = [title.words, speed?.label, ultra ? nil : effortName].compactMap(\.self).filter { !$0.isEmpty }
+    return Text("Model, \(details.joined(separator: ", "))")
+  }
 
   var body: some View {
-    let suppressOfficial = hideOfficialModel && modelOverride == nil
-    let model = suppressOfficial ? nil : options.first { $0.category == .model }
-    let effortName =
-      suppressOfficial ? nil : options.first { $0.category == .thoughtLevel && !$0.isBoolean }?.shownEffortName
-    let speed = suppressOfficial ? nil : ComposerOptions.activeSpeed(options)
-    let ultra = suppressOfficial ? false : ComposerOptions.ultracodeOn(options)
-    let resolvedModel = modelOverride ?? model?.valueName ?? fallback
-    let modelText = Text(verbatim: resolvedModel).fontWeight(.medium).foregroundStyle(Palette.ink)
-    let withProvider: Text =
-      if let providerName, !providerName.isEmpty {
-        Text(
-          "\(modelText)\(Text(verbatim: " \u{00B7} \(providerName)").foregroundStyle(Palette.threadMuted))"
-        )
-      } else {
-        modelText
-      }
-    let modelName =
-      role.map {
-        Text("\(Text(verbatim: $0).fontWeight(.medium).foregroundStyle(Palette.ink)) \u{00B7} \(withProvider)")
-      } ?? withProvider
     HStack(spacing: 6) {
-      OnlineMark(agentId: agentId, size: 16, online: online)
-      if let speed, speed.isSelect, providerName == nil {
-        ViewThatFits(in: .horizontal) {
-          selectRow(modelName: modelName, speed: speed, effortName: effortName, ultra: ultra, compact: false)
-          selectRow(modelName: modelName, speed: speed, effortName: effortName, ultra: ultra, compact: true)
-        }
-      } else {
-        let bolt = Text(Image(icon: .bolt)).font(Typography.icon(14)).foregroundStyle(Palette.control)
-        let name = (speed != nil && providerName == nil) ? Text("\(modelName) \(bolt)") : modelName
-        if ultra {
-          name
-          ShimmerText(text: Text("Ultracode").fontWeight(.medium))
-            .lineLimit(1)
-            .layoutPriority(1)
-        } else if let effortName {
-          Text("\(name) \(Text(verbatim: effortName).foregroundStyle(Palette.threadMuted))")
+      AgentMark(agentId, size: 16).opacity(online ? 1 : 0.45)
+      if let role { Text("\(Text(verbatim: role).fontWeight(.medium).foregroundStyle(Palette.ink)) \u{00B7}") }
+      OriginLead(origin: title.origin, quiet: Palette.threadMuted) { whole in
+        if let speed, speed.isSelect {
+          if whole {
+            ViewThatFits(in: .horizontal) {
+              row(speed, effort: effortName, compact: false)
+              row(speed, effort: effortName, compact: true)
+            }
+          } else {
+            row(speed, effort: nil, compact: true)
+          }
         } else {
-          name
+          row(effort: whole ? effortName : nil)
         }
       }
       Image(icon: .chevronDown).font(Typography.icon(14)).foregroundStyle(Palette.threadFaint)
@@ -340,15 +317,29 @@ struct ModelChipLabel: View {
     .lineLimit(1)
   }
 
-  @ViewBuilder
-  private func selectRow(
-    modelName: Text, speed: ActiveSpeed, effortName: String?, ultra: Bool, compact: Bool
-  ) -> some View {
+  private var model: Text { Text(verbatim: title.name).fontWeight(.medium).foregroundStyle(Palette.ink) }
+
+  @ViewBuilder private func row(effort: String?) -> some View {
+    let bolt = Text(Image(icon: .bolt)).font(Typography.icon(14)).foregroundStyle(Palette.control)
+    let name = speed == nil ? model : Text("\(model) \(bolt)")
+    if ultra {
+      HStack(spacing: 6) {
+        name
+        ShimmerText(text: Text("Ultracode").fontWeight(.medium)).lineLimit(1).layoutPriority(1)
+      }
+    } else if let effort {
+      Text("\(name) \(Text(verbatim: effort).foregroundStyle(Palette.threadMuted))")
+    } else {
+      name
+    }
+  }
+
+  private func row(_ speed: ActiveSpeed, effort: String?, compact: Bool) -> some View {
     HStack(spacing: 5) {
       if compact {
-        modelName.lineLimit(1)
+        model.lineLimit(1)
       } else {
-        modelName.fixedSize()
+        model.fixedSize()
       }
       SpeedBadge(speed: speed, compact: compact)
       if ultra {
@@ -356,8 +347,8 @@ struct ModelChipLabel: View {
           .lineLimit(1)
           .fixedSize(horizontal: !compact, vertical: false)
           .layoutPriority(1)
-      } else if let effortName {
-        let label = Text(verbatim: effortName).foregroundStyle(Palette.threadMuted)
+      } else if let effort {
+        let label = Text(verbatim: effort).foregroundStyle(Palette.threadMuted)
         if compact {
           label.lineLimit(1)
         } else {
@@ -410,34 +401,5 @@ enum ComposerOptions {
 
   static func ultracodeOn(_ options: [ConfigOption]) -> Bool {
     ultracode(options)?.isBooleanOn == true
-  }
-
-  static func activeSpeed(_ options: [ConfigOption]) -> ActiveSpeed? {
-    options.activeSpeed
-  }
-
-  static func fastOn(_ options: [ConfigOption]) -> Bool {
-    options.activeSpeed != nil
-  }
-
-  /// The model button's VoiceOver label, naming the active provider, speed tier, and effort level while shown.
-  static func modelLabel(
-    _ options: [ConfigOption],
-    fallback: String,
-    providerName: String? = nil,
-    modelOverride: String? = nil,
-    hideOfficialModel: Bool = false
-  ) -> Text {
-    let suppressOfficial = hideOfficialModel && modelOverride == nil
-    let model =
-      modelOverride ?? (suppressOfficial ? nil : options.first { $0.category == .model }?.valueName) ?? fallback
-    let speed = (!suppressOfficial && providerName == nil) ? options.activeSpeed?.label : nil
-    let effort =
-      (suppressOfficial || ultracodeOn(options))
-      ? nil
-      : options.first { $0.category == .thoughtLevel && !$0.isBoolean }?.shownEffortName
-    let details = [model, providerName, speed, effort].compactMap { $0?.isEmpty == false ? $0 : nil }
-      .joined(separator: ", ")
-    return Text("Model, \(details)")
   }
 }

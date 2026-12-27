@@ -2,9 +2,16 @@ import Foundation
 import Observation
 
 extension QueuedPrompt {
+  /// True while this item is a local optimistic placeholder awaiting the host's `itemId`.
+  public var isOptimisticPending: Bool {
+    PendingQueuedPrompt.isOptimistic(id: id)
+  }
+
   /// 判断该队列条目是否为可立即发送（Send now / steer）的消息。
-  /// 子会话完成回报（`from.ended`）、Kettu 内部提醒（`kettu`）、卡片审批回复（`approval`）与空内容条目均排除在外。
+  /// 尚未拿到主机 `itemId` 的本地乐观占位、子会话完成回报（`from.ended`）、Kettu 内部提醒（`kettu`）、
+  /// 卡片审批回复（`approval`）与空内容条目均排除在外。
   public var isSendable: Bool {
+    if isOptimisticPending { return false }
     if from?.ended != nil { return false }
     if kettu == true || approval == true { return false }
     return !content.isEmpty
@@ -50,7 +57,7 @@ extension QueuedPrompt {
       if !summary.isEmpty { return .text(summary) }
       if comments.count > 0 { return .comments(comments.count) }
     }
-    let collapsed = Self.collapseSingleLine(content.plainText)
+    let collapsed = Self.collapseSingleLine(SessionMentions.visibleText(content.plainText))
     if !collapsed.isEmpty { return .text(collapsed) }
     let count = attachmentCount
     if count > 0 { return .attachments(count) }

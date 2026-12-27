@@ -93,15 +93,29 @@
 			membershipExceptions = (
 				Common/DotMatrix.swift,
 				Common/StatusMarks.swift,
+				Intents/IntentChoices.swift,
+				Surfaces/Cards/BotCards.swift,
+				Surfaces/Cards/CardSamples.swift,
+				Surfaces/Cards/Flipbook.swift,
+				Surfaces/Cards/LimitCards.swift,
+				Surfaces/Cards/LiveCards.swift,
+				Surfaces/Cards/LockCards.swift,
+				Surfaces/Cards/ProjectCards.swift,
+				Surfaces/Cards/SessionCards.swift,
+				Surfaces/Cards/SurfaceParts.swift,
 				Surfaces/RequestIntents.swift,
 				Tasks/TaskRing.swift,
 				Theme/AgentMark.swift,
 				Theme/AgentMarkArt.swift,
+				Theme/ExternalMarkArt.swift,
+				Theme/FoxMark.swift,
 				Theme/HostIcon.swift,
 				Theme/IconImage.swift,
 				Theme/IconNames.swift,
 				Theme/Icons.xcassets,
 				Theme/Palette.swift,
+				Theme/ProjectIconMark.swift,
+				Theme/Shadows.swift,
 				Theme/Typography.swift,
 				Theme/VectorShape.swift,
 			);
@@ -112,6 +126,7 @@
 			membershipExceptions = (
 				Theme/AgentMark.swift,
 				Theme/AgentMarkArt.swift,
+				Theme/ExternalMarkArt.swift,
 				Theme/HostIcon.swift,
 				Theme/IconImage.swift,
 				Theme/IconNames.swift,
@@ -483,7 +498,7 @@
 				);
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.123;
+				MARKETING_VERSION = 0.1.135;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -508,7 +523,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MARKETING_VERSION = 0.1.123;
+				MARKETING_VERSION = 0.1.135;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -520,7 +535,7 @@
 		A00000000000000000000015 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Ink AppIcon-Paper AppIcon-OrangeFlat AppIcon-InkSheets AppIcon-PaperSheets AppIcon-OrigamiKettu AppIcon-OrigamiWarm AppIcon-OrigamiOrange AppIcon-OrigamiInk AppIcon-OrigamiPaper AppIcon-OrigamiNight AppIcon-OrigamiSage AppIcon-OrigamiIndigo AppIcon-OrigamiRose";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Ink AppIcon-Paper AppIcon-OrangeFlat AppIcon-InkSheets AppIcon-PaperSheets AppIcon-OrigamiKettu AppIcon-OrigamiWarm AppIcon-OrigamiOrange AppIcon-OrigamiInk AppIcon-OrigamiPaper AppIcon-OrigamiNight AppIcon-OrigamiSage AppIcon-OrigamiIndigo AppIcon-OrigamiRose AppIcon-CurledWarm AppIcon-CurledNight AppIcon-CurledSnow AppIcon-CurledInk";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Kettu/Kettu.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -559,7 +574,7 @@
 		A00000000000000000000016 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Ink AppIcon-Paper AppIcon-OrangeFlat AppIcon-InkSheets AppIcon-PaperSheets AppIcon-OrigamiKettu AppIcon-OrigamiWarm AppIcon-OrigamiOrange AppIcon-OrigamiInk AppIcon-OrigamiPaper AppIcon-OrigamiNight AppIcon-OrigamiSage AppIcon-OrigamiIndigo AppIcon-OrigamiRose";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIcon-Ink AppIcon-Paper AppIcon-OrangeFlat AppIcon-InkSheets AppIcon-PaperSheets AppIcon-OrigamiKettu AppIcon-OrigamiWarm AppIcon-OrigamiOrange AppIcon-OrigamiInk AppIcon-OrigamiPaper AppIcon-OrigamiNight AppIcon-OrigamiSage AppIcon-OrigamiIndigo AppIcon-OrigamiRose AppIcon-CurledWarm AppIcon-CurledNight AppIcon-CurledSnow AppIcon-CurledInk";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Kettu/Kettu.entitlements;
 				CODE_SIGN_STYLE = Automatic;

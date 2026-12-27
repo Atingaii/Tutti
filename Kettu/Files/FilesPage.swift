@@ -178,39 +178,32 @@ struct FilesPage: View {
   // MARK: Parts
 
   private var moreMenu: some View {
-    Menu {
+    PopButton(items: {
+      var items: [PopItem] = []
       if !model.offline {
-        Button {
-          newItem = NewItemTarget(folder: "", isFolder: false)
-        } label: {
-          Label("New file", image: .fileAdd)
-        }
-        Button {
-          newItem = NewItemTarget(folder: "", isFolder: true)
-        } label: {
-          Label("New folder", image: .folderAdd)
-        }
-        Divider()
+        items = [
+          .row(String(localized: "New file"), icon: .fileAdd) { newItem = NewItemTarget(folder: "", isFolder: false) },
+          .row(String(localized: "New folder"), icon: .folderAdd) {
+            newItem = NewItemTarget(folder: "", isFolder: true)
+          },
+          .line,
+        ]
       }
-      Toggle(isOn: $model.showHidden) {
-        Label("Show hidden files", image: .eye)
-      }
-      // 恢复系统菜单原生的勾选样式，避免继承根视图 `.toggleStyle(.soft)` 导致拆分与禁用。
-      .toggleStyle(.automatic)
-      Toggle(isOn: $model.showIgnored) {
-        Label("Show ignored files", image: .eyeOff)
-      }
-      .toggleStyle(.automatic)
-      Button {
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { model.collapseAll() }
-      } label: {
-        Label("Collapse all", image: .shrink)
-      }
-      .disabled(model.expanded.isEmpty)
-    } label: {
-      Label("More", image: .more)
+      return items + [
+        .row(String(localized: "Show hidden files"), icon: .eye, on: model.showHidden, stays: true) {
+          model.showHidden.toggle()
+        },
+        .row(String(localized: "Show ignored files"), icon: .eyeOff, on: model.showIgnored, stays: true) {
+          model.showIgnored.toggle()
+        },
+        .row(String(localized: "Collapse all"), icon: .shrink, disabled: model.expanded.isEmpty) {
+          withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { model.collapseAll() }
+        },
+      ]
+    }) {
+      Image(icon: .more)
     }
-    .menuOrder(.fixed)
+    .accessibilityLabel("More")
   }
 
   private var filterField: some View {

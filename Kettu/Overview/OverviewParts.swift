@@ -12,7 +12,8 @@ enum InboxCopy {
   static func messageTagLabel(_ kind: AgentInboxKind) -> LocalizedStringResource {
     switch kind {
     case .handOff: LocalizedStringResource("Inbox message kind: Your turn", defaultValue: "Your turn")
-    case .defaultChosen: LocalizedStringResource("Inbox message kind: Picked a default", defaultValue: "Picked a default")
+    case .defaultChosen:
+      LocalizedStringResource("Inbox message kind: Picked a default", defaultValue: "Picked a default")
     case .report: LocalizedStringResource("Inbox message kind: Done", defaultValue: "Done")
     case .failed: LocalizedStringResource("Inbox message kind: Failed", defaultValue: "Failed")
     }
@@ -45,7 +46,9 @@ enum InboxCopy {
     case .decision:
       return (String(localized: "Decision"), .wait)
     case .questions:
-      return (String(localized: LocalizedStringResource("Inbox request kind: Question", defaultValue: "Question")), .wait)
+      return (
+        String(localized: LocalizedStringResource("Inbox request kind: Question", defaultValue: "Question")), .wait
+      )
     case .plan:
       return (String(localized: "Plan"), .wait)
     case .settings:
@@ -56,6 +59,8 @@ enum InboxCopy {
       return (String(localized: "Device"), .wait)
     case .projectMcp, .mcpChange, .mcpAsk:
       return ("MCP", .wait)
+    case .extensionChange(let e):
+      return (e.kindName, .wait)
     case .botChange, .botTargetAccess, .botSshAccess:
       return (String(localized: "Bot"), .wait)
     case .sshAccess, .sshExec, .sshRollout:
@@ -67,7 +72,7 @@ enum InboxCopy {
     case .memory:
       return (String(localized: "Memory"), .wait)
     case .control:
-      return (String(localized: "Control"), .wait)
+      return (String(localized: LocalizedStringResource("Remote control: Control", defaultValue: "Control")), .wait)
     case .hostRequest(let e):
       switch e.subject {
       case .site: return (String(localized: "Browser"), .wait)
@@ -101,11 +106,8 @@ enum InboxCopy {
     }
     switch ask {
     case .permission(let tool):
-      if tool.toolKind == .execute {
-        return InboxRequestFormatter.commandTitle(tool.rawInput ?? tool.title)
-      }
-      if !tool.title.isEmpty { return tool.title }
-      return PermissionSubject.of(tool, folder: item.folder)
+      if tool.toolKind == .execute { return AskedSubject(tool, folder: item.folder).line }
+      return tool.askedLine(folder: item.folder)
     case .decision(let entry):
       return entry.title.isEmpty ? String(localized: "Decision") : entry.title
     case .questions(let tool):
@@ -130,11 +132,11 @@ enum InboxCopy {
     case .botChange(let e):
       return e.bot.name
     case .botTargetAccess(let e):
-      return e.requestedProjectName ?? e.hostName
+      return e.handoff?.name ?? e.requestedProjectName ?? e.hostName
     case .botSshAccess(let e):
       return e.alias.isEmpty ? e.endpoint : e.alias
     case .sshExec(let e):
-      return InboxRequestFormatter.commandTitle(e.command)
+      return AskedSubject(command: e.command).line
     case .routineChange(let e):
       return e.routine.name
     default:
@@ -306,70 +308,6 @@ struct InboxAgentMark: View {
       }
     }
     .opacity(dimmed ? 0.85 : 1)
-  }
-}
-
-/// Hairline inset row separator matching `.ix-row + .ix-row::before` (`left: 64px`).
-struct InboxRowDivider: View {
-  var leading: CGFloat = 64
-
-  var body: some View {
-    Rectangle()
-      .fill(Palette.line)
-      .frame(height: 0.5)
-      .padding(.leading, leading)
-  }
-}
-
-/// Floating Liquid Glass **Running now** pill centered at the bottom of the Inbox page (`.ix-rn`).
-struct InboxRunningNowPill: View {
-  let runningCount: Int
-  let needsYouCount: Int
-  let live: Bool
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: 9) {
-        DotMatrix(size: 15, tint: Palette.fox, live: live)
-        if runningCount > 0 {
-          Text("\(runningCount) running")
-            .foregroundStyle(Palette.ink)
-            .monospacedDigit()
-            .fixedSize(horizontal: true, vertical: false)
-        }
-        if runningCount > 0 && needsYouCount > 0 {
-          Text(verbatim: "·")
-            .foregroundStyle(Palette.faint)
-            .fixedSize()
-        }
-        if needsYouCount > 0 {
-          HStack(spacing: 6) {
-            Circle()
-              .fill(Palette.attDot)
-              .frame(width: 7, height: 7)
-            Text("\(needsYouCount) need you")
-              .foregroundStyle(Palette.att)
-              .monospacedDigit()
-              .fixedSize(horizontal: true, vertical: false)
-          }
-          .fixedSize(horizontal: true, vertical: false)
-        }
-        Image(icon: .chevronUp)
-          .font(Typography.icon(15, .medium))
-          .foregroundStyle(Palette.faint)
-          .padding(.leading, 2)
-      }
-      .font(Typography.scaled(15, .medium, relativeTo: .subheadline))
-      .lineLimit(1)
-      .padding(.leading, 14)
-      .padding(.trailing, 16)
-      .frame(height: 50)
-      .contentShape(Capsule())
-      .kettuGlass(in: Capsule(), interactive: true)
-    }
-    .buttonStyle(PressScale(scale: 0.97))
-    .accessibilityLabel(Text("Running now"))
   }
 }
 

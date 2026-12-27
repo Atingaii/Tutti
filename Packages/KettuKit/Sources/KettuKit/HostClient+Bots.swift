@@ -2,7 +2,7 @@ import Foundation
 
 extension HostRequestError {
   /// 当连接的宿主机早于对应 Bot RPC 方法时为 true。
-  var isMethodUnavailable: Bool {
+  public var isMethodUnavailable: Bool {
     code == "unknown_method" || code == "method_not_found"
   }
 }
@@ -18,6 +18,28 @@ extension HostClient {
     } catch let error as HostRequestError where error.isMethodUnavailable {
       return .empty
     }
+  }
+
+  /// Reads per-Bot pin state kept beside the Bots' definitions (`bots.groups`).
+  /// Older hosts without `bots.groups` return an empty state.
+  public func botGroups() async throws -> BotGroupsState {
+    do {
+      return try await call("bots.groups")
+    } catch let error as HostRequestError where error.isMethodUnavailable {
+      return BotGroupsState()
+    }
+  }
+
+  /// Pins or unpins a Bot on its host (`bots.pin`). Refused locally when `sidebarPins` is false.
+  public func pinBot(
+    _ botId: String,
+    pinned: Bool,
+    scope: PinScope? = nil,
+    sidebarPins: Bool
+  ) async throws {
+    let params = try PinWireParams.botPin(
+      botId: botId, pinned: pinned, scope: scope, sidebarPins: sidebarPins)
+    try await send("bots.pin", .object(params))
   }
 
   /// 读取单个 Bot 的最新完整视图（`bots.get`）。
@@ -136,7 +158,8 @@ extension HostClient {
 
   /// 向指定 Bot 对话发送消息；首条消息可选指定启动 Agent、模型与推理强度（`bots.sendChat`）。
   public func sendBotChat(
-    botId: String, chatId: String, text: String, content: [UserContent]? = nil, start: BotChatStart? = nil
+    botId: String, chatId: String, text: String, content: [UserContent]? = nil, start: BotChatStart? = nil,
+    requestId: String? = nil
   ) async throws -> BotSendMainResult {
     var params: JSONObject = [
       "botId": .string(botId),
@@ -145,6 +168,8 @@ extension HostClient {
     ]
     if let content { params["content"] = try JSONValue(encoding: content) }
     if let start { params["start"] = try JSONValue(encoding: start) }
+    // The message's own id: the host runs one sent again with it once.
+    if let requestId { params["requestId"] = .string(requestId) }
     return try await call("bots.sendChat", .object(params))
   }
 
@@ -247,10 +272,15 @@ extension HostClient {
     return try await call("bots.uploadAvatar", .object(params))
   }
 
-  /// 读取自定义上传的 Bot 头像数据 URL（`bots.readAvatar`）。
-  public func readBotAvatar(_ botId: String) async throws -> String? {
+  /// Reads a custom uploaded or installed pack Bot avatar asset data URL (`bots.readAvatar`).
+  /// Pass `file` to request a specific state file of a `kind: "pack"` avatar; omit for the primary file.
+  public func readBotAvatar(_ botId: String, file: String? = nil) async throws -> String? {
+    var params: JSONObject = ["botId": .string(botId)]
+    if let file, !file.isEmpty {
+      params["file"] = .string(file)
+    }
     do {
-      let result = try await channel.request("bots.readAvatar", ["botId": .string(botId)])
+      let result = try await channel.request("bots.readAvatar", .object(params))
       if result == .null { return nil }
       return result["dataUrl"]?.stringValue
     } catch let error as HostRequestError where error.isMethodUnavailable {
@@ -275,15 +305,15 @@ extension HostClient {
     try await call("bots.cancelRequest", ["requestId": .string(requestId)])
   }
 
-  /// 对交付卡片执行用户操作：push_pr / merge / discard / hold / continue（`bots.deliveryAction`）。
-  public func botDeliveryAction(requestId: String, action: BotDeliveryAction) async throws -> BotRequest {
-    try await call(
-      "bots.deliveryAction",
-      [
-        "requestId": .string(requestId),
-        "action": .string(action.rawValue),
-      ]
-    )
+  /// The user's answer on a delivery card (`bots.deliveryAction`). `inspected` is what they were
+  /// shown before a discard that loses work: refused with `conflict` when it changed since. Without
+  /// it, a host that knows of such work keeps the worktree while it holds any.
+  public func botDeliveryAction(
+    requestId: String, action: BotDeliveryAction, inspected: WorktreeInspection? = nil
+  ) async throws -> BotRequest {
+    var params: JSONObject = ["requestId": .string(requestId), "action": .string(action.rawValue)]
+    if let inspected { params["expected"] = inspected.expected }
+    return try await call("bots.deliveryAction", .object(params))
   }
 
   /// 将等待离线电脑的任务改派到另一台电脑（`hostId == nil` 表示本机，`bots.moveRequest`）。
@@ -331,6 +361,14 @@ extension HostClient {
   /// 停止指定只读工作会话并将其完整对话复制为当前用户的普通项目会话（`bots.copyAsMySession`）。
   public func copyBotWorkAsMySession(_ sessionId: String) async throws -> BotCopiedSessionResult {
     try await call("bots.copyAsMySession", ["sessionId": .string(sessionId)])
+  }
+
+  /// Shows a Bot's work session under its project, or with its Bot alone
+  /// (`sessions.setBotWorkVisibility`).
+  public func setBotWorkVisibility(_ sessionId: String, _ visibility: BotWorkVisibility) async throws {
+    _ = try await channel.request(
+      "sessions.setBotWorkVisibility",
+      ["sessionId": .string(sessionId), "visibility": .string(visibility.rawValue)])
   }
 
   /// 兼容旧主机：将单个 Bot 工作会话直接剥离为普通用户项目会话（`bots.detachSession`）。

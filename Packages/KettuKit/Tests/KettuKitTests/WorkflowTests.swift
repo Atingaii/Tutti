@@ -132,6 +132,55 @@ private func session(origin: String, task: JSONValue? = nil) -> JSONValue {
   return .object(json)
 }
 
+private enum WorkflowFixtureError: Error { case missingRound }
+
+// A card as `SuggestionService.view` sends it: `pace` and `paceReason` only for a record that has
+// them, and no `device` until a paired device answered.
+private func suggestionFields(answer: JSONValue = ["kind": "waiting"]) -> JSONObject {
+  [
+    "id": "wfs-abcdefgh2345", "sessionId": "s-parent", "purpose": "start",
+    "source": ["kind": "library", "workflowId": "feature-development"], "workflow": workflow,
+    "hash": "abc123", "approves": false, "task": "Add an export shortcut.", "title": nil, "agentId": "codex",
+    "tools": [
+      [
+        "kind": "mcp", "ref": "github", "title": "github", "description": nil, "server": nil, "skill": nil,
+        "setup": "none",
+      ]
+    ],
+    "facts": ["pastMs": nil, "runs": 0, "worktree": true], "answer": answer, "createdAt": 1_000,
+  ]
+}
+
+@Suite struct WorkflowSuggestionDecoding {
+  @Test func readsACardWithoutAPaceFromTheListAndItsEvent() async throws {
+    let channel = RecordingChannel(["workflows.suggestions": [.object(suggestionFields())]])
+    let listed = try await HostClient(channel: channel).workflowSuggestions("s-parent")
+    #expect(listed.map(\.id) == ["wfs-abcdefgh2345"])
+    #expect(listed.first?.pace == nil && listed.first?.paceReason == nil && listed.first?.answer == .waiting)
+    let event = WorkflowSuggestion(
+      event: ["type": "workflows.suggestion", "suggestion": .object(suggestionFields())])
+    #expect(event == listed.first)
+  }
+
+  @Test func readsThePaceAnOlderHostSends() throws {
+    var fields = suggestionFields()
+    fields["pace"] = "thorough"
+    fields["paceReason"] = "It touches sign-in."
+    let card: WorkflowSuggestion = try JSONValue.object(fields).decode()
+    #expect(card.pace == .thorough && card.paceReason == "It touches sign-in.")
+  }
+
+  @Test(
+    arguments: [
+      ["kind": "superseded", "replacedBy": "wfs-bcdefgha3456", "at": 2_000],
+      ["kind": "revoked", "by": "agent", "reason": "The task changed.", "at": 2_000],
+    ] as [JSONValue])
+  func aWithdrawnCardReadsButNoLongerWaits(_ answer: JSONValue) throws {
+    let card: WorkflowSuggestion = try JSONValue.object(suggestionFields(answer: answer)).decode()
+    #expect(card.answer == .unknown)
+  }
+}
+
 @Suite struct WorkflowDecoding {
   @Test func readsATaskWithItsRoundsWaitingStepsAndNeeds() throws {
     let task: TaskView = try taskView().decode()
@@ -143,8 +192,67 @@ private func session(origin: String, task: JSONValue? = nil) -> JSONValue {
     #expect(task.rounds[1].sentBack?.count == 1 && task.rounds[0].document?.version == 2)
     #expect(task.waiting[0].blocked == .limit(agentId: "codex", resetsAt: 9_000))
     // A need a newer host adds reads as unknown instead of failing the task.
-    #expect(task.needs == [.asking(stepId: "build", roundId: "r2", sessionId: "s-build"), .unknown])
+    #expect(task.needs == [.asking(stepId: "build", roundId: "r2", sessionId: "s-build", question: nil), .unknown])
     #expect(task.from?.sessionId == "s-parent")
+  }
+
+  @Test func readsATaskFromAHostThatOmitsPace() throws {
+    guard case .object(var fields) = taskView() else { return }
+    fields["pace"] = nil
+    fields["paceReason"] = nil
+    let task: TaskView = try JSONValue.object(fields).decode()
+    #expect(task.pace == nil && task.paceReason == nil && task.title == "Export shortcut")
+  }
+
+  @Test func readsTheCircuitBreakersNeedAndAStepsHandedFiles() throws {
+    guard case .object(var fields) = taskView(), case .array(var rounds)? = fields["rounds"],
+      case .object(var round) = rounds[0]
+    else { return }
+    round["deliverables"] = [
+      ["kind": "file", "title": "Coverage", "detail": nil, "path": "/tmp/coverage.csv"],
+      ["kind": "something_new"],
+    ]
+    rounds[0] = .object(round)
+    fields["rounds"] = .array(rounds)
+    fields["needs"] = [["kind": "circuit_breaker", "stepId": "build", "reason": "max_rounds"]]
+    let task: TaskView = try JSONValue.object(fields).decode()
+    #expect(task.needs == [.paused(stepId: "build", limit: nil)])
+    #expect(task.rounds[0].handedFiles == [.file(title: "Coverage", detail: nil, path: "/tmp/coverage.csv")])
+    #expect(task.rounds(leadingTo: "build").map(\.id) == ["r1"])
+    #expect(task.rounds(leadingTo: "plan").isEmpty)
+  }
+
+  /// Fields the page can do without, left out or null as a later host may, as `pace` was.
+  @Test(arguments: ["pins", "notes", "arrows", "waiting", "workflowHash", "locales", "description", "asking"])
+  func readsATaskWithoutAFieldThePageCanDoWithout(field: String) throws {
+    guard case .object(var fields) = taskView() else { return }
+    for absent in [JSONValue?.none, JSONValue.null] {
+      switch field {
+      case "locales", "description":
+        guard case .object(var flow)? = fields["workflow"] else { return }
+        flow[field] = absent
+        fields["workflow"] = .object(flow)
+      case "asking":
+        guard case .array(var rounds)? = fields["rounds"], case .object(var round) = rounds[0] else { return }
+        round[field] = absent
+        rounds[0] = .object(round)
+        fields["rounds"] = .array(rounds)
+      default: fields[field] = absent
+      }
+      let task: TaskView = try JSONValue.object(fields).decode()
+      #expect(task.title == "Export shortcut" && task.rounds.count == 2)
+    }
+  }
+
+  @Test func leavesOutANeedOrWaitingStepItCannotReadAndKeepsTheRest() throws {
+    guard case .object(var fields) = taskView() else { return }
+    fields["needs"] = [
+      ["kind": "review", "stepId": "build"],
+      ["kind": "person", "stepId": "build", "roundId": "r2"],
+    ]
+    fields["waiting"] = [["stepId": "review"]]
+    let task: TaskView = try JSONValue.object(fields).decode()
+    #expect(task.needs == [.person(stepId: "build", roundId: "r2")] && task.waiting.isEmpty)
   }
 
   @Test func tellsArrowsBackFromArrowsForward() throws {
@@ -318,6 +426,76 @@ private func session(origin: String, task: JSONValue? = nil) -> JSONValue {
     #expect(channel.requests[1].params == ["autoPick": ["codex": nil, "claude-code": true]])
   }
 
+  /// A `you_review` step that hands in a note reaches review with no document, files or links.
+  private func noteOnlyReview(note: JSONValue) throws -> TaskView {
+    var view = try #require(taskView().objectValue)
+    guard case .array(var rounds)? = view["rounds"], var round = rounds[1].objectValue else {
+      throw WorkflowFixtureError.missingRound
+    }
+    round["state"] = "reviewing"
+    round["endedAt"] = 4_000
+    round["outcome"] = "Built"
+    round["note"] = note
+    round["document"] = nil
+    round["deliverables"] = []
+    round["asking"] = false
+    round["sentBack"] = nil
+    rounds[1] = .object(round)
+    view["rounds"] = .array(rounds)
+    view["needs"] = [["kind": "review", "stepId": "build", "roundId": "r2"]]
+    return try JSONValue.object(view).decode()
+  }
+
+  @Test func readsTheWorktreesAnEndedTaskKept() throws {
+    guard case .object(var fields) = taskView() else { return }
+    #expect(try JSONValue.object(fields).decode(as: TaskView.self).keptWorktrees == nil)
+    let holds: JSONValue = [
+      ["repo": "/p", "path": "/w/2", "why": "uncommitted", "count": 3],
+      ["repo": "/q", "path": "/w/2/q", "why": "failed", "message": "locked"],
+    ]
+    fields["keptWorktrees"] = [
+      ["lane": "l2", "path": "/w/2", "branch": "kettu/x-2", "holds": holds],
+      [
+        "lane": "l3", "path": "/w/3", "branch": "kettu/x-3", "holds": [["repo": "/p", "path": "/w/3", "why": "later"]],
+      ],
+      ["lane": "l4"],
+    ]
+    let kept = try JSONValue.object(fields).decode(as: TaskView.self).keptWorktrees
+    // One it cannot read is left out rather than failing the page, and a reason it does not know
+    // counts as one that could not be checked.
+    #expect(kept?.map(\.lane) == ["l2", "l3"])
+    #expect(kept?.first?.holds.map(\.why) == [.uncommitted, .failed])
+    #expect(kept?.first?.holds.first?.count == 3 && kept?.first?.isUnchecked == false)
+    #expect(kept?.last?.isUnchecked == true)
+  }
+
+  @Test func readsANoteOnlyRoundWaitingForReview() throws {
+    let withNote = try noteOnlyReview(note: "Shipped the shortcut; nothing else to attach.")
+    #expect(withNote.needs == [.review(stepId: "build", roundId: "r2")])
+    #expect(withNote.rounds[1].isNoteOnlyReview)
+    #expect(withNote.rounds[1].note == "Shipped the shortcut; nothing else to attach.")
+    // Without a note the round still waits for the person.
+    let bare = try noteOnlyReview(note: nil)
+    #expect(bare.needs == [.review(stepId: "build", roundId: "r2")])
+    #expect(bare.rounds[1].note == nil && bare.rounds[1].document == nil)
+    // An artifact-backed round keeps its document.
+    let documented: TaskView = try taskView().decode()
+    #expect(documented.rounds[0].document?.artifactId == "art_1" && !documented.rounds[0].isNoteOnlyReview)
+    #expect(!documented.rounds[1].isNoteOnlyReview)
+  }
+
+  @Test func reviewsANoteOnlyRoundWithoutADocument() async throws {
+    let channel = RecordingChannel(["tasks.review": taskView()])
+    let client = HostClient(channel: channel)
+    _ = try await client.reviewRound(taskId: "t-1", roundId: "r2", approve: true, note: nil)
+    _ = try await client.reviewRound(taskId: "t-1", roundId: "r2", approve: false, note: "Add the empty case.")
+    #expect(channel.requests[0].params == ["taskId": "t-1", "roundId": "r2", "approve": true])
+    #expect(
+      channel.requests[1].params == [
+        "taskId": "t-1", "roundId": "r2", "approve": false, "note": "Add the empty case.",
+      ])
+  }
+
   @Test func leavesOutANoteNotWritten() async throws {
     let channel = RecordingChannel(["tasks.review": taskView()])
     _ = try await HostClient(channel: channel).reviewRound(taskId: "t-1", roundId: "r1", approve: true, note: nil)
@@ -361,5 +539,305 @@ private func session(origin: String, task: JSONValue? = nil) -> JSONValue {
     #expect(channel.requests.first?.method == "workflows.setEnabled")
     #expect(channel.requests.first?.params == ["workflowId": "feature-development", "enabled": false])
     #expect(updated.enabled == false && !updated.isEnabled && !updated.usable)
+  }
+}
+
+@Suite struct WorkflowUsabilityAndSelection {
+  private func makeEntry(
+    id: String,
+    source: String = "user",
+    approval: String = "approved",
+    enabled: Bool? = true,
+    readable: Bool = true,
+    problems: [JSONValue] = []
+  ) throws -> WorkflowEntry {
+    var json: JSONObject = [
+      "id": .string(id), "source": .string(source), "workflow": readable ? workflow : .null,
+      "name": .string(id), "problems": .array(problems), "approval": .string(approval),
+      "hash": .string("hash-\(id)"), "origin": .null, "file": .string("/Users/me/.kettu/workflows/\(id).yaml"),
+      "addedAt": 10, "pins": [:],
+    ]
+    if let enabled { json["enabled"] = .bool(enabled) }
+    return try JSONValue.object(json).decode()
+  }
+
+  private func isolatedDefaults() -> (defaults: UserDefaults, suite: String) {
+    let suite = "KettuKitTests.WorkflowChoice.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    return (defaults, suite)
+  }
+
+  @Test func blockMatchesUsableForEnabledEntriesAndUnknownApproval() throws {
+    let official = try makeEntry(id: "official", source: "official", approval: "official", enabled: true)
+    let legacyApproved = try makeEntry(id: "legacy", approval: "approved", enabled: nil)
+    let disabled = try makeEntry(id: "disabled", source: "official", approval: "official", enabled: false)
+    let pending = try makeEntry(id: "pending", approval: "pending", enabled: true)
+    let changed = try makeEntry(id: "changed", approval: "changed", enabled: true)
+    let unknownApproval = try makeEntry(id: "future", approval: "quarantined", enabled: true)
+    let unreadable = try makeEntry(id: "unreadable", approval: "approved", enabled: true, readable: false)
+    let problematic = try makeEntry(
+      id: "problematic", approval: "approved", enabled: true,
+      problems: [["at": "steps[0]", "message": "Invalid step"]])
+
+    #expect(official.usable && official.block == nil)
+    #expect(legacyApproved.isEnabled && legacyApproved.usable && legacyApproved.block == nil)
+    #expect(!disabled.isEnabled && !disabled.usable && disabled.block == nil)
+    #expect(!pending.usable && pending.block == .pending && pending.block?.waits == true)
+    #expect(!changed.usable && changed.block == .changed && changed.block?.waits == true)
+    #expect(
+      unknownApproval.approval == .unknown && !unknownApproval.usable
+        && unknownApproval.block == .unavailable && unknownApproval.block?.waits == false)
+    #expect(!unreadable.usable && unreadable.block == .unreadable && unreadable.block?.waits == false)
+    #expect(!problematic.usable && problematic.block == .problems && problematic.block?.waits == false)
+
+    for entry in [official, legacyApproved, disabled, pending, changed, unknownApproval, unreadable, problematic] {
+      #expect(entry.usable == (entry.isEnabled && entry.block == nil))
+    }
+  }
+
+  @Test func menuFilteringHidesDisabledAndKeepsEnabledBlockedRows() throws {
+    let entries = try [
+      makeEntry(id: "disabled-official", source: "official", approval: "official", enabled: false),
+      makeEntry(id: "unknown-approval", approval: "revoked", enabled: true),
+      makeEntry(id: "pending-wf", approval: "pending", enabled: true),
+      makeEntry(id: "disabled-pending", approval: "pending", enabled: false),
+      makeEntry(id: "usable-official", source: "official", approval: "official", enabled: true),
+      makeEntry(id: "usable-approved", approval: "approved", enabled: nil),
+    ]
+
+    #expect(
+      WorkflowMenu.entries(from: entries).map(\.id) == [
+        "unknown-approval", "pending-wf", "usable-official", "usable-approved",
+      ])
+    #expect(WorkflowMenu.usableEntries(from: entries).map(\.id) == ["usable-official", "usable-approved"])
+  }
+
+  @Test func defaultSelectionSkipsDisabledAndUnapprovedOrUnknownEntries() throws {
+    let entries = try [
+      makeEntry(id: "disabled-first", source: "official", approval: "official", enabled: false),
+      makeEntry(id: "unknown-second", approval: "future_state", enabled: true),
+      makeEntry(id: "pending-third", approval: "pending", enabled: true),
+      makeEntry(id: "changed-fourth", approval: "changed", enabled: true),
+      makeEntry(id: "unreadable-fifth", approval: "approved", enabled: true, readable: false),
+      makeEntry(
+        id: "problem-sixth", approval: "approved", enabled: true,
+        problems: [["at": "steps", "message": "Empty"]]),
+      makeEntry(id: "usable-seventh", approval: "approved", enabled: true),
+    ]
+
+    #expect(WorkflowMenu.defaultEntry(in: entries)?.id == "usable-seventh")
+    #expect(WorkflowMenu.resolve(rememberedId: nil, in: entries)?.entry.id == "usable-seventh")
+    #expect(WorkflowMenu.resolve(rememberedId: "disabled-first", in: entries)?.entry.id == "usable-seventh")
+    #expect(WorkflowMenu.resolve(rememberedId: "unknown-second", in: entries)?.entry.id == "usable-seventh")
+
+    let unusableOnly = Array(entries.dropLast())
+    #expect(WorkflowMenu.defaultEntry(in: unusableOnly) == nil)
+    #expect(WorkflowMenu.resolve(rememberedId: "disabled-first", in: unusableOnly) == nil)
+  }
+
+  @Test func chooseUsableRejectsUnusableWorkflowsAndAcceptsChatOrUsable() throws {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let entries = try [
+      makeEntry(id: "disabled", source: "official", approval: "official", enabled: false),
+      makeEntry(id: "unknown", approval: "future_state", enabled: true),
+      makeEntry(id: "pending", approval: "pending", enabled: true),
+      makeEntry(id: "usable", approval: "approved", enabled: true),
+    ]
+
+    var choice = WorkflowChoice(defaults: defaults)
+    let acceptedDisabled = choice.chooseUsable("disabled", host: "h1", project: "/p1", entries: entries)
+    let acceptedUnknown = choice.chooseUsable("unknown", host: "h1", project: "/p1", entries: entries)
+    let acceptedPending = choice.chooseUsable("pending", host: "h1", project: "/p1", entries: entries)
+    let acceptedMissing = choice.chooseUsable("missing", host: "h1", project: "/p1", entries: entries)
+    #expect(!acceptedDisabled && !acceptedUnknown && !acceptedPending && !acceptedMissing)
+    #expect(choice.chosen(host: "h1", project: "/p1") == nil)
+
+    let acceptedUsable = choice.chooseUsable("usable", host: "h1", project: "/p1", entries: entries)
+    #expect(acceptedUsable)
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p1") == "usable")
+
+    let acceptedChat = choice.chooseUsable(nil, host: "h1", project: "/p1", entries: entries)
+    #expect(acceptedChat)
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p1") == nil)
+  }
+
+  @Test func selectForWorkflowModeRecoversStaleDisabledAndUnknownChoices() throws {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let disabled = try makeEntry(id: "wf-disabled", source: "official", approval: "official", enabled: false)
+    let unknown = try makeEntry(id: "wf-unknown", approval: "held", enabled: true)
+    let usable = try makeEntry(id: "wf-usable", approval: "approved", enabled: true)
+
+    // Fresh project skips disabled and unknown entries when selecting a default workflow.
+    var choice = WorkflowChoice(defaults: defaults)
+    let picked = choice.selectForWorkflowMode(host: "h1", project: "/p1", entries: [disabled, unknown, usable])
+    #expect(picked?.id == "wf-usable")
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p1") == "wf-usable")
+
+    // Previously persisted choice becoming disabled falls back and updates persistence.
+    choice.choose("wf-disabled", host: "h1", project: "/p2")
+    let recovered = choice.selectForWorkflowMode(host: "h1", project: "/p2", entries: [disabled, unknown, usable])
+    #expect(recovered?.id == "wf-usable")
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p2") == "wf-usable")
+
+    // Previously persisted choice with unknown approval and no usable fallback is cleared.
+    choice.choose("wf-unknown", host: "h1", project: "/p3")
+    let none = choice.selectForWorkflowMode(
+      host: "h1", project: "/p3", entries: [disabled, unknown], loaded: true, error: nil)
+    #expect(none == nil)
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p3") == nil)
+
+    // Before the library loads or after an empty fetch error, a persisted choice is not wiped.
+    choice.choose("wf-usable", host: "h1", project: "/p4")
+    let beforeLoad = choice.selectForWorkflowMode(host: "h1", project: "/p4", entries: [], loaded: false)
+    #expect(beforeLoad == nil)
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p4") == "wf-usable")
+    let onError = choice.selectForWorkflowMode(
+      host: "h1", project: "/p4", entries: [], loaded: true, error: "offline")
+    #expect(onError == nil)
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p4") == "wf-usable")
+  }
+
+  @Test func reconcileRecoversPersistedWorkflowAcrossLibraryUpdates() throws {
+    let (defaults, suite) = isolatedDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    var choice = WorkflowChoice(defaults: defaults)
+    choice.choose("wf-a", host: "h1", project: "/p1")
+    choice.choose("wf-other", host: "h1", project: "/p2")
+
+    // Not loaded yet: keep persisted choice untouched.
+    let whileLoading = choice.reconcile(host: "h1", project: "/p1", entries: [], loaded: false)
+    #expect(whileLoading == "wf-a")
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p1") == "wf-a")
+
+    // Transient error with empty entries: keep persisted choice untouched.
+    let onError = choice.reconcile(host: "h1", project: "/p1", entries: [], loaded: true, error: "timeout")
+    #expect(onError == "wf-a")
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p1") == "wf-a")
+
+    // wf-a gets disabled on host: recover to usable wf-b without touching /p2.
+    let disabledA = try makeEntry(id: "wf-a", approval: "approved", enabled: false)
+    let usableB = try makeEntry(id: "wf-b", approval: "approved", enabled: true)
+    let recovered = choice.reconcile(host: "h1", project: "/p1", entries: [disabledA, usableB], loaded: true)
+    #expect(recovered == "wf-b")
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p1") == "wf-b")
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p2") == "wf-other")
+
+    // wf-b later transitions to an unknown approval state with no usable fallback: clear stale choice.
+    let unknownB = try makeEntry(id: "wf-b", approval: "suspended", enabled: true)
+    let cleared = choice.reconcile(host: "h1", project: "/p1", entries: [disabledA, unknownB], loaded: true)
+    #expect(cleared == nil)
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p1") == nil)
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p2") == "wf-other")
+
+    // A project with no persisted choice stays nil (Chat mode).
+    let chatProject = choice.reconcile(host: "h1", project: "/p3", entries: [usableB], loaded: true)
+    #expect(chatProject == nil)
+    #expect(WorkflowChoice(defaults: defaults).chosen(host: "h1", project: "/p3") == nil)
+  }
+}
+
+@Suite struct TaskRecoveries {
+  private func need(_ fields: JSONValue) throws -> TaskNeed { try fields.decode() }
+
+  private func stuck(_ reason: String) throws -> TaskNeed {
+    try need(["kind": "stuck", "stepId": "build", "roundId": "r2", "reason": .string(reason)])
+  }
+
+  private func blocked(_ reason: JSONValue) throws -> BlockedReason {
+    guard case .blocked(_, let reason) = try need(["kind": "blocked", "stepId": "build", "reason": reason]) else {
+      return .unknown
+    }
+    return reason
+  }
+
+  @Test(arguments: [("max_rounds", TaskRecovery.extendRounds(5)), ("max_duration", .extendMinutes(30))])
+  func offersToContinueATaskPausedAtItsLimit(kind: String, recovery: TaskRecovery) throws {
+    let paused = try need([
+      "kind": "circuit_breaker", "stepId": "build", "reason": .string(kind), "rounds": 12, "elapsedMs": 90_000,
+      "limit": 12,
+    ])
+    #expect(paused.recovery(hostVersion: "0.1.107") == recovery)
+  }
+
+  @Test func offersNothingForALimitTheComputerDoesNotDescribe() throws {
+    let bare = try need(["kind": "circuit_breaker", "stepId": "build", "reason": "max_rounds"])
+    #expect(bare == .paused(stepId: "build", limit: nil))
+    #expect(bare.recovery(hostVersion: "0.1.107") == nil)
+  }
+
+  @Test func offersAStuckStepWhatItsReasonTakes() throws {
+    #expect(try stuck("send_back_limit").recovery(hostVersion: "0.1.53") == .allowSendBack)
+    #expect(try stuck("paths_outside").recovery(hostVersion: "0.1.100") == nil)
+    #expect(try stuck("something_new").recovery(hostVersion: "0.0.0") == nil)
+  }
+
+  @Test(arguments: [nil, "0.1.9", "0.1.52"] as [String?])
+  func offersAStuckStepNothingOnAComputerWithoutTheRequests(version: String?) throws {
+    #expect(try stuck("send_back_limit").recovery(hostVersion: version) == nil)
+  }
+
+  @Test func readsWhyAStepIsBlockedAndWhetherRetryHelps() throws {
+    #expect(try blocked(["kind": "tools", "missing": ["figma"]]) == .tools(missing: ["figma"]))
+    #expect(try blocked(["kind": "host_offline", "host": "nas", "hostId": nil]) == .hostOffline(host: "nas"))
+    #expect(try blocked(["kind": "host_unknown", "host": "nas"]) == .hostUnknown(host: "nas"))
+    let project = try blocked(["kind": "project_unknown", "host": "nas", "project": "web"])
+    #expect(project == .projectUnknown(host: "nas", project: "web") && project.canRetry)
+    let pool = try blocked([
+      "kind": "pool_unavailable", "empty": false, "issues": [["agentId": "codex", "model": "m", "why": "limit"]],
+    ])
+    #expect(pool == .poolUnavailable(empty: false, issues: [.init(agentId: "codex", model: "m", why: "limit")]))
+    #expect(!pool.canRetry)
+    #expect(
+      try blocked(["kind": "pool_conflict", "conflict": "review"])
+        == .poolConflict(conflict: "review", agentId: nil, model: nil))
+  }
+
+  @Test(arguments: ["tools", "host_offline", "host_unknown", "project_unknown", "pool_unavailable", "pool_conflict"])
+  func keepsABlockedStepWhoseReasonLacksItsFields(kind: String) throws {
+    #expect(try blocked(["kind": .string(kind)]) == .unknown)
+  }
+}
+
+@Suite struct TaskRecoveryRequests {
+  @Test func sendsOnlyWhatEachRequestTakes() async throws {
+    let methods = ["tasks.extendCircuitBreaker", "tasks.extendSendBackLimit"]
+    let channel = RecordingChannel(Dictionary(uniqueKeysWithValues: methods.map { ($0, taskView()) }))
+    let client = HostClient(channel: channel)
+    _ = try await client.extendCircuitBreaker(taskId: "t1", by: .extendRounds(5), note: nil)
+    _ = try await client.extendCircuitBreaker(taskId: "t1", by: .extendMinutes(30), note: "go")
+    _ = try await client.extendSendBackLimit(taskId: "t1", stepId: "build")
+    #expect(channel.requests.map(\.method) == [methods[0], methods[0], methods[1]])
+    #expect(
+      channel.requests.map(\.params) == [
+        ["taskId": "t1", "addRounds": 5], ["taskId": "t1", "addDurationMinutes": 30, "note": "go"],
+        ["taskId": "t1", "stepId": "build"],
+      ])
+  }
+
+  @Test func resolvesWorkflowStepTitleOnlyWhenTitleLocked() throws {
+    let decoder = JSONDecoder()
+    let unlocked = try decoder.decode(
+      SessionTaskRef.self,
+      from: Data(#"{"taskId":"t1","stepId":"build","roundId":"r1"}"#.utf8)
+    )
+    #expect(unlocked.titleLocked == nil)
+    // Default composite session title must not replace the step name.
+    #expect(unlocked.resolvedStepTitle(stepName: "Build", sessionTitle: "Export shortcut · Build") == "Build")
+    #expect(
+      unlocked.resolvedStepTitle(stepName: nil, sessionTitle: "Export shortcut · Build") == "Export shortcut · Build")
+
+    let locked = try decoder.decode(
+      SessionTaskRef.self,
+      from: Data(#"{"taskId":"t1","stepId":"build","roundId":"r1","titleLocked":true}"#.utf8)
+    )
+    #expect(locked.titleLocked == true)
+    #expect(locked.resolvedStepTitle(stepName: "Build", sessionTitle: "  Custom step name  ") == "Custom step name")
+    #expect(locked.resolvedStepTitle(stepName: "Build", sessionTitle: "   ") == "Build")
   }
 }

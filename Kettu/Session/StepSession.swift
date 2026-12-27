@@ -80,6 +80,8 @@ struct StepTitleLabel: View {
   var projectIcon: ProjectIcon? = nil
   var hostName: String? = nil
   var hostInfo: HostInfo? = nil
+  /// The plan is drawn over the line under the title, which only holds its room.
+  var planBelow = false
 
   var body: some View {
     VStack(spacing: 1) {
@@ -94,7 +96,9 @@ struct StepTitleLabel: View {
           .frame(width: Typography.iconSpace(17), height: Typography.iconSpace(17))
           .background(Palette.selected, in: Circle())
       }
-      if let branch {
+      if planBelow {
+        PlanTitleLine.room
+      } else if let branch {
         HStack(spacing: 4) {
           Image(icon: .branch).font(Typography.icon(12))
           Text(verbatim: branch).lineLimit(1).truncationMode(.middle)

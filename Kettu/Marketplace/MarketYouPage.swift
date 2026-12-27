@@ -8,7 +8,6 @@ struct MarketYouPage: View {
   let model: MarketplaceModel
   @Environment(AppModel.self) private var app
   @State private var sheet: MarketSheet?
-  @State private var nextSheet: MarketSheet?
   @State private var openPublicProfile = false
 
   private var host: HostModel { model.host }
@@ -26,13 +25,21 @@ struct MarketYouPage: View {
   var body: some View {
     Form {
       if !model.accountLoaded {
-        Section {
-          FormLoadingRow().padding(.vertical, 40).formBareRow()
+        if let error = model.accountError {
+          accountReadFailed(error)
+        } else {
+          Section {
+            FormLoadingRow().padding(.vertical, 40).formBareRow()
+          }
         }
       } else if model.account == nil || model.published?.account == nil {
+        if let error = model.accountError { accountReadFailed(error) }
         signedOutBody
       } else if let published = model.published {
+        if let error = model.accountError { accountReadFailed(error) }
         signedInBody(published)
+      } else if let error = model.accountError {
+        accountReadFailed(error)
       } else if let error = model.publishedError {
         Section {
           Text("Couldn't read your page: \(error)")
@@ -48,7 +55,7 @@ struct MarketYouPage: View {
     }
     .deskForm()
     .contentMargins(.top, -10, for: .scrollContent)
-    .navigationTitle(Text("Your page"))
+    .kettuNavigationTitle(Text("Your page"), ground: Palette.desk)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let handle = publisherHandle, let url = URL(string: "https://kettu.sh/marketplace/@\(handle)") {
@@ -68,24 +75,22 @@ struct MarketYouPage: View {
           since: model.published?.mine?.publisher?.since)
       }
     }
-    .sheet(item: $sheet) {
-      if let next = nextSheet {
-        nextSheet = nil
-        sheet = next
-      }
-    } content: {
-      MarketSheetView(model: model, sheet: $0) { nextSheet = $0 }
-    }
-    .overlay(alignment: .bottom) {
-      if let toast = model.toast, sheet == nil {
-        MarketToastView(toast: toast) { model.toast = nil }
-          .padding(.bottom, 8)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-          .id(toast.id)
-      }
-    }
-    .animation(.snappy, value: model.toast)
+    .marketSheets(model, $sheet)
+    .marketToasts(quiet: sheet != nil)
     .refreshable { await model.loadAccount() }
+    .task(id: host.state.isConnected) {
+      guard host.state.isConnected, !model.accountLoaded || model.accountError != nil else { return }
+      await model.loadAccount(refresh: false)
+    }
+  }
+
+  private func accountReadFailed(_ error: String) -> some View {
+    Section {
+      Text("Couldn't check sign-in status: \(error)")
+        .font(Typography.scaled(14, relativeTo: .subheadline))
+        .foregroundStyle(Palette.ink2)
+      Button("Try again") { Task { await model.loadAccount() } }
+    }
   }
 
   // MARK: Signed-out guide
@@ -107,7 +112,7 @@ struct MarketYouPage: View {
             .foregroundStyle(Palette.ink)
             .multilineTextAlignment(.center)
           Text(
-            "You don't need an account to browse or install. Sign in to Kettu on \(host.displayName) to publish your own skills, plugins, MCP servers, or workflows."
+            "You don't need an account to browse or install. Sign in to Tutti on \(host.displayName) to publish your own skills, plugins, MCP servers, or workflows."
           )
           .font(Typography.scaled(14, relativeTo: .subheadline))
           .foregroundStyle(Palette.ink2)
@@ -296,7 +301,7 @@ struct MarketYouPage: View {
   ) -> some View {
     let refused = version.status == .refused
     return VStack(alignment: .leading, spacing: 10) {
-      NavigationLink {
+      RowLink {
         MineListingPage(model: model, listingId: listing.id)
       } label: {
         HStack(alignment: .top, spacing: 12) {
@@ -325,7 +330,6 @@ struct MarketYouPage: View {
           .frame(maxWidth: .infinity, alignment: .leading)
         }
       }
-      .navigationLinkIndicatorVisibility(.hidden)
 
       if refused && model.canPublish {
         HStack(spacing: 8) {
@@ -333,7 +337,7 @@ struct MarketYouPage: View {
             let reason = version.refusal?.reason ?? String(localized: "it wasn't approved")
             let prompt = String(
               localized:
-                "Fix the review feedback for \(listing.name) \(version.version) (\(reason)) and publish an updated version to the Kettu Marketplace."
+                "Fix the review feedback for \(listing.name) \(version.version) (\(reason)) and publish an updated version to the Tutti Marketplace."
             )
             model.askToPublish(app, prompt: prompt, folder: origin?.path)
           } label: {
@@ -383,7 +387,7 @@ struct MarketYouPage: View {
             Button {
               let issue = draft.problems.first?.message ?? draft.error ?? ""
               let prompt = String(
-                localized: "Fix the check issue in \(manifest.name) (\(issue)) and publish it to the Kettu Marketplace."
+                localized: "Fix the check issue in \(manifest.name) (\(issue)) and publish it to the Tutti Marketplace."
               )
               model.askToPublish(app, prompt: prompt, folder: draft.path)
             } label: {
@@ -446,7 +450,7 @@ struct MarketYouPage: View {
         .padding(.vertical, 12)
       } else {
         ForEach(listings) { listing in
-          NavigationLink {
+          RowLink {
             MineListingPage(model: model, listingId: listing.id)
           } label: {
             youListingRow(
@@ -454,7 +458,6 @@ struct MarketYouPage: View {
               refused: published.refused(listing.id) != nil,
               icon: published.icons?[listing.id] ?? listing.icon?.url)
           }
-          .navigationLinkIndicatorVisibility(.hidden)
           .marketRowInsets(tight: true)
         }
       }
@@ -564,6 +567,6 @@ struct MarketYouPage: View {
       let phone = app.account.account?.profile.email,
       phone.caseInsensitiveCompare(hostEmail) != .orderedSame
     else { return nil }
-    return String(localized: "Publishing uses \(host.displayName)'s Kettu account, \(hostEmail), not this iPhone's.")
+    return String(localized: "Publishing uses \(host.displayName)'s Tutti account, \(hostEmail), not this iPhone's.")
   }
 }

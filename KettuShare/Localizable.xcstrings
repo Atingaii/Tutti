@@ -23,6 +23,24 @@
     },
     "%lld items": {
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items"
+                }
+              }
+            }
+          }
+        },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
@@ -37,16 +55,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "加一句话…"
-          }
-        }
-      }
-    },
-    "Add to draft": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "加入草稿"
           }
         }
       }
@@ -201,36 +209,6 @@
         }
       }
     },
-    "Start a new session": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建会话"
-          }
-        }
-      }
-    },
-    "Or add it to a recent session": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "或者加到最近的会话"
-          }
-        }
-      }
-    },
-    "Tutti puts this in the session's draft; you send it from there.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tutti 会把它放进会话的草稿，你在那里发送。"
-          }
-        }
-      }
-    },
     "%@ is offline, so it isn't listed.": {
       "localizations": {
         "zh-Hans": {
@@ -253,26 +231,6 @@
     },
     "%@ %@": {
       "shouldTranslate": false
-    },
-    "Computer": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "电脑"
-          }
-        }
-      }
-    },
-    "Project": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "项目"
-          }
-        }
-      }
     },
     "Agent": {
       "localizations": {
@@ -769,6 +727,142 @@
     },
     "CPU": {
       "shouldTranslate": false
+    },
+    "Add to Tutti": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加到 Tutti"
+          }
+        }
+      }
+    },
+    "Add": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入"
+          }
+        }
+      }
+    },
+    "New session in": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新会话开在"
+          }
+        }
+      }
+    },
+    "Or add to": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "或者加到"
+          }
+        }
+      }
+    },
+    "All projects": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部项目"
+          }
+        }
+      }
+    },
+    "It waits in the draft there. You send it from Tutti.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内容会放进那里的草稿，由你在 Tutti 里发送。"
+          }
+        }
+      }
+    },
+    "Skipped 1 item because it is larger than 20 MB (%@).": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳过 1 项，因为超过 20 MB（%@）。"
+          }
+        }
+      }
+    },
+    "Skipped %lld items because they are larger than 20 MB.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Skipped %lld item because it is larger than 20 MB."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Skipped %lld items because they are larger than 20 MB."
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳过 %lld 项，因为超过 20 MB。"
+          }
+        }
+      }
+    },
+    "Skipped %lld items because one message holds up to %lld attachments.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skipped %#@n@ because one message holds up to %2$lld attachments."
+          },
+          "substitutions": {
+            "n": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg item"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg items"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已跳过 %1$lld 项，因为一条消息最多附带 %2$lld 个附件。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

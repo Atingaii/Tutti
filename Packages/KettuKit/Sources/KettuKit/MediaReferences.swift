@@ -35,20 +35,7 @@ public struct MediaReference: Hashable, Sendable {
 }
 
 public enum MediaReferences {
-  private static let schemePattern = #"^[a-zA-Z][a-zA-Z\d+.-]*:"#
-  private static let drivePattern = #"^[a-zA-Z]:[\\/]"#
-  private static let pathStartPattern = #"^(?:/(?!/)|~[\\/]|\.{1,2}[\\/]|[a-zA-Z]:[\\/]|[fF][iI][lL][eE]:)"#
-  private static let fencePattern = #"^ {0,3}(`{3,}|~{3,})"#
-  private static let indentedPattern = #"^(?: {4}|\t)"#
-  /// Matches Markdown images and links whose unbracketed destination contains whitespace and looks
-  /// like a local path (explicit path prefix, `file:` URI, or relative file path with extension).
-  private static let spacedDestinationRegex = try! NSRegularExpression(
-    pattern: #"(!?\[[^\]\n]*\])\(([^()<>\n]+)\)"#)
-  private static let escapableInAngleRegex = try! NSRegularExpression(
-    pattern: #"\\(?=[!-/:-@\[-`{-~])"#)
   private static let globCharacters = CharacterSet(charactersIn: "*?")
-  private static let relativeFileWithExtensionPattern =
-    #"^[^\s#:][^()<>\n]*\.[a-zA-Z\d]{1,10}(?::\d+(?:(?::\d+)|(?:[-–]\d+))?|#L\d+(?:-L?\d+)?)?$"#
 
   /// Wraps unbracketed local image and file-link destinations that contain whitespace in `<...>`,
   /// the CommonMark syntax Foundation's Markdown parser accepts. Fenced code blocks, indented code
@@ -183,7 +170,7 @@ public enum MediaReferences {
   /// The media references a reply names, in order and each once: explicit Markdown images first-class
   /// with `.image`, and inline code and links to local paths with `.text` (tables included).
   public static func references(inMarkdown markdown: String) -> [MediaReference] {
-    let prepared = prepareMarkdown(markdown)
+    let prepared = prepareMarkdown(MarkdownHtmlComments.strip(markdown))
     let options = AttributedString.MarkdownParsingOptions(
       interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
     guard let parsed = try? AttributedString(markdown: prepared, options: options) else { return [] }
@@ -194,18 +181,20 @@ public enum MediaReferences {
   /// both as an explicit Markdown image and as a text/link reference, its origin is `.image`.
   public static func references(inText parsed: AttributedString) -> [MediaReference] {
     var found: [MediaReference] = []
+    var seenIndex: [String: Int] = [:]
     var folder: String?
     var currentBlock: PresentationIntent?
 
     func add(_ path: String?, origin: MediaReference.Origin) {
       guard let path else { return }
       let key = sameFile(path)
-      if let existing = found.firstIndex(where: { sameFile($0.path) == key }) {
+      if let existing = seenIndex[key] {
         if origin == .image && found[existing].origin != .image {
           found[existing] = MediaReference(path: path, origin: .image)
         }
         return
       }
+      seenIndex[key] = found.count
       found.append(MediaReference(path: path, origin: origin))
     }
 
@@ -251,14 +240,16 @@ public enum MediaReferences {
   /// while keeping `.image` precedence.
   public static func references(inTexts texts: [AttributedString]) -> [MediaReference] {
     var found: [MediaReference] = []
+    var seenIndex: [String: Int] = [:]
     for text in texts {
       for reference in references(inText: text) {
         let key = sameFile(reference.path)
-        if let existing = found.firstIndex(where: { sameFile($0.path) == key }) {
+        if let existing = seenIndex[key] {
           if reference.origin == .image && found[existing].origin != .image {
             found[existing] = reference
           }
         } else {
+          seenIndex[key] = found.count
           found.append(reference)
         }
       }
@@ -365,19 +356,50 @@ public enum MediaReferences {
   }
 
   static func isFileURI(_ text: String) -> Bool {
-    text.lowercased().hasPrefix("file:")
+    guard text.count >= 5 else { return false }
+    return text.prefix(5).lowercased() == "file:"
   }
 
+  /// Linear O(N) check equivalent to `^[a-zA-Z][a-zA-Z\d+.-]*:`.
   static func hasScheme(_ text: String) -> Bool {
-    text.range(of: schemePattern, options: .regularExpression) != nil
+    guard let first = text.first, first.isASCII, first.isLetter else { return false }
+    var cursor = text.index(after: text.startIndex)
+    while cursor < text.endIndex {
+      let ch = text[cursor]
+      if ch == ":" { return true }
+      guard ch.isASCII, ch.isLetter || ch.isNumber || ch == "+" || ch == "." || ch == "-" else { return false }
+      cursor = text.index(after: cursor)
+    }
+    return false
   }
 
+  /// Linear O(1) check equivalent to `^[a-zA-Z]:[\\/]`.
   static func hasDrive(_ text: String) -> Bool {
-    text.range(of: drivePattern, options: .regularExpression) != nil
+    var it = text.makeIterator()
+    guard let c0 = it.next(), c0.isASCII, c0.isLetter,
+      let c1 = it.next(), c1 == ":",
+      let c2 = it.next(), c2 == "/" || c2 == "\\"
+    else { return false }
+    return true
   }
 
+  /// Linear O(1) check equivalent to `^(?:/(?!/)|~[\\/]|\.{1,2}[\\/]|[a-zA-Z]:[\\/]|[fF][iI][lL][eE]:)`.
   static func hasPathStart(_ text: String) -> Bool {
-    text.range(of: pathStartPattern, options: .regularExpression) != nil
+    guard let first = text.first else { return false }
+    if first == "/" {
+      let second = text.index(after: text.startIndex)
+      return second == text.endIndex || text[second] != "/"
+    }
+    if first == "~" {
+      let second = text.index(after: text.startIndex)
+      return second < text.endIndex && (text[second] == "/" || text[second] == "\\")
+    }
+    if first == "." {
+      var idx = text.index(after: text.startIndex)
+      if idx < text.endIndex, text[idx] == "." { idx = text.index(after: idx) }
+      return idx < text.endIndex && (text[idx] == "/" || text[idx] == "\\")
+    }
+    return hasDrive(text) || isFileURI(text)
   }
 
   static func containsGlob(_ text: String) -> Bool {
@@ -426,11 +448,7 @@ public enum MediaReferences {
   }
 
   private static func stripLineSuffix(_ value: String) -> String {
-    if let range = value.range(of: #"(?::\d+(?:(?::\d+)|(?:[-–]\d+))?|#L\d+(?:-L?\d+)?)$"#, options: .regularExpression)
-    {
-      return String(value[..<range.lowerBound])
-    }
-    return value
+    LocalFileLink.splitLineSuffix(value).path
   }
 
   // MARK: - Spaced Markdown destination wrapping
@@ -452,9 +470,23 @@ public enum MediaReferences {
   }
 
   private static func openingFence(_ line: Substring) -> String? {
-    let string = String(line)
-    guard let range = string.range(of: fencePattern, options: .regularExpression) else { return nil }
-    return String(string[range]).trimmingCharacters(in: .whitespaces)
+    var spaces = 0
+    var idx = line.startIndex
+    while idx < line.endIndex, line[idx] == " " {
+      spaces += 1
+      if spaces > 3 { return nil }
+      idx = line.index(after: idx)
+    }
+    guard idx < line.endIndex else { return nil }
+    let mark = line[idx]
+    guard mark == "`" || mark == "~" else { return nil }
+    let start = idx
+    var count = 0
+    while idx < line.endIndex, line[idx] == mark {
+      count += 1
+      idx = line.index(after: idx)
+    }
+    return count >= 3 ? String(line[start..<idx]) : nil
   }
 
   private static func closesFence(_ line: Substring, opening: String) -> Bool {
@@ -466,7 +498,7 @@ public enum MediaReferences {
   }
 
   private static func isIndentedCode(_ line: Substring) -> Bool {
-    String(line).range(of: indentedPattern, options: .regularExpression) != nil
+    line.hasPrefix("    ") || line.hasPrefix("\t")
   }
 
   /// Wraps spaced local destinations outside backtick code spans.
@@ -502,27 +534,125 @@ public enum MediaReferences {
     return out + wrapDestinations(String(text[done...]))
   }
 
+  /// Linear O(N) rewriter matching `(!?\[[^\]\n]*\])\(([^()<>\n]+)\)` without backtracking on
+  /// lines containing thousands of unclosed `[` brackets.
   private static func wrapDestinations(_ prose: String) -> String {
     guard prose.contains("](") else { return prose }
-    let ns = prose as NSString
-    let matches = spacedDestinationRegex.matches(in: prose, range: NSRange(location: 0, length: ns.length))
-    guard !matches.isEmpty else { return prose }
+    let end = prose.endIndex
     var out = ""
-    var cursor = 0
-    for match in matches {
-      let destRange = match.range(at: 2)
-      let dest = ns.substring(with: destRange)
-      guard shouldWrapDestination(dest) else { continue }
-      let labelRange = match.range(at: 1)
-      let label = ns.substring(with: labelRange)
-      let escaped = escapableInAngleRegex.stringByReplacingMatches(
-        in: dest, range: NSRange(location: 0, length: (dest as NSString).length), withTemplate: #"\\\\"#)
-      out += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
-      out += "\(label)(<\(escaped)>)"
-      cursor = NSMaxRange(match.range)
+    var copiedUpTo = prose.startIndex
+    var changed = false
+    // Track the leftmost `[` on the current line since the last `]` or `\n` (matching `[^\]\n]*`
+    // leftmost-longest semantics in O(1) without backward rescanning).
+    var earliestOpenBracket: String.Index? = nil
+    var cursor = prose.startIndex
+
+    while cursor < end {
+      let ch = prose[cursor]
+      if ch == "\n" {
+        earliestOpenBracket = nil
+        cursor = prose.index(after: cursor)
+        continue
+      }
+      if ch == "[" {
+        if earliestOpenBracket == nil {
+          earliestOpenBracket = cursor
+        }
+        cursor = prose.index(after: cursor)
+        continue
+      }
+      if ch == "]" {
+        let openBracket = earliestOpenBracket
+        earliestOpenBracket = nil
+        let afterClose = prose.index(after: cursor)
+        guard let openBracket, afterClose < end, prose[afterClose] == "(" else {
+          cursor = afterClose
+          continue
+        }
+        let destStart = prose.index(after: afterClose)
+        var scan = destStart
+        var validDest = false
+        while scan < end {
+          let dc = prose[scan]
+          if dc == ")" {
+            validDest = scan > destStart
+            break
+          }
+          if dc == "(" || dc == "<" || dc == ">" || dc == "\n" {
+            break
+          }
+          scan = prose.index(after: scan)
+        }
+        if validDest {
+          let dest = String(prose[destStart..<scan])
+          let afterParen = prose.index(after: scan)
+          if shouldWrapDestination(dest) {
+            var labelStart = openBracket
+            if labelStart > copiedUpTo {
+              let beforeOpen = prose.index(before: labelStart)
+              if prose[beforeOpen] == "!" {
+                labelStart = beforeOpen
+              }
+            }
+            if !changed {
+              out.reserveCapacity(prose.count + 32)
+              changed = true
+            }
+            out.append(contentsOf: prose[copiedUpTo..<labelStart])
+            out.append(contentsOf: prose[labelStart..<afterClose])
+            out.append("(<")
+            out.append(escapeBackslashesBeforeASCIIPunctuation(dest))
+            out.append(">)")
+            copiedUpTo = afterParen
+          }
+          cursor = afterParen
+        } else {
+          // Invalid destination ended at `(`, `<`, `>`, `\n`, or EOF; resume scanning from `scan`
+          // so any `[` inside `destStart..<scan` can still open a later link on the same line.
+          var rescan = destStart
+          while rescan < scan {
+            if prose[rescan] == "[" {
+              earliestOpenBracket = rescan
+              break
+            }
+            rescan = prose.index(after: rescan)
+          }
+          cursor = scan
+        }
+        continue
+      }
+      cursor = prose.index(after: cursor)
     }
-    if cursor == 0 { return prose }
-    return out + ns.substring(from: cursor)
+
+    guard changed else { return prose }
+    out.append(contentsOf: prose[copiedUpTo...])
+    return out
+  }
+
+  /// Linear O(N) replacement for `\\(?=[!-/:-@\[-`{-~])` -> `\\`.
+  private static func escapeBackslashesBeforeASCIIPunctuation(_ dest: String) -> String {
+    guard dest.contains("\\") else { return dest }
+    var out = ""
+    out.reserveCapacity(dest.count + 4)
+    var i = dest.startIndex
+    let end = dest.endIndex
+    while i < end {
+      let ch = dest[i]
+      out.append(ch)
+      let next = dest.index(after: i)
+      if ch == "\\", next < end, isASCIIPunctuation(dest[next]) {
+        out.append("\\")
+      }
+      i = next
+    }
+    return out
+  }
+
+  private static func isASCIIPunctuation(_ ch: Character) -> Bool {
+    guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+    let v = scalar.value
+    return (0x21...0x2F).contains(v) || (0x3A...0x40).contains(v) || (0x5B...0x60).contains(v)
+      || (0x7B...0x7E).contains(v)
   }
 
   private static func shouldWrapDestination(_ destination: String) -> Bool {
@@ -539,6 +669,20 @@ public enum MediaReferences {
     }
     // Relative path containing spaces with a clear file extension (e.g., `My Folder/qa-1.jpg`).
     guard !hasScheme(destination), !destination.hasPrefix("#"), !destination.hasPrefix("//") else { return false }
-    return destination.range(of: relativeFileWithExtensionPattern, options: .regularExpression) != nil
+    return isRelativeFileWithExtension(destination)
+  }
+
+  /// Linear O(N) check equivalent to
+  /// `^[^\s#:][^()<>\n]*\.[a-zA-Z\d]{1,10}(?::\d+(?:(?::\d+)|(?:[-–]\d+))?|#L\d+(?:-L?\d+)?)?$`.
+  private static func isRelativeFileWithExtension(_ destination: String) -> Bool {
+    guard let first = destination.first, !first.isWhitespace, first != "#", first != ":" else { return false }
+    for ch in destination {
+      if ch == "(" || ch == ")" || ch == "<" || ch == ">" || ch == "\n" { return false }
+    }
+    let base = LocalFileLink.splitLineSuffix(destination).path
+    guard let dot = base.lastIndex(of: "."), dot > base.startIndex else { return false }
+    let ext = base[base.index(after: dot)...]
+    guard (1...10).contains(ext.count) else { return false }
+    return ext.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
   }
 }

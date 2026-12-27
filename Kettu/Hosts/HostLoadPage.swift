@@ -160,19 +160,19 @@ struct HostLoadPage: View {
     switch (power, battery) {
     case (true, true):
       Text(
-        "Only these totals are read: CPU, memory, disk, network, power and battery, and only while you look. They travel only between \(host.displayName) and your own devices, end-to-end encrypted; nothing is kept, and Kettu's servers never receive them."
+        "Only these totals are read: CPU, memory, disk, network, power and battery, and only while you look. They travel only between \(host.displayName) and your own devices, end-to-end encrypted; nothing is kept, and Tutti's servers never receive them."
       )
     case (true, false):
       Text(
-        "Only these totals are read: CPU, memory, disk, network and power, and only while you look. They travel only between \(host.displayName) and your own devices, end-to-end encrypted; nothing is kept, and Kettu's servers never receive them."
+        "Only these totals are read: CPU, memory, disk, network and power, and only while you look. They travel only between \(host.displayName) and your own devices, end-to-end encrypted; nothing is kept, and Tutti's servers never receive them."
       )
     case (false, true):
       Text(
-        "Only these totals are read: CPU, memory, disk, network and battery, and only while you look. They travel only between \(host.displayName) and your own devices, end-to-end encrypted; nothing is kept, and Kettu's servers never receive them."
+        "Only these totals are read: CPU, memory, disk, network and battery, and only while you look. They travel only between \(host.displayName) and your own devices, end-to-end encrypted; nothing is kept, and Tutti's servers never receive them."
       )
     case (false, false):
       Text(
-        "Only these totals are read: CPU, memory, disk and network, and only while you look. They travel only between \(host.displayName) and your own devices, end-to-end encrypted; nothing is kept, and Kettu's servers never receive them."
+        "Only these totals are read: CPU, memory, disk and network, and only while you look. They travel only between \(host.displayName) and your own devices, end-to-end encrypted; nothing is kept, and Tutti's servers never receive them."
       )
     }
   }

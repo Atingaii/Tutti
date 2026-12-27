@@ -61,10 +61,77 @@ public enum PlanDiff {
   /// which would only clutter a line-by-line comparison.
   static func plain(_ markdown: String) -> [String] {
     markdown.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-      line.trimmingCharacters(in: .whitespaces)
-        .replacingOccurrences(of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
-        .replacingOccurrences(of: #"(\*\*|__|`)(.+?)\1"#, with: "$2", options: .regularExpression)
+      stripInlineMarks(stripHeadingPrefix(line.trimmingCharacters(in: .whitespaces)))
     }
     .filter { !$0.isEmpty }
+  }
+
+  /// Removes a leading ATX heading prefix (`#`..`######` followed by whitespace) in O(1).
+  private static func stripHeadingPrefix(_ line: String) -> String {
+    var i = line.startIndex
+    var hashes = 0
+    while i < line.endIndex, line[i] == "#", hashes < 6 {
+      i = line.index(after: i)
+      hashes += 1
+    }
+    guard hashes > 0, i < line.endIndex, line[i].isWhitespace else { return line }
+    while i < line.endIndex, line[i].isWhitespace {
+      i = line.index(after: i)
+    }
+    return String(line[i...])
+  }
+
+  /// Strips matched inline `**...**`, `__...__`, and `` `...` `` pairs in strictly O(N) time
+  /// without regex backtracking on unclosed delimiters.
+  private static func stripInlineMarks(_ line: String) -> String {
+    guard line.contains("*") || line.contains("_") || line.contains("`") else { return line }
+    var out = ""
+    out.reserveCapacity(line.count)
+    var i = line.startIndex
+    var noMoreDoubleStar = false
+    var noMoreDoubleUnderscore = false
+    var noMoreBacktick = false
+
+    while i < line.endIndex {
+      let ch = line[i]
+      if ch == "`", !noMoreBacktick {
+        let contentStart = line.index(after: i)
+        if contentStart < line.endIndex,
+          let close = line[contentStart...].firstIndex(of: "`")
+        {
+          if close > contentStart {
+            out.append(contentsOf: line[contentStart..<close])
+            i = line.index(after: close)
+            continue
+          }
+        } else {
+          noMoreBacktick = true
+        }
+      } else if (ch == "*" && !noMoreDoubleStar) || (ch == "_" && !noMoreDoubleUnderscore) {
+        let second = line.index(after: i)
+        if second < line.endIndex, line[second] == ch {
+          let contentStart = line.index(after: second)
+          if contentStart < line.endIndex {
+            let delimiter = ch == "*" ? "**" : "__"
+            if let closeRange = line.range(of: delimiter, range: contentStart..<line.endIndex) {
+              if closeRange.lowerBound > contentStart {
+                out.append(contentsOf: line[contentStart..<closeRange.lowerBound])
+                i = closeRange.upperBound
+                continue
+              }
+            } else {
+              if ch == "*" {
+                noMoreDoubleStar = true
+              } else {
+                noMoreDoubleUnderscore = true
+              }
+            }
+          }
+        }
+      }
+      out.append(ch)
+      i = line.index(after: i)
+    }
+    return out
   }
 }

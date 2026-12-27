@@ -37,25 +37,6 @@ public enum HomeDisplayStorageKeys {
   public static let flatProjectOrder = "homeFlatProjectOrder"
 }
 
-/// 首页顶部 Bots 区块显隐判定器（方案 A1，三端严格对齐）：
-/// - 若用户显式设置过 `preference`（`true` / `false`），始终以用户选择为准；
-/// - 若尚未手动设置（`nil`），当前作用域下有 Bot 时默认显示，0 个 Bot 时默认隐藏（0 占位）。
-public enum HomeBotsVisibility {
-  /// 解析菜单开关当前应呈现的勾选状态。
-  public static func resolve(preference: Bool?, hasBots: Bool) -> Bool {
-    preference ?? hasBots
-  }
-
-  /// 判定首页是否实际渲染 Bots 区块（显式开启但既无 Bot 又无在线主机时不渲染空壳）。
-  public static func shouldShowSection(
-    preference: Bool?,
-    hasBots: Bool,
-    hasOnlineHost: Bool
-  ) -> Bool {
-    resolve(preference: preference, hasBots: hasBots) && (hasBots || hasOnlineHost)
-  }
-}
-
 /// 生成展开树模式下单个项目在 `HomeFolds` 中的本机折叠键，语义与 Android / HarmonyOS 三端保持一致。
 public func homeProjectFoldKey(hostId: String, projectPath: String?) -> String {
   "project:\(hostId)/\(projectPath ?? ":none")"

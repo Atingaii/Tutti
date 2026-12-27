@@ -1,7 +1,7 @@
 import KettuKit
 import SwiftUI
 
-/// New session's compact inline opening: the shaded fox beside the serif greeting for the moment.
+/// New session's opening while nothing is written: the fox beside the serif greeting for the moment.
 struct NewSessionHero: View {
   @Environment(AppModel.self) private var app
   /// Which of the moment's lines shows, drawn once per page.
@@ -9,23 +9,39 @@ struct NewSessionHero: View {
   @ScaledMetric(relativeTo: .title2) private var fox: CGFloat = 30
 
   var body: some View {
-    HStack(alignment: .center, spacing: 10) {
+    HStack(spacing: 10) {
       Image(.onboardingSiteFox).resizable().interpolation(.high).frame(width: fox, height: fox)
         .accessibilityHidden(true)
       TimelineView(.everyMinute) { context in
         Text(verbatim: NewSessionGreeting.line(at: context.date, app: app, seed: seed))
-          .font(Typography.prose(22, relativeTo: .title2))
-          .tracking(-0.35)
+          .font(Typography.prose(26, relativeTo: .title2))
+          .tracking(-0.4)
           .foregroundStyle(Palette.ink)
           .lineLimit(2)
+          .minimumScaleFactor(0.8)
           .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
       .accessibilityAddTraits(.isHeader)
-      Spacer(minLength: 0)
     }
-    .padding(.horizontal, 18)
-    .padding(.top, 14)
-    .padding(.bottom, 4)
+    .padding(.horizontal, 16)
+    .padding(.top, 6)
+    .padding(.bottom, 14)
+  }
+}
+
+/// A quiet heading over rows that stand on the page itself.
+struct PlainHead: View {
+  let title: Text
+
+  init(_ title: Text) { self.title = title }
+
+  var body: some View {
+    title.font(Typography.scaled(15, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.ink3)
+      .lineLimit(1)
+      .frame(minHeight: 32)
+      .padding(.horizontal, 16)
+      .accessibilityAddTraits(.isHeader)
   }
 }
 
@@ -92,12 +108,10 @@ enum NewSessionGreeting {
   }
 }
 
-/// Pick up where you left off: horizontal cards for the user's latest three sessions across all
-/// paired computers (independent of the computer selected below); a tap opens that session.
+/// Pick up where you left off: the user's latest three sessions on every computer, drawn as Home
+/// draws them; a tap opens one.
 struct PickUpList: View {
   @Environment(AppModel.self) private var app
-  /// Optional hook when opened inside an iPad sheet/modal so the sheet dismisses as the session opens.
-  var onOpen: (() -> Void)? = nil
 
   private struct Item: Identifiable {
     let host: HostModel
@@ -119,78 +133,65 @@ struct PickUpList: View {
   var body: some View {
     let items = items
     if !items.isEmpty {
-      VStack(alignment: .leading, spacing: 8) {
-        Text("Pick up where you left off")
-          .font(Typography.scaled(13, .semibold, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink3)
-          .padding(.horizontal, 18)
-          .accessibilityAddTraits(.isHeader)
-        ScrollView(.horizontal, showsIndicators: false) {
-          HStack(spacing: 8) {
-            ForEach(items) { item in
-              Button {
-                onOpen?()
-                app.open(SessionRef(hostId: item.host.id, sessionId: item.summary.id), regular: app.regular)
-              } label: {
-                card(item)
-              }
-              .buttonStyle(.plain)
-            }
+      PlainHead(Text("Pick up where you left off"))
+      ForEach(items) { item in
+        Button {
+          app.open(SessionRef(hostId: item.host.id, sessionId: item.summary.id), regular: app.usesSplitSelection)
+        } label: {
+          HStack(spacing: 10) {
+            AgentMark(item.summary.agentId, size: 18).frame(width: 24)
+            Text(verbatim: item.summary.shownTitle)
+              .font(Typography.scaled(16, relativeTo: .callout))
+              .foregroundStyle(Palette.ink)
+              .lineLimit(1)
+            Spacer(minLength: 8)
+            end(item)
           }
+          .frame(minHeight: 44)
           .padding(.horizontal, 16)
-          .padding(.vertical, 2)
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
       }
     }
   }
 
-  private func card(_ item: Item) -> some View {
-    let projectLabel =
-      item.summary.scratch
-      ? String(localized: "No project")
-      : item.host.projectName(item.summary.projectPath)
-    let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-    return VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: 6) {
-        AgentMark(item.summary.agentId, size: 16).frame(width: 17)
-        Text(verbatim: item.summary.shownTitle)
-          .font(Typography.scaled(14, .semibold, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink)
-          .lineLimit(1)
+  @ViewBuilder private func end(_ item: Item) -> some View {
+    let summary = item.summary
+    HStack(spacing: 8) {
+      if summary.status == .awaitingPermission || summary.permissionCount > 0 {
+        WaitDot(size: 8).accessibilityHidden(false).accessibilityLabel("Needs you")
+      } else if summary.status == .running || summary.status == .starting {
+        DotMatrix(phase: .chase, size: 14, tint: Palette.fox, live: item.host.state.isConnected)
+          .accessibilityLabel("Working")
+      } else if summary.status == .failed || summary.attention == .error {
+        Text("Failed").foregroundStyle(Palette.danger)
+      } else if summary.status == .authRequired {
+        Text("Sign in").foregroundStyle(Palette.att)
+      } else {
+        if let pr = summary.pr {
+          HStack(spacing: 4) {
+            Image(icon: pr.state == "merged" ? .merge : .pr).font(Typography.icon(14))
+            Text(verbatim: "\(pr.number)").monospacedDigit()
+          }
+          .foregroundStyle(Self.color(pr))
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(Text("Pull request \(pr.number)"))
+        }
+        if summary.attention == .unread { UnreadDot() }
       }
-      TimelineView(.periodic(from: .now, by: 60)) { context in
-        meta(item.summary, projectLabel: projectLabel, now: context.date)
-      }
-      .font(Typography.scaled(12, relativeTo: .caption))
-      .foregroundStyle(Palette.ink3)
-      .lineLimit(1)
     }
-    .frame(width: 224, alignment: .leading)
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
-    .background(Palette.card, in: shape)
-    .overlay(shape.strokeBorder(Palette.line, lineWidth: 0.5))
-    .contentShape(shape)
-    .accessibilityElement(children: .combine)
+    .font(Typography.scaled(14, relativeTo: .subheadline))
+    .fixedSize()
   }
 
-  @ViewBuilder private func meta(_ summary: SessionSummary, projectLabel: String, now: Date) -> some View {
-    if summary.status == .awaitingPermission || summary.permissionCount > 0 {
-      HStack(spacing: 5) {
-        WaitDot(size: 6)
-        Text("Waiting · \(Text(verbatim: projectLabel))").foregroundStyle(Palette.att)
-      }
-    } else if summary.status == .running || summary.status == .starting {
-      HStack(spacing: 5) {
-        DotMatrix(size: 10)
-        Text("Working · \(Text(verbatim: projectLabel))")
-      }
-    } else if summary.status == .failed || summary.attention == .error {
-      Text("Error · \(Text(verbatim: projectLabel))").foregroundStyle(Palette.danger)
-    } else if summary.status == .authRequired {
-      Text("Sign in · \(Text(verbatim: projectLabel))").foregroundStyle(Palette.att)
-    } else {
-      Text("\(Text(verbatim: projectLabel)) · \(Text(verbatim: Self.ago(summary.updatedAt, now: now)))")
+  private static func color(_ pr: PullRequestRef) -> Color {
+    switch pr.state {
+    case "merged": Palette.ghMerged
+    case "closed": Palette.dangerStrong
+    case "draft": Palette.ghDraft
+    default: Palette.ghOpen
     }
   }
 

@@ -1,102 +1,85 @@
 import KettuKit
 import SwiftUI
 
-/// One answer to a waiting request, as the session's dock and Home's card both offer it.
+/// One answer to a waiting request, as the session's dock and every request card offer it.
 struct RequestAnswer: Identifiable {
-  /// `main` is the primary answer, `decline` the one that says no, `more` sits beside the decline
-  /// in the dock, and `extra` is an agent's option of another kind, on a row of its own there.
+  /// `main` lets it happen, `decline` stops it, `more` and `extra` are the wider ones on lines of
+  /// their own under the two.
   enum Role { case main, decline, more, extra }
 
   let id: String
   let title: Text
   let icon: ImageResource
   let role: Role
-  /// The icon's color on an answer that is not the main one.
-  var tint: Color?
-  /// Danger tint fill style (used for high-risk SSH execution confirmations).
-  var destructive: Bool = false
-  /// Card-colored surface with a hairline border and danger text (destructive permission Allow once).
-  var outlineDanger: Bool = false
+  /// Neither lets it happen nor stops it, such as putting something off.
+  var neutral = false
+  /// Lets something destructive happen: green without its fill.
+  var outlined = false
+  /// Lets happen what a permission asks for.
+  var allows = false
+  /// What it would allow without the computer having sent it, which is asked once more.
+  var missing: AskedSubject?
   let action: () -> Void
+
+  var tone: AnswerCapsule.Tone { neutral ? .plain : role == .decline ? .deny : .allow }
 }
 
 extension OpenRequest {
-  /// The answers given in place, in the dock's order; none for the requests answered in a dock or
-  /// card of their own (questions, plans, MCP forms, publishes and reports).
-  func answers(_ answerer: RequestAnswerer) -> [RequestAnswer] {
+  /// Whether `headline` says all that allowing it would allow, so a place that shows no more than
+  /// that may offer to. Only a permission or a command can hold more than its headline.
+  func isWholeInHeadline(folder: String?) -> Bool {
+    switch self {
+    case .permission(let tool): AskedSubject(tool, folder: folder).isWholeInLine
+    case .sshExec(let entry): AskedSubject(command: entry.command).isWholeInLine
+    default: true
+    }
+  }
+
+  /// The answers given in place; none for the requests answered in a form of their own (questions,
+  /// plans, MCP forms, publishes and reports).
+  func answers(_ answerer: RequestAnswerer, drafts: RequestDrafts? = nil) -> [RequestAnswer] {
     func main(
-      _ id: String, _ title: Text, icon: ImageResource = .check, _ action: @escaping () -> Void
+      _ id: String, _ title: Text, icon: ImageResource = .check, outlined: Bool = false,
+      missing: AskedSubject? = nil, _ action: @escaping () -> Void
     ) -> RequestAnswer {
-      RequestAnswer(id: id, title: title, icon: icon, role: .main, action: action)
+      RequestAnswer(
+        id: id, title: title, icon: icon, role: .main, outlined: outlined, allows: true, missing: missing,
+        action: action)
     }
     func decline(_ id: String, _ title: Text, _ action: @escaping () -> Void) -> RequestAnswer {
-      RequestAnswer(id: id, title: title, icon: .close, role: .decline, tint: Palette.dangerStrong, action: action)
+      RequestAnswer(id: id, title: title, icon: .close, role: .decline, action: action)
     }
     func alwaysAnswer(_ id: String, _ title: Text, _ action: @escaping () -> Void) -> RequestAnswer {
-      RequestAnswer(id: id, title: title, icon: .checkDouble, role: .more, tint: Palette.ok, action: action)
+      RequestAnswer(id: id, title: title, icon: .checkDouble, role: .more, action: action)
     }
     switch self {
     case .permission(let tool):
-      let isDestructive = tool.effectivePermissionRisk == .destructive
+      let destroys = tool.effectivePermissionRisk == .destructive
       let options = tool.permission?.options ?? []
       let requestId = tool.permission?.requestId ?? ""
       let deny = options.first { $0.kind == .rejectOnce } ?? options.first { !$0.kind.allows }
-      let once = options.first { $0.kind == .allowOnce }
-      let always = isDestructive ? nil : options.first { $0.kind == .allowAlways }
-      let shown = Set([deny?.id, once?.id, always?.id].compactMap(\.self))
-      func allowTitle(_ option: PendingPermission.Option, isOnce: Bool) -> Text {
-        if option.id == kettuAllowBotMcpOptionId { return Text("Always allow for this Bot") }
-        if option.id == kettuAllowSessionOptionId { return Text("Always allow in this session") }
-        return isOnce ? Text("Allow once") : Text("Always allow")
-      }
-      func allowIcon(_ option: PendingPermission.Option, defaultIcon: ImageResource) -> ImageResource {
-        option.id == kettuAllowBotMcpOptionId ? .bot : defaultIcon
-      }
+      let subject = AskedSubject(tool)
+      let missing = subject.isMissing ? subject : nil
+      // Without an answer for this one time, the first that allows says itself what it covers.
+      let once = options.first { $0.kind == .allowOnce } ?? options.first { $0.kind.allows }
       var out: [RequestAnswer] = []
-      if let first = once ?? always {
-        out.append(
-          RequestAnswer(
-            id: first.id, title: allowTitle(first, isOnce: first == once),
-            icon: allowIcon(first, defaultIcon: .check),
-            role: .main, outlineDanger: isDestructive
-          ) {
-            answerer.permission(requestId, first)
-          })
-      }
       if let deny { out.append(decline(deny.id, Text("Deny")) { answerer.permission(requestId, deny) }) }
-      if let always, once != nil {
+      if let once {
         out.append(
-          RequestAnswer(
-            id: always.id, title: allowTitle(always, isOnce: false),
-            icon: allowIcon(always, defaultIcon: .checkDouble), role: .more, tint: Palette.ok
-          ) {
-            answerer.permission(requestId, always)
-          })
+          main(
+            once.id, once.kind == .allowOnce ? Text("Allow once") : once.alwaysWords(),
+            outlined: destroys, missing: missing
+          ) { answerer.permission(requestId, once) })
       }
-      for option in options where !shown.contains(option.id) {
-        if isDestructive && option.kind == .allowAlways { continue }
-        let isBotMcp = option.id == kettuAllowBotMcpOptionId
-        let isSessionAllow = option.id == kettuAllowSessionOptionId
-        let title: Text =
-          if isBotMcp {
-            Text("Always allow for this Bot")
-          } else if isSessionAllow {
-            Text("Always allow in this session")
-          } else {
-            Text(verbatim: option.name)
-          }
-        let icon: ImageResource =
-          if isBotMcp {
-            .bot
-          } else if isSessionAllow {
-            .checkDouble
-          } else {
-            option.kind.allows ? .check : .close
-          }
+      for option in options where option.id != deny?.id && option.id != once?.id {
+        if destroys && option.kind.allows { continue }
+        let wide = option.kind == .allowAlways
         out.append(
           RequestAnswer(
-            id: option.id, title: title, icon: icon,
-            role: .extra, tint: (isBotMcp || isSessionAllow) ? Palette.ok : Palette.ink3
+            id: option.id, title: wide ? option.alwaysWords() : option.words(),
+            icon: option.id == kettuAllowBotMcpOptionId
+              ? .bot : wide ? .checkDouble : option.kind.allows ? .check : .close,
+            role: wide ? .more : .extra, allows: option.kind.allows, missing: option.kind.allows ? missing : nil
           ) { answerer.permission(requestId, option) })
       }
       return out
@@ -126,7 +109,9 @@ extension OpenRequest {
       return [
         main("session", Text(DeviceAccessEntry.Choice.session.title)) { answerer.device(e.id, .session) },
         decline("deny", Text("Don't allow")) { answerer.device(e.id, .deny) },
-        alwaysAnswer("always", Text("Always allow")) { answerer.device(e.id, .always) },
+        alwaysAnswer("always", Text("Always allow \(VisibleText.marked(e.deviceName))")) {
+          answerer.device(e.id, .always)
+        },
       ]
     case .projectMcp(let e):
       return [
@@ -140,6 +125,13 @@ extension OpenRequest {
         main("confirm", act) { answerer.mcpChange(e.id, .confirm) },
         decline("decline", Text("Don’t")) { answerer.mcpChange(e.id, .decline) },
       ]
+    case .extensionChange(let e):
+      return [
+        main("confirm", e.action == .install ? Text("Install") : Text("Change")) {
+          answerer.extensionChange(e.id, .confirm)
+        },
+        decline("decline", Text("Don’t")) { answerer.extensionChange(e.id, .decline) },
+      ]
     case .botChange(let e):
       let act: Text =
         switch e.action {
@@ -149,55 +141,74 @@ extension OpenRequest {
         case .roleEdit: Text("Save role")
         }
       return [
-        main("confirm", act) { answerer.botChange(e.id, decision: .confirm, keepSessions: e.bot.keepSessions) },
+        main("confirm", act, outlined: e.action == .delete) {
+          answerer.botChange(e.id, decision: .confirm, keepSessions: e.bot.keepSessions)
+        },
         decline("decline", Text("Don’t")) { answerer.botChange(e.id, decision: .decline) },
       ]
+    case .botTargetAccess(let e) where e.handoff != nil:
+      func answer(_ decision: BotTargetAccessDecision) {
+        answerer.botTargetAccess(
+          e.id, decision: decision, projectMode: decision == .decline ? nil : .allProjects,
+          projectPaths: decision == .decline ? nil : [])
+      }
+      guard let outside = e.handoff?.external else {
+        return [
+          decline("decline", Text("Don’t")) { answer(.decline) },
+          main("once", Text("Hand it over")) { answer(.allowOnce) },
+        ]
+      }
+      var answers = [
+        decline("decline", Text("Deny")) { answer(.decline) },
+        main("once", Text("Just this once")) { answer(.allowOnce) },
+      ]
+      if outside.always { answers.append(alwaysAnswer("perm", Text("Always allow")) { answer(.allowPermanent) }) }
+      return answers
     case .botTargetAccess(let e):
       let mode: BotHostProjectMode = e.requestedProjectPath == nil ? .allProjects : .selectedProjects
       let paths: [String]? = e.requestedProjectPath.map { [$0] }
+      let level = drafts?.botTargetLevel(for: e) ?? e.requestedLevel
+      func answer(_ decision: BotTargetAccessDecision, register: Bool? = nil) {
+        guard decision != .decline else { return answerer.botTargetAccess(e.id, decision: .decline) }
+        answerer.botTargetAccess(
+          e.id, decision: decision, projectMode: mode, projectPaths: paths, level: level, registerProject: register)
+      }
       if e.registerProjectOnly {
         return [
-          main("register", Text("Register folder as project"), icon: .folderAdd) {
-            answerer.botTargetAccess(
-              e.id, decision: .allowPermanent, projectMode: mode, projectPaths: paths, level: e.requestedLevel,
-              registerProject: true)
-          },
-          decline("decline", Text("Deny")) { answerer.botTargetAccess(e.id, decision: .decline) },
+          decline("decline", Text("Deny")) { answer(.decline) },
+          main("register", Text("Register")) { answer(.allowPermanent, register: true) },
         ]
       }
+      let place = VisibleText.marked(e.requestedProjectName ?? e.hostName)
+      let bot = VisibleText.marked(e.botName)
+      let always: Text =
+        switch level {
+        case .read: Text("Always let \(bot) read \(place)")
+        case .write: Text("Always let \(bot) change \(place)")
+        case .commands: Text("Always let \(bot) change \(place) and run commands")
+        case .full: Text("Always let \(bot) do anything in \(place)")
+        }
       var items: [RequestAnswer] = [
-        main("once", Text("Just this once")) {
-          answerer.botTargetAccess(
-            e.id, decision: .allowOnce, projectMode: mode, projectPaths: paths, level: e.requestedLevel)
-        },
-        decline("decline", Text("Deny")) { answerer.botTargetAccess(e.id, decision: .decline) },
-        alwaysAnswer(
-          "perm",
-          e.requestedFolder == true ? Text("Add folder to grants") : Text("Add to grants")
-        ) {
-          answerer.botTargetAccess(
-            e.id, decision: .allowPermanent, projectMode: mode, projectPaths: paths, level: e.requestedLevel)
-        },
+        decline("decline", Text("Deny")) { answer(.decline) },
+        main("once", Text("Allow once")) { answer(.allowOnce) },
+        alwaysAnswer("perm", always) { answer(.allowPermanent) },
       ]
       if e.canPromoteLocalFolderToProject {
         items.append(
-          RequestAnswer(
-            id: "promote", title: Text("Add as project & allow"), icon: .folderAdd, role: .extra,
-            tint: Palette.primaryInk
-          ) {
-            answerer.botTargetAccess(
-              e.id, decision: .allowPermanent, projectMode: mode, projectPaths: paths, level: e.requestedLevel,
-              registerProject: true)
+          RequestAnswer(id: "promote", title: Text("Add as project & allow"), icon: .folderAdd, role: .extra) {
+            answer(.allowPermanent, register: true)
           })
       }
       return items
     case .botSshAccess(let e):
+      let bot = VisibleText.marked(e.botName)
+      let server = VisibleText.marked(e.alias.isEmpty ? e.endpoint : e.alias)
       return [
-        main("once", Text("Just this once")) {
+        main("once", Text("Allow once")) {
           answerer.botSshAccess(e.id, decision: .allowOnce, level: e.level)
         },
         decline("decline", Text("Deny")) { answerer.botSshAccess(e.id, decision: .decline) },
-        alwaysAnswer("perm", Text("Add to grants")) {
+        alwaysAnswer("perm", Text("Always let \(bot) use \(server)")) {
           answerer.botSshAccess(e.id, decision: .allowPermanent, level: e.level)
         },
       ]
@@ -213,8 +224,7 @@ extension OpenRequest {
       if e.requestedLevel == .exec {
         items.append(
           RequestAnswer(
-            id: "allow_readonly", title: Text("Allow read-only"), icon: .eye, role: .more,
-            tint: Palette.ink2
+            id: "allow_readonly", title: Text("Allow read-only"), icon: .eye, role: .more
           ) {
             answerer.sshAccess(e.id, decision: .allowReadOnly, durationMinutes: e.defaultDurationMinutes)
           })
@@ -227,15 +237,12 @@ extension OpenRequest {
         if e.targets.count <= 1 {
           Text("Run command")
         } else if useCanary {
-          Text("Run canary on \(alias)")
+          Text("Run canary on \(VisibleText.marked(alias))")
         } else {
           Text("Run on all \(e.targets.count) servers")
         }
       return [
-        RequestAnswer(
-          id: "run", title: runTitle, icon: e.isHighRisk ? .alert : .check, role: .main,
-          destructive: e.isHighRisk
-        ) {
+        main("run", runTitle, outlined: e.isHighRisk) {
           answerer.sshExec(
             e.id, decision: .run, canary: e.supportsCanary ? useCanary : nil,
             canaryAlias: e.supportsCanary && useCanary ? alias : nil)
@@ -247,15 +254,11 @@ extension OpenRequest {
     case .sshRollout(let e):
       let remaining = e.remainingAfterCanary
       if e.canaryFailed {
-        // 试跑失败时安全反转：默认主操作为「中止全量执行」，强行继续降为警示次按钮。
         return [
-          main("stop", Text("Abort rollout"), icon: .stopCircle) {
+          decline("stop", Text("Abort rollout")) {
             answerer.sshRollout(e.id, decision: .stop)
           },
-          RequestAnswer(
-            id: "continue", title: Text("Continue anyway (^[\(remaining) server](inflect: true))"), icon: .play,
-            role: .decline, tint: Palette.dangerStrong, destructive: true
-          ) {
+          main("continue", Text("Continue anyway (^[\(remaining) server](inflect: true))"), outlined: true) {
             answerer.sshRollout(e.id, decision: .continue)
           },
         ]
@@ -277,7 +280,9 @@ extension OpenRequest {
         case .run: (Text("Run"), .play)
         }
       return [
-        main("confirm", confirm.title, icon: confirm.icon) { answerer.routineChange(e.id, decision: .confirm) },
+        main("confirm", confirm.title, icon: confirm.icon, outlined: e.action == .delete) {
+          answerer.routineChange(e.id, decision: .confirm)
+        },
         decline("decline", Text("Don’t")) { answerer.routineChange(e.id, decision: .decline) },
       ]
     case .projectHooks(let e):
@@ -294,28 +299,30 @@ extension OpenRequest {
     case .control(let e):
       return [
         main("done", Text("Done")) { answerer.control(e.id, .done) },
-        RequestAnswer(id: "skip", title: Text("Skip"), icon: .skip, role: .decline, tint: Palette.ink3) {
+        RequestAnswer(id: "skip", title: Text("Skip"), icon: .skip, role: .decline, neutral: true) {
           answerer.control(e.id, .skipped)
         },
       ]
     case .hostRequest(let e):
       switch e.subject {
-      case .site:
+      case .site(let origin):
         return [
           main("session", Text("Allow for this session")) { answerer.site(e.id, .session) },
           decline("deny", Text("Don't allow")) { answerer.site(e.id, .deny) },
-          alwaysAnswer("project", Text("Always allow")) { answerer.site(e.id, .project) },
+          alwaysAnswer("project", Text("Always allow \(VisibleText.marked(origin)) in this project")) {
+            answerer.site(e.id, .project)
+          },
         ]
-      case .app:
+      case .app(let name):
         return [
           main("session", Text("Allow for this session")) { answerer.app(e.id, .session) },
           decline("deny", Text("Don't allow")) { answerer.app(e.id, .deny) },
-          alwaysAnswer("always", Text("Always allow")) { answerer.app(e.id, .always) },
+          alwaysAnswer("always", Text("Always allow \(VisibleText.marked(name))")) { answerer.app(e.id, .always) },
         ]
       case .computerSetup:
         // The setup is done only at that computer, so a device can only put it off.
         return [
-          RequestAnswer(id: "decline", title: Text("Not now"), icon: .close, role: .decline, tint: Palette.ink3) {
+          RequestAnswer(id: "decline", title: Text("Not now"), icon: .close, role: .decline, neutral: true) {
             answerer.declineSetup(e.id)
           }
         ]
@@ -323,13 +330,19 @@ extension OpenRequest {
     case .fileAccess(let e):
       // macOS file access permission dialogs only open on the host computer; iOS can decline.
       return [
-        RequestAnswer(id: "decline", title: Text("Not now"), icon: .close, role: .decline, tint: Palette.ink3) {
+        RequestAnswer(id: "decline", title: Text("Not now"), icon: .close, role: .decline, neutral: true) {
           answerer.declineFileAccess(e.id)
         }
       ]
     case .questions, .plan, .mcpAsk, .publish, .report, .suggestion, .genui, .decision:
       return []
     }
+  }
+
+  /// Where a job it asks to hand over would go, outside Kettu.
+  var service: ExternalProvider? {
+    if case .botTargetAccess(let entry) = self { return entry.handoff?.external?.provider }
+    return nil
   }
 
   /// The request's mark: the tool's kind, the surface it asks for, or what it is.
@@ -341,8 +354,9 @@ extension OpenRequest {
     case .device: .phone
     case .projectMcp(let e): e.whole ? .folder : .mcp
     case .mcpChange: .mcp
+    case .extensionChange(let e): e.icon
     case .botChange: .bot
-    case .botTargetAccess(let e): e.requestedProjectPath == nil ? .computer : .folder
+    case .botTargetAccess(let e): e.handoff != nil ? .bot : e.requestedProjectPath == nil ? .computer : .folder
     case .botSshAccess: .server
     case .sshAccess: .server
     case .sshExec: .terminal
@@ -386,11 +400,12 @@ extension OpenRequest {
     }
     switch self {
     case .permission(let tool):
-      let subject = mono(PermissionSubject.of(tool, folder: folder))
-      // Without a path or a command, the step's own title says it all.
-      if tool.toolKind != .execute ? tool.locations.isEmpty : tool.rawInput == nil {
-        return Text(verbatim: tool.title)
+      let request = AskedSubject(tool, folder: folder)
+      guard let preview = request.preview else {
+        // A tool with no input is told by its name; anything else says that nothing was sent.
+        return Text(verbatim: request.kind == .input ? tool.title : request.missingWords)
       }
+      let subject = mono(preview)
       switch tool.toolKind {
       case .execute: return Text("Run \(subject)")
       case .edit: return Text("Edit \(subject)")
@@ -398,7 +413,8 @@ extension OpenRequest {
       case .move: return Text("Move \(subject)")
       case .read: return Text("Read file \(subject)")
       case .fetch: return Text("Fetch \(subject)")
-      default: return Text("\(Text(tool.permissionTitle)) \(subject)")
+      case .search: return Text("\(Text(tool.permissionTitle)) \(subject)")
+      default: return Text("\(Text(verbatim: tool.title)) \(subject)")
       }
     case .settings(let e):
       return Text("Change \(bold(String(localized: "\(e.items.count) settings"))) on \(computer)")
@@ -425,6 +441,10 @@ extension OpenRequest {
       let titles = Set(e.items.map(\.title))
       let what = titles.count == 1 ? titles.first ?? "" : String(localized: "\(e.items.count) MCP server switches")
       return e.turnsOn ? Text("Turn on \(bold(what))") : Text("Turn off \(bold(what))")
+    case .extensionChange(let e):
+      if let install = e.install { return Text("Install \(bold(install.title)) on \(computer)") }
+      let what = e.items.count == 1 ? e.items[0].title : String(counted: "^[\(e.items.count) extension](inflect: true)")
+      return Text("Change \(bold(what)) on \(computer)")
     case .botChange(let e):
       switch e.action {
       case .create: return Text("Create Bot \(bold(e.bot.name))")
@@ -433,6 +453,7 @@ extension OpenRequest {
       case .roleEdit: return Text("Update role for \(bold(e.bot.name))")
       }
     case .botTargetAccess(let e):
+      if let handoff = e.handoff { return Text("\(bold(e.botName)) wants to hand work to \(bold(handoff.name))") }
       let target = e.requestedProjectName ?? e.hostName
       if e.registerProjectOnly {
         return Text("Register \(bold(target)) as project")
@@ -448,7 +469,7 @@ extension OpenRequest {
       }
       return Text("SSH access to \(bold(String(localized: "\(e.targets.count) servers")))")
     case .sshExec(let e):
-      return Text("Run \(mono(e.command))")
+      return Text("Run \(mono(AskedSubject(command: e.command).line))")
     case .sshRollout(let e):
       let alias = e.canaryResult?.alias ?? e.resolvedCanaryAlias
       return e.canaryFailed
@@ -511,7 +532,7 @@ extension OpenRequest {
       case .publish, .other: return Text("Publish \(bold(e.item.name))")
       }
     case .report(let e):
-      return Text("Send \(Text(verbatim: e.title).fontWeight(.semibold).foregroundStyle(Palette.ink)) to Kettu")
+      return Text("Send \(Text(verbatim: e.title).fontWeight(.semibold).foregroundStyle(Palette.ink)) to Tutti")
     case .suggestion(let card):
       return bold(SuggestionText.name(card))
     case .genui(let e):

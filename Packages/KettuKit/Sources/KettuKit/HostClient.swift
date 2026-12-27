@@ -5,16 +5,39 @@ public struct HostClient: Sendable {
   public let channel: any HostChannel
   /// Per-host cache and request coalescer for artifact lists, version metadata, and immutable files.
   public let artifactCache: ArtifactCache
+  /// How far this device's clock is from the host's, read from each snapshot as it comes.
+  public let clock: HostClock
 
-  public init(channel: any HostChannel, artifactCache: ArtifactCache = ArtifactCache()) {
+  public init(
+    channel: any HostChannel, artifactCache: ArtifactCache = ArtifactCache(), clock: HostClock = HostClock()
+  ) {
     self.channel = channel
+    self.clock = clock
     self.artifactCache = artifactCache
   }
 
   func call<T: Decodable>(_ method: String, _ params: JSONValue = .null, as type: T.Type = T.self) async throws
     -> T
   {
-    try await channel.request(method, params).decode()
+    let asked = ContinuousClock.now
+    let answer = try await channel.request(method, params)
+    return try Self.reading(method, since: asked) { try answer.decode() }
+  }
+
+  /// Reads an answer as what its method gives, with a line in the log when all or part of it does
+  /// not fit. The channel logs the answers that never got this far.
+  static func reading<T>(
+    _ method: String, since asked: ContinuousClock.Instant, partly: (T) -> ReplyFailure? = { _ in nil },
+    _ read: () throws -> T
+  ) throws -> T {
+    do {
+      let value = try read()
+      partly(value)?.log(method, after: .now - asked)
+      return value
+    } catch {
+      ReplyFailure(error)?.log(method, after: .now - asked)
+      throw error
+    }
   }
 
   func send(_ method: String, _ params: JSONValue) async throws {
@@ -31,6 +54,13 @@ public struct HostClient: Sendable {
 
   public func sessions() async throws -> [SessionSummary] { try await call("sessions.list", [:]) }
 
+  /// One session as the lists show it; nil when the host does not have it.
+  public func session(_ sessionId: String) async throws -> SessionSummary? {
+    struct Answer: Decodable { var summary: SessionSummary? }
+    let answer: Answer = try await call("sessions.summary", ["sessionId": .string(sessionId)])
+    return answer.summary
+  }
+
   /// 拉取会话列表并探测运行态字段：
   /// 传入 `since` 时，若主机支持 `session-list-delta` 会返回 `SessionListDelta` 对象；
   /// 对旧主机返回的裸数组 `[SessionSummary]` 保持完全向后兼容。
@@ -38,28 +68,29 @@ public struct HostClient: Sendable {
     var params: JSONObject = [:]
     if let since { params["since"] = .int(since) }
     if let projectPath { params["projectPath"] = .string(projectPath) }
+    let asked = ContinuousClock.now
     let raw = try await channel.request("sessions.list", .object(params))
-    return try Self.decodeSessionListSync(raw)
+    return try Self.reading("sessions.list", since: asked, partly: \.failure) { try Self.decodeSessionListSync(raw) }
   }
 
   /// 纯函数：解码 `sessions.list` 响应，兼容 `SessionListDelta` 对象与旧主机裸数组两种格式。
+  /// 单条摘要不符合预期时只跳过这一条，其余会话照常返回。
   public static func decodeSessionListSync(_ raw: JSONValue) throws -> SessionListSync {
-    switch raw {
-    case .object(let object):
-      let delta: SessionListDelta = try raw.decode()
-      let runState: Bool
-      if case .array(let items)? = object["changed"] {
-        runState = items.contains { $0["turnStartedAt"] != nil }
-      } else {
-        runState = false
-      }
-      return SessionListSync(delta: delta, sessions: delta.changed, runState: runState)
-    case .array(let items):
-      let runState = items.contains { $0["turnStartedAt"] != nil }
-      return SessionListSync(delta: nil, sessions: try raw.decode(), runState: runState)
-    default:
-      return SessionListSync(delta: nil, sessions: try raw.decode(), runState: false)
+    /// A delta without its sessions, which are read an item at a time.
+    struct Frame: Decodable {
+      var revision: Int
+      var full: Bool
+      var removed: [String]
     }
+    let frame: Frame? = if case .object = raw { try raw.decode() } else { nil }
+    let list = frame == nil ? raw : raw["changed"] ?? .null
+    let items = try HostItems<SessionSummary>(list, id: "id")
+    let runState = if case .array(let items) = list { items.contains { $0["turnStartedAt"] != nil } } else { false }
+    let delta = frame.map {
+      SessionListDelta(revision: $0.revision, full: $0.full, changed: items.read, removed: $0.removed)
+    }
+    return SessionListSync(
+      delta: delta, sessions: items.read, runState: runState, unread: items.unread, failure: items.failure)
   }
 
   /// The sessions, and whether the host's summaries say how a running turn goes, its start and its
@@ -72,7 +103,7 @@ public struct HostClient: Sendable {
   public func createSession(
     agentId: String, projectPath: String?, options: [String: ConfigValue] = [:], prompt: [UserContent]?,
     preparedId: String? = nil, parentId: String? = nil, worktree: NewWorktree? = nil, role: String? = nil,
-    provider: SessionProviderArg? = nil
+    provider: SessionProviderArg? = nil, requestId: String? = nil
   ) async throws -> SessionSummary {
     var params: JSONObject = [
       "agentId": .string(agentId),
@@ -87,6 +118,8 @@ public struct HostClient: Sendable {
     // A role to start as, by its `ref`; hosts before roles drop it.
     if let role { params["role"] = .string(role) }
     if let provider { params["provider"] = provider.json }
+    // A repeat gets the session the first one made or is making, with its worktree.
+    if let requestId { params["requestId"] = .string(requestId) }
     return try await call("sessions.create", .object(params))
   }
 
@@ -110,7 +143,7 @@ public struct HostClient: Sendable {
   }
 
   public func open(_ sessionId: String) async throws -> SessionSnapshot {
-    try await call("sessions.open", ["sessionId": .string(sessionId)])
+    try await timed(call("sessions.open", ["sessionId": .string(sessionId)]))
   }
 
   /// Watches a session and opens it in one round trip: the watch goes out first, so the host sends
@@ -119,11 +152,33 @@ public struct HostClient: Sendable {
     let params: JSONValue = ["sessionId": .string(sessionId)]
     let results = await channel.requests([("sessions.watch", params), ("sessions.open", params)])
     _ = try results[0].get()
-    return try results[1].get().decode()
+    return try await timed(results[1].get().decode())
   }
 
   public func snapshot(_ sessionId: String) async throws -> SessionSnapshot {
-    try await call("sessions.snapshot", ["sessionId": .string(sessionId)])
+    try await timed(call("sessions.snapshot", ["sessionId": .string(sessionId)]))
+  }
+
+  /// Reads the host's clock from a running session, asking for no entries of it: from a position
+  /// past its last one.
+  public func readClock(_ sessionId: String) async throws {
+    let end: JSONValue = .int(Int(Int32.max))
+    let _: SessionSnapshot = try await timed(
+      call("sessions.snapshot", ["sessionId": .string(sessionId), "from": end]))
+  }
+
+  /// What names a session's models, read without its entries: from a position past its last one.
+  public func modelMenus(_ sessionId: String) async throws -> ModelMenus {
+    let end: JSONValue = .int(Int(Int32.max))
+    let read: SessionSnapshot = try await timed(
+      call("sessions.snapshot", ["sessionId": .string(sessionId), "from": end]))
+    return ModelMenus(
+      config: try (read.session["config"] ?? []).decode(), provider: try? read.session["provider"]?.decode())
+  }
+
+  private func timed(_ snapshot: SessionSnapshot) async -> SessionSnapshot {
+    await clock.read(hostNow: snapshot.hostNow, at: .now)
+    return snapshot
   }
 
   /// One entry whole, as a step the host sent as a digest.
@@ -163,17 +218,39 @@ public struct HostClient: Sendable {
     try await send("sessions.show", ["sessionIds": .array(sessionIds.map(JSONValue.string))])
   }
 
-  public func prompt(_ sessionId: String, content: [UserContent]) async throws {
-    try await send("sessions.prompt", ["sessionId": .string(sessionId), "content": try JSONValue(encoding: content)])
+  /// `requestId` is this message's own id: the host runs one sent again with it once. Hosts before
+  /// they know it drop it.
+  public func prompt(_ sessionId: String, content: [UserContent], requestId: String? = nil) async throws {
+    var params: JSONObject = ["sessionId": .string(sessionId), "content": try JSONValue(encoding: content)]
+    if let requestId { params["requestId"] = .string(requestId) }
+    try await send("sessions.prompt", .object(params))
+  }
+
+  /// Whether a message sent with `requestId` ran, for one that got no answer. `scope` is the id of
+  /// the session or the Bot it was to. Older hosts throw `unknown_method`.
+  public func checkSend(_ requestId: String, to scope: String) async throws -> Bool {
+    let result = try await channel.request(
+      "sessions.checkSend", ["scope": .string(scope), "requestId": .string(requestId)])
+    return result["sent"]?.boolValue ?? false
+  }
+
+  /// Whether the send `requestId` to `scope` ran; nil while the host still runs it.
+  public func sendRan(_ requestId: String, to scope: String) async throws -> Bool? {
+    let result = try await channel.request(
+      "sessions.checkSend", ["scope": .string(scope), "requestId": .string(requestId)])
+    if result["sent"]?.boolValue == true { return true }
+    return result["pending"]?.boolValue == true ? nil : false
   }
 
   /// Queues a prompt behind the running turn; nil when the host sent it at once. `comments` marks
   /// a message built from comments on passages, for its queue row; hosts before 0.1.15 drop it.
-  public func queue(_ sessionId: String, content: [UserContent], comments: QueuedComments? = nil) async throws
-    -> String?
-  {
+  /// `requestId` is as in `prompt`; a repeat gets the first one's answer.
+  public func queue(
+    _ sessionId: String, content: [UserContent], comments: QueuedComments? = nil, requestId: String? = nil
+  ) async throws -> String? {
     var params: JSONObject = ["sessionId": .string(sessionId), "content": try JSONValue(encoding: content)]
     if let comments { params["comments"] = try JSONValue(encoding: comments) }
+    if let requestId { params["requestId"] = .string(requestId) }
     let result = try await channel.request("sessions.queue", .object(params))
     return result["itemId"]?.stringValue
   }
@@ -228,8 +305,15 @@ public struct HostClient: Sendable {
     try await send("sessions.rename", ["sessionId": .string(sessionId), "title": title.map(JSONValue.string) ?? .null])
   }
 
-  public func pin(_ sessionId: String, pinned: Bool) async throws {
-    try await send("sessions.pin", ["sessionId": .string(sessionId), "pinned": .bool(pinned)])
+  public func pin(
+    _ sessionId: String,
+    pinned: Bool,
+    scope: PinScope? = nil,
+    sidebarPins: Bool = false
+  ) async throws {
+    let params = try PinWireParams.sessionPin(
+      sessionId: sessionId, pinned: pinned, scope: scope, sidebarPins: sidebarPins)
+    try await send("sessions.pin", .object(params))
   }
 
   /// Archives the session with its sub-sessions, or with `subSessions` false only it and its
@@ -304,7 +388,7 @@ public struct HostClient: Sendable {
   /// model, and `summarize` has it sum up the earlier conversation first.
   public func switchAgent(
     _ sessionId: String, agentId: String, content: [UserContent], options: [String: ConfigValue] = [:],
-    summarize: Bool = false, provider: SessionProviderArg? = nil
+    summarize: Bool = false, provider: SessionProviderArg? = nil, requestId: String? = nil
   ) async throws {
     var params: JSONObject = [
       "sessionId": .string(sessionId), "agentId": .string(agentId), "content": try JSONValue(encoding: content),
@@ -312,6 +396,7 @@ public struct HostClient: Sendable {
     if !options.isEmpty { params["options"] = .object(options.mapValues(\.json)) }
     if summarize { params["summarize"] = .bool(true) }
     if let provider { params["provider"] = provider.json }
+    if let requestId { params["requestId"] = .string(requestId) }
     try await send("sessions.switchAgent", .object(params))
   }
 

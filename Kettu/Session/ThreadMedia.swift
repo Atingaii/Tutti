@@ -10,6 +10,7 @@ struct CarriedRef: View {
   let index: Int
   let model: SessionModel
   var pictureHeight: CGFloat = 288
+  @Environment(\.openAttachment) private var openAttachment
 
   var body: some View {
     switch ref {
@@ -28,7 +29,33 @@ struct CarriedRef: View {
     case .link(let uri, let name):
       LinkChip(uri: uri, name: name)
     case .attachment(let attachment):
-      Text(verbatim: attachment.name).threadFont(12.5, relativeTo: .caption).foregroundStyle(Palette.ink3)
+      if let openAttachment {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        Button {
+          openAttachment(attachment)
+        } label: {
+          HStack(spacing: 6) {
+            Image(icon: attachment.type == "folder" ? .folder : .doc)
+              .font(Typography.icon(13))
+              .foregroundStyle(Palette.iconInk)
+              .accessibilityHidden(true)
+            Text(verbatim: attachment.name)
+              .threadFont(13.5, .medium, relativeTo: .footnote)
+              .foregroundStyle(Palette.ink)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+          .padding(.horizontal, 10)
+          .frame(minHeight: 30)
+          .background(Palette.card, in: shape)
+          .overlay(shape.strokeBorder(Palette.line, lineWidth: 0.5))
+          .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(Text("Opens the attachment"))
+      } else {
+        Text(verbatim: attachment.name).threadFont(12.5, relativeTo: .caption).foregroundStyle(Palette.ink3)
+      }
     case .terminal(_, let label), .page(_, let label), .device(_, let label), .unsupported(let label):
       Text(verbatim: label).threadFont(12.5, relativeTo: .caption).foregroundStyle(Palette.ink3)
     case .plugin(let mention):
@@ -294,22 +321,32 @@ struct VideoFacts {
 struct LinkChip: View {
   let uri: String
   let name: String
+  @Environment(\.openFileLink) private var openFileLink
+  @Environment(\.threadRefs) private var threadRefs
+
+  private var isLocal: Bool { LocalFileLink.isLocalTarget(uri) }
 
   var body: some View {
     let url = URL(string: uri)
+    let isWeb = url?.scheme == "http" || url?.scheme == "https"
     let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
     Button {
+      if let url, threadRefs?.open(url) == true { return }
+      if isLocal, let wrapped = LocalFileLink.wrap(target: uri), openFileLink?(wrapped) == true { return }
       if let url { _ = LinkConfirmation.shared.ask(url) }
     } label: {
       HStack(spacing: 6) {
-        if let url, let icon = SiteIcons.shared.icon(for: url) {
+        if isWeb, let url, let icon = SiteIcons.shared.icon(for: url) {
           Image(uiImage: icon).resizable().frame(width: 14, height: 14)
+        } else if isLocal {
+          let isImage = FilePath.mediaKind(LocalFileLink.splitLineSuffix(uri).path) == .image
+          Image(icon: isImage ? .image : .doc).font(Typography.icon(13)).foregroundStyle(Palette.iconInk)
         } else {
           Image(icon: .globe).font(Typography.icon(13)).foregroundStyle(.secondary)
         }
         Text(verbatim: name.isEmpty ? uri : name).threadFont(13.5, .medium, relativeTo: .footnote)
           .foregroundStyle(Palette.ink).lineLimit(1)
-        if let site = url?.host(), !name.isEmpty {
+        if isWeb, let site = url?.host(), !name.isEmpty {
           Text(verbatim: site).threadFont(12.5, relativeTo: .caption).foregroundStyle(Palette.ink3).lineLimit(1)
         }
       }
@@ -321,7 +358,7 @@ struct LinkChip: View {
     }
     .buttonStyle(.plain)
     .accessibilityHint(Text(verbatim: uri))
-    .task(id: uri) { if let url { await SiteIcons.shared.load([url]) } }
+    .task(id: uri) { if isWeb, let url { await SiteIcons.shared.load([url]) } }
   }
 }
 

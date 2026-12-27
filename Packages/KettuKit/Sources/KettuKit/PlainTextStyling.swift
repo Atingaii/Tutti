@@ -104,46 +104,134 @@ public enum PlainTextStylePlanner {
   /// becoming part of the token itself.
   public static let trailingSentencePunctuation = ".,;:!?)，。；：！？）》】"
 
-  private static let linkBoundaryCharacters = CharacterSet.whitespacesAndNewlines.union(
-    CharacterSet(charactersIn: "，。；：！？（）《》【】")
-  )
+  /// Maximum number of inline link chips extracted from a single composer draft so pasting a large
+  /// log with hundreds of URLs never stalls TextKit 2 styling.
+  public static let maxLinkChips = 64
+  /// Maximum UTF-16 length of a single link chip token; longer unbroken blobs remain plain text.
+  public static let maxLinkChipLength = 2048
 
   /// Extracts web addresses from `text`, stripping surrounding brackets and unbalanced trailing
   /// sentence punctuation so punctuation adjacent to a pasted link stays plain text outside the chip.
   public static func links(in text: String) -> [String] {
-    text.components(separatedBy: linkBoundaryCharacters).compactMap { raw in
-      let trimmedLead = String(raw.drop(while: { leadingBoundaryPunctuation.contains($0) }))
-      let candidate = trimTrailingPunctuation(from: trimmedLead)
-      guard (candidate.hasPrefix("https://") || candidate.hasPrefix("http://")) && candidate.count > 10 else {
-        return nil
+    linkSpans(in: text, maxLinks: maxLinkChips, maxTokenLength: maxLinkChipLength).map(\.token)
+  }
+
+  /// Extracts web addresses along with their exact UTF-16 ranges in a single O(N) scan so callers
+  /// do not need to rescan the full document for each extracted link.
+  public static func linkSpans(
+    in text: String,
+    maxLinks: Int = maxLinkChips,
+    maxTokenLength: Int = maxLinkChipLength
+  ) -> [(range: NSRange, token: String)] {
+    guard text.contains("://"), maxLinks > 0 else { return [] }
+    let utf16 = text.utf16
+    var results: [(range: NSRange, token: String)] = []
+    var cursor = text.startIndex
+    var utf16Offset = 0
+    let end = text.endIndex
+
+    while cursor < end {
+      while cursor < end, isLinkBoundary(text[cursor]) {
+        utf16Offset += text[cursor].utf16.count
+        cursor = text.index(after: cursor)
       }
-      return candidate
+      guard cursor < end else { break }
+
+      let rawStart = cursor
+      let rawStartUTF16 = utf16Offset
+      while cursor < end, !isLinkBoundary(text[cursor]) {
+        utf16Offset += text[cursor].utf16.count
+        cursor = text.index(after: cursor)
+      }
+      let rawEnd = cursor
+
+      // Trim leading opening brackets in O(K) while tracking exact UTF-16 start offset.
+      var lead = rawStart
+      var leadUTF16 = rawStartUTF16
+      while lead < rawEnd, leadingBoundaryPunctuation.contains(text[lead]) {
+        leadUTF16 += text[lead].utf16.count
+        lead = text.index(after: lead)
+      }
+      guard lead < rawEnd else { continue }
+
+      let slice = text[lead..<rawEnd]
+      guard slice.hasPrefix("https://") || slice.hasPrefix("http://") else { continue }
+
+      let trimmedEnd = trimmedTrailingEnd(in: text, range: lead..<rawEnd)
+      let candidate = text[lead..<trimmedEnd]
+      guard candidate.count > 10 else { continue }
+
+      let tokenUTF16Len = utf16.distance(from: lead, to: trimmedEnd)
+      guard tokenUTF16Len > 0, tokenUTF16Len <= maxTokenLength else { continue }
+
+      results.append((NSRange(location: leadUTF16, length: tokenUTF16Len), String(candidate)))
+      if results.count >= maxLinks { break }
+    }
+    return results
+  }
+
+  private static func isLinkBoundary(_ ch: Character) -> Bool {
+    if ch.isWhitespace || ch.isNewline { return true }
+    switch ch {
+    case "，", "。", "；", "：", "！", "？", "（", "）", "《", "》", "【", "】": return true
+    default: return false
     }
   }
 
-  /// Strips trailing sentence punctuation from a whitespace-delimited token while preserving
-  /// balanced closing brackets that belong to the URL itself (such as Wikipedia paths).
-  private static func trimTrailingPunctuation(from token: String) -> String {
-    var result = token
-    while let last = result.last, trailingSentencePunctuation.contains(last) {
-      if let opener = matchingOpener(for: last) {
-        let opens = result.reduce(0) { $0 + ($1 == opener ? 1 : 0) }
-        let closes = result.reduce(0) { $0 + ($1 == last ? 1 : 0) }
-        if closes <= opens { break }
-      }
-      result.removeLast()
-    }
-    return result
-  }
+  /// Strips unbalanced trailing sentence punctuation in strictly O(N) time by pre-counting bracket
+  /// pairs once per candidate token instead of recounting on every removed character.
+  private static func trimmedTrailingEnd(in text: String, range: Range<String.Index>) -> String.Index {
+    var end = range.upperBound
+    guard end > range.lowerBound else { return end }
+    // Fast check: if the last character is not trailing sentence punctuation, skip bracket counts.
+    let lastIdx = text.index(before: end)
+    guard trailingSentencePunctuation.contains(text[lastIdx]) else { return end }
 
-  private static func matchingOpener(for closer: Character) -> Character? {
-    switch closer {
-    case ")": "("
-    case "）": "（"
-    case "》": "《"
-    case "】": "【"
-    default: nil
+    var parenOpen = 0
+    var parenClose = 0
+    var fullParenOpen = 0
+    var fullParenClose = 0
+    var guillemetOpen = 0
+    var guillemetClose = 0
+    var lenticularOpen = 0
+    var lenticularClose = 0
+    for ch in text[range] {
+      switch ch {
+      case "(": parenOpen += 1
+      case ")": parenClose += 1
+      case "（": fullParenOpen += 1
+      case "）": fullParenClose += 1
+      case "《": guillemetOpen += 1
+      case "》": guillemetClose += 1
+      case "【": lenticularOpen += 1
+      case "】": lenticularClose += 1
+      default: break
+      }
     }
+
+    while end > range.lowerBound {
+      let prev = text.index(before: end)
+      let ch = text[prev]
+      guard trailingSentencePunctuation.contains(ch) else { break }
+      switch ch {
+      case ")":
+        if parenClose <= parenOpen { return end }
+        parenClose -= 1
+      case "）":
+        if fullParenClose <= fullParenOpen { return end }
+        fullParenClose -= 1
+      case "》":
+        if guillemetClose <= guillemetOpen { return end }
+        guillemetClose -= 1
+      case "】":
+        if lenticularClose <= lenticularOpen { return end }
+        lenticularClose -= 1
+      default:
+        break
+      }
+      end = prev
+    }
+    return end
   }
 
   /// Finds each word where it stands as a whole word in `text`: after the start, whitespace, or
@@ -174,6 +262,45 @@ public enum PlainTextStylePlanner {
       lhs.location != rhs.location ? lhs.location < rhs.location : lhs.length < rhs.length
     }
     return found
+  }
+
+  /// Computes the desired styled spans for `text` using single-pass link span extraction so large
+  /// pastes containing many URLs stay strictly O(N) instead of O(K * N).
+  public static func desiredSpans(
+    in text: String,
+    references: [String],
+    chips: [String],
+    includeLinks: Bool,
+    chipTitles: [String: String],
+    tinted: NSRange?
+  ) -> PlainTextStyledSpans {
+    let nsText = text as NSString
+    let length = nsText.length
+    guard length > 0 else { return .empty }
+
+    let refRanges = references.isEmpty ? [] : wholeWordRanges(of: references, in: text)
+
+    let tintedRanges: [NSRange]
+    if let tinted, tinted.location >= 0, tinted.length > 0, NSMaxRange(tinted) <= length {
+      tintedRanges = [tinted]
+    } else {
+      tintedRanges = []
+    }
+
+    var chipSpans: [PlainTextChipSpan] = []
+    if !chips.isEmpty {
+      for range in wholeWordRanges(of: chips, in: text) {
+        let token = nsText.substring(with: range)
+        chipSpans.append(PlainTextChipSpan(range: range, token: token, title: chipTitles[token]))
+      }
+    }
+    if includeLinks && text.contains("://") {
+      for span in linkSpans(in: text) {
+        chipSpans.append(PlainTextChipSpan(range: span.range, token: span.token, title: chipTitles[span.token]))
+      }
+    }
+
+    return PlainTextStyledSpans(references: refRanges, tinted: tintedRanges, chips: chipSpans)
   }
 
   /// Computes the desired styled spans for `text` given reference words, chip words/links,
@@ -258,14 +385,35 @@ public enum PlainTextStylePlanner {
 
     // Re-apply every desired span that overlaps any reset range so overlapping layers keep
     // their precedence (references -> tinted -> chips) without touching unrelated text.
-    let refsToApply = desiredSpans.references.filter { intersectsAny($0, in: resetRanges) }
-    let tintedToApply = desiredSpans.tinted.filter { intersectsAny($0, in: resetRanges) }
-    let chipsToApply = desiredSpans.chips.filter { intersectsAny($0.range, in: resetRanges) }
+    let refsToApply = filterIntersecting(desiredSpans.references, withSortedDisjoint: resetRanges) { $0 }
+    let tintedToApply = filterIntersecting(desiredSpans.tinted, withSortedDisjoint: resetRanges) { $0 }
+    let chipsToApply = filterIntersecting(desiredSpans.chips, withSortedDisjoint: resetRanges) { $0.range }
 
     return .incremental(
       resetRanges: resetRanges,
       apply: PlainTextStyledSpans(references: refsToApply, tinted: tintedToApply, chips: chipsToApply)
     )
+  }
+
+  /// Two-pointer O(N + M) filter keeping elements from sorted `items` whose range overlaps any
+  /// range in sorted, disjoint `targets`.
+  private static func filterIntersecting<T>(
+    _ items: [T], withSortedDisjoint targets: [NSRange], rangeOf: (T) -> NSRange
+  ) -> [T] {
+    guard !items.isEmpty, !targets.isEmpty else { return [] }
+    var out: [T] = []
+    var j = 0
+    for item in items {
+      let range = rangeOf(item)
+      let end = NSMaxRange(range)
+      while j < targets.count, NSMaxRange(targets[j]) <= range.location {
+        j += 1
+      }
+      if j < targets.count, targets[j].location < end {
+        out.append(item)
+      }
+    }
+    return out
   }
 
   /// Merges overlapping or adjacent UTF-16 ranges into sorted disjoint ranges.
@@ -296,10 +444,6 @@ public enum PlainTextStylePlanner {
   private static func clampedChip(_ chip: PlainTextChipSpan, to bounds: NSRange) -> PlainTextChipSpan? {
     guard let clipped = clamped(chip.range, to: bounds) else { return nil }
     return PlainTextChipSpan(range: clipped, token: chip.token, title: chip.title)
-  }
-
-  private static func intersectsAny(_ range: NSRange, in targets: [NSRange]) -> Bool {
-    targets.contains { NSIntersectionRange(range, $0).length > 0 }
   }
 }
 

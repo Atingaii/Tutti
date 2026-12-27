@@ -6,7 +6,9 @@ import SwiftUI
 /// in the top bar instead. A finished turn gets the card of the files it changed and its closing line with
 /// Copy and Fork. Entries that draw nothing get no item, so no row of the conversation's list is
 /// empty.
-enum ConversationItem: Identifiable, Equatable {
+///
+/// Held by reference, since the list holds a copy of all of them while the next one is made.
+indirect enum ConversationItem: Identifiable, Equatable {
   case user(UserEntry)
   case agent(AgentEntry)
   /// A part of a long reply, a row of its own: the list lays out only the parts on screen, and a
@@ -20,9 +22,16 @@ enum ConversationItem: Identifiable, Equatable {
   case workflowCreated(ToolEntry)
   case subagent(SubagentEntry)
   case notice(NoticeEntry)
+  /// Over what an external Bot's assistant sent while nobody asked.
+  case proactive(id: String, at: Double?)
+  /// Work that assistant set going beside the conversation.
+  case subtask(ToolEntry, ExternalSubtask)
   /// How a turn ended other than on its own, in place of its closing line; on the right under the
   /// message when nothing came between.
   case turnEnd(TurnEndEntry, afterUser: Bool)
+  /// Under a turn that ended normally with nothing, keyed by its `turn_end`. `retryable` says the
+  /// turn itself allows Retry, which shows only while no later message starts another.
+  case emptyReply(endId: String, promptId: String, retryable: Bool)
   case git(GitEntry)
   case artifact(ArtifactEntry)
   case compaction(CompactionEntry)
@@ -30,6 +39,7 @@ enum ConversationItem: Identifiable, Equatable {
   case projectMcp(ProjectMcpEntry)
   /// An agent's card that adds or switches a library MCP server, then its line.
   case mcpChange(McpChangeEntry)
+  case extensionChange(ExtensionChangeEntry)
   /// Bot dispatch card, @Bot handoff row, and Bot self-management confirmation card.
   case botDispatch(BotDispatchEntry)
   case botHandoff(BotHandoffEntry)
@@ -95,13 +105,17 @@ enum ConversationItem: Identifiable, Equatable {
     case .workflowSuggestion(let e), .workflowCreated(let e): e.id
     case .subagent(let e): e.id
     case .notice(let e): e.id
+    case .proactive(let id, _): id
+    case .subtask(let e, _): e.id
     case .turnEnd(let e, _): e.id
+    case .emptyReply(let endId, _, _): "emptyReply:" + endId
     case .git(let e): e.id
     case .artifact(let e): e.id
     case .compaction(let e): e.id
     case .deviceAccess(let e): e.id
     case .projectMcp(let e): e.id
     case .mcpChange(let e): e.id
+    case .extensionChange(let e): e.id
     case .botDispatch(let e): e.id
     case .botHandoff(let e): e.id
     case .botChange(let e): e.id
@@ -154,7 +168,10 @@ enum ConversationItem: Identifiable, Equatable {
     for entry in entries {
       switch entry {
       case .tool(let tool):
-        if tool.permission != nil {
+        if tool.unanswered != nil {
+          flush()
+          items.append(.answered(tool))
+        } else if tool.permission != nil {
           flush()
           items.append(.permission(tool))
         } else if let card = WorkflowCall.of(tool) {
@@ -169,6 +186,9 @@ enum ConversationItem: Identifiable, Equatable {
         } else if let check = StepCheck.of(tool) {
           flush()
           items.append(.stepCheck(tool, check))
+        } else if let subtask = tool.subtask {
+          flush()
+          items.append(.subtask(tool, subtask))
         } else {
           work.append(.tool(tool))
         }
@@ -188,10 +208,20 @@ enum ConversationItem: Identifiable, Equatable {
       // Kettu's answer for a card the thread already shows draws nothing.
       case .user(let e) where e.approval == true: break
       case .user(let e): items.append(.user(e))
-      case .agent(let e): items.append(contentsOf: reply(e))
+      case .agent(let e):
+        // Once for several in a row.
+        if e.proactive == true, items.last?.reply?.proactive != true {
+          items.append(.proactive(id: "proactive:" + e.id, at: e.at))
+        }
+        items.append(contentsOf: reply(e))
       case .subagent(let e): items.append(.subagent(e))
       case .notice(let e): items.append(.notice(e))
       case .turnEnd(let e):
+        // The latest turn stays open while its background work runs, and can go on with a reply.
+        if runState != .waitingBackground, let prompt = EmptyReply.prompt(endingAt: e.id, in: entries) {
+          let retryable = EmptyReply.retryPrompt(endingAt: e.id, in: entries, origin: nil) != nil
+          items.append(.emptyReply(endId: e.id, promptId: prompt.id, retryable: retryable))
+        }
         if allowsClosing {
           endTurn(e, &items)
         } else if e.stopReason != .endTurn {
@@ -221,6 +251,7 @@ enum ConversationItem: Identifiable, Equatable {
       case .taskDelivery(let e): items.append(.taskDelivery(e))
       case .pluginDenial(let e): items.append(.pluginDenial(e))
       case .mcpChange(let e): items.append(.mcpChange(e))
+      case .extensionChange(let e): items.append(.extensionChange(e))
       case .botDispatch(let e): items.append(.botDispatch(e))
       case .botHandoff(let e): items.append(.botHandoff(e))
       case .botChange(let e): items.append(.botChange(e))
@@ -487,16 +518,13 @@ enum WorkStep: Hashable, Identifiable {
 }
 
 extension ThoughtEntry {
-  /// Built once: a regex literal is parsed again each time it is evaluated.
-  private static let boldLead = /^(?:\*\*|__)(.+?)(?:\*\*|__)/
-
   /// Its heading: the leading bold text, else the first sentence of its first line, as plain text.
   /// A full stop ends the sentence only before a space, so `tasks.md` stays whole.
   var title: String? {
     let text = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
     var first: Substring
-    if let bold = text.firstMatch(of: Self.boldLead) {
-      first = bold.output.1
+    if let bold = SafeTextParsers.leadingBoldText(in: text) {
+      first = bold
     } else {
       first = text.prefix { $0 != "\n" }
       let end = first.indices.first { at in
@@ -690,19 +718,27 @@ enum WorkSummary {
     var parts: [String] = []
     let count = { (kind: ToolEntry.Kind) in done.filter { $0.kind == kind }.count }
     let edited = done.filter(\.changesFiles).count
-    if edited > 0 { parts.append(phrase("edited ^[\(edited) file](inflect: true)")) }
-    if count(.read) > 0 { parts.append(phrase("read ^[\(count(.read)) file](inflect: true)")) }
-    if count(.search) > 0 { parts.append(phrase("searched ^[\(count(.search)) time](inflect: true)")) }
-    if count(.execute) > 0 { parts.append(phrase("ran ^[\(count(.execute)) command](inflect: true)")) }
-    if count(.fetch) > 0 { parts.append(phrase("fetched ^[\(count(.fetch)) page](inflect: true)")) }
+    if edited > 0 { parts.append(phrase("edited", edited, "edited ^[\(edited) file](inflect: true)")) }
+    if count(.read) > 0 { parts.append(phrase("read", count(.read), "read ^[\(count(.read)) file](inflect: true)")) }
+    if count(.search) > 0 {
+      parts.append(phrase("searched", count(.search), "searched ^[\(count(.search)) time](inflect: true)"))
+    }
+    if count(.execute) > 0 {
+      parts.append(phrase("ran", count(.execute), "ran ^[\(count(.execute)) command](inflect: true)"))
+    }
+    if count(.fetch) > 0 {
+      parts.append(phrase("fetched", count(.fetch), "fetched ^[\(count(.fetch)) page](inflect: true)"))
+    }
     let others = done.count - edited - [ToolEntry.Kind.read, .search, .execute, .fetch].map(count).reduce(0, +)
-    if others > 0 { parts.append(phrase("used ^[\(others) tool](inflect: true)")) }
+    if others > 0 { parts.append(phrase("used", others, "used ^[\(others) tool](inflect: true)")) }
     let remembered = memory.count { $0.action == .remember }
     let updated = memory.count { $0.action == .update }
     let forgot = memory.count { $0.action == .forget }
-    if remembered > 0 { parts.append(phrase("remembered ^[\(remembered) memory](inflect: true)")) }
-    if updated > 0 { parts.append(phrase("updated ^[\(updated) memory](inflect: true)")) }
-    if forgot > 0 { parts.append(phrase("forgot ^[\(forgot) memory](inflect: true)")) }
+    if remembered > 0 {
+      parts.append(phrase("remembered", remembered, "remembered ^[\(remembered) memory](inflect: true)"))
+    }
+    if updated > 0 { parts.append(phrase("updated", updated, "updated ^[\(updated) memory](inflect: true)")) }
+    if forgot > 0 { parts.append(phrase("forgot", forgot, "forgot ^[\(forgot) memory](inflect: true)")) }
     var running: String?
     if let first = active.first {
       let same = active.filter { $0.kind == first.kind }.count
@@ -710,7 +746,7 @@ enum WorkSummary {
     }
     var doneText = parts.joined(separator: ", ")
     if doneText.isEmpty && running == nil && !tools.isEmpty && tools.allSatisfy({ $0.status == .failed }) {
-      doneText = phrase("ran ^[\(tools.count) step](inflect: true)")
+      doneText = phrase("steps", tools.count, "ran ^[\(tools.count) step](inflect: true)")
     }
     return Parts(done: doneText, running: running, failed: tools.count { $0.status == .failed })
   }
@@ -719,17 +755,27 @@ enum WorkSummary {
 
   static func capitalized(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() }
 
-  /// A phrase whose noun agrees with its number.
-  private static func phrase(_ value: String.LocalizationValue) -> String {
-    String(AttributedString(localized: value).characters)
+  /// A phrase whose noun agrees with its number, made once: agreeing takes a parse of its Markdown
+  /// and the language's grammar, and every run of steps that scrolls by has a few of them.
+  private static func phrase(
+    _ name: String, _ count: Int, _ value: @autoclosure () -> String.LocalizationValue
+  ) -> String {
+    let key = "\(name) \(count)"
+    if let known = phrases[key] { return known }
+    let made = String(AttributedString(localized: value()).characters)
+    if phrases.count >= 512 { phrases = [:] }
+    phrases[key] = made
+    return made
   }
+
+  private static var phrases: [String: String] = [:]
 
   /// What a step still going does: "running 1 command", "reading files", "editing files".
   static func running(_ tool: ToolEntry, count: Int = 1) -> String { running(tool.kind, count: count) }
 
   static func running(_ kind: ToolEntry.Kind, count: Int = 1) -> String {
     switch kind {
-    case .execute: phrase("running ^[\(count) command](inflect: true)")
+    case .execute: phrase("running", count, "running ^[\(count) command](inflect: true)")
     case .read: String(localized: "reading files")
     case .edit, .delete, .move: String(localized: "editing files")
     case .search: String(localized: "searching")

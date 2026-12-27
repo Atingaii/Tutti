@@ -45,6 +45,22 @@ enum HostPage: Hashable {
   case memory
   case cloudSync
   case notifications
+  /// Kettu's own commands, the owner's and the plugins'.
+  case commands
+  /// Instructions a session can start with.
+  case roles
+  /// What agents may do without asking, and what the system lets Kettu do.
+  case permissions
+  /// Git, GitHub, worktrees and the terminal.
+  case developerTools
+  case storage
+  /// Sessions the agents kept outside Kettu, to bring in.
+  case importSessions
+  /// The relays the computer is reached through.
+  case relay
+  case portTunnels
+  /// How this device reaches the computer, and what it is called there.
+  case connection
 }
 
 /// A page under Manage, which reads what the owner manages on the host first.
@@ -63,11 +79,11 @@ struct HostManagePage: View {
     case .harness(let id): HarnessPage(host: host, harnessId: id)
     case .agent(let id): AgentPage(host: host, agentId: id)
     case .addAgent: AddAgentPage(host: host)
-    case .remote: RemoteAccessPage(host: host)
+    case .remote: RemoteControlPage(host: host)
     case .device(let id): DevicePage(host: host, deviceId: id)
     case .activity(let id): DeviceActivityPage(host: host, deviceId: id)
     case .addDevice: AddDevicePage(host: host)
-    case .updates: UpdatesPage(host: host)
+    case .updates: HostUpdatesPage(host: host)
     case .report: ReportPage(host: host)
     case .reportRecording(let span): ReportPage(host: host, recordedSpan: span)
     case .advanced: AdvancedPage(host: host)
@@ -76,6 +92,15 @@ struct HostManagePage: View {
     case .memory: HostMemoryPage(host: host)
     case .cloudSync: HostSyncPage(host: host)
     case .notifications: HostNotificationsSettingsPage(host: host)
+    case .commands: HostCommandsPage(host: host)
+    case .roles: RolesPage(host: host)
+    case .permissions: PermissionsPage(host: host)
+    case .developerTools: DeveloperToolsPage(host: host)
+    case .storage: StoragePage(host: host)
+    case .importSessions: ImportSessionsPage(host: host)
+    case .relay: RelaySettingsPage(host: host)
+    case .portTunnels: PortTunnelsPage(host: host)
+    case .connection: ConnectionPage(host: host)
     }
   }
 }
@@ -97,13 +122,6 @@ extension HostModel {
 extension AgentStatus {
   /// Turned off in the host's settings: it never starts, and keeps everything.
   var isOff: Bool { disabled == true }
-}
-
-/// Token counts as the Hosts pages write them: 312M, 18.2M, 940K.
-enum UsageText {
-  static func tokens(_ count: Int) -> String {
-    count.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)))
-  }
 }
 
 /// A short dialog that names what a change costs and asks first.
@@ -139,6 +157,27 @@ extension View {
       Button("OK", role: .cancel) {}
     } message: {
       Text(message.wrappedValue ?? "")
+    }
+  }
+}
+
+extension View {
+  /// Says a folder is still on its way from the computer, which on a Mac may be asking on its own
+  /// screen whether Kettu may read it, and offers to give up.
+  func stillWaitingAlert(
+    _ shown: Bool, host: HostModel, keepWaiting: @escaping () -> Void, cancel: @escaping () -> Void
+  ) -> some View {
+    alert("Still waiting for the computer", isPresented: Binding(get: { shown }, set: { _ in })) {
+      Button("Keep waiting", action: keepWaiting)
+      Button("Cancel", role: .cancel, action: cancel)
+    } message: {
+      if HostSystem(host.adminIfCreated?.details?.system ?? host.info.system) == .macOS {
+        Text(
+          "\(host.displayName) has not answered yet. It may be asking for permission on its screen; if so, click Allow on that computer."
+        )
+      } else {
+        Text("\(host.displayName) has not answered yet.")
+      }
     }
   }
 }
@@ -193,26 +232,6 @@ enum SystemText {
 enum Inflected {
   static func text(_ resource: LocalizedStringResource) -> String {
     String(AttributedString(localized: resource.shown).characters)
-  }
-}
-
-extension HostModel {
-  /// "Online · 2 running", "Offline · 10:42" or "Connecting…".
-  var cardStatus: String {
-    if let closing, state != .connected { return closing.notice }
-    switch state {
-    case .connected:
-      let running = visibleSessions.count { $0.status.isRunning }
-      return running == 0 ? String(localized: "Online") : String(localized: "Online · \(running) running")
-    case .hostOffline(let since?):
-      return String(localized: "Offline · \(since.formatted(date: .omitted, time: .shortened))")
-    case .unreachable:
-      // Too long for the card; the host's page says it can't be reached.
-      guard let cachedAt else { return String(localized: "Offline") }
-      return String(localized: "Offline · \(cachedAt.formatted(date: .omitted, time: .shortened))")
-    default:
-      return state.label
-    }
   }
 }
 

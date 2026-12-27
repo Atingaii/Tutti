@@ -2,8 +2,8 @@ import KettuKit
 import SwiftUI
 import UIKit
 
-/// Squircle 风格 Bot 头像：渲染 12 只扁平折纸动物矢量、字母单字或自定义上传图片（`bots.readAvatar`），
-/// 并按高保真规范展示右下角状态徽标（审批橙点 / 运行绿点或九点阵 / 暂停灰点 / 未读完成蓝点）与右上角私密锁标。
+/// Squircle Bot avatar rendering origami presets, monograms, uploaded images, or installed pack
+/// assets (`bots.readAvatar`, PNG/WebP/JPEG/SVG), along with status dot and private lock badges.
 struct BotAvatarView: View {
   let avatar: BotAvatar
   var size: CGFloat = 44
@@ -23,9 +23,19 @@ struct BotAvatarView: View {
   /// 安静模式（如头像选择宫格中仅静态展示，不循环播放动画）。
   var quiet: Bool = false
 
+  /// The latest picture of `loadedBot`, which stays until the one asked for has been read.
   @State private var loadedImage: UIImage?
+  @State private var loadedBot: String?
 
   private var cornerRadius: CGFloat { size * 0.265 }
+
+  /// The Bot whose service's mark stands in for the picture it has not been given.
+  private var marked: BotView? {
+    guard let botId, let bot = host?.bot(botId), bot.external?.provider.showsMark(for: avatar) == true else {
+      return nil
+    }
+    return bot
+  }
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -33,8 +43,8 @@ struct BotAvatarView: View {
       content
         .frame(width: size, height: size)
         .clipShape(shape)
-        .saturation(offline ? 0.25 : 1)
-        .opacity(offline ? 0.72 : 1)
+        .saturation(offline ? 0 : 1)
+        .opacity(offline ? 0.62 : 1)
         .overlay {
           shape.strokeBorder(Palette.line, lineWidth: 0.5)
         }
@@ -55,9 +65,37 @@ struct BotAvatarView: View {
     .accessibilityHidden(true)
   }
 
+  private var targetAssetFile: String? {
+    let effectiveStatus = (offline || quiet) ? nil : status
+    let effectiveUnread = (offline || quiet) ? false : unread
+    return avatar.assetFile(for: effectiveStatus, unread: effectiveUnread)
+  }
+
+  private var primaryAssetFile: String? {
+    avatar.primaryAssetFile
+  }
+
+  /// The Bot across computers, as a row may be given another one.
+  private var shownBot: String? {
+    guard let host, let botId else { return nil }
+    return "\(host.id)/\(botId)"
+  }
+
   private var imageLoadKey: String? {
-    guard case .image(let file, _) = avatar, let host, let botId, !file.isEmpty else { return nil }
-    return "\(host.id)/\(botId)/\(file)"
+    guard let host, let botId, let shownBot, let file = targetAssetFile ?? primaryAssetFile else { return nil }
+    let connected = host.state.isConnected ? "1" : "0"
+    return "\(shownBot)/\(host.botAvatarVersion(botId))/\(connected)/\(file)"
+  }
+
+  private var displayedAssetImage: UIImage? {
+    if let target = targetAssetFile, let cached = cachedImage(target) { return cached }
+    if loadedBot == shownBot, let loadedImage { return loadedImage }
+    return primaryAssetFile.flatMap(cachedImage)
+  }
+
+  private func cachedImage(_ file: String) -> UIImage? {
+    guard let host, let botId else { return nil }
+    return host.cachedBotAvatarImage(botId, file: file)
   }
 
   @ViewBuilder private var content: some View {
@@ -75,13 +113,19 @@ struct BotAvatarView: View {
         )
       }
     case .monogram(let text, let palette):
-      monogramTile(text: text, palette: palette)
+      if let marked, let account = marked.external {
+        ExternalFace(
+          provider: account.provider, color: account.color, size: size,
+          away: marked.paused || marked.externalTrouble != nil)
+      } else {
+        monogramTile(text: text, palette: palette)
+      }
     case .image(_, let crop):
-      if let loadedImage {
+      if let image = displayedAssetImage {
         let scale = max(1.0, min(4.0, crop?.scale ?? 1.0))
         let offsetX = (crop?.x ?? 0) * size
         let offsetY = (crop?.y ?? 0) * size
-        Image(uiImage: loadedImage)
+        Image(uiImage: image)
           .resizable()
           .interpolation(.high)
           .scaledToFill()
@@ -89,6 +133,18 @@ struct BotAvatarView: View {
           .offset(x: offsetX, y: offsetY)
       } else {
         monogramTile(text: fallbackInitials, palette: .slate)
+      }
+    case .pack(let pack):
+      if let image = displayedAssetImage {
+        ZStack {
+          pack.tilePalette.tileBackground
+          Image(uiImage: image)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFill()
+        }
+      } else {
+        monogramTile(text: fallbackInitials, palette: pack.tilePalette)
       }
     }
   }
@@ -163,11 +219,28 @@ struct BotAvatarView: View {
   }
 
   private func loadCustomImageIfNeeded() async {
-    guard case .image(let file, _) = avatar, !file.isEmpty, let host, let botId else {
+    guard let host, let botId, let target = targetAssetFile ?? primaryAssetFile else {
       loadedImage = nil
+      loadedBot = nil
       return
     }
-    loadedImage = await host.botAvatarImage(botId)
+    if loadedBot != shownBot {
+      loadedBot = shownBot
+      loadedImage = nil
+    }
+    var files = [target]
+    // The resting picture stands in for a state whose own cannot be read.
+    if let primary = primaryAssetFile, primary != target { files.append(primary) }
+    for file in files {
+      let read = await host.botAvatarImage(botId, file: file)
+      guard !Task.isCancelled else { return }
+      if let image = read ?? cachedImage(file) {
+        loadedImage = image
+        return
+      }
+    }
+    // Out of reach, the picture it had is still the best guess.
+    if host.state.isConnected { loadedImage = nil }
   }
 }
 

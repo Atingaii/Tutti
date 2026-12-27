@@ -155,9 +155,9 @@ struct QuietRequestLine: View {
   }
 }
 
-/// The answers a request takes on its card: Deny with a red cross, Always allow with a green
-/// double check and Allow once on the blue tint, side by side while they fit and stacked when they do not. A quiet
-/// answer, such as Edit… or Not now, has its icon in gray.
+/// The answers a request takes on its card: Deny in red, Allow once in green, outlined for
+/// something destructive, and Always allow with a green double check, side by side while they fit
+/// and stacked when they do not. A quiet answer, such as Edit… or Not now, has its icon in gray.
 struct AnswerButtons: View {
   struct Answer: Identifiable {
     enum Look { case deny, allow, destructiveAllow, always, quiet }
@@ -178,6 +178,7 @@ struct AnswerButtons: View {
       HStack(spacing: 7) { buttons }
       VStack(spacing: 7) { buttons }
     }
+    .holdsNewAnswers()
     .disabled(busy != nil)
   }
 
@@ -193,19 +194,24 @@ struct AnswerButtons: View {
           }
         } else {
           switch item.look {
-          case .deny: AnswerLabel(title: Text(item.title), icon: item.icon ?? .close, color: Palette.dangerStrong)
+          case .deny: AnswerLabel(title: Text(item.title), icon: item.icon ?? .close)
           case .always:
             AnswerLabel(title: Text(item.title), icon: item.icon ?? .checkDouble, color: Palette.ok)
-          case .allow: AnswerLabel(title: Text(item.title), icon: item.icon ?? .check)
-          case .destructiveAllow: AnswerLabel(title: Text(item.title), icon: item.icon ?? .check, color: Palette.danger)
+          case .allow, .destructiveAllow: AnswerLabel(title: Text(item.title), icon: item.icon ?? .check)
           case .quiet: AnswerLabel(title: Text(item.title), icon: item.icon ?? .more, color: .secondary)
           }
         }
       }
-      .buttonStyle(
-        RequestButtonStyle(
-          kind: item.look == .allow ? .primary : item.look == .destructiveAllow ? .destructiveOutline : .secondary,
-          fill: true))
+      .buttonStyle(RequestButtonStyle(kind: kind(item.look), fill: true))
+    }
+  }
+
+  private func kind(_ look: Answer.Look) -> KettuButtonStyle.Kind {
+    switch look {
+    case .deny: .deny
+    case .allow: .allow
+    case .destructiveAllow: .allowOutline
+    case .always, .quiet: .secondary
     }
   }
 }
@@ -277,10 +283,11 @@ struct RequestNote: View {
 struct AutoDenyNote: View {
   /// The host's milliseconds since 1970.
   let expiresAt: Double
+  let clock: HostClock
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
-      let left = max(0, Int((expiresAt / 1000 - context.date.timeIntervalSince1970).rounded(.up)))
+      let left = Int(clock.secondsLeft(until: expiresAt, at: context.date).rounded(.up))
       RequestNote(
         icon: .timer,
         text: Text("Auto-deny in \(Text(verbatim: String(format: "%d:%02d", left / 60, left % 60)).monospacedDigit())"))

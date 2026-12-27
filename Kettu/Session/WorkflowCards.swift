@@ -66,7 +66,8 @@ private struct WaitingLine: View {
 
 /// An agent's workflow card: the host's card, kept beside the thread, which a dock at the bottom
 /// answers; a call that names no card came from a host before those cards and is read as it was,
-/// answered on the card itself.
+/// answered on the card itself. A card the host named but its list lacks, as one that doesn't read,
+/// leaves the call's own row.
 struct WorkflowSuggestionCard: View {
   let tool: ToolEntry
   let model: SessionModel
@@ -74,7 +75,11 @@ struct WorkflowSuggestionCard: View {
   var body: some View {
     let cards = SuggestionCards.of(model.host, session: model.id)
     if let id = SuggestionCards.cardId(of: tool) {
-      if let card = cards.card(id) { SuggestionCard(tool: tool, card: card, model: model, cards: cards) }
+      if let card = cards.card(id) {
+        SuggestionCard(tool: tool, card: card, model: model, cards: cards)
+      } else if cards.loaded {
+        WorkLine(steps: [.tool(tool)], model: model)
+      }
     } else if let suggestion = SuggestedWorkflowCall(tool) {
       LegacySuggestionCard(tool: tool, model: model, suggestion: suggestion)
     }
@@ -144,7 +149,7 @@ private struct SuggestionPending: View {
   private var host: HostModel { model.host }
   private var library: WorkflowLibrary { WorkflowLibrary.of(host) }
   private var chosen: WorkflowEntry? { library.entry(workflowId) }
-  private var workflow: Workflow? { chosen?.block == nil ? chosen?.workflow : nil }
+  private var workflow: Workflow? { chosen?.usable == true ? chosen?.workflow : nil }
   private var agentId: String? { model.agentId }
   private var connected: Bool { host.state.isConnected }
 
@@ -211,7 +216,7 @@ private struct SuggestionPending: View {
       if model.status?.isRunning != true { WaitingLine() }
     }
     .task { await library.follow() }
-    .sheet(item: $picking) { choice in
+    .drawer(item: $picking) { choice in
       if let workflow { pickSheet(choice, workflow: workflow) }
     }
     .accessibilityElement(children: .contain)
@@ -232,7 +237,7 @@ private struct SuggestionPending: View {
     CardField(label: Text("Workflow")) {
       HStack(spacing: 8) {
         Menu {
-          ForEach(library.entries) { entry in
+          ForEach(WorkflowMenu.entries(from: library.entries)) { entry in
             Button {
               if entry.id != workflowId { pins = [:] }
               workflowId = entry.id
@@ -249,7 +254,7 @@ private struct SuggestionPending: View {
               }
               if entry.id == workflowId { Image(icon: .check) }
             }
-            .disabled(entry.block != nil)
+            .disabled(!entry.usable)
           }
         } label: {
           HStack(spacing: 5) {
@@ -362,11 +367,18 @@ private struct SuggestionPending: View {
     Task {
       defer { busy = false }
       do {
-        _ = try await host.client.queue(
-          model.id, content: [.text(String(localized: "No workflow for this one: just do it yourself."))])
+        let text = String(localized: "No workflow for this one: just do it yourself.")
+        let client = host.client
+        _ = try await SendOnce.shared(
+          from: "decline:\(tool.id)", on: host.id, to: model.id, sent: text, client: client,
+          arrived: {
+            self.error = nil
+            WorkflowCardAnswers.shared.set(.declined, session: model.id, entry: tool.id)
+          },
+          send: { try await client.queue(model.id, content: [.text(text)], requestId: $0) })
         WorkflowCardAnswers.shared.set(.declined, session: model.id, entry: tool.id)
       } catch {
-        self.error = error.localizedDescription
+        self.error = host.words(forSend: error)
       }
     }
   }
@@ -463,7 +475,7 @@ struct WorkflowCreatedCard: View {
               ? Text("It changed since you approved it; approve it again to use it.")
               : Text("It can't start a task until you approve it."))
           if entry.approval == .changed, entry.approvedAt != nil || entry.changedAt != nil {
-            WorkflowChangedTimes(approvedAt: entry.approvedAt, changedAt: entry.changedAt)
+            WorkflowChangedTimes(approvedAt: entry.approvedAt, changedAt: entry.changedAt, clock: host.clock)
               .threadFont(12.5, relativeTo: .caption)
               .foregroundStyle(.secondary)
               .padding(.leading, 29)
@@ -509,12 +521,12 @@ struct WorkflowCreatedCard: View {
             approve(entry)
           } label: {
             if approving {
-              ProgressView().tint(Palette.onFill)
+              ProgressView().tint(Palette.allowInk)
             } else {
               AnswerLabel(title: Text("Approve"), icon: .check)
             }
           }
-          .buttonStyle(RequestButtonStyle(primary: true, fill: true))
+          .buttonStyle(RequestButtonStyle(kind: .allow, fill: true))
           .disabled(approving || !host.state.isConnected)
         }
         .padding(10)

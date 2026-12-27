@@ -27,6 +27,11 @@ struct LocalActivityDraft: Equatable {
   var staleDate: Date?
   /// Optional dismiss key for terminal states (`error`, `ended`, `limit`).
   var dismissKey: String?
+  /// Normalized state descriptor used by `LiveActivitySoundGate` to trigger transition sounds.
+  var soundState: LiveActivitySoundState
+  /// Privacy-aware alert title and body used with `AlertConfiguration` on key state transitions.
+  var alertTitle: String
+  var alertBody: String
 }
 
 /// Coordinates a single global authoritative Kettu Live Activity on this iPhone:
@@ -59,6 +64,8 @@ final class LiveActivities {
   private var onActivityUpdate: () -> Void = {}
   /// Most recent local state applied to the global activity to deduplicate and throttle updates.
   private var lastApplied: AppliedState?
+  /// Gates key Live Activity state-transition sounds so running progress stays strictly silent.
+  private var soundGate = LiveActivitySoundGate()
   /// True once the app has written its final background handover state and yielded writes to APNs.
   private var backgroundHandoverActive = false
   /// Serializes local sync, feedback, and end operations so App Group writes and ActivityKit never race.
@@ -112,6 +119,7 @@ final class LiveActivities {
   /// Resumes foreground local ownership and sweeps any invalid/stale activities.
   func enterForeground() {
     backgroundHandoverActive = false
+    soundGate.resetForForegroundHandover()
     cleanupInvalidNow()
   }
 
@@ -137,6 +145,7 @@ final class LiveActivities {
     let task = Task { @MainActor in
       self.lastApplied = nil
       self.authoritativeHostId = nil
+      self.soundGate.resetAll()
       self.expiryTask?.cancel()
       self.expiryTask = nil
       self.throttleTask?.cancel()
@@ -158,16 +167,19 @@ final class LiveActivities {
     await task.value
   }
 
-  /// Immediately updates the active Live Activity to a brief optimistic confirmation state (`.feedback`)
+  /// Immediately updates the active Live Activity to a brief status or confirmation state (`.feedback`)
   /// so interactive taps give instant visual acknowledgement even on cold background launch.
   /// Returns the previous waiting count if available.
   func showOptimisticFeedback(
     signingHostId: String,
     hostName: String,
     agentId: String?,
+    requestText: String? = nil,
+    knownPreviousCount: Int? = nil,
     tone: String,
     heading: String,
-    pill: String
+    pill: String? = nil,
+    showsRemainingSubnote: Bool = true
   ) async -> Int {
     guard let folder = AppGroup.container else { return 0 }
     let active = Waiting.activities
@@ -177,16 +189,13 @@ final class LiveActivities {
     var snapshot = file.read() ?? LocalActivitySnapshot()
     let opener = PushOpener.sharedForLiveActivity()
 
-    // Inspect current displayed request so the feedback card shows the exact command/question and
-    // remaining queue note ("1 more waiting..." vs "Dismissing...").
+    // Inspect current displayed request to carry forward the waiting count across sending and
+    // settled states, while taking the body only from the answered request itself.
     let previousShown = Self.inspectShown(activity: target, snapshot: snapshot, opener: opener)
-    let previousCount = previousShown.count ?? 1
-    let remaining = max(0, previousCount - 1)
-    let bodyText = previousShown.text ?? previousShown.title ?? hostName
-    let subnote =
-      remaining > 0
-      ? String(localized: "\(remaining) more waiting…")
-      : String(localized: "Dismissing…")
+    let feedback = LiveActivityFeedback(
+      requestText: requestText,
+      knownPreviousCount: knownPreviousCount,
+      previousShown: previousShown)
     let hostKey: String =
       if let localHost = LocalActivitySnapshot.parseAttributesHostId(target.attributes.sealed) {
         localHost
@@ -209,12 +218,23 @@ final class LiveActivities {
       "kind": "feedback",
       "tone": .string(tone),
       "title": .string(heading),
-      "body": .string(bodyText),
-      "feedbackPill": .string(pill),
-      "feedbackSubnote": .string(subnote),
+      "feedbackRemaining": .int(feedback.remaining),
     ]
-    if let resolvedAgent = agentId ?? previousShown.facts.agentId {
-      payload["agentId"] = .string(resolvedAgent)
+    if let pill, !pill.isEmpty {
+      payload["feedbackPill"] = .string(pill)
+    }
+    if showsRemainingSubnote {
+      let subnote =
+        feedback.remaining > 0
+        ? String(localized: "\(feedback.remaining) more waiting…")
+        : String(localized: "Dismissing…")
+      payload["feedbackSubnote"] = .string(subnote)
+    }
+    if let bodyText = feedback.bodyText {
+      payload["body"] = .string(bodyText)
+    }
+    if let agentId {
+      payload["agentId"] = .string(agentId)
     }
 
     let token = String(UUID().uuidString.prefix(8)).lowercased()
@@ -226,10 +246,11 @@ final class LiveActivities {
 
     let state = WaitingRequestsAttributes.ContentState(
       sealed: LocalActivitySnapshot.stateMarker(hostId: hostKey, token: token))
-    let content = ActivityContent(state: state, staleDate: Date.now.addingTimeInterval(30))
+    let content = ActivityContent(
+      state: state, staleDate: Date.now.addingTimeInterval(30), relevanceScore: 100)
     await Self.update(id: target.id, content: content)
     lastApplied = nil
-    return previousCount
+    return feedback.previousCount
   }
 
   /// Immediately sweeps any active Live Activities that are unowned, expired, or carry empty /
@@ -308,6 +329,7 @@ final class LiveActivities {
     enqueue {
       self.lastApplied = nil
       self.authoritativeHostId = nil
+      self.soundGate.resetAll()
       self.expiryTask?.cancel()
       self.expiryTask = nil
       self.throttleTask?.cancel()
@@ -330,6 +352,11 @@ final class LiveActivities {
       await self.applyGlobalSync(
         draft: draft, liveHostIds: liveHostIds, activeHostIds: activeHostIds, enabled: enabled, force: force)
     }
+  }
+
+  /// Has the next sync write what already shows once more, after a change to how it looks.
+  func redraw() {
+    enqueue { self.lastApplied = nil }
   }
 
   private func enqueue(_ work: @escaping @MainActor () async -> Void) {
@@ -423,6 +450,7 @@ final class LiveActivities {
     if !allowed {
       lastApplied = nil
       authoritativeHostId = nil
+      soundGate.resetAll()
       expiryTask?.cancel()
       expiryTask = nil
       throttleTask?.cancel()
@@ -459,6 +487,12 @@ final class LiveActivities {
         nextStaleDates.append(stale)
       }
       let primary = plan.primary
+      let existingDisplayed: LiveActivitySoundState? =
+        if let primary, let live = existing.first(where: { $0.id == primary.id }) {
+          LiveActivitySoundState(shown: Self.inspectShown(activity: live, snapshot: snapshot, opener: opener))
+        } else {
+          nil
+        }
       let activeLocalToken: String? =
         primary.flatMap { LocalActivitySnapshot.parseStateMarker($0.stateSealed) }
         .flatMap { $0.hostId == hostId ? $0.token : nil }
@@ -500,6 +534,19 @@ final class LiveActivities {
         }
 
         if shouldWrite {
+          let soundPreferences = NotificationsModel.shared.soundPreferences
+          let themeSounds = ThemeSoundManager.shared.currentSnapshot
+          let ledger = NotificationsModel.shared.mergedSoundLedger(now: now)
+          let soundDecision = soundGate.evaluate(
+            next: draft.soundState,
+            existingDisplayed: existingDisplayed,
+            preferences: soundPreferences,
+            themeSounds: themeSounds,
+            ledger: ledger,
+            isAppActive: UIApplication.shared.applicationState == .active,
+            isFocusedSession: draft.isFocused,
+            now: now)
+
           let token = String(UUID().uuidString.prefix(8)).lowercased()
           let entry = LocalActivityEntry(
             token: token, appHostId: hostId, platform: draft.platform, payload: draft.payload)
@@ -518,9 +565,24 @@ final class LiveActivities {
           if persisted {
             let state = WaitingRequestsAttributes.ContentState(
               sealed: LocalActivitySnapshot.stateMarker(hostId: hostId, token: token))
-            let content = ActivityContent(state: state, staleDate: draft.staleDate)
+            let content = ActivityContent(state: state, staleDate: draft.staleDate, relevanceScore: 100)
             if let primary {
-              await Self.update(id: primary.id, content: content)
+              let alertConfiguration: AlertConfiguration?
+              if case .alert(_, let resolvedSound, let dedupeKey) = soundDecision {
+                let alertSound: AlertConfiguration.AlertSound =
+                  switch resolvedSound {
+                  case .systemDefault, .silent: .default
+                  case .named(let filename): .named(filename)
+                  }
+                alertConfiguration = AlertConfiguration(
+                  title: LocalizedStringResource(stringLiteral: draft.alertTitle),
+                  body: LocalizedStringResource(stringLiteral: draft.alertBody),
+                  sound: alertSound)
+                NotificationsModel.shared.recordSounded(dedupeKey, source: .liveActivity, now: now)
+              } else {
+                alertConfiguration = nil
+              }
+              await Self.update(id: primary.id, content: content, alertConfiguration: alertConfiguration)
               lastApplied = AppliedState(
                 hostId: hostId, fingerprint: draft.fingerprint,
                 urgentFingerprint: draft.urgentFingerprint, appliedAt: now)
@@ -534,6 +596,11 @@ final class LiveActivities {
                 lastApplied = AppliedState(
                   hostId: hostId, fingerprint: draft.fingerprint,
                   urgentFingerprint: draft.urgentFingerprint, appliedAt: now)
+                if case .alert(let scenario, let resolvedSound, let dedupeKey) = soundDecision {
+                  NotificationsModel.shared.recordSounded(dedupeKey, source: .liveActivity, now: now)
+                  ThemeSoundManager.shared.playResolvedForegroundSound(
+                    resolvedSound, scenario: scenario, preferences: soundPreferences)
+                }
               } catch {
                 Logger.notifications.error("Could not start local Live Activity: \(error.localizedDescription)")
               }
@@ -543,6 +610,15 @@ final class LiveActivities {
       }
     } else {
       lastApplied = nil
+      _ = soundGate.evaluate(
+        next: nil,
+        existingDisplayed: nil,
+        preferences: NotificationsModel.shared.soundPreferences,
+        themeSounds: ThemeSoundManager.shared.currentSnapshot,
+        ledger: NotificationsModel.shared.mergedSoundLedger(now: now),
+        isAppActive: UIApplication.shared.applicationState == .active,
+        isFocusedSession: false,
+        now: now)
       // Preserve authoritativeHostId only if a single valid offline-host activity survived.
       let surviving = descriptors.first { !plan.idsToEnd.contains($0.id) }
       if case .host(let survivingHost)? = surviving?.owner {
@@ -634,10 +710,16 @@ final class LiveActivities {
   }
 
   private nonisolated static func update(
-    id: String, content: ActivityContent<WaitingRequestsAttributes.ContentState>
+    id: String,
+    content: ActivityContent<WaitingRequestsAttributes.ContentState>,
+    alertConfiguration: AlertConfiguration? = nil
   ) async {
     guard let activity = Waiting.activities.first(where: { $0.id == id }) else { return }
-    await activity.update(content)
+    if let alertConfiguration {
+      await activity.update(content, alertConfiguration: alertConfiguration)
+    } else {
+      await activity.update(content)
+    }
   }
 
   private nonisolated static func end(where matches: (Waiting) -> Bool) async {

@@ -198,7 +198,7 @@ struct PublishCard: View {
 
   private var title: Text {
     switch entry.action {
-    case .unlist: return Text("Unlist \(entry.item.name) from the Kettu Marketplace?")
+    case .unlist: return Text("Unlist \(entry.item.name) from the Tutti Marketplace?")
     case .delete: return Text("Delete private listing \(entry.item.name)?")
     case .publish, .other: return Text("Publish \(subject)?")
     }
@@ -209,7 +209,8 @@ struct PublishCard: View {
       return Text("It leaves the Marketplace. People who have it keep it and its updates.")
     }
     if entry.action == .delete {
-      return Text("This private listing and its uploaded files will be permanently deleted, freeing your cloud storage.")
+      return Text(
+        "This private listing and its uploaded files will be permanently deleted, freeing your cloud storage.")
     }
     if entry.isNewVersion, entry.installs > 0 {
       return Text(
@@ -630,6 +631,7 @@ extension MarketPublishEntry.Adds {
 struct PublishLine: View {
   let entry: MarketPublishEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open = false
 
   var body: some View {
@@ -637,7 +639,7 @@ struct PublishLine: View {
       AnsweredRequestLine(mark: mark, answer: title, subject: subject, device: model.otherDevice(entry.device)) {
         if case .failed(_, let problems) = entry.outcome, !problems.isEmpty {
           Button {
-            withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+            openInPlace { open.toggle() }
           } label: {
             HStack(spacing: 4) {
               Text(open ? "Hide problems" : "Show ^[\(problems.count) problem](inflect: true)")

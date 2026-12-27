@@ -1,133 +1,70 @@
 import KettuKit
 import SwiftUI
 
-/// The clients that have the session in front right now, opened from the eye under the title:
-/// this phone first, then the computer's own window or other paired devices with what each runs.
-/// Nothing while the computer is away.
-struct ViewersMenu: View {
+/// The clients that have the session in front right now: this phone first, then the computer's own
+/// window or other paired devices with what each runs, and the branch they all work on.
+struct ViewersDrawer: View {
   let host: HostModel
   let viewers: [SessionViewer]
   /// The session's worktree branch and its changed files, a row that opens the changes.
   var worktree: (branch: String, files: Int?)?
-  /// Optional pull request associated with the session branch.
-  var pr: PullRequestRef? = nil
-  var maxHeight: CGFloat? = nil
-  var width: CGFloat = 276
-  var openChanges: () -> Void = {}
-  var openPR: ((PullRequestRef) -> Void)? = nil
+  var pr: PullRequestRef?
+  let openChanges: () -> Void
+  let openPR: (PullRequestRef) -> Void
+  @Environment(\.putAway) private var putAway
   @State private var kinds: [String: String] = [:]
-
-  init(
-    host: HostModel,
-    viewers: [SessionViewer],
-    worktree: (branch: String, files: Int?)? = nil,
-    pr: PullRequestRef? = nil,
-    maxHeight: CGFloat? = nil,
-    width: CGFloat = 276,
-    openChanges: @escaping () -> Void = {},
-    openPR: ((PullRequestRef) -> Void)? = nil
-  ) {
-    self.host = host
-    self.viewers = viewers
-    self.worktree = worktree
-    self.pr = pr
-    self.maxHeight = maxHeight
-    self.width = width
-    self.openChanges = openChanges
-    self.openPR = openPR
-  }
 
   private func name(_ viewer: SessionViewer) -> String {
     viewer.kind == "host" ? host.displayName : viewer.name ?? String(localized: "A device")
   }
 
   var body: some View {
-    MenuCard(maxHeight: maxHeight) {
-      row(icon: .phone, name: String(localized: "This iPhone"), note: Text("Tutti on iPhone"))
-      ForEach(Array(viewers.enumerated()), id: \.offset) { _, viewer in
-        row(icon: icon(viewer), name: name(viewer), note: note(viewer))
+    VStack(spacing: 12) {
+      DrawerHead(title: Text("Open on \(viewers.count + 1) devices")).padding(.bottom, -12)
+      DrawerCard {
+        row(icon: .phone, name: String(localized: "This iPhone"), note: nil)
+        ForEach(Array(viewers.enumerated()), id: \.offset) { _, viewer in
+          DrawerLine()
+          row(icon: icon(viewer), name: name(viewer), note: note(viewer))
+        }
       }
       if worktree != nil || pr != nil {
-        MenuRule()
-      }
-      if let worktree {
-        Button(action: openChanges) {
-          HStack(spacing: 0) {
-            row(icon: .branch, name: worktree.branch, note: worktreeNote(worktree.files))
-            Image(icon: .chevronRight).font(Typography.icon(14)).foregroundStyle(Palette.ink3).padding(.trailing, 12)
+        DrawerCard {
+          if let worktree {
+            DrawerRow(icon: .branch, title: Text(verbatim: worktree.branch)) {
+              putAway()
+              openChanges()
+            } trail: {
+              if let files = worktree.files { files == 0 ? Text("No changes") : Text("\(files) changed") }
+            }
           }
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(MenuCardRowStyle())
-      }
-      if let pr {
-        Button {
-          openPR?(pr)
-        } label: {
-          HStack(spacing: 0) {
-            prRow(pr)
-            Image(icon: .chevronRight).font(Typography.icon(14)).foregroundStyle(Palette.ink3).padding(.trailing, 12)
+          if worktree != nil, pr != nil { DrawerLine() }
+          if let pr {
+            DrawerRow(icon: PullRequestLook.icon(pr.state), title: Text("Pull request #\(pr.number)")) {
+              openPR(pr)
+            } trail: {
+              Text(verbatim: PullRequestLook.stateName(pr.state).capitalized)
+                .foregroundStyle(PullRequestLook.color(pr.state))
+            }
           }
-          .contentShape(Rectangle())
         }
-        .buttonStyle(MenuCardRowStyle())
-        .disabled(openPR == nil)
       }
-    } header: {
-      Text("Open on \(viewers.count + 1) devices")
-        .font(.system(size: 13, weight: .medium))
-        .foregroundStyle(Palette.ink3)
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
     }
-    .frame(width: width)
+    .padding(.bottom, 16)
+    .drawerHeight(.fit)
     .task { await readKinds() }
-  }
-
-  private func worktreeNote(_ files: Int?) -> Text {
-    guard let files else { return Text("Worktree") }
-    return files == 0 ? Text("Worktree · no changes") : Text("Worktree · \(files) files changed")
   }
 
   private func row(icon: ImageResource, name: String, note: Text?) -> some View {
     HStack(spacing: 11) {
       Image(icon: icon).font(Typography.icon(19)).foregroundStyle(.secondary).frame(width: Typography.iconSpace(22))
-      VStack(alignment: .leading, spacing: 1) {
-        Text(verbatim: name).font(.system(size: 15)).foregroundStyle(Palette.ink)
-        if let note { note.font(.system(size: 12)).foregroundStyle(Palette.ink3) }
-      }
-      .lineLimit(1)
-      Spacer(minLength: 0)
+      Text(verbatim: name).font(Typography.body).foregroundStyle(Palette.ink)
+      Spacer(minLength: 8)
+      note?.font(Typography.scaled(14, relativeTo: .subheadline)).foregroundStyle(Palette.ink3)
     }
-    .padding(.horizontal, 12)
-    .frame(minHeight: 44)
-    .accessibilityElement(children: .combine)
-  }
-
-  private func prRow(_ pr: PullRequestRef) -> some View {
-    let prLabel = String(localized: "Pull request #\(pr.number)")
-    let stateNote: Text =
-      switch pr.state {
-      case "merged": Text("Merged pull request")
-      case "closed": Text("Closed pull request")
-      case "draft": Text("Draft pull request")
-      default: Text("Open pull request")
-      }
-    return HStack(spacing: 11) {
-      Image(icon: PullRequestLook.icon(pr.state))
-        .font(Typography.icon(19))
-        .foregroundStyle(PullRequestLook.color(pr.state))
-        .frame(width: Typography.iconSpace(22))
-      VStack(alignment: .leading, spacing: 1) {
-        Text(verbatim: prLabel).font(.system(size: 15)).foregroundStyle(Palette.ink)
-        stateNote.font(.system(size: 12)).foregroundStyle(Palette.ink3)
-      }
-      .lineLimit(1)
-      Spacer(minLength: 0)
-    }
-    .padding(.horizontal, 12)
-    .frame(minHeight: 44)
+    .lineLimit(1)
+    .padding(.horizontal, 14)
+    .frame(minHeight: 48)
     .accessibilityElement(children: .combine)
   }
 
@@ -143,11 +80,10 @@ struct ViewersMenu: View {
 
   /// What the client is: Kettu, the app, or the web client in a browser.
   private func note(_ viewer: SessionViewer) -> Text? {
-    if viewer.kind == "host" { return Text("Tutti on the computer itself") }
+    if viewer.kind == "host" { return Text("Desktop app") }
     switch viewer.id.flatMap({ kinds[$0] }) {
     case "web": return Text("Web client")
-    case "ios": return Text(verbatim: "Tutti")
-    case "desktop": return Text(verbatim: "Tutti")
+    case "desktop": return Text("Desktop app")
     default: return nil
     }
   }
@@ -163,7 +99,7 @@ struct ViewersMenu: View {
 /// A user message as the outline lists it.
 struct OutlineRow: Identifiable, Hashable {
   let entryId: String
-  let text: String
+  var text: String
   /// Full prompt text when provided by `sessions.outline` or read from the thread.
   var body: String? = nil
   /// When the message was sent, in epoch ms.
@@ -199,10 +135,17 @@ final class SessionOutline {
         guard case .user(let user) = entry, user.from == nil, user.approval != true, user.kettu != true else {
           return nil
         }
-        let plain = user.content.plainText
+        let plain = SessionMentions.visibleText(user.content.plainText)
         let text = Self.firstLine(plain)
         return text.isEmpty ? nil : OutlineRow(entryId: user.id, text: text, body: plain, at: user.at)
       }
+    }
+    // A run's message reads as it does in the thread, not as it was written for the agent.
+    rows = rows.map { row in
+      guard let command = ShellBlock.runNoticeFirstLine(row.body ?? row.text) else { return row }
+      var row = row
+      row.text = String(localized: "Ran \(command) in a terminal")
+      return row
     }
   }
 

@@ -63,7 +63,7 @@ struct HostOtherAccountView: View {
     let model = UIDevice.current.model
     VStack(spacing: 0) {
       StartCenterHead(
-        title: Text("\(host.displayName) belongs to another Kettu account"),
+        title: Text("\(host.displayName) belongs to another Tutti account"),
         detail: Text(
           "Sign in with that account to use it. What this \(model) saved of it stays here until then.")
       ) {

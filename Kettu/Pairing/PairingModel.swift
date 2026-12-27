@@ -41,11 +41,13 @@ final class PairingModel {
     func showGallery(_ step: Step) { self.step = step }
   #endif
 
-  /// Whether a code read now starts pairing: while scanning, or after a pairing failed.
+  /// Whether a code read now starts pairing: while scanning, or after a pairing failed, and not
+  /// while the local-network explanation sheet is covering the scanner.
   var takesCodes: Bool {
+    guard !showsLocalNetworkNote else { return false }
     switch step {
-    case .scanning, .failed: true
-    case .connecting, .confirming, .added: false
+    case .scanning, .failed: return true
+    case .connecting, .confirming, .added: return false
     }
   }
 

@@ -134,6 +134,35 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
     }
   }
 
+  /// Holds an incrementally updated set of retained keys for one on-screen view so adding new
+  /// formulas while streaming never unpins or evicts already-rendered formulas in the same block.
+  @MainActor final class Retention {
+    private var keys: Set<Key> = []
+
+    func update(_ next: [Key]) {
+      let target = Set(next)
+      let renderer = BlockRenderer.shared
+      for key in next where !keys.contains(key) {
+        renderer.retain(key)
+        renderer.request(key)
+      }
+      for key in keys where !target.contains(key) {
+        renderer.release(key)
+      }
+      keys = target
+    }
+
+    func clear() {
+      guard !keys.isEmpty else { return }
+      let renderer = BlockRenderer.shared
+      let toRelease = keys
+      keys.removeAll()
+      for key in toRelease {
+        renderer.release(key)
+      }
+    }
+  }
+
   private func retain(_ key: Key) {
     cache.retain(key)
   }
@@ -196,6 +225,9 @@ final class BlockRenderer: NSObject, WKNavigationDelegate {
           resumeWaiters(for: next, with: existing)
           continue
         }
+        // A fling or a jump asks for all it passes. What is off screen again is asked for anew when it
+        // comes back, and does not hold up what the user sees now.
+        guard cache.isActive(next) || waiters[next] != nil else { continue }
         inFlightKey = next
         let outcome = await drawWithRetry(next)
         inFlightKey = nil

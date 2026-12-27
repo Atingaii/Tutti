@@ -310,6 +310,15 @@ private func seal(
     #expect(throws: NoiseChannel.Failure.notJSON) { try otherHost.open(try seal(&other.send, 0, Data("{nope".utf8))) }
   }
 
+  @Test func readsAMessageWithHalfAnEmojiAndGoesOn() throws {
+    var (device, host) = try pair()
+    let broken = Data(#"{"type":"event","event":{"text":"half \ud83c"}}"#.utf8)
+    #expect(
+      try host.open(try seal(&device.send, 0, broken))
+        == .json(["type": "event", "event": ["text": "half \u{FFFD}"]]))
+    #expect(try host.open(try seal(&device.send, 0, Data("1".utf8))) == .json(1))
+  }
+
   @Test func endsOnAFrameThatFailsToDecryptAndStaysEnded() throws {
     var (device, host) = try pair()
     var channel = NoiseChannel(ciphers: device)

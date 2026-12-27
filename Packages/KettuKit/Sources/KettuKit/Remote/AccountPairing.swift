@@ -548,6 +548,8 @@ public enum AccountPairingFailure: String, Hashable, Sendable {
   case otherAccount = "other_account"
   /// The request expired, was closed on the computer, or the codes did not match.
   case void
+  /// The computer added this device, but this device could not keep it.
+  case notSaved = "not_saved"
 }
 
 /// One pairing with a computer of the account: the relay joins this device to it, the discovery
@@ -653,8 +655,14 @@ public actor AccountPairing {
     }
   }
 
-  /// The pairing's steps; the first call starts it.
+  /// The pairing's steps; the first call starts it. Cancelling the task that reads them cancels
+  /// the pairing.
   public nonisolated func steps() -> AsyncStream<Step> {
+    continuation.onTermination = { [weak self] termination in
+      // `.finished` is this actor ending the stream itself, with nothing left to cancel.
+      guard case .cancelled = termination else { return }
+      Task { await self?.cancel() }
+    }
     Task { await start() }
     return stream
   }
@@ -680,7 +688,7 @@ public actor AccountPairing {
     }
   }
 
-  /// The sheet closed: a pairing the computer has not added ends, and its request with it.
+  /// The sheet or box closed: a pairing the computer has not added ends, and its request with it.
   public func cancel() {
     guard !done else { return }
     done = true
@@ -799,7 +807,7 @@ public actor AccountPairing {
     do {
       try store?.save(known)
     } catch {
-      return fail(.void)
+      return fail(.notSaved)
     }
     done = true
     transport?.close()

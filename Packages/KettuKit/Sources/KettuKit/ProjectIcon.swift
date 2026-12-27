@@ -59,11 +59,21 @@ public enum ProjectIconColor: String, CaseIterable, Codable, Hashable, Sendable 
   case slate
 }
 
+/// Supported MIME types for cached custom project icon images.
+public enum ProjectIconImageMimeType: String, CaseIterable, Codable, Hashable, Sendable {
+  case png = "image/png"
+  case webp = "image/webp"
+  case svg = "image/svg+xml"
+}
+
 /// Distinguishes omitting a field from explicitly setting it (including `nil`) in RPC patches.
 public enum FieldPatch<Value: Sendable>: Sendable {
   case unchanged
   case set(Value)
 }
+
+extension FieldPatch: Equatable where Value: Equatable {}
+extension FieldPatch: Hashable where Value: Hashable {}
 
 /// Strict validation outcome for an untrusted project icon payload.
 public enum ProjectIconValidation: Equatable, Sendable {
@@ -78,9 +88,37 @@ public enum ProjectIcon: Hashable, Sendable {
   case icon(ProjectIconName, color: ProjectIconColor? = nil)
   /// Single trimmed emoji grapheme cluster.
   case emoji(String)
+  /// Cached custom image icon (`<16..64 lowercase hex>.(png|webp|svg)`) with an optional hydrated
+  /// `data:` URL for client rendering.
+  case image(value: String, dataUrl: String? = nil)
 
   /// Maximum UTF-16 code-unit length for a single emoji grapheme cluster (ZWJ/skin-tone sequences).
   public static let emojiMaxUTF16Length = 32
+
+  /// Maximum pixel dimension (width or height) for a cached custom project icon image.
+  public static let imageMaxPixels = 64
+
+  /// Maximum raw byte size for a cached raster project icon image (PNG or WebP).
+  public static let imageMaxBytes = 32 * 1024
+
+  /// Maximum raw byte size for a cached sanitized SVG project icon image.
+  public static let svgMaxBytes = 16 * 1024
+
+  /// Maximum character length of a cached raster base64 `data:` URL.
+  public static let imageDataUrlMaxChars = ((imageMaxBytes + 2) / 3) * 4 + 64
+
+  /// Maximum character length of a cached sanitized SVG base64 `data:` URL.
+  public static let svgDataUrlMaxChars = ((svgMaxBytes + 2) / 3) * 4 + 64
+
+  /// Returns a persistence-safe copy with any hydrated `dataUrl` removed.
+  public var strippingDataUrl: ProjectIcon {
+    switch self {
+    case .image(let value, _):
+      return .image(value: value, dataUrl: nil)
+    case .icon, .emoji:
+      return self
+    }
+  }
 
   /// Canonical JSON payload expected by `projects.update` and persisted on project records.
   public var jsonValue: JSONValue {
@@ -91,7 +129,97 @@ public enum ProjectIcon: Hashable, Sendable {
       return .object(object)
     case .emoji(let value):
       return .object(["kind": .string("emoji"), "value": .string(value)])
+    case .image(let value, let dataUrl):
+      var object: JSONObject = ["kind": .string("image"), "value": .string(value)]
+      if let dataUrl { object["dataUrl"] = .string(dataUrl) }
+      return .object(object)
     }
+  }
+
+  /// Builds the `projects.update` icon field patch from an editor's initial and draft icons.
+  ///
+  /// Returns `.unchanged` when the icon was not modified so custom desktop icons (including
+  /// `kind: "image"`) are never overwritten or re-uploaded when editing other project fields.
+  public static func iconPatch(
+    initial: ProjectIcon?,
+    draft: ProjectIcon?
+  ) -> FieldPatch<ProjectIcon?> {
+    if draft == initial { return .unchanged }
+    if let draft, case .image(let value, _) = draft, isValidImageFile(value) {
+      return .set(draft.strippingDataUrl)
+    }
+    return .set(draft)
+  }
+
+  /// Whether `value` is a safe cached project icon filename (`<16..64 lowercase hex>.(png|webp|svg)`).
+  public static func isValidImageFile(_ value: String) -> Bool {
+    guard let dot = value.lastIndex(of: ".") else { return false }
+    let stem = value[..<dot]
+    let ext = value[value.index(after: dot)...]
+    guard ext == "png" || ext == "webp" || ext == "svg" else { return false }
+    let stemCount = stem.utf8.count
+    guard (16...64).contains(stemCount) else { return false }
+    return stem.utf8.allSatisfy { byte in
+      (0x30...0x39).contains(byte) || (0x61...0x66).contains(byte)
+    }
+  }
+
+  /// Parses a cached project icon `data:` URL envelope and validates its MIME type, strict base64
+  /// syntax, and decoded raw byte bounds (`<= 32 KiB` for PNG/WebP, `<= 16 KiB` for SVG).
+  internal static func parseImageDataUrlEnvelope(
+    _ value: String
+  ) -> (mimeType: ProjectIconImageMimeType, data: Data)? {
+    guard !value.isEmpty, value.utf8.count <= imageDataUrlMaxChars else { return nil }
+    let mimeType: ProjectIconImageMimeType
+    let prefix: String
+    if value.hasPrefix("data:image/png;base64,") {
+      mimeType = .png
+      prefix = "data:image/png;base64,"
+    } else if value.hasPrefix("data:image/webp;base64,") {
+      mimeType = .webp
+      prefix = "data:image/webp;base64,"
+    } else if value.hasPrefix("data:image/svg+xml;base64,") {
+      mimeType = .svg
+      prefix = "data:image/svg+xml;base64,"
+    } else {
+      return nil
+    }
+    let maxChars = mimeType == .svg ? svgDataUrlMaxChars : imageDataUrlMaxChars
+    guard value.utf8.count <= maxChars else { return nil }
+
+    let base64 = value.dropFirst(prefix.count)
+    let utf8 = base64.utf8
+    guard !utf8.isEmpty, utf8.count % 4 == 0 else { return nil }
+
+    var padding = 0
+    for byte in utf8 {
+      if byte == 0x3D {  // '='
+        padding += 1
+        if padding > 2 { return nil }
+      } else {
+        if padding > 0 { return nil }
+        let validChar =
+          (0x41...0x5A).contains(byte)  // A-Z
+          || (0x61...0x7A).contains(byte)  // a-z
+          || (0x30...0x39).contains(byte)  // 0-9
+          || byte == 0x2B  // '+'
+          || byte == 0x2F  // '/'
+        if !validChar { return nil }
+      }
+    }
+
+    let decodedLength = (utf8.count / 4) * 3 - padding
+    let maxBytes = mimeType == .svg ? svgMaxBytes : imageMaxBytes
+    guard decodedLength > 0, decodedLength <= maxBytes else { return nil }
+    guard let data = Data(base64Encoded: String(base64)), !data.isEmpty, data.count <= maxBytes else {
+      return nil
+    }
+    return (mimeType, data)
+  }
+
+  /// Whether `value` is a valid lightweight project icon `data:` URL within protocol size limits.
+  public static func isValidImageDataUrl(_ value: String) -> Bool {
+    parseImageDataUrlEnvelope(value) != nil
   }
 
   /// Returns the trimmed single emoji grapheme when `raw` is a valid custom project emoji, or
@@ -135,13 +263,33 @@ public enum ProjectIcon: Hashable, Sendable {
         return .invalid("icon.value must be a single valid emoji")
       }
       return .valid(.emoji(emoji))
+    case "image":
+      if let rawColor = object["color"], rawColor != .null {
+        return .invalid("image icons do not accept a color")
+      }
+      if let rawDataUrl = object["dataUrl"], rawDataUrl != .null {
+        guard let dataUrl = rawDataUrl.stringValue, isValidImageDataUrl(dataUrl) else {
+          return .invalid("icon.dataUrl must be a valid lightweight image data URL")
+        }
+        guard let rawValue = object["value"]?.stringValue,
+          rawValue.isEmpty || isValidImageFile(rawValue)
+        else {
+          return .invalid("icon.value must be a valid cached icon filename")
+        }
+        return .valid(.image(value: rawValue, dataUrl: dataUrl))
+      }
+      guard let rawValue = object["value"]?.stringValue, isValidImageFile(rawValue) else {
+        return .invalid("icon.value must be a valid cached icon filename")
+      }
+      return .valid(.image(value: rawValue, dataUrl: nil))
     default:
-      return .invalid("icon.kind must be \"icon\" or \"emoji\"")
+      return .invalid("icon.kind must be \"icon\", \"emoji\", or \"image\"")
     }
   }
 
   /// Lenient parser for persisted or remote project icon payloads. Drops malformed or unrecognized
-  /// icon values to `nil`, and drops only unrecognized color tokens on valid built-in icons.
+  /// icon values to `nil`, drops unrecognized color tokens on valid built-in icons, and preserves
+  /// valid `.image` filenames even when `dataUrl` is omitted or malformed.
   public static func parse(_ value: JSONValue) -> ProjectIcon? {
     guard case .object(let object) = value else { return nil }
     switch object["kind"]?.stringValue {
@@ -156,6 +304,16 @@ public enum ProjectIcon: Hashable, Sendable {
         return nil
       }
       return .emoji(emoji)
+    case "image":
+      guard let rawValue = object["value"]?.stringValue else { return nil }
+      let validDataUrl = object["dataUrl"]?.stringValue.flatMap { isValidImageDataUrl($0) ? $0 : nil }
+      if isValidImageFile(rawValue) {
+        return .image(value: rawValue, dataUrl: validDataUrl)
+      }
+      if rawValue.isEmpty, let validDataUrl {
+        return .image(value: "", dataUrl: validDataUrl)
+      }
+      return nil
     default:
       return nil
     }
@@ -163,7 +321,7 @@ public enum ProjectIcon: Hashable, Sendable {
 }
 
 extension ProjectIcon: Codable {
-  private enum CodingKeys: String, CodingKey { case kind, value, color }
+  private enum CodingKeys: String, CodingKey { case kind, value, color, dataUrl }
 
   public init(from decoder: any Decoder) throws {
     let raw = try JSONValue(from: decoder)
@@ -185,7 +343,156 @@ extension ProjectIcon: Codable {
     case .emoji(let value):
       try container.encode("emoji", forKey: .kind)
       try container.encode(value, forKey: .value)
+    case .image(let value, let dataUrl):
+      try container.encode("image", forKey: .kind)
+      try container.encode(value, forKey: .value)
+      try container.encodeIfPresent(dataUrl, forKey: .dataUrl)
     }
+  }
+}
+
+/// Validated raster or SVG payload decoded from a `ProjectIcon.image` `data:` URL.
+public struct ProjectIconImagePayload: Equatable, Sendable {
+  public let mimeType: ProjectIconImageMimeType
+  public let data: Data
+  /// Pixel width verified from the raster image header (`nil` for SVG).
+  public let pixelWidth: Int?
+  /// Pixel height verified from the raster image header (`nil` for SVG).
+  public let pixelHeight: Int?
+
+  public init(
+    mimeType: ProjectIconImageMimeType,
+    data: Data,
+    pixelWidth: Int? = nil,
+    pixelHeight: Int? = nil
+  ) {
+    self.mimeType = mimeType
+    self.data = data
+    self.pixelWidth = pixelWidth
+    self.pixelHeight = pixelHeight
+  }
+
+  /// True when the payload is an SVG document (`image/svg+xml`).
+  public var isSVG: Bool { mimeType == .svg }
+
+  /// Decodes UTF-8 SVG markup when `isSVG` is true and the payload contains an `<svg` element.
+  public var svgMarkup: String? {
+    guard isSVG, !data.contains(0),
+      let text = String(data: data, encoding: .utf8),
+      text.range(of: "<svg", options: .caseInsensitive) != nil
+    else { return nil }
+    return text
+  }
+
+  /// Decodes and verifies a project icon `data:` URL: checks envelope syntax, MIME type, raw byte
+  /// limits (`<= 32 KiB` for PNG/WebP, `<= 16 KiB` for SVG), magic-byte match, raster pixel bounds
+  /// (`<= 64px`), and UTF-8 SVG structure.
+  public static func decode(dataUrl: String) -> ProjectIconImagePayload? {
+    guard let parsed = ProjectIcon.parseImageDataUrlEnvelope(dataUrl) else { return nil }
+    switch parsed.mimeType {
+    case .png:
+      guard let size = Self.pngDimensions(parsed.data),
+        size.width <= ProjectIcon.imageMaxPixels,
+        size.height <= ProjectIcon.imageMaxPixels
+      else { return nil }
+      return ProjectIconImagePayload(
+        mimeType: .png,
+        data: parsed.data,
+        pixelWidth: size.width,
+        pixelHeight: size.height
+      )
+    case .webp:
+      guard let size = Self.webpDimensions(parsed.data),
+        size.width <= ProjectIcon.imageMaxPixels,
+        size.height <= ProjectIcon.imageMaxPixels
+      else { return nil }
+      return ProjectIconImagePayload(
+        mimeType: .webp,
+        data: parsed.data,
+        pixelWidth: size.width,
+        pixelHeight: size.height
+      )
+    case .svg:
+      guard !parsed.data.contains(0),
+        let text = String(data: parsed.data, encoding: .utf8),
+        text.range(of: "<svg", options: .caseInsensitive) != nil
+      else { return nil }
+      return ProjectIconImagePayload(mimeType: .svg, data: parsed.data)
+    }
+  }
+
+  private static func byte(_ data: Data, at offset: Int) -> UInt8 {
+    data[data.startIndex + offset]
+  }
+
+  private static func matchesASCII(_ data: Data, at offset: Int, _ expected: StaticString) -> Bool {
+    let count = expected.utf8CodeUnitCount
+    guard offset >= 0, offset + count <= data.count else { return false }
+    return expected.withUTF8Buffer { buffer in
+      for i in 0..<count where byte(data, at: offset + i) != buffer[i] {
+        return false
+      }
+      return true
+    }
+  }
+
+  private static func readUInt32BE(_ data: Data, at offset: Int) -> UInt32 {
+    (UInt32(byte(data, at: offset)) << 24)
+      | (UInt32(byte(data, at: offset + 1)) << 16)
+      | (UInt32(byte(data, at: offset + 2)) << 8)
+      | UInt32(byte(data, at: offset + 3))
+  }
+
+  private static func pngDimensions(_ data: Data) -> (width: Int, height: Int)? {
+    guard data.count >= 24 else { return nil }
+    let magic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+    for i in 0..<8 where byte(data, at: i) != magic[i] {
+      return nil
+    }
+    guard matchesASCII(data, at: 12, "IHDR") else { return nil }
+    let width = readUInt32BE(data, at: 16)
+    let height = readUInt32BE(data, at: 20)
+    guard width > 0, height > 0,
+      width <= UInt32(ProjectIcon.imageMaxPixels),
+      height <= UInt32(ProjectIcon.imageMaxPixels)
+    else { return nil }
+    return (Int(width), Int(height))
+  }
+
+  private static func webpDimensions(_ data: Data) -> (width: Int, height: Int)? {
+    guard data.count >= 16,
+      matchesASCII(data, at: 0, "RIFF"),
+      matchesASCII(data, at: 8, "WEBP")
+    else { return nil }
+    if matchesASCII(data, at: 12, "VP8 ") {
+      guard data.count >= 30,
+        byte(data, at: 23) == 0x9D,
+        byte(data, at: 24) == 0x01,
+        byte(data, at: 25) == 0x2A
+      else { return nil }
+      let width = (Int(byte(data, at: 26)) | (Int(byte(data, at: 27)) << 8)) & 0x3FFF
+      let height = (Int(byte(data, at: 28)) | (Int(byte(data, at: 29)) << 8)) & 0x3FFF
+      return width > 0 && height > 0 ? (width, height) : nil
+    }
+    if matchesASCII(data, at: 12, "VP8L") {
+      guard data.count >= 25, byte(data, at: 20) == 0x2F else { return nil }
+      let b0 = Int(byte(data, at: 21))
+      let b1 = Int(byte(data, at: 22))
+      let b2 = Int(byte(data, at: 23))
+      let b3 = Int(byte(data, at: 24))
+      let width = 1 + (((b1 & 0x3F) << 8) | b0)
+      let height = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6))
+      return width > 0 && height > 0 ? (width, height) : nil
+    }
+    if matchesASCII(data, at: 12, "VP8X") {
+      guard data.count >= 30 else { return nil }
+      let width =
+        1 + (Int(byte(data, at: 24)) | (Int(byte(data, at: 25)) << 8) | (Int(byte(data, at: 26)) << 16))
+      let height =
+        1 + (Int(byte(data, at: 27)) | (Int(byte(data, at: 28)) << 8) | (Int(byte(data, at: 29)) << 16))
+      return width > 0 && height > 0 ? (width, height) : nil
+    }
+    return nil
   }
 }
 

@@ -26,13 +26,8 @@ enum WorkflowCall {
     }
   }
 
-  /// Built once: a regex literal is parsed again each time it is evaluated, which the thread did for
-  /// every tool call each time it was drawn.
-  private static let toolPattern = /(?:mcp__kettu__|kettu\s*[:：]\s*|kettu[_.\/])?([a-z_]+)/
-
   /// The workflow tool a call's title names, `suggest_workflow` or `create_workflow`. Only a title
-  /// with the word is matched against the pattern, since every step of a turn is asked each time
-  /// the turn's rows are made.
+  /// with the word is matched, since every step of a turn is asked each time the turn's rows are made.
   static func workflowTool(_ title: String) -> String? {
     guard title.contains("_workflow"), let name = toolName(title),
       name == "suggest_workflow" || name == "create_workflow"
@@ -42,15 +37,13 @@ enum WorkflowCall {
 
   /// Claude Code names a call `mcp__kettu__<tool>`, Codex `kettu: <tool>`, other agents their way.
   static func toolName(_ title: String) -> String? {
-    let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let match = text.wholeMatch(of: toolPattern) else { return nil }
-    return String(match.output.1)
+    SafeTextParsers.parseWorkflowToolName(title)
   }
 
   /// The call's arguments, as the host kept them as JSON text.
   static func input(_ tool: ToolEntry) -> JSONObject {
     guard let raw = tool.rawInput?.data(using: .utf8),
-      let value = try? JSONDecoder().decode(JSONValue.self, from: raw)
+      let value = try? JSONValue(parsing: raw)
     else { return [:] }
     return value.objectValue ?? [:]
   }

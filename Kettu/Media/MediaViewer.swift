@@ -2,6 +2,7 @@ import AVKit
 import KettuKit
 import QuartzCore
 import SwiftUI
+import Synchronization
 import UIKit
 
 /// The viewer's colors: dark in both themes, since pictures read best on dark, as the desktop's
@@ -158,6 +159,7 @@ struct MediaViewer: View {
       }
       .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: photoToast?.id)
     }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
     .onGeometryChange(for: EdgeInsets.self) {
       $0.safeAreaInsets
     } action: { next in
@@ -297,6 +299,7 @@ struct MediaViewer: View {
     .padding(.leading, 20)
     .padding(.trailing, 12)
     .padding(.top, 6)
+    .kettuClearsWindowControls()
   }
 
   /// Show in Files for a project's picture, then one strip: the previous and next item with the
@@ -501,12 +504,12 @@ struct MediaViewer: View {
     videos[item.source] = VideoModel(item: item, client: host.client, resumeAt: videoTimes[item.source])
   }
 
-  /// Retries a failed picture by clearing cached availability and starting a fresh load.
+  /// Retries a failed picture by clearing cached bytes/availability and starting a fresh load.
   private func retryPicture(_ item: MediaItem) {
-    MediaLoading.invalidateAvailability(for: item, host: host)
+    MediaLoading.invalidateItem(item, host: host)
     pictureTasks.removeValue(forKey: item.source)?.task.cancel()
     pictures[item.source] = nil
-    ensurePictureLoaded(item)
+    ensurePictureLoaded(item, forceRevalidate: true)
   }
 
   /// Loads the current picture unconditionally and preloads confirmed adjacent pictures.
@@ -536,7 +539,7 @@ struct MediaViewer: View {
     let task: Task<Void, Never>
   }
 
-  private func ensurePictureLoaded(_ item: MediaItem) {
+  private func ensurePictureLoaded(_ item: MediaItem, forceRevalidate: Bool = false) {
     guard item.kind != .video else { return }
     switch pictures[item.source] {
     case .ready, .loading: return
@@ -545,7 +548,7 @@ struct MediaViewer: View {
     guard pictureTasks[item.source] == nil else { return }
     let token = UUID()
     let task = Task {
-      await loadPicture(item)
+      await loadPicture(item, forceRevalidate: forceRevalidate)
       if pictureTasks[item.source]?.token == token {
         pictureTasks.removeValue(forKey: item.source)
       }
@@ -574,6 +577,7 @@ struct MediaViewer: View {
     let projectPath: String
     let path: String
     let sessionId: String
+    let observedEpoch: UInt64
   }
 
   /// Batches newly discovered unavailable sources so background probing does not churn viewer state
@@ -612,10 +616,21 @@ struct MediaViewer: View {
     for (orderedIndex, entry) in ordered.enumerated() {
       guard case .file(let projectPath, let path, let sessionId?) = entry.source else { continue }
       if let cached = MediaLoading.cachedAvailability(for: entry, host: host) {
-        if cached == .gone { cachedGone.insert(entry.source) }
-        continue
+        if cached == .gone {
+          cachedGone.insert(entry.source)
+          continue
+        }
+        if !MediaLoading.needsRevalidation(entry, host: host) {
+          continue
+        }
       }
-      toProbe.append(ProbeTarget(index: orderedIndex, projectPath: projectPath, path: path, sessionId: sessionId))
+      toProbe.append(
+        ProbeTarget(
+          index: orderedIndex,
+          projectPath: projectPath,
+          path: path,
+          sessionId: sessionId,
+          observedEpoch: MediaLoading.currentEpoch(for: entry, host: host)))
     }
     if !cachedGone.isEmpty {
       gone.formUnion(cachedGone)
@@ -627,6 +642,7 @@ struct MediaViewer: View {
     }
     let client = host.client
     let batcher = ProbeBatcher()
+    let probeReads = Mutex<[Int: MediaRead]>([:])
     await MediaViewerOrder.probeAvailability(
       items: toProbe,
       maxConcurrency: 4,
@@ -634,15 +650,21 @@ struct MediaViewer: View {
         do {
           let read = try await client.readMediaWithFallback(
             projectPath: target.projectPath, path: target.path, sessionId: target.sessionId, length: 0)
+          probeReads.withLock { $0[target.index] = read }
           return MediaAvailability(read)
         } catch {
           return .unknown
         }
       },
       onResult: { target, availability in
+        let read = probeReads.withLock { $0.removeValue(forKey: target.index) }
         await MainActor.run {
           let entry = ordered[target.index]
-          MediaLoading.recordAvailability(availability, for: entry, host: host)
+          if let read {
+            MediaLoading.recordProbe(read, for: entry, host: host, observedEpoch: target.observedEpoch)
+          } else {
+            MediaLoading.recordAvailability(availability, for: entry, host: host)
+          }
           if availability == .gone {
             if let batch = batcher.recordGone(entry.source) {
               gone.formUnion(batch)
@@ -660,14 +682,15 @@ struct MediaViewer: View {
     preloadAdjacentIfNeeded()
   }
 
-  private func loadPicture(_ item: MediaItem) async {
+  private func loadPicture(_ item: MediaItem, forceRevalidate: Bool = false) async {
     switch pictures[item.source] {
     case .ready, .loading: return
     default: break
     }
     pictures[item.source] = .loading
     do {
-      let picture = try await MediaLoading.picture(item, host: host)
+      let policy: MediaRevalidationPolicy = (forceRevalidate || item.source == initialSource) ? .force : .standard
+      let picture = try await MediaLoading.picture(item, host: host, revalidation: policy)
       // Write the shareable temporary file off the main thread so large images never stall UI.
       let file = try await MediaLoading.shareableAsync(picture, name: item.name)
       guard !Task.isCancelled else {

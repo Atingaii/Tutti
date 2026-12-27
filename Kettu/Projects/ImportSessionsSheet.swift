@@ -94,7 +94,7 @@ struct ImportSessionsSheet: View {
         }
       }
       .deskForm()
-      .kettuNavigationTitle(Text("Import sessions"), subtitle: project.name)
+      .kettuNavigationTitle(Text("Import sessions"), subtitle: project.name, ground: Palette.desk)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -239,7 +239,7 @@ struct ImportSessionsSheet: View {
   private func subline(_ session: ImportableSession, at now: Date) -> Text {
     if session.imported { return Text("Imported").foregroundStyle(Palette.ink3) }
     if session.held == true { return Text("Open in a terminal · exit it there first").foregroundStyle(Palette.ink3) }
-    let age = session.updatedTime.map { Text(verbatim: Self.ago($0, now: now)) }
+    let age = session.updatedTime.map { Text(verbatim: Self.ago(host.clock.local($0), now: now)) }
     if let cache = session.cache, let ttl = cache.ttl {
       let left = (cache.lastRequestAt + ttl) / 1000 - now.timeIntervalSince1970
       if left > 0 {

@@ -188,7 +188,7 @@ struct DeviceSetupChecklist: View {
         Step(
           id: "sign-runner",
           title: "Sign the runner",
-          detail: "Sign in to Xcode on \(host.displayName) with your Apple ID so Kettu can sign the automation app.",
+          detail: "Sign in to Xcode on \(host.displayName) with your Apple ID so Tutti can sign the automation app.",
           done: !problems.contains(.runnerUnsigned),
           linkTitle: nil, linkURL: nil),
         Step(
@@ -367,7 +367,7 @@ struct DeviceSetupChecklist: View {
         .padding(.horizontal, 16)
 
         Text(
-          "Kettu checks again as you go. You can already see and touch the screen; until the runner is signed, \(agentName) can’t read it."
+          "Tutti checks again as you go. You can already see and touch the screen; until the runner is signed, \(agentName) can’t read it."
         )
         .font(Typography.scaled(12.5, relativeTo: .footnote))
         .foregroundStyle(Palette.ink3)
@@ -479,7 +479,7 @@ struct DevicePicker: View {
 
 }
 
-/// The device's hardware keys in a sheet over the foot of the page, the device live above it.
+/// The device's hardware keys in a drawer over the foot of the page, the device live above it.
 struct DeviceKeysPanel: View {
   let device: MobileDevice
   let press: (MobileDeviceButton) -> Void
@@ -512,9 +512,9 @@ struct DeviceKeysPanel: View {
     }
     .padding(.horizontal, 8)
     .padding(.top, 26)
-    .frame(maxHeight: .infinity, alignment: .top)
-    .presentationDetents([.height(buttons.count > 6 ? 230 : 140)])
-    .presentationDragIndicator(.visible)
+    .padding(.bottom, 20)
+    .frame(maxWidth: .infinity)
+    .drawerHeight(.fit)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(Text(verbatim: "\(device.name) · \(device.kindName)"))
   }
@@ -546,11 +546,6 @@ struct PlatformMark: View {
 
 extension MobileDevice {
   var icon: ImageResource { kind == .physical ? .phone : .devices }
-
-  /// The kind in a word, after the name on its tab.
-  var tabNote: String {
-    kind == .physical ? String(localized: "Phone") : kindName
-  }
 
   var kindName: String {
     switch kind {

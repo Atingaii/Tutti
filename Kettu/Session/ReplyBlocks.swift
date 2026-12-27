@@ -121,7 +121,8 @@ private struct DiagramFailureView: View {
 /// Detects dark-ink SVGs without an explicit opaque background so dark mode can offer a light paper backdrop.
 private enum SvgBackdrop {
   private static let viewBoxRegex = try? NSRegularExpression(
-    pattern: #"viewBox\s*=\s*["']\s*[-+\d.]+\s*[\s,]\s*[-+\d.]+\s*[\s,]\s*([\d.]+)\s*[\s,]\s*([\d.]+)\s*["']"#,
+    pattern:
+      #"viewBox\s*=\s*["']\s*[-+\d.]+(?:\s*,\s*|\s+)[-+\d.]+(?:\s*,\s*|\s+)([\d.]+)(?:\s*,\s*|\s+)([\d.]+)\s*["']"#,
     options: [.caseInsensitive]
   )
   private static let rectRegex = try? NSRegularExpression(
@@ -380,7 +381,7 @@ private struct DiagramViewer: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Palette.app)
-      .navigationTitle(title)
+      .kettuNavigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -481,10 +482,23 @@ struct MathBlockView: View {
   let tex: String
   let number: Int
   @Environment(\.colorScheme) private var colorScheme
-  @ScaledMetric(relativeTo: .callout) private var size: CGFloat = 16
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @AppStorage(TextSizeChoice.replyKey) private var replyTextSize = TextSizeChoice.followsInterface
 
   private var key: BlockRenderer.Key {
-    .init(kind: .math(display: true), source: tex, dark: colorScheme == .dark, size: (size * 1.1).rounded())
+    let _ = dynamicTypeSize
+    let pointSize = ReplyType.font(sizeChoice: replyTextSize).pointSize
+    return .init(
+      kind: .math(display: true), source: tex, dark: colorScheme == .dark, size: (pointSize * 1.1).rounded())
+  }
+
+  private var numberLabel: some View {
+    Text(verbatim: "(\(number))")
+      .font(.system(size: 13, design: .serif))
+      .foregroundStyle(Palette.threadFaint)
+      .monospacedDigit()
+      .fixedSize()
+      .accessibilityHidden(true)
   }
 
   var body: some View {
@@ -492,29 +506,52 @@ struct MathBlockView: View {
     Group {
       switch BlockRenderer.shared.drawn[key] {
       case .image(let image, let size, _, _):
-        let formula = Image(uiImage: image).resizable().frame(width: size.width, height: size.height)
-          .padding(.horizontal, 36)
-        // Centered when it fits; a wider one scrolls sideways.
+        // Centered when it fits with clearance for the equation number; wider formulas scroll
+        // inside their own region beside the number so the two never overlap.
         ViewThatFits(in: .horizontal) {
-          formula
-          ScrollView(.horizontal, showsIndicators: false) { formula }
+          Image(uiImage: image)
+            .resizable()
+            .frame(width: size.width, height: size.height)
+            .padding(.horizontal, 44)
+            .frame(minWidth: size.width + 88)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+              numberLabel.padding(.trailing, 14)
+            }
+          HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+              Image(uiImage: image)
+                .resizable()
+                .frame(width: size.width, height: size.height)
+                .padding(.leading, 8)
+                .padding(.trailing, 12)
+            }
+            numberLabel.padding(.trailing, 14)
+          }
+          .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity)
         .accessibilityLabel(Text(verbatim: tex))
       case .failed(_, let start):
-        MathSource(tex: tex, start: start).padding(.horizontal, 16)
+        HStack(spacing: 8) {
+          MathSource(tex: tex, start: start)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.leading, 16)
+          numberLabel.padding(.trailing, 14)
+        }
       case nil:
-        Text(verbatim: tex).font(Typography.mono(13, relativeTo: .footnote)).foregroundStyle(Palette.ink3)
-          .padding(.horizontal, 16)
+        HStack(spacing: 8) {
+          Text(verbatim: tex)
+            .font(Typography.mono(13, relativeTo: .footnote))
+            .foregroundStyle(Palette.ink3)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.leading, 16)
+          numberLabel.padding(.trailing, 14)
+        }
       }
     }
     .frame(maxWidth: .infinity, minHeight: 44)
     .padding(.vertical, 4)
-    .overlay(alignment: .trailing) {
-      Text(verbatim: "(\(number))").font(.system(size: 13, design: .serif)).foregroundStyle(Palette.threadFaint)
-        .padding(.trailing, 14)
-        .accessibilityHidden(true)
-    }
     .contentShape(.contextMenuPreview, shape)
     .contextMenu {
       Button {
@@ -674,31 +711,42 @@ enum InlineMath {
     .init(kind: .math(display: false), source: tex, dark: dark, size: size.rounded())
   }
 
-  static func text(_ tex: String, size: CGFloat, dark: Bool) -> Text {
+  static func text(
+    _ tex: String, size: CGFloat, dark: Bool, maxWidth: CGFloat? = nil, codeTraits: UITraitCollection? = nil
+  ) -> Text {
     switch BlockRenderer.shared.drawn[key(tex, size: size, dark: dark)] {
     case .image(let image, let drawn, let baseline, _):
+      if let maxWidth, maxWidth > 24, drawn.width > maxWidth, let cg = image.cgImage {
+        let ratio = maxWidth / drawn.width
+        let fitted = UIImage(cgImage: cg, scale: image.scale / ratio, orientation: image.imageOrientation)
+        return Text(Image(uiImage: fitted)).baselineOffset((baseline - drawn.height) * ratio)
+          .accessibilityLabel(Text(verbatim: tex))
+      }
       return Text(Image(uiImage: image)).baselineOffset(baseline - drawn.height)
         .accessibilityLabel(Text(verbatim: tex))
     case .failed(_, let start):
       let (fine, wrong) = MathSource.split(tex, at: start)
       return Text("\(Text(verbatim: fine))\(Text(verbatim: wrong).foregroundStyle(Palette.dangerStrong))")
-        .font(Typography.mono(13.5, relativeTo: .callout))
+        .font(Typography.codeMono(13.5, relativeTo: .callout, traits: codeTraits))
     case nil:
-      return Text(verbatim: tex).font(Typography.mono(13.5, relativeTo: .callout)).foregroundStyle(Palette.ink3)
+      return Text(verbatim: tex)
+        .font(Typography.codeMono(13.5, relativeTo: .callout, traits: codeTraits))
+        .foregroundStyle(Palette.ink3)
     }
   }
 
   static func attributed(
-    _ tex: String, font: UIFont, base: [NSAttributedString.Key: Any], dark: Bool, lookups: ReplyLookups? = nil
+    _ tex: String, font: UIFont, base: [NSAttributedString.Key: Any], dark: Bool, lookups: ReplyLookups? = nil,
+    baseSize: CGFloat = 16, style: UIFont.TextStyle = .callout, codeChoice: Int? = nil
   ) -> NSAttributedString {
-    let mono = ReplyType.mono((font.pointSize * 0.9 * 2).rounded() / 2)
+    let mono = ReplyType.inlineCode(for: font, baseSize: baseSize, style: style, codeChoice: codeChoice)
     let formula = key(tex, size: font.pointSize, dark: dark)
     lookups?.formulas.append(formula)
     switch BlockRenderer.shared.drawn[formula] {
     case .image(let image, let drawn, let baseline, _):
       // Equal for the same formula, so a text made again with it is not laid out again.
       let attachment = ReplyAttributes.KeyedTextAttachment(
-        image: image, cacheKey: "math:\(formula.size):\(dark ? 1 : 0):\(tex)")
+        image: image, cacheKey: "math:\(formula.size):\(dark ? 1 : 0):\(tex)", fitsLineWidth: true)
       attachment.accessibilityLabel = tex
       attachment.bounds = CGRect(x: 0, y: baseline - drawn.height, width: drawn.width, height: drawn.height)
       return NSAttributedString(attachment: attachment)

@@ -252,14 +252,20 @@ const INHERITED = {
 }
 
 function flatten(svg, mark) {
-  const defs = { gradients: {}, masks: {}, filters: {} }
+  const defs = { gradients: {}, masks: {}, clips: {}, filters: {} }
   const texts = []
   collectDefs(svg, defs)
   const layers = []
   const warn = (message) => console.warn(`${mark}: ${message}`)
 
   function walk(node, state, ctm, opacity, blur, clip) {
-    if (node.name === 'defs' || node.name === 'mask' || node.name === 'filter' || node.name === '#text') return
+    if (
+      node.name === 'defs' ||
+      node.name === 'mask' ||
+      node.name === 'clipPath' ||
+      node.name === 'filter' ||
+      node.name === '#text'
+    ) return
     const a = node.attrs
     const own = { ...state }
     for (const key of Object.keys(INHERITED)) if (a[key] != null) own[key] = a[key]
@@ -280,8 +286,16 @@ function flatten(svg, mark) {
       const id = a.mask.match(/^url\(#(.+)\)$/)[1]
       const mask = defs.masks[id]
       if (!mask) throw new Error(`${mark}: mask ${id}`)
-      if (clip) throw new Error(`${mark}: nested masks`)
+      if (shapeClip) throw new Error(`${mark}: nested masks`)
       shapeClip = { d: mask, m: ctm }
+    }
+    const clipPathRef = a['clip-path'] ?? a.clipPath ?? style['clip-path']
+    if (clipPathRef) {
+      const id = clipPathRef.match(/^url\(#(.+)\)$/)[1]
+      const clipPath = defs.clips[id]
+      if (!clipPath) throw new Error(`${mark}: clip-path ${id}`)
+      if (shapeClip) throw new Error(`${mark}: nested clip paths`)
+      shapeClip = { d: clipPath, m: here }
     }
     if (node.name === 'svg' || node.name === 'g') {
       for (const child of node.children) walk(child, own, node.name === 'svg' ? ctm : here, alpha, shapeBlur, shapeClip)
@@ -363,13 +377,14 @@ function collectDefs(node, defs) {
           })),
       }
       if (radial && (a.fx != null || a.fy != null)) throw new Error('A focal point is not drawn')
-    } else if (child.name === 'mask') {
-      // An alpha mask of opaque shapes clips to their outline.
+    } else if (child.name === 'mask' || child.name === 'clipPath') {
+      // An alpha mask or clip path of opaque shapes clips to their outline.
       const paths = child.children.map((c) => geometry(c))
       if (paths.some((p) => p == null) || child.children.some((c) => c.attrs.transform || c.attrs.opacity)) {
-        throw new Error(`Mask ${a.id} is not plain shapes`)
+        throw new Error(`${child.name} ${a.id} is not plain shapes`)
       }
-      defs.masks[a.id] = paths.join('')
+      if (child.name === 'mask') defs.masks[a.id] = paths.join('')
+      else defs.clips[a.id] = paths.join('')
     } else if (child.name === 'filter') {
       const blurs = child.children.filter((c) => c.name === 'feGaussianBlur')
       if (blurs.length !== 1 || child.children.length !== 1) throw new Error(`Filter ${a.id} is not one blur`)

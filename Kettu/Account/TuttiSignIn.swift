@@ -20,11 +20,11 @@ struct TuttiSignIn: View {
       Form {
         Section {
           if consent == nil {
-            TextField(zh ? "用户名或邮箱" : "Username or email",text:$identifier)
+            TextField(zh ? "用户名或邮箱" : "Username or email", text: $identifier)
               .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField(zh ? "密码" : "Password",text:$password).textContentType(.password)
+            SecureField(zh ? "密码" : "Password", text: $password).textContentType(.password)
           } else {
-            TextField(zh ? "浏览器显示的一次性验证码" : "One-time code from your browser",text:$ticket)
+            TextField(zh ? "浏览器显示的一次性验证码" : "One-time code from your browser", text: $ticket)
               .textContentType(.oneTimeCode).textInputAutocapitalization(.characters).autocorrectionDisabled()
           }
           Button {
@@ -33,7 +33,8 @@ struct TuttiSignIn: View {
             Task {
               defer { busy = false }
               do {
-                let user = try await core.login(identifier:identifier,password:password,authorization:consent,ticket:ticket)
+                let user = try await core.login(
+                  identifier: identifier, password: password, authorization: consent, ticket: ticket)
                 password = ""
                 ticket = ""
                 finish(.signedIn(user))
@@ -51,10 +52,12 @@ struct TuttiSignIn: View {
             Text(zh ? "登录失败，请检查网络和登录信息后重试。" : "Check your connection and sign-in details, then try again.")
               .foregroundStyle(.red)
           }
-        } header: { Text("tutti.sparkon.cn") }
+        } header: {
+          Text("tutti.sparkon.cn")
+        }
         if consent == nil {
           Section {
-            ForEach(["GitHub","Google"], id:\.self) { provider in
+            ForEach(["GitHub", "Google"], id: \.self) { provider in
               Button(zh ? "使用 \(provider) 登录" : "Continue with \(provider)") {
                 busy = true
                 failed = false
@@ -70,7 +73,8 @@ struct TuttiSignIn: View {
             }
           }
           Section {
-            Link(zh ? "注册或找回密码" : "Register or reset password",destination:TuttiWorkspace.site.appending(path:"login"))
+            Link(
+              zh ? "注册或找回密码" : "Register or reset password", destination: TuttiWorkspace.site.appending(path: "login"))
           }
         } else {
           Button(zh ? "切换登录方式" : "Other sign-in methods") {
@@ -83,7 +87,7 @@ struct TuttiSignIn: View {
       .disabled(busy)
       .navigationTitle("Tutti")
       .toolbar {
-        ToolbarItem(placement:.cancellationAction) {
+        ToolbarItem(placement: .cancellationAction) {
           Button(zh ? "取消" : "Cancel") { finish(.signedOut) }.disabled(busy)
         }
       }

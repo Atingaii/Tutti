@@ -132,7 +132,8 @@ public final class OwnRelayDiscoveryStore: Sendable {
   @discardableResult
   public func add(_ link: OwnRelay.Link, alias: String? = nil) throws -> OwnRelayDiscoverySummary {
     let normalizedAlias = try validateAlias(alias)
-    let (origin, key, pin) = try validate(link, requireKey: true)
+    let (origin, validatedKey, pin) = try validate(link, requireKey: true)
+    guard let key = validatedKey else { throw SaveError.invalidKey }
     var entries = try loadIndexMigratingIfNeeded()
     if entries.contains(where: { $0.url == origin }) {
       throw SaveError.duplicate
@@ -140,8 +141,8 @@ public final class OwnRelayDiscoveryStore: Sendable {
     guard entries.count < Self.maxEntries else {
       throw SaveError.limitReached
     }
-    let summary = Self.summary(url: origin, key: key!, pin: pin, alias: normalizedAlias)
-    try store.write(Data(key!.utf8), account: Self.keyAccount(for: summary.id))
+    let summary = Self.summary(url: origin, key: key, pin: pin, alias: normalizedAlias)
+    try store.write(Data(key.utf8), account: Self.keyAccount(for: summary.id))
     entries.append(summary)
     try writeIndex(entries)
     return summary
@@ -247,20 +248,21 @@ public final class OwnRelayDiscoveryStore: Sendable {
   /// Validates and saves a single discovery link, replacing the primary entry (legacy single-link flow).
   @discardableResult
   public func save(_ link: OwnRelay.Link) throws -> OwnRelayDiscoverySummary {
-    let (origin, key, pin) = try validate(link, requireKey: true)
+    let (origin, validatedKey, pin) = try validate(link, requireKey: true)
+    guard let key = validatedKey else { throw SaveError.invalidKey }
     var entries = try loadIndexMigratingIfNeeded()
-    let summary = Self.summary(url: origin, key: key!, pin: pin, alias: nil)
+    let summary = Self.summary(url: origin, key: key, pin: pin, alias: nil)
     if let existingIdx = entries.firstIndex(where: { $0.url == origin }) {
       let existing = entries[existingIdx]
-      let kept = Self.summary(url: origin, key: key!, pin: pin, alias: existing.alias)
-      try store.write(Data(key!.utf8), account: Self.keyAccount(for: kept.id))
+      let kept = Self.summary(url: origin, key: key, pin: pin, alias: existing.alias)
+      try store.write(Data(key.utf8), account: Self.keyAccount(for: kept.id))
       entries[existingIdx] = kept
       try writeIndex(entries)
       return kept
     }
     if entries.count == 1 {
       let old = entries[0]
-      try store.write(Data(key!.utf8), account: Self.keyAccount(for: summary.id))
+      try store.write(Data(key.utf8), account: Self.keyAccount(for: summary.id))
       if old.id != summary.id {
         try? store.delete(account: Self.keyAccount(for: old.id))
       }
@@ -269,7 +271,7 @@ public final class OwnRelayDiscoveryStore: Sendable {
       return summary
     }
     guard entries.count < Self.maxEntries else { throw SaveError.limitReached }
-    try store.write(Data(key!.utf8), account: Self.keyAccount(for: summary.id))
+    try store.write(Data(key.utf8), account: Self.keyAccount(for: summary.id))
     entries.insert(summary, at: 0)
     try writeIndex(entries)
     return summary

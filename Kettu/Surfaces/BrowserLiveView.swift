@@ -502,7 +502,7 @@ struct BrowserLiveView: View {
             Text("Released to save memory")
               .font(Typography.scaled(15, .semibold, relativeTo: .subheadline))
               .foregroundStyle(Palette.ink)
-            Text("Select or reload this tab in Kettu on \(host.displayName) to wake it.")
+            Text("Select or reload this tab in Tutti on \(host.displayName) to wake it.")
               .font(Typography.scaled(13, relativeTo: .footnote))
               .foregroundStyle(Palette.ink3)
               .multilineTextAlignment(.center)
@@ -521,7 +521,7 @@ struct BrowserLiveView: View {
                 .multilineTextAlignment(.center)
             } else {
               Image(icon: .globe).font(Typography.icon(26)).foregroundStyle(Palette.ink3)
-              Text("Open in Kettu’s browser on \(host.displayName)")
+              Text("Open in Tutti’s browser on \(host.displayName)")
                 .font(Typography.scaled(14.5, .medium, relativeTo: .subheadline))
                 .foregroundStyle(Palette.ink)
                 .multilineTextAlignment(.center)
@@ -585,7 +585,7 @@ struct BrowserLiveView: View {
       }
       .padding(.horizontal, 36)
       Spacer()
-      Text("The browser runs in Kettu on \(host.displayName).")
+      Text("The browser runs in Tutti on \(host.displayName).")
         .font(Typography.scaled(12.5, relativeTo: .footnote))
         .foregroundStyle(Palette.ink3)
         .padding(.bottom, 18)
@@ -796,7 +796,7 @@ struct BrowserLiveView: View {
     } catch let error as HostRequestError where error.unknownMethod {
       localControlOverride[tab.id] = .you
       toast = MarketToast(
-        text: String(localized: "Live browser control needs a newer Kettu on \(host.displayName)."), ok: false)
+        text: String(localized: "Live browser control needs a newer Tutti on \(host.displayName)."), ok: false)
     } catch {
       toast = MarketToast(text: host.words(for: error) ?? error.localizedDescription, ok: false)
     }
@@ -848,7 +848,7 @@ struct BrowserLiveView: View {
         _ = await host.refreshBrowserTabs(for: sessionId)
       } catch let error as HostRequestError where error.unknownMethod {
         toast = MarketToast(
-          text: String(localized: "Navigating from phone needs a newer Kettu on \(host.displayName)."), ok: false)
+          text: String(localized: "Navigating from phone needs a newer Tutti on \(host.displayName)."), ok: false)
       } catch {
         toast = MarketToast(text: host.words(for: error) ?? error.localizedDescription, ok: false)
       }
@@ -875,7 +875,7 @@ struct BrowserLiveView: View {
       _ = await host.refreshBrowserTabs(for: sessionId)
     } catch let error as HostRequestError where error.unknownMethod {
       toast = MarketToast(
-        text: String(localized: "Opening new browser tabs from phone needs a newer Kettu on \(host.displayName)."),
+        text: String(localized: "Opening new browser tabs from phone needs a newer Tutti on \(host.displayName)."),
         ok: false)
     } catch {
       toast = MarketToast(text: host.words(for: error) ?? error.localizedDescription, ok: false)
@@ -888,7 +888,7 @@ struct BrowserLiveView: View {
       _ = await host.refreshBrowserTabs(for: sessionId)
     } catch let error as HostRequestError where error.unknownMethod {
       toast = MarketToast(
-        text: String(localized: "Closing tabs from phone needs a newer Kettu on \(host.displayName)."), ok: false)
+        text: String(localized: "Closing tabs from phone needs a newer Tutti on \(host.displayName)."), ok: false)
     } catch {
       toast = MarketToast(text: host.words(for: error) ?? error.localizedDescription, ok: false)
     }
@@ -900,7 +900,7 @@ struct BrowserLiveView: View {
       _ = await host.refreshBrowserTabs(for: sessionId)
     } catch let error as HostRequestError where error.unknownMethod {
       toast = MarketToast(
-        text: String(localized: "Revoking tab access needs a newer Kettu on \(host.displayName)."), ok: false)
+        text: String(localized: "Revoking tab access needs a newer Tutti on \(host.displayName)."), ok: false)
     } catch {
       toast = MarketToast(text: host.words(for: error) ?? error.localizedDescription, ok: false)
     }
@@ -914,7 +914,7 @@ struct BrowserLiveView: View {
       _ = await host.refreshBrowserTabs(for: sessionId)
     } catch let error as HostRequestError where error.unknownMethod {
       toast = MarketToast(
-        text: String(localized: "Browser navigation needs a newer Kettu on \(host.displayName)."), ok: false)
+        text: String(localized: "Browser navigation needs a newer Tutti on \(host.displayName)."), ok: false)
     } catch {
       toast = MarketToast(text: host.words(for: error) ?? error.localizedDescription, ok: false)
     }

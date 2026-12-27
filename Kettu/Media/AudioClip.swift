@@ -23,7 +23,9 @@ struct AudioSource: Hashable, Identifiable {
     let key = CarriedBytes.key(sessionId: sessionId, entryId: entryId, index: index)
     CarriedBytes.keep(key, base64: data, mimeType: mimeType)
     origin = .carried(key: key)
-    self.name = name ?? String(localized: "Sound") + "." + (CarriedBytes.fileExtension(mimeType) ?? "m4a")
+    self.name =
+      name ?? String(localized: "Audio file name", defaultValue: "Sound") + "."
+      + (CarriedBytes.fileExtension(mimeType) ?? "m4a")
   }
 
   /// A sound file a reply names.

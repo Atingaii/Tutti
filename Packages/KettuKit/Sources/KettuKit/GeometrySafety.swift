@@ -126,6 +126,32 @@ public enum GeometrySafety {
     safeInt(Double(value), rounding: rule, in: range)
   }
 
+  /// Converts a finite floating-point number to `Int` if it fits within `Int.min...Int.max` after
+  /// rounding, returning `nil` for `NaN`, infinity, or out-of-range magnitudes instead of trapping.
+  public static func finiteInt(
+    _ value: Double,
+    rounding rule: FloatingPointRoundingRule = .towardZero
+  ) -> Int? {
+    guard value.isFinite else { return nil }
+    let rounded = value.rounded(rule)
+    // `Double(Int.max)` rounds up to 2^63, so strictly less than `Double(Int.max)` guarantees
+    // `Int(rounded)` never traps while `Double(Int.min)` (-2^63) is represented exactly.
+    guard rounded >= Double(Int.min), rounded < Double(Int.max) else { return nil }
+    return Int(rounded)
+  }
+
+  /// Converts a finite floating-point number to `Int64` if it fits within `Int64.min...Int64.max`
+  /// after rounding, returning `nil` for `NaN`, infinity, or out-of-range magnitudes.
+  public static func finiteInt64(
+    _ value: Double,
+    rounding rule: FloatingPointRoundingRule = .towardZero
+  ) -> Int64? {
+    guard value.isFinite else { return nil }
+    let rounded = value.rounded(rule)
+    guard rounded >= Double(Int64.min), rounded < Double(Int64.max) else { return nil }
+    return Int64(rounded)
+  }
+
   /// Returns `true` when `rect` is non-null, non-infinite, has finite components, and has
   /// non-negative width and height.
   public static func isValidRect(_ rect: CGRect) -> Bool {

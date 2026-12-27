@@ -1,10 +1,10 @@
 import KettuKit
 import SwiftUI
 
-/// New session while the chosen computer has no agent, over the composer as on the desktop: the
-/// main harnesses, each with Install, then Re-detect and Add an agent. Install runs on the computer
-/// in the background; a program the user installs in a terminal opens its agent's page instead,
-/// with the command to copy.
+/// New session while the chosen computer has no agent, in the greeting's place: the main agents,
+/// one found on the computer with Add and the others with Install, then Check again and the way to
+/// every agent. Install runs on the computer in the background; a program the user installs in a
+/// terminal opens its agent's page instead, with the command to copy.
 struct AgentGuide: View {
   let host: HostModel
   let open: (AppRoute) -> Void
@@ -22,46 +22,29 @@ struct AgentGuide: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text("No agent yet").font(Typography.scaled(16, .semibold, relativeTo: .callout)).foregroundStyle(Palette.ink)
-        Text("Install one to start. A program you installed in a terminal shows up after Re-detect.")
-          .font(Typography.scaled(13, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      .padding(.bottom, 6)
-      ForEach(Array(statuses.enumerated()), id: \.element.id) { index, status in
-        row(status)
-          .overlay(alignment: .top) {
-            if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 39) }
-          }
-      }
-      HStack(spacing: 2) {
+      PlainHead(Text("No agent on \(host.displayName) yet"))
+      ForEach(statuses) { row($0) }
+      HStack(spacing: 24) {
         Button(action: redetect) {
-          Label {
-            Text("Re-detect")
-          } icon: {
-            if detecting { ProgressView().controlSize(.mini) } else { Image(icon: .refresh) }
+          HStack(spacing: 6) {
+            Text("Check again")
+            if detecting { ProgressView().controlSize(.mini) }
           }
+          .frame(minHeight: 44)
+          .contentShape(Rectangle())
         }
         .disabled(detecting)
         Button {
           open(.manage(host.id, .agents))
         } label: {
-          Label("Add an agent…", image: .plus)
+          Text("Other agents…").frame(minHeight: 44).contentShape(Rectangle())
         }
-        Spacer(minLength: 0)
       }
-      .buttonStyle(KettuButtonStyle(kind: .ghost, size: .small))
-      .padding(.leading, -9)
-      .padding(.top, 5)
-      .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
+      .buttonStyle(.plain)
+      .font(Typography.scaled(15, relativeTo: .subheadline))
+      .foregroundStyle(Palette.control)
+      .padding(.leading, 52)
     }
-    .padding(.horizontal, 14)
-    .padding(.top, 14)
-    .padding(.bottom, 6)
-    .kitCard(padding: nil)
-    .padding(.horizontal, 16)
     .failureAlert($failure, title: "Couldn't detect the agents")
   }
 
@@ -71,21 +54,23 @@ struct AgentGuide: View {
       ?? (status.task?.state == "failed" ? status.task?.error ?? String(localized: "Install failed") : nil)
     let running = status.task?.state == "running" || status.state == "installing" || installing.contains(status.id)
     let found = !running && failure == nil && Self.hasProgram(status)
-    return HStack(spacing: 11) {
-      MarkTile(size: .small, white: true) { OnboardingAgentMark(agent: status.id, size: 17) }
-      VStack(alignment: .leading, spacing: 1) {
+    return HStack(spacing: 12) {
+      OnboardingAgentMark(agent: status.id, size: 24).frame(width: 24)
+      VStack(alignment: .leading, spacing: 0) {
         Text(verbatim: status.harnessName ?? status.name)
-          .font(Typography.scaled(15, .medium, relativeTo: .subheadline))
+          .font(Typography.scaled(16, relativeTo: .callout))
           .foregroundStyle(Palette.ink)
         Group {
-          if found {
-            Label("Found on this computer", image: .check).labelStyle(NoteLabelStyle()).foregroundStyle(Palette.success)
+          if let failure {
+            Text(verbatim: failure).foregroundStyle(Palette.dangerStrong)
+          } else if found {
+            Text("Found on this computer")
           } else {
-            Text(failure ?? Self.about(status.id))
-              .foregroundStyle(failure == nil ? Palette.ink3 : Palette.dangerStrong)
+            Text(verbatim: Self.about(status.id))
           }
         }
-        .font(Typography.scaled(12.5, relativeTo: .caption))
+        .font(Typography.scaled(13, relativeTo: .footnote))
+        .foregroundStyle(Palette.ink3)
         .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
       }
@@ -97,29 +82,29 @@ struct AgentGuide: View {
         }
         .font(Typography.scaled(13, relativeTo: .footnote))
         .foregroundStyle(Palette.ink3)
-      } else if !found {
+      } else {
         Button {
-          install(status)
+          if found { add(status) } else { install(status) }
         } label: {
-          if failure != nil {
-            Label("Retry", image: .refresh)
-          } else {
-            Text("Install")
-          }
+          Text(found ? "Add" : failure == nil ? "Install" : "Retry")
+            .foregroundStyle(found ? Palette.control : Palette.ink)
         }
-        .buttonStyle(KettuButtonStyle(kind: .secondary, size: .small))
+        .buttonStyle(KettuButtonStyle(kind: .secondary, size: .small, pill: true))
+        .accessibilityLabel(
+          found
+            ? Text("Add \(status.harnessName ?? status.name)") : Text("Install \(status.harnessName ?? status.name)"))
       }
     }
-    .padding(.vertical, 9)
-    .accessibilityElement(children: .combine)
+    .frame(minHeight: 54)
+    .padding(.horizontal, 16)
+    .accessibilityElement(children: .contain)
   }
 
   private static func about(_ id: String) -> String {
     switch id {
-    case "claude-code": String(localized: "From Anthropic. Sign in with a Claude plan or an API key.")
-    case "codex": String(localized: "From OpenAI. Sign in with ChatGPT or an API key.")
-    case "opencode": String(localized: "Open source. Bring any provider.")
-    default: String(localized: "A small, extensible terminal agent.")
+    case "claude-code": String(localized: "Your Claude plan or an API key")
+    case "codex": String(localized: "Your ChatGPT plan or an API key")
+    default: String(localized: "Any model provider")
     }
   }
 
@@ -141,6 +126,20 @@ struct AgentGuide: View {
     }
     if ["not-installed", "node-missing", "node-outdated"].contains(status.state) { return .setup }
     return nil
+  }
+
+  /// Adds the default agent of a program already on the computer.
+  private func add(_ status: AgentStatus) {
+    failures[status.id] = nil
+    installing.insert(status.id)
+    Task {
+      defer { installing.remove(status.id) }
+      do {
+        try await host.admin.update(HostSettingsPatch().addAgents([status.id]))
+      } catch {
+        failures[status.id] = error.localizedDescription
+      }
+    }
   }
 
   private func install(_ status: AgentStatus) {

@@ -81,10 +81,11 @@ private struct QuietMediaStrip: View {
   @State private var loaded: [MediaItem.Source: Outcome] = [:]
   @State private var attempts: [MediaItem.Source: Int] = [:]
   @State private var inFlight: Set<MediaItem.Source> = []
+  @State private var refreshGeneration: UInt64 = 0
   @Environment(\.displayScale) private var displayScale
 
   private enum Outcome {
-    case image(UIImage)
+    case image(UIImage, UInt64)
     case video
     case failed(MediaFailure?, String)
     /// 主机已明确返回不存在、无权限或非媒体时记为静默隐藏，避免重连后重复探测占位文件名。
@@ -99,6 +100,11 @@ private struct QuietMediaStrip: View {
     let ids: [MediaItem.Source]
     let scale: CGFloat
     let attempts: [MediaItem.Source: Int]
+    let refreshGeneration: UInt64
+  }
+
+  private var fileMediaGeneration: UInt64 {
+    items.contains(where: \.isMutableFile) ? model.mediaGeneration : 0
   }
 
   var body: some View {
@@ -120,7 +126,7 @@ private struct QuietMediaStrip: View {
             ScrollView(.horizontal, showsIndicators: false) {
               HStack(alignment: .top, spacing: 8) {
                 ForEach(pictures, id: \.item.id) { entry in
-                  if case .image(let image) = entry.outcome {
+                  if case .image(let image, _) = entry.outcome {
                     InlineMedia.PictureButton(
                       item: entry.item, image: image, model: model, rowHeight: NamedMedia.rowHeight)
                   }
@@ -128,7 +134,7 @@ private struct QuietMediaStrip: View {
               }
             }
             .scrollClipDisabled()
-          } else if let only = pictures.first, case .image(let image) = only.outcome {
+          } else if let only = pictures.first, case .image(let image, _) = only.outcome {
             InlineMedia.PictureButton(item: only.item, image: image, model: model, rowHeight: nil)
           }
           ForEach(rest, id: \.item.id) { entry in
@@ -137,7 +143,7 @@ private struct QuietMediaStrip: View {
               VideoPoster(item: entry.item, model: model)
             case .failed(let failure, let message):
               InlineMedia.FailureCard(name: entry.item.name, message: message, retries: failure?.retries ?? true) {
-                MediaLoading.invalidateAvailability(for: entry.item, host: model.host)
+                MediaLoading.invalidateItem(entry.item, host: model.host)
                 loaded.removeValue(forKey: entry.item.source)
                 attempts[entry.item.source, default: 0] += 1
               }
@@ -150,8 +156,22 @@ private struct QuietMediaStrip: View {
         .padding(.top, topPadding)
       }
     }
-    .task(id: LoadKey(ids: items.map(\.id), scale: displayScale, attempts: attempts)) {
+    .task(
+      id: LoadKey(
+        ids: items.map(\.id), scale: displayScale, attempts: attempts, refreshGeneration: refreshGeneration)
+    ) {
       await loadAll()
+    }
+    .onChange(of: fileMediaGeneration) { _, _ in
+      guard items.contains(where: \.isMutableFile) else { return }
+      refreshGeneration &+= 1
+    }
+    .onReceive(NotificationCenter.default.publisher(for: MediaLoading.didChangeFileNotification)) { notification in
+      guard let changedKey = MediaLoading.changedCacheKey(from: notification) else { return }
+      let hostId = model.host.id
+      if items.contains(where: { $0.isMutableFile && $0.cacheKey(hostId: hostId) == changedKey }) {
+        refreshGeneration &+= 1
+      }
     }
     .onChange(of: model.host.state.isConnected) { _, isConnected in
       guard isConnected else { return }
@@ -168,7 +188,18 @@ private struct QuietMediaStrip: View {
     let scale = displayScale
     let host = model.host
     let pending = items.filter { loaded[$0.source] == nil }
-    guard !pending.isEmpty else { return }
+    let staleImages: [(item: MediaItem, revision: UInt64)] = items.compactMap { item in
+      guard item.isMutableFile, item.kind != .video,
+        case .image(_, let revision) = loaded[item.source]
+      else { return nil }
+      if MediaLoading.needsRevalidation(item, host: host)
+        || MediaLoading.currentRevision(for: item, host: host) != revision
+      {
+        return (item, revision)
+      }
+      return nil
+    }
+    guard !pending.isEmpty || !staleImages.isEmpty else { return }
     let pendingSources = Set(pending.map(\.source))
     inFlight.formUnion(pendingSources)
     defer { inFlight.subtract(pendingSources) }
@@ -177,6 +208,12 @@ private struct QuietMediaStrip: View {
       for item in pending {
         group.addTask {
           await Self.fetch(item, host: host, fitting: fitSize, scale: scale)
+        }
+      }
+      for entry in staleImages {
+        group.addTask {
+          await Self.revalidate(
+            entry.item, host: host, fitting: fitSize, scale: scale, currentRevision: entry.revision)
         }
       }
       for await (source, outcome) in group {
@@ -196,10 +233,10 @@ private struct QuietMediaStrip: View {
       }
       // 使用 length = 0 探测视频是否存在，并把结果写入可用性缓存，避免全屏查看器滑到幽灵文本提及。
       do {
+        let observedEpoch = await MainActor.run { MediaLoading.currentEpoch(for: item, host: host) }
         let read = try await host.client.readMediaWithFallback(
           projectPath: projectPath, path: path, sessionId: sessionId, length: 0)
-        let availability = MediaAvailability(read)
-        await MainActor.run { MediaLoading.recordAvailability(availability, for: item, host: host) }
+        await MainActor.run { MediaLoading.recordProbe(read, for: item, host: host, observedEpoch: observedEpoch) }
         guard case .granted = read else {
           return (item.source, .hidden)
         }
@@ -210,7 +247,32 @@ private struct QuietMediaStrip: View {
     }
     do {
       let fitted = try await MediaLoading.picture(item, host: host, fitting: size, scale: scale)
-      return (item.source, .image(fitted.image))
+      return (item.source, .image(fitted.image, fitted.revision))
+    } catch is CancellationError {
+      return (item.source, nil)
+    } catch let failure as MediaFailure {
+      switch failure {
+      case .notFound, .forbidden, .notMedia:
+        return (item.source, .hidden)
+      case .tooLarge, .unreadable, .unsupported:
+        return (item.source, .failed(failure, failure.localizedDescription))
+      }
+    } catch {
+      return (item.source, nil)
+    }
+  }
+
+  private static func revalidate(
+    _ item: MediaItem, host: HostModel, fitting size: CGSize, scale: CGFloat, currentRevision: UInt64
+  ) async -> (MediaItem.Source, Outcome?) {
+    do {
+      guard
+        let updated = try await MediaLoading.revalidateFitted(
+          item, host: host, fitting: size, scale: scale, currentRevision: currentRevision)
+      else {
+        return (item.source, nil)
+      }
+      return (item.source, .image(updated.image, updated.revision))
     } catch is CancellationError {
       return (item.source, nil)
     } catch let failure as MediaFailure {
@@ -236,6 +298,7 @@ struct InlineMedia: View {
   var rowHeight: CGFloat?
   @State private var state: Load = .loading
   @State private var attempt = 0
+  @State private var refreshGeneration: UInt64 = 0
   @Environment(\.displayScale) private var displayScale
 
   /// The most a picture on its own is drawn at, in points.
@@ -243,7 +306,7 @@ struct InlineMedia: View {
 
   private enum Load {
     case loading
-    case ready(UIImage)
+    case ready(UIImage, source: MediaItem.Source, scale: CGFloat, revision: UInt64)
     case failed(MediaFailure?, String)
   }
 
@@ -251,6 +314,11 @@ struct InlineMedia: View {
     let id: MediaItem.Source
     let attempt: Int
     let scale: CGFloat
+    let refreshGeneration: UInt64
+  }
+
+  private var fileMediaGeneration: UInt64 {
+    item.isMutableFile ? model.mediaGeneration : 0
   }
 
   var body: some View {
@@ -259,8 +327,21 @@ struct InlineMedia: View {
         VideoPoster(item: item, model: model)
       } else {
         picture
-          .task(id: LoadKey(id: item.id, attempt: attempt, scale: displayScale)) {
+          .task(id: LoadKey(id: item.id, attempt: attempt, scale: displayScale, refreshGeneration: refreshGeneration)) {
             await load()
+          }
+          .onChange(of: fileMediaGeneration) { _, _ in
+            guard item.isMutableFile else { return }
+            refreshGeneration &+= 1
+          }
+          .onReceive(
+            NotificationCenter.default.publisher(for: MediaLoading.didChangeFileNotification)
+          ) { notification in
+            guard item.isMutableFile,
+              let changedKey = MediaLoading.changedCacheKey(from: notification),
+              changedKey == item.cacheKey(hostId: model.host.id)
+            else { return }
+            refreshGeneration &+= 1
           }
           .onChange(of: model.host.state.isConnected) { _, isConnected in
             // 主机恢复连接后，自动重试此前因离线或传输异常失败的显式图片。
@@ -280,7 +361,7 @@ struct InlineMedia: View {
         .fill(Palette.subtle)
         .frame(width: rowHeight.map { $0 * 4 / 3 } ?? 220, height: rowHeight ?? 160)
         .overlay { ProgressView() }
-    case .ready(let image):
+    case .ready(let image, _, _, _):
       PictureButton(item: item, image: image, model: model, rowHeight: rowHeight)
     case .failed(.forbidden, _):
       // The host does not let this device read it, so the reply's own words stand alone.
@@ -291,7 +372,7 @@ struct InlineMedia: View {
       EmptyView()
     case .failed(let failure, let message):
       FailureCard(name: item.name, message: message, retries: failure?.retries ?? true) {
-        MediaLoading.invalidateAvailability(for: item, host: model.host)
+        MediaLoading.invalidateItem(item, host: model.host)
         state = .loading
         attempt += 1
       }
@@ -299,12 +380,33 @@ struct InlineMedia: View {
   }
 
   private func load() async {
-    state = .loading
     let size = rowHeight.map { CGSize(width: 600, height: $0) } ?? Self.largest
+    if case .ready(_, let loadedSource, let loadedScale, let currentRevision) = state,
+      loadedSource == item.source,
+      loadedScale == displayScale,
+      item.isMutableFile
+    {
+      do {
+        if let updated = try await MediaLoading.revalidateFitted(
+          item, host: model.host, fitting: size, scale: displayScale, currentRevision: currentRevision)
+        {
+          guard !Task.isCancelled else { return }
+          state = .ready(updated.image, source: item.source, scale: displayScale, revision: updated.revision)
+        }
+      } catch is CancellationError {
+      } catch let failure as MediaFailure {
+        guard !Task.isCancelled else { return }
+        state = .failed(failure, failure.localizedDescription)
+      } catch {
+        // Keep the existing image visible if a background revalidation hits a transient error.
+      }
+      return
+    }
+    state = .loading
     do {
       let fitted = try await MediaLoading.picture(item, host: model.host, fitting: size, scale: displayScale)
       guard !Task.isCancelled else { return }
-      state = .ready(fitted.image)
+      state = .ready(fitted.image, source: item.source, scale: displayScale, revision: fitted.revision)
     } catch is CancellationError {
       // Scrolled away before it came; it loads again when it is back.
     } catch {
@@ -379,18 +481,44 @@ struct InlineMedia: View {
 }
 
 /// What a sent message carried: a picture's thumbnail, opening the viewer when the thread keeps
-/// its bytes, or a file's name.
+/// its bytes, or a file's name. Wraps into a trailing-aligned multi-row grid bounded by the user
+/// bubble's available width and folds excess items past two rows into a `+N` expand tile.
 struct SentAttachments: View {
   let attachments: [Attachment]
   let model: SessionModel
   /// Optional long-press context menu shared with the parent message bubble.
   var contextMenu: (() -> AnyView)? = nil
 
+  @Environment(\.sessionUserBubbleAvailableWidth) private var environmentAvailableWidth
+  @Environment(\.openInPlace) private var openInPlace
+  @Environment(\.openAttachment) private var openAttachment
+  @State private var expanded = false
+  @State private var measuredWidth: CGFloat = 0
+
+  private static let tileSize = CGFloat(SentAttachmentsLayout.tileSize)
+  private static let tileSpacing = CGFloat(SentAttachmentsLayout.tileSpacing)
+  private static let tileShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+  private var effectiveAvailableWidth: Double? {
+    if measuredWidth > 0 { return Double(measuredWidth) }
+    if environmentAvailableWidth > 0 { return Double(environmentAvailableWidth) }
+    return nil
+  }
+
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-    HStack(spacing: 6) {
-      Spacer(minLength: 48)
-      ForEach(attachments, id: \.id) { attachment in
+    let plan = SentAttachmentsLayout.plan(
+      totalCount: attachments.count,
+      availableWidth: effectiveAvailableWidth,
+      expanded: expanded
+    )
+    let visibleAttachments = attachments.prefix(plan.visibleCount)
+    let fallbackWidth = CGFloat(SentAttachmentsLayout.rowWidth(columns: plan.columns))
+    TrailingWrapLayout(
+      spacing: Self.tileSpacing,
+      lineSpacing: Self.tileSpacing,
+      fallbackMaxWidth: fallbackWidth
+    ) {
+      ForEach(visibleAttachments, id: \.id) { attachment in
         Group {
           if let item = MediaItem(attachment: attachment, sessionId: model.id) {
             Button {
@@ -399,12 +527,32 @@ struct SentAttachments: View {
               tile(attachment).mediaZoomSource(item)
             }
             .buttonStyle(.plain)
+          } else if let openAttachment {
+            Button {
+              openAttachment(attachment)
+            } label: {
+              tile(attachment)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(Text("Opens the attachment"))
           } else {
             tile(attachment)
           }
         }
-        .contentShape(.contextMenuPreview, shape)
+        .contentShape(.contextMenuPreview, Self.tileShape)
         .optionalContextMenu(contextMenu)
+      }
+      if plan.overflowCount > 0 {
+        moreTile(remaining: plan.overflowCount)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .trailing)
+    .onGeometryChange(for: CGFloat.self) { proxy in
+      GeometrySafety.nonNegativeFinite(proxy.size.width)
+    } action: { next in
+      guard next > 0 else { return }
+      if GeometrySafety.valueChangedMeaningfully(from: measuredWidth, to: next) {
+        measuredWidth = next
       }
     }
   }
@@ -424,15 +572,29 @@ struct SentAttachments: View {
     return decoded
   }
 
+  private static func tileIcon(for attachment: Attachment) -> ImageResource {
+    if attachment.type == "image" { return .image }
+    if attachment.mimeType?.lowercased().hasPrefix("video/") == true
+      || PhotoLibraryAttachment.isVideoFileName(attachment.name)
+    {
+      return .video
+    }
+    return .doc
+  }
+
   private func tile(_ attachment: Attachment) -> some View {
     Group {
       if let thumb = Self.cachedThumb(id: attachment.id, dataURL: attachment.thumb) {
         Image(uiImage: thumb).resizable().scaledToFill()
       } else {
         VStack(spacing: 4) {
-          Image(icon: attachment.type == "image" ? .image : .doc).font(Typography.icon(20))
+          Image(icon: Self.tileIcon(for: attachment)).font(Typography.icon(20))
             .accessibilityHidden(true).foregroundStyle(Palette.iconInk)
-          Text(attachment.name).font(.caption2).foregroundStyle(Palette.ink2).lineLimit(2)
+          Text(attachment.name)
+            .font(.caption2)
+            .foregroundStyle(Palette.ink2)
+            .lineLimit(2)
+            .truncationMode(.middle)
             .multilineTextAlignment(.center)
         }
         .padding(6)
@@ -440,11 +602,107 @@ struct SentAttachments: View {
         .background(Palette.subtle)
       }
     }
-    .frame(width: 72, height: 72)
-    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.lineSubtle, lineWidth: 1))
+    .frame(width: Self.tileSize, height: Self.tileSize)
+    .clipShape(Self.tileShape)
+    .overlay(Self.tileShape.strokeBorder(Palette.lineSubtle, lineWidth: 1))
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(attachment.name))
+  }
+
+  private func moreTile(remaining: Int) -> some View {
+    Button {
+      openInPlace { expanded = true }
+    } label: {
+      VStack(spacing: 2) {
+        Text(verbatim: "+\(remaining)")
+          .font(Typography.scaled(16, .semibold, relativeTo: .callout))
+          .monospacedDigit()
+          .foregroundStyle(Palette.ink)
+          .lineLimit(1)
+          .minimumScaleFactor(0.75)
+        Text("More")
+          .font(.caption2)
+          .foregroundStyle(Palette.ink3)
+          .lineLimit(1)
+          .minimumScaleFactor(0.8)
+      }
+      .padding(6)
+      .frame(width: Self.tileSize, height: Self.tileSize)
+      .background(Palette.subtle, in: Self.tileShape)
+      .overlay(Self.tileShape.strokeBorder(Palette.line, lineWidth: 1))
+      .contentShape(Self.tileShape)
+    }
+    .buttonStyle(.plain)
+    .contentShape(.contextMenuPreview, Self.tileShape)
+    .optionalContextMenu(contextMenu)
+    .accessibilityLabel(Text("Show \(remaining) more"))
+  }
+}
+
+/// Right-aligned multi-row wrapping layout that packs items left-to-right per row while anchoring
+/// every row flush to the trailing edge without ever exceeding a finite proposed width.
+private struct TrailingWrapLayout: Layout {
+  var spacing: CGFloat = CGFloat(SentAttachmentsLayout.tileSpacing)
+  var lineSpacing: CGFloat = CGFloat(SentAttachmentsLayout.tileSpacing)
+  var fallbackMaxWidth: CGFloat? = nil
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard !subviews.isEmpty else { return .zero }
+    let proposedWidth = GeometrySafety.proposalWidth(proposal.width)
+    let limit = resolvedLimit(proposedWidth: proposedWidth)
+    let sizes = subviews.map { measuredSize(of: $0, maxWidth: limit) }
+    let result = SentAttachmentsLayout.trailingRowFrames(
+      itemSizes: sizes,
+      maxWidth: limit,
+      spacing: spacing,
+      lineSpacing: lineSpacing
+    )
+    let resolvedWidth = proposedWidth.map { min(result.size.width, $0) } ?? result.size.width
+    return CGSize(
+      width: GeometrySafety.nonNegativeFinite(resolvedWidth),
+      height: GeometrySafety.nonNegativeFinite(result.size.height)
+    )
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    guard !subviews.isEmpty else { return }
+    let limit = GeometrySafety.nonNegativeFinite(bounds.width)
+    let sizes = subviews.map { measuredSize(of: $0, maxWidth: limit) }
+    let result = SentAttachmentsLayout.trailingRowFrames(
+      itemSizes: sizes,
+      maxWidth: limit,
+      spacing: spacing,
+      lineSpacing: lineSpacing
+    )
+    let originX = max(bounds.minX, bounds.maxX - result.size.width)
+    for (index, frame) in result.frames.enumerated() {
+      subviews[index].place(
+        at: CGPoint(x: originX + frame.minX, y: bounds.minY + frame.minY),
+        proposal: ProposedViewSize(frame.size)
+      )
+    }
+  }
+
+  private func resolvedLimit(proposedWidth: CGFloat?) -> CGFloat {
+    if let proposedWidth { return proposedWidth }
+    if let fallbackMaxWidth, fallbackMaxWidth.isFinite, fallbackMaxWidth > 0 {
+      return fallbackMaxWidth
+    }
+    return .infinity
+  }
+
+  private func measuredSize(of view: LayoutSubview, maxWidth limit: CGFloat) -> CGSize {
+    let raw = view.sizeThatFits(.unspecified)
+    let rawWidth = GeometrySafety.nonNegativeFinite(raw.width)
+    let rawHeight = GeometrySafety.nonNegativeFinite(raw.height)
+    if limit.isFinite, rawWidth > limit {
+      let constrained = view.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+      return CGSize(
+        width: GeometrySafety.cappedDimension(constrained.width, max: limit),
+        height: GeometrySafety.nonNegativeFinite(constrained.height)
+      )
+    }
+    return CGSize(width: rawWidth, height: rawHeight)
   }
 }
 

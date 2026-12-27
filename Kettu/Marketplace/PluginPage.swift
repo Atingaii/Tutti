@@ -1,9 +1,9 @@
 import KettuKit
 import SwiftUI
 
-// The pages of an installed Kettu plugin: its head, what it holds, what its script may do, the
-// update that waits for the user, and the bar with its switch and the rest in a menu. A plugin
-// from the Kettu Marketplace keeps its own listing page, which draws the same sections.
+// The page of an installed Kettu plugin: its head, the computers that have it, what it brings, what
+// its script may do and the update that waits for the user. A plugin from the Kettu Marketplace
+// keeps its own listing page, which draws the same sections.
 
 extension InstalledKettuPlugin {
   /// Where it comes from, as a line under its name.
@@ -49,7 +49,7 @@ struct PluginDestination: View {
 
 // MARK: Parts shared with a listing's page
 
-/// "Runs and needs" of a package that was read: its script and each permission, or that it has none.
+/// What a package that was read can do: its script and each permission, or that it runs nothing.
 struct PluginRunsSection: View {
   let contents: PluginContents
 
@@ -76,7 +76,7 @@ struct PluginRunsSection: View {
           note: Text("Its hooks are written for other tools. Tutti doesn't run them."))
       }
     } header: {
-      Text("Runs and needs")
+      Text("What it can do")
     }
   }
 }
@@ -98,7 +98,7 @@ struct PluginListedRuns: View {
           note: Text("It only adds its items; nothing of it runs on its own."))
       }
     } header: {
-      Text("Runs and needs")
+      Text("What it can do")
     }
   }
 }
@@ -125,72 +125,6 @@ struct PluginHeldBanner: View {
     } else if let error = plugin.updateError {
       Section {
         MarketNote(text: Text("Couldn't check for an update: \(error)"))
-      }
-    }
-  }
-}
-
-/// What an installed plugin's controls do, in the bar's ••• menu.
-struct PluginMenu: View {
-  let model: MarketplaceModel
-  let plugin: InstalledKettuPlugin
-  @Binding var uninstalling: Bool
-
-  var body: some View {
-    Button {
-      Task { await model.checkPluginUpdate(plugin) }
-    } label: {
-      Label("Check for updates", image: .refresh)
-    }
-    if let previous = plugin.previous {
-      Button {
-        Task { await model.rollBackPlugin(plugin) }
-      } label: {
-        Label(
-          previous.version.map { String(localized: "Roll back to \($0)") } ?? String(localized: "Roll back"),
-          image: .undo)
-      }
-    }
-    Divider()
-    Button(role: .destructive) {
-      uninstalling = true
-    } label: {
-      Label("Uninstall…", image: .trash)
-    }
-    .destructiveMenuIcon()
-  }
-}
-
-/// The bar at an installed plugin's foot: Review update while one waits, else Installed with its
-/// switch and the menu.
-struct PluginBar: View {
-  let model: MarketplaceModel
-  let plugin: InstalledKettuPlugin
-  var newer: String?
-  @Binding var sheet: MarketSheet?
-  @Binding var uninstalling: Bool
-
-  var body: some View {
-    let busy = model.busy.contains(MarketplaceModel.pluginBusy(plugin.id))
-    if plugin.held != nil {
-      MarketBar {
-        MarketBarAction(title: Text("Review update"), busy: busy) { sheet = .pluginUpdate(plugin.id) }
-        MarketBarMore { PluginMenu(model: model, plugin: plugin, uninstalling: $uninstalling) }
-      }
-    } else if let newer {
-      MarketBar {
-        MarketBarAction(title: Text("Update to \(newer)"), busy: busy) {
-          Task { await model.checkPluginUpdate(plugin) }
-        }
-        MarketBarMore { PluginMenu(model: model, plugin: plugin, uninstalling: $uninstalling) }
-      }
-    } else {
-      MarketInstalledBar(
-        note: plugin.stateText,
-        on: Binding(get: { plugin.enabled }, set: { on in Task { await model.setPluginOn(plugin, on) } }),
-        switchLabel: Text("\(model.pluginName(plugin)) on")
-      ) {
-        PluginMenu(model: model, plugin: plugin, uninstalling: $uninstalling)
       }
     }
   }
@@ -224,7 +158,7 @@ struct PluginRouteView: View {
   init(host: HostModel, pluginId: String) {
     self.host = host
     self.pluginId = pluginId
-    _model = State(initialValue: MarketplaceModel(host: host))
+    _model = State(initialValue: MarketplaceModel.of(host))
   }
 
   var body: some View {
@@ -236,14 +170,18 @@ struct PluginRouteView: View {
   }
 }
 
+/// An installed plugin on one computer, with the others that have it too.
 struct KettuPluginPage: View {
   let model: MarketplaceModel
   let pluginId: String
-  @State private var sheet: MarketSheet?
-  @State private var uninstalling = false
+  @Environment(AppModel.self) private var app
+  @State private var open: MarketOpen?
+  @State private var removing: HostModel?
   @Environment(\.dismiss) private var dismiss
 
   private var plugin: InstalledKettuPlugin? { model.kettuPlugins.plugin(pluginId) }
+
+  private var models: [MarketplaceModel] { app.hosts.map(MarketplaceModel.of) }
 
   var body: some View {
     Form {
@@ -256,118 +194,104 @@ struct KettuPluginPage: View {
       }
     }
     .deskForm()
-    .contentMargins(.top, -16, for: .scrollContent)
-    .navigationTitle(Text(verbatim: ""))
+    .contentMargins(.top, -6, for: .scrollContent)
+    .kettuNavigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      if let plugin {
-        PluginBar(model: model, plugin: plugin, sheet: $sheet, uninstalling: $uninstalling)
+    .toolbar {
+      if let link = (plugin?.contents.repository ?? plugin?.contents.homepage).flatMap(URL.init(string:)) {
+        ToolbarItem(placement: .topBarTrailing) {
+          ShareLink(item: link) { Image(icon: .share) }.accessibilityLabel("Share")
+        }
       }
     }
-    .ignoresSafeArea(.keyboard, edges: .bottom)
-    .sheet(item: $sheet) { MarketSheetView(model: model, sheet: $0) }
-    .overlay(alignment: .bottom) {
-      if let toast = model.toast, sheet == nil {
-        MarketToastView(toast: toast) { model.toast = nil }
-          .padding(.bottom, 80)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-          .id(toast.id)
-      }
-    }
-    .animation(.snappy, value: model.toast)
+    .modifier(MarketSheetPresenter(open: $open))
+    .marketToasts(quiet: open != nil)
+    .marketPlacesFollowed()
     .confirmationDialog(
-      plugin.map { Text("Uninstall \(model.pluginName($0))?") } ?? Text("Uninstall?"), isPresented: $uninstalling,
-      titleVisibility: .visible
-    ) {
-      Button("Uninstall", role: .destructive) {
-        guard let plugin else { return }
+      Text("Remove \(plugin.map(model.pluginName) ?? pluginId) from \(removing?.displayName ?? "")?"),
+      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible,
+      presenting: removing
+    ) { host in
+      Button("Remove", role: .destructive) {
+        let from = MarketplaceModel.of(host)
+        guard let plugin = from.kettuPlugins.plugin(pluginId) else { return }
         Task {
-          await model.uninstallPlugin(plugin)
+          await from.uninstallPlugin(plugin)
           if model.kettuPlugins.plugin(pluginId) == nil { dismiss() }
         }
       }
-    } message: {
-      Text("It leaves with everything it brought: its skills, MCP servers, commands, roles and Workflows.")
+    } message: { host in
+      MarketplaceModel.uninstallMessage(for: MarketplaceModel.of(host).kettuPlugins.plugin(pluginId))
     }
-    .task { await model.kettuPlugins.follow() }
   }
 
   @ViewBuilder private func content(_ plugin: InstalledKettuPlugin) -> some View {
     let contents = plugin.contents
-    let locale = WorkflowLocale.code
+    let publisher = plugin.publisher(model: model)
     Section {
-      MarketHeadCard(
-        art: .kettuPlugin(name: contents.name, title: model.pluginName(plugin), icon: contents.icon),
+      MarketHero(
+        art: .kettuPlugin(name: contents.name, icon: contents.icon),
         title: model.pluginName(plugin),
-        kind: MarketKind(text: String(localized: "Plugin"), icon: .puzzle),
-        line: contents.shownDescription(locale: locale)
+        kind: plugin.development ? String(localized: "Plugin in development") : String(localized: "Plugin"),
+        publisher: publisher, about: contents.shownDescription(locale: WorkflowLocale.code)
       ) {
-        MarketByLine(
-          parts: [Text(verbatim: plugin.publisher(model: model))]
-            + (plugin.development ? [Text("Dev")] : []))
-      } facts: {
-        MarketFactGrid(facts: PluginFacts.of(plugin))
+        if plugin.held != nil {
+          MarketHeroButton(title: Text("Review update")) {
+            open = MarketOpen(model: model, sheet: .pluginUpdate(plugin.id))
+          }
+        }
       }
     }
-    PluginHomeSections(model: model, plugin: plugin, sheet: $sheet, uninstalling: $uninstalling)
-    PluginSide(plugin: plugin, publisher: plugin.publisher(model: model))
-  }
-}
-
-enum PluginFacts {
-  @MainActor static func of(_ plugin: InstalledKettuPlugin) -> [MarketFactGrid.Fact] {
-    var facts = [
-      MarketFactGrid.Fact(
-        name: Text("Works with"),
-        value: AnyView(Text("Every agent")))
-    ]
-    if let version = plugin.contents.version {
-      facts.append(.init(name: Text("Version"), value: AnyView(Text(verbatim: version).monospacedDigit())))
+    MarketPlacesSection { other in
+      guard let there = other.kettuPlugins.plugin(pluginId) else { return MarketPlace() }
+      return other.place(
+        there, open: other === model ? nil : { app.open(.plugin(hostId: other.host.id, pluginId: $0.id)) })
     }
-    facts.append(
-      .init(
-        name: Text("Updated"),
-        value: AnyView(Text(plugin.updatedDate.formatted(date: .abbreviated, time: .omitted)))))
-    facts.append(
-      .init(
-        name: Text("Runs a script"),
-        value: AnyView(plugin.contents.script != nil ? Text("Yes") : Text("No"))))
-    return facts
+    PluginHomeSections(
+      model: model, plugin: plugin,
+      sheet: Binding(
+        get: { open?.sheet }, set: { open = $0.map { MarketOpen(model: model, sheet: $0) } }))
+    PluginAbout(model: model, plugin: plugin, publisher: publisher)
+    Section {
+      ForEach(models.filter { $0.host.state.isConnected && $0.kettuPlugins.plugin(pluginId) != nil }, id: \.host.id) {
+        other in
+        MarketRemoveRow(title: Text("Remove from \(other.host.displayName)…")) { removing = other.host }
+      }
+    }
   }
 }
 
-/// Who publishes it, where it is from, its license and the format it is in.
-struct PluginSide: View {
+/// A plugin's version, who publishes it, where it is from and its license, with the ways to change
+/// its version.
+struct PluginAbout: View {
+  let model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   let publisher: String
 
   var body: some View {
     let contents = plugin.contents
+    let busy = model.busy.contains(MarketplaceModel.pluginBusy(plugin.id))
+    let day = plugin.updatedDate.formatted(.dateTime.month(.abbreviated).day())
     Section {
-      LabeledContent {
-        Text(verbatim: publisher)
-      } label: {
-        Label("Publisher", image: .user)
+      LabeledContent("Version") {
+        Text(verbatim: [contents.version, day].compactMap(\.self).joined(separator: " · ")).monospacedDigit()
       }
-      if let license = contents.license {
-        LabeledContent {
-          Text(verbatim: license)
-        } label: {
-          Label("License", image: .doc)
-        }
-      }
-      LabeledContent {
-        Text("Agent Plugins")
-      } label: {
-        Label("Format", image: .package)
-      }
+      LabeledContent("Publisher") { Text(verbatim: publisher) }
+      if let license = contents.license { LabeledContent("License") { Text(verbatim: license) } }
       if let site = contents.homepage.flatMap(URL.init(string:)) {
-        OutLink(
-          title: Text("Website"), icon: .globe, value: Text(verbatim: site.host() ?? site.absoluteString), url: site)
+        MarketOutRow(title: Text("Website"), url: site)
       }
       if let source = contents.repository.flatMap(URL.init(string:)), source.absoluteString != contents.homepage {
-        OutLink(title: Text("Source"), icon: .sourceCode, value: Text(verbatim: source.lastPathComponent), url: source)
+        MarketOutRow(title: Text("Source"), url: source)
       }
+      MarketActionRow(title: Text("Check for updates"), busy: busy) { Task { await model.checkPluginUpdate(plugin) } }
+      if let previous = plugin.previous {
+        MarketActionRow(
+          title: previous.version.map { Text("Roll back to \($0)") } ?? Text("Roll back"), busy: busy
+        ) { Task { await model.rollBackPlugin(plugin) } }
+      }
+    } header: {
+      Text("About")
     }
   }
 }

@@ -56,18 +56,8 @@ public struct ComposerChipSpec: Equatable, Hashable, Sendable {
     let schemeRange = nsToken.range(of: "://")
     guard schemeRange.location != NSNotFound else { return nil }
 
-    if let match = token.firstMatch(
-      of: /^https:\/\/(?:www\.)?github\.com\/[^\/?#]+\/[^\/?#]+\/(pull|issues)\/(\d+)(?=$|[\/?#])/
-    ) {
-      let digits = match.output.2
-      if digits.count <= 15, digits.allSatisfy(\.isASCII), let number = Int(digits), number > 0 {
-        let numberStart = token.utf16.distance(from: token.startIndex, to: digits.startIndex)
-        let numberEnd = token.utf16.distance(from: token.startIndex, to: digits.endIndex)
-        guard numberStart > 0, numberStart < totalLength else { return nil }
-        let kind: Kind = match.output.1 == "pull" ? .githubPull : .githubIssue
-        let dimmedFrom = numberEnd < totalLength ? numberEnd : nil
-        return ComposerChipSpec(kind: kind, mark: "#", hiddenLead: numberStart, dimmedFrom: dimmedFrom)
-      }
+    if let github = parseGitHubPullOrIssue(token, totalLength: totalLength) {
+      return github
     }
 
     var lead = NSMaxRange(schemeRange)
@@ -109,6 +99,61 @@ public struct ComposerChipSpec: Equatable, Hashable, Sendable {
       return before + ComposerChipLayoutMath.ellipsis + after
     }
     return nsToken.substring(with: NSRange(location: hiddenLead, length: totalLength - hiddenLead))
+  }
+
+  /// Linear O(N) parser equivalent to
+  /// `/^https:\/\/(?:www\.)?github\.com\/[^\/?#]+\/[^\/?#]+\/(pull|issues)\/(\d+)(?=$|[\/?#])/`,
+  /// avoiding Swift `Regex` on the main-thread composer update path.
+  private static func parseGitHubPullOrIssue(_ token: String, totalLength: Int) -> ComposerChipSpec? {
+    let prefixLength: Int
+    if token.hasPrefix("https://github.com/") {
+      prefixLength = 19
+    } else if token.hasPrefix("https://www.github.com/") {
+      prefixLength = 23
+    } else {
+      return nil
+    }
+    guard token.count > prefixLength else { return nil }
+    let end = token.endIndex
+    var cursor = token.index(token.startIndex, offsetBy: prefixLength)
+
+    func readPathSegment() -> Substring? {
+      let start = cursor
+      while cursor < end {
+        let ch = token[cursor]
+        if ch == "/" || ch == "?" || ch == "#" { break }
+        cursor = token.index(after: cursor)
+      }
+      return cursor > start ? token[start..<cursor] : nil
+    }
+
+    // owner / repo / (pull|issues) / digits
+    guard readPathSegment() != nil, cursor < end, token[cursor] == "/" else { return nil }
+    cursor = token.index(after: cursor)
+    guard readPathSegment() != nil, cursor < end, token[cursor] == "/" else { return nil }
+    cursor = token.index(after: cursor)
+    guard let kindSegment = readPathSegment(), kindSegment == "pull" || kindSegment == "issues",
+      cursor < end, token[cursor] == "/"
+    else { return nil }
+    cursor = token.index(after: cursor)
+
+    let digitsStart = cursor
+    while cursor < end, token[cursor].isASCII, token[cursor].isNumber {
+      cursor = token.index(after: cursor)
+    }
+    let digits = token[digitsStart..<cursor]
+    guard !digits.isEmpty, digits.count <= 15 else { return nil }
+    if cursor < end {
+      let boundary = token[cursor]
+      guard boundary == "/" || boundary == "?" || boundary == "#" else { return nil }
+    }
+    guard let number = Int(digits), number > 0 else { return nil }
+    let numberStart = token.utf16.distance(from: token.startIndex, to: digitsStart)
+    let numberEnd = token.utf16.distance(from: token.startIndex, to: cursor)
+    guard numberStart > 0, numberStart < totalLength else { return nil }
+    let kind: Kind = kindSegment == "pull" ? .githubPull : .githubIssue
+    let dimmedFrom = numberEnd < totalLength ? numberEnd : nil
+    return ComposerChipSpec(kind: kind, mark: "#", hiddenLead: numberStart, dimmedFrom: dimmedFrom)
   }
 }
 

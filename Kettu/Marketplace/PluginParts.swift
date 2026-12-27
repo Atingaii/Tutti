@@ -90,16 +90,19 @@ struct PluginLine: View {
     Label {
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
-          title.foregroundStyle(high ? Palette.danger : Palette.ink)
+          title.foregroundStyle(Palette.ink)
           if let kind { kind.font(Typography.tag).foregroundStyle(Palette.ink3) }
-          if high { Pill(Text("High"), tone: .bad) }
+          if high {
+            Spacer(minLength: 4)
+            Pill(Text("High risk"), tone: .warn).fixedSize()
+          }
         }
         if let note {
           note.font(Typography.facts).foregroundStyle(Palette.ink3).fixedSize(horizontal: false, vertical: true)
         }
       }
     } icon: {
-      Image(icon: icon).foregroundStyle(high ? Palette.danger : Palette.ink2)
+      Image(icon: icon).foregroundStyle(Palette.ink2)
     }
   }
 }
@@ -159,7 +162,7 @@ extension PluginPermission {
   }
 }
 
-/// A permission as the consent lists it; a high one in red with its tag.
+/// A permission as the consent lists it; one that asks for most carries its tag.
 struct PluginPermissionLine: View {
   let permission: PluginPermission
 
@@ -283,16 +286,12 @@ struct PluginItemsSection: View {
 // MARK: Its tile
 
 extension MarketTileArt {
-  /// 已安装或待审插件的图标瓷砖：支持 data URL、远程图片 URL、已知品牌与优雅首字母/拼图兜底。
-  static func kettuPlugin(name: String, title: String? = nil, icon: String?) -> MarketTileArt {
+  /// A plugin's tile: its own icon, its service's mark, else the plugin icon.
+  static func kettuPlugin(name: String, icon: String?) -> MarketTileArt {
     if let image = PluginIcon.image(from: icon) { return .logo(image) }
-    let hue = MarketHue.of(name)
-    let letter = MarketTileArt.monogram(from: title ?? name)
-    if let icon, MarketRemoteIconStore.isRemoteURL(icon) {
-      return .remote(url: icon, fallbackIcon: .puzzle, hue: hue, monogram: letter)
-    }
+    if let icon, MarketRemoteIconStore.isRemoteURL(icon) { return .remote(url: icon, fallbackIcon: plugin) }
     if let mark = BrandMark.named(name) { return .mark(mark) }
-    return .tinted(.puzzle, hue)
+    return .glyph(plugin)
   }
 }
 

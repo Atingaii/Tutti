@@ -21,35 +21,8 @@ struct RoutineWhereRows: View {
   var body: some View {
     hostRow
     LabeledContent {
-      Menu {
-        Picker("Project", selection: Binding(get: { projectPath }, set: { setProject($0) })) {
-          ForEach(host?.projects ?? []) { project in
-            switch project.icon {
-            case nil:
-              Label {
-                Text(verbatim: project.name)
-              } icon: {
-                Image(icon: .folder)
-              }
-              .tag(Optional(project.path))
-            case .icon(let builtIn, _):
-              Label {
-                Text(verbatim: project.name)
-              } icon: {
-                Image(icon: builtIn.imageResource)
-              }
-              .tag(Optional(project.path))
-            case .emoji(let emoji):
-              Text(verbatim: "\(emoji) \(project.name)").tag(Optional(project.path))
-            }
-          }
-          // A project the computer no longer lists stays the routine's until another is chosen.
-          if let projectPath, host?.projects.contains(where: { $0.path == projectPath }) != true {
-            Text(host?.projectName(projectPath) ?? projectPath).tag(Optional(projectPath))
-          }
-          Text("No project").tag(String?.none)
-        }
-        .pickerStyle(.inline)
+      PopButton {
+        projectItems
       } label: {
         HStack(spacing: 5) {
           if let projectPath, let icon = host?.projectIcon(projectPath) {
@@ -68,24 +41,8 @@ struct RoutineWhereRows: View {
       Label("Project", image: .folder)
     }
     LabeledContent {
-      Menu {
-        // A section per harness, so its accounts are set apart from the other harness.
-        ForEach(harnesses, id: \.self) { harness in
-          Section(harnessTitle(harness)) {
-            Picker("Agent", selection: Binding(get: { agentId }, set: { setAgent($0) })) {
-              ForEach(agents.filter { AgentMark.harness($0.id) == harness }) { agent in
-                Label {
-                  Text(agent.name)
-                  if let email = agent.email { Text(email) }
-                } icon: {
-                  Image(agent: agent.id)
-                }
-                .tag(agent.id)
-              }
-            }
-            .pickerStyle(.inline)
-          }
-        }
+      PopButton {
+        agentItems
       } label: {
         HStack(spacing: 5) {
           AgentMark(agentId, size: 15)
@@ -99,17 +56,12 @@ struct RoutineWhereRows: View {
       let effort = effortOption(for: model)
       let effortSummary = effort.flatMap { $0.shownEffortName(for: chosen($0)) }
       LabeledContent {
-        Menu {
-          picker(model)
+        PopButton {
+          var items = choices(model)
           if let effort {
-            Divider()
-            Menu {
-              picker(effort)
-            } label: {
-              Text(verbatim: effort.name)
-              Text(verbatim: choiceName(effort))
-            }
+            items += [.line, .more(effort.name, value: choiceName(effort), choices(effort))]
           }
+          return items
         } label: {
           MenuValue(
             text: Text(
@@ -128,18 +80,12 @@ struct RoutineWhereRows: View {
     }
     if let pickHost {
       LabeledContent {
-        Menu {
-          Picker("Computer", selection: Binding(get: { host?.id ?? "" }, set: { pickHost($0) })) {
-            ForEach(hosts.filter { $0.state.isConnected }) { candidate in
-              Label {
-                Text(verbatim: candidate.displayName)
-              } icon: {
-                Image(host: candidate.info)
-              }
-              .tag(candidate.id)
+        PopButton {
+          hosts.filter { $0.state.isConnected }.map { candidate in
+            .row(candidate.displayName, art: HostIcon(candidate.info, size: 19), on: candidate.id == host?.id) {
+              pickHost(candidate.id)
             }
           }
-          .pickerStyle(.inline)
         } label: {
           HStack(spacing: 5) {
             name
@@ -208,15 +154,42 @@ struct RoutineWhereRows: View {
     return option.choices?.first { $0.value == selected }?.name ?? selected
   }
 
-  @ViewBuilder private func picker(_ option: ConfigOption) -> some View {
-    Picker(option.name, selection: Binding(get: { chosen(option) }, set: { setOption(option.id, $0) })) {
-      if option.category == .thoughtLevel && !option.isBoolean {
-        ForEach(option.effortStops) { Text(verbatim: $0.name).tag($0.value) }
-      } else {
-        ForEach(option.choices ?? [], id: \.value) { Text(verbatim: $0.name).tag($0.value) }
-      }
+  private func choices(_ option: ConfigOption) -> [PopItem] {
+    let values: [(name: String, value: String)] =
+      option.category == .thoughtLevel && !option.isBoolean
+      ? option.effortStops.map { ($0.name, $0.value) } : (option.choices ?? []).map { ($0.name, $0.value) }
+    let chosen = chosen(option)
+    return values.map { choice in
+      .row(choice.name, on: choice.value == chosen) { setOption(option.id, choice.value) }
     }
-    .pickerStyle(.inline)
+  }
+
+  private var projectItems: [PopItem] {
+    var items = (host?.projects ?? []).map { project in
+      PopItem.row(
+        project.name,
+        art: ProjectIconMark(icon: project.icon, size: 19, fallback: .line(Palette.iconInk), dynamicType: false),
+        on: project.path == projectPath
+      ) { setProject(project.path) }
+    }
+    // A project the computer no longer lists stays the routine's until another is chosen.
+    if let projectPath, host?.projects.contains(where: { $0.path == projectPath }) != true {
+      items.append(.row(host?.projectName(projectPath) ?? projectPath, icon: .folder, on: true) {})
+    }
+    if !items.isEmpty { items.append(.line) }
+    items.append(.row(String(localized: "No project"), icon: .file, on: projectPath == nil) { setProject(nil) })
+    return items
+  }
+
+  /// A heading per harness once there are several, so its accounts are set apart from the others'.
+  private var agentItems: [PopItem] {
+    let harnesses = harnesses
+    return harnesses.flatMap { harness in
+      let rows = agents.filter { AgentMark.harness($0.id) == harness }.map { agent in
+        PopItem.row(agent.name, art: AgentMark(agent.id, size: 19), on: agent.id == agentId) { setAgent(agent.id) }
+      }
+      return harnesses.count > 1 && rows.count > 1 ? [.head(harnessTitle(harness))] + rows : rows
+    }
   }
 }
 
@@ -230,26 +203,17 @@ struct RoutineScopeRows: View {
   let setTimeLimit: (Int) -> Void
 
   var body: some View {
-    Menu {
-      Picker(
-        "Permissions",
-        selection: Binding(get: { scope.level }, set: { set(PermissionScope(level: $0, web: scope.web)) })
-      ) {
-        ForEach(PermissionScope.Level.allCases, id: \.self) { level in
-          Label {
-            Text(RoutineFormat.levelName(level))
-            Text(Self.detail(level, projectName: projectName))
-          } icon: {
-            Image(icon: Self.icon(level))
-          }
-          .tag(level)
+    PopButton {
+      PermissionScope.Level.allCases.map { level in
+        .row(RoutineFormat.levelName(level), icon: Self.icon(level), on: level == scope.level) {
+          set(PermissionScope(level: level, web: scope.web))
         }
       }
-      .pickerStyle(.inline)
     } label: {
       HStack(spacing: 12) {
         TwoLineLabel(
-          title: Text(RoutineFormat.levelName(scope.level)), note: Text(Self.detail(scope.level, projectName: nil)),
+          title: Text(RoutineFormat.levelName(scope.level)),
+          note: Text(Self.detail(scope.level, projectName: projectName)),
           icon: .shield)
         Spacer(minLength: 0)
         Image(icon: .upDown).font(Typography.icon(14)).foregroundStyle(Palette.faint)
@@ -263,11 +227,10 @@ struct RoutineScopeRows: View {
       TwoLineLabel(title: Text("Use the web"), note: Text("Fetch pages and search the web."), icon: .web)
     }
     LabeledContent {
-      Menu {
-        Picker("Time limit", selection: Binding(get: { timeLimitMinutes }, set: { setTimeLimit($0) })) {
-          ForEach(Self.limits(timeLimitMinutes), id: \.self) { Text(RoutineFormat.minutes($0)).tag($0) }
+      PopButton {
+        Self.limits(timeLimitMinutes).map { limit in
+          .row(RoutineFormat.minutes(limit), on: limit == timeLimitMinutes) { setTimeLimit(limit) }
         }
-        .pickerStyle(.inline)
       } label: {
         MenuValue(text: Text(RoutineFormat.minutes(timeLimitMinutes)))
       }
@@ -276,7 +239,7 @@ struct RoutineScopeRows: View {
     }
   }
 
-  /// What a level lets a run do; in the menu, naming the project it may edit.
+  /// What a level lets a run do, naming the project it may edit.
   static func detail(_ level: PermissionScope.Level, projectName: String?) -> String {
     if level == .edit, let projectName {
       return String(localized: "Also create, change, move and delete files in \(projectName).")

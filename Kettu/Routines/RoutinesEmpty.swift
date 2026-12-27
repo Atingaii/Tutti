@@ -1,73 +1,34 @@
 import KettuKit
 import SwiftUI
 
-/// No routines yet: what a routine is and New routine, then examples on one card, each of which
-/// opens New routine filled in. Nothing runs before Create.
+/// No routines yet: what a routine is, then examples that open New routine filled in. Nothing
+/// runs before Create.
 struct RoutinesEmpty: View {
   let start: (RoutineExample?) -> Void
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      TabHello(title: Text("No routines yet")) {
-        Text(
-          "A routine sends a prompt to an agent on a schedule, each run in a session of its own, while Tutti is open."
-        )
-        .lineLimit(nil)
-        .lineSpacing(3)
-        .fixedSize(horizontal: false, vertical: true)
-      }
-      .padding(.top, 6)
-      Button {
-        start(nil)
-      } label: {
-        Label {
-          Text("New routine")
-        } icon: {
-          Image(icon: .plus).font(Typography.icon(17))
+    VStack(spacing: 0) {
+      DeskNote(Text("A routine sends a prompt to an agent on a schedule, while Tutti is open on the computer."))
+      DeskHeader(Text("Start from one"))
+      DeskCard {
+        ForEach(RoutineExample.all) { example in
+          Button {
+            start(example)
+          } label: {
+            DeskRow(
+              Text(verbatim: example.name), icon: example.icon,
+              note: Text(verbatim: "\(example.when) · \(example.scopeText)")
+            ) { DeskChevron() }
+          }
+        }
+        Button {
+          start(nil)
+        } label: {
+          DeskRow(Text("Write your own"), icon: .edit) { DeskChevron() }
         }
       }
-      .buttonStyle(.primary)
-      .padding(.horizontal, 20)
-      .padding(.top, 14)
-      SectionTitle("Start from an example")
-      VStack(spacing: 0) {
-        ForEach(Array(RoutineExample.all.enumerated()), id: \.element.id) { index, example in
-          if index > 0 { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, 64) }
-          row(example)
-        }
-      }
-      .raised(.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-      .padding(.horizontal, 16)
-      Text("Opens New routine with these filled in. Nothing runs until you create it.")
-        .font(Typography.scaled(13, relativeTo: .footnote))
-        .foregroundStyle(Palette.ink3)
-        .lineSpacing(2)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 32)
-        .padding(.top, 10)
+      .buttonStyle(DeskPressStyle())
     }
-  }
-
-  private func row(_ example: RoutineExample) -> some View {
-    HStack(spacing: 12) {
-      Tile(icon: example.icon)
-      VStack(alignment: .leading, spacing: 1) {
-        Text(verbatim: example.name)
-          .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
-          .foregroundStyle(Palette.ink)
-          .lineLimit(1)
-        Text(verbatim: "\(example.when) · \(example.scopeText)")
-          .font(Typography.scaled(13, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink3)
-          .lineLimit(1)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      Button("Use") { start(example) }
-        .buttonStyle(.secondary(.small))
-        .accessibilityLabel(Text("Start from \(example.name)"))
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
   }
 }
 

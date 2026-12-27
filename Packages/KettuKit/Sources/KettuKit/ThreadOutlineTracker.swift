@@ -19,6 +19,17 @@ public struct ThreadOutlineScroll: Equatable, Sendable {
     self.contentHeight = GeometrySafety.nonNegativeFinite(contentHeight)
   }
 
+  /// Whether the thread itself moved up and left its end since `old`, as after a tap on the status
+  /// bar, rather than its end moving away because it grew or its room changed.
+  public func movedUp(since old: ThreadOutlineScroll) -> Bool {
+    // The keyboard going away or a row that folds leaves the thread past its end for a moment, and it
+    // moves up to its end from there.
+    guard old.toEnd >= -2, toEnd > 2 else { return false }
+    // Near the end a reading is rounded finer than far from it, which alone moves a height by up to 7.
+    let rounding = abs(contentHeight - old.contentHeight)
+    return rounding <= 7 && offset < old.offset - rounding && viewportHeight == old.viewportHeight
+  }
+
   /// Builds a quantized scroll reading from raw `ScrollGeometry` dimensions, sanitizing any
   /// non-finite values emitted during layout or compact/regular size-class transitions.
   public static func quantized(

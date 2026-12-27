@@ -1,13 +1,12 @@
 import KettuKit
 import SwiftUI
 
-/// Native branches sheet for sessions whose agent supports native tree branching such as Pi
-/// (`g3-session/branches.html` and `branches-run.html`).
+/// The conversation's branches, for an agent that keeps them as a tree; a tap carries on from one.
 struct SessionBranchesSheet: View {
   let model: SessionModel
   let onSwitched: (SessionBranchesResult) -> Void
 
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
   @State private var result: SessionBranchesResult?
   @State private var loading = true
   @State private var switchingId: String?
@@ -19,12 +18,9 @@ struct SessionBranchesSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      header
-      if isRunning {
-        runningBanner
-          .padding(.horizontal, 16)
-          .padding(.bottom, 12)
-      }
+      DrawerHead(
+        title: Text("Branches"),
+        note: isRunning ? Text("Switch once the turn ends.") : result.map { Text("\($0.branchCount) branches") })
       if let errorText {
         HStack(spacing: 8) {
           Image(icon: .alert).font(Typography.icon(15)).foregroundStyle(Palette.dangerStrong)
@@ -39,94 +35,24 @@ struct SessionBranchesSheet: View {
 
       if loading && result == nil {
         ProgressView()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .frame(maxWidth: .infinity, minHeight: 160)
       } else if let result, !result.nodes.isEmpty {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 0) {
-            VStack(spacing: 0) {
-              ForEach(Array(result.nodes.enumerated()), id: \.element.id) { index, node in
-                if index > 0 {
-                  Rectangle()
-                    .fill(Palette.line)
-                    .frame(height: 0.5)
-                    .padding(.leading, 14 + CGFloat(min(node.depth, 4)) * 18)
-                }
-                branchRow(node)
-              }
-            }
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
-            .padding(.horizontal, 16)
-
-            Text(
-              isRunning
-                ? "Stop the turn, or wait for it to end, to switch."
-                : "Tap a branch to carry on from it."
-            )
-            .font(Typography.scaled(12.5, relativeTo: .caption))
-            .foregroundStyle(Palette.ink3)
-            .padding(.horizontal, 22)
-            .padding(.top, 10)
-            .padding(.bottom, 20)
+        DrawerCard {
+          ForEach(Array(result.nodes.enumerated()), id: \.element.id) { index, node in
+            if index > 0 { DrawerLine(inset: 14 + CGFloat(min(node.depth, 4)) * 18) }
+            branchRow(node)
           }
         }
+        .padding(.bottom, 20)
       } else {
         ContentUnavailableView {
           Label("No branches yet", image: .branch)
-        } description: {
-          Text("This session has a single conversation path so far.")
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 200)
       }
     }
-    .background(Palette.app)
-    .presentationDetents([.medium, .large])
-    .presentationDragIndicator(.visible)
+    .drawerHeight(.fit)
     .task { await loadBranches() }
-  }
-
-  private var header: some View {
-    HStack(spacing: 10) {
-      Image(icon: .branch)
-        .font(Typography.icon(20))
-        .foregroundStyle(Palette.ink2)
-      VStack(alignment: .leading, spacing: 1) {
-        Text("Branches")
-          .font(Typography.navTitle)
-          .foregroundStyle(Palette.ink)
-        if let result {
-          Text(
-            result.branchCount == 1
-              ? String(localized: "1 branch in this session")
-              : String(localized: "\(result.branchCount) branches in this session")
-          )
-          .font(Typography.facts)
-          .foregroundStyle(Palette.ink3)
-        }
-      }
-      Spacer(minLength: 0)
-      SheetCloseButton()
-    }
-    .padding(.leading, 20)
-    .padding(.trailing, 16)
-    .padding(.top, 18)
-    .padding(.bottom, 12)
-  }
-
-  private var runningBanner: some View {
-    HStack(spacing: 8) {
-      Image(icon: .lock)
-        .font(Typography.icon(15))
-        .foregroundStyle(Palette.ink2)
-      Text("Switching branches is disabled while the agent is running.")
-        .font(Typography.scaled(13.5, relativeTo: .footnote))
-        .foregroundStyle(Palette.ink2)
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 0)
-    }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
-    .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
   }
 
   private func branchRow(_ node: SessionBranchNode) -> some View {
@@ -250,7 +176,7 @@ struct SessionBranchesSheet: View {
         let updated = try await model.host.client.switchBranch(model.id, branchId: node.id)
         result = updated
         onSwitched(updated)
-        dismiss()
+        putAway()
       } catch {
         errorText = model.host.words(for: error)
       }

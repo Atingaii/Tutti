@@ -1,9 +1,8 @@
 import KettuKit
 import SwiftUI
 
-// A computer's harnesses, as the desktop's Settings › Harnesses: the installed ones with their
-// version and agents, the ones Kettu can install, the environment Kettu found them in, and one
-// harness's program, what Kettu installed for it, its agents, reinstalling and uninstalling.
+// A computer's harnesses: the programs its agents run on, and one harness's version, program,
+// updates and agents.
 
 extension AgentStatus {
   /// The harness it runs on; an older host names none, so it is read from the id.
@@ -52,7 +51,7 @@ extension AgentStatus {
     }
   }
 
-  /// "Your own · Homebrew", or "Installed by Tutti" for Kettu's own install that a start runs.
+  /// "Your own · Homebrew", or "Installed by Kettu" for Kettu's own install that a start runs.
   func harnessSource(on host: HostModel) -> String? {
     if binaryOverride == nil, cli?.installed == nil, release != nil { return String(localized: "Installed by Tutti") }
     return programSource(on: host)
@@ -83,7 +82,7 @@ enum HarnessText {
   /// An install route as the desktop names it.
   static func method(_ id: String) -> String {
     switch id {
-    case "script": String(localized: "Official install script")
+    case "script", "native": String(localized: "Official install script")
     case "archive": String(localized: "Download")
     case "brew": "Homebrew"
     case "npm": "npm"
@@ -125,109 +124,74 @@ struct DangerCapsuleButton: View {
   }
 }
 
-/// A newer version that is out, in the fox orange: a mark in a list, the same capsule as the
-/// button on the harness's own page.
-struct VersionCapsule: View {
-  let version: String
-
-  var body: some View {
-    Pill(Text(verbatim: version), tone: .fox)
-  }
-}
-
 // MARK: Harnesses
 
-/// Every harness on the computer: the installed ones open their page, the others install; the
-/// environment Kettu found them in last.
+/// The programs a computer's agents run on: the installed ones with who uses them and Update where
+/// one is out, then those Kettu can install.
 struct HarnessesPage: View {
   let host: HostModel
   @Environment(AppModel.self) private var app
   @State private var installing: AgentStatus?
+  @State private var confirm: Confirmation?
   @State private var failure: String?
   @State private var environment: EnvironmentInfo?
-  @State private var reloading = false
-  @State private var checking = false
+  @State private var refreshing = false
+  @State private var all = false
+
+  private static let short = 4
 
   var body: some View {
     let harnesses = host.harnessStatuses
     let installed = harnesses.filter(\.isInstalledHarness)
+      .sorted { ($0.availableUpdate == nil ? 1 : 0) < ($1.availableUpdate == nil ? 1 : 0) }
     let missing = harnesses.filter { !$0.isInstalledHarness }
-      .sorted {
-        ($0.harnessName ?? $0.name).localizedCaseInsensitiveCompare($1.harnessName ?? $1.name) == .orderedAscending
-      }
+      .sorted { ($0.isInstalling ? 0 : 1) < ($1.isInstalling ? 0 : 1) }
+    let shown = all || missing.count <= Self.short + 1 ? missing : Array(missing.prefix(Self.short))
     Form {
-      Section {
-        HStack(spacing: 10) {
-          checkedLine.font(Typography.facts).foregroundStyle(Palette.ink3).lineLimit(2)
-          Spacer(minLength: 4)
-          Button(action: check) {
-            Label("Check for updates", image: .refresh)
-          }
-          .buttonStyle(.secondary(.small))
-          .fixedSize()
-          .disabled(checking || !host.state.isConnected)
-        }
-        .padding(.horizontal, 16)
-        .formBareRow()
+      Section { SetLeadText(text: Text("The programs your agents run on.")) }
+      if harnesses.isEmpty {
+        Section { LoadingRow(host: host) }
       }
       if !installed.isEmpty {
         Section {
-          LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            ForEach(installed) { harness in
-              Button {
-                app.open(.manage(host.id, .harness(harness.id)))
-              } label: {
-                HarnessCard(host: host, harness: harness)
-              }
-              .buttonStyle(.plain)
-            }
-          }
-          .formBareRow()
+          ForEach(installed) { row($0) }
         } header: {
-          CountedHeader(title: Text("Installed"), count: installed.count)
+          SetHead(Text("Installed"), count: installed.count)
+        } footer: {
+          FormFootnoteMark { found }
         }
       }
       if !missing.isEmpty {
         Section {
-          ForEach(missing) { harness in
-            if harness.task != nil || harness.installsPackage {
-              NavigationLink {
-                HarnessLogPage(host: host, harnessId: harness.id)
-              } label: {
-                HarnessRow(host: host, agent: harness) {}
-              }
-            } else {
-              HarnessRow(host: host, agent: harness) { installing = harness }
+          ForEach(shown) { harness in
+            SetLink(.manage(host.id, .harness(harness.id)), chevron: !HarnessRow.offersInstall(harness)) {
+              HarnessRow.row(host: host, agent: harness) { installing = harness }
+            }
+          }
+          if shown.count < missing.count {
+            Button {
+              withAnimation(.snappy) { all = true }
+            } label: {
+              SetRow(Text("\(missing.count - shown.count) more"), lead: .icon(.more)) {}
             }
           }
         } header: {
           Text("Not installed")
         }
       }
-      Section {
-        HStack(spacing: 12) {
-          Image(icon: .refresh).font(Typography.icon(19)).foregroundStyle(Palette.iconInk)
-          Button("Reload environment", action: reload)
-            .foregroundStyle(Palette.ink)
-            .disabled(reloading || !host.state.isConnected)
-          Spacer(minLength: 4)
-          if reloading {
-            RowSpinner()
-          } else {
-            environmentNote.font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink2)
-              .lineLimit(1)
-          }
+    }
+    .formPage(Text("Harnesses"), computer: host)
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button(action: refresh) {
+          if refreshing { ProgressView().controlSize(.small) } else { Image(icon: .refresh) }
         }
-      } footer: {
-        FormFootnoteMark {
-          VStack(alignment: .leading, spacing: 6) {
-            if let warning = environment?.warning { Text(verbatim: warning) }
-            Text("To use another program, install it on \(host.displayName), then reload the environment.")
-          }
-        }
+        .disabled(refreshing || !host.state.isConnected)
+        .accessibilityLabel("Look again")
       }
     }
-    .formPage(Text("Harnesses"), computer: host, density: .compact)
+    .refreshable { await look() }
+    .confirmation($confirm)
     .installAlert($installing, host: host) { agent in
       Task {
         do { try await HarnessRow.install(agent, on: host) } catch { failure = error.localizedDescription }
@@ -238,45 +202,96 @@ struct HarnessesPage: View {
     .task { await followEnvironment() }
   }
 
-  /// "Checked 5 min ago · 2 updates".
-  private var checkedLine: Text {
-    let updates = host.harnessStatuses.count { HarnessOffer($0) != nil }
-    let checked = host.harnessStatuses.compactMap(\.updateCheckedAt).max().map { at in
-      Text(
-        "Checked \(Date(timeIntervalSince1970: at / 1000).formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))"
-      )
-    }
-    let count =
-      updates > 0
-      ? Text("\(updates) updates").fontWeight(.medium).foregroundStyle(Palette.primaryInk) : nil
-    switch (checked, count) {
-    case (let checked?, let count?): return Text("\(checked) · \(count)")
-    case (let checked?, nil): return checked
-    case (nil, let count?): return count
-    case (nil, nil): return Text("Not checked yet")
+  // MARK: Installed
+
+  private func row(_ harness: AgentStatus) -> some View {
+    let update = harness.availableUpdate
+    let state = state(harness)
+    return SetLink(.manage(host.id, .harness(harness.id)), chevron: harness.isInstalling || update == nil) {
+      SetRow(
+        Text(verbatim: harness.harnessName ?? harness.name), note: state?.text ?? facts(harness),
+        lead: .agent(harness.id), noteTone: state?.failed == true ? Palette.danger : nil
+      ) {
+        if harness.isInstalling {
+          RowSpinner()
+        } else if let update {
+          Button("Update") { ask(harness, update) }
+            .buttonStyle(.primary(.small))
+            .disabled(!host.state.isConnected)
+            .accessibilityLabel(Text("Update \(harness.harnessName ?? harness.name) to \(update.version)"))
+        }
+      }
     }
   }
 
-  private func check() {
-    checking = true
-    Task {
-      defer { checking = false }
-      do { _ = try await host.client.checkAgentUpdates() } catch { failure = error.localizedDescription }
+  /// "0.168 · used by Codex", or how it got there while no agent uses it.
+  private func facts(_ harness: AgentStatus) -> Text? {
+    let used = host.harnessAgents(harness.harnessKey).filter { !$0.isOff }
+    let tail =
+      used.isEmpty
+      ? harness.harnessSource(on: host).map { Text(verbatim: $0) }
+      : Text("used by \(used.map(\.name).joined(separator: ", "))")
+    guard let version = harness.programVersion else { return tail }
+    return tail.map { Text("\(version) · \($0)") } ?? Text(verbatim: version)
+  }
+
+  private func state(_ harness: AgentStatus) -> (text: Text, failed: Bool)? {
+    if let task = harness.task {
+      let update = task.kind == "update"
+      if task.state == "failed" { return (update ? Text("Update failed") : Text("Install failed"), true) }
+      return (update ? Text("Updating…") : Text("Installing…"), false)
+    }
+    if harness.installsPackage {
+      return (harness.progress?.last.map { Text(verbatim: $0) } ?? Text("Installing…"), false)
+    }
+    if harness.state == "failed", let detail = harness.detail { return (Text(verbatim: detail), true) }
+    return nil
+  }
+
+  private func ask(_ harness: AgentStatus, _ update: (version: String, command: String?)) {
+    confirm = HarnessText.updateConfirmation(harness, version: update.version, command: update.command, host: host) {
+      HarnessUpdates.of(host).request([harness.id])
     }
   }
 
-  /// "zsh · read 3 min ago", as the desktop's line under the list says where it came from.
-  private var environmentNote: Text {
-    guard let environment, environment.source != "pending" else { return Text("Reading…") }
-    switch environment.source {
+  // MARK: Where they were found
+
+  /// "Found through zsh, read 3 min ago." and what to do after installing one by hand.
+  private var found: Text {
+    let how: Text
+    switch environment?.source {
     case "login-shell":
-      let name = environment.shell.map { ($0 as NSString).lastPathComponent }
-      guard let at = environment.resolvedAt else { return name.map { Text(verbatim: $0) } ?? Text("Login shell") }
-      let ago = Date(timeIntervalSince1970: at / 1000).formatted(
-        .relative(presentation: .named, unitsStyle: .abbreviated))
-      return Text("\(name ?? "") · read \(ago)")
-    case "inherited": return Text("Inherited")
-    default: return Text("Fallback PATH")
+      let name = environment?.shell.map { ($0 as NSString).lastPathComponent } ?? String(localized: "your shell")
+      if let at = environment?.resolvedAt {
+        let ago = Date(timeIntervalSince1970: host.clock.local(at) / 1000).formatted(.relative(presentation: .named))
+        how = Text("Found through \(name), read \(ago).")
+      } else {
+        how = Text("Found through \(name).")
+      }
+    default: how = Text("Found on \(host.displayName).")
+    }
+    let next = Text("After installing one yourself, look again.")
+    if let warning = environment?.warning { return Text("\(warning) \(next)") }
+    return Text("\(how) \(next)")
+  }
+
+  private func refresh() {
+    Task { await look() }
+  }
+
+  /// Reads the shell's environment again, which finds what was installed by hand, then asks for
+  /// newer versions.
+  private func look() async {
+    refreshing = true
+    defer { refreshing = false }
+    do {
+      _ = try await host.client.reloadEnvironment()
+      await readEnvironment()
+      _ = try await host.client.checkAgentUpdates()
+    } catch is CancellationError {
+      return
+    } catch {
+      failure = error.localizedDescription
     }
   }
 
@@ -285,7 +300,7 @@ struct HarnessesPage: View {
     environment = try? await host.client.agentEnvironment()
   }
 
-  /// The host says when it reads the environment again, such as after another device's Reload.
+  /// The host says when it reads the environment again, such as after another device asked.
   private func followEnvironment() async {
     for await update in host.updates() {
       guard case .event(let json) = update, json["type"]?.stringValue == "environment.changed",
@@ -294,130 +309,45 @@ struct HarnessesPage: View {
       environment = info
     }
   }
-
-  private func reload() {
-    reloading = true
-    Task {
-      defer { reloading = false }
-      do {
-        _ = try await host.client.reloadEnvironment()
-        await readEnvironment()
-      } catch {
-        failure = error.localizedDescription
-      }
-    }
-  }
-}
-
-/// An installed harness as a card: its mark and version, its name, the update that is out, how it
-/// got there and how many agents use it.
-private struct HarnessCard: View {
-  let host: HostModel
-  let harness: AgentStatus
-
-  var body: some View {
-    let used = host.harnessAgents(harness.harnessKey).count
-    VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        AgentMark(harness.id, size: 24)
-        Spacer()
-        if harness.isInstalling {
-          RowSpinner()
-        } else if let version = harness.programVersion {
-          Text(verbatim: version).font(Typography.scaled(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3)
-            .monospacedDigit()
-        }
-      }
-      .frame(height: 26)
-      Text(verbatim: harness.harnessName ?? harness.name)
-        .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
-        .foregroundStyle(Palette.ink)
-        .lineLimit(1)
-        .padding(.top, 8)
-      if let update = harness.availableUpdate, !harness.isInstalling {
-        Text("Update to \(update.version)").font(Typography.scaled(12.5, .medium, relativeTo: .caption))
-          .foregroundStyle(Palette.primaryInk)
-          .padding(.top, 1)
-      } else {
-        state.font(Typography.scaled(12.5, relativeTo: .caption)).lineLimit(1).padding(.top, 1)
-      }
-      Spacer(minLength: 7)
-      Group {
-        Text(verbatim: harness.harnessSource(on: host) ?? "")
-        used > 0 ? Text("\(used) agents") : Text("No agents")
-      }
-      .font(Typography.scaled(12.5, relativeTo: .caption))
-      .foregroundStyle(Palette.ink3)
-      .lineLimit(1)
-    }
-    .padding(.horizontal, 13)
-    .padding(.vertical, 12)
-    .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
-    .raised(.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .contentShape(Rectangle())
-  }
-
-  @ViewBuilder private var state: some View {
-    if let task = harness.task {
-      let update = task.kind == "update"
-      if task.state == "failed" {
-        (update ? Text("Update failed") : Text("Install failed")).foregroundStyle(Palette.dangerStrong)
-      } else {
-        (update ? Text("Updating…") : Text("Installing…")).foregroundStyle(.secondary)
-      }
-    } else if harness.installsPackage {
-      Group {
-        if let line = harness.progress?.last { Text(verbatim: line) } else { Text("Installing…") }
-      }
-      .foregroundStyle(.secondary)
-    } else if harness.state == "failed", let detail = harness.detail {
-      Text(verbatim: detail).foregroundStyle(Palette.dangerStrong)
-    }
-  }
 }
 
 /// A harness the computer does not have: its mark and name, how its install is going, and
 /// Install when the computer has a way to install it.
-struct HarnessRow: View {
-  let host: HostModel
-  let agent: AgentStatus
-  let install: () -> Void
-
-  var body: some View {
-    HStack(spacing: 12) {
-      AgentMark(agent.id, size: 20).frame(width: 22)
-      VStack(alignment: .leading, spacing: 1) {
-        Text(verbatim: agent.harnessName ?? agent.name)
-        Text(verbatim: line).font(Typography.facts)
-          .foregroundStyle(agent.task?.state == "failed" ? Palette.dangerStrong : Palette.ink3)
-      }
-      Spacer(minLength: 8)
-      if agent.isInstalling {
-        RowSpinner()
-      } else if agent.task == nil && Self.canInstall(agent) {
-        Button("Install", action: install).rowCapsule()
-      }
+enum HarnessRow {
+  static func row(host: HostModel, agent: AgentStatus, install: @escaping () -> Void) -> SetRow<AnyView> {
+    let failed = agent.task?.state == "failed"
+    return SetRow(
+      Text(verbatim: agent.harnessName ?? agent.name), note: line(agent, host: host).map { Text(verbatim: $0) },
+      lead: .agent(agent.id), noteTone: failed ? Palette.danger : nil
+    ) {
+      AnyView(
+        Group {
+          if agent.isInstalling {
+            RowSpinner()
+          } else if offersInstall(agent) {
+            Button("Install", action: install).buttonStyle(.secondary(.small)).disabled(!host.state.isConnected)
+              .accessibilityLabel(Text("Install \(agent.harnessName ?? agent.name)"))
+          }
+        })
     }
   }
 
-  private var line: String {
+  /// Whether its row ends in Install, in place of the chevron.
+  static func offersInstall(_ agent: AgentStatus) -> Bool {
+    !agent.isInstalling && agent.task == nil && canInstall(agent)
+  }
+
+  /// How its install is going, or what it needs first when it can't be installed from here.
+  private static func line(_ agent: AgentStatus, host: HostModel) -> String? {
     if let task = agent.task {
       return task.state == "failed"
         ? task.error ?? String(localized: "Install failed") : String(localized: "Installing on \(host.displayName)…")
     }
     if agent.installsPackage { return agent.progress?.last ?? String(localized: "Installing…") }
-    if AgentGuide.installKind(agent) == .package {
-      return agent.package?.isSdk == true
-        ? String(localized: "Installs on first use")
-        : String(localized: "Not installed yet. Install puts its adapter in Tutti’s data folder.")
+    if AgentGuide.installKind(agent) == .package, agent.package?.isSdk == true {
+      return String(localized: "Installs on first use")
     }
-    if Self.method(agent) != nil {
-      return agent.vendor.map { String(localized: "Install shows the ways \($0) documents.") }
-        ?? String(localized: "Install shows the ways its maker documents.")
-    }
-    // 已卸载项统一按普通“未安装”展示，避免旧版主机下发“已卸载”文案。
-    if agent.uninstalled == true { return String(localized: "Not on \(host.displayName) yet") }
-    return agent.detail ?? String(localized: "Not on \(host.displayName) yet")
+    return canInstall(agent) || agent.uninstalled == true ? nil : agent.detail
   }
 
   /// The way the computer would install it now: the first one whose tool it found.
@@ -462,7 +392,7 @@ struct HarnessRow: View {
   fileprivate static func message(_ agent: AgentStatus, host: HostModel) -> String {
     if let command = method(agent)?.command { return String(localized: "\(host.displayName) runs:\n\(command)") }
     if agent.uninstalled != true, AgentGuide.installKind(agent) == .package, let name = agent.package?.name {
-      return String(localized: "Kettu installs \(name) into its own data folder and runs it on your Node.js.")
+      return String(localized: "Tutti installs \(name) into its own data folder and runs it on your Node.js.")
     }
     return String(localized: "\(host.displayName) sets it up again.")
   }
@@ -486,8 +416,8 @@ extension View {
   }
 }
 
-/// A harness whose program is not on the computer yet: each of the vendor's ways to install it
-/// with the command to copy, and Install, which runs the first one the computer can on it.
+/// A harness whose program is not on the computer yet: Install, which runs the first way the computer
+/// can, then each of the vendor's ways with its command to copy.
 struct HarnessInstallSection: View {
   let host: HostModel
   let agent: AgentStatus
@@ -498,80 +428,64 @@ struct HarnessInstallSection: View {
     let methods = agent.installMethods ?? []
     Section {
       if agent.task != nil || agent.installsPackage {
-        NavigationLink {
+        SetPush {
           HarnessLogPage(host: host, harnessId: agent.id)
         } label: {
-          HStack(spacing: 10) {
-            if agent.task?.state == "failed" {
-              Image(icon: .xCircle).foregroundStyle(Palette.dangerStrong)
-              Text("Install failed").foregroundStyle(Palette.dangerStrong)
-            } else {
-              RowSpinner()
-              Text("Installing on \(host.displayName)…")
-            }
+          if agent.task?.state == "failed" {
+            SetLabel(title: Text("Install failed"), lead: .icon(.xCircle), danger: true)
+          } else {
+            SetRow(Text("Installing on \(host.displayName)…")) { RowSpinner() }
           }
         }
+      } else if HarnessRow.canInstall(agent) {
+        SetAction(chevron: false, action: install) {
+          SetRow(Text("Install on \(host.displayName)"), note: way(methods), lead: .icon(.download), noteLines: nil) {}
+        }
+        .disabled(busy || agent.isInstalling)
+      } else if let detail = agent.detail {
+        // What it needs first, such as Node.js, in the host's words.
+        SetRow(Text(verbatim: detail), lead: .icon(.alertCircle)) {}
       }
       ForEach(methods, id: \.id) { method in
-        VStack(alignment: .leading, spacing: 6) {
-          HStack(spacing: 6) {
-            Text(HarnessText.method(method.id)).font(.subheadline.weight(.medium))
-            // The vendor's first way, as the desktop marks it.
-            if method.id == methods.first?.id && method.available {
-              Text("Recommended").font(.caption.weight(.medium)).foregroundStyle(Palette.ok)
-            } else if !method.available {
-              Text("not found").font(.caption).foregroundStyle(.tertiary)
-            }
-            Spacer(minLength: 0)
-            Button {
-              UIPasteboard.general.string = method.command
-            } label: {
-              Label("Copy command", image: .copy).labelStyle(.iconOnly)
-            }
-            .buttonStyle(.borderless)
+        SetRow(
+          Text(HarnessText.method(method.id)), note: Text(verbatim: method.command), lead: .icon(.command),
+          noteLines: nil
+        ) {
+          Button {
+            UIPasteboard.general.string = method.command
+          } label: {
+            Image(icon: .copy).font(Typography.icon(18)).foregroundStyle(Palette.iconInk).frame(width: 36, height: 36)
+              .contentShape(Rectangle())
           }
-          Text(verbatim: method.command)
-            .font(Typography.mono(13, relativeTo: .footnote))
-            .foregroundStyle(.secondary)
-            .textSelection(.enabled)
+          .buttonStyle(.plain)
+          .accessibilityLabel("Copy command")
         }
-        .padding(.vertical, 2)
-      }
-      if methods.isEmpty, AgentGuide.installKind(agent) == .package, let name = agent.package?.name {
-        Text("Kettu installs \(name) into its own data folder and runs it on your Node.js.")
-          .font(Typography.facts).foregroundStyle(Palette.ink3)
-      } else if methods.isEmpty, agent.uninstalled != true, let detail = agent.detail {
-        // What it needs first, such as Node.js, in the host's words.
-        Text(verbatim: detail).font(Typography.facts).foregroundStyle(Palette.ink3).textSelection(.enabled)
       }
       if let url = agent.installUrl.flatMap(URL.init(string:)) {
         OutLink(title: Text("Installation guide"), icon: .book, url: url)
       }
-      if agent.task == nil && !agent.isInstalling && HarnessRow.canInstall(agent) {
-        Button(action: install) {
-          Label("Install on \(host.displayName)", image: .download)
-        }
-        .disabled(busy)
-      }
     } header: {
       Text("Install")
     } footer: {
-      FormFootnoteMark {
-        Text(
-          "You can also run a command in your own terminal on \(host.displayName), then come back and tap Re-detect in New session."
-        )
+      if !methods.isEmpty {
+        FormFootnoteMark { Text("Ran one yourself in a terminal? Go back and look again.") }
       }
     }
+  }
+
+  private func way(_ methods: [AgentStatus.InstallMethod]) -> Text? {
+    if let method = HarnessRow.method(agent) { return Text(verbatim: HarnessText.method(method.id)) }
+    guard AgentGuide.installKind(agent) == .package, let name = agent.package?.name else { return nil }
+    return Text("Tutti keeps \(name) in its own data folder and runs it on your Node.js.")
   }
 }
 
 // MARK: One harness
 
-/// One harness: the program Kettu runs and where it came from, what Kettu installed for it, the
-/// agents on it, then Reinstall and Uninstall.
+/// One harness: which version runs and the newer one, the program and how it got there, whether it
+/// updates by itself, the agents on it, then uninstalling it.
 struct HarnessPage: View {
   let host: HostModel
-  @Environment(AppModel.self) private var app
   /// Its default agent's id, which the host's harness requests take.
   let harnessId: String
   @State private var confirm: Confirmation?
@@ -590,12 +504,14 @@ struct HarnessPage: View {
         ContentUnavailableView("This harness is gone", image: .help)
       }
     }
-    .heroPage(density: .compact)
+    .heroPage(Text(verbatim: harness.map { $0.harnessName ?? $0.name } ?? "")) {
+      if let harness { AgentMark(harness.id, size: 21) }
+    }
     .confirmation($confirm)
     .failureAlert($failure, title: failureTitle)
-    .sheet(isPresented: $uninstalling) {
+    .drawer(isPresented: $uninstalling) {
       if let harness {
-        HarnessUninstallSheet(host: host, harness: harness) { result in
+        HarnessUninstallDrawer(host: host, harness: harness) { result in
           guard let error = result.error else { return }
           failureTitle = "Couldn't uninstall the program"
           failure = [result.command, error].compactMap { $0 }.joined(separator: "\n")
@@ -609,21 +525,88 @@ struct HarnessPage: View {
     let used = host.harnessAgents(harness.harnessKey)
     return Form {
       Section {
-        PageHero(
-          title: Text(verbatim: name),
-          quiet: harness.isInstalledHarness
-            ? Text("Harness on \(host.displayName)") : Text("Not installed on \(host.displayName)")
-        ) {
-          AgentMark(harness.id, size: 32)
+        SetHero(title: Text(verbatim: name), line: line(harness)) {
+          AgentMark(harness.id, size: 30)
+        } end: {
+          if harness.isInstalling {
+            RowSpinner()
+          } else if let update = harness.availableUpdate {
+            Button("Update") { askUpdate(harness, update) }
+              .buttonStyle(.primary(.small))
+              .disabled(busy || !host.state.isConnected)
+          }
         }
       }
-      if harness.state == "failed" {
+      if harness.state == "failed" { failed(harness) }
+      if harness.uninstalled == true || AgentGuide.installKind(harness) != nil || harness.installsPackage {
+        HarnessInstallSection(host: host, agent: harness, busy: busy || !host.state.isConnected) {
+          askInstall(harness)
+        }
+      }
+      if harness.isInstalledHarness {
+        program(harness)
+        updates(harness)
+      }
+      if !used.isEmpty {
         Section {
-          if let detail = harness.detail {
-            Text(verbatim: detail).foregroundStyle(Palette.dangerStrong).textSelection(.enabled)
+          ForEach(used) { agent in
+            SetLink(.manage(host.id, .agent(agent.id))) {
+              SetRow(
+                Text(verbatim: agent.name), note: account(agent),
+                lead: .view(AgentMark(agent.id, size: 21).agentDot(host.agentColor(agent), size: 8)),
+                value: agent.isOff ? Text("Off") : nil)
+            }
           }
-          Button("Retry") {
-            // A package that failed to install is installed again; agents.retry only clears the failure.
+        } header: {
+          Text("Used by")
+        }
+      }
+      if harness.isInstalledHarness {
+        Section {
+          if harness.package?.installed == true {
+            SetAction(chevron: false) {
+              run { try await host.client.reinstallHarness(harness.id) }
+            } row: {
+              SetRow(
+                Text("Install it again"), note: Text("Deletes Tutti's copy first"), lead: .icon(.refresh)
+              ) {}
+            }
+          }
+          SetDanger(title: Text("Uninstall \(name)…")) { uninstalling = true }
+        } footer: {
+          FormFootnoteMark { Text("Your own sign-ins and config folders stay.") }
+        }
+        .disabled(busy || harness.isSettling || !host.state.isConnected)
+      }
+    }
+  }
+
+  /// "0.168 · 0.170 is out".
+  private func line(_ harness: AgentStatus) -> Text? {
+    guard harness.isInstalledHarness else { return Text("Not on \(host.displayName) yet") }
+    let version = harness.programVersion ?? harness.release?.version
+    if let update = harness.availableUpdate {
+      return version.map { Text("\($0) · \(update.version) is out") } ?? Text("\(update.version) is out")
+    }
+    guard let version else { return nil }
+    return harness.updateCheckedAt == nil ? Text(verbatim: version) : Text("\(version) · up to date")
+  }
+
+  /// Who an agent is signed in as, and on what plan.
+  private func account(_ agent: AgentStatus) -> Text? {
+    let parts = [agent.account?.email, agent.account?.plan].compactMap { $0 }.filter { !$0.isEmpty }
+    return parts.isEmpty ? nil : Text(verbatim: parts.joined(separator: " · "))
+  }
+
+  private func failed(_ harness: AgentStatus) -> some View {
+    Section {
+      Banner(tone: .bad, icon: .alertCircle) {
+        HStack {
+          Text(verbatim: harness.detail ?? String(localized: "It stopped and did not come back."))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+          Button("Try again") {
+            // A package that failed to install is installed again; a retry only clears the failure.
             run {
               if harness.packageInstallFailed {
                 try await HarnessRow.install(harness, on: host)
@@ -632,81 +615,31 @@ struct HarnessPage: View {
               }
             }
           }
-          .disabled(busy)
+          .buttonStyle(.secondary(.small))
+          .disabled(busy || !host.state.isConnected)
         }
       }
-      if harness.uninstalled == true || AgentGuide.installKind(harness) != nil || harness.installsPackage {
-        HarnessInstallSection(host: host, agent: harness, busy: busy) { askInstall(harness) }
-      } else if harness.task?.kind == "update" {
-        Section {
-          NavigationLink {
-            HarnessLogPage(host: host, harnessId: harness.id)
-          } label: {
-            if harness.task?.state == "failed" {
-              Label("Update failed", image: .xCircle).foregroundStyle(Palette.dangerStrong)
-            } else {
-              HStack(spacing: 10) {
-                RowSpinner()
-                Text("Updating…")
-              }
-            }
-          }
-        }
-      }
-      program(harness)
-      if harness.isInstalledHarness { version(harness) }
-      package(harness)
-      if !used.isEmpty {
-        Section {
-          ForEach(used) { agent in
-            Button {
-              app.open(.manage(host.id, .agent(agent.id)))
-            } label: {
-              AgentListRow(host: host, agent: agent)
-            }
-            .buttonStyle(.plain)
-          }
-        } header: {
-          LinkHeader(title: Text("Used by"), link: Text("Manage in Agents")) { app.open(.manage(host.id, .agents)) }
-        }
-      }
-      if harness.isInstalledHarness {
-        Section {
-          if harness.package?.installed == true {
-            Button {
-              run { try await host.client.reinstallHarness(harness.id) }
-            } label: {
-              VStack(alignment: .leading, spacing: 2) {
-                Text("Reinstall")
-                Text("Delete Tutti’s install and install it again.").font(Typography.facts).foregroundStyle(
-                  Palette.ink3)
-              }
-            }
-            .disabled(busy || harness.isSettling)
-          }
-          Button("Uninstall \(name)…", role: .destructive) { uninstalling = true }
-            .foregroundStyle(Palette.dangerStrong)
-            .frame(maxWidth: .infinity)
-            .disabled(harness.isSettling)
-        } footer: {
-          FormFootnoteMark {
-            Text("Uninstall removes what Tutti installed for it. Your own program and configuration stay.")
-          }
-        }
-      }
+      .formBareRow()
     }
   }
 
   // MARK: Program
 
-  /// The program that runs: the user's own CLI or binary, its version, how it was installed and
-  /// where it is; a binary can be another one typed on the computer.
-  @ViewBuilder private func program(_ harness: AgentStatus) -> some View {
-    if let command = harness.cli?.command ?? harness.binaryCommand {
-      let path = harness.binaryOverride ?? harness.cli?.installed?.path
-      Section {
+  /// The program that runs, how it got there, and what Kettu keeps for it.
+  private func program(_ harness: AgentStatus) -> some View {
+    let path = harness.binaryOverride ?? harness.cli?.installed?.path
+    let command = harness.cli?.command ?? harness.binaryCommand
+    return Section {
+      if let command {
+        let row = SetRow(
+          path == nil ? Text("Runs its own") : Text("Runs your own"),
+          note: path.map {
+            Text(verbatim: NewSessionView.shortPath($0)).font(Typography.mono(12.5, relativeTo: .footnote))
+          }
+            ?? Text("No \(command) on PATH")
+        ) {}
         if harness.binaryCommand != nil {
-          NavigationLink {
+          SetPush {
             HostPathPage(
               host: host, title: String(localized: "Program"), kind: .program, initial: path ?? "",
               note: String(localized: "Type a path on \(host.displayName); folders complete from it as you type."),
@@ -714,124 +647,88 @@ struct HarnessPage: View {
                 ? nil
                 : HostPathPage.ResetAction(
                   label: String(localized: "Use the one on PATH"),
-                  run: { try await host.admin.update(HostSettingsPatch().foundProgram(harness.harnessKey)) }
-                )
+                  run: { try await host.admin.update(HostSettingsPatch().foundProgram(harness.harnessKey)) })
             ) { chosen in
               try await host.admin.setAgentBinary(harnessId: harness.harnessKey, path: chosen)
             }
           } label: {
-            programRow(harness, command: command, path: path)
+            row
           }
           .disabled(host.admin.settings == nil)
         } else {
-          programRow(harness, command: command, path: path)
-        }
-      } header: {
-        Text("Program")
-      }
-    }
-  }
-
-  private func programRow(_ harness: AgentStatus, command: String, path: String?) -> some View {
-    let title = harness.programVersion.map { "\(command) \($0)" } ?? command
-    let source: String =
-      if harness.binaryOverride != nil {
-        String(localized: "Picked for \(host.displayName)")
-      } else if let method = harness.cli?.method {
-        String(localized: "Your own · \(HarnessText.method(method))")
-      } else if harness.package?.isSdk == true {
-        String(localized: "Your own, which the SDK runs.")
-      } else {
-        String(localized: "Your own, which Tutti runs.")
-      }
-    return HStack(spacing: 8) {
-      VStack(alignment: .leading, spacing: 2) {
-        if let path {
-          Text(verbatim: NewSessionView.shortPath(path)).font(Typography.mono(15, relativeTo: .body))
-            .lineLimit(2).truncationMode(.middle)
-        } else {
-          Text(verbatim: title)
-          Text("No \(command) found on PATH.").font(Typography.facts).foregroundStyle(Palette.ink3)
-        }
-        Text(verbatim: source).font(Typography.facts).foregroundStyle(Palette.ink3)
-      }
-      Spacer(minLength: 0)
-    }
-  }
-
-  // MARK: Version
-
-  /// The version that runs, the one that is out with Update, and for Kettu's own install whether
-  /// it follows new versions by itself and its last move.
-  private func version(_ harness: AgentStatus) -> some View {
-    Section {
-      HStack(spacing: 10) {
-        VStack(alignment: .leading, spacing: 1) {
-          Text(verbatim: harness.programVersion ?? harness.release?.version ?? "–")
-            .font(Typography.scaled(20, .semibold, relativeTo: .title3))
-            .monospacedDigit()
-          if let update = harness.availableUpdate {
-            Text("\(update.version) is out").font(Typography.facts).foregroundStyle(Palette.primaryInk)
-          } else if let checked = harness.updateCheckedAt {
-            Text(
-              "Up to date · checked \(Date(timeIntervalSince1970: checked / 1000).formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))"
-            )
-            .font(Typography.facts).foregroundStyle(Palette.ink3)
-          }
-        }
-        Spacer(minLength: 8)
-        if harness.task?.kind == "update" && harness.task?.state == "running" {
-          RowSpinner()
-        } else if let update = harness.availableUpdate {
-          Button("Update") { askUpdate(harness, update) }
-            .buttonStyle(.primary(.regular))
-            .disabled(busy)
+          row
         }
       }
-      .padding(.vertical, 2)
-      if let automatic = harness.automatic {
-        Toggle(
-          isOn: Binding(
-            get: { automatic.on },
-            set: { on in run { try await host.admin.update(HostSettingsPatch().autoUpdate(harness.harnessKey, on)) } })
-        ) {
-          VStack(alignment: .leading, spacing: 1) {
-            Text("Automatic updates")
-            Text(
-              automatic.follows == "registry"
-                ? "Installs the version the ACP Registry lists in the background. Running sessions keep going, and the next start uses it."
-                : "Installs the version Tutti lists in the background. Running sessions keep going, and the next start uses it."
-            )
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-          }
-        }
-        .disabled(host.admin.settings == nil || busy)
-        if let move = automatic.moved {
-          Text(verbatim: Self.moveLine(move))
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-        }
+      if let how = how(harness) { SetRow(Text("Installed with"), value: Text(verbatim: how)) }
+      if let package = harness.package, let name = package.name, package.installed {
+        SetRow(
+          package.isSdk == true ? Text("Tutti drives it with") : Text("Tutti's adapter"), note: Text(verbatim: name),
+          value: package.version.map { Text(verbatim: $0) })
       }
     } header: {
-      Text("Version")
-    } footer: {
-      FormFootnoteMark {
+      Text("Program")
+    }
+  }
+
+  private func how(_ harness: AgentStatus) -> String? {
+    if harness.binaryOverride != nil { return String(localized: "Picked by you") }
+    if let method = harness.cli?.method { return HarnessText.method(method) }
+    if harness.cli?.installed == nil, harness.release != nil || harness.package?.isCli == true {
+      return String(localized: "Tutti")
+    }
+    return nil
+  }
+
+  // MARK: Updates
+
+  @ViewBuilder private func updates(_ harness: AgentStatus) -> some View {
+    let update = harness.task?.kind == "update"
+    if harness.automatic != nil || update {
+      Section {
+        if let automatic = harness.automatic {
+          SetSwitch(
+            Text("Automatic updates"), note: Text("Running sessions keep going; the next start uses the new one"),
+            on: Binding(
+              get: { automatic.on },
+              set: { on in
+                run { try await host.admin.update(HostSettingsPatch().autoUpdate(harness.harnessKey, on)) }
+              })
+          )
+          .disabled(host.admin.settings == nil || busy || !host.state.isConnected)
+          if let move = automatic.moved {
+            SetRow(move.withdrawn ? Text("Went back") : Text("Last update"), note: moved(move))
+          }
+        }
+        if update {
+          SetPush {
+            HarnessLogPage(host: host, harnessId: harness.id)
+          } label: {
+            if harness.task?.state == "failed" {
+              SetLabel(title: Text("Update failed"), danger: true)
+            } else {
+              SetRow(Text("Updating…")) { RowSpinner() }
+            }
+          }
+        }
+      } footer: {
         if let automatic = harness.automatic, automatic.back {
-          Text("The version on offer goes back to an older one\(automatic.backReason.map { ": \($0)" } ?? "").")
+          FormFootnoteMark {
+            automatic.backReason.map { Text("The version on offer is an older one: \($0)") }
+              ?? Text("The version on offer is an older one.")
+          }
         } else if harness.automatic?.noChecksum == true {
-          Text("This version has no checksum for this system, so it installs only when you tap Update.")
+          FormFootnoteMark {
+            Text("This version has no checksum for this system, so it only installs when you tap Update.")
+          }
         }
       }
     }
   }
 
-  /// "Updated from 0.168.0 to 0.169.0 2 days ago", or a move back.
-  private static func moveLine(_ move: AgentStatus.Automatic.Move) -> String {
-    let ago = Date(timeIntervalSince1970: move.at / 1000).formatted(.relative(presentation: .named))
-    return move.withdrawn
-      ? String(localized: "Went back from \(move.from) to \(move.to) \(ago)")
-      : String(localized: "Updated from \(move.from) to \(move.to) \(ago)")
+  /// "0.168.0 to 0.169.0, 2 days ago".
+  private func moved(_ move: AgentStatus.Automatic.Move) -> Text {
+    let ago = Date(timeIntervalSince1970: host.clock.local(move.at) / 1000).formatted(.relative(presentation: .named))
+    return Text("\(move.from) to \(move.to), \(ago)")
   }
 
   private func askUpdate(_ harness: AgentStatus, _ update: (version: String, command: String?)) {
@@ -841,44 +738,6 @@ struct HarnessPage: View {
           try await host.client.updateProgram(harness.id)
         } else {
           try await host.client.updateAgent(harness.id)
-        }
-      }
-    }
-  }
-
-  // MARK: Installed by Kettu
-
-  /// Kettu's own package for the harness: Claude Code's SDK or an ACP adapter, and its range.
-  @ViewBuilder private func package(_ harness: AgentStatus) -> some View {
-    if let package = harness.package, let packageName = package.name {
-      let name = harness.harnessName ?? harness.name
-      let version = package.version ?? ""
-      Section {
-        HStack(spacing: 8) {
-          TwoLineLabel(
-            title: Text(verbatim: [packageName, version].filter { !$0.isEmpty }.joined(separator: " ")),
-            note: harness.installsPackage
-              ? Text("Installing…")
-              : !package.installed
-                ? Text("Installs on first use")
-                : package.isSdk == true
-                  ? Text("In Tutti’s data folder, without the CLI") : Text("In Tutti’s data folder"),
-            icon: .package)
-          Spacer(minLength: 0)
-        }
-      } header: {
-        Text("Installed by Tutti")
-      } footer: {
-        FormFootnoteMark {
-          if package.isSdk == true {
-            // The SDK takes updates within its minor version, as Kettu pins it.
-            let range = version.split(separator: ".").prefix(2).joined(separator: ".") + ".x"
-            Text("Kettu brings no \(name), only the SDK that drives it; updates stay within \(range).")
-          } else if harness.harnessKey == "deepseek" {
-            Text("\(name) itself, which Kettu runs on your Node.js.")
-          } else {
-            Text("The adapter Kettu runs \(name) through, on your Node.js.")
-          }
         }
       }
     }
@@ -908,14 +767,14 @@ struct HarnessPage: View {
   }
 }
 
-/// Asks before uninstalling a harness, in a sheet since it carries a switch: what goes and what
-/// stays, and the program's own uninstall when its install route has one.
-private struct HarnessUninstallSheet: View {
+/// Asks before uninstalling a harness: what goes and what stays, and the program's own uninstall when
+/// its install route has one.
+private struct HarnessUninstallDrawer: View {
   let host: HostModel
   let harness: AgentStatus
   /// What the program's uninstall ran and why it failed, once Kettu's part is done.
   let done: (HarnessUninstall) -> Void
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
   @State private var removeProgram = false
   @State private var busy = false
   @State private var failure: String?
@@ -923,44 +782,31 @@ private struct HarnessUninstallSheet: View {
   private var name: String { harness.harnessName ?? harness.name }
 
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          Text(
-            "Kettu deletes its installed package for \(name) and removes the agents you added on \(host.displayName). Any turn still running stops; their sessions stay and can still be read. Your own program, its sign-in and configuration folders are not touched."
-          )
-          .font(.subheadline)
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("Uninstall \(name)?"))
+      SetNote(
+        Text(
+          "Its agents leave \(host.displayName) and a turn still running stops. Sessions stay to read, and your own sign-ins and config folders are not touched."
+        ))
+      if let command = harness.uninstallCommand {
+        SetFieldCard {
+          SetSwitch(Text("Uninstall the program too"), note: Text(verbatim: command), on: $removeProgram)
         }
-        if let command = harness.uninstallCommand {
-          Section {
-            Toggle("Also uninstall the program with this command", isOn: $removeProgram)
-            Text(verbatim: command)
-              .font(Typography.mono(13, relativeTo: .footnote))
-              .foregroundStyle(.secondary)
-              .textSelection(.enabled)
-          }
-        }
-        Section {
-          Button(role: .destructive, action: uninstall) {
-            HStack {
-              Spacer()
-              if busy { ProgressView() } else { Text("Uninstall").fontWeight(.semibold) }
-              Spacer()
-            }
-          }
-          .disabled(busy)
-        }
+        .padding(.top, 16)
       }
-      .formPage(Text("Uninstall \(name)?"))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", image: .close) { dismiss() }
+      HStack(spacing: 10) {
+        Button("Cancel", action: putAway).buttonStyle(.secondary(.large, fill: true))
+        Button(action: uninstall) {
+          if busy { ProgressView().controlSize(.small) } else { Text("Uninstall") }
         }
+        .buttonStyle(.danger(.large, fill: true))
       }
-      .failureAlert($failure)
+      .disabled(busy)
+      .padding(16)
+      .padding(.top, 4)
     }
-    .presentationDetents([.medium, .large])
-    .interactiveDismissDisabled(busy)
+    .drawerHeight(.fit)
+    .failureAlert($failure)
   }
 
   /// Kettu's part on the host, then the agents and the harness itself in the settings, as the
@@ -975,7 +821,7 @@ private struct HarnessUninstallSheet: View {
           try await host.client.removeAgent(agent.id, trash: false)
         }
         try await host.admin.update(HostSettingsPatch().uninstalled(harness.harnessKey))
-        dismiss()
+        putAway()
         done(result)
       } catch {
         failure = error.localizedDescription

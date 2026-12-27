@@ -3,13 +3,13 @@ import SwiftUI
 
 /// Pairing with one of the account's computers: both screens show the same six-digit code, this
 /// iPhone's user confirms it, and the computer or another paired device adds it. Once added, the
-/// computer joins the list and the sheet closes.
+/// computer joins the list and the drawer closes.
 struct AccountPairSheet: View {
   let host: AccountHost
   /// The pairing ended without the computer: why, or nil when the user cancelled.
   let ended: (AccountPairingFailure?) -> Void
   @Environment(AppModel.self) private var app
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
   @State private var pairing: AccountPairing?
   @State private var step = AccountPairing.Step.connecting
 
@@ -118,9 +118,10 @@ struct AccountPairSheet: View {
     }
     .frame(maxWidth: .infinity)
     .kettuProtectedSurface()
+    .drawerHeight(.fit, fill: Palette.card)
     .animation(.easeInOut(duration: 0.25), value: step)
-    .interactiveDismissDisabled(comparing)
     .task { await run() }
+    .onDisappear { Task { await pairing?.cancel() } }
   }
 
   private var comparing: Bool {
@@ -158,10 +159,10 @@ struct AccountPairSheet: View {
       switch next {
       case .added(let known):
         app.added(known)
-        dismiss()
+        putAway()
         return
       case .failed(let failure):
-        dismiss()
+        putAway()
         ended(failure)
         return
       default: break
@@ -171,7 +172,7 @@ struct AccountPairSheet: View {
 
   private func cancel() {
     Task { await pairing?.cancel() }
-    dismiss()
+    putAway()
     ended(nil)
   }
 }
@@ -198,7 +199,7 @@ struct AccountPairingAlert {
     return switch failure {
     case .rejected: Text("\(name) did not add this \(model).")
     case .void: Text("\(name) did not add this \(model).")
-    case .otherAccount: Text("\(name) belongs to another Kettu account")
+    case .otherAccount: Text("\(name) belongs to another Tutti account")
     default: Text("Couldn't pair with \(name)")
     }
   }
@@ -208,10 +209,11 @@ struct AccountPairingAlert {
     return switch failure {
     case .rejected: Text("Its owner chose Don't add.")
     case .void: Text("The request ended before \(name) added this \(model): it expired or was closed there.")
-    case .signedOut: Text("Sign in to your Kettu account to pair with \(name).")
+    case .signedOut: Text("Sign in to your Tutti account to pair with \(name).")
     case .busy, .coolingDown: Text("\(name) is answering another request. Try again in a moment.")
-    case .updateClient: Text("Update Kettu on this \(model) to pair with \(name).")
-    case .updateHost: Text("Update Kettu on \(name) to pair with this \(model).")
+    case .updateClient: Text("Update Tutti on this \(model) to pair with \(name).")
+    case .updateHost: Text("Update Tutti on \(name) to pair with this \(model).")
+    case .notSaved: Text("This \(model) couldn't save the pairing.")
     case .otherAccount: Text("Sign in with that account to use it.")
     case .wrongAccount, .hostOffline, .unreachable:
       if let origin = ownRelayOrigin {

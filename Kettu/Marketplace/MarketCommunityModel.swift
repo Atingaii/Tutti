@@ -1,27 +1,6 @@
 import KettuKit
 import SwiftUI
 
-/// 云端发现目录的分页查询作用域，支持按品类、关键词、场景分类、发布者与排序筛选。
-struct CommunityScope: Hashable {
-  var kind: String?
-  var query: String?
-  var category: String?
-  var publisher: String?
-  var sort: MarketDirectorySort = .popular
-}
-
-/// The directory's pages read so far for one scope.
-struct CommunityPages: Equatable {
-  var signedIn = true
-  var items: [CommunityItem] = []
-  var yours: [CommunityItem] = []
-  var next: String?
-  var loading = false
-  var read = false
-  var error: String?
-  var moreError: String?
-}
-
 /// A listing's page as the computer last read it.
 enum ListingRead: Equatable {
   case read(CommunityListing)
@@ -69,57 +48,64 @@ extension MarketplaceModel {
       sort: .popular)
   }
 
-  /// Compatibility scope builder for legacy tab callers.
-  func communityScope(_ tab: MarketTab) -> CommunityScope {
-    let text = query.trimmingCharacters(in: .whitespaces)
-    return CommunityScope(
-      kind: tab.communityKind,
-      query: text.isEmpty ? nil : String(text.prefix(100)),
-      category: nil,
-      publisher: nil,
-      sort: .popular)
-  }
-
-  /// Reads the first page of a scope once.
+  /// Reads the first page of a scope once; failures stay retryable and keep prior items on refresh.
   func loadCommunity(_ scope: CommunityScope, refresh: Bool = false) async {
-    if !refresh, let pages = communityPages[scope], pages.read || pages.loading { return }
-    communityPages[scope, default: CommunityPages()].loading = true
+    var start = communityPages[scope] ?? CommunityPages()
+    guard let token = start.beginLoad(refresh: refresh) else { return }
+    communityPages[scope] = start
     do {
       let page = try await host.client.marketCommunity(
         query: scope.query, kind: scope.kind, category: scope.category, publisher: scope.publisher,
         sort: scope.sort, refresh: refresh)
-      communityPages[scope] = CommunityPages(
-        signedIn: page.signedIn, items: page.items, yours: page.yours, next: page.next, read: true, error: page.error)
+      var pages = communityPages[scope] ?? start
+      pages.finishLoad(token: token, page: page)
+      communityPages[scope] = pages
+    } catch is CancellationError {
+      var pages = communityPages[scope] ?? start
+      pages.cancelLoad(token: token)
+      communityPages[scope] = pages
     } catch {
-      communityPages[scope] = CommunityPages(read: true, error: error.localizedDescription)
+      var pages = communityPages[scope] ?? start
+      if Task.isCancelled {
+        pages.cancelLoad(token: token)
+      } else {
+        pages.failLoad(token: token, error: error.localizedDescription)
+      }
+      communityPages[scope] = pages
     }
   }
 
   /// The next page of a scope, after the ones read.
   func loadMoreCommunity(_ scope: CommunityScope) async {
-    guard var pages = communityPages[scope], let cursor = pages.next, !pages.loading else { return }
-    pages.loading = true
-    pages.moreError = nil
-    communityPages[scope] = pages
+    guard var start = communityPages[scope], let (token, cursor) = start.beginMore() else { return }
+    communityPages[scope] = start
     do {
       let page = try await host.client.marketCommunity(
         query: scope.query, kind: scope.kind, category: scope.category, publisher: scope.publisher,
         sort: scope.sort, cursor: cursor)
-      let seen = Set(pages.items.map(\.id))
-      pages.items += page.items.filter { !seen.contains($0.id) }
-      pages.next = page.next
+      guard var pages = communityPages[scope] else { return }
+      pages.finishMore(token: token, page: page)
+      communityPages[scope] = pages
+    } catch is CancellationError {
+      guard var pages = communityPages[scope] else { return }
+      pages.cancelMore(token: token)
+      communityPages[scope] = pages
     } catch {
-      pages.moreError = error.localizedDescription
+      guard var pages = communityPages[scope] else { return }
+      if Task.isCancelled {
+        pages.cancelMore(token: token)
+      } else {
+        pages.failMore(token: token, error: error.localizedDescription)
+      }
+      communityPages[scope] = pages
     }
-    pages.loading = false
-    communityPages[scope] = pages
   }
 
-  /// Reads every scope shown again, skipping the host's cache.
+  /// Reads every scope shown again, skipping the host's cache and keeping prior items if a refresh fails.
   func refreshCommunity() async {
-    let scopes = Array(communityPages.keys)
-    communityPages = [:]
-    for scope in scopes where scope.query == nil { await loadCommunity(scope, refresh: true) }
+    let plan = CommunityPages.refreshPlan(existing: communityPages.keys, active: communityScope())
+    for scope in plan.drop { communityPages.removeValue(forKey: scope) }
+    for scope in plan.refresh { await loadCommunity(scope, refresh: true) }
     await loadCommunityInstalled(refresh: true)
   }
 
@@ -277,6 +263,139 @@ extension MarketplaceModel {
     return communityInstalled?.standings[listing]?.update(from: version)
   }
 
+  // MARK: Single-item cache-bypassing update checks
+
+  /// Bypasses cache to check whether an installed Marketplace theme has an update.
+  func checkSingleThemeUpdate(listingId: String, name: String, installedVersion: String?) async {
+    let key = "check:theme:\(listingId)"
+    guard !busy.contains(key) else { return }
+    busy.insert(key)
+    defer { busy.remove(key) }
+    do {
+      let read = try await host.client.communityInstalled(refresh: true)
+      communityInstalled = read
+      await loadListing(listingId, fresh: true)
+      await ThemeStore.shared.refresh(from: host)
+      let current =
+        ThemeStore.shared.installedTheme(forListingId: listingId)?.marketplace?.version
+        ?? installedVersion
+      reportStandingUpdate(standing: read.standings[listingId], name: name, installedVersion: current)
+    } catch {
+      show(String(localized: "Couldn't check \(name) for an update: \(error.localizedDescription)"), ok: false)
+    }
+  }
+
+  /// Bypasses cache to check whether an installed skill (Marketplace or catalog/GitHub) has an update.
+  func checkSingleSkillUpdate(_ kept: MarketSkill) async {
+    let key = "check:skill:\(kept.id)"
+    guard !busy.contains(key) else { return }
+    busy.insert(key)
+    defer { busy.remove(key) }
+    let name = MarketText.title(kept.name)
+    do {
+      if let listingId = CommunityIds.listing(of: kept.id) {
+        let read = try await host.client.communityInstalled(refresh: true)
+        communityInstalled = read
+        await loadListing(listingId, fresh: true)
+        if let result = try? await host.client.checkSkillUpdates(ids: [kept.id]) {
+          setSkillUpdate(result.updates[kept.id], for: kept.id)
+        }
+        if let version = read.standings[listingId]?.update(from: kept.version) {
+          show(String(localized: "\(name) \(version) is available."))
+          return
+        }
+        if let info = skillUpdates[kept.id], info.hasUpdate {
+          if let latest = info.latest, !latest.isEmpty {
+            show(String(localized: "\(name) \(latest) is available."))
+          } else {
+            show(String(localized: "An update is available for \(name)."))
+          }
+          return
+        }
+        reportStandingUpdate(standing: read.standings[listingId], name: name, installedVersion: kept.version)
+      } else {
+        let result = try await host.client.checkSkillUpdates(ids: [kept.id])
+        let info = result.updates[kept.id]
+        setSkillUpdate(info, for: kept.id)
+        await loadSkills(refresh: true)
+        if let error = info?.error, !error.isEmpty {
+          show(String(localized: "Couldn't check \(name) for an update: \(error)"), ok: false)
+        } else if let info, info.hasUpdate {
+          if let latest = info.latest, !latest.isEmpty {
+            show(String(localized: "\(name) \(latest) is available."))
+          } else {
+            show(String(localized: "An update is available for \(name)."))
+          }
+        } else {
+          show(String(localized: "\(name) is up to date."))
+        }
+      }
+    } catch {
+      show(String(localized: "Couldn't check \(name) for an update: \(error.localizedDescription)"), ok: false)
+    }
+  }
+
+  /// Bypasses cache to check whether an installed Marketplace workflow has an update.
+  func checkSingleWorkflowUpdate(listingId: String, name: String, installedVersion: String?) async {
+    let key = "check:workflow:\(listingId)"
+    guard !busy.contains(key) else { return }
+    busy.insert(key)
+    defer { busy.remove(key) }
+    do {
+      let read = try await host.client.communityInstalled(refresh: true)
+      communityInstalled = read
+      await loadListing(listingId, fresh: true)
+      await WorkflowLibrary.of(host).load()
+      let current: String? =
+        if case .community(_, let version, _, _)? = listingWorkflow(listingId)?.origin {
+          version
+        } else {
+          installedVersion
+        }
+      reportStandingUpdate(standing: read.standings[listingId], name: name, installedVersion: current)
+    } catch {
+      show(String(localized: "Couldn't check \(name) for an update: \(error.localizedDescription)"), ok: false)
+    }
+  }
+
+  /// Bypasses cache to check whether an installed MCP server has an update.
+  func checkSingleServerUpdate(_ kept: MarketServer) async {
+    let key = "check:server:\(kept.id)"
+    guard !busy.contains(key) else { return }
+    busy.insert(key)
+    defer { busy.remove(key) }
+    let name = kept.title
+    do {
+      if let listingId = CommunityIds.listing(of: kept.id) {
+        let read = try await host.client.communityInstalled(refresh: true)
+        communityInstalled = read
+        await loadListing(listingId, fresh: true)
+        reportStandingUpdate(standing: read.standings[listingId], name: name, installedVersion: kept.version)
+      } else {
+        await loadCatalog(refresh: true)
+        await loadKept()
+        show(String(localized: "\(name) is up to date."))
+      }
+    } catch {
+      show(String(localized: "Couldn't check \(name) for an update: \(error.localizedDescription)"), ok: false)
+    }
+  }
+
+  private func reportStandingUpdate(standing: CommunityStanding?, name: String, installedVersion: String?) {
+    if let newer = standing?.update(from: installedVersion) {
+      show(String(localized: "\(name) \(newer) is available."))
+      return
+    }
+    switch standing {
+    case .takenDown?, .gone?:
+      show(String(localized: "\(name) is no longer listed in the Marketplace."))
+    case .unknown(let reason)? where !reason.isEmpty:
+      show(String(localized: "Couldn't check \(name) for an update: \(reason)"), ok: false)
+    default:
+      show(String(localized: "\(name) is up to date."))
+    }
+  }
+
   // MARK: Installing from it
 
   /// The host downloads and checks the listing's skill, then Kettu keeps it for `agents`.
@@ -299,7 +418,8 @@ extension MarketplaceModel {
       var skill = try await host.client.addSkill(.kettu(id: listing))
       skill.agents = kept.agents
       skill.on = kept.on
-      try await saveSkills((self.kept?.skills ?? []).map { $0.id == kept.id ? skill : $0 })
+      let updated = skill
+      try await editSkills { $0.map { $0.id == kept.id ? updated : $0 } }
       await loadCommunityInstalled(refresh: true)
       show(String(localized: "\(MarketText.title(skill.name)) updated to \(skill.version ?? "")."))
     } catch {
@@ -345,15 +465,16 @@ extension MarketplaceModel {
   /// for its environment go to the key store.
   func updateCommunityServer(_ kept: MarketServer, to server: CatalogServer, values: [String: String] = [:]) async {
     do {
-      try await saveServers(
-        (self.kept?.mcp ?? []).map {
+      try await editServers { list in
+        list.map {
           guard $0.id == kept.id else { return $0 }
           var next = $0
           next.title = server.title
           next.version = server.version
           next.spec = server.spec
           return next
-        })
+        }
+      }
       await loadCommunityInstalled(refresh: true)
       let filled = values.filter { !$0.value.isEmpty }
       if !filled.isEmpty { keys = try await host.client.setMarketKeys(serverId: kept.id, values: filled) }
@@ -456,15 +577,26 @@ extension MarketplaceModel {
   // MARK: Published
 
   /// 读取宿主 Kettu 账号及已发布列表；未登录时始终保留 Published 空间入口并展示登录引导卡。
-  func loadAccount() async {
-    defer { accountLoaded = true }
-    guard let read = try? await host.client.marketAccount() else {
-      account = nil
-      published = nil
-      return
+  func loadAccount(refresh: Bool = true) async {
+    guard let token = accountState.beginLoad(refresh: refresh) else { return }
+    do {
+      let read = try await host.client.marketAccount()
+      guard accountState.finishLoad(token: token, account: read) else { return }
+      if read == nil {
+        published = nil
+        publishedError = nil
+      } else {
+        await loadPublished()
+      }
+    } catch is CancellationError {
+      accountState.cancelLoad(token: token)
+    } catch {
+      if Task.isCancelled {
+        accountState.cancelLoad(token: token)
+      } else {
+        accountState.failLoad(token: token, error: error.localizedDescription)
+      }
     }
-    account = read
-    await loadPublished()
   }
 
   func loadPublished() async {
@@ -473,7 +605,10 @@ extension MarketplaceModel {
       published = read
       publishedError = nil
       if read.account == nil { account = nil }
+    } catch is CancellationError {
+      return
     } catch {
+      if Task.isCancelled { return }
       publishedError = error.localizedDescription
     }
   }
@@ -568,7 +703,7 @@ extension MarketplaceModel {
     let entry = MarketServer(
       id: "manual:\(UUID().uuidString.lowercased())", name: name, title: name, source: "manual", version: nil,
       spec: McpSpec(json: spec), agents: agents, on: true)
-    try await saveServers((kept?.mcp ?? []) + [entry])
+    try await editServers { $0 + [entry] }
     if !secrets.isEmpty {
       do {
         keys = try await host.client.setMarketKeys(serverId: entry.id, values: secrets)
@@ -593,7 +728,8 @@ extension MarketplaceModel {
     entry.agents = agents
     entry.on = true
     do {
-      try await saveSkills((kept?.skills ?? []).filter { $0.id != entry.id } + [entry])
+      let added = entry
+      try await editSkills { $0.filter { $0.id != added.id } + [added] }
       ready(MarketText.title(entry.name), agents)
       return true
     } catch {

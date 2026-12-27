@@ -85,12 +85,18 @@ public struct WidgetWindowSelection: Hashable, Sendable, Identifiable {
 
   /// Concise pool name for picker rows and widget headers (e.g. "Claude and GPT" -> "Claude & GPT").
   public static func shortScope(_ scope: String) -> String {
-    scope.replacingOccurrences(of: " and ", with: " & ")
+    scope
+      .split(whereSeparator: \.isWhitespace)
+      .joined(separator: " ")
+      .replacing(#/(?i)\s+and\s+/#, with: " & ")
   }
 
   /// Compact pool name for narrow multi-pool card columns (e.g. "Claude and GPT" -> "Claude/GPT").
   public static func compactScope(_ scope: String) -> String {
-    scope.replacingOccurrences(of: " and ", with: "/")
+    scope
+      .split(whereSeparator: \.isWhitespace)
+      .joined(separator: " ")
+      .replacing(#/(?i)\s+(?:and|&)\s+/#, with: "/")
   }
 }
 
@@ -104,6 +110,30 @@ public struct WidgetPoolSection: Hashable, Sendable, Identifiable {
   public var fiveHour: CardWindow?
 
   public var id: String { scope }
+
+  /// Headline window for single-metric representations of this pool (aligned with desktop's
+  /// `pickPoolSummaryLimit`: exhausted first, then a higher-severity weekly window over 5-hour,
+  /// otherwise 5-hour over weekly).
+  public var summaryWindow: CardWindow? {
+    if windows.count == 1 { return windows.first }
+    let reached = windows.filter(\.reached)
+    if let picked = reached.max(by: { ($0.limit.resetsAt ?? .infinity) < ($1.limit.resetsAt ?? .infinity) }) {
+      return picked
+    }
+    if let w5 = fiveHour, let w7 = weekly {
+      if Self.levelRank(w7.level) > Self.levelRank(w5.level) { return w7 }
+      return w5
+    }
+    return fiveHour ?? weekly ?? windows.first
+  }
+
+  private static func levelRank(_ level: PlanLimit.Level) -> Int {
+    switch level {
+    case .ok: 0
+    case .warn: 1
+    case .bad: 2
+    }
+  }
 }
 
 /// Deterministic, pool-consistent set of windows resolved for rendering a widget card.
@@ -145,16 +175,30 @@ extension PlanLimit {
     length == Self.sevenDaysMs
   }
 
+  /// When the window runs out at the pace so far, when that is before it resets; nil while there is
+  /// too little of it behind to tell.
+  public func runsOut(now: Double) -> Double? {
+    guard let length, let resetsAt, let used = usedPercent, used >= 20, used < 100, resetsAt > now else { return nil }
+    let passed = length - (resetsAt - now)
+    guard passed > length * 0.1 else { return nil }
+    let at = now + (100 - used) * passed / used
+    return at < resetsAt - length * 0.02 ? at : nil
+  }
+
   /// Short cycle label safe for tight widget columns ("5h", "7d", "30d", "1y"), handling
-  /// scoped window ids such as `five_hour_gemini_models` and `seven_day_claude_and_gpt_models`.
+  /// scoped window ids such as `five_hour_gemini_models`, `seven_day_claude_and_gpt_models`, and
+  /// untimed scoped windows such as `gemini_models_usage`.
   public var widgetBriefLabel: String {
     if isFiveHourWindow { return "5h" }
     if isWeeklyWindow { return "7d" }
-    switch window {
-    case "monthly": return "30d"
-    case "annual": return "1y"
-    default: return label
+    let id = window.firstIndex(of: ":").map { String(window[window.index(after: $0)...]) } ?? window
+    if id == "monthly" || id.hasSuffix("_monthly") { return "30d" }
+    if id == "annual" || id.hasSuffix("_annual") { return "1y" }
+    if id == "daily" || id == "1_day" || id.hasSuffix("_daily") || id.hasSuffix("_1_day") { return "1d" }
+    if scope != nil, let prefix = label.components(separatedBy: " · ").first, !prefix.isEmpty {
+      return prefix
     }
+    return label
   }
 }
 
@@ -162,7 +206,7 @@ extension UsageSnapshot {
   /// Returns the cascading window options available for `accountKey` (or generic defaults when
   /// no specific account is picked).
   public func widgetWindowOptions(accountKey: String?, now: Double) -> [WidgetWindowSelection] {
-    if let accountKey, let account = accounts.first(where: { $0.key == accountKey }) {
+    if let accountKey, let account = account(accountKey) {
       let options = account.widgetWindowOptions(now: now)
       if !options.isEmpty { return options }
     }
@@ -176,21 +220,40 @@ extension UsageSnapshot {
 }
 
 extension UsageSnapshot.Account {
+  /// True when this snapshot entry belongs to Google Antigravity.
+  var isAntigravityAccount: Bool {
+    let harness = (harnessId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if harness == "antigravity" { return true }
+    let id = agentId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if id == "antigravity" || id.hasPrefix("antigravity~") { return true }
+    return agentName.localizedCaseInsensitiveContains("antigravity")
+  }
+
   /// Dynamic window choices tailored to this account's actual quota structure:
   /// - Plan-wide accounts (Claude, Codex, etc.) expose Dual rings / 5-hour / Weekly (or whichever
   ///   cycles exist on the whole-plan pool).
-  /// - Scoped multi-pool accounts without a plan-wide quota (e.g. Antigravity) expose each pool's
-  ///   own Dual rings / 5-hour / Weekly so rings never mix pools.
+  /// - Scoped multi-pool accounts without a timed plan-wide quota (e.g. Antigravity) expose an
+  ///   unpinned multi-pool default first (keeping Gemini and Claude/GPT separate on Home Screen
+  ///   widgets), followed by each pool's own Dual rings / 5-hour / Weekly so rings never mix pools.
   public func widgetWindowOptions(now: Double) -> [WidgetWindowSelection] {
     let groups = allLimits.cardGroups(now: now)
     guard !groups.isEmpty else { return [.dual, .fiveHour, .weekly] }
 
-    if let planGroup = groups.first(where: { $0.scope == nil }) {
+    let planGroup = groups.first(where: { $0.scope == nil })
+    let hasTimedBasePool = planGroup?.windows.contains(where: { $0.limit.length != nil }) ?? false
+    if hasTimedBasePool, let planGroup {
       return Self.options(for: planGroup.windows, scope: nil)
     }
 
+    let rawScoped = groups.filter { $0.scope != nil }
+    let prefersGeminiPrimary = isAntigravityAccount || Self.hasGeminiAndThirdPartyPools(rawScoped)
+    let scopedGroups = Self.orderedScopedGroups(rawScoped, prefersGeminiPrimary: prefersGeminiPrimary)
+
     var choices: [WidgetWindowSelection] = []
-    for group in groups {
+    if scopedGroups.count >= 2 {
+      choices.append(Self.unpinnedMultiPoolOption(for: scopedGroups))
+    }
+    for group in scopedGroups {
       guard let scope = group.scope else { continue }
       choices += Self.options(for: group.windows, scope: scope)
     }
@@ -206,8 +269,11 @@ extension UsageSnapshot.Account {
   public func resolveWidgetLimits(selection: WidgetWindowSelection?, now: Double) -> ResolvedWidgetLimits {
     let groups = allLimits.cardGroups(now: now)
     let planGroup = groups.first(where: { $0.scope == nil })
-    let scopedGroups = groups.filter { $0.scope != nil }
-    let isMultiPoolAccount = planGroup == nil && scopedGroups.count >= 2
+    let hasTimedBasePool = planGroup?.windows.contains(where: { $0.limit.length != nil }) ?? false
+    let rawScoped = groups.filter { $0.scope != nil }
+    let prefersGeminiPrimary = isAntigravityAccount || Self.hasGeminiAndThirdPartyPools(rawScoped)
+    let scopedGroups = Self.orderedScopedGroups(rawScoped, prefersGeminiPrimary: prefersGeminiPrimary)
+    let isMultiPoolAccount = !hasTimedBasePool && scopedGroups.count >= 2
 
     let requestedKind = selection?.kind ?? .dual
     let requestedScope = selection?.scope
@@ -215,16 +281,24 @@ extension UsageSnapshot.Account {
     // Choose a single pool so outer and inner rings always come from the same pool.
     let targetGroup: CardGroup?
     let pinnedScope: Bool
-    if let requestedScope, let matched = groups.first(where: { $0.scope == requestedScope }) {
+    if let requestedScope,
+      let matched = scopedGroups.first(where: { Self.scopesMatch($0.scope, requestedScope) })
+        ?? groups.first(where: { Self.scopesMatch($0.scope, requestedScope) })
+    {
       targetGroup = matched
       pinnedScope = true
-    } else if let planGroup {
+    } else if hasTimedBasePool, let planGroup {
       targetGroup = planGroup
       pinnedScope = false
     } else if !scopedGroups.isEmpty {
-      // Multi-pool account with no explicit scope (e.g. automatic mode or legacy config):
-      // pick the single pool that is tightest for the requested cycle so rings stay pool-consistent.
-      targetGroup = Self.pickTightestPool(from: scopedGroups, for: requestedKind) ?? scopedGroups.first
+      if prefersGeminiPrimary {
+        // Align with desktop `pickPrimaryAntigravityPool`: keep unpinned single-pool surfaces
+        // anchored to Antigravity's primary Gemini pool instead of letting a tighter or exhausted
+        // Claude & GPT pool hijack the account summary.
+        targetGroup = scopedGroups.first
+      } else {
+        targetGroup = Self.pickTightestPool(from: scopedGroups, for: requestedKind) ?? scopedGroups.first
+      }
       pinnedScope = false
     } else {
       targetGroup = groups.first
@@ -237,12 +311,24 @@ extension UsageSnapshot.Account {
 
     let multiPools: [WidgetPoolSection] =
       if isMultiPoolAccount && !pinnedScope {
-        scopedGroups.prefix(2).compactMap { group in
+        scopedGroups.compactMap { group in
           guard let scope = group.scope else { return nil }
           let w7 = group.windows.first(where: { $0.limit.isWeeklyWindow })
           let w5 = group.windows.first(where: { $0.limit.isFiveHourWindow })
-          let ordered = [w7, w5].compactMap(\.self)
-          let rings = ordered.isEmpty ? Array(group.windows.prefix(2)) : ordered
+          let rings: [CardWindow]
+          switch requestedKind {
+          case .dual:
+            let ordered = [w7, w5].compactMap(\.self)
+            rings = ordered.isEmpty ? Array(group.windows.prefix(2)) : ordered
+          case .fiveHour:
+            rings = (w5 ?? group.windows.first).map { [$0] } ?? []
+          case .weekly:
+            rings = (w7 ?? group.windows.first).map { [$0] } ?? []
+          case .other:
+            let picked =
+              group.windows.first(where: { $0.limit.window == selection?.windowId }) ?? group.windows.first
+            rings = picked.map { [$0] } ?? []
+          }
           return WidgetPoolSection(
             scope: scope,
             displayScope: WidgetWindowSelection.compactScope(scope),
@@ -367,6 +453,56 @@ extension UsageSnapshot.Account {
       return [WidgetWindowSelection(scope: scope, kind: .other, windowId: first.limit.window)]
     }
     return []
+  }
+
+  private static func unpinnedMultiPoolOption(for groups: [CardGroup]) -> WidgetWindowSelection {
+    let allWindows = groups.flatMap(\.windows)
+    let has5h = allWindows.contains { $0.limit.isFiveHourWindow }
+    let has7d = allWindows.contains { $0.limit.isWeeklyWindow }
+    if has5h && has7d { return .dual }
+    if has7d { return .weekly }
+    if has5h { return .fiveHour }
+    return .dual
+  }
+
+  private static func scopesMatch(_ lhs: String?, _ rhs: String) -> Bool {
+    guard let lhs else { return false }
+    return [PlanLimit].normalizedScopeKey(lhs) == [PlanLimit].normalizedScopeKey(rhs)
+  }
+
+  private static func hasGeminiAndThirdPartyPools(_ groups: [CardGroup]) -> Bool {
+    let hasPureGemini = groups.contains { group in
+      let families = group.modelFamilies
+      return families.contains(.gemini) && !families.contains(.claude) && !families.contains(.gpt)
+    }
+    let hasThirdParty = groups.contains { group in
+      let families = group.modelFamilies
+      return families.contains(.claude) || families.contains(.gpt)
+    }
+    return hasPureGemini && hasThirdParty
+  }
+
+  /// Orders scoped pools deterministically: for Antigravity, anchors the primary Gemini pool(s)
+  /// first (matching desktop `pickPrimaryAntigravityPool`: broad `"Gemini"` -> pure Gemini with 5h
+  /// -> other pure Gemini -> any Gemini -> remaining pools in upstream order).
+  private static func orderedScopedGroups(_ groups: [CardGroup], prefersGeminiPrimary: Bool) -> [CardGroup] {
+    guard prefersGeminiPrimary, groups.count > 1 else { return groups }
+    func rank(_ group: CardGroup) -> Int {
+      let families = group.modelFamilies
+      let isPureGemini = families.contains(.gemini) && !families.contains(.claude) && !families.contains(.gpt)
+      if isPureGemini {
+        if group.scope.map([PlanLimit].normalizedScopeKey) == "gemini" { return 0 }
+        if group.windows.contains(where: { $0.limit.isFiveHourWindow }) { return 1 }
+        return 2
+      }
+      if families.contains(.gemini) { return 3 }
+      return 4
+    }
+    return groups.enumerated().sorted { lhs, rhs in
+      let (rl, rr) = (rank(lhs.element), rank(rhs.element))
+      if rl != rr { return rl < rr }
+      return lhs.offset < rhs.offset
+    }.map(\.element)
   }
 
   private static func pickTightestPool(from groups: [CardGroup], for kind: WidgetWindowKind) -> CardGroup? {

@@ -247,15 +247,29 @@ public struct PairingCode: Sendable, Hashable {
   }
 
   /// The code in a pairing link, or in the link's fragment alone, as a scan or a paste gives it;
-  /// nil when the text is neither. Space around it, as a copied line has, is ignored.
+  /// nil when the text is neither. Space around it and line wraps inside a copied link are ignored.
   public init?(link: String) {
     let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let hash = text.firstIndex(of: "#") else {
-      self.init(fragment: text)
+      let unwrapped =
+        text
+        .components(separatedBy: .newlines)
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .joined()
+      self.init(fragment: unwrapped)
       return
     }
-    guard text[..<hash] == Self.page else { return nil }
-    self.init(fragment: String(text[text.index(after: hash)...]))
+    let prefix = String(text[..<hash])
+      .components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .joined()
+    guard prefix == Self.page else { return nil }
+    let fragment = String(
+      String.UnicodeScalarView(
+        text[text.index(after: hash)...].unicodeScalars.filter {
+          !CharacterSet.whitespacesAndNewlines.contains($0)
+        }))
+    self.init(fragment: fragment)
   }
 
   /// The code from its base64url text, refused where the hosts' own reading refuses it: another

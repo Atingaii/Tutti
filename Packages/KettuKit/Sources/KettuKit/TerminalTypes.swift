@@ -118,12 +118,18 @@ public struct TerminalTabs: Sendable {
 
   public init() {}
 
-  /// The host's list as just read; a terminal the device knew that the host lost is kept as stale.
-  public mutating func listed(_ list: [TerminalInfo]) {
+  /// The host's list as just read; a terminal the device knew that the host lost is kept as stale,
+  /// and a stale terminal that is back in the list is running again and returned so its screen can
+  /// reattach.
+  @discardableResult
+  public mutating func listed(_ list: [TerminalInfo]) -> Set<String> {
     let known = Set(list.map(\.id))
+    let recovered = stale.intersection(known)
+    stale.subtract(recovered)
     for info in terminals where !known.contains(info.id) { stale.insert(info.id) }
     let kept = terminals.filter { !known.contains($0.id) }
     terminals = (kept + list).sorted { $0.createdAt < $1.createdAt }
+    return recovered
   }
 
   /// A terminal as the host reports it, running.
@@ -149,6 +155,43 @@ public struct TerminalTabs: Sendable {
   public mutating func restarted(_ ids: [String]) {
     let shown = Set(terminals.map(\.id))
     stale.formUnion(ids.filter(shown.contains))
+  }
+}
+
+/// Classifies a failed terminal request so transient drops do not mark a running terminal stopped.
+public enum TerminalFailure: Equatable, Sendable {
+  /// The host explicitly reported that this terminal does not exist (`not_found`).
+  case missing
+  /// A connection, offline, port-restart, or timeout failure; the terminal may still be running.
+  case connection
+  /// Any other failure: keep the terminal running locally and surface the error to the user.
+  case other
+
+  public static func classify(_ error: any Error) -> TerminalFailure {
+    switch error {
+    case let error as HostRequestError:
+      guard error.reply == nil else { return .other }
+      switch error.code {
+      case "not_found":
+        return .missing
+      case "offline", "host_restarted", "host_offline", "timeout":
+        return .connection
+      default:
+        return .other
+      }
+    case let error as URLError:
+      switch error.code {
+      case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost,
+        .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff:
+        return .connection
+      default:
+        return .other
+      }
+    case TransportError.closed:
+      return .connection
+    default:
+      return .other
+    }
   }
 }
 

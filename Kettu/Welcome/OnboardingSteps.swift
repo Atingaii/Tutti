@@ -897,7 +897,7 @@ struct OnboardingNotifications: View {
     OnboardingContent(
       progress: progress, title: Text("Know when you're needed"),
       lead: Text(
-        "Your computers tell this \(UIDevice.current.model) when an agent waits for you, even with Kettu closed.")
+        "Your computers tell this \(UIDevice.current.model) when an agent waits for you, even with Tutti closed.")
     ) {
       VStack(spacing: 0) {
         ForEach(Array(Self.kinds.enumerated()), id: \.offset) { index, row in
@@ -911,7 +911,8 @@ struct OnboardingNotifications: View {
           .disabled(hosts.allSatisfy { notifications.states[$0.id] == nil })
           .onboardingSeparator(index > 0)
         }
-        OnboardingListRow(title: Text("Live Activity"), note: Text("Requests that wait, on the Lock Screen")) {
+        OnboardingListRow(title: Text("Live Activity"), note: Text("What runs and what needs you, on the Lock Screen"))
+        {
           Tile(icon: .phone)
         } trail: {
           Toggle(isOn: $notifications.liveActivity) { Text("Live Activity") }
@@ -1015,7 +1016,7 @@ struct OnboardingScan: View {
         OnboardingNumbered(
           number: 1,
           text: Text(
-            "In Kettu on your computer, open \(Text("Settings › Remote access").foregroundStyle(.primary).fontWeight(.medium))"
+            "In Tutti on your computer, open \(Text("Settings › Remote access").foregroundStyle(.primary).fontWeight(.medium))"
           ))
         OnboardingNumbered(
           number: 2,

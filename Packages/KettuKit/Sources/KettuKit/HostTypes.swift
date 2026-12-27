@@ -61,6 +61,8 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
   public var model: String?
   public var provider: SessionProviderView? = nil
   public var pinnedAt: Double?
+  /// Where this session is pinned (`'project'`, `'global'`, or `'sidebar'`); nil reads as `'global'` when pinned.
+  public var pinScope: PinScope? = nil
   public var archivedAt: Double?
   /// Set while it is a prepared session: New session's own, off the lists until its first message.
   public var prepared: PreparedInfo?
@@ -80,6 +82,10 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
   public var cache: PromptCache? = nil
   /// Lightweight Swarm summary for Coordinator sessions; nil on non-Swarm sessions and older hosts.
   public var swarm: SwarmBadgeSummary? = nil
+  /// The work it left running in the background; nil from older hosts, and all zero for none.
+  public var stillRunning: StillRunning? = nil
+  /// Set when a restart, an update or a crash cut its running turn off; nil once cleared.
+  public var interrupted: SessionInterruption? = nil
 
   /// The folder it works in: its worktree's when it has one, else its project's, which it stays
   /// grouped and named by.
@@ -91,14 +97,13 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
   /// True for a Bot dispatched work session (`bot_work`).
   public var isBotWork: Bool { origin == .botWork || bot?.role == .work }
 
-  /// True when this non-archived session should appear under a registered project:
-  /// ordinary user sessions plus Bot work sessions (`bot_work`) immediately upon creation,
-  /// unless the owning Bot explicitly hides its work sessions (`showWorkInProjects == false`).
-  public func isProjectListed(hiddenBotIds: Set<String> = []) -> Bool {
+  /// True when this non-archived session should appear under a registered project: an ordinary
+  /// user session, or a Bot work session (`bot_work`) put in its project. A session that does not
+  /// say where it shows follows its Bot, which is in `shownBotIds` when it shows its work.
+  public func isProjectListed(shownBotIds: Set<String> = []) -> Bool {
     if origin == .user { return true }
-    guard origin == .botWork, !scratch else { return false }
-    if let botId = bot?.botId, hiddenBotIds.contains(botId) { return false }
-    return true
+    guard origin == .botWork, !scratch, let bot else { return false }
+    return bot.visibility.map { $0 == .project } ?? shownBotIds.contains(bot.botId)
   }
 
   /// True when this session belongs exclusively to a Bot conversation (`bot_main`)
@@ -107,10 +112,63 @@ public struct SessionSummary: Codable, Hashable, Sendable, Identifiable {
     origin == .botMain
   }
 
+  /// Effective pin place when pinned (`nil` when unpinned; absent or unknown `pinScope` reads as `.global`).
+  public var effectivePinScope: PinScope? {
+    guard pinnedAt != nil else { return nil }
+    return pinScope ?? .global
+  }
+
   /// True when this archived session should remain visible in archived lists (archived `bot_work`
   /// stays searchable with a Bot badge, while `bot_main` stays hidden).
   public var isVisibleInArchive: Bool {
     archivedAt != nil && origin != .subagent && origin != .botMain
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, agentId, projectPath, scratch, title, status, attention, permissionCount, createdAt, updatedAt
+    case parentId, origin, task, bot, description, missing, branch, pr, prs, acpSessionId, model, provider
+    case pinnedAt, pinScope, archivedAt, prepared, plan, turnStartedAt, activity, phase, worktree, lastTurn
+    case cache, swarm, stillRunning, interrupted
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(String.self, forKey: .id)
+    agentId = try container.decode(String.self, forKey: .agentId)
+    projectPath = try container.decode(String.self, forKey: .projectPath)
+    scratch = try container.decode(Bool.self, forKey: .scratch)
+    title = try container.decodeIfPresent(String.self, forKey: .title)
+    status = try container.decode(SessionStatus.self, forKey: .status)
+    attention = try container.decode(SessionAttention.self, forKey: .attention)
+    permissionCount = try container.decode(Int.self, forKey: .permissionCount)
+    createdAt = try container.decode(Double.self, forKey: .createdAt)
+    updatedAt = try container.decode(Double.self, forKey: .updatedAt)
+    parentId = try container.decodeIfPresent(String.self, forKey: .parentId)
+    origin = try container.decode(SessionOrigin.self, forKey: .origin)
+    task = try container.decodeIfPresent(SessionTaskRef.self, forKey: .task)
+    bot = try container.decodeIfPresent(BotSessionRef.self, forKey: .bot)
+    description = try container.decodeIfPresent(String.self, forKey: .description)
+    missing = try container.decode(Bool.self, forKey: .missing)
+    branch = try container.decodeIfPresent(String.self, forKey: .branch)
+    pr = try container.decodeIfPresent(PullRequestRef.self, forKey: .pr)
+    prs = try container.decodeIfPresent([SessionPullRequest].self, forKey: .prs)
+    acpSessionId = try container.decodeIfPresent(String.self, forKey: .acpSessionId)
+    model = try container.decodeIfPresent(String.self, forKey: .model)
+    provider = try container.decodeIfPresent(SessionProviderView.self, forKey: .provider)
+    pinnedAt = try container.decodeIfPresent(Double.self, forKey: .pinnedAt)
+    pinScope = PinScope.decodeLenient(from: container, forKey: .pinScope)
+    archivedAt = try container.decodeIfPresent(Double.self, forKey: .archivedAt)
+    prepared = try container.decodeIfPresent(PreparedInfo.self, forKey: .prepared)
+    plan = try container.decodeIfPresent(PlanProgress.self, forKey: .plan)
+    turnStartedAt = try container.decodeIfPresent(Double.self, forKey: .turnStartedAt)
+    activity = try container.decodeIfPresent(SessionActivity.self, forKey: .activity)
+    phase = try container.decodeIfPresent(String.self, forKey: .phase)
+    worktree = try container.decodeIfPresent(SessionWorktree.self, forKey: .worktree)
+    lastTurn = try container.decodeIfPresent(LastTurn.self, forKey: .lastTurn)
+    cache = try container.decodeIfPresent(PromptCache.self, forKey: .cache)
+    swarm = try container.decodeIfPresent(SwarmBadgeSummary.self, forKey: .swarm)
+    stillRunning = try container.decodeIfPresent(StillRunning.self, forKey: .stillRunning)
+    interrupted = try container.decodeIfPresent(SessionInterruption.self, forKey: .interrupted)
   }
 }
 
@@ -167,6 +225,11 @@ public struct SessionWorktree: Codable, Hashable, Sendable {
   public var state: String
   /// Why its preparation stopped, with state `setup-failed`.
   public var failure: WorktreeFailure?
+  /// The repositories the last removal left on disk, and why; nil when it left none.
+  public var kept: [WorktreeKeptRepository]?
+  /// The commits its removal left no branch for, until the host restarts; nil when there are none
+  /// and from older hosts.
+  public var saved: [WorktreeSavedCommits]?
 
   /// Kettu made it and has not removed it, so it is on disk or should be.
   public var isLive: Bool { !path.isEmpty && state != "removed" && state != "gone" }
@@ -279,14 +342,16 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
   public var name: String
   /// True when `name` is a user-defined display name rather than the folder basename.
   public var customName: Bool?
-  /// Custom sidebar icon (built-in icon with optional preset color, or emoji); nil uses the
-  /// default folder icon.
+  /// Custom sidebar icon (built-in icon with optional preset color, emoji, or cached custom image);
+  /// nil uses the default folder icon.
   public var icon: ProjectIcon?
   /// Every source folder, `path` first, when the project has more than one.
   public var folders: [String]?
   public var missing: Bool
   public var lastOpenedAt: Double
   public var pinnedAt: Double?
+  /// `'sidebar'` when pinned globally; nil reads as on its computer when `pinnedAt` is set.
+  public var pinScope: PinScope?
   public var archivedAt: Double?
   /// Its place in the host's order; nil until the user moves a project there, when the host
   /// lists the latest opened first.
@@ -311,6 +376,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
   /// One of its folders is a Git repository, as far as the host has looked.
   public var isRepository: Bool { repositories?.contains(where: \.git) ?? false }
 
+  /// Effective pin place when pinned (`nil` when unpinned; `.sidebar` for global, else `.global`).
+  public var effectivePinScope: PinScope? {
+    guard pinnedAt != nil else { return nil }
+    return pinScope == .sidebar ? .sidebar : .global
+  }
+
   public init(
     path: String,
     name: String,
@@ -320,6 +391,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     missing: Bool,
     lastOpenedAt: Double,
     pinnedAt: Double? = nil,
+    pinScope: PinScope? = nil,
     archivedAt: Double? = nil,
     order: Double? = nil,
     movable: Bool = false,
@@ -337,6 +409,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     self.missing = missing
     self.lastOpenedAt = lastOpenedAt
     self.pinnedAt = pinnedAt
+    self.pinScope = pinScope == .sidebar ? .sidebar : nil
     self.archivedAt = archivedAt
     self.order = order
     self.movable = movable || order != nil
@@ -348,8 +421,8 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case path, name, customName, icon, folders, missing, lastOpenedAt, pinnedAt, archivedAt, order, sessionSort
-    case sessionOrder, repositories, ignoreRepositories, missingFolders
+    case path, name, customName, icon, folders, missing, lastOpenedAt, pinnedAt, pinScope, archivedAt, order
+    case sessionSort, sessionOrder, repositories, ignoreRepositories, missingFolders
   }
 
   public init(from decoder: any Decoder) throws {
@@ -366,6 +439,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     missing = try container.decode(Bool.self, forKey: .missing)
     lastOpenedAt = try container.decode(Double.self, forKey: .lastOpenedAt)
     pinnedAt = try? container.decodeIfPresent(Double.self, forKey: .pinnedAt)
+    pinScope = PinScope.decodeLenient(from: container, forKey: .pinScope, allowed: [.sidebar])
     archivedAt = try? container.decodeIfPresent(Double.self, forKey: .archivedAt)
     order = try? container.decodeIfPresent(Double.self, forKey: .order)
     movable = container.contains(.order)
@@ -387,6 +461,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     try container.encode(missing, forKey: .missing)
     try container.encode(lastOpenedAt, forKey: .lastOpenedAt)
     try container.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
+    try container.encodeIfPresent(pinScope, forKey: .pinScope)
     try container.encodeIfPresent(archivedAt, forKey: .archivedAt)
     if let order {
       try container.encode(order, forKey: .order)
@@ -405,6 +480,10 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
 /// orders the desktop keeps for it and for the Pinned group.
 public struct NoProject: Codable, Hashable, Sendable {
   public var pinnedAt: Double?
+  /// `'sidebar'` when pinned globally; nil reads as on its computer when `pinnedAt` is set.
+  public var pinScope: PinScope?
+  /// True when the host supports global sidebar pins (`'sidebar'`, project/task pin scopes, and `bots.pin`).
+  public var sidebarPins: Bool?
   /// How its sessions are ordered; nil on older hosts.
   public var sessionSort: SessionSort?
   public var sessionOrder: [String]?
@@ -414,11 +493,22 @@ public struct NoProject: Codable, Hashable, Sendable {
   /// The Pinned group's projects and No project groups once the user reordered them.
   public var pinnedProjectOrder: [String]?
 
+  /// Effective pin place when pinned (`nil` when unpinned; `.sidebar` for global, else `.global`).
+  public var effectivePinScope: PinScope? {
+    guard pinnedAt != nil else { return nil }
+    return pinScope == .sidebar ? .sidebar : .global
+  }
+
+  public var supportsSidebarPins: Bool { sidebarPins == true }
+
   public init(
-    pinnedAt: Double? = nil, sessionSort: SessionSort? = nil, sessionOrder: [String]? = nil,
+    pinnedAt: Double? = nil, pinScope: PinScope? = nil, sidebarPins: Bool? = nil,
+    sessionSort: SessionSort? = nil, sessionOrder: [String]? = nil,
     pinnedSessionSort: SessionSort? = nil, pinnedSessionOrder: [String]? = nil, pinnedProjectOrder: [String]? = nil
   ) {
     self.pinnedAt = pinnedAt
+    self.pinScope = pinScope == .sidebar ? .sidebar : nil
+    self.sidebarPins = sidebarPins
     self.sessionSort = sessionSort
     self.sessionOrder = sessionOrder
     self.pinnedSessionSort = pinnedSessionSort
@@ -429,6 +519,8 @@ public struct NoProject: Codable, Hashable, Sendable {
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     pinnedAt = try? container.decodeIfPresent(Double.self, forKey: .pinnedAt)
+    pinScope = PinScope.decodeLenient(from: container, forKey: .pinScope, allowed: [.sidebar])
+    sidebarPins = try? container.decodeIfPresent(Bool.self, forKey: .sidebarPins)
     sessionSort = try? container.decodeIfPresent(SessionSort.self, forKey: .sessionSort)
     sessionOrder = try? container.decodeIfPresent([String].self, forKey: .sessionOrder)
     pinnedSessionSort = try? container.decodeIfPresent(SessionSort.self, forKey: .pinnedSessionSort)
@@ -449,6 +541,23 @@ public struct PlanLimit: Codable, Hashable, Sendable {
   /// The models a group window counts, by the names the agent reports; nil for whole-plan windows
   /// or older hosts that do not send it.
   public var models: [String]?
+  /// What the window counts when it is money, credits or requests rather than a share of the plan.
+  public var amount: Amount?
+  /// The window is used up and extra usage or credits let requests through.
+  public var extraUsage: Bool?
+
+  public struct Amount: Codable, Hashable, Sendable {
+    public var used: Double
+    public var total: Double
+    /// A currency code, or what is counted, such as credits.
+    public var unit: String
+
+    public init(used: Double, total: Double, unit: String) {
+      self.used = used
+      self.total = total
+      self.unit = unit
+    }
+  }
 
   public init(
     window: String,
@@ -457,7 +566,9 @@ public struct PlanLimit: Codable, Hashable, Sendable {
     resetsAt: Double?,
     state: State,
     observedAt: Double,
-    models: [String]? = nil
+    models: [String]? = nil,
+    amount: Amount? = nil,
+    extraUsage: Bool? = nil
   ) {
     self.window = window
     self.label = label
@@ -466,6 +577,8 @@ public struct PlanLimit: Codable, Hashable, Sendable {
     self.state = state
     self.observedAt = observedAt
     self.models = models
+    self.amount = amount
+    self.extraUsage = extraUsage
   }
 }
 
@@ -522,6 +635,9 @@ public struct AgentAccount: Codable, Hashable, Sendable {
   public var label: String
   public var email: String?
   public var tier: String?
+  /// The vendor's own id for the account as a hash, which tells workspaces of one email apart; nil
+  /// from older hosts. Only for comparing: never shown, logged or reported.
+  public var id: String?
 }
 
 /// The part of an agent's status the app shows.
@@ -699,6 +815,8 @@ public struct AgentStatus: Codable, Hashable, Sendable, Identifiable {
   public var resets: PlanResets?
   /// Why the last read of the reset credits fell short: `sign-in-expired`, `details` or `failed`.
   public var resetsError: String?
+  /// Why the last read of the plan limits failed; the limits stay as they were last read.
+  public var limitsError: String?
   /// The harness's program as its page names it, and whether Kettu looks for the user's own on
   /// PATH first; nil for a harness that runs none of its own, and from hosts before 0.1.16.
   public var program: Program?
@@ -711,6 +829,21 @@ public struct AgentStatus: Codable, Hashable, Sendable, Identifiable {
   /// How Kettu's own install follows the versions it is given; nil for the other harnesses and
   /// from hosts before 0.1.9.
   public var automatic: Automatic?
+  /// The ways the agent offers to sign in.
+  public var authMethods: [AuthMethod]?
+  /// The account's sign-in was refused and has to be made again.
+  public var credentialExpired: Bool?
+
+  public struct AuthMethod: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var description: String?
+    /// `agent` signs in by itself, `terminal` by a command, `env` by variables.
+    public var type: String?
+    public var command: String?
+    /// The sign-in page may open on another device than the host.
+    public var delegated: Bool?
+  }
 
   public struct Program: Codable, Hashable, Sendable {
     public var command: String
@@ -869,11 +1002,20 @@ public struct SessionListSync: Hashable, Sendable {
   public var sessions: [SessionSummary]
   /// 主机摘要中是否包含运行态字段（如 `turnStartedAt`）。
   public var runState: Bool
+  /// The ids of the sessions whose summaries could not be read.
+  public var unread: [String]
+  /// Why the first of them did not fit; nil when all were read.
+  public var failure: ReplyFailure?
 
-  public init(delta: SessionListDelta?, sessions: [SessionSummary], runState: Bool) {
+  public init(
+    delta: SessionListDelta?, sessions: [SessionSummary], runState: Bool, unread: [String] = [],
+    failure: ReplyFailure? = nil
+  ) {
     self.delta = delta
     self.sessions = sessions
     self.runState = runState
+    self.unread = unread
+    self.failure = failure
   }
 }
 
@@ -902,8 +1044,12 @@ public enum HostEvent: Sendable {
   case botMemoryProposals(botId: String, proposals: [BotMemoryProposal])
   /// Installed plugin Bot channel states or shared configuration changed.
   case botChannelsChanged([BotChannelView])
+  /// Bot groups and per-Bot pin state changed (`bot.groupsChanged`).
+  case botGroupsChanged(BotGroupsState)
   /// 本机目标电脑元数据（如显示名称）变更。
   case botTargetsChanged
+  /// How a sign-in at an external Bot's service goes (`bot.externalConnect`).
+  case externalConnect(ExternalConnectState)
   /// A target computer reconnected with pending Bot dispatches.
   case botHostOnline(hostId: String, hostName: String, pendingCount: Int, botIds: [String])
   /// Non-blocking Agent Inbox state changed (`agentInbox.changed`).
@@ -941,7 +1087,12 @@ public enum HostEvent: Sendable {
       let proposals: [BotMemoryProposal] = (try? (json["proposals"] ?? .array([])).decode()) ?? []
       self = .botMemoryProposals(botId: botId, proposals: proposals)
     case "bot.channelsChanged": self = .botChannelsChanged(try (json["channels"] ?? .array([])).decode())
+    case "bot.groupsChanged":
+      let raw = json["state"] ?? json
+      let state = (try? raw.decode(as: BotGroupsState.self)) ?? BotGroupsState()
+      self = .botGroupsChanged(state)
     case "bot.targetsChanged": self = .botTargetsChanged
+    case "bot.externalConnect": self = .externalConnect(try (json["state"] ?? .null).decode())
     case "bot.hostOnline":
       let botIds: [String] = (try? (json["botIds"] ?? .array([])).decode()) ?? []
       self = .botHostOnline(

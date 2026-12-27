@@ -2,32 +2,17 @@ import KettuKit
 import SwiftUI
 
 // 插件在 Marketplace 中的单一家园核心区块（拆分为独立非泛型子 View，避免 Release 编译时 TypeDecoder 栈溢出）：
-// 启停开关与状态、挂起更新与跳过同名提示、设置与密钥弹窗、通知渠道、Bot 渠道及直达 Bots 入口、
-// 插件能力落点与工具按 Agent 分配、子项清单（Skills / MCP / Commands / Roles 等）、权限说明与卸载入口。
-
-/// 插件运行状态胶囊（Ready / Needs setup / Off / Error）。
-struct PluginStatePill: View {
-  let state: InstalledKettuPlugin.State
-
-  var body: some View {
-    switch state {
-    case .ready: Pill(Text("Ready"), tone: .ok)
-    case .needsSetup: Pill(Text("Needs setup"), tone: .warn)
-    case .off: Pill(Text("Off"), tone: .neutral)
-    case .error: Pill(Text("Error"), tone: .bad, icon: .alert)
-    }
-  }
-}
+// 开发版重载、挂起更新与跳过同名提示、设置与密钥抽屉、通知渠道、Bot 渠道及直达 Bots 入口、
+// 插件能力落点与工具按 Agent 分配、子项清单（Skills / MCP / Commands / Roles 等）与权限说明。
 
 /// 插件单一家园主体区块集合，由 `KettuPluginPage` 与已安装的 `CommunityItemPage` 共同复用。
 struct PluginHomeSections: View {
   let model: MarketplaceModel
   let plugin: InstalledKettuPlugin
   @Binding var sheet: MarketSheet?
-  @Binding var uninstalling: Bool
 
   var body: some View {
-    PluginControlSection(model: model, plugin: plugin)
+    PluginReloadSection(model: model, plugin: plugin)
     PluginHeldBanner(plugin: plugin, sheet: $sheet)
     PluginSkippedBanner(skipped: plugin.skipped ?? [])
     PluginSettingsSection(model: model, plugin: plugin)
@@ -37,48 +22,27 @@ struct PluginHomeSections: View {
     PluginInstalledItemsSection(model: model, plugin: plugin)
     PluginRunsSection(contents: plugin.contents)
     PluginWarningsNote(warnings: plugin.contents.warnings)
-    PluginUninstallSection(uninstalling: $uninstalling)
   }
 }
 
-// MARK: 启停开关与状态
+// MARK: 开发版重载
 
-/// 启停开关、当前运行状态说明，以及开发版插件的重载入口。
-struct PluginControlSection: View {
+/// 开发版插件的重载入口。
+struct PluginReloadSection: View {
   let model: MarketplaceModel
   let plugin: InstalledKettuPlugin
 
   var body: some View {
-    let busy = model.busy.contains(MarketplaceModel.pluginBusy(plugin.id))
-    Section {
-      Toggle(
-        isOn: Binding(get: { plugin.enabled }, set: { on in Task { await model.setPluginOn(plugin, on) } })
-      ) {
-        Label {
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-              Text("Turn on")
-              PluginStatePill(state: plugin.state)
-            }
-            if let status = plugin.status, !status.isEmpty {
-              Text(verbatim: status).font(Typography.facts).foregroundStyle(Palette.ink3)
-            } else {
-              plugin.stateText.font(Typography.facts).foregroundStyle(Palette.ink3)
-            }
-          }
-        } icon: {
-          Image(icon: .power)
-        }
-      }
-      .disabled(busy)
-      if plugin.development {
+    if plugin.development {
+      let busy = model.busy.contains(MarketplaceModel.pluginBusy(plugin.id))
+      Section {
         Button {
           Task { await model.reloadPlugin(plugin) }
         } label: {
           HStack {
             Label {
               VStack(alignment: .leading, spacing: 1) {
-                Text("Reload from folder")
+                Text("Reload from folder").foregroundStyle(Palette.ink)
                 if case .local(let path) = plugin.source {
                   Text(verbatim: InstalledList.homeShort(path))
                     .font(Typography.mono(12, relativeTo: .caption))
@@ -93,7 +57,9 @@ struct PluginControlSection: View {
             Spacer(minLength: 8)
             if busy { DotMatrix(phase: .chase, size: 14, tint: Palette.ink3) }
           }
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .disabled(busy)
       }
     }
@@ -165,7 +131,12 @@ struct PluginSettingsSection: View {
             PluginSettingRow(
               model: model, plugin: plugin, setting: setting,
               onOpenSecret: { secret = setting },
-              onFailure: { failure = $0 })
+              onFailure: { failure = $0 }
+            )
+            // On the row: on the section, a drawer would turn all of it into one row.
+            .drawer(isPresented: Binding(get: { secret?.id == setting.id }, set: { if !$0 { secret = nil } })) {
+              PluginSecretSheet(model: model, pluginId: plugin.id, setting: setting)
+            }
           }
         } header: {
           Text("Settings")
@@ -175,9 +146,6 @@ struct PluginSettingsSection: View {
           }
         }
       }
-    }
-    .sheet(item: $secret) { setting in
-      PluginSecretSheet(model: model, pluginId: plugin.id, setting: setting)
     }
     .failureAlert($failure)
   }
@@ -200,14 +168,9 @@ private struct PluginSettingRow: View {
     case "select":
       let locale = WorkflowLocale.code
       LabeledContent {
-        Menu {
-          Picker(
-            setting.shownTitle(locale: locale),
-            selection: Binding(get: { textValue }, set: { save(.text($0)) })
-          ) {
-            ForEach(setting.options ?? [], id: \.value) { option in
-              Text(verbatim: option.shownTitle(locale: locale)).tag(option.value)
-            }
+        PopButton {
+          (setting.options ?? []).map { option in
+            .row(option.shownTitle(locale: locale), on: option.value == textValue) { save(.text(option.value)) }
           }
         } label: {
           MenuValue(
@@ -332,12 +295,12 @@ private struct PluginTextSettingRow: View {
   }
 }
 
-/// 密钥设置弹窗：采用原生系统 sheet，仅经加密通道发送给宿主钥匙串保存。
+/// 密钥设置抽屉：仅经加密通道发送给宿主钥匙串保存。
 struct PluginSecretSheet: View {
   let model: MarketplaceModel
   let pluginId: String
   let setting: PluginSetting
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
   @State private var value = ""
   @State private var shown = false
   @State private var saving = false
@@ -350,76 +313,66 @@ struct PluginSecretSheet: View {
 
   var body: some View {
     let title = setting.shownTitle(locale: WorkflowLocale.code)
-    VStack(spacing: 0) {
-      SheetHeader(title: Text(verbatim: title), note: Text(verbatim: host.displayName))
-      Form {
-        Section {
-          HStack(spacing: 8) {
-            Group {
-              if shown {
-                TextField(title, text: $value)
-              } else {
-                SecureField(title, text: $value)
-              }
-            }
-            .font(Typography.scaled(16, relativeTo: .body))
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .privacySensitive()
-            Button {
-              shown.toggle()
-            } label: {
-              Image(icon: shown ? .eye : .eyeOff).font(Typography.icon(17)).foregroundStyle(Palette.faint)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(shown ? "Hide the value" : "Show the value")
-          }
-          if isSet {
-            Button(role: .destructive) {
-              save(nil)
-            } label: {
-              Text("Clear it").foregroundStyle(Palette.dangerStrong)
-            }
-            .disabled(saving)
-          }
-        } footer: {
-          FormFootnoteMark {
-            Label {
-              Text(
-                "Sent to \(host.displayName) over the encrypted channel and kept in its keychain. This \(UIDevice.current.model) keeps nothing, and the value is never shown again."
-              )
-            } icon: {
-              Image(icon: .lock)
-            }
+    VStack(alignment: .leading, spacing: 0) {
+      MarketSheetHead(
+        title: title,
+        note: String(
+          localized:
+            "Goes to \(host.displayName)’s keychain over the encrypted channel. This \(UIDevice.current.model) keeps nothing, and it is never shown again."
+        ))
+      HStack(spacing: 8) {
+        Group {
+          if shown {
+            TextField(title, text: $value)
+          } else {
+            SecureField(title, text: $value)
           }
         }
+        .font(Typography.scaled(16, relativeTo: .body))
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .privacySensitive()
+        Button {
+          shown.toggle()
+        } label: {
+          Image(icon: shown ? .eye : .eyeOff).font(Typography.icon(17)).foregroundStyle(Palette.faint)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(shown ? "Hide the value" : "Show the value")
       }
-      .deskForm()
-      SheetFooter {
-        Button("Cancel") { dismiss() }.buttonStyle(.secondary(.large, fill: true))
-        Button(isSet ? "Change" : "Save", action: { save(trimmed) })
+      .padding(.leading, 14)
+      .frame(minHeight: 50)
+      .hairlineCard(radius: 14)
+      if let failure {
+        Text(verbatim: failure).font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.danger)
+          .padding(.top, 10)
+      }
+      HStack(spacing: 10) {
+        if isSet {
+          Button("Clear it") { save(nil) }.buttonStyle(.secondary(.large, fill: true))
+        }
+        Button(isSet ? "Change" : "Save") { save(trimmed) }
           .buttonStyle(.primary(.large, fill: true))
-          .containerRelativeFrame(.horizontal) { width, _ in width * 0.58 }
-          .disabled(trimmed.isEmpty || saving)
+          .disabled(trimmed.isEmpty)
       }
+      .disabled(saving)
+      .padding(.top, 16)
     }
-    .background(Palette.desk.ignoresSafeArea())
-    .failureAlert($failure)
-    .interactiveDismissDisabled(saving)
     .onDisappear { value = "" }
-    .presentationDetents([.height(340), .large])
-    .kettuSheet(desk: true)
+    .marketDrawer()
   }
 
   private func save(_ next: String?) {
     guard let plugin else { return }
     saving = true
+    failure = nil
     Task {
       defer { saving = false }
       do {
         try await model.setPluginSecret(plugin, key: setting.key, value: next)
         value = ""
-        dismiss()
+        putAway()
       } catch {
         failure = error.localizedDescription
       }
@@ -452,7 +405,7 @@ private struct PluginChannelGroup: View {
   let locale: String
 
   private var selected: Set<String> {
-    Set(plugin.channelKinds?[channel.id] ?? [])
+    Set(model.effectiveChannelKinds(for: plugin, channel: channel.id))
   }
 
   var body: some View {
@@ -480,9 +433,8 @@ private struct PluginChannelGroup: View {
   }
 
   private func toggle(_ kind: String, on: Bool) {
-    var next = selected
-    if on { next.insert(kind) } else { next.remove(kind) }
-    let ordered = PluginNoticeKind.allCases.map(\.rawValue).filter { next.contains($0) }
+    let ordered = PluginSwitchQueue<[String]>.togglingChannelKind(
+      kind, on: on, in: model.effectiveChannelKinds(for: plugin, channel: channel.id))
     Task { await model.setPluginChannelKinds(plugin, channel: channel.id, kinds: ordered) }
   }
 }
@@ -505,6 +457,7 @@ extension PluginNoticeKind {
 struct PluginBotChannelsSection: View {
   let model: MarketplaceModel
   let plugin: InstalledKettuPlugin
+  @Environment(AppModel.self) private var app
 
   var body: some View {
     let channels = plugin.declaredBotChannels
@@ -514,7 +467,10 @@ struct PluginBotChannelsSection: View {
         ForEach(channels) { channel in
           PluginBotChannelRow(channel: channel, locale: locale)
         }
-        NavigationLink(value: AppRoute.bots(hostId: model.host.id)) {
+        Button {
+          app.section = .home
+          app.popToRoot()
+        } label: {
           Label {
             VStack(alignment: .leading, spacing: 1) {
               Text("Open Bots")
@@ -584,24 +540,41 @@ private struct PluginBotChannelRow: View {
 struct PluginWhereSection: View {
   let model: MarketplaceModel
   let plugin: InstalledKettuPlugin
+  @Environment(AppModel.self) private var app
   @State private var choosingAgents = false
+
+  /// Remote Desktop shows the computer's screen on this phone, from the computer's page.
+  private var showsScreen: Bool {
+    plugin.id == RemoteDesktopBinaryConstants.pluginId && !model.host.remoteDesktopUnsupported
+  }
 
   var body: some View {
     let contents = plugin.contents
     let locale = WorkflowLocale.code
     let hasWhere =
-      !contents.tools.isEmpty || !contents.views.isEmpty || !contents.mentions.isEmpty || !contents.links.isEmpty
-      || !contents.actions.isEmpty
+      showsScreen || !contents.tools.isEmpty || !contents.views.isEmpty || !contents.mentions.isEmpty
+      || !contents.links.isEmpty
+      || !contents.actions.isEmpty || contents.memoryBackend != nil
     Group {
       if hasWhere {
         Section {
+          if showsScreen {
+            Button {
+              app.open(.host(model.host.id))
+            } label: {
+              ChevronRow {
+                TwoLineLabel(
+                  title: Text("Screen"), note: Text("Computers, on \(model.host.displayName)"), icon: .cursor)
+              }
+            }
+          }
           if !contents.tools.isEmpty {
             Button {
               choosingAgents = true
             } label: {
               LabeledContent {
                 HStack(spacing: 6) {
-                  marketAgentWords(plugin.toolAgents ?? .all, model: model)
+                  marketAgentWords(model.effectiveToolAgents(for: plugin), model: model)
                     .foregroundStyle(Palette.ink3)
                     .lineLimit(1)
                   Image(icon: .chevronRight).font(Typography.icon(14, .semibold)).foregroundStyle(Palette.faint)
@@ -609,12 +582,15 @@ struct PluginWhereSection: View {
               } label: {
                 TwoLineLabel(
                   title: Text("Agent tools"),
-                  note: Text("^[\(contents.tools.count) tool](inflect: true) via Kettu MCP"),
+                  note: Text("^[\(contents.tools.count) tool](inflect: true) via Tutti MCP"),
                   icon: .wrench)
               }
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .drawer(isPresented: $choosingAgents) {
+              PluginToolAgentsSheet(model: model, plugin: plugin)
+            }
           }
           ForEach(contents.views) { view in
             TwoLineLabel(
@@ -641,25 +617,40 @@ struct PluginWhereSection: View {
               note: Text(verbatim: contents.actions.map { $0.shownTitle(locale: locale) }.joined(separator: ", ")),
               icon: .search)
           }
+          if let backend = contents.memoryBackend {
+            let title = backend.shownTitle(locale: locale)
+            let layers = MemoryText.formattedLayers(backend.layers)
+            NavigationLink {
+              HostMemoryPage(host: model.host)
+            } label: {
+              LabeledContent {
+                Text("Settings › Memory")
+                  .foregroundStyle(Palette.ink3)
+                  .lineLimit(1)
+              } label: {
+                TwoLineLabel(
+                  title: Text("Memory provider"),
+                  note: Text("\(title) · \(layers)"),
+                  icon: .brain
+                )
+              }
+            }
+          }
         } header: {
           Text("Where it shows up")
         }
       }
     }
-    .sheet(isPresented: $choosingAgents) {
-      PluginToolAgentsSheet(model: model, plugin: plugin)
-    }
   }
 }
 
-/// 插件工具按 Agent 分配弹窗（使用原生系统 sheet）。
+/// 插件工具按 Agent 分配抽屉。
 private struct PluginToolAgentsSheet: View {
   let model: MarketplaceModel
   let plugin: InstalledKettuPlugin
-  @State private var height: CGFloat = 340
 
   private var current: MarketAgents {
-    model.kettuPlugins.plugin(plugin.id)?.toolAgents ?? plugin.toolAgents ?? .all
+    model.effectiveToolAgents(for: plugin)
   }
 
   var body: some View {
@@ -679,8 +670,16 @@ private struct PluginToolAgentsSheet: View {
           }
         }
       }
+      if let failure = model.toolAgentsError(for: plugin.id) {
+        Text(verbatim: failure)
+          .font(Typography.scaled(13.5, relativeTo: .footnote))
+          .foregroundStyle(Palette.danger)
+          .padding(.top, 10)
+      }
     }
-    .marketSheet(height: $height)
+    .onAppear { model.toolAgentsDrawerOpened(for: plugin.id) }
+    .onDisappear { model.toolAgentsDrawerClosed(for: plugin.id) }
+    .marketDrawer()
   }
 
   private func set(_ agentId: String, on: Bool) {
@@ -767,21 +766,6 @@ private struct PluginInstalledItemLink: View {
     case .url(let host)?: Text("Connects to \(host)")
     case .command(let cmd)?: Text("Runs \(cmd)")
     case nil: row.line.map { Text(verbatim: $0) }
-    }
-  }
-}
-
-// MARK: 页底卸载按钮
-
-/// 插件单一家园底部的显性卸载入口（呼出系统原生确认弹窗）。
-struct PluginUninstallSection: View {
-  @Binding var uninstalling: Bool
-
-  var body: some View {
-    Section {
-      DestructiveRow(title: Text("Uninstall plugin…")) {
-        uninstalling = true
-      }
     }
   }
 }

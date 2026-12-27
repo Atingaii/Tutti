@@ -12,6 +12,24 @@ extension HostModel {
     SessionSubagents.directSubagents(of: sessionId, in: summaries)
   }
 
+  /// Those and the sub-agents they started in turn, as the count of the running ones has them.
+  func allSubagents(of sessionId: String) -> [SessionSummary] {
+    SessionSubagents.allSubagents(of: sessionId, in: summaries)
+  }
+
+  /// The session a sub-agent works for in the end, past the sub-agents between them. Its menus name
+  /// the models and efforts of them all.
+  func session(aboveSubagent id: String) -> String? {
+    var seen: Set<String> = []
+    var current = summary(id)
+    while let summary = current, summary.origin == .subagent, seen.insert(summary.id).inserted {
+      guard let parentId = summary.parentId else { return nil }
+      guard let parent = self.summary(parentId) else { return parentId }
+      current = parent
+    }
+    return current?.id
+  }
+
   /// The unarchived user-originated sub-sessions hanging under a session, in tree order.
   func childSessions(of sessionId: String) -> [SessionSummary] {
     SessionSubagents.childSessions(of: sessionId, in: summaries)
@@ -44,7 +62,8 @@ extension SessionSummary {
 // MARK: What their threads say
 
 /// What a sub-session's own thread says, read from its snapshot: the mode it runs in, the request
-/// it waits on, who sent its first message, its tool calls, the start of its last reply and its plan.
+/// it waits on, who sent its first message, its tool calls, the start of its last reply and its plan,
+/// and the model and effort it runs on.
 struct SubSessionDetail {
   /// Who sent its first message: the user, or a session whose agent started it.
   enum Opener: Equatable {
@@ -61,11 +80,32 @@ struct SubSessionDetail {
   var result: String?
   var plan: PlanEntry?
   var turnStartedAt: Double?
+  /// Its model and effort as the model menu names them; nil for what its agent does not tell.
+  var model: ModelTitle?
+  var effort: String?
+  /// How long its last turn took, and whether that was stopped; nil while none has ended.
+  var durationMs: Double?
+  var cancelled: Bool?
 
-  init(thread: ThreadState, whole: Bool) {
+  /// `above` names the models of the session a sub-agent works for, and so its own.
+  init(thread: ThreadState, whole: Bool, above: ModelMenus?, host: HostModel) {
     let entries = thread.entries
     mode = thread.session.config.first { $0.category == .mode }?.valueName
     turnStartedAt = thread.session.turnStartedAt
+    if thread.session.origin == .subagent {
+      let ran = host.ranModel(
+        thread.session.subagent, in: above ?? ModelMenus(config: []), agentId: thread.session.agentId)
+      model = ran?.title
+      effort = ran?.effort
+    } else {
+      model = host.modelTitle(
+        thread.session.config, provider: thread.session.provider, agentId: thread.session.agentId)
+      effort = thread.session.config.first { $0.category == .thoughtLevel && !$0.isBoolean }?.shownEffortName
+    }
+    if case .turnEnd(let end)? = entries.last(where: { if case .turnEnd = $0 { true } else { false } }) {
+      durationMs = end.durationMs
+      cancelled = end.stopReason == .cancelled
+    }
     ask = PendingAsk.latest(in: entries)
     if whole {
       tools = entries.count { if case .tool = $0 { true } else { false } }
@@ -77,16 +117,28 @@ struct SubSessionDetail {
     }
     for entry in entries.reversed() {
       if result == nil, case .agent(let reply) = entry, !reply.markdown.isEmpty { result = reply.markdown }
-      if plan == nil, case .plan(let found) = entry { plan = found }
     }
+    plan = TurnPlan.ofLatestTurn(entries)
   }
 }
 
-/// The details of the sub-sessions a page or a card shows, each read again once its summary changes.
+/// The details of the sub-sessions a page or a card shows, each read again once its summary changes,
+/// a few at a time.
 @Observable
 final class SubSessionDetails {
   private(set) var details: [String: SubSessionDetail] = [:]
+  /// What names the models of the sessions that sub-agents work for, by session.
+  private(set) var menus: [String: ModelMenus] = [:]
   @ObservationIgnored private var readAt: [String: String] = [:]
+  @ObservationIgnored private var lastRead: [String: Date] = [:]
+  @ObservationIgnored private var reading: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var menusReading: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var active = 0
+  @ObservationIgnored private var queue: [CheckedContinuation<Void, Never>] = []
+  private static let atOnce = 4
+  private static let kept = 200
+  /// How long a running one's thread is left alone after a read, however often its summary changes.
+  private static let pause: TimeInterval = 2
 
   subscript(_ id: String) -> SubSessionDetail? { details[id] }
 
@@ -96,20 +148,104 @@ final class SubSessionDetails {
   }
 
   private static func key(_ summary: SessionSummary) -> String {
-    "\(summary.id)/\(summary.updatedAt)/\(summary.status.rawValue)/\(summary.permissionCount)"
+    "\(stateKey(summary))/\(summary.updatedAt)"
+  }
+
+  private static func stateKey(_ summary: SessionSummary) -> String {
+    "\(summary.id)/\(summary.status.rawValue)/\(summary.permissionCount)"
   }
 
   func refresh(_ host: HostModel, _ summaries: [SessionSummary]) async {
     guard host.state.isConnected else { return }
-    for summary in summaries {
-      let key = Self.key(summary)
-      guard readAt[summary.id] != key, !Task.isCancelled else { continue }
-      guard let snapshot = try? await host.client.snapshot(summary.id),
-        let thread = try? ThreadState(snapshot: snapshot)
-      else { continue }
-      readAt[summary.id] = key
-      details[summary.id] = SubSessionDetail(thread: thread, whole: snapshot.older == nil)
+    await withTaskGroup(of: Void.self) { group in
+      for summary in summaries { group.addTask { await self.read(host, summary) } }
     }
+  }
+
+  private func read(_ host: HostModel, _ summary: SessionSummary) async {
+    let key = Self.key(summary)
+    while readAt[summary.id] != key, !Task.isCancelled {
+      if let other = reading[summary.id] {
+        await other.value
+        continue
+      }
+      if let last = lastRead[summary.id], readAt[summary.id]?.hasPrefix(Self.stateKey(summary) + "/") == true {
+        let left = Self.pause - Date.now.timeIntervalSince(last)
+        if left > 0 {
+          try? await Task.sleep(for: .seconds(left))
+          continue
+        }
+      }
+      await fetch(host, summary, key)
+      break
+    }
+    // An agent may write down the effort a moment after its reply, which changes nothing the
+    // summary says, so what is still missing is looked for once more.
+    guard let detail = details[summary.id], summary.origin == .subagent, detail.model != nil, detail.effort == nil,
+      host.clock.local(summary.updatedAt) / 1000 > Date.now.timeIntervalSince1970 - 30
+    else { return }
+    try? await Task.sleep(for: .seconds(Self.pause))
+    guard !Task.isCancelled, reading[summary.id] == nil else { return }
+    await fetch(host, summary, key)
+  }
+
+  /// Finishes also when the row that asked has gone, so one that changes often is still read.
+  private func fetch(_ host: HostModel, _ summary: SessionSummary, _ key: String) async {
+    let id = summary.id
+    let task = Task {
+      await turn()
+      defer { finish() }
+      guard let snapshot = try? await host.client.snapshot(id), let thread = try? ThreadState(snapshot: snapshot)
+      else { return }
+      var above: ModelMenus?
+      if summary.origin == .subagent, let parent = host.session(aboveSubagent: id) {
+        await readMenus(host, of: parent)
+        above = host.modelMenus(of: parent)
+      }
+      if details[id] == nil, details.count >= Self.kept, let oldest = lastRead.min(by: { $0.value < $1.value })?.key {
+        details[oldest] = nil
+        readAt[oldest] = nil
+        lastRead[oldest] = nil
+      }
+      readAt[id] = key
+      lastRead[id] = .now
+      details[id] = SubSessionDetail(
+        thread: thread, whole: snapshot.older == nil, above: above, host: host)
+    }
+    reading[id] = task
+    await task.value
+    reading[id] = nil
+  }
+
+  /// Reads what names the models of the session a sub-agent works for, from its thread here when
+  /// there is one.
+  func readMenus(_ host: HostModel, of id: String) async {
+    if let own = host.loadedThread(id)?.session, !own.config.isEmpty {
+      let own = ModelMenus(config: own.config, provider: own.provider)
+      if menus[id] != own { menus[id] = own }
+      return
+    }
+    guard menus[id]?.config.isEmpty != false, host.state.isConnected else { return }
+    if let other = menusReading[id] { return await other.value }
+    let task = Task {
+      let read = try? await host.client.modelMenus(id)
+      if menus[id] == nil || read != nil { menus[id] = read ?? ModelMenus(config: []) }
+    }
+    menusReading[id] = task
+    await task.value
+    menusReading[id] = nil
+  }
+
+  private func turn() async {
+    if active < Self.atOnce {
+      active += 1
+    } else {
+      await withCheckedContinuation { queue.append($0) }
+    }
+  }
+
+  private func finish() {
+    if queue.isEmpty { active -= 1 } else { queue.removeFirst().resume() }
   }
 
   /// Hides a request answered here at once; the session's next summary says what still waits.
@@ -137,9 +273,15 @@ extension PendingAsk {
   func line(_ host: HostModel, _ summary: SessionSummary) -> Text {
     switch self {
     case .tool(let tool) where plainTool != nil:
-      let subject = Text(verbatim: Self.subject(tool, projectPath: summary.projectPath))
-        .font(Typography.mono(14, relativeTo: .subheadline))
-      return tool.kind == .execute ? Text("Run \(subject)?") : Text("\(Text(tool.permissionTitle)) \(subject)")
+      let request = AskedSubject(tool, folder: summary.projectPath)
+      guard let preview = request.preview else {
+        return Text(verbatim: request.kind == .input ? tool.title : request.missingWords)
+      }
+      let subject = Text(verbatim: preview).font(Typography.mono(14, relativeTo: .subheadline))
+      return tool.kind == .execute
+        ? Text("Run \(subject)?")
+        : request.kind == .input && tool.toolKind != .search
+          ? Text("\(Text(verbatim: tool.title)) \(subject)") : Text("\(Text(tool.permissionTitle)) \(subject)")
     case .tool(let tool):
       if let question = tool.permission?.questions?.first?.question { return Text(question) }
       if tool.permission?.plan != nil { return Text("Plan ready") }
@@ -167,14 +309,6 @@ extension PendingAsk {
     }
   }
 
-  /// The command it runs, or the file it touches, named within the project.
-  private static func subject(_ tool: ToolEntry, projectPath: String) -> String {
-    if tool.kind != .execute, let path = tool.locations.first?.path {
-      let root = projectPath.hasSuffix("/") ? projectPath : projectPath + "/"
-      return path.hasPrefix(root) ? String(path.dropFirst(root.count)) : path
-    }
-    return tool.rawInput ?? tool.title
-  }
 }
 
 /// Answers a plain permission of a session that is not the one on screen, as Home does; `failed`
@@ -194,6 +328,7 @@ func answerElsewhere(
     do {
       try await host.client.respondToPermission(sessionId, requestId: requestId, optionId: option.id)
     } catch let error as HostRequestError where error.answeredAlready || error.code == "not_found" {
+      host.requestsMayDiffer(sessionId)
     } catch {
       failed()
       host.actionError = host.words(for: error)
@@ -321,22 +456,30 @@ struct StartedSessionCard: View {
       HStack(alignment: .firstTextBaseline, spacing: 7) {
         Image(icon: ask.icon).font(Typography.icon(15)).foregroundStyle(.secondary)
           .accessibilityHidden(true)
-        ask.line(host, summary).threadFont(14.5, relativeTo: .subheadline).foregroundStyle(Palette.ink).lineLimit(2)
+        ask.line(host, summary).threadFont(14.5, relativeTo: .subheadline).foregroundStyle(Palette.ink)
+          .lineLimit(allowable(summary, ask) ? nil : 2)
       }
       HStack(spacing: 7) {
         if let tool = ask.plainTool {
           Button {
             answer(summary, tool, allow: false)
           } label: {
-            AnswerLabel(title: Text("Deny"), icon: .close, color: Palette.dangerStrong)
+            AnswerLabel(title: Text("Deny"), icon: .close)
           }
-          .buttonStyle(RequestButtonStyle(fill: true))
-          Button {
-            answer(summary, tool, allow: true)
-          } label: {
-            AnswerLabel(title: Text("Allow once"), icon: .check)
+          .buttonStyle(RequestButtonStyle(kind: .deny, fill: true))
+          if allowable(summary, ask) {
+            Button {
+              answer(summary, tool, allow: true)
+            } label: {
+              AnswerLabel(title: Text("Allow once"), icon: .check)
+            }
+            .buttonStyle(RequestButtonStyle(kind: .allow, fill: true))
+          } else {
+            Button(action: open) {
+              AnswerLabel(title: Text("Open request"), icon: .external)
+            }
+            .buttonStyle(RequestButtonStyle(primary: true, fill: true))
           }
-          .buttonStyle(RequestButtonStyle(primary: true, fill: true))
         } else {
           Button(action: open) {
             AnswerLabel(title: Text("Answer"), icon: .message)
@@ -347,6 +490,11 @@ struct StartedSessionCard: View {
       .disabled(!host.state.isConnected)
     }
     .padding(10)
+  }
+
+  /// Whether the card's line says all it would allow; else the request is opened to be allowed.
+  private func allowable(_ summary: SessionSummary, _ ask: PendingAsk) -> Bool {
+    ask.plainTool.map { AskedSubject($0, folder: summary.projectPath).isWholeInLine } == true
   }
 
   private func answer(_ summary: SessionSummary, _ tool: ToolEntry, allow: Bool) {

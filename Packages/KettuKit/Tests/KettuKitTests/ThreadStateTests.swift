@@ -260,6 +260,43 @@ private func markdown(_ state: ThreadState, _ id: String) -> String? {
   }
 }
 
+@Suite struct QuestionsWithoutAnAnswer {
+  private let open: JSONObject = [
+    "kind": "tool", "id": "q:1", "title": "Ask", "toolKind": "other", "status": "in_progress", "content": [],
+    "locations": [], "question": "\nWhich format?\n1. ISO 8601",
+    "permission": ["requestId": "r1", "options": [["id": "a", "name": "ISO 8601", "kind": "allow_once"]]],
+    "permissionResult": nil,
+  ]
+
+  private func ended(_ changes: JSONObject) throws -> ToolEntry {
+    var thread = try state([open])
+    try thread.apply([.entryUpdate(id: "q:1", changes: changes)])
+    guard case .tool(let tool) = thread.byId["q:1"] else { throw UnknownEntryError(entryId: "q:1") }
+    return tool
+  }
+
+  @Test(arguments: [("cancelled", QuestionEnd.cancelled), ("interrupted", .interrupted), ("replaced", .replaced)])
+  func readsWhyAQuestionEnded(_ word: String, _ end: QuestionEnd) throws {
+    let tool = try ended(["permission": nil, "permissionResult": "withdrawn", "questionEnd": .string(word)])
+    #expect(tool.permission == nil)
+    #expect(tool.unanswered == end)
+    #expect(tool.askedLine == "Which format?")
+  }
+
+  @Test func anUnknownOrMissingReasonIsNone() throws {
+    #expect(try ended(["permission": nil, "permissionResult": "withdrawn", "questionEnd": "later"]).unanswered == nil)
+    #expect(try ended(["permission": nil, "permissionResult": "withdrawn", "questionEnd": nil]).unanswered == nil)
+    #expect(try ended(["permission": nil, "permissionResult": "cancelled"]).unanswered == nil)
+  }
+
+  @Test func anAnswerIsNeverShownAsUnanswered() throws {
+    let tool = try ended([
+      "permission": nil, "permissionResult": ["optionId": "a", "kind": "allow_once"], "questionEnd": "replaced",
+    ])
+    #expect(tool.unanswered == nil)
+  }
+}
+
 @Suite struct Wire {
   @Test func decodesABatchAsTheHostWritesIt() throws {
     let json = """
@@ -780,5 +817,101 @@ private func markdown(_ state: ThreadState, _ id: String) -> String? {
 
     #expect(explicitOffOverDefaultOn.booleanValue == false)
     #expect(explicitOffOverDefaultOn.isBooleanOn == false)
+  }
+
+  private func select(_ id: String, _ category: ConfigOption.Category, _ value: String, of values: [String])
+    -> ConfigOption
+  {
+    ConfigOption(
+      id: id, name: id, description: nil, category: category, type: "select", value: .string(value),
+      choices: values.map { ConfigOption.Choice(value: $0, name: $0) }, idleOnly: nil)
+  }
+
+  @Test func showsTheAgentsOwnEffortOverTheOneLastSeen() {
+    let config = [
+      select("model", .model, "opus", of: ["default", "sonnet"]),
+      select("effort", .thoughtLevel, "high", of: ["low", "high", "max"]),
+    ]
+    let levels = [
+      "opus": select("effort", .thoughtLevel, "max", of: ["low", "high", "max"]),
+      "sonnet": select("effort", .thoughtLevel, "medium", of: ["low", "medium"]),
+    ]
+    func effort(_ picks: [String: ConfigValue], noLevels: [String] = []) -> ConfigOption? {
+      config.showing(picks: picks, levels: levels, noLevels: noLevels).first { $0.id == "effort" }
+    }
+
+    // The agent took "high"; what its model was last seen at does not bring "max" back.
+    #expect(effort([:])?.stringValue == "high")
+    #expect(effort([:], noLevels: ["opus"])?.stringValue == "high")
+    #expect(effort(["effort": .string("low")])?.stringValue == "low")
+    #expect(config.showing(picks: [:], levels: levels).startValues(picks: [:])["effort"] == .string("high"))
+
+    // Another model shows the levels it was last seen with until the agent answers for it.
+    #expect(effort(["model": .string("sonnet")])?.choices?.map(\.value) == ["low", "medium"])
+    #expect(effort(["model": .string("sonnet")])?.stringValue == "medium")
+    #expect(effort(["model": .string("sonnet")], noLevels: ["sonnet"]) == nil)
+  }
+
+  @Test func takesAnEffortOnlyTheProvidersModelOffers() {
+    let config = [
+      select("model", .model, "opus", of: ["opus"]),
+      select("effort", .thoughtLevel, "max", of: ["low", "high", "max"]),
+    ]
+    let provider = HostModelProvider(
+      id: "gateway", name: "Gateway",
+      models: [
+        ProviderModel(
+          id: "sol", reasoning: true, reasoningLevels: ["low", "medium", "high"], enabled: true, source: .synced),
+        ProviderModel(id: "plain", reasoning: false, enabled: true, source: .synced),
+      ])
+    func served(_ model: String, picks: [String: ConfigValue]) -> [ConfigOption] {
+      config.served(
+        by: SessionProviderView(providerId: "gateway", model: model, protocol: .anthropic), agentId: "claude-code",
+        record: provider, levels: nil, picks: picks)
+    }
+
+    let picks: [String: ConfigValue] = ["effort": .string("medium")]
+    #expect(served("sol", picks: picks).startValues(picks: picks)["effort"] == .string("medium"))
+    #expect(served("sol", picks: [:]).first { $0.id == "effort" }?.stringValue == "high")
+    // Also before the agent's own options are known.
+    let alone = [ConfigOption]().served(
+      by: SessionProviderView(providerId: "gateway", model: "sol", protocol: .anthropic), agentId: "claude-code",
+      record: provider, levels: nil, picks: picks)
+    #expect(alone.map(\.stringValue) == ["medium"])
+    #expect(!served("plain", picks: picks).contains { $0.category == .thoughtLevel })
+    #expect(config.served(by: nil, agentId: "claude-code", record: nil, levels: nil, picks: picks) == config)
+
+    // A session that reported its options on the provider's model shows those.
+    func reported(on model: String, _ options: [ConfigOption]) -> [ConfigOption] {
+      options.served(
+        by: SessionProviderView(providerId: "gateway", model: "sol", protocol: .anthropic), agentId: "claude-code",
+        record: provider, levels: nil, picks: picks,
+        reportedOn: SessionProviderView(providerId: "gateway", model: model))
+    }
+    #expect(reported(on: "sol", config) == config)
+    #expect(reported(on: "sol", []).map(\.stringValue) == ["medium"])
+    // Another model was picked and the host has not answered yet.
+    #expect(reported(on: "plain", config).first { $0.id == "effort" }?.stringValue == "medium")
+  }
+
+  @Test func readsTheLevelsOfARelaysClaudeModelFromItsName() {
+    let all = ["low", "medium", "high", "xhigh", "max"]
+    let usual = ["low", "medium", "high", "max"]
+    func levels(_ id: String, _ listed: [String]? = nil) -> [String] {
+      AgentProviderRouting.effortLevels(
+        for: "claude-code", model: ProviderModel(id: id, reasoningLevels: listed, enabled: true, source: .synced))
+    }
+    for id in [
+      "claude-opus-5-6", "anthropic/claude-sonnet-5.6", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-4-7",
+    ] {
+      #expect(levels(id) == all, "\(id)")
+    }
+    for id in [
+      "claude-opus-4-6", "claude-haiku-4-5-20251001", "claude-sonnet-4-20250514", "claude-3-5-sonnet-20241022", "sol",
+    ] {
+      #expect(levels(id) == usual, "\(id)")
+    }
+    // What the provider lists goes first.
+    #expect(levels("claude-opus-5-6", ["low", "high"]) == ["low", "high"])
   }
 }

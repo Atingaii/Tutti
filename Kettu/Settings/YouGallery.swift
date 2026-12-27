@@ -127,7 +127,7 @@
 
     // MARK: Fixtures
 
-    private static func account() -> SignedInAccount? {
+    static func account() -> SignedInAccount? {
       let plan = try? JSONDecoder().decode(
         AccountPlan.self, from: Data(#"{"id":"free","name":"Free","maxDevices":5,"storageBytes":1073741824}"#.utf8))
       let usage = try? JSONDecoder().decode(
@@ -137,7 +137,7 @@
         subscription: "free", plan: plan, usage: usage)
     }
 
-    private static func clients(_ now: Date) -> [AccountClient] {
+    static func clients(_ now: Date) -> [AccountClient] {
       let day: TimeInterval = 86_400
       let eighth = Calendar.current.date(byAdding: .day, value: -15, to: now) ?? now
       return [
@@ -203,6 +203,7 @@
       return [
         "routines.list": ["routines": star ? .array(routines) : [], "problem": nil],
         "star.state": ["gh": .bool(star), "starred": false],
+        "themes.get": themes,
         "agents.draftReport": [
           "draft":
             "I allowed `pnpm test` from the notification, but the session kept showing the request until I opened it again. I expected the thread to carry on right away.",
@@ -210,6 +211,52 @@
         ],
       ]
     }
+
+    /// Two installed themes: a light one with options to adjust, and one that is dark only.
+    private static let themes: JSONValue = {
+      let choice = { (value: String, label: String, swatch: String) -> JSONValue in
+        [
+          "value": .string(value), "label": .string(label), "swatch": .string(swatch),
+          "patch": ["light": ["colors": ["attention": .string(swatch)]]],
+        ]
+      }
+      let paper: JSONValue = [
+        "kettuTheme": 2, "name": "Paper", "author": "Kettu", "version": "1.0.0",
+        "light": ["colors": ["bg-app": "#f7f1e6", "attention": "#b4622a", "text-primary": "#3b3026"]],
+        "dark": ["colors": ["bg-app": "#231e18", "attention": "#d98a4e", "text-primary": "#f3ead9"]],
+        "tokens": ["radius-md": "8px"],
+        "options": [
+          [
+            "id": "accent", "type": "choice", "label": "Accent", "default": "clay",
+            "choices": .array([
+              choice("clay", "Clay", "#b4622a"), choice("blue", "Blue", "#0a66e8"), choice("green", "Green", "#1f8f5a"),
+              choice("violet", "Violet", "#7c4dff"),
+            ]),
+          ],
+          [
+            "id": "corners", "type": "range", "label": "Corner radius", "default": 8, "min": 0, "max": 16, "step": 2,
+            "unit": "px", "target": "tokens.radius-card",
+          ],
+          [
+            "id": "rounded", "type": "toggle", "label": "Rounder messages", "default": false,
+            "whenTrue": ["tokens": ["radius-md": "14px"]],
+          ],
+          [
+            "id": "glass", "type": "range", "label": "Window opacity", "default": 0.9, "min": 0.5, "max": 1.0,
+            "step": 0.05, "target": "window.opacity",
+          ],
+        ],
+      ]
+      let night: JSONValue = [
+        "kettuTheme": 1, "name": "Night harbor", "author": "Kettu", "version": "1.0.0",
+        "dark": ["colors": ["bg-app": "#141821", "attention": "#7b9cff", "text-primary": "#e8ecf5"]],
+      ]
+      return [
+        "installed": [
+          ["id": "paper", "theme": paper, "assets": []], ["id": "night-harbor", "theme": night, "assets": []],
+        ], "failed": [], "failedPlugins": [],
+      ]
+    }()
 
     // MARK: The channel
 

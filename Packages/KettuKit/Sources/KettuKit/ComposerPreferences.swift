@@ -32,6 +32,14 @@ public enum ComposerPreferences {
   /// UserDefaults key for what sending does while a turn is running.
   public static let runningSendModeKey = RunningSendMode.storageKey
 
+  /// UserDefaults key for whether a message started on an expired prompt cache brings a reminder
+  /// (on by default).
+  public static let cacheExpiryNoticeKey = "promptCacheExpiryNotice"
+
+  /// UserDefaults key for whether a sharp drop in prompt cache hits is told after a turn (off by
+  /// default).
+  public static let cacheDropNoticeKey = "promptCacheDropNotice"
+
   /// Reads whether Return-to-send is enabled on this device (defaults to `false`).
   public static func returnToSend(in defaults: UserDefaults = .standard) -> Bool {
     defaults.bool(forKey: returnToSendKey)

@@ -383,30 +383,6 @@ extension MenuButton where Trail == EmptyView {
   }
 }
 
-/// A menu level's first row, which goes back to the level before.
-struct MenuBack: View {
-  let title: Text
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: 11) {
-        Image(icon: .back)
-          .font(Typography.icon(16))
-          .foregroundStyle(Palette.iconInk)
-          .frame(width: Typography.iconSpace(20))
-        title.font(Typography.body.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
-        Spacer(minLength: 0)
-      }
-      .padding(.horizontal, 12)
-      .frame(minHeight: 42)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(Text("Back"))
-  }
-}
-
 /// A quiet line at the foot of a `MenuCard`.
 struct MenuFoot: View {
   let text: Text
@@ -427,22 +403,5 @@ struct MenuFoot: View {
 struct MenuRule: View {
   var body: some View {
     Rectangle().fill(Palette.line).frame(height: 0.5).padding(.vertical, 6).padding(.horizontal, 12)
-  }
-}
-
-/// A group's gray title in a `MenuCard` (`.mhead`).
-struct MenuHead: View {
-  let text: Text
-
-  var body: some View {
-    text
-      .font(Typography.scaled(12.5, .medium, relativeTo: .caption))
-      .foregroundStyle(Palette.ink3)
-      .lineLimit(1)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 12)
-      .padding(.top, 8)
-      .padding(.bottom, 4)
-      .accessibilityAddTraits(.isHeader)
   }
 }

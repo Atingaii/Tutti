@@ -191,6 +191,32 @@ struct BotTypesV2Tests {
     #expect(failedStep.stuckStep?.step.kind == .ci)
   }
 
+  @Test("What a Bot's chat offers follows whether it is the main, a channel's, archived or the only empty one")
+  func botChatChoices() {
+    let main = BotChat(id: "main", kind: .main, sessionId: "s-main", updatedAt: 1)
+    let other = BotChat(id: "c-1", kind: .user, sessionId: "s-1", updatedAt: 2)
+    let empty = BotChat(id: "c-2", kind: .user, updatedAt: 3)
+    let channel = BotChat(
+      id: "c-3", kind: .channel, sessionId: "s-3", updatedAt: 4,
+      channel: BotChatChannel(channelKey: "telegram", chatId: "1"))
+    let away = BotChat(id: "c-4", kind: .user, sessionId: "s-4", archived: true, updatedAt: 5)
+    let bot = BotView(
+      id: "b1", name: "Dev", handle: "dev", mainSessionId: "s-main", defaultChatId: "main",
+      chats: [main, other, empty, channel, away])
+    func offers(_ chat: BotChat) -> BotChatChoices { bot.choices(for: chat, sessionId: chat.sessionId) }
+
+    #expect(offers(main) == BotChatChoices(rename: true, archive: true, delete: true))
+    #expect(offers(other) == BotChatChoices(rename: true, makeMain: true, archive: true, delete: true))
+    #expect(offers(empty) == BotChatChoices(rename: true, makeMain: true, archive: true, delete: true))
+    #expect(offers(channel) == BotChatChoices(rename: true, archive: true, delete: true))
+    #expect(offers(away) == BotChatChoices(rename: true, delete: true))
+
+    // The only open chat offers nothing until something was said in it.
+    let sole = BotView(id: "b1", name: "Dev", handle: "dev", defaultChatId: "c-2", chats: [empty, away])
+    #expect(sole.choices(for: empty, sessionId: nil) == BotChatChoices())
+    #expect(sole.choices(for: empty, sessionId: "s-2") == BotChatChoices(rename: true, archive: true, delete: true))
+  }
+
   @Test func resolvesDynamicDefaultChatAndExcludesChannelChats() throws {
     let channelChat = BotChat(
       id: "c-tg", kind: .channel, sessionId: "s-tg", title: "Telegram DM", archived: false,
@@ -242,6 +268,102 @@ struct BotTypesV2Tests {
     #expect(allArchivedBot.allChats.first?.archived == false)
     #expect(allArchivedBot.allChats.first?.sessionId == nil)
     #expect(allArchivedBot.allChats.first?.id != "main")
+
+    // Stale `mainSessionId` pointing to an archived chat must not leak onto blank or newly created chats.
+    let staleArchivedMainBot = BotView(
+      id: "b1", name: "Dev", handle: "dev",
+      mainSessionId: "s-old",
+      chats: [archivedOld]
+    )
+    #expect(staleArchivedMainBot.defaultChat?.archived == false)
+    #expect(staleArchivedMainBot.defaultChat?.sessionId == nil)
+    #expect(staleArchivedMainBot.allChats.first?.archived == false)
+    #expect(staleArchivedMainBot.allChats.first?.sessionId == nil)
+
+    let archivedWithEmptyUser = BotView(
+      id: "b1", name: "Dev", handle: "dev",
+      mainSessionId: "s-old",
+      chats: [
+        archivedOld,
+        BotChat(id: "c-empty", kind: .user, sessionId: nil, title: "", archived: false, createdAt: 10, updatedAt: 10),
+      ]
+    )
+    #expect(archivedWithEmptyUser.defaultChat?.id == "c-empty")
+    #expect(archivedWithEmptyUser.defaultChat?.sessionId == nil)
+    #expect(archivedWithEmptyUser.allChats.count == 2)
+    #expect(archivedWithEmptyUser.allChats.first?.id == "c-empty")
+    #expect(archivedWithEmptyUser.allChats.first?.sessionId == nil)
+  }
+
+  @Test func resolvesBotChatTitlesByPriority() throws {
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+
+    // Manually renamed main chat decodes titleManuallySet and shows its custom title.
+    let renamedMain = try decoder.decode(
+      BotChat.self,
+      from: Data(#"{"id":"main","kind":"main","sessionId":"s-1","title":"  Sprint 4  ","titleManuallySet":true}"#.utf8)
+    )
+    #expect(renamedMain.titleManuallySet == true)
+    #expect(renamedMain.resolvedTitle(summaryTitle: "Old title", isDefault: true) == "Sprint 4")
+    let roundTrippedMain = try decoder.decode(BotChat.self, from: try encoder.encode(renamedMain))
+    #expect(roundTrippedMain.titleManuallySet == true)
+
+    // Un-renamed default main chat with auto-generated title resolves to nil so UI shows "Main chat".
+    let autoTitledMain = try decoder.decode(
+      BotChat.self,
+      from: Data(#"{"id":"main","kind":"main","sessionId":"s-1","title":"First message auto title"}"#.utf8)
+    )
+    #expect(autoTitledMain.titleManuallySet == nil)
+    #expect(autoTitledMain.resolvedTitle(summaryTitle: "First message auto title", isDefault: true) == nil)
+    // Once archived or no longer default, its auto-title can still identify it in Archived chats.
+    #expect(
+      autoTitledMain.resolvedTitle(summaryTitle: "First message auto title", isDefault: false)
+        == "First message auto title")
+
+    // A promoted user chat follows the same default-chat rule.
+    let promotedAuto = BotChat(id: "c-promoted", kind: .user, sessionId: "s-p", title: "Auto topic")
+    #expect(promotedAuto.resolvedTitle(summaryTitle: "Auto topic", isDefault: true) == nil)
+    let promotedManual = BotChat(
+      id: "c-promoted", kind: .user, sessionId: "s-p", title: "Release thread", titleManuallySet: true)
+    #expect(promotedManual.resolvedTitle(summaryTitle: "Old", isDefault: true) == "Release thread")
+
+    let unnamedMain = BotChat(id: "main", kind: .main, sessionId: "s-1", title: "")
+    #expect(unnamedMain.resolvedTitle(summaryTitle: nil, isDefault: true) == nil)
+    #expect(unnamedMain.resolvedTitle(summaryTitle: "   ", isDefault: true) == nil)
+
+    // Manually renamed channel chat shows its custom title over channel.chatTitle.
+    let renamedChannel = try decoder.decode(
+      BotChat.self,
+      from: Data(
+        #"{"id":"c-tg","kind":"channel","sessionId":"s-tg","title":"Release sync","titleManuallySet":true,"channel":{"channelKey":"telegram","chatId":"42","chatTitle":"Dev Group"}}"#
+          .utf8
+      )
+    )
+    #expect(renamedChannel.resolvedTitle(summaryTitle: "Summary title") == "Release sync")
+
+    // Un-renamed channel chat keeps channel.chatTitle even when chat.title or summary.title is populated.
+    let unnamedChannel = try decoder.decode(
+      BotChat.self,
+      from: Data(
+        #"{"id":"c-tg","kind":"channel","sessionId":"s-tg","title":"Old fallback","channel":{"channelKey":"telegram","chatId":"42","chatTitle":"  Sam  ","direct":true}}"#
+          .utf8
+      )
+    )
+    #expect(unnamedChannel.resolvedTitle(summaryTitle: nil) == "Sam")
+    #expect(unnamedChannel.resolvedTitle(summaryTitle: "First message") == "Sam")
+
+    // Un-renamed channel DM without channel.chatTitle falls back to chat.title, then summaryTitle.
+    let dmChannel = BotChat(
+      id: "c-dm", kind: .channel, sessionId: "s-dm", title: "Telegram DM",
+      channel: BotChatChannel(channelKey: "telegram", chatId: "99", chatTitle: nil, direct: true))
+    #expect(dmChannel.resolvedTitle(summaryTitle: "Hello") == "Telegram DM")
+
+    let summaryOnly = BotChat(id: "c-user", kind: .user, sessionId: "s-2", title: "  ")
+    #expect(summaryOnly.resolvedTitle(summaryTitle: "  Draft notes  ") == "Draft notes")
+
+    let empty = BotChat(id: "c-empty", kind: .user, sessionId: nil, title: "")
+    #expect(empty.resolvedTitle(summaryTitle: nil) == nil)
   }
 
   @Test func validatesNativePermissionModesAgainstEntryCeilingsAndEncodesStartMode() throws {
@@ -314,7 +436,17 @@ struct BotTypesV2Tests {
     #expect(synthetic.status == .pending)
     #expect(synthetic.locations.first?.path == "apps/android/LynkTheme.kt")
     #expect(synthetic.rawInput == "LynkTheme.kt")
-    #expect(synthetic.description == "First write outside grant")
+    // Why it came to the Bot's chat is a reason to ask, not the agent's words about the call.
+    #expect(synthetic.description == nil)
+    #expect(synthetic.permission?.reason == "First write outside grant")
+    let subject = AskedSubject(synthetic)
+    #expect(subject.reason == "First write outside grant")
+    #expect(subject.agentWords.isEmpty)
+    var explained = work
+    explained.permission?.reason = "It writes a file"
+    #expect(AskedSubject(explained.syntheticToolEntry).reason == "It writes a file\nFirst write outside grant")
+    explained.permission?.reason = explained.reason
+    #expect(AskedSubject(explained.syntheticToolEntry).reason == "First write outside grant")
     #expect(synthetic.permission?.requestId == "perm-1")
     #expect(synthetic.planVersion == 1)
 

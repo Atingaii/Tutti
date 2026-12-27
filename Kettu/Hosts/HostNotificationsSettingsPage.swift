@@ -26,7 +26,7 @@ struct HostNotificationsSettingsPage: View {
           FormFootnoteMark {
             if !state.signedIn {
               Text(
-                "\(host.displayName) isn't signed in to a Kettu account, so it can't send notifications. Sign in on \(host.displayName) in Settings › Account."
+                "\(host.displayName) isn't signed in to a Tutti account, so it can't send notifications. Sign in on \(host.displayName) in Settings › Account."
               )
               .foregroundStyle(Palette.att)
             } else if !host.state.isConnected {
@@ -113,7 +113,7 @@ struct HostNotificationsSettingsPage: View {
 
   private var unavailable: String {
     if host.state == .connected && !host.features.contains(Push.feature) {
-      return String(localized: "Update Kettu on \(host.info.name) to get notifications from it.")
+      return String(localized: "Update Tutti on \(host.info.name) to get notifications from it.")
     }
     return String(localized: "Connect to \(host.info.name) to choose what it sends this \(UIDevice.current.model).")
   }

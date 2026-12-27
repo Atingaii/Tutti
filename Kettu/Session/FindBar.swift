@@ -9,6 +9,8 @@ final class SessionFinder {
   /// The match shown, counted from the newest.
   var index = 0
   private(set) var capped = false
+  /// The computer's find failed, so only the loaded messages were searched.
+  private(set) var loadedOnly = false
   /// Each match's position in the thread, from the host.
   @ObservationIgnored private var positions: [String: Int] = [:]
 
@@ -21,17 +23,24 @@ final class SessionFinder {
     let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard words.count >= 2 else {
       matches = []
+      loadedOnly = false
       return
     }
     try? await Task.sleep(for: .milliseconds(250))
     guard !Task.isCancelled else { return }
     do {
       let found = try await model.host.client.find(model.id, query: words)
+      guard !Task.isCancelled else { return }
       var seen = Set<String>()
       matches = found.matches.map(\.entryId).filter { seen.insert($0).inserted }
       positions = Dictionary(found.matches.map { ($0.entryId, $0.pos) }, uniquingKeysWith: { first, _ in first })
       capped = found.capped
+      loadedOnly = false
     } catch {
+      // Typing on gives this search up, which is not a failure.
+      guard !Task.isCancelled else { return }
+      // A computer without find is searched here as a matter of course.
+      loadedOnly = (error as? HostRequestError)?.unknownMethod != true
       matches = Self.loaded(model.entries, words)
       positions = [:]
       capped = false
@@ -44,8 +53,8 @@ final class SessionFinder {
     return entries.compactMap { entry in
       let text: String
       switch entry {
-      case .user(let user): text = user.content.plainText
-      case .agent(let agent): text = agent.markdown
+      case .user(let user): text = SessionMentions.visibleText(user.content.plainText)
+      case .agent(let agent): text = ReplyCard.plain(agent.markdown)
       default: return nil
       }
       let lower = text.lowercased()
@@ -62,6 +71,22 @@ struct FindBar: View {
   @FocusState private var focused: Bool
 
   var body: some View {
+    VStack(spacing: 6) {
+      bar
+      if finder.loadedOnly, finder.query.trimmingCharacters(in: .whitespaces).count >= 2 {
+        Text("Only loaded messages were searched.")
+          .font(Typography.facts)
+          .foregroundStyle(Palette.ink2)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 6)
+          .kettuGlass(in: Capsule())
+          .padding(.horizontal, 16)
+      }
+    }
+    .onAppear { focused = true }
+  }
+
+  private var bar: some View {
     HStack(spacing: 8) {
       Image(icon: .search).font(Typography.icon(16)).foregroundStyle(Palette.ink3)
       TextField("Find in session", text: $finder.query)
@@ -87,9 +112,10 @@ struct FindBar: View {
     .padding(.leading, 12)
     .padding(.trailing, 6)
     .frame(height: 40)
+    // Glass alone lets the thread's words show through between those typed here.
+    .background(Palette.card.opacity(0.84), in: Capsule())
     .kettuGlass(in: Capsule())
     .padding(.horizontal, 16)
-    .onAppear { focused = true }
   }
 
   private func step(_ by: Int) {

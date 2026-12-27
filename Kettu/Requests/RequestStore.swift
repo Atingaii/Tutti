@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 /// The requests waiting for the user on every paired computer, whatever the computer scope: what
-/// the bar over the tab bar and its sheet show, and what Home counts. Kept once for the whole app,
+/// the bar over the tab bar and its drawer show, and what Home counts. Kept once for the whole app,
 /// so every tab root reads the same ones.
 @Observable
 final class RequestStore {
@@ -13,20 +13,19 @@ final class RequestStore {
   let views = TaskViews()
   /// Every computer's routines, for their runs that wait: a run's session is listed nowhere else.
   let routines = RoutinesStore()
-  /// The sheet that answers them is open.
+  /// The drawer that answers them is open.
   var sheet = false
-  /// Optional target item id to open the sheet on (e.g. tapped from Overview Inbox).
-  var initialItemId: String?
-  /// Optional Inbox filter applied to the sheet's paging order while opened from Inbox.
-  var sheetFilter: InboxRequestCategory?
-  /// How much room the bar takes at the bottom of a tab root, for what sits above it there.
-  var barHeight: CGFloat = 0
+  /// The toast that says a request answered here was gone, which the drawer over it shows too.
+  var goneNote: UUID?
+  @ObservationIgnored private let shown = Derived<[NeedItem]>()
+  @ObservationIgnored private let digests = Derived<Digest>()
 
-  /// Opens the request sheet, optionally focused on one item and scoped to the active Inbox filter.
-  func openSheet(on itemId: String? = nil, filter: InboxRequestCategory? = nil) {
-    initialItemId = itemId
-    sheetFilter = filter
-    sheet = true
+  /// What the app's frame says of the requests, which most changes to the sessions leave as it is.
+  struct Digest: Equatable {
+    var any = false
+    var tasks = false
+    var runs = false
+    var byComputer: [String: Int] = [:]
   }
 
   /// Every waiting request, newest first: below Home's parents that need the user, waiting Bot
@@ -40,11 +39,24 @@ final class RequestStore {
     }
   }
 
-  /// Items shown by `RequestSheet`, preserving Inbox order and active category filter if set.
-  func sheetItems(in app: AppModel) -> [NeedItem] {
-    let list = items(in: app)
-    guard let filter = sheetFilter, filter != .all else { return list }
-    return list.filter { $0.inboxKind(asks).matches(filter) }
+  /// The same for what stays on screen all the time, such as the bar: the items of every computer,
+  /// kept until one of them changes. A list whose rows go with an animation reads `items`.
+  func standing(in app: AppModel) -> [NeedItem] {
+    shown.value { [weak self, weak app] in
+      guard let self, let app else { return [] }
+      return items(in: app)
+    }
+  }
+
+  func digest(in app: AppModel) -> Digest {
+    digests.value { [weak self, weak app] in
+      guard let self, let app else { return Digest() }
+      let items = standing(in: app)
+      return Digest(
+        any: !items.isEmpty, tasks: !tasks(on: app.hosts).isEmpty,
+        runs: items.contains { if case .run = $0.kind { true } else { false } },
+        byComputer: Dictionary(grouping: items, by: \.host.id).mapValues(\.count))
+    }
   }
 
   private func all(in app: AppModel, on hosts: [HostModel]) -> [NeedItem] {
@@ -100,12 +112,6 @@ final class RequestStore {
     return sessions
   }
 
-  /// Takes the bar's measured room, ignoring the fractions a redraw jitters by.
-  func room(_ height: CGFloat) {
-    let height = GeometrySafety.nonNegativeFinite(height)
-    if abs(height - barHeight) > 0.5 { barHeight = height }
-  }
-
   /// The tasks that wait for the user, whose views say what for.
   func tasks(on hosts: [HostModel]) -> [HomeNode] {
     hosts.flatMap(\.homeGroups.needsYou).filter { $0.isTask && $0.ownWaits }
@@ -113,31 +119,47 @@ final class RequestStore {
 }
 
 extension AppModel {
-  /// A tab's root is in front, with no page pushed over it, where the request bar shows.
-  var tabRootInFront: Bool {
-    if regular { return selection == nil && (paths[.sessions]?.isEmpty ?? true) }
-    return paths[.sessions]?.isEmpty ?? true
+  /// A tab's root is on screen, where the request bar shows: with no page pushed over it on a
+  /// compact width, and in the list on a regular one, whatever is open beside it.
+  var tabRootShows: Bool {
+    regular ? splitShowsTabRoot : paths[.home]?.isEmpty ?? true
   }
+
+  /// No page is open, over the tabs or beside the list.
+  var nothingOpen: Bool { selection == nil && (paths[.home]?.isEmpty ?? true) }
 
   /// Inbox list or detail page is currently in front, so waiting requests stay refreshed.
   var isOverviewInFront: Bool {
-    let top: AppRoute? = (regular && selection != nil) ? nil : paths[.sessions]?.last
+    let top: AppRoute? = (regular && selection != nil) ? nil : paths[.home]?.last
     switch top {
     case .overview, .inboxDetail: return true
     default: return false
     }
   }
 
-  /// Changes whenever the visible route or split selection changes, used to dismiss RequestSheet on navigation.
+  /// Changes whenever the visible route or split selection changes, used to put the drawer away on navigation.
   var navigationMarker: String {
-    let activePath = paths[.sessions] ?? []
+    let activePath = paths[.home] ?? []
     let sel = selection.map { "\($0.hostId)/\($0.sessionId)" } ?? ""
     return "\(section)|\(sel)|\(activePath.count)|\(activePath.last.map { "\($0)" } ?? "")"
   }
 }
 
+/// Where the waiting requests show now.
+private struct RequestPlaces: Equatable {
+  var root: Bool
+  var overview: Bool
+  var drawer: Bool
+
+  /// Whether one came up that did not show before.
+  func addsTo(_ old: Self) -> Bool {
+    (root && !old.root) || (overview && !old.overview) || (drawer && !old.drawer)
+  }
+}
+
 /// Reads the waiting requests while the bar, Overview, or request sheet is on screen, and lets
 /// them be while a session or another page is in front, so they do not hold up what was opened.
+/// They are read again as one of these comes up and as the app comes back to the front.
 /// Routines are followed while Kettu is in front, since their runs start waiting on their own.
 struct RequestReads: ViewModifier {
   @Environment(AppModel.self) private var app
@@ -146,11 +168,15 @@ struct RequestReads: ViewModifier {
   func body(content: Content) -> some View {
     let store = app.requests
     let active = phase == .active
-    let reading = active && (app.tabRootInFront || app.isOverviewInFront || store.sheet)
+    let reading = active && (app.tabRootShows || app.isOverviewInFront || store.sheet)
     let sources = reading ? store.sources(in: app) : []
     let tasks = reading ? store.tasks(on: app.hosts) : []
+    let shows = RequestPlaces(root: app.tabRootShows, overview: app.isOverviewInFront, drawer: store.sheet)
     let connected = active ? app.hosts.filter { $0.state.isConnected } : []
     content
+      .onChange(of: shows) { old, now in
+        if now.addsTo(old) { store.asks.cameUp() }
+      }
       .task(id: reading ? store.asks.key(sources) : nil) {
         if reading { await store.asks.refresh(sources) }
       }

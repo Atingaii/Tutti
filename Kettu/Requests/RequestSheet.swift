@@ -1,13 +1,18 @@
 import KettuKit
 import SwiftUI
 
-/// The requests the bar holds, one page each: who asks and what, answered as in the session's
-/// dock. A sideways swipe or the pager moves between them; answering one goes on to the next, and
-/// the sheet closes once none is left. Open session (or the Bot, for a Bot's work) is at the foot.
-struct RequestSheet: View {
+/// Everything that waits for the user on every computer, one at a time over the page it was opened
+/// from: who asks and where, then the same card and answers as the session itself. The chevron or a
+/// sideways swipe looks at the next without answering this one; answering one brings the next, and
+/// the drawer goes once none is left. At its foot is the way to what does not wait for an answer.
+struct NeedDrawer: View {
   @Environment(AppModel.self) private var app
+  @Environment(\.putAway) private var putAway
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// The request shown, by id; the one at `place` once it has gone.
   @State private var shownId: String?
+  /// The request the user last turned to, by its `answersId`.
+  @State private var chosenId: String?
   /// Where the request shown was, so the one after it takes its place once it is answered.
   @State private var place = 0
   /// Which way the last turn went, for the page's slide.
@@ -15,44 +20,51 @@ struct RequestSheet: View {
 
   var body: some View {
     let store = app.requests
-    let items = store.sheetItems(in: app)
+    let items = store.items(in: app)
     let index = items.firstIndex { $0.id == shownId } ?? min(place, max(items.count - 1, 0))
     let item = items.indices.contains(index) ? items[index] : nil
-    FittedSheet {
-      SheetHeader(title: Text("Needs you")) {
+    let answersId = item.map { $0.answersId(store.view($0)) }
+    VStack(spacing: 0) {
+      DrawerBar(title: items.count > 1 ? Text("\(index + 1) of \(items.count)") : Text("Needs you")) {
         if items.count > 1 {
-          DockPager(index: index, count: items.count) { turn($0, in: items, from: index) }
-            .font(Typography.scaled(15, relativeTo: .subheadline))
+          GlassButton(.chevronRight, label: "Shows the next request") { turn(1, in: items, from: index) }
         }
       }
-    } content: {
+      if let toast = app.toast, toast.id == store.goneNote {
+        Banner(icon: .info) { Text(verbatim: toast.message).fixedSize(horizontal: false, vertical: true) }
+          .padding(.horizontal, 20)
+          .padding(.bottom, 10)
+          .transition(.opacity)
+      }
       VStack(spacing: 0) {
         if let item {
           page(item)
             .id(item.id)
             .transition(
-              .asymmetric(
-                insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
-                removal: .opacity))
+              reduceMotion
+                ? .identity
+                : .asymmetric(
+                  insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+                  removal: .opacity))
         }
       }
-      .padding(.horizontal, 8)
-      .padding(.bottom, 8)
-      .animation(.smooth(duration: 0.3), value: item?.id)
+      .padding(.horizontal, 20)
+      .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: item?.id)
+      .holdsAnswers(
+        answersId, chosen: chosenId,
+        answeredHere: { store.asks.answeredHere(itemId: $0, now: answersId.map { [$0] } ?? []) }
+      ) {
+        item.map { InboxCopy.blockingTitle(for: $0, asks: store.asks, view: store.view($0)) }
+      }
       .simultaneousGesture(swipe(in: items, from: index), including: items.count > 1 ? .all : .subviews)
+      foot
     }
+    .padding(.bottom, 6)
+    .drawerHeight(.fit, fill: Palette.panel)
     .onChange(of: items.map(\.id), initial: true) { _, ids in
       guard !ids.isEmpty else {
-        store.sheet = false
+        putAway()
         return
-      }
-      if let target = store.initialItemId {
-        store.initialItemId = nil
-        if let targetIndex = ids.firstIndex(of: target) {
-          shownId = target
-          place = targetIndex
-          return
-        }
       }
       if let shownId, ids.contains(shownId) {
         place = ids.firstIndex(of: shownId) ?? place
@@ -64,78 +76,55 @@ struct RequestSheet: View {
         place = next
       }
     }
-    // A request's own button can open its task or document; the sheet gives way to it.
+    // A request's own button can open its task or document; the drawer gives way to it.
     .onChange(of: app.navigationMarker) { old, now in
-      if old != now { store.sheet = false }
+      if old != now { putAway() }
     }
-    .onDisappear {
-      store.initialItemId = nil
-      store.sheetFilter = nil
-    }
-    .task(id: lastMessageKey(item)) {
-      guard let item, let sessionId = item.sessionId, case .permission = item.ask(store.asks) else { return }
-      await store.asks.loadLastAgentMessage(for: item.host, sessionId: sessionId, changedAt: item.changedAt)
-    }
-  }
-
-  private func lastMessageKey(_ item: NeedItem?) -> String? {
-    guard let item, let sessionId = item.sessionId, case .permission = item.ask(app.requests.asks) else { return nil }
-    return "\(item.host.id)/\(sessionId)/\(item.changedAt)/\(item.host.state.isConnected)"
-  }
-
-  private func lastAgentMessage(for item: NeedItem) -> String? {
-    guard let sessionId = item.sessionId, case .permission = item.ask(app.requests.asks) else { return nil }
-    return app.requests.asks.lastAgentMessage(item.host, sessionId)
-      ?? app.overview.reply(hostId: item.host.id, sessionId: sessionId)
   }
 
   private func page(_ item: NeedItem) -> some View {
     let store = app.requests
     let view = store.view(item)
-    let footer = openWords(item)
-    return VStack(alignment: .leading, spacing: 0) {
-      NeedHead(item: item, open: true, asks: store.asks, view: view)
-      NeedBody(
-        item: item, asks: store.asks, view: view, openBelow: footer != nil, full: true,
-        lastAgentMessage: lastAgentMessage(for: item)
-      ) {
+    return VStack(alignment: .leading, spacing: 8) {
+      Button {
         open(item)
+      } label: {
+        NeedHead(item: item, open: true, asks: store.asks, view: view)
       }
-      .padding(.horizontal, 12)
-      .disabled(!item.host.state.isConnected)
-      if let footer {
-        Button {
-          open(item)
-        } label: {
-          HStack(spacing: 4) {
-            footer
-            Image(icon: .chevronRight).font(Typography.icon(13, .semibold))
-          }
-          .font(Typography.button)
-          .foregroundStyle(Palette.primaryInk)
-          .frame(maxWidth: .infinity, minHeight: 44)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 10)
-      }
+      .buttonStyle(.plain)
+      .accessibilityHint(Text("Opens the session"))
+      NeedBody(item: item, asks: store.asks, view: view) { open(item) }
+        .disabled(!item.host.state.isConnected)
     }
   }
 
-  /// Open session, or Open and the Bot's name for a Bot's work; a task opens from its own button.
-  private func openWords(_ item: NeedItem) -> Text? {
-    switch item.kind {
-    case .session:
-      if let bot = item.bot(in: app) { return Text("Open \(bot.name)") }
-      return Text("Open session")
-    case .run: return Text("Open run")
-    case .task: return nil
+  /// What agents posted to look at and what runs now, on the page that lists them.
+  @ViewBuilder private var foot: some View {
+    let posted = app.agentInbox.openMessages().count
+    let running = RunningNowItem.items(in: app).count { $0.group == .running }
+    if posted > 0 || running > 0 {
+      Button {
+        putAway()
+        app.open(.overview)
+      } label: {
+        HStack(spacing: 4) {
+          OverviewCounts(posted: posted, running: running)
+          Image(icon: .chevronRight).font(Typography.icon(11))
+        }
+        .font(Typography.facts)
+        .foregroundStyle(Palette.ink3)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.horizontal, 20) }
+      .padding(.top, 6)
     }
   }
 
   private func open(_ item: NeedItem) {
-    app.requests.sheet = false
-    item.open(in: app, regular: app.regular)
+    putAway()
+    item.open(in: app, regular: app.usesSplitSelection)
   }
 
   private func turn(_ delta: Int, in items: [NeedItem], from index: Int) {
@@ -143,10 +132,11 @@ struct RequestSheet: View {
     let next = (index + delta + items.count) % items.count
     forward = delta > 0
     shownId = items[next].id
+    chosenId = items[next].answersId(app.requests.view(items[next]))
     place = next
   }
 
-  /// A sideways swipe moves to the request before or after, as in the session's dock.
+  /// A sideways swipe looks at the request before or after; it never answers one.
   private func swipe(in items: [NeedItem], from index: Int) -> some Gesture {
     DragGesture(minimumDistance: 24).onEnded { value in
       guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
@@ -154,5 +144,24 @@ struct RequestSheet: View {
       guard items.indices.contains(index + delta) else { return }
       turn(delta, in: items, from: index)
     }
+  }
+}
+
+/// "3 to look at · 7 running", or the one there is.
+struct OverviewCounts: View {
+  let posted: Int
+  let running: Int
+
+  var body: some View {
+    Group {
+      if posted > 0, running > 0 {
+        Text("\(Text("\(posted) to look at")) · \(Text("\(running) running"))")
+      } else if posted > 0 {
+        Text("\(posted) to look at")
+      } else {
+        Text("\(running) running")
+      }
+    }
+    .monospacedDigit()
   }
 }

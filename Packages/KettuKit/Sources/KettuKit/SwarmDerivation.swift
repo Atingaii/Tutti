@@ -27,6 +27,8 @@ public struct SwarmPendingApproval: Codable, Hashable, Sendable {
   public var requestId: String?
   public var title: String
   public var ask: String?
+  /// What a plain permission asks about, for the popover to show; nil for the other requests.
+  public var subject: AskedSubject?
   public var requestedAt: Double
   public var approveOptionId: String?
   public var rejectOptionId: String?
@@ -40,7 +42,8 @@ public struct SwarmPendingApproval: Codable, Hashable, Sendable {
     ask: String? = nil,
     requestedAt: Double,
     approveOptionId: String? = nil,
-    rejectOptionId: String? = nil
+    rejectOptionId: String? = nil,
+    subject: AskedSubject? = nil
   ) {
     self.memberName = memberName
     self.sessionId = sessionId
@@ -51,6 +54,7 @@ public struct SwarmPendingApproval: Codable, Hashable, Sendable {
     self.requestedAt = requestedAt
     self.approveOptionId = approveOptionId
     self.rejectOptionId = rejectOptionId
+    self.subject = subject
   }
 }
 
@@ -279,18 +283,14 @@ private enum SwarmRegex {
   static let localDateTime = try! NSRegularExpression(
     pattern: #"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$"#)
 
-  // Title/summary line cleaners
+  // Title/summary line cleaners (non-backtracking line-prefix regexes only; inline Markdown
+  // stripping uses linear O(N) scanners in `cleanMarkdownLine`).
   static let fenceDelimiter = try! NSRegularExpression(pattern: #"^(?:`{3,}|~{3,})"#)
-  static let blockquote = try! NSRegularExpression(pattern: #"^(?:>\s*)+"#)
+  static let blockquote = try! NSRegularExpression(pattern: #"^(?:>[ \t]*)+"#)
   static let heading = try! NSRegularExpression(pattern: #"^#{1,6}\s+"#)
   static let listMarker = try! NSRegularExpression(pattern: #"^(?:[-*+]|\d+[.)])\s+"#)
   static let doneOrStallTag = try! NSRegularExpression(
     pattern: #"\[(?:done|stall(?:ed)?)\]"#, options: .caseInsensitive)
-  static let markdownImage = try! NSRegularExpression(pattern: #"!\[([^\]]*)\]\([^)]*\)"#)
-  static let markdownLink = try! NSRegularExpression(pattern: #"\[([^\]]+)\]\([^)]*\)"#)
-  static let inlineCode = try! NSRegularExpression(pattern: #"`+([^`]+)`+"#)
-  static let strongOrStrike = try! NSRegularExpression(pattern: #"(\*\*|__|~~)(.*?)\1"#)
-  static let emphasis = try! NSRegularExpression(pattern: #"(?<!\w)(\*|_)(?!\s)(.+?)(?<!\s)\1(?!\w)"#)
   static let whitespaceRun = try! NSRegularExpression(pattern: #"\s+"#)
   static let leadingPunct = try! NSRegularExpression(pattern: #"^[:\-—–·]+\s*"#)
 
@@ -616,7 +616,8 @@ public func parseSwarmTimestamp(
   return nil
 }
 
-/// Cleans inline Markdown formatting and `[done]`/`[stall]` tags from a single line of text.
+/// Cleans inline Markdown formatting and `[done]`/`[stall]` tags from a single line of text
+/// in strictly O(N) linear time without backtracking regexes.
 private func cleanMarkdownLine(_ rawLine: String) -> String {
   var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !line.isEmpty else { return "" }
@@ -625,16 +626,183 @@ private func cleanMarkdownLine(_ rawLine: String) -> String {
   line = SwarmRegex.replace(SwarmRegex.heading, in: line, with: "")
   line = SwarmRegex.replace(SwarmRegex.listMarker, in: line, with: "")
   line = SwarmRegex.replace(SwarmRegex.doneOrStallTag, in: line, with: " ")
-  line = SwarmRegex.replace(SwarmRegex.markdownImage, in: line, with: "$1")
-  line = SwarmRegex.replace(SwarmRegex.markdownLink, in: line, with: "$1")
-  line = SwarmRegex.replace(SwarmRegex.inlineCode, in: line, with: "$1")
-  line = SwarmRegex.replace(SwarmRegex.strongOrStrike, in: line, with: "$2")
-  line = SwarmRegex.replace(SwarmRegex.emphasis, in: line, with: "$2")
+  line = stripMarkdownLinksAndImagesLinear(line)
+  line = stripInlineCodeLinear(line)
+  line = stripStrongOrStrikeLinear(line)
+  line = stripEmphasisLinear(line)
   line = SwarmRegex.replace(SwarmRegex.whitespaceRun, in: line, with: " ")
     .trimmingCharacters(in: .whitespacesAndNewlines)
   line = SwarmRegex.replace(SwarmRegex.leadingPunct, in: line, with: "")
     .trimmingCharacters(in: .whitespacesAndNewlines)
   return line
+}
+
+/// Linear O(N) replacement for `!?\[([^\]]*)\]\([^)]*\)` -> `$1` (empty alt allowed only for images).
+private func stripMarkdownLinksAndImagesLinear(_ text: String) -> String {
+  guard text.contains("](") else { return text }
+  let chars = Array(text)
+  let count = chars.count
+  var out = ""
+  out.reserveCapacity(count)
+  var i = 0
+  var lastOpenBracket: Int? = nil
+  var copiedUpTo = 0
+  var noMoreCloseParen = false
+
+  while i < count {
+    let ch = chars[i]
+    if ch == "[" {
+      if lastOpenBracket == nil {
+        lastOpenBracket = i
+      }
+      i += 1
+      continue
+    }
+    if ch == "]" {
+      let open = lastOpenBracket
+      lastOpenBracket = nil
+      if !noMoreCloseParen, let open, i + 1 < count, chars[i + 1] == "(" {
+        let isImage = open > copiedUpTo && chars[open - 1] == "!"
+        let labelStart = open + 1
+        let labelEmpty = labelStart == i
+        if isImage || !labelEmpty {
+          var closeParen = i + 2
+          while closeParen < count, chars[closeParen] != ")" {
+            closeParen += 1
+          }
+          if closeParen < count {
+            let matchStart = isImage ? open - 1 : open
+            out.append(contentsOf: chars[copiedUpTo..<matchStart])
+            out.append(contentsOf: chars[labelStart..<i])
+            copiedUpTo = closeParen + 1
+            i = closeParen + 1
+            continue
+          }
+          noMoreCloseParen = true
+        }
+      }
+    }
+    i += 1
+  }
+  if copiedUpTo == 0 { return text }
+  out.append(contentsOf: chars[copiedUpTo..<count])
+  return out
+}
+
+/// Linear O(N) replacement for `` `+([^`]+)`+ `` -> `$1`.
+private func stripInlineCodeLinear(_ text: String) -> String {
+  guard text.contains("`") else { return text }
+  let chars = Array(text)
+  let count = chars.count
+  var out = ""
+  out.reserveCapacity(count)
+  var i = 0
+  while i < count {
+    if chars[i] == "`" {
+      let openStart = i
+      while i < count, chars[i] == "`" { i += 1 }
+      let contentStart = i
+      while i < count, chars[i] != "`" { i += 1 }
+      if i > contentStart, i < count {
+        // Matched opening backticks + non-empty content + closing backticks.
+        out.append(contentsOf: chars[contentStart..<i])
+        while i < count, chars[i] == "`" { i += 1 }
+      } else {
+        out.append(contentsOf: chars[openStart..<i])
+      }
+    } else {
+      out.append(chars[i])
+      i += 1
+    }
+  }
+  return out
+}
+
+/// Linear O(N) replacement for `(\*\*|__|~~)(.*?)\1` -> `$2` using failure watermarks.
+private func stripStrongOrStrikeLinear(_ text: String) -> String {
+  guard text.contains("**") || text.contains("__") || text.contains("~~") else { return text }
+  let chars = Array(text)
+  let count = chars.count
+  var out = ""
+  out.reserveCapacity(count)
+  var noMoreStar = false
+  var noMoreUnder = false
+  var noMoreTilde = false
+  var i = 0
+
+  while i < count {
+    if i + 1 < count, chars[i] == chars[i + 1],
+      chars[i] == "*" || chars[i] == "_" || chars[i] == "~"
+    {
+      let mark = chars[i]
+      let exhausted = (mark == "*" && noMoreStar) || (mark == "_" && noMoreUnder) || (mark == "~" && noMoreTilde)
+      if !exhausted {
+        var j = i + 2
+        var found: Int? = nil
+        while j + 1 < count {
+          if chars[j] == mark && chars[j + 1] == mark {
+            found = j
+            break
+          }
+          j += 1
+        }
+        if let close = found {
+          out.append(contentsOf: chars[(i + 2)..<close])
+          i = close + 2
+          continue
+        }
+        if mark == "*" { noMoreStar = true } else if mark == "_" { noMoreUnder = true } else { noMoreTilde = true }
+      }
+    }
+    out.append(chars[i])
+    i += 1
+  }
+  return out
+}
+
+/// Linear O(N) replacement for `(?<!\w)(\*|_)(?!\s)(.+?)(?<!\s)\1(?!\w)` -> `$2`.
+private func stripEmphasisLinear(_ text: String) -> String {
+  guard text.contains("*") || text.contains("_") else { return text }
+  let chars = Array(text)
+  let count = chars.count
+  var out = ""
+  out.reserveCapacity(count)
+  var noMoreStar = false
+  var noMoreUnder = false
+  var i = 0
+
+  func isWord(_ ch: Character) -> Bool {
+    ch.isLetter || ch.isNumber || ch == "_"
+  }
+
+  while i < count {
+    let ch = chars[i]
+    if ch == "*" || ch == "_" {
+      let exhausted = (ch == "*" && noMoreStar) || (ch == "_" && noMoreUnder)
+      let prevIsWord = i > 0 && isWord(chars[i - 1])
+      let nextExistsAndNonSpace = i + 1 < count && !chars[i + 1].isWhitespace
+      if !exhausted && !prevIsWord && nextExistsAndNonSpace {
+        var j = i + 2
+        var found: Int? = nil
+        while j < count {
+          if chars[j] == ch, !chars[j - 1].isWhitespace, j + 1 == count || !isWord(chars[j + 1]) {
+            found = j
+            break
+          }
+          j += 1
+        }
+        if let close = found {
+          out.append(contentsOf: chars[(i + 1)..<close])
+          i = close + 1
+          continue
+        }
+        if ch == "*" { noMoreStar = true } else { noMoreUnder = true }
+      }
+    }
+    out.append(ch)
+    i += 1
+  }
+  return out
 }
 
 /// Extracts a block's title from a post or summary: the first non-empty line stripped of Markdown

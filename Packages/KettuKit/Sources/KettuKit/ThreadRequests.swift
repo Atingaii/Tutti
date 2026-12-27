@@ -288,7 +288,8 @@ public struct MarketPublishEntry: Decodable, Hashable, Sendable {
       code = try c.decodeIfPresent(String.self, forKey: .code)
       severity = try c.decodeIfPresent(String.self, forKey: .severity)
       path = try c.decodeIfPresent(String.self, forKey: .path)
-      message = try c.decodeIfPresent(String.self, forKey: .message)
+      message =
+        try c.decodeIfPresent(String.self, forKey: .message)
         ?? c.decodeIfPresent(String.self, forKey: .detail)
         ?? ""
     }

@@ -20,7 +20,7 @@ enum FailureWords {
       return network(error)
     case is DecodingError:
       return computer.map {
-        String(localized: "\($0) sent an answer this iPhone can't read. Updating Kettu on both may fix it.")
+        String(localized: "\($0) sent an answer this iPhone can't read. Updating Tutti on both may fix it.")
       }
         ?? String(localized: "The computer sent an answer this iPhone can't read. Updating Tutti on both may fix it.")
     default:
@@ -38,32 +38,32 @@ enum FailureWords {
   }
 
   private static func host(_ error: HostRequestError, computer: String?) -> String {
-    switch error.code {
-    case "offline":
+    switch error.failureDisplay {
+    case .offline:
       computer.map { String(localized: "\($0) isn't connected. Try again once it's back.") }
         ?? String(localized: "The computer isn't connected. Try again once it's back.")
-    case "host_restarted":
+    case .hostRestarted:
       computer.map { String(localized: "The connection to \($0) dropped. Try again once it's back.") }
         ?? String(localized: "The connection to the computer dropped. Try again once it's back.")
-    case "timeout":
+    case .timeout:
       computer.map { String(localized: "\($0) didn't answer in time. Try again in a moment.") }
         ?? String(localized: "The computer didn't answer in time. Try again in a moment.")
-    case "restricted" where error.isOfficialRelayRestricted:
+    case .officialRelayRestricted:
       String(
         localized:
-          "Remote Desktop is not available over the Community Sponsored Pool or main relay. Connect on the same network, via VPN, peer-to-peer, Official Relay (Pro), or a self-hosted relay."
+          "Remote Desktop is not available over the Community Sponsored Pool or main relay. Connect on the same network, via VPN, peer-to-peer, Official Relay, or a self-hosted relay."
       )
-    case "unknown_method":
-      computer.map { String(localized: "\($0) can't do this yet. Update Kettu on it, then try again.") }
+    case .unknownMethod:
+      computer.map { String(localized: "\($0) can't do this yet. Update Tutti on it, then try again.") }
         ?? String(localized: "The computer can't do this yet. Update Tutti on it, then try again.")
-    case "busy" where error.message.isEmpty:
+    case .busyEmpty:
       computer.map { String(localized: "\($0) is busy with this right now. Try again in a moment.") }
         ?? String(localized: "The computer is busy with this right now. Try again in a moment.")
-    case "not_found" where error.message.isEmpty:
+    case .notFoundEmpty:
       computer.map { String(localized: "This is no longer on \($0). It may have changed on another device.") }
         ?? String(localized: "This is no longer on the computer. It may have changed on another device.")
-    default:
-      error.message
+    case .hostMessage(let message):
+      message
     }
   }
 
@@ -85,6 +85,19 @@ extension HostModel {
   /// What went wrong on this computer, in `FailureWords`.
   func words(for error: any Error) -> String? {
     FailureWords.of(error, computer: displayName)
+  }
+
+  /// What to say of a message that went out and got no answer: neither done nor failed.
+  var unsureWords: String {
+    String(localized: "\(displayName) didn't answer, so this message may have arrived. It stays here for now.")
+  }
+
+  /// The same for a send that keeps no draft.
+  var unsureSentWords: String { String(localized: "\(displayName) didn't answer, so the message may have arrived.") }
+
+  /// `words(for:)` for a send that keeps no draft.
+  func words(forSend error: any Error) -> String? {
+    PendingSend.mayHaveArrived(error) ? unsureSentWords : words(for: error)
   }
 }
 

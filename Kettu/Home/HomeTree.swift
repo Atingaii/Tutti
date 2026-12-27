@@ -30,6 +30,8 @@ struct HomeNode: Identifiable, Equatable {
   var children: [HomeChild] { core.children }
   /// A session's own sub-agents, oldest first; a task has none of its own.
   var subagents: [SessionSummary] { core.subagents }
+  /// Those and the sub-agents they started in turn.
+  var allSubagents: [SessionSummary] { core.allSubagents }
 
   var id: String { "\(host.id)/\(parentId)" }
 
@@ -40,6 +42,8 @@ struct HomeNode: Identifiable, Equatable {
   var parentId: String { core.id }
   var updatedAt: Double { core.updatedAt }
   var pinnedAt: Double? { core.pinnedAt }
+  var pinScope: PinScope? { core.pinScope }
+  var effectivePinScope: PinScope? { core.effectivePinScope }
   var projectPath: String { core.projectPath }
   var scratch: Bool { core.scratch }
   var isTask: Bool { core.isTask }
@@ -219,12 +223,11 @@ extension HostModel {
   /// with what hangs under it. Archived ones and what is under them are left out.
   var homeTree: [HomeNode] { cachedHomeTree }
 
-  /// Non-archived Bot work sessions (`origin == .botWork`) belonging to registered projects,
-  /// immediately visible while running and after completion unless the owning Bot opts out.
-  func projectBotWorkNodes(hiddenBotIds: Set<String> = []) -> [HomeNode] {
+  /// The Bot work sessions put in their projects here, running or done, but the archived ones.
+  func projectBotWorkNodes(shownBotIds: Set<String> = []) -> [HomeNode] {
     var nodes: [HomeNode] = []
     for summary in summaries.values
-    where summary.origin == .botWork && summary.isProjectListed(hiddenBotIds: hiddenBotIds)
+    where summary.origin == .botWork && summary.isProjectListed(shownBotIds: shownBotIds)
       && !isArchived(summary.id)
     {
       if let parent = summary.parentId, summaries[parent] != nil { continue }

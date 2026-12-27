@@ -120,73 +120,6 @@ struct MarketFactGrid: View {
   }
 }
 
-/// A listing's facts as rows (`.kvl`): the name at the left, the value at the right.
-struct MarketFactRows: View {
-  let facts: [(Text, Text)]
-
-  var body: some View {
-    VStack(spacing: 10) {
-      ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-          fact.0.foregroundStyle(Palette.ink3)
-          Spacer(minLength: 8)
-          fact.1.foregroundStyle(Palette.ink).lineLimit(1).minimumScaleFactor(0.85)
-        }
-      }
-    }
-    .font(Typography.scaled(14.5, relativeTo: .subheadline))
-    .padding(.top, 15.5)
-    .padding(.bottom, 1.5)
-    .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
-    .padding(.top, 15.5)
-  }
-}
-
-/// The agents' marks before what they say, as "Works with" shows them.
-struct MarketAgentMarks: View {
-  let agentIds: [String]
-  var size: CGFloat = 15
-  let text: Text
-
-  var body: some View {
-    HStack(spacing: 5) {
-      HStack(spacing: 3) {
-        ForEach(Self.harnesses(agentIds).prefix(3), id: \.self) { AgentMark($0, size: size) }
-      }
-      text
-    }
-  }
-
-  /// One mark per harness, in order.
-  static func harnesses(_ ids: [String]) -> [String] {
-    ids.map(AgentMark.harness).reduce(into: [String]()) { list, id in
-      if !list.contains(id) { list.append(id) }
-    }
-  }
-}
-
-/// The bar at a listing's foot once it is here (`.gb-state`): the round check, Installed with a
-/// line under it, its switch and the menu of the rest.
-struct MarketInstalledBar<Items: View>: View {
-  var title: Text = Text("Installed")
-  var note: Text?
-  var on: Binding<Bool>?
-  var switchLabel: Text = Text("On")
-  @ViewBuilder var items: Items
-
-  var body: some View {
-    MarketBar {
-      MarketInstalledState(title: title, note: note)
-      if let on {
-        Toggle(isOn: on) { switchLabel }
-          .labelsHidden()
-          .toggleStyle(.soft)
-      }
-      MarketBarMore { items }
-    }
-  }
-}
-
 /// The round check on the success tint, with what is here and a line under it.
 struct MarketInstalledState: View {
   var title: Text = Text("Installed")
@@ -238,123 +171,6 @@ struct MarketBarAction: View {
   }
 }
 
-/// An agent to tick (`.frow` with `.cbx`): its mark, its name, a note when it can't take it.
-struct MarketAgentTick: View {
-  let agent: AgentStatus
-  let on: Bool
-  var note: Text?
-  var enabled = true
-  let toggle: () -> Void
-
-  var body: some View {
-    Button(action: toggle) {
-      HStack(spacing: 12) {
-        AgentMark(agent.id, size: 20).frame(width: 22)
-        VStack(alignment: .leading, spacing: 1) {
-          Text(verbatim: agent.name).foregroundStyle(Palette.ink).lineLimit(1)
-          if let note { note.font(Typography.facts).foregroundStyle(Palette.ink3).lineLimit(1) }
-        }
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-        Spacer(minLength: 8)
-        MarketCheckbox(on: on && enabled)
-      }
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .disabled(!enabled)
-    .opacity(enabled ? 1 : 0.5)
-    .accessibilityAddTraits(on ? .isSelected : [])
-  }
-}
-
-/// Which agents get it (`Choose agents  3 of 4`), each ticked or not; a change goes to the host
-/// at once.
-struct MarketChooseAgents: View {
-  let model: MarketplaceModel
-  let agents: MarketAgents
-  var skills = false
-  let set: (MarketAgents) -> Void
-
-  var body: some View {
-    let chosen = Set(agents.ids(in: model, skills: skills))
-    Section {
-      ForEach(model.agents, id: \.id) { agent in
-        let takes = !skills || MarketplaceModel.takesSkills(agent.id)
-        MarketAgentTick(
-          agent: agent, on: chosen.contains(agent.id),
-          note: takes
-            ? (AgentMark.harness(agent.id) == "opencode" ? Text("Takes it from its next start") : nil)
-            : Text("Takes no Skills folder yet"),
-          enabled: takes
-        ) {
-          set(agents.setting(agent.id, !chosen.contains(agent.id), in: model, skills: skills))
-        }
-      }
-    } header: {
-      MarketCountHeader(
-        title: Text("Choose agents"),
-        trailing: AnyView(
-          MarketOfCount(
-            count: chosen.count, total: model.agents.count { !skills || MarketplaceModel.takesSkills($0.id) })))
-    }
-  }
-}
-
-/// What a server runs and what it needs (`.frow` with a second line).
-struct MarketRunsAndNeeds: View {
-  let host: HostModel
-  let title: String
-  let spec: McpSpec
-
-  // The kit's two-line rows (`.frow` with `small`) are 3 points taller than the system's lines.
-  var body: some View {
-    Section {
-      if spec.isRemote {
-        TwoLineLabel(
-          title: Text("Runs nothing on \(host.displayName)"),
-          note: Text("Connects to \(URL(string: spec.runs)?.host() ?? spec.runs)"), icon: .cloud
-        )
-        .padding(.vertical, 3)
-      } else {
-        TwoLineLabel(
-          title: Text("Runs on \(host.displayName)"),
-          note: Text(verbatim: spec.runs).font(Typography.mono(12.5, relativeTo: .footnote)), icon: .terminal
-        )
-        .padding(.vertical, 3)
-      }
-      if let flow = spec.oauthFlow {
-        TwoLineLabel(
-          title: flow == "device"
-            ? Text("Connects with a code at \(title)") : Text("Signs in with a browser on \(host.displayName)"),
-          note: Text("Tutti keeps the sign-in; no agent sees the token"), icon: .key
-        )
-        .padding(.vertical, 3)
-      }
-      ForEach(spec.inputs, id: \.name) { input in
-        TwoLineLabel(
-          title: Text("Needs \(Text(verbatim: input.name).font(Typography.mono(15, relativeTo: .callout)))"),
-          note: input.description.map { Text(verbatim: $0) }
-            ?? (input.secret ? Text("Kept in \(host.displayName)'s keychain") : nil),
-          icon: .key
-        )
-        .padding(.vertical, 3)
-      }
-    } header: {
-      Text("Runs and needs")
-    }
-  }
-}
-
-/// "3 of 4", at the end of a group's title.
-struct MarketOfCount: View {
-  let count: Int
-  let total: Int
-
-  var body: some View {
-    Text("\(count) of \(total)").fontWeight(.regular).foregroundStyle(Palette.ink3).monospacedDigit()
-  }
-}
-
 extension MarketAgents {
   /// The agents ids it names, every agent the host lists for `.all`.
   @MainActor func ids(in model: MarketplaceModel, skills: Bool = false) -> [String] {
@@ -394,227 +210,80 @@ enum MarketDay {
   }
 }
 
-// MARK: Unified item page hero, facts strip & transparency card
+// MARK: What an item needs and tells
 
-/// Unified top hero on every item page: 72pt tile, 26pt bold title, publisher + kind meta line,
-/// full-width primary action button, computer target line, and full description.
-struct MarketItemHero<Action: View>: View {
-  let art: MarketTileArt
-  let title: String
-  let publisher: String
-  var verified = false
-  let kindLabel: String
-  /// Shown only for non-official community listings when installs > 0.
-  var installsText: String?
-  var description: String?
-  let host: HostModel
-  var installed = false
-  @ViewBuilder var action: Action
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack(alignment: .center, spacing: 14) {
-        MarketTile(art: art, size: .hero)
-        VStack(alignment: .leading, spacing: 4) {
-          Text(verbatim: title)
-            .font(Typography.scaled(26, .bold, relativeTo: .title2))
-            .tracking(-0.5)
-            .foregroundStyle(Palette.ink)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-          HStack(spacing: 4) {
-            Text(verbatim: publisher)
-            if verified {
-              MarketVerified(size: 14)
-            }
-            Text(verbatim: "·").foregroundStyle(Palette.faint)
-            Text(verbatim: kindLabel)
-            if !verified, let installsText, !installsText.isEmpty {
-              Text(verbatim: "·").foregroundStyle(Palette.faint)
-              Text(verbatim: installsText)
-            }
-          }
-          .font(Typography.scaled(13.5, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink3)
-          .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-      }
-
-      VStack(spacing: 8) {
-        action
-        HStack(spacing: 5) {
-          HostIcon(host.info, size: 12, relativeTo: .caption)
-          Text(
-            installed
-              ? String(localized: "Installed on \(host.displayName)")
-              : String(localized: "Installs on \(host.displayName)")
-          )
-        }
-        .font(Typography.scaled(12.5, relativeTo: .caption))
-        .foregroundStyle(Palette.ink3)
-      }
-
-      if let description, !description.isEmpty {
-        Text(verbatim: description)
-          .font(Typography.scaled(15, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink2)
-          .lineSpacing(3)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .padding(.horizontal, 16)
-    .padding(.top, 8)
-    .padding(.bottom, 6)
-    .marketEdgeRow()
-  }
-}
-
-/// Three-column facts strip bounded by top and bottom hairlines with vertical column dividers.
-struct MarketFactsStrip: View {
-  struct Column: Identifiable {
-    let id = UUID()
-    let label: Text
-    let value: AnyView
-
-    init(_ label: LocalizedStringKey, value: some View) {
-      self.label = Text(label)
-      self.value = AnyView(value)
-    }
-
-    init(_ label: LocalizedStringKey, text: String) {
-      self.label = Text(label)
-      self.value = AnyView(Text(verbatim: text))
-    }
-  }
-
-  let columns: [Column]
-
-  var body: some View {
-    HStack(spacing: 0) {
-      ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
-        if index > 0 {
-          Rectangle()
-            .fill(Palette.line)
-            .frame(width: 0.5)
-            .padding(.vertical, 6)
-        }
-        VStack(alignment: .leading, spacing: 5) {
-          column.label
-            .font(Typography.scaled(11, .semibold, relativeTo: .caption2))
-            .tracking(0.4)
-            .textCase(.uppercase)
-            .foregroundStyle(Palette.ink3)
-            .lineLimit(1)
-          column.value
-            .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 12)
-      }
-    }
-    .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
-    .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 0.5) }
-    .padding(.horizontal, 16)
-    .marketEdgeRow()
-  }
-}
-
-/// One factual row inside the `Before you install` grouped transparency card.
+/// A fact about an item, with its icon.
 struct MarketBeforeInstallRow: View {
   let icon: ImageResource
   let title: Text
   var detail: Text?
 
   var body: some View {
-    HStack(alignment: .top, spacing: 12) {
+    HStack(spacing: 12) {
       Image(icon: icon)
-        .font(Typography.icon(17))
-        .foregroundStyle(Palette.ink2)
-        .frame(width: 24, height: 24)
-      VStack(alignment: .leading, spacing: 2) {
+        .font(Typography.icon(20))
+        .foregroundStyle(Palette.iconInk)
+        .frame(width: 22)
+      VStack(alignment: .leading, spacing: 1) {
         title
-          .font(Typography.scaled(15, .medium, relativeTo: .callout))
+          .font(Typography.scaled(16, relativeTo: .callout))
           .foregroundStyle(Palette.ink)
           .fixedSize(horizontal: false, vertical: true)
         if let detail {
           detail
-            .font(Typography.scaled(13, relativeTo: .footnote))
+            .font(Typography.scaled(13.5, relativeTo: .footnote))
             .foregroundStyle(Palette.ink3)
             .fixedSize(horizontal: false, vertical: true)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .padding(.vertical, 3)
   }
 }
 
-/// `Before you install` section for an MCP server spec: sign-in method, where it runs, and required keys.
-struct MarketServerBeforeInstallSection: View {
+/// What an MCP server needs and where it runs: its sign-in or its keys, and the command or address.
+struct MarketServerNeedsSection: View {
   let host: HostModel
   let title: String
-  let publisher: String
   let spec: McpSpec
   var website: String?
-
-  private var signInSite: String {
-    if let website, let host = URL(string: website)?.host(), !host.isEmpty {
-      return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
-    if spec.isRemote, let host = URL(string: spec.runs)?.host(), !host.isEmpty {
-      return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
-    return title
-  }
 
   var body: some View {
     Section {
       if let flow = spec.oauthFlow {
         MarketBeforeInstallRow(
-          icon: .key,
-          title: flow == "device"
-            ? Text("You sign in to \(title) with a code")
-            : Text("You sign in to \(title) on \(host.displayName)"),
+          icon: .key, title: Text("Your \(title) account"),
           detail: flow == "device"
-            ? Text("Enter a short code at \(signInSite). Kettu keeps the sign-in; agents never see it.")
-            : Text("\(signInSite) opens in the browser there. Kettu keeps the sign-in; agents never see it.")
-        )
+            ? Text("You enter a short code at \(site). Agents never see the sign-in.")
+            : Text("\(site) opens in the computer’s browser. Agents never see the sign-in."))
       } else if !spec.inputs.isEmpty {
         MarketBeforeInstallRow(
-          icon: .key,
-          title: Text("Asks for \(spec.inputs.map(\.name).joined(separator: ", "))"),
-          detail: Text("Stored in \(host.displayName)'s keychain. Not kept on this iPhone.")
-        )
+          icon: .key, title: Text(verbatim: spec.inputs.map(\.name).joined(separator: ", ")),
+          detail: Text("Kept in the computer’s keychain, not on this \(UIDevice.current.model)."))
       } else {
-        MarketBeforeInstallRow(
-          icon: .checkCircle,
-          title: Text("No sign-in needed"),
-          detail: Text("Works right away for the agents you choose.")
-        )
+        MarketBeforeInstallRow(icon: .checkCircle, title: Text("No sign-in"), detail: nil)
       }
-
       if spec.isRemote {
-        let endpoint = URL(string: spec.runs)?.host() ?? spec.runs
         MarketBeforeInstallRow(
-          icon: .cloud,
-          title: Text("Nothing runs on your computer"),
-          detail: Text("Agents reach \(title) through Kettu, at \(endpoint).")
-        )
+          icon: .cloud, title: Text("Runs at \(URL(string: spec.runs)?.host() ?? spec.runs)"),
+          detail: Text("Nothing of it runs on your computer."))
       } else {
         MarketBeforeInstallRow(
-          icon: .terminal,
-          title: Text("Runs on \(host.displayName)"),
-          detail: Text(verbatim: spec.runs).font(Typography.mono(12.5, relativeTo: .footnote))
-        )
+          icon: .terminal, title: Text("Runs on your computer"),
+          detail: Text(verbatim: spec.runs).font(Typography.mono(12.5, relativeTo: .footnote)))
       }
     } header: {
-      Text("Before you install")
+      Text("What it needs")
     }
+  }
+
+  private var site: String {
+    for link in [website, spec.isRemote ? spec.runs : nil] {
+      if let host = link.flatMap({ URL(string: $0)?.host() }), !host.isEmpty {
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+      }
+    }
+    return title
   }
 }
 
@@ -720,7 +389,7 @@ struct SkillFilesViewerPage: View {
       }
     }
     .deskForm()
-    .navigationTitle(Text(verbatim: MarketText.title(name)))
+    .kettuNavigationTitle(Text(verbatim: MarketText.title(name)), ground: Palette.desk)
     .navigationBarTitleDisplayMode(.inline)
   }
 }

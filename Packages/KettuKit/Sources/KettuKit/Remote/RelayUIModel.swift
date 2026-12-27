@@ -225,7 +225,7 @@ public enum RelayUIModel {
     }()
     let mode = remote.effectiveRelayMode
     let ownConfigs = remote.effectiveOwnRelays
-    let ownById = Dictionary(uniqueKeysWithValues: ownConfigs.map { ($0.id, $0) })
+    let ownById = Dictionary(ownConfigs.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     let order = normalizeRelayOrder(status?.relayOrder ?? remote.relayOrder ?? [], ownRelays: ownConfigs)
 
     let reportOwnById: [String: OwnRelayReport] = {

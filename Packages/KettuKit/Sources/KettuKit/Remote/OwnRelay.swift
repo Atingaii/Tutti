@@ -29,8 +29,24 @@ public enum OwnRelay {
     case http
   }
 
+  /// Why a self-hosted relay link could not be parsed.
+  public enum ParseError: Error, Hashable, Sendable {
+    /// Not an http or https origin, or contains userinfo, query, or a non-root path.
+    case invalidAddress
+    /// The `#key=...` fragment value is malformed or fails access-key validation.
+    case invalidKey
+    /// The `#pin=...` fragment value is malformed or not a 32-byte base64url SPKI pin.
+    case invalidPin
+  }
+
   /// Kettu's own domains, which only the Kettu relay is under.
   static let kettuDomains = ["kettu.sh", "kettu.page"]
+
+  /// Removes leading, trailing, and embedded whitespace and newlines (such as terminal line wraps)
+  /// from a pasted access key without altering printable key characters.
+  public static func sanitizeAccessKey(_ value: String) -> String {
+    removingWhitespacesAndNewlines(value)
+  }
 
   /// Whether `value` is an access key as the hosts take one: printable ASCII without spaces.
   public static func isAccessKey(_ value: String) -> Bool {
@@ -40,22 +56,83 @@ public enum OwnRelay {
   /// The relay's origin, key and pin from the link it printed or from an address alone; nil when
   /// the text is neither, as the hosts' `parseRelayLink` reads it.
   public static func parse(_ text: String) -> Link? {
+    try? parseLink(text).get()
+  }
+
+  /// Parses a self-hosted relay link or bare origin, stripping terminal line wraps and embedded
+  /// whitespace in the fragment while never throwing Objective-C URLComponents exceptions on
+  /// malformed input.
+  public static func parseLink(_ text: String) -> Result<Link, ParseError> {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return .failure(.invalidAddress) }
     let hash = trimmed.firstIndex(of: "#")
-    let address = hash.map { String(trimmed[..<$0]) } ?? trimmed
+    let rawAddress = hash.map { String(trimmed[..<$0]) } ?? trimmed
+    let address = stripLineWraps(rawAddress)
     guard let parts = URLComponents(string: address), let scheme = parts.scheme?.lowercased(),
       scheme == "https" || scheme == "http", parts.user == nil, parts.password == nil, parts.query == nil,
       parts.path.isEmpty || parts.path == "/", let url = Relay.origin(of: address)
-    else { return nil }
-    guard let hash else { return Link(url: url) }
-    var fields = URLComponents()
-    fields.percentEncodedQuery = String(trimmed[trimmed.index(after: hash)...])
-    let items = fields.queryItems ?? []
-    let key = items.first { $0.name == "key" }?.value
-    let pin = items.first { $0.name == "pin" }?.value
-    if let key, !isAccessKey(key) { return nil }
-    if let pin, !HostRelay.isPin(pin) { return nil }
-    return Link(url: url, key: key, pin: pin)
+    else { return .failure(.invalidAddress) }
+    guard let hash else { return .success(Link(url: url)) }
+
+    let fragment = removingWhitespacesAndNewlines(String(trimmed[trimmed.index(after: hash)...]))
+    guard !fragment.isEmpty else { return .success(Link(url: url)) }
+
+    var key: String?
+    var hasKey = false
+    var pin: String?
+    var hasPin = false
+    // Parse query-style fragment parameters in pure Swift instead of `URLComponents.percentEncodedQuery`,
+    // which throws an uncatchable Objective-C `NSInvalidArgumentException` on invalid characters.
+    for pair in fragment.split(separator: "&", omittingEmptySubsequences: true) {
+      let rawName: Substring
+      let rawValue: Substring?
+      if let eq = pair.firstIndex(of: "=") {
+        rawName = pair[..<eq]
+        rawValue = pair[pair.index(after: eq)...]
+      } else {
+        rawName = pair
+        rawValue = nil
+      }
+      guard let name = String(rawName).removingPercentEncoding else { return .failure(.invalidAddress) }
+      let decodedValue: String?
+      if let rawValue {
+        guard let decoded = String(rawValue).removingPercentEncoding else {
+          switch name {
+          case "key": return .failure(.invalidKey)
+          case "pin": return .failure(.invalidPin)
+          default: return .failure(.invalidAddress)
+          }
+        }
+        decodedValue = decoded
+      } else {
+        decodedValue = nil
+      }
+      if name == "key", !hasKey {
+        hasKey = true
+        key = decodedValue
+      } else if name == "pin", !hasPin {
+        hasPin = true
+        pin = decodedValue
+      }
+    }
+    if let key, !isAccessKey(key) { return .failure(.invalidKey) }
+    if let pin, !HostRelay.isPin(pin) { return .failure(.invalidPin) }
+    return .success(Link(url: url, key: key, pin: pin))
+  }
+
+  /// Joins lines split by terminal wrapping while preserving intra-line spaces so accidental
+  /// trailing prose after an address is still rejected.
+  private static func stripLineWraps(_ value: String) -> String {
+    value
+      .components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .joined()
+  }
+
+  private static func removingWhitespacesAndNewlines(_ value: String) -> String {
+    String(
+      String.UnicodeScalarView(
+        value.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }))
   }
 
   /// Why `url` cannot be the owner's relay, or nil when it can; the host checks it again.

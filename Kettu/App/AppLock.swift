@@ -194,22 +194,6 @@ final class AppLock {
     }
   }
 
-  static var fullAccessRequiredHint: LocalizedStringKey {
-    switch biometry {
-    case .faceID: "Face ID is required before switching to Full access."
-    case .touchID: "Touch ID is required before switching to Full access."
-    default: "Passcode is required before switching to Full access."
-    }
-  }
-
-  static var fullAccessChoosingNote: String {
-    switch biometry {
-    case .faceID: String(localized: "Choosing Full access asks for Face ID.")
-    case .touchID: String(localized: "Choosing Full access asks for Touch ID.")
-    default: String(localized: "Choosing Full access asks for your passcode.")
-    }
-  }
-
   static func confirm(reason: String) async -> Outcome {
     let context = LAContext()
     var problem: NSError?

@@ -7,6 +7,7 @@ import SwiftUI
 struct ChangesCard: View {
   let files: [FileChange]
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @State private var opened: Set<String> = []
   @State private var all = false
 
@@ -40,7 +41,7 @@ struct ChangesCard: View {
       }
       if ranked.count > 3 {
         Button {
-          all.toggle()
+          openInPlace { all.toggle() }
         } label: {
           HStack(spacing: 4) {
             if all { Text("Show less") } else { Text("Show ^[\(ranked.count - 3) more file](inflect: true)") }
@@ -141,6 +142,8 @@ struct CompactDiff: View {
   let segments: [ToolDiff.Segment]
   /// The space before the code, past the bar.
   var inset: CGFloat = 14
+  @AppStorage(TextSizeChoice.codeKey) private var codeTextSize = TextSizeChoice.followsInterface
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var width: CGFloat = 0
 
   init(oldText: String?, newText: String, oldStart: Int? = nil, newStart: Int? = nil, inset: CGFloat = 14) {
@@ -201,6 +204,8 @@ struct CompactDiff: View {
   }
 
   var body: some View {
+    let _ = dynamicTypeSize
+    let codeTraits = TextSizeChoice.effectiveTraits(codeTextSize)
     let computed = segments.map { Self.diff(for: $0) }
     let showHeaders = showsHunkHeaders
     ScrollView(.horizontal, showsIndicators: false) {
@@ -209,7 +214,7 @@ struct CompactDiff: View {
           ForEach(Array(diff.hunks.enumerated()), id: \.offset) { hunkIndex, hunk in
             if showHeaders {
               Text(verbatim: hunk.header)
-                .font(Typography.mono(11, relativeTo: .caption2))
+                .font(Typography.codeMono(11, relativeTo: .caption2, traits: codeTraits))
                 .foregroundStyle(Palette.ink3)
                 .padding(.leading, inset)
                 .padding(.trailing, 12)
@@ -224,7 +229,7 @@ struct CompactDiff: View {
           }
         }
       }
-      .font(Typography.mono(12, relativeTo: .caption))
+      .font(Typography.codeMono(12, relativeTo: .caption, traits: codeTraits))
     }
     .onGeometryChange(for: CGFloat.self) {
       $0.size.width

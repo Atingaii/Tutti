@@ -18,13 +18,38 @@ extension SignInFailure {
   }
 }
 
+extension View {
+  /// Shows why signing in failed, with a link to manage devices when the plan limit is reached.
+  func signInFailureAlert(
+    _ failure: Binding<SignInFailure?>, devicesURL: URL, onDismiss: (() -> Void)? = nil
+  ) -> some View {
+    alert(
+      "Couldn't sign in",
+      isPresented: Binding(
+        get: { failure.wrappedValue != nil },
+        set: { shown in
+          if !shown, failure.wrappedValue != nil {
+            failure.wrappedValue = nil
+            onDismiss?()
+          }
+        }),
+      presenting: failure.wrappedValue
+    ) { shown in
+      if shown == .deviceLimit { Link("Manage devices on tutti.sparkon.cn", destination: devicesURL) }
+      Button("OK", role: .cancel) {}
+    } message: { shown in
+      Text(shown.notice)
+    }
+  }
+}
+
 extension SignedOutReason {
   /// Why the app is signed out although nobody signed it out here.
   var notice: String {
     let device = UIDevice.current.model
     return switch self {
-    case .accountPage: String(localized: "This \(device) was signed out on the Kettu website.")
-    case .admin: String(localized: "The Kettu support team ended the sign-in on this \(device).")
+    case .accountPage: String(localized: "This \(device) was signed out on the Tutti website.")
+    case .admin: String(localized: "The Tutti support team ended the sign-in on this \(device).")
     case .disabled: String(localized: "Contact the Tutti administrator to restore this account.")
     case .reused, .expired, .invalid: String(localized: "Your sign-in ended. Sign in again.")
     }

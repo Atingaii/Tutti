@@ -16,13 +16,18 @@ public struct CachedLists: Codable, Hashable, Sendable {
   public var bots: [BotView]?
   public var botRequests: [BotRequest]?
   public var botChannels: [BotChannelView]?
+  /// Nil in what a version from before Bot pins saved.
+  public var botPins: [String: BotPin]?
   /// Nil in what a version from before it saved, and for a host that does not keep one.
   public var noProject: NoProject?
+  /// The lists it had read; nil in what a version before it saved, which had read them all.
+  public var known: Set<HostList>?
 
   public init(
     savedAt: Date, sessions: [SessionSummary], projects: [Project], agents: [AgentStatus],
     agentOptions: [AgentOptions], tasks: [TaskSummary] = [], bots: [BotView] = [],
-    botRequests: [BotRequest] = [], botChannels: [BotChannelView] = [], noProject: NoProject? = nil
+    botRequests: [BotRequest] = [], botChannels: [BotChannelView] = [], botPins: [String: BotPin]? = nil,
+    noProject: NoProject? = nil, known: Set<HostList>? = nil
   ) {
     self.savedAt = savedAt
     self.sessions = sessions
@@ -33,7 +38,9 @@ public struct CachedLists: Codable, Hashable, Sendable {
     self.bots = bots
     self.botRequests = botRequests
     self.botChannels = botChannels
+    self.botPins = botPins
     self.noProject = noProject
+    self.known = known
   }
 }
 
@@ -58,7 +65,8 @@ extension HostCache {
     CachedLists(
       savedAt: date, sessions: Array(summaries.values), projects: projects, agents: agents,
       agentOptions: agentOptions, tasks: Array(tasks.values), bots: Array(bots.values),
-      botRequests: Array(botRequests.values), botChannels: botChannels, noProject: noProject)
+      botRequests: Array(botRequests.values), botChannels: botChannels, botPins: botPins, noProject: noProject,
+      known: known)
   }
 
   /// Starts from the lists this device saved, before the host sends its own.
@@ -68,14 +76,16 @@ extension HostCache {
     load(
       bots: BotList(
         bots: cached.bots ?? [], requests: cached.botRequests ?? [], channels: cached.botChannels ?? []))
+    load(botPins: cached.botPins ?? [:])
     load(noProject: cached.noProject)
+    known = cached.known ?? Set(HostList.allCases)
     // Disk cache does not persist the host's live revision, so the first live sync fetches a full baseline (since=0).
     resetSessionsRevision()
   }
 }
 
-/// What this device keeps of its hosts on disk, so each launch draws the lists and an offline host's
-/// recent conversations before any host answers. Saves are written together once they pause, or a
+/// What this device keeps of its hosts on disk, so each launch draws the lists, the Bots' pictures
+/// and an offline host's recent conversations before any host answers. Saves are written together once they pause, or a
 /// while after the first while they keep coming, off the caller's thread; the files are left out of
 /// backups and unreadable while the phone is locked.
 public final class DeviceCache: Sendable {
@@ -307,6 +317,43 @@ public final class DeviceCache: Sendable {
     }
   }
 
+  // MARK: Bots' pictures
+
+  /// A Bot's avatar file as this device last read it from the host.
+  public func avatar(_ file: String, of botId: String, on hostId: String) -> Data? {
+    try? Data(contentsOf: avatarFile(file, of: botId, on: hostId))
+  }
+
+  /// Keeps a Bot's avatar file, so the next launch draws it before the host answers.
+  public func save(avatar data: Data, as file: String, of botId: String, on hostId: String) {
+    let target = avatarFile(file, of: botId, on: hostId)
+    let (generation, cleared) = state.withLock { ($0.generations[hostId, default: 0], $0.cleared) }
+    queue.async {
+      guard self.state.withLock({ $0.generations[hostId, default: 0] == generation && $0.cleared == cleared }) else {
+        return
+      }
+      do {
+        try self.write(data, to: target)
+      } catch {
+        Logger.cache.error("Could not write a Bot's picture: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  /// Deletes a Bot's avatar files but `kept`, the ones its avatar still uses.
+  public func removeAvatars(of botId: String, on hostId: String, except kept: Set<String> = []) {
+    let target = avatarFolder(of: botId, on: hostId)
+    let names = Set(kept.map(Self.fileName))
+    queue.async {
+      let files = try? FileManager.default.contentsOfDirectory(at: target, includingPropertiesForKeys: nil)
+      for file in files ?? [] where !names.contains(file.lastPathComponent) {
+        try? FileManager.default.removeItem(at: file)
+      }
+    }
+  }
+
+  // MARK: Removing
+
   /// Deletes all this device saved of the host, and what was still waiting to be written.
   public func remove(_ hostId: String) {
     state.withLock { state in
@@ -343,7 +390,7 @@ public final class DeviceCache: Sendable {
     }
   }
 
-  /// The bytes the saved lists and threads take on disk.
+  /// The bytes the saved lists, threads and pictures take on disk.
   public func size() -> Int64 {
     KeptCopies(folders: [folder]).size()
   }
@@ -400,8 +447,14 @@ public final class DeviceCache: Sendable {
       // Read on the main actor first; `write()` leaves it waiting until then.
       return
     }
-    let fileManager = FileManager.default
-    try fileManager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try write(data, to: file)
+    guard case .thread = content else { return }
+    try? FileManager.default.setAttributes([.modificationDate: content.savedAt], ofItemAtPath: file.path)
+    evictThreads(in: file.deletingLastPathComponent())
+  }
+
+  private func write(_ data: Data, to file: URL) throws {
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     var root = folder
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
@@ -409,9 +462,6 @@ public final class DeviceCache: Sendable {
     // Unless open, so a write in the background after the phone locks still lands.
     try data.write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen])
     state.withLock { $0.bytesWritten += data.count }
-    guard case .thread = content else { return }
-    try? fileManager.setAttributes([.modificationDate: content.savedAt], ofItemAtPath: file.path)
-    evictThreads(in: file.deletingLastPathComponent())
   }
 
   /// The thread's latest entries within the limits, or nil when it has entries and none fits. An
@@ -478,6 +528,14 @@ public final class DeviceCache: Sendable {
 
   private func threadFile(_ sessionId: String, on hostId: String) -> URL {
     hostFolder(hostId).appending(path: "threads/\(Self.fileName(sessionId)).json")
+  }
+
+  private func avatarFolder(of botId: String, on hostId: String) -> URL {
+    hostFolder(hostId).appending(path: "avatars/\(Self.fileName(botId))", directoryHint: .isDirectory)
+  }
+
+  private func avatarFile(_ file: String, of botId: String, on hostId: String) -> URL {
+    avatarFolder(of: botId, on: hostId).appending(path: Self.fileName(file))
   }
 
   /// Ids come from the host, so they name no file directly.

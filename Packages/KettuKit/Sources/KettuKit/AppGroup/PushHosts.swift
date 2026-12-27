@@ -16,14 +16,23 @@ public struct PushHosts: Codable, Hashable, Sendable {
     /// Its `process.platform`, whose logo the Live Activity shows; absent in a file written
     /// before it.
     public var platform: String?
+    /// What to add to the host's times to have them in this device's, in milliseconds; absent
+    /// until the app read the host's clock.
+    public var clockOffset: Double?
 
-    public init(id: String, key: Data, appId: String, name: String, platform: String? = nil) {
+    public init(
+      id: String, key: Data, appId: String, name: String, platform: String? = nil, clockOffset: Double? = nil
+    ) {
       self.id = id
       self.key = key
       self.appId = appId
       self.name = name
       self.platform = platform
+      self.clockOffset = clockOffset
     }
+
+    /// A time the host sent, on this device's clock.
+    public func local(_ hostTime: Date) -> Date { hostTime.addingTimeInterval((clockOffset ?? 0) / 1000) }
   }
 
   public var hosts: [Host]
@@ -34,11 +43,22 @@ public struct PushHosts: Codable, Hashable, Sendable {
 
   /// The known hosts that said their signing key, preferring live signing keys received during
   /// the current session over persisted keys in case persistence lagged or the key rotated.
-  public init(known: [KnownHost], liveKeys: [String: Data] = [:]) {
+  public init(known: [KnownHost], liveKeys: [String: Data] = [:], clockOffsets: [String: Double] = [:]) {
     hosts = known.compactMap { host in
       guard !host.wasRemoved, let key = liveKeys[host.id] ?? host.signingKey else { return nil }
-      return Host(id: Relay.hostId(publicKey: key), key: key, appId: host.id, name: host.name, platform: host.platform)
+      return Host(
+        id: Relay.hostId(publicKey: key), key: key, appId: host.id, name: host.name, platform: host.platform,
+        clockOffset: clockOffsets[host.id])
     }
+  }
+
+  /// The same hosts, each whose clock was not read yet with the offset `earlier` had of it.
+  public func keepingClockOffsets(of earlier: PushHosts?) -> PushHosts {
+    var next = self
+    for index in next.hosts.indices where next.hosts[index].clockOffset == nil {
+      next.hosts[index].clockOffset = earlier?.host(next.hosts[index].id)?.clockOffset
+    }
+    return next
   }
 
   public func host(_ id: String) -> Host? { hosts.first { $0.id == id } }

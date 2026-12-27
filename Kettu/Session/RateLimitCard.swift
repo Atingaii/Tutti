@@ -212,7 +212,7 @@ struct RateLimitCard: View {
 
         if !canReset && !hasAutoContinue {
           Button {
-            app.open(.usage(hostId: model.host.id))
+            app.open(.usage(hostId: model.host.id, agent: session.agentId))
           } label: {
             Label {
               Text("View usage")
@@ -241,7 +241,7 @@ struct RateLimitCard: View {
           }
 
           Button {
-            app.open(.usage(hostId: model.host.id))
+            app.open(.usage(hostId: model.host.id, agent: session.agentId))
           } label: {
             Text("View usage")
           }

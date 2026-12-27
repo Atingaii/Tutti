@@ -45,6 +45,49 @@ enum RoutineFormat {
     return date(at).formatted(.dateTime.month(.abbreviated).day().hour().minute())
   }
 
+  /// What a one-time routine waits for, in the desktop's words.
+  static func waitingTitle(_ wait: Routine.Wait) -> String {
+    switch wait {
+    case .planLimit: String(localized: "Waiting for limit")
+    case .overlap: String(localized: "Waiting for last run")
+    case .botSlots, .botDaily: String(localized: "Waiting for its Bot")
+    case .other: ""
+    }
+  }
+
+  /// When it then runs once, and for plan limits the window that holds it.
+  @MainActor static func waitingNotice(
+    _ wait: Routine.Wait, pause: Routine.Pause?, on host: HostModel, now: Date = .now
+  ) -> String {
+    switch wait {
+    case .overlap: return String(localized: "Runs once when the run before it ends.")
+    case .botSlots: return String(localized: "Runs once when its Bot has a free slot.")
+    case .botDaily: return String(localized: "Runs once when its Bot's daily limit starts over.")
+    case .other: return ""
+    case .planLimit: break
+    }
+    let room = String(localized: "Runs once when the plan has room again.")
+    guard let pause else { return room }
+    let window: String =
+      switch pause.window {
+      case "five_hour": String(localized: "5-hour")
+      case "seven_day", "weekly": String(localized: "weekly")
+      case "monthly": String(localized: "monthly")
+      default:
+        host.agents.first { $0.id == pause.agentId }?.limits.first { $0.window == pause.window }?.label
+          ?? pause.window
+      }
+    let use =
+      if let used = pause.usedPercent {
+        String(localized: "The \(window) limit is \(Int(used.rounded()))% used.")
+      } else {
+        String(localized: "The \(window) limit is reached.")
+      }
+    let then = pause.resetsAt.map { String(localized: "Runs once after \(resume($0, now: now)).") } ?? room
+    // Chinese sentences join without a space.
+    return then.hasSuffix("。") ? then + use : "\(then) \(use)"
+  }
+
   /// A run's time as a row's right edge says it: the time today, the weekday and time within a
   /// week, else the date.
   static func short(_ at: Double, now: Date = .now) -> String {
@@ -240,11 +283,5 @@ extension RoutineFormat {
   static func preview(_ at: Double, now: Date = .now) -> String {
     dayDelta(at, now: now) == 0
       ? String(localized: "Today · \(clock(at))") : String(localized: "\(day(at)) · \(clock(at))")
-  }
-
-  /// Which run a session is: "Run of 02:00", or Run now's "Run now · 9:12".
-  static func runOf(_ run: RoutineRun, now: Date = .now) -> Text {
-    guard let at = run.time else { return Text("Run now") }
-    return run.trigger == .manual ? Text("Run now · \(short(at, now: now))") : Text("Run of \(short(at, now: now))")
   }
 }

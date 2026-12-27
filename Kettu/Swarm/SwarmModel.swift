@@ -163,6 +163,12 @@ final class SwarmSessionModel {
     countSwarmActivity(snapshot: effectiveSnapshot, pendingApprovals: pendingApprovals, badge: effectiveBadge)
   }
 
+  /// What each member runs as its Coordinator's menus name it, by member id.
+  func models(of agents: [SwarmLaneAgent]) -> [String: RanModel] {
+    guard let coordinator = resolvedCoordinatorId else { return [:] }
+    return agents.reduce(into: [:]) { $0[$1.id] = host.ranModel(swarm: $1.model, coordinator: coordinator) }
+  }
+
   /// Turn start timestamps keyed by lowercased member name, for running block anchoring.
   var memberTurnStartedAt: [String: Double] {
     var map: [String: Double] = [:]
@@ -417,14 +423,6 @@ final class SwarmSessionModel {
     return !req.calm
   }
 
-  private static func pickAllowOption(_ options: [PendingPermission.Option]) -> PendingPermission.Option? {
-    options.first { $0.kind == .allowOnce } ?? options.first { $0.kind == .allowAlways }
-  }
-
-  private static func pickRejectOption(_ options: [PendingPermission.Option]) -> PendingPermission.Option? {
-    options.first { $0.kind == .rejectOnce } ?? options.first { $0.kind == .rejectAlways }
-  }
-
   private static func extractApproval(
     entry: ThreadEntry,
     binding: MemberBinding,
@@ -434,55 +432,11 @@ final class SwarmSessionModel {
     guard isWaitingEntry(entry) else { return nil }
     let requestedAt = askedAtMs ?? binding.summary.updatedAt
 
-    if case .tool(let tool) = entry,
-      let permission = tool.permission,
-      permission.plan == nil,
-      permission.elicitation == nil,
-      permission.questions == nil,
-      tool.question == nil
+    if let plain = SwarmPendingApproval(
+      entry: entry, memberName: binding.memberName, sessionId: binding.sessionId, requestedAt: requestedAt,
+      fallbackTitle: fallbackTitle)
     {
-      let trimmedTitle = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
-      let title = trimmedTitle.isEmpty ? fallbackTitle : trimmedTitle
-      let rawDetail =
-        permission.reason?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        ?? (tool.toolKind == .execute ? tool.rawInput?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty : nil)
-      let ask = (rawDetail != nil && rawDetail != title) ? rawDetail : nil
-      return SwarmPendingApproval(
-        memberName: binding.memberName,
-        sessionId: binding.sessionId,
-        entryId: tool.id,
-        requestId: permission.requestId,
-        title: title,
-        ask: ask,
-        requestedAt: requestedAt,
-        approveOptionId: pickAllowOption(permission.options)?.id,
-        rejectOptionId: pickRejectOption(permission.options)?.id)
-    }
-
-    if case .botWorkRequest(let work) = entry,
-      work.waits,
-      let permission = work.permission,
-      permission.plan == nil,
-      permission.elicitation == nil,
-      permission.questions == nil
-    {
-      let trimmedTitle = work.toolTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-      let title = trimmedTitle.isEmpty ? fallbackTitle : trimmedTitle
-      let rawDetail =
-        permission.reason?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        ?? work.reason?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        ?? work.rawInput?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-      let ask = (rawDetail != nil && rawDetail != title) ? rawDetail : nil
-      return SwarmPendingApproval(
-        memberName: binding.memberName,
-        sessionId: binding.sessionId,
-        entryId: work.id,
-        requestId: permission.requestId,
-        title: title,
-        ask: ask,
-        requestedAt: requestedAt,
-        approveOptionId: pickAllowOption(permission.options)?.id,
-        rejectOptionId: pickRejectOption(permission.options)?.id)
+      return plain
     }
 
     let genericTitle: String
@@ -544,21 +498,6 @@ extension HostModel {
     let swarmId = snapshot?.swarmId ?? coordinator.id
     return "\(id)\n\(swarmId)"
   }
-
-  /// Direct sub-agents of `summary` that are NOT already rendered as Swarm member rows.
-  @MainActor
-  func nonSwarmSubagents(of summary: SessionSummary, from subagents: [SessionSummary]) -> [SessionSummary] {
-    let members = swarmSidebarMembers(for: summary)
-    guard !members.isEmpty else { return subagents }
-    let memberSessionIds = Set(members.compactMap(\.sessionId))
-    let memberNames = Set(members.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
-    return subagents.filter { sub in
-      if memberSessionIds.contains(sub.id) { return false }
-      var title = sub.title?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-      while title.hasPrefix("@") { title.removeFirst() }
-      return !memberNames.contains(title)
-    }
-  }
 }
 
 extension AppModel {
@@ -571,7 +510,7 @@ extension AppModel {
     member: SwarmSidebarMember
   ) {
     if let sid = member.sessionId, host.summary(sid) != nil {
-      open(.session(SessionRef(hostId: host.id, sessionId: sid)))
+      open(SessionRef(hostId: host.id, sessionId: sid), regular: usesSplitSelection)
       return
     }
     SwarmUiState.shared.setFocus(member.name, for: host.swarmKey(for: coordinator))

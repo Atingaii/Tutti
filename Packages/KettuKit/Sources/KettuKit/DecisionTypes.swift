@@ -57,9 +57,11 @@ public enum DecisionOptionPreview: Hashable, Sendable, Codable {
     let kind = try c.decode(String.self, forKey: .kind)
     switch kind {
     case "image":
-      let blob = try c.decodeIfPresent(String.self, forKey: .blob)
+      let blob =
+        try c.decodeIfPresent(String.self, forKey: .blob)
         ?? c.decodeIfPresent(String.self, forKey: .blobId)
-      let mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType)
+      let mimeType =
+        try c.decodeIfPresent(String.self, forKey: .mimeType)
         ?? c.decodeIfPresent(String.self, forKey: .mime)
         ?? "image/png"
       self = .image(
@@ -70,9 +72,11 @@ public enum DecisionOptionPreview: Hashable, Sendable, Codable {
         height: try c.decodeIfPresent(Int.self, forKey: .height),
         alt: try c.decodeIfPresent(String.self, forKey: .alt))
     case "artifact":
-      let version = try c.decodeIfPresent(Int.self, forKey: .artifactVersion)
+      let version =
+        try c.decodeIfPresent(Int.self, forKey: .artifactVersion)
         ?? c.decodeIfPresent(Int.self, forKey: .version)
-      let frame = try c.decodeIfPresent(String.self, forKey: .frame)
+      let frame =
+        try c.decodeIfPresent(String.self, forKey: .frame)
         ?? c.decodeIfPresent(String.self, forKey: .path)
       self = .artifact(
         artifactId: try c.decode(String.self, forKey: .artifactId),
@@ -226,7 +230,8 @@ public struct DecisionAnswerDevice: Codable, Hashable, Sendable {
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    id = try c.decodeIfPresent(String.self, forKey: .id)
+    id =
+      try c.decodeIfPresent(String.self, forKey: .id)
       ?? c.decodeIfPresent(String.self, forKey: .clientId)
       ?? ""
     name = try c.decodeIfPresent(String.self, forKey: .name)
@@ -285,7 +290,8 @@ public struct DecisionAnswer: Codable, Hashable, Sendable {
     optionId = try c.decodeIfPresent(String.self, forKey: .optionId)
     optionLabel = try c.decodeIfPresent(String.self, forKey: .optionLabel)
     note = try c.decodeIfPresent(String.self, forKey: .note)
-    answeredAt = try c.decodeIfPresent(Double.self, forKey: .answeredAt)
+    answeredAt =
+      try c.decodeIfPresent(Double.self, forKey: .answeredAt)
       ?? c.decodeIfPresent(Double.self, forKey: .at)
       ?? 0
     device = try c.decodeIfPresent(DecisionAnswerDevice.self, forKey: .device)
@@ -418,7 +424,8 @@ public struct DecisionSnapshot: Codable, Hashable, Sendable, Identifiable {
     version = try c.decodeIfPresent(Int.self, forKey: .version)
     id = (try c.decodeIfPresent(String.self, forKey: .id)) ?? "v\(version ?? 0)"
     title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-    context = try c.decodeIfPresent(String.self, forKey: .context)
+    context =
+      try c.decodeIfPresent(String.self, forKey: .context)
       ?? c.decodeIfPresent(String.self, forKey: .prompt)
     compare = try c.decodeIfPresent(DecisionCompareMode.self, forKey: .compare) ?? .swipe
     options = try c.decodeIfPresent([DecisionOption].self, forKey: .options) ?? []
@@ -519,7 +526,8 @@ public struct DecisionEntry: Codable, Hashable, Sendable, Identifiable {
     version = try c.decodeIfPresent(Int.self, forKey: .version)
     at = try c.decodeIfPresent(Double.self, forKey: .at)
     title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-    context = try c.decodeIfPresent(String.self, forKey: .context)
+    context =
+      try c.decodeIfPresent(String.self, forKey: .context)
       ?? c.decodeIfPresent(String.self, forKey: .prompt)
     compare = try c.decodeIfPresent(DecisionCompareMode.self, forKey: .compare) ?? .swipe
     blocking = try c.decodeIfPresent(Bool.self, forKey: .blocking) ?? true

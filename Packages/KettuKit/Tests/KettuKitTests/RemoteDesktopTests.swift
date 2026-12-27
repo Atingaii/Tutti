@@ -35,6 +35,84 @@ private final class RemoteDesktopStubChannel: HostChannel {
 }
 
 @Suite struct RemoteDesktopProtocolTests {
+  @Test func saysNothingOfTheSpeedOnceTheScreenEnded() {
+    func line(ended: Bool) -> String? {
+      RemoteDesktopMetricsLine.text(ended: ended, rttMs: 12, decodeMs: 3, fps: 18)
+    }
+    #expect(line(ended: false) == "12 ms · 18 fps")
+    #expect(line(ended: true) == nil)
+    #expect(
+      RemoteDesktopMetricsLine.text(
+        ended: false, rttMs: nil, decodeMs: 0.2, fps: nil, connecting: "Connecting…", jpeg: true)
+        == "1 ms · Connecting… · JPEG")
+    #expect(RemoteDesktopMetricsLine.text(ended: false, rttMs: nil, decodeMs: nil, fps: 0) == nil)
+    // Nor that the computer is locked; only what can be why it ended stays.
+    #expect(!RemoteDesktopNoticeCode.screenLocked.staysAfterEnd)
+    #expect(RemoteDesktopNoticeCode.permissionLost.staysAfterEnd)
+  }
+
+  @Test func doesNotReopenEndedStreamOnConnect() {
+    for hasBinarySession in [false, true] {
+      for hasViewerId in [false, true] {
+        for hasRenderedFrame in [false, true] {
+          for usingLegacyRpc in [false, true] {
+            #expect(
+              !RemoteDesktopReconnectPolicy.shouldOpenOnConnect(
+                started: true,
+                ended: true,
+                hasBinarySession: hasBinarySession,
+                hasViewerId: hasViewerId,
+                hasRenderedFrame: hasRenderedFrame,
+                usingLegacyRpc: usingLegacyRpc
+              ))
+            #expect(
+              !RemoteDesktopReconnectPolicy.shouldOpenOnConnect(
+                started: false,
+                ended: false,
+                hasBinarySession: hasBinarySession,
+                hasViewerId: hasViewerId,
+                hasRenderedFrame: hasRenderedFrame,
+                usingLegacyRpc: usingLegacyRpc
+              ))
+          }
+        }
+      }
+    }
+
+    // Initial open when started before the host finished connecting.
+    #expect(
+      RemoteDesktopReconnectPolicy.shouldOpenOnConnect(
+        started: true, ended: false, hasBinarySession: false, hasViewerId: false,
+        hasRenderedFrame: false, usingLegacyRpc: false))
+
+    // Non-ended session without a binary session or rendered frame still opens on connect.
+    #expect(
+      RemoteDesktopReconnectPolicy.shouldOpenOnConnect(
+        started: true, ended: false, hasBinarySession: false, hasViewerId: true,
+        hasRenderedFrame: false, usingLegacyRpc: false))
+
+    // Non-ended legacy RPC stream still opens on connect.
+    #expect(
+      RemoteDesktopReconnectPolicy.shouldOpenOnConnect(
+        started: true, ended: false, hasBinarySession: false, hasViewerId: true,
+        hasRenderedFrame: true, usingLegacyRpc: true))
+
+    // Active binary session does not re-open on connect.
+    #expect(
+      !RemoteDesktopReconnectPolicy.shouldOpenOnConnect(
+        started: true, ended: false, hasBinarySession: true, hasViewerId: true,
+        hasRenderedFrame: true, usingLegacyRpc: false))
+  }
+
+  @Test func keepsWhereThePointerIsDrawn() throws {
+    let name = "kettu-pointer-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    #expect(RemoteDesktopPointerPreference.current(in: defaults))
+    RemoteDesktopPointerPreference.store(false, in: defaults)
+    #expect(!RemoteDesktopPointerPreference.current(in: defaults))
+  }
+
   @Test func decodesStatusAndOpenResults() async throws {
     let channel = RemoteDesktopStubChannel { method, _ in
       switch method {
@@ -286,6 +364,35 @@ private final class RemoteDesktopStubChannel: HostChannel {
       notice == .notice(viewerId: "v-1", code: .uipiBlocked, rawCode: "uipi_blocked", message: "Elevated window active")
     )
 
+    // A cleared notice takes away only the one it belongs to, and says nothing itself.
+    typealias Code = RemoteDesktopNoticeCode
+    #expect(Code.uipiBlocked.effect(on: nil, message: "") == .show)
+    #expect(Code.uipiCleared.effect(on: .uipiBlocked, message: "") == .clear)
+    #expect(Code.uipiCleared.effect(on: .permissionLost, message: "") == .keep)
+    #expect(Code.uipiCleared.effect(on: nil, message: "") == .keep)
+    #expect(Code.screenSaverCleared.effect(on: .screenSaverProtected, message: "") == .clear)
+    #expect(Code.screenSaverCleared.effect(on: .uipiBlocked, message: "") == .keep)
+    #expect(Code(rawValue: "screen_saver_active") == .screenSaverActive)
+    #expect(Code.unknown.effect(on: .uipiBlocked, message: "") == .keep)
+    #expect(Code.unknown.effect(on: nil, message: " ") == .keep)
+    // One this version does not know stays for a while, and never in place of one it knows.
+    #expect(Code.unknown.effect(on: nil, message: "Something new") == .showBriefly)
+    #expect(Code.unknown.effect(on: .unknown, message: "More") == .showBriefly)
+    #expect(Code.unknown.effect(on: .uipiBlocked, message: "Something new") == .keep)
+    #expect(Code.unknown.effect(on: .displayWaiting, message: "Something new") == .keep)
+    #expect(Code.screenLocked.effect(on: .unknown, message: "") == .show)
+
+    #expect(Code(rawValue: "display_waiting") == .displayWaiting)
+    #expect(Code(rawValue: "display_ready") == .displayReady)
+    #expect(Code.displayWaiting.effect(on: nil, message: "Capture is set up again.") == .show)
+    #expect(Code.displayReady.effect(on: .displayWaiting, message: "") == .clear)
+    #expect(Code.displayReady.effect(on: .screenLocked, message: "") == .keep)
+    #expect(Code.displayReady.effect(on: .unknown, message: "") == .keep)
+    #expect(Code.displayWaiting.endsWithPicture)
+    for code in [Code.screenLocked, .screenSaverProtected, .uipiBlocked, .permissionLost, .encoderFallback, .unknown] {
+      #expect(!code.endsWithPicture)
+    }
+
     let closed = try RemoteDesktopEvent(json: [
       "type": "remoteDesktop.closed",
       "viewerId": "v-1",
@@ -485,6 +592,77 @@ private final class RemoteDesktopStubChannel: HostChannel {
     #expect(cursorScreenAfter.x <= container.width)
   }
 
+  @Test func cursorOverlayScalesWithDesktopDisplaySizeWithinBounds() {
+    // A whole 1920 pt desktop on a 402 pt phone: clearly smaller than the old fixed size.
+    let whole = RemoteDesktopCursorMetrics.scale(videoRectWidth: 402, desktopLogicalWidth: 1920)
+    #expect(whole > 0.6 && whole < 0.65)
+    // Zooming in 2.5x makes the pointer visibly bigger, not pinned at the floor.
+    let zoomed = RemoteDesktopCursorMetrics.scale(videoRectWidth: 1005, desktopLogicalWidth: 1920)
+    #expect(zoomed > whole + 0.1 && zoomed < 1)
+    // At real size on screen the pointer is drawn at real size.
+    #expect(RemoteDesktopCursorMetrics.scale(videoRectWidth: 1440, desktopLogicalWidth: 1440) == 1)
+    // Zoomed far past real size: clamp to the ceiling.
+    #expect(RemoteDesktopCursorMetrics.scale(videoRectWidth: 4000, desktopLogicalWidth: 1000) == 1.25)
+    // A desktop drawn very small stops at the floor.
+    #expect(RemoteDesktopCursorMetrics.scale(videoRectWidth: 100, desktopLogicalWidth: 3840) == 0.6)
+    // Invalid inputs fall back to real size.
+    #expect(RemoteDesktopCursorMetrics.scale(videoRectWidth: 0, desktopLogicalWidth: 1440) == 1)
+    #expect(RemoteDesktopCursorMetrics.scale(videoRectWidth: 400, desktopLogicalWidth: .nan) == 1)
+    #expect(RemoteDesktopCursorMetrics.clamp(.infinity) == 1)
+
+    // Strokes never get thinner than 1 pt, and follow the scale once it is large enough.
+    #expect(RemoteDesktopCursorMetrics.lineWidth(base: 1.6, scale: 0.6) == 1.0)
+    #expect(abs(RemoteDesktopCursorMetrics.lineWidth(base: 1.6, scale: 1.25) - 2.0) < 1e-9)
+  }
+
+  @Test func cursorOverlayFramePutsHotspotOnTheProjectedPointForEveryShapeAndScale() {
+    let shapes: [RemoteDesktopCursorState.Shape] = [
+      .arrow, .ibeam, .pointingHand, .crosshair, .resizeHorizontal, .resizeVertical,
+    ]
+    let point = RemoteDesktopViewport.Point(x: 187.5, y: 311.25)
+    for shape in shapes {
+      for scale in [0.2, 0.6, 0.9, 1.0, 1.25, 3.0] {
+        let frame = RemoteDesktopCursorMetrics.frame(hotspotAt: point, shape: shape, scale: scale)
+        let applied = RemoteDesktopCursorMetrics.clamp(scale)
+        let hotspot = RemoteDesktopCursorMetrics.artHotspot(for: shape)
+        // The hotspot, scaled inside the frame, lands exactly on the projected point.
+        #expect(abs(frame.x + hotspot.x * applied - point.x) < 1e-9)
+        #expect(abs(frame.y + hotspot.y * applied - point.y) < 1e-9)
+        #expect(abs(frame.width - 32 * applied) < 1e-9 && frame.width == frame.height)
+      }
+    }
+    // Scale 1 keeps the previous layout: 32 pt box with the arrow tip at (6, 5).
+    let legacy = RemoteDesktopCursorMetrics.frame(hotspotAt: point, shape: .arrow, scale: 1)
+    #expect(legacy == RemoteDesktopViewport.Rect(x: 181.5, y: 306.25, width: 32, height: 32))
+  }
+
+  /// The computer's own close ends the screen, which clears the buffer the event came out of. While
+  /// events were handled from inside `push` and `resolve`, that crashed the app.
+  @Test func endsTheScreenFromAnEventOfItsOwnBuffer() {
+    final class Screen {
+      var buffer = RemoteDesktopOpenEventBuffer()
+      var ended = 0
+      func handle(_ event: RemoteDesktopEvent) {
+        guard case .closed = event else { return }
+        ended += 1
+        buffer.clear()
+      }
+    }
+    let closed = RemoteDesktopEvent.closed(viewerId: "v-1", reason: .disabled, rawReason: "disabled")
+
+    let open = Screen()
+    #expect(open.buffer.resolve(viewerId: "v-1").isEmpty)
+    for _ in 0..<2 {
+      if let event = open.buffer.push(closed) { open.handle(event) }
+    }
+    #expect(open.ended == 1)
+
+    let opening = Screen()
+    #expect(opening.buffer.push(closed) == nil)
+    for event in opening.buffer.resolve(viewerId: "v-1") { opening.handle(event) }
+    #expect(opening.ended == 1)
+  }
+
   @Test func requestKeyframeSendsViewerIdAndOpenEventBufferReplaysMatchingPreOpenEvents() async throws {
     let channel = RemoteDesktopStubChannel { _, _ in ["ok": true] }
     let client = RemoteDesktopClient(channel: channel)
@@ -504,7 +682,7 @@ private final class RemoteDesktopStubChannel: HostChannel {
         permissionsReady: true, hardwareEncoder: true
       )
     )
-    buffer.push(statusEvent) { delivered.append($0) }
+    if let event = buffer.push(statusEvent) { delivered.append(event) }
     #expect(delivered.count == 1)
     #expect(buffer.pendingCount == 0)
 
@@ -522,15 +700,16 @@ private final class RemoteDesktopStubChannel: HostChannel {
       RemoteDesktopFrame(
         viewerId: "v-1", kind: .key, displayIndex: 0, seq: 2, timestampUs: 200, width: 64, height: 48, data: rdH264Key)
     )
-    buffer.push(cfg) { delivered.append($0) }
-    buffer.push(otherViewer) { delivered.append($0) }
-    buffer.push(key) { delivered.append($0) }
+    if let event = buffer.push(cfg) { delivered.append(event) }
+    if let event = buffer.push(otherViewer) { delivered.append(event) }
+    if let event = buffer.push(key) { delivered.append(event) }
     #expect(delivered.count == 1)
     #expect(buffer.pendingCount == 3)
 
     // Resolving replays only matching viewerId events synchronously.
-    let replayed = buffer.resolve(viewerId: "v-1") { delivered.append($0) }
-    #expect(replayed == 2)
+    let replayed = buffer.resolve(viewerId: "v-1")
+    delivered += replayed
+    #expect(replayed.count == 2)
     #expect(buffer.pendingCount == 0)
     #expect(delivered == [statusEvent, cfg, key])
 
@@ -540,20 +719,203 @@ private final class RemoteDesktopStubChannel: HostChannel {
         viewerId: "v-1", kind: .delta, displayIndex: 0, seq: 3, timestampUs: 300, width: 64, height: 48,
         data: Data([1, 2]))
     )
-    buffer.push(delta) { delivered.append($0) }
-    buffer.push(otherViewer) { delivered.append($0) }
+    if let event = buffer.push(delta) { delivered.append(event) }
+    if let event = buffer.push(otherViewer) { delivered.append(event) }
     #expect(delivered == [statusEvent, cfg, key, delta])
 
     // Clear stops forwarding until reset re-arms the buffer for a reconnect.
     buffer.clear()
-    buffer.push(delta) { delivered.append($0) }
+    if let event = buffer.push(delta) { delivered.append(event) }
     #expect(delivered.count == 4)
 
     buffer.reset()
-    buffer.push(cfg) { delivered.append($0) }
+    if let event = buffer.push(cfg) { delivered.append(event) }
     #expect(buffer.pendingCount == 1)
-    let replayedAfterReset = buffer.resolve(viewerId: "v-1") { delivered.append($0) }
-    #expect(replayedAfterReset == 1)
+    let replayedAfterReset = buffer.resolve(viewerId: "v-1")
+    delivered += replayedAfterReset
+    #expect(replayedAfterReset.count == 1)
     #expect(delivered.count == 5)
+  }
+
+  @Test func trackpadCursorSyncAdoptsInitialHostCursorAndScalesWithZoomWithoutDrift() {
+    var sync = RemoteDesktopTrackpadCursorSync()
+
+    // Before local input, the host's real cursor position is adopted immediately.
+    let initialOutcome = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: 0.2, y: 0.8, visible: true, shape: .ibeam),
+      at: 1.0,
+      rttMs: 25,
+      canControl: true
+    )
+    #expect(initialOutcome == .applied)
+    #expect(sync.cursor == RemoteDesktopCursorState(x: 0.2, y: 0.8, visible: true, shape: .ibeam))
+
+    // Trackpad deltas advance normalized coordinates directly and scale inversely with viewport zoom.
+    var unzoomed = RemoteDesktopTrackpadCursorSync(
+      cursor: RemoteDesktopCursorState(x: 0.5, y: 0.5, visible: true, shape: .arrow)
+    )
+    var zoomed = RemoteDesktopTrackpadCursorSync(
+      cursor: RemoteDesktopCursorState(x: 0.5, y: 0.5, visible: true, shape: .arrow)
+    )
+    let target1x = unzoomed.applyTrackpadDelta(
+      dx: 10, dy: -6, dt: 0.016, logicalWidth: 1600, logicalHeight: 900, zoomScale: 1.0, at: 2.0
+    )!
+    let target2x = zoomed.applyTrackpadDelta(
+      dx: 10, dy: -6, dt: 0.016, logicalWidth: 1600, logicalHeight: 900, zoomScale: 2.0, at: 2.0
+    )!
+    #expect(abs((target1x.x - 0.5) - 2.0 * (target2x.x - 0.5)) < 1e-9)
+    #expect(abs((target1x.y - 0.5) - 2.0 * (target2x.y - 0.5)) < 1e-9)
+
+    // Repeated tiny sub-pixel deltas accumulate accurately with zero rounding loss and clamp cleanly at bounds.
+    var fine = RemoteDesktopTrackpadCursorSync(
+      cursor: RemoteDesktopCursorState(x: 0.1, y: 0.1, visible: true, shape: .arrow)
+    )
+    for i in 0..<200 {
+      _ = fine.applyTrackpadDelta(
+        dx: 0.4, dy: 0.2, dt: 0.016, logicalWidth: 1920, logicalHeight: 1080, zoomScale: 1.0,
+        at: 3.0 + Double(i) * 0.016
+      )
+    }
+    let expectedDx = (0.4 * 0.9 * 200.0) / 1920.0
+    let expectedDy = (0.2 * 0.9 * 200.0) / 1080.0
+    #expect(abs(fine.cursor.x - (0.1 + expectedDx)) < 1e-6)
+    #expect(abs(fine.cursor.y - (0.1 + expectedDy)) < 1e-6)
+
+    // Pushing past the edge clamps at 1.0 and reversing immediately moves back inside bounds.
+    let pushed = fine.applyTrackpadDelta(
+      dx: 5000, dy: 0, dt: 0.016, logicalWidth: 1920, logicalHeight: 1080, zoomScale: 1.0, at: 10.0
+    )!
+    #expect(pushed.x == 1.0)
+    let reversed = fine.applyTrackpadDelta(
+      dx: -20, dy: 0, dt: 0.016, logicalWidth: 1920, logicalHeight: 1080, zoomScale: 1.0, at: 10.016
+    )!
+    #expect(reversed.x < 1.0)
+  }
+
+  @Test func trackpadCursorSyncSuppressesStaleHighRttEchoesAndReconcilesClampsOrExternalMoves() {
+    var sync = RemoteDesktopTrackpadCursorSync(
+      cursor: RemoteDesktopCursorState(x: 0.2, y: 0.5, visible: true, shape: .arrow)
+    )
+
+    // Dynamic RTT-aware hold-off expands above the 180ms minimum on high-RTT paths and caps at 1.2s.
+    #expect(RemoteDesktopTrackpadCursorSync.holdOffDuration(rttMs: nil) == 0.18)
+    #expect(RemoteDesktopTrackpadCursorSync.holdOffDuration(rttMs: 20) == 0.18)
+    #expect(abs(RemoteDesktopTrackpadCursorSync.holdOffDuration(rttMs: 300) - 0.53) < 0.001)
+    #expect(RemoteDesktopTrackpadCursorSync.holdOffDuration(rttMs: 2000) == 1.2)
+
+    // During an active drag, delayed host echoes update shape/visibility without pulling coordinates backwards.
+    sync.beginInteraction()
+    let moved = sync.applyTrackpadDelta(
+      dx: 120, dy: 0, dt: 0.016, logicalWidth: 1000, logicalHeight: 1000, zoomScale: 1.0, at: 10.0
+    )!
+    #expect(moved.x > 0.5)
+    let midDragOutcome = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: 0.25, y: 0.5, visible: true, shape: .pointingHand),
+      at: 10.05,
+      rttMs: 300,
+      canControl: true
+    )
+    #expect(midDragOutcome == .suppressed)
+    #expect(sync.cursor.x == moved.x)
+    #expect(sync.cursor.shape == .pointingHand)
+
+    // After finger-up on a 300ms RTT link, stale mid-drag echo at +200ms (< 530ms hold-off) is deferred, not snapped.
+    sync.endInteraction(at: 10.1)
+    let staleOutcome = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: 0.35, y: 0.5, visible: true, shape: .arrow),
+      at: 10.3,
+      rttMs: 300,
+      canControl: true
+    )
+    guard case .deferredReconciliation(let delay) = staleOutcome else {
+      Issue.record("expected deferredReconciliation for stale in-flight echo")
+      return
+    }
+    #expect(delay > 0.3 && delay < 0.35)
+    #expect(sync.cursor.x == moved.x)
+
+    // When the confirming echo arrives within convergence tolerance (e.g. macOS (W-1)/W quantization),
+    // settling finishes cleanly without jittering local coordinates.
+    let confirmOutcome = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: moved.x - 0.002, y: 0.5, visible: true, shape: .ibeam),
+      at: 10.42,
+      rttMs: 300,
+      canControl: true
+    )
+    #expect(confirmOutcome == .suppressed)
+    #expect(sync.cursor.x == moved.x)
+    #expect(sync.cursor.shape == .ibeam)
+    #expect(sync.pendingRemoteReconciliation == nil)
+
+    // A shape-only change at the same converged spot (e.g. Windows cursor hotspot offset) does not shift cursor.
+    let shapeOnlyOutcome = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: moved.x - 0.005, y: 0.5, visible: true, shape: .crosshair),
+      at: 11.5,
+      rttMs: 300,
+      canControl: true
+    )
+    #expect(shapeOnlyOutcome == .suppressed)
+    #expect(sync.cursor.x == moved.x && sync.cursor.shape == .crosshair)
+
+    // Genuine external physical-mouse movement after settling is adopted immediately.
+    let externalOutcome = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: 0.12, y: 0.88, visible: true, shape: .arrow),
+      at: 12.0,
+      rttMs: 300,
+      canControl: true
+    )
+    #expect(externalOutcome == .applied)
+    #expect(abs(sync.cursor.x - 0.12) < 1e-9 && abs(sync.cursor.y - 0.88) < 1e-9)
+
+    // If the host truly clamps/blocks a move and sends no confirming echo, deferred reconciliation
+    // aligns local cursor to the host position once hold-off expires.
+    _ = sync.applyDirectPosition(x: 0.95, y: 0.95, at: 15.0)
+    let clampedEcho = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: 0.4, y: 0.4, visible: true, shape: .arrow),
+      at: 15.05,
+      rttMs: 40,
+      canControl: true
+    )
+    guard case .deferredReconciliation = clampedEcho else {
+      Issue.record("expected deferredReconciliation for divergent host echo")
+      return
+    }
+    let reconciledEarly = sync.reconcilePendingIfReady(at: 15.10, rttMs: 40)
+    #expect(!reconciledEarly)
+    #expect(sync.remainingHoldOff(at: 15.10, rttMs: 40) != nil)
+    let reconciledAfterHoldOff = sync.reconcilePendingIfReady(at: 15.20, rttMs: 40)
+    #expect(reconciledAfterHoldOff)
+    #expect(abs(sync.cursor.x - 0.4) < 1e-9 && abs(sync.cursor.y - 0.4) < 1e-9)
+  }
+
+  @Test func trackpadCursorSyncResetsOnDisplaySwitchAndReadOnlyDemotion() {
+    var sync = RemoteDesktopTrackpadCursorSync()
+    _ = sync.applyDirectPosition(x: 0.85, y: 0.15, at: 5.0)
+    #expect(sync.hasLocalControl)
+
+    // Switching display resets local cursor and allows immediate adoption of the new display's cursor.
+    sync.resetForDisplayChange()
+    #expect(!sync.hasLocalControl && sync.cursor.x == 0.5 && sync.cursor.y == 0.5)
+    let postSwitch = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: 0.3, y: 0.7, visible: true, shape: .arrow),
+      at: 5.02,
+      rttMs: 20,
+      canControl: true
+    )
+    #expect(postSwitch == .applied)
+    #expect(sync.cursor.x == 0.3 && sync.cursor.y == 0.7)
+
+    // Read-only demotion releases local suppression while preserving current position until host updates.
+    _ = sync.applyDirectPosition(x: 0.9, y: 0.9, at: 6.0)
+    sync.releaseLocalControl()
+    #expect(!sync.hasLocalControl && sync.cursor.x == 0.9 && sync.cursor.y == 0.9)
+    let readOnlyUpdate = sync.receiveHostCursor(
+      RemoteDesktopCursorState(x: 0.1, y: 0.2, visible: true, shape: .arrow),
+      at: 6.01,
+      rttMs: 20,
+      canControl: false
+    )
+    #expect(readOnlyUpdate == .applied)
+    #expect(sync.cursor.x == 0.1 && sync.cursor.y == 0.2)
   }
 }

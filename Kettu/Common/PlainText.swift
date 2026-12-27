@@ -45,6 +45,8 @@ struct PlainTextEditor: View {
   var canSubmit = true
   /// Invoked when the user submits via Return (when `returnToSend` is on) or Cmd+Return.
   var onSubmit: (() -> Void)?
+  /// Invoked for Cmd+Return instead of `onSubmit`, where the two differ.
+  var onCommandSubmit: (() -> Void)?
   /// Optional next-message suggestion shown in place of `placeholder` while the field is empty.
   var suggestion: String? = nil
   /// Invoked when the user taps the trailing `→|` pill or swipes right on the empty field.
@@ -72,6 +74,7 @@ struct PlainTextEditor: View {
       returnToSend: returnToSend,
       canSubmit: canSubmit,
       onSubmit: onSubmit,
+      onCommandSubmit: onCommandSubmit,
       suggestionPreview: suggestionPreview,
       onAcceptSuggestion: onAcceptSuggestion
     )
@@ -119,6 +122,7 @@ private struct PlainTextView: UIViewRepresentable {
   let returnToSend: Bool
   let canSubmit: Bool
   let onSubmit: (() -> Void)?
+  let onCommandSubmit: (() -> Void)?
   let suggestionPreview: String?
   let onAcceptSuggestion: (() -> Void)?
 
@@ -160,6 +164,7 @@ private struct PlainTextView: UIViewRepresentable {
       isComposing: isComposing
     )
     var textReplacedExternally = false
+    coordinator.noteExternalText(syncAction, over: view.text ?? "")
     switch syncAction {
     case .none:
       break
@@ -205,6 +210,7 @@ private struct PlainTextView: UIViewRepresentable {
     view.returnToSend = returnToSend
     view.canSubmit = canSubmit
     view.onSubmit = onSubmit
+    view.onCommandSubmit = onCommandSubmit
     view.hasSuggestion = suggestionPreview != nil
     view.onAcceptSuggestion = onAcceptSuggestion
     let desiredReturnKey: UIReturnKeyType = (returnToSend && onSubmit != nil) ? .send : .default
@@ -398,10 +404,15 @@ private struct PlainTextView: UIViewRepresentable {
       return size
     }
 
-    // For plain text well past the max height (e.g. deleting characters in a 15-line prompt),
-    // measure offscreen first so live TextKit 2 layout and `contentOffset` remain untouched.
+    // For plain text well past the max height (e.g. deleting characters in a 15-line prompt or
+    // pasting a multi-kilobyte block), measure at most a 4,000 UTF-16 prefix offscreen so live
+    // TextKit 2 layout stays untouched and huge pastes never lay out 50KB+ synchronously on main.
     if !hasChipLineSpacing && coordinator.currentChipCount == 0 {
-      let estimated = (textNow as NSString).boundingRect(
+      let nsText = textNow as NSString
+      let sampleLength = min(nsText.length, 4_000)
+      let sample: NSString =
+        sampleLength < nsText.length ? nsText.substring(to: sampleLength) as NSString : nsText
+      let estimated = sample.boundingRect(
         with: CGSize(width: width, height: .greatestFiniteMagnitude),
         options: [.usesLineFragmentOrigin, .usesFontLeading],
         attributes: [.font: font],
@@ -471,12 +482,11 @@ private struct PlainTextView: UIViewRepresentable {
     let textNow = storage.string
     let nsText = textNow as NSString
 
-    let links = textNow.contains("://") ? ComposerChip.links(in: textNow) : []
     let rawDesired = PlainTextStylePlanner.desiredSpans(
       in: textNow,
       references: references,
       chips: chips,
-      links: links,
+      includeLinks: true,
       chipTitles: chipTitles,
       tinted: tinted
     )
@@ -803,6 +813,10 @@ private struct PlainTextView: UIViewRepresentable {
 
     var parent: PlainTextView
     var syncState = PlainTextSyncState()
+    /// Watches for the keyboard writing a message back after it was taken out of the box.
+    private var lateInput = LateInputGuard()
+    /// Whether the binding gave back what was last typed, so an empty one means it was emptied.
+    private var bindingReadsBack = false
     /// Suppresses delegate echo while `updateUIView` programmatically unmarks or replaces text.
     var isApplyingExternalText = false
     var lastBaseStyle: PlainTextBaseStyle?
@@ -890,19 +904,73 @@ private struct PlainTextView: UIViewRepresentable {
           .composerChip, at: offset, longestEffectiveRange: &range,
           in: NSRange(location: 0, length: storage.length)) != nil
       else { return true }
+      // Never lock TextKit 2 into an unbroken line for an abnormally long token.
+      if range.length > 256 { return true }
       return offset == range.location
     }
 
     init(_ parent: PlainTextView) {
       self.parent = parent
+      super.init()
+      let center = NotificationCenter.default
+      center.addObserver(
+        self, selector: #selector(appLeavesFront), name: UIApplication.willResignActiveNotification, object: nil)
+      center.addObserver(
+        self, selector: #selector(appCameForward), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    @objc private func appLeavesFront() { lateInput.hold() }
+
+    @objc private func appCameForward() { lateInput.renew(at: Self.now) }
+
+    /// Starts watching for a late copy when the binding empties the box, and stops when it fills it.
+    func noteExternalText(_ action: PlainTextSyncAction, over text: String) {
+      switch action {
+      case .none: break
+      case .replace(let next), .unmarkAndReplace(let next):
+        if !next.isEmpty {
+          lateInput.stop()
+        } else if !text.isEmpty {
+          lateInput.emptied(of: text, at: Self.now)
+        }
+      }
+    }
+
+    /// What the user pastes is theirs, also when it is what was just sent.
+    func userPastes() { lateInput.stop() }
+
+    /// Empties the box again when the edit was the keyboard writing back what was just taken out of
+    /// it, before the binding hears of it.
+    private func dropsLateInput(_ text: String, in view: KeyTextView) -> Bool {
+      // Taken out already, but the view has not been updated since: it still holds the message.
+      let stale = bindingReadsBack && parent.text.isEmpty && !syncState.lastSyncedText.isEmpty
+      if stale { lateInput.emptied(of: syncState.lastSyncedText, at: Self.now) }
+      guard lateInput.drops(text, at: Self.now) || stale else { return false }
+      syncState.noteViewTextChanged("")
+      // The first letters of a copy that comes in pieces are too few to tell, and went through.
+      if !parent.text.isEmpty { parent.text = "" }
+      if view.markedTextRange == nil {
+        applyExternalText("", to: view, endComposition: false)
+      } else {
+        // The keyboard is still setting its marked text, which ends once it is done.
+        DispatchQueue.main.async { [weak self, weak view] in
+          guard let self, let view, self.parent.text.isEmpty, view.text == text else { return }
+          self.applyExternalText("", to: view, endComposition: true)
+        }
+      }
+      return true
     }
 
     func textViewDidChange(_ textView: UITextView) {
       guard !isApplyingExternalText else { return }
-      hasRecentEdit = true
       let currentText = textView.text ?? ""
+      if let view = textView as? KeyTextView, dropsLateInput(currentText, in: view) { return }
+      hasRecentEdit = true
       syncState.noteViewTextChanged(currentText)
       parent.text = currentText
+      bindingReadsBack = parent.text == currentText
       (textView as? KeyTextView)?.scheduleEnsureCaretVisible()
     }
 
@@ -986,6 +1054,12 @@ private struct PlainTextView: UIViewRepresentable {
       if !parent.isFocused { parent.isFocused = true }
     }
 
+    func textViewShouldEndEditing(_ textView: UITextView) -> Bool {
+      // A keyboard hands over what it still has as it goes.
+      lateInput.renew(at: Self.now)
+      return true
+    }
+
     func textViewDidEndEditing(_ textView: UITextView) {
       hasRecentEdit = false
       (textView as? KeyTextView)?.cancelPendingCaretScroll()
@@ -1002,6 +1076,7 @@ private final class KeyTextView: UITextView {
   var returnToSend = false
   var canSubmit = true
   var onSubmit: (() -> Void)?
+  var onCommandSubmit: (() -> Void)?
   var hasSuggestion = false
   var onAcceptSuggestion: (() -> Void)?
   private lazy var suggestionSwipe: UISwipeGestureRecognizer = {
@@ -1035,6 +1110,8 @@ private final class KeyTextView: UITextView {
 
   override func paste(_ sender: Any?) {
     if let onPaste, let text = UIPasteboard.general.string, onPaste(text) { return }
+    // Told before, since the text goes in after `super` returns.
+    (delegate as? PlainTextView.Coordinator)?.userPastes()
     isPasting = true
     defer { isPasting = false }
     super.paste(sender)
@@ -1246,7 +1323,7 @@ private final class KeyTextView: UITextView {
           switch action {
           case .submit:
             handled.insert(key)
-            if canSubmit { onSubmit?() }
+            if canSubmit { (modifiers == .command ? onCommandSubmit ?? onSubmit : onSubmit)?() }
             continue
           case .insertNewline:
             handled.insert(key)

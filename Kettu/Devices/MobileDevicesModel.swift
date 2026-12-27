@@ -36,7 +36,7 @@ final class MobileDevicesModel {
   /// The device each session is opening, booting it first when it is off.
   private(set) var opening: [String: String] = [:]
   var error: String?
-  /// The device each session shows.
+  /// The device the user chose or its page showed last, by session.
   private var selection: [String: String] = [:]
   /// The stream on screen, at most one.
   private(set) var stream: DeviceStream?
@@ -83,7 +83,6 @@ final class MobileDevicesModel {
       guard let event else { return }
       switch event {
       case .changed(let list): devices = list
-      case .opened(let deviceId, let sessionId): selection[sessionId] = deviceId
       case .restarted:
         // The device host lost this device's watch. A new one knows its devices only once it has
         // listed them, so the list comes first, then the stream again from a keyframe.
@@ -93,9 +92,11 @@ final class MobileDevicesModel {
         if stream?.deviceId == deviceId { stream?.receive(event) }
       case .frame(let frame):
         if stream?.deviceId == frame.deviceId { stream?.receive(event) }
-      case .other: break
+      // An agent opening a device leaves the user's choice alone.
+      case .opened, .other: break
       }
-    case .closing, .deviceName, .host, .features, .terminal, .terminalsRestarted, .resync, .reach, .waiting: break
+    case .closing, .deviceName, .host, .features, .terminal, .terminalsRestarted, .answered, .resync, .reach, .waiting:
+      break
     }
   }
 

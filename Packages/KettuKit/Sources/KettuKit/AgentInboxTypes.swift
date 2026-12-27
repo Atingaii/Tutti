@@ -134,7 +134,8 @@ public struct AgentInboxOptionPreview: Codable, Hashable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case kind, artifactId, artifactVersion, version, frame, blob, blobId, mimeType, mime, htmlBlob, html, pngBlob, width,
+    case kind, artifactId, artifactVersion, version, frame, blob, blobId, mimeType, mime, htmlBlob, html, pngBlob,
+      width,
       height
   }
 

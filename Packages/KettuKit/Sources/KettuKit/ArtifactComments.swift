@@ -124,6 +124,17 @@ public enum Comments {
     ].joined(separator: "\n\n")
   }
 
+  /// `prompt` as `text` to send, and as `sent` for `SendOnce`: the same without its random mark, so
+  /// the same comments sent again after a lost answer count as the same message.
+  public static func message(artifactId: String, title: String, version: Int, threads: [CommentThread])
+    -> (text: String, sent: String)
+  {
+    (
+      prompt(artifactId: artifactId, title: title, version: version, threads: threads),
+      prompt(artifactId: artifactId, title: title, version: version, threads: threads, mark: "")
+    )
+  }
+
   /// A line no text inside the block holds, so the data cannot end it.
   public static func boundary() -> String {
     var bytes = [UInt8](repeating: 0, count: 8)
@@ -150,5 +161,26 @@ public enum Comments {
     let flat = text.unicodeScalars.split { $0.properties.isWhitespace || $0.value < 0x20 || $0.value == 0x7F }
       .map { String(String.UnicodeScalarView($0)) }.joined(separator: " ")
     return String(flat.unicodeScalars.prefix(120).map(Character.init))
+  }
+}
+
+/// Tracks what a comment or reply box sent so a failed send leaves the text alone and text typed
+/// during the wait is never cleared or overwritten.
+public struct CommentSubmission: Equatable, Sendable {
+  public let target: String?
+  public let sent: String
+  public let body: String
+
+  public init?(draft: String, target: String? = nil) {
+    let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !body.isEmpty else { return nil }
+    self.target = target
+    self.sent = draft
+    self.body = body
+  }
+
+  /// Whether the box still holds the exact text that was sent and may be cleared after success.
+  public func shouldClear(current: String, target: String? = nil, succeeded: Bool) -> Bool {
+    succeeded && self.target == target && current == sent
   }
 }

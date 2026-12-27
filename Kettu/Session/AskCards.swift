@@ -418,7 +418,7 @@ struct PlanApprovalCard: View {
         Button(action: send) {
           AnswerLabel(title: keepsPlanning ? Text("Send feedback") : Text("Approve plan"), icon: .check)
         }
-        .buttonStyle(RequestButtonStyle(primary: true, fill: false))
+        .buttonStyle(RequestButtonStyle(kind: keepsPlanning ? .primary : .allow, fill: false))
         .disabled(chosen == nil)
       }
       .padding(.leading, 12)
@@ -516,7 +516,7 @@ struct PlanApprovalCard: View {
     } label: {
       HStack(spacing: 9) {
         ChoiceMark(on: selected)
-        Text(option.name)
+        Text(VisibleText.marked(option.name))
           .threadFont(14.5, selected ? .medium : .regular, relativeTo: .subheadline)
           .foregroundStyle(Palette.ink)
           .lineLimit(1)
@@ -552,7 +552,7 @@ struct PlanApprovalCard: View {
   private func footnote(_ option: PendingPermission.Option) -> String {
     option.note == true
       ? String(localized: "\(model.agentName) stays in plan mode with your feedback.")
-      : String(localized: "\(model.agentName) leaves plan mode and starts in \(option.name).")
+      : String(localized: "\(model.agentName) leaves plan mode and starts in \(VisibleText.marked(option.name)).")
   }
 
   private func send() {

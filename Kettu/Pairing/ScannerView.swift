@@ -19,7 +19,7 @@ struct ScannerView: View {
       ViewerPalette.background.ignoresSafeArea()
       switch camera {
       case .ready:
-        QRScanner(scans: model.scans) { model.read($0) }
+        QRScanner(scans: model.scans, paused: !model.takesCodes) { model.read($0) }
           .ignoresSafeArea()
           .accessibilityLabel("Camera")
         ScanFrame()
@@ -30,6 +30,7 @@ struct ScannerView: View {
     .overlay(alignment: .top) { topBar }
     .overlay { guide }
     .overlay(alignment: .bottom) { bottomBar }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
     .environment(\.colorScheme, .dark)
     .kettuVerticalBarDisabled()
     .task { camera = await CameraAccess.request() }
@@ -79,6 +80,7 @@ struct ScannerView: View {
     .foregroundStyle(ViewerPalette.text)
     .padding(.horizontal, 20)
     .padding(.top, 4)
+    .kettuClearsWindowControls()
   }
 
   /// What to scan, under the frame, and where the code is on the computer.

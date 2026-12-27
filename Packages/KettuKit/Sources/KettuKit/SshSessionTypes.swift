@@ -8,7 +8,7 @@ import Foundation
 public enum SshServerTier: String, Codable, Hashable, Sendable {
   /// 普通环境服务器。
   case standard
-  /// 生产环境服务器（执行命令始终需要显式审批，即使处于 Full Access 模式）。
+  /// 生产环境服务器（非完全访问模式下执行命令需要显式审批）。
   case production
 
   public init(from decoder: any Decoder) throws {

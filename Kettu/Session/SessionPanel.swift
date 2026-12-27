@@ -48,7 +48,7 @@ enum SessionPanel: String, Identifiable, CaseIterable, Hashable {
 
 /// Complete set of Workbench destinations, including Live Surfaces (Terminal, Devices, Browser,
 /// Computer), Swarm, and installed Plugin panels (`"<pluginId>/<viewId>"`).
-enum WorkbenchPanel: Identifiable, Hashable {
+nonisolated enum WorkbenchPanel: Identifiable, Hashable, Sendable {
   case files
   case changes
   case artifacts
@@ -80,7 +80,9 @@ enum WorkbenchPanel: Identifiable, Hashable {
     case .pluginPanel(let raw): "plugin:\(raw)"
     }
   }
+}
 
+extension WorkbenchPanel {
   var title: LocalizedStringKey {
     switch self {
     case .files: "Files"
@@ -140,6 +142,56 @@ enum WorkbenchPanel: Identifiable, Hashable {
 /// is kept so the panel button can indicate fresh updates.
 @Observable
 final class PanelSummary {
+  private struct CacheEntry {
+    weak var host: HostModel?
+    let summary: PanelSummary
+  }
+
+  @ObservationIgnored private static var cache: [String: CacheEntry] = [:]
+  @ObservationIgnored private static var cacheOrder: [String] = []
+  private static let maxCachedSessions = 24
+
+  /// Returns a shared `PanelSummary` for `(session.host, session.id)` so `SessionScreen` and
+  /// `TabletSessionWorkbenchGrid` reuse one live subscription and Column 3 starts warm on Frame 0.
+  static func of(_ session: SessionModel) -> PanelSummary {
+    let key = "\(session.host.id)\n\(session.id)"
+    if let entry = cache[key], entry.host === session.host {
+      touchCacheOrder(key)
+      return entry.summary
+    }
+    pruneStaleCache()
+    let summary = PanelSummary()
+    cache[key] = CacheEntry(host: session.host, summary: summary)
+    touchCacheOrder(key)
+    evictOverflowCache()
+    return summary
+  }
+
+  private static func touchCacheOrder(_ key: String) {
+    cacheOrder.removeAll { $0 == key }
+    cacheOrder.append(key)
+  }
+
+  private static func pruneStaleCache() {
+    let dead = cache.compactMap { $0.value.host == nil ? $0.key : nil }
+    for key in dead {
+      cache.removeValue(forKey: key)
+    }
+    if !dead.isEmpty {
+      let deadSet = Set(dead)
+      cacheOrder.removeAll { deadSet.contains($0) }
+    }
+  }
+
+  private static func evictOverflowCache() {
+    while cache.count > maxCachedSessions,
+      let victim = cacheOrder.first(where: { (cache[$0]?.summary.followers ?? 0) == 0 })
+    {
+      cache.removeValue(forKey: victim)
+      cacheOrder.removeAll { $0 == victim }
+    }
+  }
+
   /// The working tree's changes; nil until the repository is read, and for a folder that is not one.
   private(set) var changes: GitStatus.Changes?
   private(set) var changedFiles: Int?
@@ -150,6 +202,9 @@ final class PanelSummary {
   /// The changes and artifacts as they were when their part was last opened, or first read.
   private var seenChanges: [Int]?
   private var seenArtifacts: Int?
+  @ObservationIgnored private var followers = 0
+  @ObservationIgnored private var activeFollowKey: String?
+  @ObservationIgnored private var followTask: Task<Void, Never>?
 
   var insertions: Int { changes?.insertions ?? 0 }
   var deletions: Int { changes?.deletions ?? 0 }
@@ -172,9 +227,33 @@ final class PanelSummary {
   private var changeKey: [Int]? { changedFiles.map { [$0, insertions, deletions] } }
 
   /// `folder` is where its files change, a session's worktree when it has one, and `projectPath`
-  /// where its artifacts belong.
+  /// where its artifacts belong. Reference-counted so opening Workbench beside an already-live
+  /// `SessionScreen` reuses the existing subscription without starting duplicate `GitWatch` RPCs.
   func follow(_ host: HostModel, folder: String? = nil, projectPath: String, sessionId: String) async {
     let targetFolder = folder ?? projectPath
+    let key = "\(host.id)\n\(targetFolder)\n\(projectPath)\n\(sessionId)"
+    followers += 1
+    if followTask == nil || activeFollowKey != key {
+      followTask?.cancel()
+      activeFollowKey = key
+      followTask = Task { [weak self] in
+        await self?.runFollow(host, targetFolder: targetFolder, projectPath: projectPath, sessionId: sessionId)
+      }
+    }
+    defer {
+      followers = max(0, followers - 1)
+      if followers == 0 {
+        followTask?.cancel()
+        followTask = nil
+        activeFollowKey = nil
+      }
+    }
+    while !Task.isCancelled {
+      try? await Task.sleep(for: .seconds(3600))
+    }
+  }
+
+  private func runFollow(_ host: HostModel, targetFolder: String, projectPath: String, sessionId: String) async {
     let watch = GitWatch(client: host.client, projectPath: targetFolder, watcher: "panel")
     async let git: Void = followGit(host, watch, folder: targetFolder)
     async let artifacts: Void = followArtifacts(host, projectPath, sessionId)
@@ -189,8 +268,10 @@ final class PanelSummary {
 
   func opened(_ panel: WorkbenchPanel) {
     switch panel {
-    case .changes: seenChanges = changeKey
-    case .artifacts: seenArtifacts = artifacts
+    case .changes:
+      if seenChanges != changeKey { seenChanges = changeKey }
+    case .artifacts:
+      if seenArtifacts != artifacts { seenArtifacts = artifacts }
     default: break
     }
   }
@@ -200,22 +281,26 @@ final class PanelSummary {
     if let status = try? await watch.status() {
       show(status)
       if status.repo != nil {
-        pullRequestNumber = (try? await host.client.currentPullRequest(folder))?.number
+        let nextPR = (try? await host.client.currentPullRequest(folder))?.number
+        if pullRequestNumber != nextPR { pullRequestNumber = nextPR }
       }
     }
     for await update in updates {
       if let status = try? await watch.status(after: update) {
         show(status)
         if status.repo != nil {
-          pullRequestNumber = (try? await host.client.currentPullRequest(folder))?.number
+          let nextPR = (try? await host.client.currentPullRequest(folder))?.number
+          if pullRequestNumber != nextPR { pullRequestNumber = nextPR }
         }
       }
     }
   }
 
   private func show(_ status: GitStatus) {
-    changes = status.repo == nil ? nil : status.changes
-    changedFiles = status.repo == nil ? nil : status.changeCount
+    let nextChanges = status.repo == nil ? nil : status.changes
+    let nextChangedFiles = status.repo == nil ? nil : status.changeCount
+    if changes != nextChanges { changes = nextChanges }
+    if changedFiles != nextChangedFiles { changedFiles = nextChangedFiles }
     if seenChanges == nil { seenChanges = changeKey }
   }
 
@@ -229,15 +314,21 @@ final class PanelSummary {
 
   private func readArtifacts(_ host: HostModel, _ projectPath: String, _ sessionId: String) async {
     guard let list = try? await host.client.artifacts() else { return }
-    let mine = list.filter { $0.project == projectPath && !$0.scratch && $0.deletedAt == nil }
-    artifacts = mine.count
-    sessionArtifacts = mine.count { $0.sessionId == sessionId }
+    ArtifactsModel.seedLiveCache(hostId: host.id, artifacts: list)
+    var projectCount = 0
+    var sessionCount = 0
+    for item in list where item.project == projectPath && !item.scratch && item.deletedAt == nil {
+      projectCount += 1
+      if item.sessionId == sessionId { sessionCount += 1 }
+    }
+    if artifacts != projectCount { artifacts = projectCount }
+    if sessionArtifacts != sessionCount { sessionArtifacts = sessionCount }
     if seenArtifacts == nil { seenArtifacts = artifacts }
   }
 
   private func readRequests(_ host: HostModel, sessionId: String) async {
     if let overview = try? await host.client.modelRequestsOverview(sessionId) {
-      requestCount = overview.requests
+      if requestCount != overview.requests { requestCount = overview.requests }
     }
   }
 }
@@ -328,120 +419,84 @@ struct SessionPanelPage: View {
   }
 }
 
-// MARK: - Workbench Sheet & Embeddable View (D1, `g1-shell`, `g6-workbench`, `g6-live`)
+// MARK: The tools around a session
 
-/// Sheet presentation of the Session Workbench (`panel/m-workbench.html` & `g6-live/swarm-wb.html`).
-/// When `onOpenPanel` is provided (e.g. by `SessionScreen` pushing onto the root `NavigationStack`),
-/// tapping any tile invokes `onOpenPanel` and dismisses; when `onOpenPanel` is nil, tapping a tile
-/// pushes `SessionPanelPage` cleanly inside the sheet's own `NavigationStack`.
-struct SessionWorkbenchSheet: View {
+/// The tools around a session as a drawer: what works beside it, each with what it has to say now,
+/// then the session's own views.
+struct SessionToolsDrawer: View {
   let session: SessionModel
   let summary: PanelSummary
-  var onOpenPanel: ((WorkbenchPanel) -> Void)?
-  var onSideChat: (() -> Void)?
-  var onOutline: (() -> Void)?
-  var onFind: (() -> Void)?
-  var onInfo: (() -> Void)?
-  var onOpenMarketplace: (() -> Void)?
-  var onOpenMemberSession: ((String) -> Void)?
-
-  @State private var pushedPanel: WorkbenchPanel?
-  @Environment(\.dismiss) private var dismiss
-
-  private var sessionTitle: String {
-    session.session?.title ?? session.summary?.title ?? session.folder.map { session.host.projectName($0) }
-      ?? String(localized: "Session")
-  }
+  let openPanel: (WorkbenchPanel) -> Void
+  /// Shows another of the session's drawers in this one's place.
+  let open: (SessionDrawer) -> Void
+  let openMarketplace: () -> Void
+  @Environment(\.putAway) private var putAway
 
   var body: some View {
-    NavigationStack {
-      VStack(spacing: 0) {
-        HStack(alignment: .top, spacing: 10) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("Workbench")
-              .font(Typography.scaled(20, .semibold, relativeTo: .title3))
-              .tracking(-0.3)
-              .foregroundStyle(Palette.ink)
-            Text(verbatim: sessionTitle)
-              .font(Typography.scaled(13.5, relativeTo: .footnote))
-              .foregroundStyle(Palette.ink3)
-              .lineLimit(1)
+    VStack(spacing: 0) {
+      DrawerHead(
+        title: Text("Around this session"),
+        note: Text(
+          verbatim: sessionTitle(summary: session.summary, session: session.session)
+            ?? String(localized: "New session")))
+      SessionToolsGrid(
+        session: session, summary: summary,
+        onSelectPanel: { panel in
+          switch panel {
+          case .board: open(.board)
+          case .subSessions: open(.subSessions)
+          default:
+            putAway()
+            openPanel(panel)
           }
-          Spacer(minLength: 8)
-          Button {
-            dismiss()
-          } label: {
-            Image(icon: .close)
-              .font(Typography.icon(14))
-              .foregroundStyle(Palette.ink2)
-              .frame(width: 30, height: 30)
-              .background(Palette.subtle, in: Circle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Close")
+        },
+        onSideChat: { open(.sideChat) },
+        onOutline: { open(.outline) },
+        onInfo: { open(.info) },
+        onOpenMarketplace: {
+          putAway()
+          openMarketplace()
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
-        .padding(.bottom, 12)
-
-        SessionWorkbenchView(
-          session: session,
-          summary: summary,
-          onSelectPanel: { panel in
-            summary.opened(panel)
-            if let legacy = panel.legacyPanel { legacy.remember(on: session.host.id) }
-            if let onOpenPanel {
-              dismiss()
-              onOpenPanel(panel)
-            } else {
-              pushedPanel = panel
-            }
-          },
-          onSideChat: {
-            dismiss()
-            if let onSideChat { onSideChat() } else { session.sideChatOpen = true }
-          },
-          onOutline: {
-            dismiss()
-            onOutline?()
-          },
-          onFind: {
-            dismiss()
-            if let onFind { onFind() } else { session.finding = true }
-          },
-          onInfo: {
-            dismiss()
-            if let onInfo { onInfo() } else { session.infoOpen = true }
-          },
-          onOpenMarketplace: onOpenMarketplace
-        )
-      }
-      .background(Palette.desk)
-      .navigationDestination(item: $pushedPanel) { panel in
-        SessionPanelPage(
-          workbench: panel,
-          session: session,
-          onOpenMemberSession: onOpenMemberSession
-        )
-      }
+      )
+      .padding(.bottom, 12)
     }
-    .presentationDetents([.large, .fraction(0.88)])
-    .presentationDragIndicator(.visible)
+    .drawerHeight(.fit)
   }
 }
 
-/// Embeddable Session Workbench view — shared by `SessionWorkbenchSheet` on iPhone and the third
-/// column inspector on iPad! Renders the 3-column fixed-position tile grid with live subtitles,
-/// conditional Swarm tile, installed Plugin panel tiles, `Add a panel`, and the session list below.
+/// The tools as the third column of a split layout draws them.
 struct SessionWorkbenchView: View {
   let session: SessionModel
   let summary: PanelSummary
   let onSelectPanel: (WorkbenchPanel) -> Void
-  var onSideChat: (() -> Void)?
-  var onOutline: (() -> Void)?
-  var onFind: (() -> Void)?
-  var onInfo: (() -> Void)?
-  var onOpenMarketplace: (() -> Void)?
+  let onSideChat: () -> Void
+  let onOutline: () -> Void
+  let onInfo: () -> Void
+  let onOpenMarketplace: () -> Void
+
+  var body: some View {
+    ScrollView {
+      SessionToolsGrid(
+        session: session, summary: summary, onSelectPanel: onSelectPanel, onSideChat: onSideChat,
+        onOutline: onOutline, onInfo: onInfo, onOpenMarketplace: onOpenMarketplace
+      )
+      .padding(.top, 12)
+      .padding(.bottom, 20)
+    }
+    .background(Palette.desk)
+  }
+}
+
+/// The grid of tools and the session's own views under it.
+private struct SessionToolsGrid: View {
+  let session: SessionModel
+  let summary: PanelSummary
+  let onSelectPanel: (WorkbenchPanel) -> Void
+  let onSideChat: () -> Void
+  let onOutline: () -> Void
+  let onInfo: () -> Void
+  let onOpenMarketplace: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   @State private var terminals: TerminalsModel?
   @State private var devices: MobileDevicesModel
@@ -450,21 +505,15 @@ struct SessionWorkbenchView: View {
   @State private var addingPanel = false
 
   init(
-    session: SessionModel,
-    summary: PanelSummary,
-    onSelectPanel: @escaping (WorkbenchPanel) -> Void,
-    onSideChat: (() -> Void)? = nil,
-    onOutline: (() -> Void)? = nil,
-    onFind: (() -> Void)? = nil,
-    onInfo: (() -> Void)? = nil,
-    onOpenMarketplace: (() -> Void)? = nil
+    session: SessionModel, summary: PanelSummary, onSelectPanel: @escaping (WorkbenchPanel) -> Void,
+    onSideChat: @escaping () -> Void, onOutline: @escaping () -> Void, onInfo: @escaping () -> Void,
+    onOpenMarketplace: @escaping () -> Void
   ) {
     self.session = session
     self.summary = summary
     self.onSelectPanel = onSelectPanel
     self.onSideChat = onSideChat
     self.onOutline = onOutline
-    self.onFind = onFind
     self.onInfo = onInfo
     self.onOpenMarketplace = onOpenMarketplace
     _terminals = State(initialValue: TerminalsModel.of(session.host))
@@ -476,41 +525,45 @@ struct SessionWorkbenchView: View {
   private var host: HostModel { session.host }
   private var sessionId: String { session.id }
 
-  private let columns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3)
+  private var shouldFollowSwarm: Bool {
+    session.hasSwarm
+      || session.summary?.swarm != nil
+      || session.session?.origin == .subagent
+      || session.summary?.origin == .subagent
+      || swarm.hasSwarm
+  }
+
+  /// Three to a row, two in a narrow column or once the text is too large for three.
+  private var columns: [GridItem] {
+    typeSize.isAccessibilitySize
+      ? Array(repeating: GridItem(.flexible(), spacing: 9, alignment: .top), count: 2)
+      : [GridItem(.adaptive(minimum: 96), spacing: 9, alignment: .top)]
+  }
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 12) {
-        tileGrid
-          .padding(.horizontal, 16)
-        sessionRowsCard
-          .padding(.horizontal, 16)
-      }
-      .padding(.top, 2)
-      .padding(.bottom, 20)
+    VStack(spacing: 16) {
+      tileGrid.padding(.horizontal, 16)
+      DrawerCard { rows }
     }
-    .background(Palette.desk)
-    .sheet(isPresented: $addingPanel) {
+    .drawer(isPresented: $addingPanel) {
       AddPanelSheet(
         host: host,
-        showBack: true,
-        onBack: { addingPanel = false },
-        onSelectPanel: { entry in
-          addingPanel = false
-          onSelectPanel(.pluginPanel(entry.id))
-        },
+        onSelectPanel: { onSelectPanel(.pluginPanel($0.id)) },
         onOpenMarketplace: onOpenMarketplace
       )
     }
     .task {
+      // Yield once so Frame 0 mounts and paints the cached tile grid before kicking off RPC refreshes.
+      await Task.yield()
       async let loadTerminals: Void = loadTerminalsIfNeeded()
-      async let loadDevices: Void = devices.load()
-      async let loadTabs: [SessionBrowserTab] = host.refreshBrowserTabs(for: sessionId)
+      async let loadDevices: Void = loadDevicesIfNeeded()
+      async let loadTabs: Void = host.ensureBrowserTabs(for: sessionId)
       async let followPlugins: Void = plugins.follow()
-      async let followSwarm: Void = swarm.follow()
+      async let followSwarm: Void = followSwarmIfNeeded()
       _ = await (loadTerminals, loadDevices, loadTabs, followPlugins, followSwarm)
     }
-    .task(id: swarm.waitingRequestsKey) {
+    .task(id: shouldFollowSwarm ? swarm.waitingRequestsKey : nil) {
+      guard shouldFollowSwarm else { return }
       await swarm.refreshPendingApprovals()
     }
   }
@@ -521,469 +574,311 @@ struct SessionWorkbenchView: View {
     }
   }
 
-  // MARK: 3-column fixed-position tile grid
-
-  private var tileGrid: some View {
-    let pluginEntries = OpenedPluginPanels.openedEntries(on: host)
-    return LazyVGrid(columns: columns, spacing: 10) {
-      filesTile
-      changesTile
-      terminalTile
-      browserTile
-      devicesTile
-      computerTile
-      boardTile
-      if session.session?.origin != .subagent {
-        subSessionsTile
-      }
-      requestsTile
-      artifactsTile
-      if swarm.hasSwarm {
-        swarmTile(swarm.activityCounts)
-      }
-      ForEach(pluginEntries) { entry in
-        pluginTile(entry)
-      }
-      addPanelTile
+  private func loadDevicesIfNeeded() async {
+    if devices.offered == nil {
+      await devices.load()
     }
   }
 
-  private func swarmTile(_ counts: SwarmActivityCounts) -> some View {
-    WorkbenchTileButton(
-      title: Text("Swarm"),
-      highlightBorder: counts.needsYouCount > 0 || counts.workingCount > 0,
-      iconView: {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .fill(Palette.primaryBg)
-          .frame(width: 34, height: 34)
-          .overlay {
-            Image(icon: .share).font(Typography.icon(19)).foregroundStyle(Palette.control)
-          }
-      },
-      subtitle: {
-        Group {
-          if counts.workingCount > 0 && counts.needsYouCount > 0 {
-            HStack(spacing: 3) {
-              Text("\(counts.workingCount) working")
-                .foregroundStyle(Palette.ink2)
-              Text(verbatim: "·")
-                .foregroundStyle(Palette.disabled)
-              Text(verbatim: SwarmHeaderChip.needsYouLabel(counts.needsYouCount))
-                .foregroundStyle(Palette.att)
-            }
-          } else if counts.workingCount > 0 {
-            Text("\(counts.workingCount) working")
-              .foregroundStyle(Palette.primaryInk)
-          } else if counts.needsYouCount > 0 {
-            Text(verbatim: SwarmHeaderChip.needsYouLabel(counts.needsYouCount))
-              .foregroundStyle(Palette.att)
-          } else {
-            Text("Done")
-              .foregroundStyle(Palette.ink3)
-          }
-        }
-        .monospacedDigit()
-      },
-      action: { onSelectPanel(.swarm) }
-    )
+  private func followSwarmIfNeeded() async {
+    guard shouldFollowSwarm else { return }
+    await swarm.follow()
   }
 
-  private var filesTile: some View {
-    let changed = summary.changedFiles ?? 0
-    return WorkbenchTileButton(
-      title: Text("Files"),
-      iconView: { tileIcon(.folder) },
-      subtitle: {
-        if changed > 0 {
-          Text("\(changed) changed").foregroundStyle(Palette.ink3)
-        } else {
-          Text("All files").foregroundStyle(Palette.ink3)
-        }
-      },
-      action: { onSelectPanel(.files) }
-    )
+  private var tileGrid: some View {
+    LazyVGrid(columns: columns, spacing: 9) {
+      SessionToolTile(.folder, Text("Files")) {
+        onSelectPanel(.files)
+      } note: {
+        if let changed = summary.changedFiles, changed > 0 { Text("\(changed) changed") } else { Text("All files") }
+      }
+      gitTile
+      terminalTile
+      pageTile
+      deviceTile
+      computerTile
+      if swarm.hasSwarm { SwarmTile(swarm: swarm) { onSelectPanel(.swarm) } }
+      BoardTile(host: host, session: session) { onSelectPanel(.board) }
+      artifactsTile
+      PluginTiles(host: host, plugins: plugins, onSelectPanel: onSelectPanel)
+      SessionToolTile(.plus, Text("Add a panel")) {
+        addingPanel = true
+      } note: {
+        Text("From plugins")
+      }
+    }
   }
 
-  private var changesTile: some View {
-    let ins = summary.insertions
-    let del = summary.deletions
-    let prNumber = summary.pullRequestNumber ?? session.pr?.number
-    let empty = (summary.changedFiles ?? 0) == 0 && prNumber == nil
-    return WorkbenchTileButton(
-      title: Text("Changes"),
-      dimmed: empty && summary.changedFiles != nil,
-      iconView: { tileIcon(.gitCompare) },
-      subtitle: {
-        if ins + del > 0 {
-          HStack(spacing: 3) {
-            if ins > 0 { Text(verbatim: "+\(ins)").foregroundStyle(Palette.ok) }
-            if del > 0 { Text(verbatim: "\u{2212}\(del)").foregroundStyle(Palette.dangerStrong) }
-            if let prNumber {
-              Text(verbatim: "· #\(prNumber)").foregroundStyle(Palette.ink3)
-            }
-          }
-          .monospacedDigit()
-        } else if let prNumber {
-          Text(verbatim: "#\(prNumber)").foregroundStyle(Palette.ink3)
+  private var gitTile: some View {
+    let pr = summary.pullRequestNumber ?? session.pr?.number
+    return SessionToolTile(.branch, Text("Git")) {
+      onSelectPanel(.changes)
+    } note: {
+      HStack(spacing: 4) {
+        if summary.insertions + summary.deletions > 0 {
+          Text(verbatim: "+\(summary.insertions)").foregroundStyle(Palette.ok)
+          Text(verbatim: "\u{2212}\(summary.deletions)").foregroundStyle(Palette.dangerStrong)
         } else if let count = summary.changedFiles, count > 0 {
-          Text("\(count) changed").foregroundStyle(Palette.ink3)
-        } else {
-          Text("No changes").foregroundStyle(Palette.ink3)
+          Text("\(count) changed")
+        } else if pr == nil {
+          if summary.changedFiles == 0 {
+            Text("No changes")
+          } else {
+            // Not read yet, or no repository: say nothing, and keep the line's height.
+            Text(verbatim: " ").accessibilityHidden(true)
+          }
         }
-      },
-      action: { onSelectPanel(.changes) }
-    )
+        if let pr {
+          Text(
+            verbatim: (summary.insertions + summary.deletions > 0 || (summary.changedFiles ?? 0) > 0 ? "· " : "")
+              + "#\(pr)")
+        }
+      }
+      .monospacedDigit()
+    }
   }
 
   private var terminalTile: some View {
     let list = terminals?.terminals(of: sessionId) ?? []
     let running = list.first(where: \.busy) ?? list.first
-    let agentUsing = list.contains { $0.control?.heldByAgent == true }
-    let label = running.map { terminals?.name($0) ?? $0.name }
-    return WorkbenchTileButton(
-      title: Text("Terminal"),
-      dimmed: list.isEmpty,
-      iconView: { tileIcon(.terminal, badgeDot: agentUsing ? Palette.attDot : nil) },
-      subtitle: {
-        if let label {
-          Text(verbatim: label)
-            .font(Typography.mono(12, relativeTo: .caption))
-            .foregroundStyle(agentUsing ? Palette.att : Palette.ink3)
-        } else {
-          Text("None open").foregroundStyle(Palette.ink3)
-        }
-      },
-      action: { onSelectPanel(.terminal) }
-    )
+    let agent = list.contains { $0.control?.heldByAgent == true }
+    return SessionToolTile(.terminal, Text("Terminal"), waiting: agent) {
+      onSelectPanel(.terminal)
+    } note: {
+      if let running {
+        Text(verbatim: terminals?.name(running) ?? running.name)
+          .font(Typography.mono(12, relativeTo: .caption))
+      } else {
+        Text("None open")
+      }
+    }
   }
 
-  private var browserTile: some View {
+  private var pageTile: some View {
     let tabs = host.browserTabs.tabs(for: sessionId)
-    let agentUsing = tabs.contains {
+    let agent = tabs.contains {
       $0.control == .agent
         || ($0.active && ($0.by == .agent || $0.allowed) && session.session?.isActivelyRunning == true)
     }
-    let activeTab = tabs.first(where: \.active) ?? tabs.first
-    return WorkbenchTileButton(
-      title: Text("Browser"),
-      dimmed: tabs.isEmpty,
-      iconView: { tileIcon(.browser, badgeDot: agentUsing ? Palette.attDot : nil) },
-      subtitle: {
-        if agentUsing {
-          Text("Agent is using").foregroundStyle(Palette.att)
-        } else if let activeTab {
-          Text(verbatim: activeTab.displayName).foregroundStyle(Palette.ink3)
-        } else {
-          Text("No page").foregroundStyle(Palette.ink3)
-        }
-      },
-      action: { onSelectPanel(.browser) }
-    )
+    return SessionToolTile(.browser, Text("Page"), waiting: agent) {
+      onSelectPanel(.browser)
+    } note: {
+      if agent {
+        Text("Agent is using it")
+      } else if let tab = tabs.first(where: \.active) ?? tabs.first {
+        Text(verbatim: tab.displayName)
+      } else {
+        Text("None open")
+      }
+    }
   }
 
-  private var devicesTile: some View {
+  private var deviceTile: some View {
     let list = devices.devices(of: sessionId)
-    let agentUsing = list.contains { $0.operatedBy?.user == false }
-    let first = list.first
-    return WorkbenchTileButton(
-      title: Text("Devices"),
-      dimmed: list.isEmpty,
-      iconView: { tileIcon(.phone, badgeDot: agentUsing ? Palette.attDot : nil) },
-      subtitle: {
-        if let first {
-          Text(verbatim: first.name).foregroundStyle(agentUsing ? Palette.att : Palette.ink3)
-        } else {
-          Text("None open").foregroundStyle(Palette.ink3)
-        }
-      },
-      action: { onSelectPanel(.devices) }
-    )
+    return SessionToolTile(.phone, Text("Device"), waiting: list.contains { $0.operatedBy?.user == false }) {
+      onSelectPanel(.devices)
+    } note: {
+      if let first = list.first { Text(verbatim: first.name) } else { Text("None open") }
+    }
   }
 
   private var computerTile: some View {
     let computer = session.session?.computer
-    let agentUsing = computer != nil && computer?.heldByYou != true
-    let heldByYou = computer?.heldByYou == true
-    return WorkbenchTileButton(
-      title: Text("Computer"),
-      dimmed: computer == nil,
-      iconView: { tileIcon(.cursor, badgeDot: agentUsing ? Palette.attDot : nil) },
-      subtitle: {
-        if let app = computer?.app, !app.isEmpty {
-          Text(verbatim: app).foregroundStyle(agentUsing ? Palette.att : heldByYou ? Palette.paneYouInk : Palette.ink3)
-        } else if agentUsing {
-          Text("Agent is using").foregroundStyle(Palette.att)
-        } else {
-          Text("Not in use").foregroundStyle(Palette.ink3)
-        }
-      },
-      action: { onSelectPanel(.computer) }
-    )
-  }
-
-  private var boardTile: some View {
-    let agents = host.subagents(of: sessionId)
-    let waiting = agents.count(where: \.needsAnswer)
-    let running = BoardPage.running(host, session: session)
-    let subtitleText: String = {
-      if waiting > 0 { return String(localized: "\(waiting) needs you") }
-      if running > 0 { return String(localized: "\(running) running") }
-      return String(localized: "Idle")
-    }()
-    return WorkbenchTileButton(
-      title: Text("Board"),
-      dimmed: running == 0 && waiting == 0 && agents.isEmpty && (session.session?.background ?? []).isEmpty,
-      iconView: { tileIcon(.taskDaily, badgeDot: waiting > 0 ? Palette.attDot : nil) },
-      subtitle: {
-        Text(verbatim: subtitleText).foregroundStyle(waiting > 0 ? Palette.att : Palette.ink3)
-      },
-      action: { onSelectPanel(.board) }
-    )
-  }
-
-  private var subSessionsTile: some View {
-    let subs = host.subSessionList(of: sessionId)
-    let waiting = subs.count(where: \.needsAnswer)
-    let running = subs.count { !$0.needsAnswer && ($0.status.isRunning || $0.status == .starting) }
-    return WorkbenchTileButton(
-      title: Text("Sub-sessions"),
-      dimmed: subs.isEmpty && !swarm.hasSwarm,
-      iconView: { tileIcon(.subsession, badgeDot: waiting > 0 ? Palette.attDot : nil) },
-      subtitle: {
-        if waiting > 0 {
-          Text("\(waiting) needs you").foregroundStyle(Palette.att)
-        } else if running > 0 {
-          Text("\(running) running").foregroundStyle(Palette.ink3)
-        } else if let members = swarm.snapshot?.liveMembers.count, members > 1 {
-          Text("\(members - 1) members").foregroundStyle(Palette.ink3)
-        } else if !subs.isEmpty {
-          Text("\(subs.count)").foregroundStyle(Palette.ink3).monospacedDigit()
-        } else {
-          Text("None").foregroundStyle(Palette.ink3)
-        }
-      },
-      action: { onSelectPanel(.subSessions) }
-    )
-  }
-
-  private var requestsTile: some View {
-    let count = summary.requestCount
-    return WorkbenchTileButton(
-      title: Text("Requests"),
-      dimmed: count == 0,
-      iconView: { tileIcon(.activity) },
-      subtitle: {
-        if let count {
-          Text(verbatim: count.formatted()).foregroundStyle(Palette.ink3).monospacedDigit()
-        } else {
-          Text(verbatim: "—").foregroundStyle(Palette.faint)
-        }
-      },
-      action: { onSelectPanel(.requests) }
-    )
+    return SessionToolTile(.cursor, Text("Computer"), waiting: computer != nil && computer?.heldByYou != true) {
+      onSelectPanel(.computer)
+    } note: {
+      if let app = computer?.app, !app.isEmpty {
+        Text(verbatim: app)
+      } else if computer != nil {
+        Text("Agent is using it")
+      } else {
+        Text("Not in use")
+      }
+    }
   }
 
   private var artifactsTile: some View {
-    let sessionCount = summary.sessionArtifacts ?? 0
-    let projectCount = summary.artifacts ?? 0
-    let shown = sessionCount > 0 ? sessionCount : projectCount
-    return WorkbenchTileButton(
-      title: Text("Artifacts"),
-      dimmed: shown == 0,
-      iconView: { tileIcon(.artifacts) },
-      subtitle: {
-        if shown > 0 {
-          Text(verbatim: shown.formatted()).foregroundStyle(Palette.ink3).monospacedDigit()
-        } else {
-          Text("None").foregroundStyle(Palette.ink3)
-        }
-      },
-      action: { onSelectPanel(.artifacts) }
-    )
-  }
-
-  private func pluginTile(_ entry: PluginPanelEntry) -> some View {
-    WorkbenchTileButton(
-      title: Text(verbatim: entry.pluginTitle),
-      iconView: {
-        PluginPanelMark(plugin: entry.plugin, size: 34, cornerRadius: 10)
-      },
-      subtitle: {
-        if entry.needsSetup {
-          Text("Needs setup").foregroundStyle(Palette.warning)
-        } else {
-          Text(verbatim: entry.viewTitle).foregroundStyle(Palette.ink3)
-        }
-      },
-      action: { onSelectPanel(.pluginPanel(entry.id)) }
-    )
-  }
-
-  private var addPanelTile: some View {
-    WorkbenchTileButton(
-      title: Text("Add a panel"),
-      dashed: true,
-      iconView: {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .fill(Palette.subtle)
-          .frame(width: 34, height: 34)
-          .overlay {
-            Image(icon: .plus).font(Typography.icon(19)).foregroundStyle(Palette.ink2)
-          }
-      },
-      subtitle: {
-        Text("From plugins").foregroundStyle(Palette.ink3)
-      },
-      action: { addingPanel = true }
-    )
-  }
-
-  private func tileIcon(_ icon: ImageResource, badgeDot: Color? = nil) -> some View {
-    RoundedRectangle(cornerRadius: 10, style: .continuous)
-      .fill(Palette.subtle)
-      .frame(width: 34, height: 34)
-      .overlay {
-        Image(icon: icon).font(Typography.icon(19)).foregroundStyle(Palette.iconInk)
-      }
-      .overlay(alignment: .topTrailing) {
-        if let badgeDot {
-          Circle()
-            .fill(badgeDot)
-            .frame(width: 9, height: 9)
-            .overlay(Circle().strokeBorder(Palette.card, lineWidth: 1.5))
-            .offset(x: 3, y: -3)
-        }
-      }
-  }
-
-  // MARK: Session actions list below grid (`group wbl`)
-
-  private var sessionRowsCard: some View {
-    let turnsCount = session.userMessages
-    let usageShare: Double? = {
-      guard let usage = session.session?.usage, usage.size > 0 else { return nil }
-      return Double(usage.used) / Double(usage.size)
-    }()
-
-    return VStack(spacing: 0) {
-      if session.session?.sideChat != nil || onSideChat != nil {
-        workbenchListRow(icon: .sideChat, title: Text("Side chat")) {
-          EmptyView()
-        } action: {
-          if let onSideChat { onSideChat() } else { session.sideChatOpen = true }
-        }
-        rowDivider
-      }
-      if onOutline != nil || turnsCount > 0 {
-        workbenchListRow(icon: .outline, title: Text("Outline")) {
-          if turnsCount > 0 {
-            Text("^[\(turnsCount) turn](inflect: true)")
-              .font(Typography.scaled(13.5, relativeTo: .subheadline))
-              .foregroundStyle(Palette.ink3)
-          }
-        } action: {
-          onOutline?()
-        }
-        rowDivider
-      }
-      workbenchListRow(icon: .search, title: Text("Find in session")) {
-        EmptyView()
-      } action: {
-        if let onFind { onFind() } else { session.finding = true }
-      }
-      rowDivider
-      workbenchListRow(icon: .info, title: Text("Session info")) {
-        if let share = usageShare {
-          HStack(spacing: 6) {
-            ContextPie(share: share, size: 14)
-            Text(verbatim: "\(Int((share * 100).rounded()))%")
-              .font(Typography.scaled(13.5, relativeTo: .subheadline).monospacedDigit())
-              .foregroundStyle(Palette.ink3)
-          }
-        }
-      } action: {
-        if let onInfo { onInfo() } else { session.infoOpen = true }
+    let own = summary.sessionArtifacts ?? 0
+    let shown = own > 0 ? own : summary.artifacts ?? 0
+    return SessionToolTile(.artifacts, Text("Artifacts")) {
+      onSelectPanel(.artifacts)
+    } note: {
+      if shown > 0 {
+        Text(shown, format: .number)
+      } else {
+        // "None" is also the choice of none, which other languages word differently.
+        Text(LocalizedStringResource("artifacts.tile.none", defaultValue: "None"))
       }
     }
-    .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
   }
 
-  private var rowDivider: some View {
-    Rectangle().fill(Palette.lineSubtle).frame(height: 0.5).padding(.leading, 48)
-  }
+  // MARK: The session's own views
 
-  private func workbenchListRow<Trail: View>(
-    icon: ImageResource, title: Text, @ViewBuilder trail: () -> Trail, action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      HStack(spacing: 12) {
-        Image(icon: icon)
-          .font(Typography.icon(19))
-          .foregroundStyle(Palette.iconInk)
-          .frame(width: 22)
-        title
-          .font(Typography.body)
-          .foregroundStyle(Palette.ink)
-        Spacer(minLength: 8)
-        trail()
-        Image(icon: .chevronRight)
-          .font(Typography.icon(14))
-          .foregroundStyle(Palette.faint)
-      }
-      .padding(.horizontal, 16)
-      .frame(minHeight: 46)
-      .contentShape(Rectangle())
+  @ViewBuilder private var rows: some View {
+    if session.session?.sideChat != nil {
+      DrawerRow(icon: .sideChat, title: Text("Side chat"), action: onSideChat) { EmptyView() }
+      DrawerLine()
     }
-    .buttonStyle(PanelRowStyle())
+    DrawerRow(icon: .outline, title: Text("Outline"), action: onOutline) {
+      if session.userMessages > 0 { Text("^[\(session.userMessages) turn](inflect: true)") }
+    }
+    DrawerLine()
+    if session.session?.origin != .subagent {
+      SubSessionsRow(host: host, sessionId: sessionId) { onSelectPanel(.subSessions) }
+    }
+    DrawerRow(icon: .info, title: Text("Session info"), action: onInfo) {
+      if let usage = session.session?.usage, usage.size > 0 {
+        Text("Context \((Double(usage.used) / Double(usage.size)).formatted(.percent.precision(.fractionLength(0))))")
+      }
+    }
+    DrawerLine()
+    DrawerRow(icon: .history, title: Text("Requests")) {
+      onSelectPanel(.requests)
+    } trail: {
+      if let count = summary.requestCount { Text(count, format: .number) }
+    }
   }
 }
 
-/// One tile in the 3-column Workbench grid (`wbt`).
-private struct WorkbenchTileButton<IconView: View, Subtitle: View>: View {
-  let title: Text
-  var dimmed = false
-  var highlightBorder = false
-  var dashed = false
-  @ViewBuilder var iconView: IconView
-  @ViewBuilder var subtitle: Subtitle
+/// Its sub-sessions, once it has some: a row of its own so the host's list redraws only this.
+private struct SubSessionsRow: View {
+  let host: HostModel
+  let sessionId: String
   let action: () -> Void
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-    Button(action: action) {
-      VStack(alignment: .leading, spacing: 0) {
-        iconView
-        Spacer(minLength: 6)
-        title
-          .font(Typography.scaled(14.5, .semibold, relativeTo: .subheadline))
-          .foregroundStyle(dimmed ? Palette.ink3 : Palette.ink)
-          .lineLimit(1)
-        subtitle
-          .font(Typography.scaled(12, relativeTo: .caption))
-          .lineLimit(1)
-          .padding(.top, 2)
-      }
-      .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-      .padding(10.5)
-      .background(dashed ? Palette.card.opacity(0.65) : Palette.card, in: shape)
-      .overlay {
-        if highlightBorder {
-          shape.strokeBorder(Palette.control, lineWidth: 1.5)
-        } else if dashed {
-          shape.strokeBorder(Palette.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+    let subs = host.subSessionList(of: sessionId)
+    if !subs.isEmpty {
+      let waiting = subs.count(where: \.needsAnswer)
+      let running = subs.count { !$0.needsAnswer && ($0.status.isRunning || $0.status == .starting) }
+      DrawerRow(icon: .subsession, title: Text("Sub-sessions"), action: action) {
+        if waiting > 0 {
+          Text("\(waiting) need you").foregroundStyle(Palette.att)
+        } else if running > 0 {
+          Text("\(running) running")
         } else {
-          shape.strokeBorder(Palette.lineSubtle, lineWidth: 0.5)
+          Text(subs.count, format: .number)
         }
       }
-      .shadow(
-        color: highlightBorder ? Palette.control.opacity(0.12) : .black.opacity(0.03),
-        radius: 6, y: 2
-      )
-      .opacity(dimmed ? 0.68 : 1)
+      DrawerLine()
+    }
+  }
+}
+
+/// What the board holds, apart from the grid since it follows the host's whole list.
+private struct BoardTile: View {
+  let host: HostModel
+  let session: SessionModel
+  let action: () -> Void
+
+  var body: some View {
+    let waiting = host.subagents(of: session.id).count(where: \.needsAnswer)
+    let running = BoardPage.running(host, session: session)
+    SessionToolTile(.overview, Text("Board"), waiting: waiting > 0, action: action) {
+      if waiting > 0 {
+        Text("\(waiting) need you")
+      } else if running > 0 {
+        Text("\(running) running")
+      } else {
+        Text("Idle")
+      }
+    }
+  }
+}
+
+private struct SwarmTile: View {
+  let swarm: SwarmSessionModel
+  let action: () -> Void
+
+  var body: some View {
+    let counts = swarm.activityCounts
+    SessionToolTile(.users, Text("Swarm"), waiting: counts.needsYouCount > 0, action: action) {
+      if counts.needsYouCount > 0 {
+        Text(verbatim: SwarmHeaderChip.needsYouLabel(counts.needsYouCount))
+      } else if counts.workingCount > 0 {
+        Text("\(counts.workingCount) working")
+      } else {
+        Text("\(swarm.snapshot?.liveMembers.count ?? 0) members")
+      }
+    }
+  }
+}
+
+private struct PluginTiles: View {
+  let host: HostModel
+  let plugins: HostPlugins
+  let onSelectPanel: (WorkbenchPanel) -> Void
+
+  var body: some View {
+    // Read here, so a plugin that loads redraws its tile.
+    let _ = plugins.installed
+    ForEach(OpenedPluginPanels.openedEntries(on: host)) { entry in
+      SessionToolTile(
+        art: AnyView(PluginPanelMark(plugin: entry.plugin, size: 21, cornerRadius: 6)),
+        Text(verbatim: entry.pluginTitle)
+      ) {
+        onSelectPanel(.pluginPanel(entry.id))
+      } note: {
+        if entry.needsSetup {
+          Text("Needs setup").foregroundStyle(Palette.warning)
+        } else {
+          Text(verbatim: entry.viewTitle)
+        }
+      }
+    }
+  }
+}
+
+/// One tool: its icon, name and what it holds, orange with a dot while it waits for the user or an
+/// agent is at it.
+private struct SessionToolTile<Note: View>: View {
+  let art: AnyView
+  let title: Text
+  var waiting = false
+  let action: () -> Void
+  @ViewBuilder var note: Note
+
+  init(
+    art: AnyView, _ title: Text, waiting: Bool = false, action: @escaping () -> Void, @ViewBuilder note: () -> Note
+  ) {
+    self.art = art
+    self.title = title
+    self.waiting = waiting
+    self.action = action
+    self.note = note()
+  }
+
+  init(
+    _ icon: ImageResource, _ title: Text, waiting: Bool = false, action: @escaping () -> Void,
+    @ViewBuilder note: () -> Note
+  ) {
+    self.init(
+      art: AnyView(Image(icon: icon).font(Typography.icon(21)).foregroundStyle(Palette.ink)), title, waiting: waiting,
+      action: action, note: note)
+  }
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
+    Button(action: action) {
+      VStack(alignment: .leading, spacing: 0) {
+        art.frame(height: 24, alignment: .leading)
+        Spacer(minLength: 10)
+        title.font(Typography.scaled(14.5, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
+        note.font(Typography.scaled(12.5, relativeTo: .caption))
+          .foregroundStyle(waiting ? Palette.att : Palette.ink3)
+          .padding(.top, 1)
+      }
+      .lineLimit(1)
+      .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+      .padding(12)
+      .overlay(alignment: .topTrailing) {
+        if waiting { WaitDot().padding(.top, 12).padding(.trailing, 13) }
+      }
+      .raised(.card, in: shape)
       .contentShape(shape)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(PressScale(scale: 0.97))
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -993,40 +888,24 @@ private struct WorkbenchTileButton<IconView: View, Subtitle: View>: View {
 /// `In this project` filter pills with counts, defaulting to `In this project`, and marks cards
 /// written by this session with the `This session` tag.
 struct SessionArtifactsPane: View {
-  enum Filter: Hashable {
-    case session
-    case project
-  }
+  typealias Filter = SessionArtifactsFilter
 
   let session: SessionModel
-  @State private var model = ArtifactsModel()
+  @State private var model: ArtifactsModel
   @State private var filter: Filter = .project
   @State private var opened: ArtifactRef?
   @Environment(\.horizontalSizeClass) private var sizeClass
 
+  init(session: SessionModel) {
+    self.session = session
+    let artifacts = ArtifactsModel()
+    artifacts.seedFromCache(for: [session.host])
+    _model = State(initialValue: artifacts)
+  }
+
   private var host: HostModel { session.host }
   private var projectPath: String? {
     host.summary(session.id)?.projectPath ?? session.session?.projectPath ?? session.folder
-  }
-
-  private var projectArtifacts: [ArtifactSummary] {
-    let list = host.state.isConnected ? (model.live[host.id] ?? []) : (model.copies[host.id]?.artifacts ?? [])
-    return
-      list
-      .filter { item in
-        guard !item.scratch, item.deletedAt == nil else { return false }
-        if let projectPath { return item.project == projectPath }
-        return item.sessionId == session.id
-      }
-      .sorted { $0.updatedAt > $1.updatedAt }
-  }
-
-  private var sessionArtifacts: [ArtifactSummary] {
-    projectArtifacts.filter { $0.sessionId == session.id }
-  }
-
-  private var shownArtifacts: [ArtifactSummary] {
-    filter == .session ? sessionArtifacts : projectArtifacts
   }
 
   private var gridColumns: [GridItem] {
@@ -1035,20 +914,28 @@ struct SessionArtifactsPane: View {
   }
 
   var body: some View {
+    let rawArtifacts =
+      host.state.isConnected ? (model.live[host.id] ?? []) : (model.copies[host.id]?.artifacts ?? [])
+    let snapshot = SessionArtifactsSnapshot.build(
+      from: rawArtifacts,
+      projectPath: projectPath,
+      sessionId: session.id,
+      filter: filter
+    )
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
         // Filter pills row (`achips`)
         HStack(spacing: 8) {
           filterPill(
             title: Text("This session"),
-            count: sessionArtifacts.count,
+            count: snapshot.sessionCount,
             selected: filter == .session
           ) {
             filter = .session
           }
           filterPill(
             title: Text("In this project"),
-            count: projectArtifacts.count,
+            count: snapshot.projectCount,
             selected: filter == .project
           ) {
             filter = .project
@@ -1058,9 +945,9 @@ struct SessionArtifactsPane: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
 
-        if !model.loaded.contains(host.id) && host.state.isConnected && projectArtifacts.isEmpty {
+        if !model.loaded.contains(host.id) && host.state.isConnected && snapshot.projectArtifacts.isEmpty {
           ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
-        } else if shownArtifacts.isEmpty {
+        } else if snapshot.shownArtifacts.isEmpty {
           PanelEmpty(
             icon: .artifacts,
             title: Text(filter == .session ? "No artifacts in this session" : "No artifacts in this project"),
@@ -1068,7 +955,7 @@ struct SessionArtifactsPane: View {
           )
         } else {
           LazyVGrid(columns: gridColumns, spacing: 12) {
-            ForEach(shownArtifacts) { artifact in
+            ForEach(snapshot.shownArtifacts) { artifact in
               Button {
                 opened = ArtifactRef(hostId: host.id, id: artifact.id)
               } label: {
@@ -1087,16 +974,17 @@ struct SessionArtifactsPane: View {
       }
       .padding(.bottom, 28)
     }
-    .refreshable { await model.load(host) }
+    .refreshable { await model.load(host, includeDeleted: false) }
     .panelPage(Text("Artifacts"), subtitle: projectPath.map { host.projectName($0) }, gradient: false)
     .navigationDestination(item: $opened) { ref in
       ArtifactViewer(host: host, id: ref.id)
     }
-    .task {
+    .task(id: "\(host.id):\(host.state.isConnected)") {
+      await Task.yield()
       if host.state.isConnected {
-        await model.follow([host])
+        await model.follow([host], includeDeleted: false)
       } else {
-        model.readCopies([host])
+        await model.readCopiesAsync([host])
       }
     }
   }

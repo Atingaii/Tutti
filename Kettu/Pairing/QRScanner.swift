@@ -29,6 +29,8 @@ enum CameraAccess {
 struct QRScanner: UIViewControllerRepresentable {
   /// Changing it starts scanning over, so a code that stayed in view is read again.
   var scans: Int
+  /// Pauses recognition while a scanned code is already being processed or covered by a sheet.
+  var paused = false
   var found: (String) -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator(found: found) }
@@ -44,6 +46,11 @@ struct QRScanner: UIViewControllerRepresentable {
 
   func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
     context.coordinator.found = found
+    context.coordinator.paused = paused
+    if paused {
+      if scanner.isScanning { scanner.stopScanning() }
+      return
+    }
     if context.coordinator.scans != scans {
       context.coordinator.scans = scans
       scanner.stopScanning()
@@ -58,12 +65,15 @@ struct QRScanner: UIViewControllerRepresentable {
   }
 
   static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
+    coordinator.paused = true
+    scanner.delegate = nil
     scanner.stopScanning()
   }
 
   final class Coordinator: NSObject, DataScannerViewControllerDelegate {
     var found: (String) -> Void
     var scans = 0
+    var paused = false
 
     init(found: @escaping (String) -> Void) {
       self.found = found
@@ -72,8 +82,12 @@ struct QRScanner: UIViewControllerRepresentable {
     func dataScanner(
       _ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]
     ) {
+      guard !paused else { return }
       for case .barcode(let code) in addedItems {
-        if let text = code.payloadStringValue { found(text) }
+        if let text = code.payloadStringValue {
+          found(text)
+          break
+        }
       }
     }
   }

@@ -174,7 +174,7 @@ extension BotRequest {
 
   /// True when a delivered change still waits for the user to pick an action or finish steps.
   public var awaitsDeliveryAction: Bool {
-    delivery?.awaitsChoice == true || delivery?.isUnfinished == true
+    delivery?.waits == true
   }
 
   /// Whether this request can be dismissed from the live Tasks list without affecting active or

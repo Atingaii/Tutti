@@ -19,8 +19,6 @@ extension Palette {
   /// The ground an artifact's page lies on: white, and the darkest ground in dark so sheets
   /// stand out over it.
   static let paper = Color(light: 0xFFFFFF, dark: 0x0E0E10)
-  /// A card's inset panel and the page lying on it.
-  static let artifactPanel = Color(light: 0xF4F4F5, dark: 0x161618)
   static let artifactPage = Color(light: 0xFFFFFF, dark: 0x303034)
   /// The viewer's ground behind a page that sets none of its own.
   static let artifactView = Color(light: 0xF6F7F9, dark: 0x121316)

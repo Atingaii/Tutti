@@ -36,7 +36,7 @@ struct ProblemReportCard: View {
   private var dockBody: some View {
     AnswerDock {
       DockHead(icon: .bug) {
-        Text("Send \(Text(verbatim: entry.title).fontWeight(.semibold).foregroundStyle(Palette.ink)) to Kettu")
+        Text("Send \(Text(verbatim: entry.title).fontWeight(.semibold).foregroundStyle(Palette.ink)) to Tutti")
       } trail: {
         EmptyView()
       }

@@ -426,7 +426,7 @@ import Testing
 
     for await inbound in rdSession.events {
       switch inbound {
-      case .control(.sessionReady(_, let mode, let displays, _, _, let hw, let w, let h, _, _)):
+      case .control(.sessionReady(_, let mode, let displays, _, _, let hw, let w, let h, _, _, _)):
         sawReady = true
         #expect(mode == .control)
         #expect(displays.count == 1)

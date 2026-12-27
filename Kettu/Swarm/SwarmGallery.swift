@@ -25,9 +25,54 @@
     nonisolated static let verifierId = "g-swarm-verifier"
     nonisolated static let swarmId = "sw-acp-parser"
 
+    /// The Coordinator runs on a provider of several upstreams, two of which have a model of one name.
+    nonisolated static let servedModels = [
+      ("opencode/deepseek-v4.1-flash", "DeepSeek V4.1 Flash"), ("workbuddy/deepseek-v4.1-flash", "DeepSeek V4.1 Flash"),
+      ("opencode/glm-5.4", "GLM-5.4"),
+    ]
+
+    /// Each member's model as its Swarm says it: with the effort at the end, and one nothing is known about.
+    nonisolated static let memberModels = [
+      "coordinator": "opencode/deepseek-v4.1-flash", "parser": "opencode/deepseek-v4.1-flash-high",
+      "api": "workbuddy/deepseek-v4.1-flash-high", "verifier": "claude-haiku-5-5-low", "monitor": "qwen/qwen-4-coder",
+    ]
+
+    nonisolated static let coordinatorConfig: JSONValue = [
+      [
+        "id": "model", "name": "Model", "category": "model", "type": "select", "value": "claude-opus-5-6",
+        "choices": [
+          ["value": "claude-opus-5-6", "name": "Opus 5.6"], ["value": "claude-haiku-5-5", "name": "Haiku 5.5"],
+        ],
+      ],
+      [
+        "id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "value": "high",
+        "choices": [["value": "low", "name": "Low"], ["value": "high", "name": "High"]],
+      ],
+    ]
+
     static func hosts() -> [HostModel] {
       let now = Date.now.timeIntervalSince1970 * 1000
-      let base = ComputersGallery.answers()
+      var base = ComputersGallery.answers()
+      base["providers.list"] = [
+        [
+          "id": "magpie", "name": "Magpie", "kind": "custom", "authKind": "bearer",
+          "endpoints": ["anthropic": "http://127.0.0.1:8317"], "key": ["set": true, "last4": "8f2a"],
+          "status": ["state": "connected", "checkedAt": .double(now)],
+          "models": .array(
+            servedModels.map {
+              [
+                "id": .string($0.0), "name": .string($0.1), "contextWindow": 1_000_000, "enabled": true,
+                "source": "synced", "reasoning": true, "reasoningLevels": ["low", "high"],
+              ]
+            }),
+        ]
+      ]
+      base["agentProviders.listAll"] = [
+        "claude-code": [
+          "bindings": [["providerId": "magpie"]],
+          "defaultSelection": ["kind": "provider", "providerId": "magpie", "model": "opencode/deepseek-v4.1-flash"],
+        ]
+      ]
       let mac = HostModel(
         info: HostInfo(id: hostId, name: "MacBook Pro", kind: .laptop, system: "macOS", version: "0.2.8"),
         channel: SwarmGalleryChannel(base: base, now: now, done: isDone)
@@ -39,7 +84,6 @@
     static func stage(_ app: AppModel) {
       let ref = SessionRef(hostId: hostId, sessionId: coordId)
       let swarmKey = "\(hostId)\n\(swarmId)"
-      app.homeProjectStyle = .tree
       app.folds.set(key: homeProjectFoldKey(hostId: hostId, projectPath: projectPath), open: true)
 
       switch stageName {
@@ -158,15 +202,17 @@
               now: now,
               swarm: nil,
               subagent: [
+                "canCancel": false,
+                "stateKnown": true,
                 "swarmMember": [
                   "coordinatorSessionId": .string(SwarmGallery.coordId),
                   "name": .string(memberName),
                   "role": .string(memberName == "verifier" ? "verifier" : "worker"),
-                  "model": "claude-sonnet-4-6",
+                  "model": SwarmGallery.memberModels[memberName].map(JSONValue.string) ?? .null,
                   "workspaceMode": "share",
                   "killed": false,
                   "directPromptable": true,
-                ]
+                ],
               ]
             ),
             "entries": s.permissionRequests[sessionId]?["entries"] ?? [],
@@ -367,6 +413,7 @@
         ])
       }
 
+      let model = { SwarmGallery.memberModels[$0].map(JSONValue.string) ?? .null }
       let snapshot: JSONValue = [
         "swarmId": .string(SwarmGallery.swarmId),
         "title": "Refactor ACP stream parser",
@@ -376,28 +423,28 @@
         "members": [
           [
             "name": "coordinator", "conversationId": "conv-coord", "sessionId": .string(SwarmGallery.coordId),
-            "role": "coordinator", "state": "waiting", "model": "Opus 4.7", "workspaceMode": "inherit",
+            "role": "coordinator", "state": "waiting", "model": model("coordinator"), "workspaceMode": "inherit",
             "channels": ["general"], "lastReadSeq": 6, "lastPostSeq": 2,
           ],
           [
             "name": "parser", "conversationId": "conv-parser", "sessionId": "g-swarm-parser",
-            "role": "worker", "state": .string(done ? "waiting" : "working"), "model": "Sonnet 4.6",
+            "role": "worker", "state": .string(done ? "waiting" : "working"), "model": model("parser"),
             "workspaceMode": "share", "channels": ["general"], "lastReadSeq": 6, "lastPostSeq": 5,
             "summary": "Audit escaped-newline edge cases",
           ],
           [
             "name": "api", "conversationId": "conv-api", "sessionId": "g-swarm-api",
-            "role": "worker", "state": "waiting", "model": "GPT-5.4", "workspaceMode": "share",
+            "role": "worker", "state": "waiting", "model": model("api"), "workspaceMode": "share",
             "channels": ["general"], "lastReadSeq": 6, "lastPostSeq": 4,
           ],
           [
             "name": "verifier", "conversationId": "conv-verifier", "sessionId": .string(SwarmGallery.verifierId),
-            "role": "verifier", "state": "waiting", "model": "Sonnet 4.6", "workspaceMode": "inherit",
+            "role": "verifier", "state": "waiting", "model": model("verifier"), "workspaceMode": "inherit",
             "channels": ["general"], "lastReadSeq": 6, "lastPostSeq": .int(done ? 7 : 6),
           ],
           [
             "name": "monitor", "conversationId": "conv-monitor", "sessionId": "g-swarm-monitor",
-            "role": "monitor", "state": "waiting", "model": "Haiku 4.5", "workspaceMode": "inherit",
+            "role": "monitor", "state": "waiting", "model": model("monitor"), "workspaceMode": "inherit",
             "channels": ["general"], "lastReadSeq": 6, "lastPostSeq": 0,
           ],
         ],
@@ -432,7 +479,10 @@
                 ],
               ],
               "permissionResult": .null,
-              "rawInput": "pnpm vitest --project acp-integration",
+              "rawInput":
+                UserDefaults.standard.string(forKey: "KettuSwarmCommand") == "short"
+                ? "pnpm vitest --project acp-integration"
+                : "# Run the suite\npnpm vitest --project acp-integration\nnode scripts/upload-report.mjs --to staging",
             ]
           ],
           "askedAt": ["perm-verifier-1": .double(m(1.3))],
@@ -537,7 +587,8 @@
         "acpSessionId": .null,
         "status": .string(status),
         "title": .string(title),
-        "config": [],
+        "config": parentId == nil ? SwarmGallery.coordinatorConfig : [],
+        "provider": parentId == nil ? ["providerId": "magpie", "model": "opencode/deepseek-v4.1-flash"] : .null,
         "commands": [],
         "usage": .null,
         "error": .null,

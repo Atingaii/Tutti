@@ -1,26 +1,27 @@
 import KettuKit
 import SwiftUI
 
-/// Settings › Memory on a computer, as the desktop's: the switch, an offer to import what the
-/// agents remember on their own while there is any, then global memory and one project's, each
-/// with Add at its heading. The search under the bar looks through titles, summaries and text.
+/// What a computer's agents remember: the switches, where it is kept, a search over all of it, then
+/// what holds everywhere, each project's and each Bot's, and what the agents' own memories still
+/// hold to import.
 struct HostMemoryPage: View {
   let host: HostModel
+  @Environment(AppModel.self) private var app: AppModel?
   @State private var query = ""
   @State private var adding: MemoryScope?
   @State private var importing = false
-  /// What the import did, said once its sheet is gone.
-  @State private var imported: MemoryImportResult?
-  @State private var justImported: MemoryImportResult?
-  /// The layers listed whole after Show more.
-  @State private var whole: Set<MemoryScope> = []
-  /// The switch's new position while the host has not answered.
+  @State private var allProjects = false
+  /// A switch's new position while the host has not answered.
   @State private var wanted: Bool?
+  @State private var wantedBots: Bool?
+  @State private var saving = false
+  @State private var latest: [String: String] = [:]
+  @State private var found: [MemoryScope: MemorySearchPage] = [:]
+  @State private var searching = false
   @State private var failure: String?
 
-  /// A layer longer than this lists its latest `short` entries and a row that shows the rest.
-  private static let long = 12
-  private static let short = 10
+  private static let shortGlobal = 3
+  private static let shortProjects = 6
 
   private var memory: HostMemory { HostMemory.of(host) }
   private var needle: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -29,12 +30,11 @@ struct HostMemoryPage: View {
   var body: some View {
     Form {
       if let overview = memory.overview {
-        switchSection(overview)
+        switches(overview)
         Section {
-          SearchField(prompt: Text("Search memory"), text: $query, raised: true)
-            .formBareRow()
+          SearchField(prompt: Text("Search memory"), text: $query, raised: true).formBareRow()
         }
-        if needle.isEmpty { list(overview) } else { results }
+        if needle.isEmpty { list(overview) } else { results(overview) }
       } else {
         Section {
           MemoryStatusRow(host: host, error: memory.error) { Task { await memory.load() } }
@@ -42,286 +42,457 @@ struct HostMemoryPage: View {
       }
     }
     .formPage(Text("Memory"), computer: host)
+    .toolbar {
+      if let overview = memory.overview, memory.canWrite(.global) || memory.canWrite(.project) {
+        ToolbarItem(placement: .topBarTrailing) {
+          PopButton {
+            addItems(overview)
+          } label: {
+            Image(icon: .plus).font(Typography.icon(19)).frame(width: 30, height: 30).contentShape(Rectangle())
+          }
+          .disabled(!connected)
+          .accessibilityLabel("Add memory")
+        }
+      }
+    }
     .task { await memory.follow() }
-    .task(id: memory.project?.path) {
-      if let path = memory.project?.path { await memory.want(.project(path)) }
-    }
+    .task(id: memory.overview?.projects) { await readLatest() }
+    .task(id: "\(needle)\n\(connected)") { await search() }
     .navigationDestination(item: $adding) { MemoryEntryPage(host: host, scope: $0, id: nil) }
-    .sheet(isPresented: $importing) {
-      imported = justImported
-      justImported = nil
-    } content: {
-      MemoryImportSheet(host: host) { justImported = $0 }
-    }
+    .drawer(isPresented: $importing) { MemoryImportDrawer(host: host) }
     .failureAlert($failure)
-    .alert(
-      importedTitle, isPresented: Binding(get: { imported != nil }, set: { if !$0 { imported = nil } })
-    ) {
-      Button("OK", role: .cancel) {}
+  }
+
+  private func addItems(_ overview: MemoryOverview) -> [PopItem] {
+    var items: [PopItem] = []
+    if memory.canWrite(.global) {
+      items.append(.row(String(localized: "For every session"), icon: .globe) { adding = .global })
+    }
+    if memory.canWrite(.project), !overview.projects.isEmpty {
+      if !items.isEmpty { items.append(.line) }
+      items += overview.projects.map { project in
+        .row(project.name, art: ProjectIconMark(icon: host.projectIcon(project.path), size: 19, fallback: .folder())) {
+          adding = .project(project.path)
+        }
+      }
+    }
+    return items
+  }
+
+  // MARK: Switches
+
+  private func switches(_ overview: MemoryOverview) -> some View {
+    let on = wanted ?? overview.enabled
+    return Section {
+      SetSwitch(
+        Text("Use memory"),
+        note: on
+          ? Text("Every agent gets it when a session starts, and can add to it")
+          : Text("Off, so each agent goes back to its own"),
+        on: Binding(get: { on }, set: { next in set($wanted, next) { try await memory.setEnabled(next) } })
+      )
+      .disabled(!connected || wanted != nil)
+      if let bots = wantedBots ?? overview.botEnabled {
+        SetSwitch(
+          Text("Bot memory"), note: Text("Each Bot keeps its own across chats"),
+          on: Binding(get: { bots }, set: { next in set($wantedBots, next) { try await memory.setBotEnabled(next) } })
+        )
+        .disabled(!connected || wantedBots != nil)
+      }
+      if on { place(overview) }
+    }
+  }
+
+  private func set(_ wanted: Binding<Bool?>, _ next: Bool, _ run: @escaping () async throws -> Void) {
+    wanted.wrappedValue = next
+    Task {
+      do { try await run() } catch { failure = MemoryText.failure(error) }
+      wanted.wrappedValue = nil
+    }
+  }
+
+  // MARK: Where it is kept
+
+  private func place(_ overview: MemoryOverview) -> some View {
+    let config = overview.resolvedProviders
+    let several = config.activeOverrideCount > 0
+    return SetMenu(
+      Text("Where it is kept"), note: several ? Text("Not the same for every kind") : nil,
+      value: Text(verbatim: memory.backendDisplayName(config.defaultBackend))
+    ) { placeItems(overview) }
+    .disabled(!connected || saving)
+  }
+
+  private func placeItems(_ overview: MemoryOverview) -> [PopItem] {
+    let config = overview.resolvedProviders
+    var items = backends(overview, chosen: config.defaultBackend, for: nil) { choose($0) }
+    items.append(.line)
+    if !overview.backends.isEmpty {
+      for layer in MemoryLayer.allCases {
+        let own = config.layerOverrides?[layer]
+        let choices: [PopItem] =
+          [.row(String(localized: "The same as the rest"), on: own == nil) { choose(nil, for: layer) }, .line]
+          + backends(overview, chosen: own, for: layer) { choose($0, for: layer) }
+        items.append(
+          .more(MemoryText.layerShortName(layer), value: own.map { memory.backendDisplayName($0) }, choices))
+      }
+      items.append(.line)
+    }
+    if let plugin = memory.pluginId(for: config.defaultBackend) {
+      items.append(
+        .row(String(localized: "Set it up"), icon: .settings) {
+          app?.open(.plugin(hostId: host.id, pluginId: plugin))
+        })
+    }
+    items.append(
+      .row(String(localized: "Find another in the Marketplace"), icon: .marketplace) {
+        app?.open(.marketplace(hostId: host.id, tab: .plugins))
+      })
+    return items
+  }
+
+  private func backends(
+    _ overview: MemoryOverview, chosen: String?, for layer: MemoryLayer?, pick: @escaping (String) -> Void
+  ) -> [PopItem] {
+    let builtin = MemoryProvidersConfig.builtinBackendId
+    let usable = overview.backends.filter { layer.map($0.layers.contains) ?? true }
+    var items: [PopItem] = [
+      .row(memory.backendDisplayName(builtin), icon: .database, on: chosen == builtin) { pick(builtin) }
+    ]
+    items += usable.map { backend in
+      .row(
+        backend.name, icon: .puzzle, value: MemoryText.stateLabel(backend.state), warm: backend.state != "ready",
+        on: chosen == backend.id
+      ) { pick(backend.id) }
+    }
+    if let chosen, chosen != builtin, !usable.contains(where: { $0.id == chosen }) {
+      items.append(
+        .row(
+          memory.backendDisplayName(chosen), icon: .puzzle, value: MemoryText.stateLabel("missing"), warm: true,
+          on: true, disabled: true
+        ) {})
+    }
+    return items
+  }
+
+  private func choose(_ backend: String) {
+    let result = memory.providers.selectingDefault(backend, backends: memory.availableBackends)
+    save(result.next) {
+      guard let routed = result.routedPartial else { return }
+      let layers = MemoryText.formattedLayers(routed.layers)
+      app?.toast = Toast(
+        message: String(localized: "\(routed.backend.name) only keeps \(layers). The rest stays where it was."),
+        action: String(localized: "OK"), seconds: 4
+      ) {}
+    }
+  }
+
+  private func choose(_ backend: String?, for layer: MemoryLayer) {
+    save(memory.providers.settingOverride(layer: layer, backendId: backend)) {}
+  }
+
+  private func save(_ config: MemoryProvidersConfig, then: @escaping () -> Void) {
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        _ = try await memory.setProviders(config)
+        then()
+      } catch {
+        failure = MemoryText.failure(error)
+      }
     }
   }
 
   // MARK: The list
 
-  private func switchSection(_ overview: MemoryOverview) -> some View {
-    let on = wanted ?? overview.enabled
-    return Section {
-      Toggle(isOn: Binding(get: { on }, set: { setEnabled($0) })) {
-        VStack(alignment: .leading, spacing: 1) {
-          Text("Use memory")
-          Group {
-            if on {
-              Text(
-                "Every agent gets it when a session starts. Harnesses\u{2019} own memory is off in Kettu\u{2019}s sessions."
-              )
-            } else {
-              Text("Off: each agent goes back to its own memory, as its harness keeps it.")
-            }
-          }
-          .font(Typography.facts)
-          .foregroundStyle(Palette.ink3)
-        }
-      }
-      .disabled(!connected || wanted != nil)
-    }
-  }
-
   @ViewBuilder private func list(_ overview: MemoryOverview) -> some View {
+    global
+    projects(overview)
+    bots
     if overview.importable > 0 {
       Section {
-        TwoLineLabel(
-          title: found(overview),
-          note: Text(
-            "Copy them into Kettu\u{2019}s memory so every agent can use them. The originals stay as they are."),
-          icon: .download)
-        Button("Import\u{2026}") { importing = true }.disabled(!connected)
+        SetAction {
+          importing = true
+        } row: {
+          SetRow(
+            Text("Import agents' memories"), lead: .icon(.download),
+            value: Text("\(memory.scan?.count ?? overview.importable) found"))
+        }
+        .disabled(!connected)
       }
     }
-    globalSection
-    projectSection(overview)
   }
 
-  private var globalSection: some View {
-    let entries = memory.entries(.global) ?? []
+  private var global: some View {
+    let status = memory.layerStatus(.global)
+    let entries = memory.entries(.global)
+    let total = memory.totalCount(.global) ?? entries?.count
     return Section {
-      if entries.isEmpty {
-        EmptyLayerRow(
-          title: Text("Nothing in global memory yet"),
-          hint: Text(
-            "Agents note what they learn about you as they work, and ask you before keeping it. You can add things yourself too."
-          ))
+      if status.isDegraded {
+        MemoryDegradedCard(host: host, layer: .global, status: status)
+      } else if let entries {
+        let cut = entries.count > Self.shortGlobal + 1 || memory.hasMore(.global)
+        if entries.isEmpty {
+          SetRow(
+            Text("Nothing here yet"),
+            note: Text("Agents note what they learn about you, and ask before keeping it."), lead: .icon(.memory),
+            noteLines: nil
+          ) {}
+        }
+        ForEach(cut ? Array(entries.prefix(Self.shortGlobal)) : entries) {
+          MemoryRow(host: host, scope: .global, entry: $0)
+        }
+        if cut {
+          SetPush {
+            MemoryLayerPage(host: host, scope: .global)
+          } label: {
+            SetRow(Text("\((total ?? entries.count) - Self.shortGlobal) more"), lead: .icon(.more)) {}
+          }
+        }
       } else {
-        rows(.global, entries)
+        MemoryStatusRow(host: host, error: memory.layerError(.global)) {
+          Task { await memory.readLayer(.global) }
+        }
       }
     } header: {
-      heading(Text("Global"), count: entries.count, add: .global)
+      SetHead(Text("Global"), count: status.isDegraded ? nil : total)
     }
   }
 
-  @ViewBuilder private func projectSection(_ overview: MemoryOverview) -> some View {
-    if let project = memory.project {
-      let scope = MemoryScope.project(project.path)
-      let entries = memory.entries(scope)
+  @ViewBuilder private func projects(_ overview: MemoryOverview) -> some View {
+    let status = memory.layerStatus(.project)
+    let kept = overview.projects.filter { $0.count > 0 || $0.countUnknown == true }
+    if status.isDegraded || !kept.isEmpty {
+      let shown = allProjects || kept.count <= Self.shortProjects + 1 ? kept : Array(kept.prefix(Self.shortProjects))
       Section {
-        if let entries {
-          if entries.isEmpty {
-            EmptyLayerRow(
-              title: Text("Nothing remembered for \(project.name) yet"),
-              hint: Text(
-                "Agents note how to run it, its pitfalls and decisions as they work. You can add things yourself too."))
-          } else {
-            rows(scope, entries)
-          }
+        if status.isDegraded {
+          MemoryDegradedCard(host: host, layer: .project, status: status)
         } else {
-          MemoryStatusRow(host: host, error: memory.layerError(scope)) { Task { await memory.readLayer(scope) } }
-        }
-      } header: {
-        heading(Text("Project"), count: entries?.count ?? 0, add: scope) {
-          Menu {
-            ForEach(overview.projects) { item in
-              Button(item.name) { memory.chosenProject = item.path }
+          ForEach(shown) { project in
+            SetPush {
+              MemoryLayerPage(host: host, scope: .project(project.path))
+            } label: {
+              SetRow(
+                Text(verbatim: project.name), note: latest[project.path].map { Text(verbatim: $0) },
+                lead: .view(ProjectIconMark(icon: host.projectIcon(project.path), size: 21, fallback: .folder())),
+                value: project.countUnknown == true ? nil : Text(project.count, format: .number))
             }
-          } label: {
-            HStack(spacing: 4) {
-              ProjectIconMark(
-                icon: host.projectIcon(project.path),
-                size: 14,
-                fallback: .folder(),
-                defaultIconTint: Palette.iconInk,
-                dynamicType: false
-              )
-              Text(verbatim: project.name).lineLimit(1)
-              Image(icon: .chevronDown).font(Typography.icon(11, .semibold))
-            }
-            .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink2)
           }
-          .textCase(nil)
+          if shown.count < kept.count {
+            Button {
+              withAnimation(.snappy) { allProjects = true }
+            } label: {
+              SetRow(Text("\(kept.count - shown.count) more"), lead: .icon(.more)) {}
+            }
+          }
         }
-      } footer: {
-        FormFootnoteMark {
-          Text("Kept on \(host.displayName). Cloud sync carries it to your other computers, end-to-end encrypted.")
-        }
-      }
-    } else {
-      Section {
-        EmptyLayerRow(
-          title: Text("No projects yet"),
-          hint: Text("Once you open a project, agents note what they learn about it as they work."))
       } header: {
-        Text("Project")
+        SetHead(Text("Projects"), count: status.isDegraded ? nil : kept.reduce(0) { $0 + $1.count })
       }
     }
   }
 
-  @ViewBuilder private func rows(_ scope: MemoryScope, _ entries: [MemoryEntry]) -> some View {
-    let cut = !whole.contains(scope) && entries.count > Self.long
-    ForEach(cut ? Array(entries.prefix(Self.short)) : entries) { MemoryRow(host: host, scope: scope, entry: $0) }
-    if cut {
-      Button("Show \(entries.count - Self.short) more") {
-        withAnimation(.snappy) { _ = whole.insert(scope) }
+  @ViewBuilder private var bots: some View {
+    let bots = host.bots.filter { $0.memoryCount > 0 }
+    if !bots.isEmpty {
+      Section {
+        ForEach(bots) { bot in
+          SetLink(.botPanel(BotPanelRoute(hostId: host.id, botId: bot.id, tab: .memory))) {
+            SetRow(
+              Text(verbatim: bot.name),
+              lead: .view(
+                BotAvatarView(avatar: bot.avatar, size: 24, host: host, botId: bot.id, fallbackName: bot.name)),
+              value: Text(bot.memoryCount, format: .number))
+          }
+        }
+      } header: {
+        Text("Bots")
       }
-      .frame(maxWidth: .infinity)
     }
   }
 
-  /// A layer's title with its count, and Add at the right, in reach however long the list is.
-  private func heading(_ title: Text, count: Int, add scope: MemoryScope) -> some View {
-    heading(title, count: count, add: scope) { EmptyView() }
-  }
-
-  private func heading(
-    _ title: Text, count: Int, add scope: MemoryScope, @ViewBuilder middle: () -> some View
-  ) -> some View {
-    HStack(spacing: 10) {
-      if count > 0 { CountedHeader(title: title, count: count) } else { title }
-      Spacer()
-      middle()
-      Button {
-        adding = scope
-      } label: {
-        Label("Add", image: .plus).font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
-          .labelStyle(TintedLabelStyle())
-      }
-      .textCase(nil)
-      .disabled(!connected)
+  /// The newest thing remembered of each project shown, one line under its name.
+  private func readLatest() async {
+    guard connected, memory.layerStatus(.project).isReady else { return }
+    let kept = (memory.overview?.projects ?? []).filter { $0.count > 0 }.prefix(12)
+    for project in kept {
+      guard !Task.isCancelled else { return }
+      let page = try? await memory.query(.project(project.path), limit: 1)
+      if let title = page?.items.first?.title { latest[project.path] = title }
     }
-  }
-
-  private func found(_ overview: MemoryOverview) -> Text {
-    guard let scan = memory.scan, scan.count > 0 else {
-      return Text("Found ^[\(overview.importable) memory](inflect: true) in the agents\u{2019} own memory")
-    }
-    let agents = Set(scan.sources.map(\.agentId))
-    if agents.count == 1, let name = scan.sources.first?.agentName {
-      return Text("Found ^[\(scan.count) memory](inflect: true) in \(name)")
-    }
-    return Text("Found ^[\(scan.count) memory](inflect: true) in ^[\(agents.count) agent](inflect: true)")
   }
 
   // MARK: Search
 
-  /// What matches, grouped by layer; a layer without a match is left out. The project searched is
-  /// the one the list shows.
-  @ViewBuilder private var results: some View {
-    let global = (memory.entries(.global) ?? []).filter(matches)
-    let project = memory.project
-    let local = project.flatMap { memory.entries(.project($0.path)) }?.filter(matches) ?? []
-    if global.isEmpty && local.isEmpty {
-      ContentUnavailableView("No memory matches \u{201C}\(needle)\u{201D}", image: .search)
-        .formBareRow()
-    }
-    if !global.isEmpty {
+  @ViewBuilder private func results(_ overview: MemoryOverview) -> some View {
+    let scopes = scopes(overview).filter { found[$0]?.items.isEmpty == false }
+    ForEach(scopes, id: \.self) { scope in
+      let page = found[scope] ?? MemorySearchPage()
       Section {
-        ForEach(global) { MemoryRow(host: host, scope: .global, entry: $0) }
+        ForEach(page.items) { MemoryRow(host: host, scope: scope, entry: $0) }
+        if page.hasMore {
+          MemoryMoreRow(loading: page.loadingMore) { Task { await more(scope) } }.disabled(!connected)
+        }
       } header: {
-        CountedHeader(title: Text("Global"), count: global.count)
+        SetHead(
+          scope.project.map { Text(verbatim: host.projectName($0)) } ?? Text("Global"),
+          count: page.total ?? page.items.count)
       }
     }
-    if let project, !local.isEmpty {
+    if let error = found.values.lazy.compactMap(\.error).first {
       Section {
-        ForEach(local) { MemoryRow(host: host, scope: .project(project.path), entry: $0) }
-      } header: {
-        CountedHeader(title: Text(verbatim: project.name), count: local.count)
+        MemoryStatusRow(host: host, error: error) { Task { await search() } }
+      }
+    } else if scopes.isEmpty {
+      Section {
+        if searching {
+          FormLoadingRow()
+        } else {
+          SetRow(Text("Nothing matches “\(needle)”"), lead: .icon(.search)) {}
+        }
       }
     }
   }
 
-  private func matches(_ entry: MemoryEntry) -> Bool {
-    "\(entry.title)\n\(entry.description)\n\(entry.body)".localizedStandardContains(needle)
+  private func scopes(_ overview: MemoryOverview) -> [MemoryScope] {
+    var scopes: [MemoryScope] = memory.layerStatus(.global).isReady ? [.global] : []
+    if memory.layerStatus(.project).isReady {
+      scopes += overview.projects.filter { $0.count > 0 || $0.countUnknown == true }.map { .project($0.path) }
+    }
+    return scopes
   }
 
-  // MARK: Changes
+  private func search() async {
+    guard !needle.isEmpty, connected, let overview = memory.overview else {
+      found = [:]
+      searching = false
+      return
+    }
+    searching = true
+    try? await Task.sleep(for: .milliseconds(300))
+    guard !Task.isCancelled else { return }
+    let text = needle
+    // All at once; one that is slow does not hold the others up.
+    let asked = scopes(overview).map { scope in (scope, Task { await first(scope, text) }) }
+    var next: [MemoryScope: MemorySearchPage] = [:]
+    for (scope, answer) in asked { next[scope] = await answer.value }
+    guard !Task.isCancelled else { return }
+    found = next
+    searching = false
+  }
 
-  private func setEnabled(_ on: Bool) {
-    wanted = on
-    Task {
-      do { try await memory.setEnabled(on) } catch { failure = MemoryText.failure(error) }
-      wanted = nil
+  private func first(_ scope: MemoryScope, _ text: String) async -> MemorySearchPage {
+    do {
+      let page = try await memory.query(scope, query: text)
+      return MemorySearchPage(items: page.items, hasMore: page.hasMore, total: page.total, mode: page.mode)
+    } catch {
+      return MemorySearchPage(error: MemoryText.failure(error))
     }
   }
 
-  /// An alert's title shows inflection markup as typed, so the text is inflected first.
-  private var importedTitle: Text {
-    guard let imported else { return Text(verbatim: "") }
-    let title =
-      imported.skipped > 0
-      ? AttributedString(
-        localized:
-          "Imported ^[\(imported.imported) memory](inflect: true) and skipped \(imported.skipped) already in Kettu\u{2019}s memory"
-      )
-      : AttributedString(localized: "Imported ^[\(imported.imported) memory](inflect: true)")
-    return Text(verbatim: String(title.characters))
+  private func more(_ scope: MemoryScope) async {
+    guard let page = found[scope], page.hasMore, !page.loadingMore else { return }
+    found[scope]?.loadingMore = true
+    defer { found[scope]?.loadingMore = false }
+    do {
+      let next = try await memory.query(scope, query: needle, offset: page.items.count)
+      let seen = Set(page.items.map(\.id))
+      found[scope]?.items += next.items.filter { !seen.contains($0.id) }
+      found[scope]?.hasMore = next.hasMore
+    } catch {
+      failure = MemoryText.failure(error)
+    }
   }
 }
 
-/// An entry's row: its title, then who wrote it last and when, the summary under them; the row
-/// opens the entry's page.
+/// Everything remembered in one place: for every session, or for one project.
+struct MemoryLayerPage: View {
+  let host: HostModel
+  let scope: MemoryScope
+  @State private var adding = false
+
+  private var memory: HostMemory { HostMemory.of(host) }
+
+  var body: some View {
+    let status = memory.layerStatus(scope.layer)
+    Form {
+      Section {
+        if status.isDegraded {
+          MemoryDegradedCard(host: host, layer: scope.layer, status: status)
+        } else if let entries = memory.entries(scope) {
+          if entries.isEmpty {
+            SetRow(
+              Text("Nothing here yet"), note: Text("Agents note how to run it, its pitfalls and what was decided."),
+              lead: .icon(.memory), noteLines: nil
+            ) {}
+          }
+          ForEach(entries) { MemoryRow(host: host, scope: scope, entry: $0) }
+          if memory.hasMore(scope) {
+            MemoryMoreRow(loading: memory.isLoadingMore(scope)) { Task { await memory.loadMore(scope) } }
+              .disabled(!host.state.isConnected)
+          }
+        } else {
+          MemoryStatusRow(host: host, error: memory.layerError(scope)) { Task { await memory.readLayer(scope) } }
+        }
+      } footer: {
+        FormFootnoteMark {
+          if status.isExternal {
+            Text("Kept by \(memory.backendDisplayName(status.backendId)), and not part of cloud sync.")
+          } else {
+            Text("Kept on \(host.displayName). Cloud sync carries it to your other computers, end-to-end encrypted.")
+          }
+        }
+      }
+    }
+    .formPage(scope.project.map { Text(verbatim: host.projectName($0)) } ?? Text("Global"), subtitle: Text("Memory"))
+    .toolbar {
+      if memory.canWrite(scope.layer) {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Add memory", image: .plus) { adding = true }.disabled(!host.state.isConnected)
+        }
+      }
+    }
+    .navigationDestination(isPresented: $adding) { MemoryEntryPage(host: host, scope: scope, id: nil) }
+    .task { await memory.follow() }
+    .task(id: host.state.isConnected) { await memory.want(scope) }
+  }
+}
+
+/// The next page of a long list.
+private struct MemoryMoreRow: View {
+  let loading: Bool
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      SetRow(Text("Show more"), lead: .icon(.more)) {
+        if loading { ProgressView().controlSize(.small) }
+      }
+    }
+    .disabled(loading)
+  }
+}
+
+/// An entry in a list: what it says in short, and the line agents see.
 struct MemoryRow: View {
   let host: HostModel
   let scope: MemoryScope
   let entry: MemoryEntry
 
   var body: some View {
-    NavigationLink {
+    SetPush {
       MemoryEntryPage(host: host, scope: scope, id: entry.id)
     } label: {
-      VStack(alignment: .leading, spacing: 2) {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(verbatim: entry.title).font(Typography.scaled(15.5, .medium, relativeTo: .callout)).lineLimit(1)
-          Spacer(minLength: 4)
-          let when = RelativeTime.short(entry.updatedAt)
-          HStack(spacing: 4) {
-            MemoryWriterMark(agentId: entry.source.agentId)
-            Text(verbatim: when).font(Typography.scaled(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3)
-              .monospacedDigit()
-          }
-          .fixedSize()
-          .accessibilityElement(children: .ignore)
-          .accessibilityLabel(Text(verbatim: "\(MemoryText.writer(entry, on: host)) · \(when)"))
-        }
-        if !entry.description.isEmpty {
-          Text(verbatim: entry.description).font(Typography.facts).foregroundStyle(Palette.ink3).lineLimit(1)
+      SetRow(
+        Text(verbatim: entry.title), note: entry.description.isEmpty ? nil : Text(verbatim: entry.description),
+        lead: .icon(.memory)
+      ) {
+        if entry.isReadOnly {
+          Image(icon: .lock).font(Typography.icon(14)).foregroundStyle(Palette.faint).accessibilityLabel("Read-only")
         }
       }
-      // `.mem`: 10 points of padding and the kit's line heights, 20 and 18.
-      .padding(.vertical, 2)
     }
-    .navigationLinkIndicatorVisibility(.hidden)
-  }
-}
-
-/// A layer with nothing in it yet: what fills it, and that the user can add to it.
-private struct EmptyLayerRow: View {
-  let title: Text
-  let hint: Text
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      title
-      hint.font(Typography.facts).foregroundStyle(Palette.ink3)
-    }
-    .padding(.vertical, 2)
   }
 }
 
@@ -337,7 +508,7 @@ struct MemoryStatusRow: View {
         Image(icon: .unavailable).foregroundStyle(.tertiary)
         Text("Opens once \(host.displayName) is online.")
       } else if let error {
-        Image(icon: .alertCircle).foregroundStyle(Palette.dangerStrong)
+        Image(icon: .alertCircle).foregroundStyle(Palette.danger)
         Text("Memory could not be read: \(error)").frame(maxWidth: .infinity, alignment: .leading)
         Button("Try again", action: retry)
           .buttonStyle(.secondary(.small))

@@ -8,7 +8,17 @@
     @State private var app = AppModel()
     private let host = HostModel(
       info: HostInfo(id: "gallery", name: "MacBook Pro", kind: .laptop), channel: GalleryChannel())
-    @State private var page = 0
+    @State private var page = Self.initialPage
+
+    private static var initialPage: Int {
+      guard let wanted = UserDefaults.standard.string(forKey: "KettuGalleryPage") else { return 0 }
+      return pageOrder.firstIndex(of: wanted) ?? 0
+    }
+
+    private static let pageOrder = [
+      "switch-agent", "git", "answered", "settings-record", "unknown", "computer-use",
+      "lists", "chips", "comments", "find", "from-others", "started", "worktree", "attachments",
+    ]
 
     private var pages: [(String, String)] {
       [
@@ -25,6 +35,7 @@
         ("from-others", Self.fromOthers),
         ("started", Self.started),
         ("worktree", Self.worktree),
+        ("attachments", Self.attachments),
       ]
     }
 
@@ -154,6 +165,14 @@
          {"question":"在窄屏和大字号模式下，历史会话数据迁移和兼容性策略应该优先采用哪一种完整实施方案？","answered":true,"answer":"保留原有本地数据库表结构并通过增量迁移脚本平滑兼容所有历史会话记录与已归档项目，同时在设置中保留可随时回退的安全开关"},
          {"question":"如果用户同时开启自定义回答且输入了超长无空格中文补充说明，应当如何展示？","answered":true,"answer":"完整自动折行显示所有中文字符且绝不撑宽外层卡片或裁切顶部收起按钮"},
          {"question":"是否需要立即清理旧缓存？","answered":false}]}},
+       {"kind":"tool","id":"q3","title":"Ask","toolKind":"other","status":"cancelled","content":[],"locations":[],
+        "question":"Which date format?\\n1. ISO 8601\\n2. Unix time","permissionResult":"cancelled",
+        "questionEnd":"cancelled"},
+       {"kind":"tool","id":"q4","title":"Ask","toolKind":"other","status":"cancelled","content":[],"locations":[],
+        "question":"Include archived habits?","permissionResult":"withdrawn","questionEnd":"interrupted"},
+       {"kind":"tool","id":"q5","title":"Ask","toolKind":"other","status":"cancelled","content":[],"locations":[],
+        "question":"Should the report print one object per habit, or one per day with every habit in it?",
+        "permissionResult":"withdrawn","questionEnd":"replaced"},
        {"kind":"tool","id":"p1","title":"Plan","toolKind":"switch_mode","status":"completed",
         "locations":[],"planVersion":1,"permissionResult":{"optionId":"exit-plan-accept-edits","kind":"allow_once"},
         "content":[{"type":"markdown","markdown":"1. Add `--json` to the report command.\\n2. Print one object per habit.\\n3. Cover it with a test."}]},
@@ -252,6 +271,38 @@
 
     private static let worktree = """
       [{"kind":"user","id":"u1","content":[{"type":"text","text":"Add a weekly grid under Today, one column per day."}]}]
+      """
+
+    private static let attachments = """
+      [{"kind":"user","id":"u1","content":[
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"a1","type":"image","name":"screen_launch_01.png"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"a2","type":"file","name":"release_2026_12_19_production_final.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"a3","type":"image","name":"screen_launch_02.png"}}},
+        {"type":"text","text":"Three attachments stay on one trailing-aligned row."}]},
+       {"kind":"user","id":"u2","content":[
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"b1","type":"image","name":"capture_home_light.png"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"b2","type":"image","name":"capture_home_dark.png"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"b3","type":"file","name":"release_2026_12_19_production_final.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"b4","type":"image","name":"capture_session_01.png"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"b5","type":"file","name":"crash_report_startup_stacktrace_2026.txt"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"b6","type":"image","name":"capture_session_02.png"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"b7","type":"file","name":"config_production_override_v2.yml"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"b8","type":"file","name":"trace_startup_timeline_2026.json"}}},
+        {"type":"text","text":"Please compare these screenshots and logs to find why the release build shows a blank screen on launch without clipping either side of this bubble."}]},
+       {"kind":"user","id":"u3","content":[
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c1","type":"file","name":"diagnostics_bundle_01.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c2","type":"file","name":"diagnostics_bundle_02.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c3","type":"file","name":"diagnostics_bundle_03.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c4","type":"file","name":"diagnostics_bundle_04.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c5","type":"file","name":"diagnostics_bundle_05.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c6","type":"file","name":"diagnostics_bundle_06.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c7","type":"file","name":"diagnostics_bundle_07.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c8","type":"file","name":"diagnostics_bundle_08.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c9","type":"file","name":"diagnostics_bundle_09.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c10","type":"file","name":"diagnostics_bundle_10.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c11","type":"file","name":"diagnostics_bundle_11.log"}}},
+        {"type":"ref","ref":{"kind":"attachment","attachment":{"id":"c12","type":"file","name":"diagnostics_bundle_12.log"}}},
+        {"type":"text","text":"Attachment-heavy message with 12 files: collapses past two rows into a +N tile and expands in place cleanly."}]}]
       """
 
     private static let started = """

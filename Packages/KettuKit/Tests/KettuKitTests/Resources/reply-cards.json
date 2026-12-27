@@ -1,0 +1,1378 @@
+{
+ "cards": [
+  {
+   "name": "stats",
+   "source": "title: The first hour after the release\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 91% faster | 1900 1880 1910 1700 620 240 190 180 |\n| First paint | 640 ms | 12% faster | 730 720 735 728 690 660 645 640 |\n| Error rate | 0.2 % | no change | 21 20 20 22 20 19 20 20 |",
+   "done": true,
+   "plain": "**The first hour after the release**\n\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 91% faster | 1900 1880 1910 1700 620 240 190 180 |\n| First paint | 640 ms | 12% faster | 730 720 735 728 690 660 645 640 |\n| Error rate | 0.2 % | no change | 21 20 20 22 20 19 20 20 |"
+  },
+  {
+   "name": "stats",
+   "source": "title: The first hour after the release\n| Nam",
+   "done": false,
+   "plain": "**The first hour after the release**"
+  },
+  {
+   "name": "stats",
+   "source": "title: The first hour after the release\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 9",
+   "done": false,
+   "plain": "**The first hour after the release**"
+  },
+  {
+   "name": "stats",
+   "source": "title: The first hour after the release\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 91% faster | 1900 1880 1910 1700 620 240 190 180 |\n| First paint | 640 ms | 12% faster | 730",
+   "done": false,
+   "plain": "**The first hour after the release**\n\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 91% faster | 1900 1880 1910 1700 620 240 190 180 |"
+  },
+  {
+   "name": "stats",
+   "source": "title: The first hour after the release\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 91% faster | 1900 1880 1910 1700 620 240 190 180 |\n| First paint | 640 ms | 12% faster | 730 720 735 728 690 660 645 640 |\n| Error rate | 0.2 % | no change | 21 20 20 ",
+   "done": false,
+   "plain": "**The first hour after the release**\n\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 91% faster | 1900 1880 1910 1700 620 240 190 180 |\n| First paint | 640 ms | 12% faster | 730 720 735 728 690 660 645 640 |"
+  },
+  {
+   "name": "chart",
+   "source": "title: Four of five pages are faster\nkind: bar\nunit: ms\nbase: Before\n| Page | Before | After |\n|---|---|---|\n| Search | 1900 | 180 |\n| Category | 820 | 610 |\n| Product | 540 | 530 |\n| Cart | 410 | 400 |\n| Checkout | 380 | 400 |\nnote: Median of 500 requests each, on one test machine",
+   "done": true,
+   "plain": "**Four of five pages are faster**\n\n| Page | Before | After |\n|---|---|---|\n| Search | 1900 | 180 |\n| Category | 820 | 610 |\n| Product | 540 | 530 |\n| Cart | 410 | 400 |\n| Checkout | 380 | 400 |\n\nMedian of 500 requests each, on one test machine"
+  },
+  {
+   "name": "chart",
+   "source": "title: Four of five pages are faster\nkind:",
+   "done": false,
+   "plain": "**Four of five pages are faster**"
+  },
+  {
+   "name": "chart",
+   "source": "title: Four of five pages are faster\nkind: bar\nunit: ms\nbase: Before\n| Page | Before | After |\n|---|---|---|\n| S",
+   "done": false,
+   "plain": "**Four of five pages are faster**"
+  },
+  {
+   "name": "chart",
+   "source": "title: Four of five pages are faster\nkind: bar\nunit: ms\nbase: Before\n| Page | Before | After |\n|---|---|---|\n| Search | 1900 | 180 |\n| Category | 820 | 610 |\n| Product | 540 | 530 |\n| Cart | 410 | ",
+   "done": false,
+   "plain": "**Four of five pages are faster**\n\n| Page | Before | After |\n|---|---|---|\n| Search | 1900 | 180 |\n| Category | 820 | 610 |\n| Product | 540 | 530 |"
+  },
+  {
+   "name": "chart",
+   "source": "title: Four of five pages are faster\nkind: bar\nunit: ms\nbase: Before\n| Page | Before | After |\n|---|---|---|\n| Search | 1900 | 180 |\n| Category | 820 | 610 |\n| Product | 540 | 530 |\n| Cart | 410 | 400 |\n| Checkout | 380 | 400 |\nnote: Median of 500 requests each, on o",
+   "done": false,
+   "plain": "**Four of five pages are faster**\n\n| Page | Before | After |\n|---|---|---|\n| Search | 1900 | 180 |\n| Category | 820 | 610 |\n| Product | 540 | 530 |\n| Cart | 410 | 400 |\n| Checkout | 380 | 400 |"
+  },
+  {
+   "name": "chart",
+   "source": "title: Orders kept growing through the week\nkind: line\n| Day | This week | Last week |\n|---|---|---|\n| Mon | 212 | 198 |\n| Tue | 240 | 201 |\n| Wed | 236 | 214 |\n| Thu | 281 | 220 |\n| Fri | 325 | 246 |\n| Sat | 402 | 297 |\n| Sun | 388 | 305 |",
+   "done": true,
+   "plain": "**Orders kept growing through the week**\n\n| Day | This week | Last week |\n|---|---|---|\n| Mon | 212 | 198 |\n| Tue | 240 | 201 |\n| Wed | 236 | 214 |\n| Thu | 281 | 220 |\n| Fri | 325 | 246 |\n| Sat | 402 | 297 |\n| Sun | 388 | 305 |"
+  },
+  {
+   "name": "chart",
+   "source": "title: Orders kept growing through t",
+   "done": false,
+   "plain": "**Orders kept growing through t**"
+  },
+  {
+   "name": "chart",
+   "source": "title: Orders kept growing through the week\nkind: line\n| Day | This week | Last week |\n|---|---|",
+   "done": false,
+   "plain": "**Orders kept growing through the week**"
+  },
+  {
+   "name": "chart",
+   "source": "title: Orders kept growing through the week\nkind: line\n| Day | This week | Last week |\n|---|---|---|\n| Mon | 212 | 198 |\n| Tue | 240 | 201 |\n| Wed | 236 | 214 |\n| Thu |",
+   "done": false,
+   "plain": "**Orders kept growing through the week**\n\n| Day | This week | Last week |\n|---|---|---|\n| Mon | 212 | 198 |\n| Tue | 240 | 201 |\n| Wed | 236 | 214 |"
+  },
+  {
+   "name": "chart",
+   "source": "title: Orders kept growing through the week\nkind: line\n| Day | This week | Last week |\n|---|---|---|\n| Mon | 212 | 198 |\n| Tue | 240 | 201 |\n| Wed | 236 | 214 |\n| Thu | 281 | 220 |\n| Fri | 325 | 246 |\n| Sat | 402 | 297 |\n| Sun |",
+   "done": false,
+   "plain": "**Orders kept growing through the week**\n\n| Day | This week | Last week |\n|---|---|---|\n| Mon | 212 | 198 |\n| Tue | 240 | 201 |\n| Wed | 236 | 214 |\n| Thu | 281 | 220 |\n| Fri | 325 | 246 |\n| Sat | 402 | 297 |"
+  },
+  {
+   "name": "usage",
+   "source": "title: The disk runs out first\n| What | Used | Limit | Note |\n|---|---|---|---|\n| Disk | 182 GB | 200 GB | Logs take 71 GB |\n| Memory | 5.1 GB | 8 GB | |\n| Requests this month | 640k | 1M | Resets on the 1st |",
+   "done": true,
+   "plain": "**The disk runs out first**\n\n| What | Used | Limit | Note |\n|---|---|---|---|\n| Disk | 182 GB | 200 GB | Logs take 71 GB |\n| Memory | 5.1 GB | 8 GB |  |\n| Requests this month | 640k | 1M | Resets on the 1st |"
+  },
+  {
+   "name": "usage",
+   "source": "title: The disk runs out first\n",
+   "done": false,
+   "plain": "**The disk runs out first**"
+  },
+  {
+   "name": "usage",
+   "source": "title: The disk runs out first\n| What | Used | Limit | Note |\n|---|---|---|---|\n| D",
+   "done": false,
+   "plain": "**The disk runs out first**"
+  },
+  {
+   "name": "usage",
+   "source": "title: The disk runs out first\n| What | Used | Limit | Note |\n|---|---|---|---|\n| Disk | 182 GB | 200 GB | Logs take 71 GB |\n| Memory | 5.1 GB | 8",
+   "done": false,
+   "plain": "**The disk runs out first**\n\n| What | Used | Limit | Note |\n|---|---|---|---|\n| Disk | 182 GB | 200 GB | Logs take 71 GB |"
+  },
+  {
+   "name": "usage",
+   "source": "title: The disk runs out first\n| What | Used | Limit | Note |\n|---|---|---|---|\n| Disk | 182 GB | 200 GB | Logs take 71 GB |\n| Memory | 5.1 GB | 8 GB | |\n| Requests this month | 640k | 1M | Resets o",
+   "done": false,
+   "plain": "**The disk runs out first**\n\n| What | Used | Limit | Note |\n|---|---|---|---|\n| Disk | 182 GB | 200 GB | Logs take 71 GB |\n| Memory | 5.1 GB | 8 GB |  |"
+  },
+  {
+   "name": "points",
+   "source": "title: Three reasons the page is slow\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 requests where one would do | 1.1 s |\n| Images are sent at full size | The cards show them at 320 px | 480 ms |\n| The font blocks the first paint | It is loaded from another domain | 210 ms |",
+   "done": true,
+   "plain": "**Three reasons the page is slow**\n\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 requests where one would do | 1.1 s |\n| Images are sent at full size | The cards show them at 320 px | 480 ms |\n| The font blocks the first paint | It is loaded from another domain | 210 ms |"
+  },
+  {
+   "name": "points",
+   "source": "title: Three reasons the page is slow\n| Point |",
+   "done": false,
+   "plain": "**Three reasons the page is slow**"
+  },
+  {
+   "name": "points",
+   "source": "title: Three reasons the page is slow\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 re",
+   "done": false,
+   "plain": "**Three reasons the page is slow**"
+  },
+  {
+   "name": "points",
+   "source": "title: Three reasons the page is slow\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 requests where one would do | 1.1 s |\n| Images are sent at full size | The cards show them at 32",
+   "done": false,
+   "plain": "**Three reasons the page is slow**\n\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 requests where one would do | 1.1 s |"
+  },
+  {
+   "name": "points",
+   "source": "title: Three reasons the page is slow\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 requests where one would do | 1.1 s |\n| Images are sent at full size | The cards show them at 320 px | 480 ms |\n| The font blocks the first paint | It is loaded from another d",
+   "done": false,
+   "plain": "**Three reasons the page is slow**\n\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 requests where one would do | 1.1 s |\n| Images are sent at full size | The cards show them at 320 px | 480 ms |"
+  },
+  {
+   "name": "compare",
+   "source": "title: Where the session should live\nbest: Redis\n| | Database | Redis | Signed cookie |\n|---|---|---|---|\n| Sign out everywhere | yes | yes | no |\n| Extra service | no | yes | no |\n| Read per request | 4 ms | 0.3 ms | 0 ms |\n| Work | half a day | one day | half a day |",
+   "done": true,
+   "plain": "**Where the session should live**\n\n|  | Database | Redis | Signed cookie |\n|---|---|---|---|\n| Sign out everywhere | yes | yes | no |\n| Extra service | no | yes | no |\n| Read per request | 4 ms | 0.3 ms | 0 ms |\n| Work | half a day | one day | half a day |"
+  },
+  {
+   "name": "compare",
+   "source": "title: Where the session should live\nbes",
+   "done": false,
+   "plain": "**Where the session should live**"
+  },
+  {
+   "name": "compare",
+   "source": "title: Where the session should live\nbest: Redis\n| | Database | Redis | Signed cookie |\n|---|---|---|---|\n|",
+   "done": false,
+   "plain": "**Where the session should live**"
+  },
+  {
+   "name": "compare",
+   "source": "title: Where the session should live\nbest: Redis\n| | Database | Redis | Signed cookie |\n|---|---|---|---|\n| Sign out everywhere | yes | yes | no |\n| Extra service | no | yes | no |\n| Read ",
+   "done": false,
+   "plain": "**Where the session should live**\n\n|  | Database | Redis | Signed cookie |\n|---|---|---|---|\n| Sign out everywhere | yes | yes | no |\n| Extra service | no | yes | no |"
+  },
+  {
+   "name": "compare",
+   "source": "title: Where the session should live\nbest: Redis\n| | Database | Redis | Signed cookie |\n|---|---|---|---|\n| Sign out everywhere | yes | yes | no |\n| Extra service | no | yes | no |\n| Read per request | 4 ms | 0.3 ms | 0 ms |\n| Work | half a day | one day ",
+   "done": false,
+   "plain": "**Where the session should live**\n\n|  | Database | Redis | Signed cookie |\n|---|---|---|---|\n| Sign out everywhere | yes | yes | no |\n| Extra service | no | yes | no |\n| Read per request | 4 ms | 0.3 ms | 0 ms |"
+  },
+  {
+   "name": "checks",
+   "source": "title: 41 of 42 tests pass\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.1 s |\n| Unit tests | passed | 38 tests |\n| Checkout, declined card | failed | `src/checkout/pay.test.ts:88` expected 402, got 500 |\n| Safari | skipped | No machine for it |",
+   "done": true,
+   "plain": "**41 of 42 tests pass**\n\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.1 s |\n| Unit tests | passed | 38 tests |\n| Checkout, declined card | failed | `src/checkout/pay.test.ts:88` expected 402, got 500 |\n| Safari | skipped | No machine for it |"
+  },
+  {
+   "name": "checks",
+   "source": "title: 41 of 42 tests pass\n| Name | State ",
+   "done": false,
+   "plain": "**41 of 42 tests pass**"
+  },
+  {
+   "name": "checks",
+   "source": "title: 41 of 42 tests pass\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.",
+   "done": false,
+   "plain": "**41 of 42 tests pass**\n\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |"
+  },
+  {
+   "name": "checks",
+   "source": "title: 41 of 42 tests pass\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.1 s |\n| Unit tests | passed | 38 tests |\n| Checkout, declined card | failed | `src/che",
+   "done": false,
+   "plain": "**41 of 42 tests pass**\n\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.1 s |\n| Unit tests | passed | 38 tests |"
+  },
+  {
+   "name": "checks",
+   "source": "title: 41 of 42 tests pass\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.1 s |\n| Unit tests | passed | 38 tests |\n| Checkout, declined card | failed | `src/checkout/pay.test.ts:88` expected 402, got 500 |\n| Safari | skipped | No m",
+   "done": false,
+   "plain": "**41 of 42 tests pass**\n\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.1 s |\n| Unit tests | passed | 38 tests |\n| Checkout, declined card | failed | `src/checkout/pay.test.ts:88` expected 402, got 500 |"
+  },
+  {
+   "name": "steps",
+   "source": "title: Halfway through the move\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 rows |\n| Compare both copies | done | No difference |\n| Read from the new table | running | 25% of the traffic |\n| Stop writing the old one | waiting | After two quiet days |",
+   "done": true,
+   "plain": "**Halfway through the move**\n\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 rows |\n| Compare both copies | done | No difference |\n| Read from the new table | running | 25% of the traffic |\n| Stop writing the old one | waiting | After two quiet days |"
+  },
+  {
+   "name": "steps",
+   "source": "title: Halfway through the move\n| Step | S",
+   "done": false,
+   "plain": "**Halfway through the move**"
+  },
+  {
+   "name": "steps",
+   "source": "title: Halfway through the move\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 row",
+   "done": false,
+   "plain": "**Halfway through the move**"
+  },
+  {
+   "name": "steps",
+   "source": "title: Halfway through the move\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 rows |\n| Compare both copies | done | No difference |\n| Read from the new table | runnin",
+   "done": false,
+   "plain": "**Halfway through the move**\n\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 rows |\n| Compare both copies | done | No difference |"
+  },
+  {
+   "name": "steps",
+   "source": "title: Halfway through the move\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 rows |\n| Compare both copies | done | No difference |\n| Read from the new table | running | 25% of the traffic |\n| Stop writing the old one | waiting | After t",
+   "done": false,
+   "plain": "**Halfway through the move**\n\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 rows |\n| Compare both copies | done | No difference |\n| Read from the new table | running | 25% of the traffic |"
+  },
+  {
+   "name": "facts",
+   "source": "title: Test machine staging-2\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System | Ubuntu 24.04 |\n| Size | 4 cores, 8 GB |\n| Version | 2.5.0-rc.2 |\n| Database | `postgres://staging-2.internal:5432/storefront` |\n| Log | `/var/log/storefront/app.log` |",
+   "done": true,
+   "plain": "**Test machine staging-2**\n\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System | Ubuntu 24.04 |\n| Size | 4 cores, 8 GB |\n| Version | 2.5.0-rc.2 |\n| Database | `postgres://staging-2.internal:5432/storefront` |\n| Log | `/var/log/storefront/app.log` |"
+  },
+  {
+   "name": "facts",
+   "source": "title: Test machine staging-2\n| Name | Val",
+   "done": false,
+   "plain": "**Test machine staging-2**"
+  },
+  {
+   "name": "facts",
+   "source": "title: Test machine staging-2\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System ",
+   "done": false,
+   "plain": "**Test machine staging-2**\n\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |"
+  },
+  {
+   "name": "facts",
+   "source": "title: Test machine staging-2\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System | Ubuntu 24.04 |\n| Size | 4 cores, 8 GB |\n| Version | 2.5.0-rc.2 |\n| Database | `pos",
+   "done": false,
+   "plain": "**Test machine staging-2**\n\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System | Ubuntu 24.04 |\n| Size | 4 cores, 8 GB |\n| Version | 2.5.0-rc.2 |"
+  },
+  {
+   "name": "facts",
+   "source": "title: Test machine staging-2\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System | Ubuntu 24.04 |\n| Size | 4 cores, 8 GB |\n| Version | 2.5.0-rc.2 |\n| Database | `postgres://staging-2.internal:5432/storefront` |\n| Log | `/var/log/storef",
+   "done": false,
+   "plain": "**Test machine staging-2**\n\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System | Ubuntu 24.04 |\n| Size | 4 cores, 8 GB |\n| Version | 2.5.0-rc.2 |\n| Database | `postgres://staging-2.internal:5432/storefront` |"
+  },
+  {
+   "name": "table",
+   "source": "title: Six endpoints take more than 300 ms\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n| `GET /orders` | 6,120 | 640 ms | 1,900 ms | 0.1% |\n| `POST /checkout` | 2,480 | 520 ms | 2,700 ms | 1.2% |\n| `GET /products/:id` | 41,900 | 410 ms | 980 ms | 0% |\n| `GET /cart` | 12,300 | 360 ms | 720 ms | 0% |\n| `POST /reviews` | 310 | 330 ms | 610 ms | 0.3% |",
+   "done": true,
+   "plain": "**Six endpoints take more than 300 ms**\n\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n| `GET /orders` | 6,120 | 640 ms | 1,900 ms | 0.1% |\n| `POST /checkout` | 2,480 | 520 ms | 2,700 ms | 1.2% |\n| `GET /products/:id` | 41,900 | 410 ms | 980 ms | 0% |\n| `GET /cart` | 12,300 | 360 ms | 720 ms | 0% |\n| `POST /reviews` | 310 | 330 ms | 610 ms | 0.3% |"
+  },
+  {
+   "name": "table",
+   "source": "title: Six endpoints take more than 300 ms\n| Endpoint | Requests ",
+   "done": false,
+   "plain": "**Six endpoints take more than 300 ms**"
+  },
+  {
+   "name": "table",
+   "source": "title: Six endpoints take more than 300 ms\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n",
+   "done": false,
+   "plain": "**Six endpoints take more than 300 ms**"
+  },
+  {
+   "name": "table",
+   "source": "title: Six endpoints take more than 300 ms\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n| `GET /orders` | 6,120 | 640 ms | 1,900 ms | 0.1% |\n| `POST /checkout` | 2,480 | 520 ms | 2,700 ms | 1.2% |\n| `GET /products/:id` ",
+   "done": false,
+   "plain": "**Six endpoints take more than 300 ms**\n\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n| `GET /orders` | 6,120 | 640 ms | 1,900 ms | 0.1% |\n| `POST /checkout` | 2,480 | 520 ms | 2,700 ms | 1.2% |"
+  },
+  {
+   "name": "table",
+   "source": "title: Six endpoints take more than 300 ms\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n| `GET /orders` | 6,120 | 640 ms | 1,900 ms | 0.1% |\n| `POST /checkout` | 2,480 | 520 ms | 2,700 ms | 1.2% |\n| `GET /products/:id` | 41,900 | 410 ms | 980 ms | 0% |\n| `GET /cart` | 12,300 | 360 ms | 720 ms | 0% |\n| `POST /reviews` | 310 | 33",
+   "done": false,
+   "plain": "**Six endpoints take more than 300 ms**\n\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n| `GET /orders` | 6,120 | 640 ms | 1,900 ms | 0.1% |\n| `POST /checkout` | 2,480 | 520 ms | 2,700 ms | 1.2% |\n| `GET /products/:id` | 41,900 | 410 ms | 980 ms | 0% |\n| `GET /cart` | 12,300 | 360 ms | 720 ms | 0% |"
+  },
+  {
+   "name": "links",
+   "source": "title: Three pull requests wait for you\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| Ask for the stock in one request | https://github.com/example/storefront/pull/479 | merged | Yesterday |\n| The new checkout | https://github.com/example/storefront/pull/475 | draft | Waits for the texts |\n| How other shops round | https://example.com/articles/rounding | | A good overview |",
+   "done": true,
+   "plain": "**Three pull requests wait for you**\n\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| Ask for the stock in one request | https://github.com/example/storefront/pull/479 | merged | Yesterday |\n| The new checkout | https://github.com/example/storefront/pull/475 | draft | Waits for the texts |\n| How other shops round | https://example.com/articles/rounding |  | A good overview |"
+  },
+  {
+   "name": "links",
+   "source": "title: Three pull requests wait for you\n| Name | URL | State | Note |\n|-",
+   "done": false,
+   "plain": "**Three pull requests wait for you**"
+  },
+  {
+   "name": "links",
+   "source": "title: Three pull requests wait for you\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| ",
+   "done": false,
+   "plain": "**Three pull requests wait for you**\n\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |"
+  },
+  {
+   "name": "links",
+   "source": "title: Three pull requests wait for you\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| Ask for the stock in one request | https://github.com/example/storefront/pull/479 | merged | Yesterday |\n| The new checkout | https://github.com/",
+   "done": false,
+   "plain": "**Three pull requests wait for you**\n\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| Ask for the stock in one request | https://github.com/example/storefront/pull/479 | merged | Yesterday |"
+  },
+  {
+   "name": "links",
+   "source": "title: Three pull requests wait for you\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| Ask for the stock in one request | https://github.com/example/storefront/pull/479 | merged | Yesterday |\n| The new checkout | https://github.com/example/storefront/pull/475 | draft | Waits for the texts |\n| How other shops round | https://example.com/articles/round",
+   "done": false,
+   "plain": "**Three pull requests wait for you**\n\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| Ask for the stock in one request | https://github.com/example/storefront/pull/479 | merged | Yesterday |\n| The new checkout | https://github.com/example/storefront/pull/475 | draft | Waits for the texts |"
+  },
+  {
+   "name": "files",
+   "source": "title: Four files changed\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only place that rounds |\n| src/checkout/total.ts | +6 −21 | Uses it |\n| src/cart/line.tsx | +2 −9 | Uses it |\n| src/price/old-round.ts | −48 | Not needed any more |",
+   "done": true,
+   "plain": "**Four files changed**\n\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only place that rounds |\n| src/checkout/total.ts | +6 −21 | Uses it |\n| src/cart/line.tsx | +2 −9 | Uses it |\n| src/price/old-round.ts | −48 | Not needed any more |"
+  },
+  {
+   "name": "files",
+   "source": "title: Four files changed\n| Path | Line",
+   "done": false,
+   "plain": "**Four files changed**"
+  },
+  {
+   "name": "files",
+   "source": "title: Four files changed\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only",
+   "done": false,
+   "plain": "**Four files changed**"
+  },
+  {
+   "name": "files",
+   "source": "title: Four files changed\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only place that rounds |\n| src/checkout/total.ts | +6 −21 | Uses it |\n| src/cart/lin",
+   "done": false,
+   "plain": "**Four files changed**\n\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only place that rounds |\n| src/checkout/total.ts | +6 −21 | Uses it |"
+  },
+  {
+   "name": "files",
+   "source": "title: Four files changed\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only place that rounds |\n| src/checkout/total.ts | +6 −21 | Uses it |\n| src/cart/line.tsx | +2 −9 | Uses it |\n| src/price/old-round.ts | −48 | Not nee",
+   "done": false,
+   "plain": "**Four files changed**\n\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only place that rounds |\n| src/checkout/total.ts | +6 −21 | Uses it |\n| src/cart/line.tsx | +2 −9 | Uses it |"
+  },
+  {
+   "name": "gallery",
+   "source": "title: The new home page on three screens\n| File | Caption | Size |\n|---|---|---|\n| shots/home-desktop.png | Computer | 1280 wide |\n| shots/home-tablet.png | Tablet | 834 wide |\n| shots/home-phone.png | Phone | 390 wide |",
+   "done": true,
+   "plain": "**The new home page on three screens**\n\n| File | Caption | Size |\n|---|---|---|\n| shots/home-desktop.png | Computer | 1280 wide |\n| shots/home-tablet.png | Tablet | 834 wide |\n| shots/home-phone.png | Phone | 390 wide |"
+  },
+  {
+   "name": "gallery",
+   "source": "title: The new home page on three",
+   "done": false,
+   "plain": "**The new home page on three**"
+  },
+  {
+   "name": "gallery",
+   "source": "title: The new home page on three screens\n| File | Caption | Size |\n|---|---|---|\n| shot",
+   "done": false,
+   "plain": "**The new home page on three screens**"
+  },
+  {
+   "name": "gallery",
+   "source": "title: The new home page on three screens\n| File | Caption | Size |\n|---|---|---|\n| shots/home-desktop.png | Computer | 1280 wide |\n| shots/home-tablet.pn",
+   "done": false,
+   "plain": "**The new home page on three screens**\n\n| File | Caption | Size |\n|---|---|---|\n| shots/home-desktop.png | Computer | 1280 wide |"
+  },
+  {
+   "name": "gallery",
+   "source": "title: The new home page on three screens\n| File | Caption | Size |\n|---|---|---|\n| shots/home-desktop.png | Computer | 1280 wide |\n| shots/home-tablet.png | Tablet | 834 wide |\n| shots/home-phone.png | Phone ",
+   "done": false,
+   "plain": "**The new home page on three screens**\n\n| File | Caption | Size |\n|---|---|---|\n| shots/home-desktop.png | Computer | 1280 wide |\n| shots/home-tablet.png | Tablet | 834 wide |"
+  },
+  {
+   "name": "code",
+   "source": "title: Cancel first, then start the timer again\nfile: src/lib/debounce.ts\nlang: ts\n\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)                  // (2)\n    timer = setTimeout(() => {\n      fn(...args)                        // (3)\n    }, wait)\n  }\n}\n| Mark | Note |\n|---|---|\n| 1 | Outside, so that each call finds the timer of the one before |\n| 2 | Called again: the one that waits is dropped |\n| 3 | Runs after 200 quiet milliseconds, with the last arguments |",
+   "done": true,
+   "plain": "**Cancel first, then start the timer again**\n\nsrc/lib/debounce.ts\n\n```ts\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)                  // (2)\n    timer = setTimeout(() => {\n      fn(...args)                        // (3)\n    }, wait)\n  }\n}\n```\n\n1. Outside, so that each call finds the timer of the one before\n2. Called again: the one that waits is dropped\n3. Runs after 200 quiet milliseconds, with the last arguments"
+  },
+  {
+   "name": "code",
+   "source": "title: Cancel first, then start the timer again\nfile: src/lib/debounce.ts\nlang: ts\n",
+   "done": false,
+   "plain": "**Cancel first, then start the timer again**"
+  },
+  {
+   "name": "code",
+   "source": "title: Cancel first, then start the timer again\nfile: src/lib/debounce.ts\nlang: ts\n\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer) ",
+   "done": false,
+   "plain": "**Cancel first, then start the timer again**\n\nsrc/lib/debounce.ts\n\n```ts\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)\n```"
+  },
+  {
+   "name": "code",
+   "source": "title: Cancel first, then start the timer again\nfile: src/lib/debounce.ts\nlang: ts\n\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)                  // (2)\n    timer = setTimeout(() => {\n      fn(...args)                        // (3)\n    }, wait)\n  }\n}\n| Mark | Note |\n|---|---|\n| 1 | Outside, so t",
+   "done": false,
+   "plain": "**Cancel first, then start the timer again**\n\nsrc/lib/debounce.ts\n\n```ts\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)                  // (2)\n    timer = setTimeout(() => {\n      fn(...args)                        // (3)\n    }, wait)\n  }\n}\n```"
+  },
+  {
+   "name": "code",
+   "source": "title: Cancel first, then start the timer again\nfile: src/lib/debounce.ts\nlang: ts\n\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)                  // (2)\n    timer = setTimeout(() => {\n      fn(...args)                        // (3)\n    }, wait)\n  }\n}\n| Mark | Note |\n|---|---|\n| 1 | Outside, so that each call finds the timer of the one before |\n| 2 | Called again: the one that waits is dropped |\n| 3 | Runs after 200 quiet millisecond",
+   "done": false,
+   "plain": "**Cancel first, then start the timer again**\n\nsrc/lib/debounce.ts\n\n```ts\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)                  // (2)\n    timer = setTimeout(() => {\n      fn(...args)                        // (3)\n    }, wait)\n  }\n}\n```\n\n1. Outside, so that each call finds the timer of the one before\n2. Called again: the one that waits is dropped"
+  },
+  {
+   "name": "timeline",
+   "source": "title: Payments failed for half an hour\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out | | |\n| 14:05 | The first payments fail | 12 a minute | failed |\n| 14:11 | The alarm rings | Six minutes late | |\n| 14:24 | The cause is found | A key that only the old release knew | |\n| 14:33 | Back to 2.4.0 | Payments work again | done |",
+   "done": true,
+   "plain": "**Payments failed for half an hour**\n\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out |  |  |\n| 14:05 | The first payments fail | 12 a minute | failed |\n| 14:11 | The alarm rings | Six minutes late |  |\n| 14:24 | The cause is found | A key that only the old release knew |  |\n| 14:33 | Back to 2.4.0 | Payments work again | done |"
+  },
+  {
+   "name": "timeline",
+   "source": "title: Payments failed for half an hour\n| Time | What ",
+   "done": false,
+   "plain": "**Payments failed for half an hour**"
+  },
+  {
+   "name": "timeline",
+   "source": "title: Payments failed for half an hour\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out | | |\n| 14:05 | The f",
+   "done": false,
+   "plain": "**Payments failed for half an hour**\n\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out |  |  |"
+  },
+  {
+   "name": "timeline",
+   "source": "title: Payments failed for half an hour\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out | | |\n| 14:05 | The first payments fail | 12 a minute | failed |\n| 14:11 | The alarm rings | Six minutes late | |\n| 14:24 | The ca",
+   "done": false,
+   "plain": "**Payments failed for half an hour**\n\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out |  |  |\n| 14:05 | The first payments fail | 12 a minute | failed |\n| 14:11 | The alarm rings | Six minutes late |  |"
+  },
+  {
+   "name": "timeline",
+   "source": "title: Payments failed for half an hour\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out | | |\n| 14:05 | The first payments fail | 12 a minute | failed |\n| 14:11 | The alarm rings | Six minutes late | |\n| 14:24 | The cause is found | A key that only the old release knew | |\n| 14:33 | Back to 2.4.0 | Payments ",
+   "done": false,
+   "plain": "**Payments failed for half an hour**\n\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out |  |  |\n| 14:05 | The first payments fail | 12 a minute | failed |\n| 14:11 | The alarm rings | Six minutes late |  |\n| 14:24 | The cause is found | A key that only the old release knew |  |"
+  },
+  {
+   "name": "choice",
+   "source": "title: How should old links go on working?\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them (recommended) | Bookmarks and search results stay right | An hour |\n| Keep both pages | Nothing changes for anyone | Two pages to look after |\n| Show a notice | People learn the new address | They click once more |",
+   "done": true,
+   "plain": "**How should old links go on working?**\n\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them | Bookmarks and search results stay right | An hour |\n| Keep both pages | Nothing changes for anyone | Two pages to look after |\n| Show a notice | People learn the new address | They click once more |"
+  },
+  {
+   "name": "choice",
+   "source": "title: How should old links go on working?\n| O",
+   "done": false,
+   "plain": "**How should old links go on working?**"
+  },
+  {
+   "name": "choice",
+   "source": "title: How should old links go on working?\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them (recommended) | Bookmarks a",
+   "done": false,
+   "plain": "**How should old links go on working?**"
+  },
+  {
+   "name": "choice",
+   "source": "title: How should old links go on working?\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them (recommended) | Bookmarks and search results stay right | An hour |\n| Keep both pages | Nothing changes for anyone | Two",
+   "done": false,
+   "plain": "**How should old links go on working?**\n\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them | Bookmarks and search results stay right | An hour |"
+  },
+  {
+   "name": "choice",
+   "source": "title: How should old links go on working?\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them (recommended) | Bookmarks and search results stay right | An hour |\n| Keep both pages | Nothing changes for anyone | Two pages to look after |\n| Show a notice | People learn the new address | They c",
+   "done": false,
+   "plain": "**How should old links go on working?**\n\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them | Bookmarks and search results stay right | An hour |\n| Keep both pages | Nothing changes for anyone | Two pages to look after |"
+  },
+  {
+   "name": "ask",
+   "source": "title: Three questions about the new sign-in\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? (pick any) | Email code, Password, Google, Passkey | Email code, Google |\n| Do people sign in again? | No, Yes | No |\n| When should it go live? | This week, With 2.5, No hurry | |",
+   "done": true,
+   "plain": "**Three questions about the new sign-in**\n\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? (pick any) | Email code, Password, Google, Passkey | Email code, Google |\n| Do people sign in again? | No, Yes | No |\n| When should it go live? | This week, With 2.5, No hurry |  |"
+  },
+  {
+   "name": "ask",
+   "source": "title: Three questions about the new sign-in",
+   "done": false,
+   "plain": "**Three questions about the new sign-in**"
+  },
+  {
+   "name": "ask",
+   "source": "title: Three questions about the new sign-in\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? ",
+   "done": false,
+   "plain": "**Three questions about the new sign-in**"
+  },
+  {
+   "name": "ask",
+   "source": "title: Three questions about the new sign-in\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? (pick any) | Email code, Password, Google, Passkey | Email code, Google |\n| Do people sig",
+   "done": false,
+   "plain": "**Three questions about the new sign-in**\n\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? (pick any) | Email code, Password, Google, Passkey | Email code, Google |"
+  },
+  {
+   "name": "ask",
+   "source": "title: Three questions about the new sign-in\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? (pick any) | Email code, Password, Google, Passkey | Email code, Google |\n| Do people sign in again? | No, Yes | No |\n| When should it go live? | This week, With 2.",
+   "done": false,
+   "plain": "**Three questions about the new sign-in**\n\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? (pick any) | Email code, Password, Google, Passkey | Email code, Google |\n| Do people sign in again? | No, Yes | No |"
+  },
+  {
+   "name": "form",
+   "source": "title: What the servers cost\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | size | Small, Medium, Large | Medium |\n| Backups | backup | switch | on |\nout: Per month ($) = count * (size == 'Small' ? 12 : size == 'Medium' ? 24 : 48) + (backup ? 9 : 0)\nsubmit: Use these",
+   "done": true,
+   "plain": "**What the servers cost**\n\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | size | Small, Medium, Large | Medium |\n| Backups | backup | switch | on |"
+  },
+  {
+   "name": "form",
+   "source": "title: What the servers cost\n| Name | Key | Co",
+   "done": false,
+   "plain": "**What the servers cost**"
+  },
+  {
+   "name": "form",
+   "source": "title: What the servers cost\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | siz",
+   "done": false,
+   "plain": "**What the servers cost**\n\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |"
+  },
+  {
+   "name": "form",
+   "source": "title: What the servers cost\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | size | Small, Medium, Large | Medium |\n| Backups | backup | switch | on |\nout: Per month ($) = co",
+   "done": false,
+   "plain": "**What the servers cost**\n\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | size | Small, Medium, Large | Medium |\n| Backups | backup | switch | on |"
+  },
+  {
+   "name": "form",
+   "source": "title: What the servers cost\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | size | Small, Medium, Large | Medium |\n| Backups | backup | switch | on |\nout: Per month ($) = count * (size == 'Small' ? 12 : size == 'Medium' ? 24 : 48) + (backup ? 9 : 0)\ns",
+   "done": false,
+   "plain": "**What the servers cost**\n\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | size | Small, Medium, Large | Medium |\n| Backups | backup | switch | on |"
+  },
+  {
+   "name": "form",
+   "source": "title: How long to wait before giving up\n| Name | Value | Unit |\n|---|---|---|\n| Connect | 5 | s |\n| Read | 30 | s |\n| Try again | 3 | times |",
+   "done": true,
+   "plain": "**How long to wait before giving up**\n\n| Name | Value | Unit |\n|---|---|---|\n| Connect | 5 | s |\n| Read | 30 | s |\n| Try again | 3 | times |"
+  },
+  {
+   "name": "form",
+   "source": "title: How long to wa",
+   "done": false,
+   "plain": "**How long to wa**"
+  },
+  {
+   "name": "form",
+   "source": "title: How long to wait before giving up\n| Name | Value ",
+   "done": false,
+   "plain": "**How long to wait before giving up**"
+  },
+  {
+   "name": "form",
+   "source": "title: How long to wait before giving up\n| Name | Value | Unit |\n|---|---|---|\n| Connect | 5 | s |\n",
+   "done": false,
+   "plain": "**How long to wait before giving up**"
+  },
+  {
+   "name": "form",
+   "source": "title: How long to wait before giving up\n| Name | Value | Unit |\n|---|---|---|\n| Connect | 5 | s |\n| Read | 30 | s |\n| Try again | 3 |",
+   "done": false,
+   "plain": "**How long to wait before giving up**\n\n| Name | Value | Unit |\n|---|---|---|\n| Connect | 5 | s |\n| Read | 30 | s |"
+  },
+  {
+   "name": "todo",
+   "source": "title: Three things to do before the release\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `https://shop.example.com/pay/callback` |\n| Update the database | `$ pnpm db:migrate --env production` |\n| Tell support about the new refund rule | The rule is at the top of the refund page |",
+   "done": true,
+   "plain": "**Three things to do before the release**\n\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `https://shop.example.com/pay/callback` |\n| Update the database | `$ pnpm db:migrate --env production` |\n| Tell support about the new refund rule | The rule is at the top of the refund page |"
+  },
+  {
+   "name": "todo",
+   "source": "title: Three things to do before the release\n|",
+   "done": false,
+   "plain": "**Three things to do before the release**"
+  },
+  {
+   "name": "todo",
+   "source": "title: Three things to do before the release\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `ht",
+   "done": false,
+   "plain": "**Three things to do before the release**"
+  },
+  {
+   "name": "todo",
+   "source": "title: Three things to do before the release\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `https://shop.example.com/pay/callback` |\n| Update the database | `$ pnpm db:migrate --env produc",
+   "done": false,
+   "plain": "**Three things to do before the release**\n\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `https://shop.example.com/pay/callback` |"
+  },
+  {
+   "name": "todo",
+   "source": "title: Three things to do before the release\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `https://shop.example.com/pay/callback` |\n| Update the database | `$ pnpm db:migrate --env production` |\n| Tell support about the new refund rule | The rule is at the top of t",
+   "done": false,
+   "plain": "**Three things to do before the release**\n\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `https://shop.example.com/pay/callback` |\n| Update the database | `$ pnpm db:migrate --env production` |"
+  },
+  {
+   "name": "draft",
+   "source": "title: A note to the customers\nto: Everyone whose order failed yesterday (180)\nsubject: You were not charged, and here is a voucher\n---\nHello,\n\nyesterday between 2 and 2:30 pm our payments did not work, and your order did not go through. **You were not charged** and do not need to do anything.\n\nIt works again, and your cart is still there. This voucher is good for 30 days: SORRY10\n\nThe storefront team",
+   "done": true,
+   "plain": "**A note to the customers**\n\nTo: Everyone whose order failed yesterday (180)  \nSubject: You were not charged, and here is a voucher\n\nHello,\n\nyesterday between 2 and 2:30 pm our payments did not work, and your order did not go through. **You were not charged** and do not need to do anything.\n\nIt works again, and your cart is still there. This voucher is good for 30 days: SORRY10\n\nThe storefront team"
+  },
+  {
+   "name": "draft",
+   "source": "title: A note to the customers\nto: Everyone whose order fail",
+   "done": false,
+   "plain": "**A note to the customers**"
+  },
+  {
+   "name": "draft",
+   "source": "title: A note to the customers\nto: Everyone whose order failed yesterday (180)\nsubject: You were not charged, and here is a voucher\n---\nHello,\n\nyesterday between",
+   "done": false,
+   "plain": "**A note to the customers**\n\nTo: Everyone whose order failed yesterday (180)  \nSubject: You were not charged, and here is a voucher\n\nHello,\n\nyesterday between"
+  },
+  {
+   "name": "draft",
+   "source": "title: A note to the customers\nto: Everyone whose order failed yesterday (180)\nsubject: You were not charged, and here is a voucher\n---\nHello,\n\nyesterday between 2 and 2:30 pm our payments did not work, and your order did not go through. **You were not charged** and do not need to ",
+   "done": false,
+   "plain": "**A note to the customers**\n\nTo: Everyone whose order failed yesterday (180)  \nSubject: You were not charged, and here is a voucher\n\nHello,\n\nyesterday between 2 and 2:30 pm our payments did not work, and your order did not go through. **You were not charged** and do not need to"
+  },
+  {
+   "name": "draft",
+   "source": "title: A note to the customers\nto: Everyone whose order failed yesterday (180)\nsubject: You were not charged, and here is a voucher\n---\nHello,\n\nyesterday between 2 and 2:30 pm our payments did not work, and your order did not go through. **You were not charged** and do not need to do anything.\n\nIt works again, and your cart is still there. This voucher is good for 30 days: SORRY10",
+   "done": false,
+   "plain": "**A note to the customers**\n\nTo: Everyone whose order failed yesterday (180)  \nSubject: You were not charged, and here is a voucher\n\nHello,\n\nyesterday between 2 and 2:30 pm our payments did not work, and your order did not go through. **You were not charged** and do not need to do anything.\n\nIt works again, and your cart is still there. This voucher is good for 30 days: SORRY10"
+  },
+  {
+   "name": "app",
+   "source": "title: A token bucket\n<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n  body { font: 14px system-ui; display: grid; gap: 14px; padding: 16px; color: var(--text-primary); }\n  #bucket { display: flex; gap: 6px; }\n  i { width: 22px; height: 22px; border-radius: 50%; background: currentColor; opacity: 0.15; }\n  i.on { opacity: 0.8; }\n  button { justify-self: start; padding: 6px 12px; border: 0; border-radius: 8px; font: inherit; color: inherit; background: var(--bg-subtle); }\n</style>\n<div id=\"bucket\"></div>\n<div id=\"said\">10 tokens</div>\n<div><button id=\"go\">Send ten requests</button> <button id=\"keep\">Use this size</button></div>\n<script>\n  let tokens = 10\n  const draw = () => {\n    bucket.innerHTML = Array.from({ length: 10 }, (_, i) => '<i class=\"' + (i < tokens ? 'on' : '') + '\"></i>').join('')\n  }\n  go.onclick = () => {\n    said.textContent = tokens + ' let through, ' + (10 - tokens) + ' refused'\n    tokens = 0\n    draw()\n  }\n  keep.onclick = () => kettuGenUi.submit('keep', { summary: 'Use a bucket of ten tokens' })\n  setInterval(() => { tokens = Math.min(10, tokens + 1); draw() }, 600)\n  draw()\n</script>",
+   "done": true,
+   "plain": "**A token bucket**"
+  },
+  {
+   "name": "app",
+   "source": "title: A token bucket\n<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n  body { font: 14px system-ui; display: grid; gap: 14px; padding: 16px; color: var(--text-primary);",
+   "done": false,
+   "plain": "**A token bucket**"
+  },
+  {
+   "name": "app",
+   "source": "title: A token bucket\n<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n  body { font: 14px system-ui; display: grid; gap: 14px; padding: 16px; color: var(--text-primary); }\n  #bucket { display: flex; gap: 6px; }\n  i { width: 22px; height: 22px; border-radius: 50%; background: currentColor; opacity: 0.15; }\n  i.on { opacity: 0.8; }\n  button { justify-self: start; padding: 6px 12px; border: 0; border-radius: 8px; font: inherit; color: inherit; backg",
+   "done": false,
+   "plain": "**A token bucket**"
+  },
+  {
+   "name": "app",
+   "source": "title: A token bucket\n<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n  body { font: 14px system-ui; display: grid; gap: 14px; padding: 16px; color: var(--text-primary); }\n  #bucket { display: flex; gap: 6px; }\n  i { width: 22px; height: 22px; border-radius: 50%; background: currentColor; opacity: 0.15; }\n  i.on { opacity: 0.8; }\n  button { justify-self: start; padding: 6px 12px; border: 0; border-radius: 8px; font: inherit; color: inherit; background: var(--bg-subtle); }\n</style>\n<div id=\"bucket\"></div>\n<div id=\"said\">10 tokens</div>\n<div><button id=\"go\">Send ten requests</button> <button id=\"keep\">Use this size</button></div>\n<script>\n  let tokens = 10\n  const draw = () => {\n    bucket.innerHTML = Array.from({ length: 10 }, (_, i) => '<i class=\"' + (i < tokens ? 'on' : '') +",
+   "done": false,
+   "plain": "**A token bucket**"
+  },
+  {
+   "name": "app",
+   "source": "title: A token bucket\n<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n  body { font: 14px system-ui; display: grid; gap: 14px; padding: 16px; color: var(--text-primary); }\n  #bucket { display: flex; gap: 6px; }\n  i { width: 22px; height: 22px; border-radius: 50%; background: currentColor; opacity: 0.15; }\n  i.on { opacity: 0.8; }\n  button { justify-self: start; padding: 6px 12px; border: 0; border-radius: 8px; font: inherit; color: inherit; background: var(--bg-subtle); }\n</style>\n<div id=\"bucket\"></div>\n<div id=\"said\">10 tokens</div>\n<div><button id=\"go\">Send ten requests</button> <button id=\"keep\">Use this size</button></div>\n<script>\n  let tokens = 10\n  const draw = () => {\n    bucket.innerHTML = Array.from({ length: 10 }, (_, i) => '<i class=\"' + (i < tokens ? 'on' : '') + '\"></i>').join('')\n  }\n  go.onclick = () => {\n    said.textContent = tokens + ' let through, ' + (10 - tokens) + ' refused'\n    tokens = 0\n    draw()\n  }\n  keep.onclick = () => kettuGenUi.submit('keep', { summary: 'Use a bucket of ten tokens' })\n  setInterval(() => { tokens = Ma",
+   "done": false,
+   "plain": "**A token bucket**"
+  },
+  {
+   "name": "kettu-labs/gantt",
+   "source": "title: Five steps to the release\ntoday: 12-25\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 | 12-23 | Lin | done |\n| Payments | 12-22 | 12-31 | Theo | running |\n| Refund tests | 12-26 | 01-02 | Ada | waiting |\n| First 10% | 01-04 | 01-07 | Theo | not started |\n| Everyone | 01-09 | 01-09 | | |",
+   "done": true,
+   "plain": "**Five steps to the release**\n\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 | 12-23 | Lin | done |\n| Payments | 12-22 | 12-31 | Theo | running |\n| Refund tests | 12-26 | 01-02 | Ada | waiting |\n| First 10% | 01-04 | 01-07 | Theo | not started |\n| Everyone | 01-09 | 01-09 |  |  |"
+  },
+  {
+   "name": "kettu-labs/gantt",
+   "source": "title: Five steps to the release\ntoday: 12-25\n| T",
+   "done": false,
+   "plain": "**Five steps to the release**"
+  },
+  {
+   "name": "kettu-labs/gantt",
+   "source": "title: Five steps to the release\ntoday: 12-25\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 |",
+   "done": false,
+   "plain": "**Five steps to the release**"
+  },
+  {
+   "name": "kettu-labs/gantt",
+   "source": "title: Five steps to the release\ntoday: 12-25\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 | 12-23 | Lin | done |\n| Payments | 12-22 | 12-31 | Theo | running |\n| Refund tests | 12-26 | 01-02 |",
+   "done": false,
+   "plain": "**Five steps to the release**\n\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 | 12-23 | Lin | done |\n| Payments | 12-22 | 12-31 | Theo | running |"
+  },
+  {
+   "name": "kettu-labs/gantt",
+   "source": "title: Five steps to the release\ntoday: 12-25\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 | 12-23 | Lin | done |\n| Payments | 12-22 | 12-31 | Theo | running |\n| Refund tests | 12-26 | 01-02 | Ada | waiting |\n| First 10% | 01-04 | 01-07 | Theo | not started |\n| Everyone | 01",
+   "done": false,
+   "plain": "**Five steps to the release**\n\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 | 12-23 | Lin | done |\n| Payments | 12-22 | 12-31 | Theo | running |\n| Refund tests | 12-26 | 01-02 | Ada | waiting |\n| First 10% | 01-04 | 01-07 | Theo | not started |"
+  },
+  {
+   "name": "table",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "chart",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "choice",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "compare",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "code",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "draft",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "app",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "pie",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "someone/else",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "",
+   "source": "",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "table",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "chart",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "choice",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "compare",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "code",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "draft",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "app",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "pie",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "someone/else",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "",
+   "source": "title: Only a title",
+   "done": true,
+   "plain": "**Only a title**"
+  },
+  {
+   "name": "table",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "just some words\n\nand more of them"
+  },
+  {
+   "name": "chart",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "just some words\n\nand more of them"
+  },
+  {
+   "name": "choice",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "just some words\n\nand more of them"
+  },
+  {
+   "name": "compare",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "just some words\n\nand more of them"
+  },
+  {
+   "name": "code",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "```\njust some words\nand more of them\n```"
+  },
+  {
+   "name": "draft",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "just some words\nand more of them"
+  },
+  {
+   "name": "app",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "pie",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "just some words\n\nand more of them"
+  },
+  {
+   "name": "someone/else",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "just some words\n\nand more of them"
+  },
+  {
+   "name": "",
+   "source": "just some words\nand more of them",
+   "done": true,
+   "plain": "just some words\n\nand more of them"
+  },
+  {
+   "name": "table",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n\n|---|"
+  },
+  {
+   "name": "chart",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n\n|---|"
+  },
+  {
+   "name": "choice",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n\n|---|"
+  },
+  {
+   "name": "compare",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n\n|---|"
+  },
+  {
+   "name": "code",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n\n|---|"
+  },
+  {
+   "name": "draft",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n|---|"
+  },
+  {
+   "name": "app",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "pie",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n\n|---|"
+  },
+  {
+   "name": "someone/else",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n\n|---|"
+  },
+  {
+   "name": "",
+   "source": "| A |\n|---|",
+   "done": true,
+   "plain": "| A |\n\n|---|"
+  },
+  {
+   "name": "table",
+   "source": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |",
+   "done": true,
+   "plain": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |"
+  },
+  {
+   "name": "chart",
+   "source": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |",
+   "done": true,
+   "plain": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |"
+  },
+  {
+   "name": "choice",
+   "source": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |",
+   "done": true,
+   "plain": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |"
+  },
+  {
+   "name": "compare",
+   "source": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |",
+   "done": true,
+   "plain": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |"
+  },
+  {
+   "name": "code",
+   "source": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |",
+   "done": true,
+   "plain": "| A | B | C |\n|---|---|---|\n| one |\n| one | two | three | four | five |"
+  },
+  {
+   "name": "table",
+   "source": "kind: nonsense\nbest: nothing\nout: x = y +\n| A | B |\n|---|---|\n| | |\n| - | n/a |",
+   "done": true,
+   "plain": "| A | B |\n|---|---|\n|  |  |\n| - | n/a |"
+  },
+  {
+   "name": "chart",
+   "source": "kind: nonsense\nbest: nothing\nout: x = y +\n| A | B |\n|---|---|\n| | |\n| - | n/a |",
+   "done": true,
+   "plain": "| A | B |\n|---|---|\n|  |  |\n| - | n/a |"
+  },
+  {
+   "name": "choice",
+   "source": "kind: nonsense\nbest: nothing\nout: x = y +\n| A | B |\n|---|---|\n| | |\n| - | n/a |",
+   "done": true,
+   "plain": "| A | B |\n|---|---|\n|  |  |\n| - | n/a |"
+  },
+  {
+   "name": "compare",
+   "source": "kind: nonsense\nbest: nothing\nout: x = y +\n| A | B |\n|---|---|\n| | |\n| - | n/a |",
+   "done": true,
+   "plain": "| A | B |\n|---|---|\n|  |  |\n| - | n/a |"
+  },
+  {
+   "name": "code",
+   "source": "kind: nonsense\nbest: nothing\nout: x = y +\n| A | B |\n|---|---|\n| | |\n| - | n/a |",
+   "done": true,
+   "plain": "```\nbest: nothing\nout: x = y +\n```\n\n. \n-. n/a"
+  },
+  {
+   "name": "table",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\n| A | B |\n|---|---|\n| 1 | a \\| b |\n| 2 | c |"
+  },
+  {
+   "name": "chart",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\n| A | B |\n|---|---|\n| 1 | a \\| b |\n| 2 | c |"
+  },
+  {
+   "name": "choice",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\n| A | B |\n|---|---|\n| 1 | a \\| b |\n| 2 | c |"
+  },
+  {
+   "name": "compare",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\n| A | B |\n|---|---|\n| 1 | a \\| b |\n| 2 | c |"
+  },
+  {
+   "name": "code",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\n```\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c\n```"
+  },
+  {
+   "name": "draft",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c"
+  },
+  {
+   "name": "app",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**"
+  },
+  {
+   "name": "pie",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\n| A | B |\n|---|---|\n| 1 | a \\| b |\n| 2 | c |"
+  },
+  {
+   "name": "someone/else",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\n| A | B |\n|---|---|\n| 1 | a \\| b |\n| 2 | c |"
+  },
+  {
+   "name": "",
+   "source": "title: \"Quoted\"\nA | B\n--- | ---\n1 | a \\| b\n- 2 | c",
+   "done": true,
+   "plain": "**Quoted**\n\n| A | B |\n|---|---|\n| 1 | a \\| b |\n| 2 | c |"
+  },
+  {
+   "name": "table",
+   "source": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n1. Checking the rest",
+   "done": true,
+   "plain": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n- Checking the rest"
+  },
+  {
+   "name": "chart",
+   "source": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n1. Checking the rest",
+   "done": true,
+   "plain": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n- Checking the rest"
+  },
+  {
+   "name": "choice",
+   "source": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n1. Checking the rest",
+   "done": true,
+   "plain": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n- Checking the rest"
+  },
+  {
+   "name": "compare",
+   "source": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n1. Checking the rest",
+   "done": true,
+   "plain": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n- Checking the rest"
+  },
+  {
+   "name": "code",
+   "source": "- [x] Move the data\n- [ ] Switch over\n- 正在 check\n1. Checking the rest",
+   "done": true,
+   "plain": "```\n- [x] Move the data\n- [ ] Switch over\n- 正在 check\n1. Checking the rest\n```"
+  },
+  {
+   "name": "table",
+   "source": "| Way | Why |\n|---|---|\n| 1. Keep (recommended) | Cheap |\n| 2. Move | Later |",
+   "done": true,
+   "plain": "| Way | Why |\n|---|---|\n| Keep (recommended) | Cheap |\n| Move | Later |"
+  },
+  {
+   "name": "chart",
+   "source": "| Way | Why |\n|---|---|\n| 1. Keep (recommended) | Cheap |\n| 2. Move | Later |",
+   "done": true,
+   "plain": "| Way | Why |\n|---|---|\n| Keep (recommended) | Cheap |\n| Move | Later |"
+  },
+  {
+   "name": "choice",
+   "source": "| Way | Why |\n|---|---|\n| 1. Keep (recommended) | Cheap |\n| 2. Move | Later |",
+   "done": true,
+   "plain": "| Way | Why |\n|---|---|\n| Keep | Cheap |\n| Move | Later |"
+  },
+  {
+   "name": "compare",
+   "source": "| Way | Why |\n|---|---|\n| 1. Keep (recommended) | Cheap |\n| 2. Move | Later |",
+   "done": true,
+   "plain": "| Way | Why |\n|---|---|\n| Keep (recommended) | Cheap |\n| Move | Later |"
+  },
+  {
+   "name": "code",
+   "source": "| Way | Why |\n|---|---|\n| 1. Keep (recommended) | Cheap |\n| 2. Move | Later |",
+   "done": true,
+   "plain": "| Way | Why |\n|---|---|\n| Keep (recommended) | Cheap |\n| Move | Later |"
+  },
+  {
+   "name": "table",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |"
+  },
+  {
+   "name": "chart",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |"
+  },
+  {
+   "name": "choice",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着 | 便宜 |\n| 搬走 | 更快 |"
+  },
+  {
+   "name": "compare",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |"
+  },
+  {
+   "name": "code",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |"
+  },
+  {
+   "name": "draft",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |"
+  },
+  {
+   "name": "app",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "pie",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |"
+  },
+  {
+   "name": "someone/else",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |"
+  },
+  {
+   "name": "",
+   "source": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |",
+   "done": true,
+   "plain": "| Way |\n|---|\n| 留着：便宜 |\n| 搬走：我推荐：更快 |"
+  },
+  {
+   "name": "table",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "|  | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "chart",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "|  | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "choice",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "|  | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "compare",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "|  | Old | New |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "code",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "|  | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "draft",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "app",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": ""
+  },
+  {
+   "name": "pie",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "|  | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "someone/else",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "|  | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "",
+   "source": "| | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |",
+   "done": true,
+   "plain": "|  | Old | New（推荐） |\n|---|---|---|\n| Price | 1 | 2 |"
+  },
+  {
+   "name": "table",
+   "source": "title: Load\r\nkind: line\r\n| Day | Load |\r\n|---|---|\r\n| Mon | 1 |\r\n| Tue (release) | 9 |\r\nnote: One day",
+   "done": true,
+   "plain": "**Load**\n\n| Day | Load |\n|---|---|\n| Mon | 1 |\n| Tue (release) | 9 |\n\nOne day"
+  },
+  {
+   "name": "chart",
+   "source": "title: Load\r\nkind: line\r\n| Day | Load |\r\n|---|---|\r\n| Mon | 1 |\r\n| Tue (release) | 9 |\r\nnote: One day",
+   "done": true,
+   "plain": "**Load**\n\n| Day | Load |\n|---|---|\n| Mon | 1 |\n| Tue | 9 |\n\nOne day"
+  },
+  {
+   "name": "choice",
+   "source": "title: Load\r\nkind: line\r\n| Day | Load |\r\n|---|---|\r\n| Mon | 1 |\r\n| Tue (release) | 9 |\r\nnote: One day",
+   "done": true,
+   "plain": "**Load**\n\n| Day | Load |\n|---|---|\n| Mon | 1 |\n| Tue (release) | 9 |\n\nOne day"
+  },
+  {
+   "name": "compare",
+   "source": "title: Load\r\nkind: line\r\n| Day | Load |\r\n|---|---|\r\n| Mon | 1 |\r\n| Tue (release) | 9 |\r\nnote: One day",
+   "done": true,
+   "plain": "**Load**\n\n| Day | Load |\n|---|---|\n| Mon | 1 |\n| Tue (release) | 9 |\n\nOne day"
+  },
+  {
+   "name": "code",
+   "source": "title: Load\r\nkind: line\r\n| Day | Load |\r\n|---|---|\r\n| Mon | 1 |\r\n| Tue (release) | 9 |\r\nnote: One day",
+   "done": true,
+   "plain": "**Load**\n\n| Day | Load |\n|---|---|\n| Mon | 1 |\n| Tue (release) | 9 |\n\nOne day"
+  }
+ ],
+ "replies": [
+  {
+   "markdown": "Search went from 1.9 seconds to **180 ms**, and nothing else got slower.\n\n```ui stats\ntitle: The first hour after the release\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 91% faster | 1900 1880 1910 1700 620 240 190 180 |\n| First paint | 640 ms | 12% faster | 730 720 735 728 690 660 645 640 |\n| Error rate | 0.2 % | no change | 21 20 20 22 20 19 20 20 |\n```",
+   "plain": "Search went from 1.9 seconds to **180 ms**, and nothing else got slower.\n\n**The first hour after the release**\n\n| Name | Value | Change | Trend |\n|---|---|---|---|\n| Median search | 180 ms | 91% faster | 1900 1880 1910 1700 620 240 190 180 |\n| First paint | 640 ms | 12% faster | 730 720 735 728 690 660 645 640 |\n| Error rate | 0.2 % | no change | 21 20 20 22 20 19 20 20 |"
+  },
+  {
+   "markdown": "Only the checkout got slower, by 20 ms, from the new stock check.\n\n```ui chart\ntitle: Four of five pages are faster\nkind: bar\nunit: ms\nbase: Before\n| Page | Before | After |\n|---|---|---|\n| Search | 1900 | 180 |\n| Category | 820 | 610 |\n| Product | 540 | 530 |\n| Cart | 410 | 400 |\n| Checkout | 380 | 400 |\nnote: Median of 500 requests each, on one test machine\n```\n\nOver the week the gap stays:\n\n```ui chart\ntitle: Orders kept growing through the week\nkind: line\n| Day | This week | Last week |\n|---|---|---|\n| Mon | 212 | 198 |\n| Tue | 240 | 201 |\n| Wed | 236 | 214 |\n| Thu | 281 | 220 |\n| Fri | 325 | 246 |\n| Sat | 402 | 297 |\n| Sun | 388 | 305 |\n```",
+   "plain": "Only the checkout got slower, by 20 ms, from the new stock check.\n\n**Four of five pages are faster**\n\n| Page | Before | After |\n|---|---|---|\n| Search | 1900 | 180 |\n| Category | 820 | 610 |\n| Product | 540 | 530 |\n| Cart | 410 | 400 |\n| Checkout | 380 | 400 |\n\nMedian of 500 requests each, on one test machine\n\nOver the week the gap stays:\n\n**Orders kept growing through the week**\n\n| Day | This week | Last week |\n|---|---|---|\n| Mon | 212 | 198 |\n| Tue | 240 | 201 |\n| Wed | 236 | 214 |\n| Thu | 281 | 220 |\n| Fri | 325 | 246 |\n| Sat | 402 | 297 |\n| Sun | 388 | 305 |"
+  },
+  {
+   "markdown": "The disk is the one to look at: it is full in about nine days.\n\n```ui usage\ntitle: The disk runs out first\n| What | Used | Limit | Note |\n|---|---|---|---|\n| Disk | 182 GB | 200 GB | Logs take 71 GB |\n| Memory | 5.1 GB | 8 GB | |\n| Requests this month | 640k | 1M | Resets on the 1st |\n```",
+   "plain": "The disk is the one to look at: it is full in about nine days.\n\n**The disk runs out first**\n\n| What | Used | Limit | Note |\n|---|---|---|---|\n| Disk | 182 GB | 200 GB | Logs take 71 GB |\n| Memory | 5.1 GB | 8 GB |  |\n| Requests this month | 640k | 1M | Resets on the 1st |"
+  },
+  {
+   "markdown": "The query is not the problem, what happens around it is.\n\n```ui points\ntitle: Three reasons the page is slow\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 requests where one would do | 1.1 s |\n| Images are sent at full size | The cards show them at 320 px | 480 ms |\n| The font blocks the first paint | It is loaded from another domain | 210 ms |\n```",
+   "plain": "The query is not the problem, what happens around it is.\n\n**Three reasons the page is slow**\n\n| Point | Why | Figure |\n|---|---|---|\n| The stock is asked for once per product | 48 requests where one would do | 1.1 s |\n| Images are sent at full size | The cards show them at 320 px | 480 ms |\n| The font blocks the first paint | It is loaded from another domain | 210 ms |"
+  },
+  {
+   "markdown": "All three work. I would take the second one.\n\n```ui compare\ntitle: Where the session should live\nbest: Redis\n| | Database | Redis | Signed cookie |\n|---|---|---|---|\n| Sign out everywhere | yes | yes | no |\n| Extra service | no | yes | no |\n| Read per request | 4 ms | 0.3 ms | 0 ms |\n| Work | half a day | one day | half a day |\n```",
+   "plain": "All three work. I would take the second one.\n\n**Where the session should live**\n\n|  | Database | Redis | Signed cookie |\n|---|---|---|---|\n| Sign out everywhere | yes | yes | no |\n| Extra service | no | yes | no |\n| Read per request | 4 ms | 0.3 ms | 0 ms |\n| Work | half a day | one day | half a day |"
+  },
+  {
+   "markdown": "One test fails, and it failed before my change too.\n\n```ui checks\ntitle: 41 of 42 tests pass\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.1 s |\n| Unit tests | passed | 38 tests |\n| Checkout, declined card | failed | `src/checkout/pay.test.ts:88` expected 402, got 500 |\n| Safari | skipped | No machine for it |\n```",
+   "plain": "One test fails, and it failed before my change too.\n\n**41 of 42 tests pass**\n\n| Name | State | Detail |\n|---|---|---|\n| Types | passed | 6.2 s |\n| Lint | passed | 3.1 s |\n| Unit tests | passed | 38 tests |\n| Checkout, declined card | failed | `src/checkout/pay.test.ts:88` expected 402, got 500 |\n| Safari | skipped | No machine for it |"
+  },
+  {
+   "markdown": "The data is moved, the switch comes next.\n\n```ui steps\ntitle: Halfway through the move\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 rows |\n| Compare both copies | done | No difference |\n| Read from the new table | running | 25% of the traffic |\n| Stop writing the old one | waiting | After two quiet days |\n```",
+   "plain": "The data is moved, the switch comes next.\n\n**Halfway through the move**\n\n| Step | State | Detail |\n|---|---|---|\n| Copy the old orders | done | 184,220 rows |\n| Compare both copies | done | No difference |\n| Read from the new table | running | 25% of the traffic |\n| Stop writing the old one | waiting | After two quiet days |"
+  },
+  {
+   "markdown": "I can reach it. It is set up like production, with half the memory.\n\n```ui facts\ntitle: Test machine staging-2\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System | Ubuntu 24.04 |\n| Size | 4 cores, 8 GB |\n| Version | 2.5.0-rc.2 |\n| Database | `postgres://staging-2.internal:5432/storefront` |\n| Log | `/var/log/storefront/app.log` |\n```",
+   "plain": "I can reach it. It is set up like production, with half the memory.\n\n**Test machine staging-2**\n\n| Name | Value |\n|---|---|\n| State | running |\n| Address | `10.0.4.12` |\n| System | Ubuntu 24.04 |\n| Size | 4 cores, 8 GB |\n| Version | 2.5.0-rc.2 |\n| Database | `postgres://staging-2.internal:5432/storefront` |\n| Log | `/var/log/storefront/app.log` |"
+  },
+  {
+   "markdown": "These are the endpoints that answer slowly, slowest first.\n\n```ui table\ntitle: Six endpoints take more than 300 ms\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n| `GET /orders` | 6,120 | 640 ms | 1,900 ms | 0.1% |\n| `POST /checkout` | 2,480 | 520 ms | 2,700 ms | 1.2% |\n| `GET /products/:id` | 41,900 | 410 ms | 980 ms | 0% |\n| `GET /cart` | 12,300 | 360 ms | 720 ms | 0% |\n| `POST /reviews` | 310 | 330 ms | 610 ms | 0.3% |\n```",
+   "plain": "These are the endpoints that answer slowly, slowest first.\n\n**Six endpoints take more than 300 ms**\n\n| Endpoint | Requests | Median | Slowest 1% | Errors |\n|---|---|---|---|---|\n| `GET /search` | 18,240 | 910 ms | 3,200 ms | 0.4% |\n| `GET /orders` | 6,120 | 640 ms | 1,900 ms | 0.1% |\n| `POST /checkout` | 2,480 | 520 ms | 2,700 ms | 1.2% |\n| `GET /products/:id` | 41,900 | 410 ms | 980 ms | 0% |\n| `GET /cart` | 12,300 | 360 ms | 720 ms | 0% |\n| `POST /reviews` | 310 | 330 ms | 610 ms | 0.3% |"
+  },
+  {
+   "markdown": "Two of them touch the same file, so merge the first one first.\n\n```ui links\ntitle: Three pull requests wait for you\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| Ask for the stock in one request | https://github.com/example/storefront/pull/479 | merged | Yesterday |\n| The new checkout | https://github.com/example/storefront/pull/475 | draft | Waits for the texts |\n| How other shops round | https://example.com/articles/rounding | | A good overview |\n```",
+   "plain": "Two of them touch the same file, so merge the first one first.\n\n**Three pull requests wait for you**\n\n| Name | URL | State | Note |\n|---|---|---|---|\n| Round prices once, at the end | https://github.com/example/storefront/pull/482 | open | Two files |\n| Ask for the stock in one request | https://github.com/example/storefront/pull/479 | merged | Yesterday |\n| The new checkout | https://github.com/example/storefront/pull/475 | draft | Waits for the texts |\n| How other shops round | https://example.com/articles/rounding |  | A good overview |"
+  },
+  {
+   "markdown": "The price is now rounded in one place.\n\n```ui files\ntitle: Four files changed\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only place that rounds |\n| src/checkout/total.ts | +6 −21 | Uses it |\n| src/cart/line.tsx | +2 −9 | Uses it |\n| src/price/old-round.ts | −48 | Not needed any more |\n```",
+   "plain": "The price is now rounded in one place.\n\n**Four files changed**\n\n| Path | Lines | Note |\n|---|---|---|\n| src/price/round.ts | +34 | New: the only place that rounds |\n| src/checkout/total.ts | +6 −21 | Uses it |\n| src/cart/line.tsx | +2 −9 | Uses it |\n| src/price/old-round.ts | −48 | Not needed any more |"
+  },
+  {
+   "markdown": "I looked at three widths and nothing collides.\n\n```ui gallery\ntitle: The new home page on three screens\n| File | Caption | Size |\n|---|---|---|\n| shots/home-desktop.png | Computer | 1280 wide |\n| shots/home-tablet.png | Tablet | 834 wide |\n| shots/home-phone.png | Phone | 390 wide |\n```",
+   "plain": "I looked at three widths and nothing collides.\n\n**The new home page on three screens**\n\n| File | Caption | Size |\n|---|---|---|\n| shots/home-desktop.png | Computer | 1280 wide |\n| shots/home-tablet.png | Tablet | 834 wide |\n| shots/home-phone.png | Phone | 390 wide |"
+  },
+  {
+   "markdown": "Debouncing means waiting until you stop: each call cancels the one before.\n\n```ui code\ntitle: Cancel first, then start the timer again\nfile: src/lib/debounce.ts\nlang: ts\n\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)                  // (2)\n    timer = setTimeout(() => {\n      fn(...args)                        // (3)\n    }, wait)\n  }\n}\n| Mark | Note |\n|---|---|\n| 1 | Outside, so that each call finds the timer of the one before |\n| 2 | Called again: the one that waits is dropped |\n| 3 | Runs after 200 quiet milliseconds, with the last arguments |\n```",
+   "plain": "Debouncing means waiting until you stop: each call cancels the one before.\n\n**Cancel first, then start the timer again**\n\nsrc/lib/debounce.ts\n\n```ts\nexport function debounce(fn, wait = 200) {\n  let timer                              // (1)\n  return (...args) => {\n    clearTimeout(timer)                  // (2)\n    timer = setTimeout(() => {\n      fn(...args)                        // (3)\n    }, wait)\n  }\n}\n```\n\n1. Outside, so that each call finds the timer of the one before\n2. Called again: the one that waits is dropped\n3. Runs after 200 quiet milliseconds, with the last arguments"
+  },
+  {
+   "markdown": "It took 31 minutes from the first error to the fix.\n\n```ui timeline\ntitle: Payments failed for half an hour\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out | | |\n| 14:05 | The first payments fail | 12 a minute | failed |\n| 14:11 | The alarm rings | Six minutes late | |\n| 14:24 | The cause is found | A key that only the old release knew | |\n| 14:33 | Back to 2.4.0 | Payments work again | done |\n```",
+   "plain": "It took 31 minutes from the first error to the fix.\n\n**Payments failed for half an hour**\n\n| Time | What | Detail | State |\n|---|---|---|---|\n| 14:02 | Release 2.4.1 goes out |  |  |\n| 14:05 | The first payments fail | 12 a minute | failed |\n| 14:11 | The alarm rings | Six minutes late |  |\n| 14:24 | The cause is found | A key that only the old release knew |  |\n| 14:33 | Back to 2.4.0 | Payments work again | done |"
+  },
+  {
+   "markdown": "Both work, and I would start with the first.\n\n```ui choice\ntitle: How should old links go on working?\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them (recommended) | Bookmarks and search results stay right | An hour |\n| Keep both pages | Nothing changes for anyone | Two pages to look after |\n| Show a notice | People learn the new address | They click once more |\n```",
+   "plain": "Both work, and I would start with the first.\n\n**How should old links go on working?**\n\n| Option | Why | Cost |\n|---|---|---|\n| Redirect them | Bookmarks and search results stay right | An hour |\n| Keep both pages | Nothing changes for anyone | Two pages to look after |\n| Show a notice | People learn the new address | They click once more |"
+  },
+  {
+   "markdown": "I can do that. Three things change how I build it.\n\n```ui ask\ntitle: Three questions about the new sign-in\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? (pick any) | Email code, Password, Google, Passkey | Email code, Google |\n| Do people sign in again? | No, Yes | No |\n| When should it go live? | This week, With 2.5, No hurry | |\n```",
+   "plain": "I can do that. Three things change how I build it.\n\n**Three questions about the new sign-in**\n\n| Question | Options | Suggested |\n|---|---|---|\n| Which ways to sign in? (pick any) | Email code, Password, Google, Passkey | Email code, Google |\n| Do people sign in again? | No, Yes | No |\n| When should it go live? | This week, With 2.5, No hurry |  |"
+  },
+  {
+   "markdown": "This keeps the bill under 100 a month. Change what does not fit.\n\n```ui form\ntitle: What the servers cost\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | size | Small, Medium, Large | Medium |\n| Backups | backup | switch | on |\nout: Per month ($) = count * (size == 'Small' ? 12 : size == 'Medium' ? 24 : 48) + (backup ? 9 : 0)\nsubmit: Use these\n```\n\nThe time limits are simpler:\n\n```ui form\ntitle: How long to wait before giving up\n| Name | Value | Unit |\n|---|---|---|\n| Connect | 5 | s |\n| Read | 30 | s |\n| Try again | 3 | times |\n```",
+   "plain": "This keeps the bill under 100 a month. Change what does not fit.\n\n**What the servers cost**\n\n| Name | Key | Control | Value |\n|---|---|---|---|\n| Servers | count | 1..10 | 3 |\n| Size | size | Small, Medium, Large | Medium |\n| Backups | backup | switch | on |\n\nThe time limits are simpler:\n\n**How long to wait before giving up**\n\n| Name | Value | Unit |\n|---|---|---|\n| Connect | 5 | s |\n| Read | 30 | s |\n| Try again | 3 | times |"
+  },
+  {
+   "markdown": "The code is ready. Three things need your account:\n\n```ui todo\ntitle: Three things to do before the release\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `https://shop.example.com/pay/callback` |\n| Update the database | `$ pnpm db:migrate --env production` |\n| Tell support about the new refund rule | The rule is at the top of the refund page |\n```",
+   "plain": "The code is ready. Three things need your account:\n\n**Three things to do before the release**\n\n| What | How |\n|---|---|\n| Add the callback address in the payment console | `https://shop.example.com/pay/callback` |\n| Update the database | `$ pnpm db:migrate --env production` |\n| Tell support about the new refund rule | The rule is at the top of the refund page |"
+  },
+  {
+   "markdown": "This goes to the 180 customers it happened to. Click the text to change it.\n\n```ui draft\ntitle: A note to the customers\nto: Everyone whose order failed yesterday (180)\nsubject: You were not charged, and here is a voucher\n---\nHello,\n\nyesterday between 2 and 2:30 pm our payments did not work, and your order did not go through. **You were not charged** and do not need to do anything.\n\nIt works again, and your cart is still there. This voucher is good for 30 days: SORRY10\n\nThe storefront team\n```",
+   "plain": "This goes to the 180 customers it happened to. Click the text to change it.\n\n**A note to the customers**\n\nTo: Everyone whose order failed yesterday (180)  \nSubject: You were not charged, and here is a voucher\n\nHello,\n\nyesterday between 2 and 2:30 pm our payments did not work, and your order did not go through. **You were not charged** and do not need to do anything.\n\nIt works again, and your cart is still there. This voucher is good for 30 days: SORRY10\n\nThe storefront team"
+  },
+  {
+   "markdown": "The bucket holds tokens, and each request takes one. Press the button to send ten at once.\n\n```ui app\ntitle: A token bucket\n<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n  body { font: 14px system-ui; display: grid; gap: 14px; padding: 16px; color: var(--text-primary); }\n  #bucket { display: flex; gap: 6px; }\n  i { width: 22px; height: 22px; border-radius: 50%; background: currentColor; opacity: 0.15; }\n  i.on { opacity: 0.8; }\n  button { justify-self: start; padding: 6px 12px; border: 0; border-radius: 8px; font: inherit; color: inherit; background: var(--bg-subtle); }\n</style>\n<div id=\"bucket\"></div>\n<div id=\"said\">10 tokens</div>\n<div><button id=\"go\">Send ten requests</button> <button id=\"keep\">Use this size</button></div>\n<script>\n  let tokens = 10\n  const draw = () => {\n    bucket.innerHTML = Array.from({ length: 10 }, (_, i) => '<i class=\"' + (i < tokens ? 'on' : '') + '\"></i>').join('')\n  }\n  go.onclick = () => {\n    said.textContent = tokens + ' let through, ' + (10 - tokens) + ' refused'\n    tokens = 0\n    draw()\n  }\n  keep.onclick = () => kettuGenUi.submit('keep', { summary: 'Use a bucket of ten tokens' })\n  setInterval(() => { tokens = Math.min(10, tokens + 1); draw() }, 600)\n  draw()\n</script>\n```",
+   "plain": "The bucket holds tokens, and each request takes one. Press the button to send ten at once.\n\n**A token bucket**"
+  },
+  {
+   "markdown": "The release is ready on January 9.\n\n```ui kettu-labs/gantt\ntitle: Five steps to the release\ntoday: 12-25\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 | 12-23 | Lin | done |\n| Payments | 12-22 | 12-31 | Theo | running |\n| Refund tests | 12-26 | 01-02 | Ada | waiting |\n| First 10% | 01-04 | 01-07 | Theo | not started |\n| Everyone | 01-09 | 01-09 | | |\n```",
+   "plain": "The release is ready on January 9.\n\n**Five steps to the release**\n\n| Task | Start | End | Owner | Status |\n|---|---|---|---|---|\n| New checkout | 12-15 | 12-23 | Lin | done |\n| Payments | 12-22 | 12-31 | Theo | running |\n| Refund tests | 12-26 | 01-02 | Ada | waiting |\n| First 10% | 01-04 | 01-07 | Theo | not started |\n| Everyone | 01-09 | 01-09 |  |  |"
+  },
+  {
+   "markdown": "No card here, only `ui` in a word.",
+   "plain": "No card here, only `ui` in a word."
+  },
+  {
+   "markdown": "Shown as code:\n\n````md\n```ui stats\n| A | B |\n```\n````\n\nDone.",
+   "plain": "Shown as code:\n\n````md\n```ui stats\n| A | B |\n```\n````\n\nDone."
+  },
+  {
+   "markdown": "~~~ui facts\n| A | B |\n|---|---|\n| x | y |\n~~~\nand on",
+   "plain": "| A | B |\n|---|---|\n| x | y |\nand on"
+  },
+  {
+   "markdown": "Cut off:\n\n```ui table\n| A | B |\n|---|---|\n| x | y |",
+   "plain": "Cut off:\n\n| A | B |\n|---|---|\n| x | y |"
+  },
+  {
+   "markdown": "```UI  @Someone/Gantt extra\ntitle: Plan\n| A |\n|---|\n| x |\n```",
+   "plain": "**Plan**\n\n| A |\n|---|\n| x |"
+  },
+  {
+   "markdown": "```ui\n| A | B |\n|---|---|\n| x | y |\n```",
+   "plain": "| A | B |\n|---|---|\n| x | y |"
+  },
+  {
+   "markdown": "```uid\nnot a card\n```",
+   "plain": "```uid\nnot a card\n```"
+  }
+ ]
+}

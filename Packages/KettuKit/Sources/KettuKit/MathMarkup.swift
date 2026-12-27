@@ -24,6 +24,8 @@ public enum MathMarkup {
     var fence: FenceMarker?
     var inList = false
     var blankBefore = true
+    var noClosingDollarDepths: Set<Int> = []
+    var noClosingBracketDepths: Set<Int> = []
     var index = 0
 
     while index < lines.count {
@@ -68,8 +70,9 @@ public enum MathMarkup {
 
       // 1. 块级多行 `$$`（独占一行，可带引用前缀和列表前缀）
       if let openDollar = parseBlockDollarOpen(line) {
-        if let closeIndex = findClosingDollarLine(
-          in: lines, from: index + 1, quotePrefix: openDollar.quotePrefix)
+        if !noClosingDollarDepths.contains(openDollar.quoteDepth),
+          let closeIndex = findClosingDollarLine(
+            in: lines, from: index + 1, quotePrefix: openDollar.quotePrefix)
         {
           let bodyLines = lines[(index + 1)..<closeIndex].map {
             stripQuotePrefix($0, count: openDollar.quoteDepth)
@@ -88,6 +91,8 @@ public enum MathMarkup {
           blankBefore = false
           continue
         }
+        // No matching closing `$$` exists anywhere later at this quote depth; avoid O(N^2) rescans.
+        noClosingDollarDepths.insert(openDollar.quoteDepth)
         // 流式输出中尚未闭合的 `$$` 块：保持原文不动，避免吞掉后续内容。
         out.append(line)
         index += 1
@@ -108,8 +113,11 @@ public enum MathMarkup {
       }
 
       // 3. 块级 `\[...\]`（单行或多行，对齐桌面端 `fenceBracketMath`）
-      if let bracketOpen = parseBracketBlockOpen(line) {
-        if let matched = matchBracketBlock(in: lines, start: index, open: bracketOpen) {
+      if let bracketOpen = parseBracketBlockOpen(line),
+        !noClosingBracketDepths.contains(bracketOpen.quoteDepth)
+      {
+        switch matchBracketBlock(in: lines, start: index, open: bracketOpen) {
+        case .matched(let matched):
           if matched.bodyLines.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
             appendMathFence(
               to: &out,
@@ -118,11 +126,17 @@ public enum MathMarkup {
               listMarker: bracketOpen.listMarker
             )
           } else {
-            for k in index...matched.endIndex { out.append(lines[k]) }
+            for k in index...matched.endIndex {
+              out.append(escapeEmptyBracketLine(lines[k], isStart: k == index, isEnd: k == matched.endIndex))
+            }
           }
           index = matched.endIndex + 1
           blankBefore = false
           continue
+        case .unclosedEOF:
+          noClosingBracketDepths.insert(bracketOpen.quoteDepth)
+        case .trailingText:
+          break
         }
       }
 
@@ -162,9 +176,86 @@ public enum MathMarkup {
     return line[closeRange.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty
   }
 
+  /// Returns whether `markdown` ends inside an unclosed fenced code block (handling quote and
+  /// list-prefixed fences so completed `$$...$$` / `\[...\]` blocks are not mistaken for open fences).
+  public static func hasOpenCodeFence(_ markdown: String) -> Bool {
+    guard markdown.contains("```") || markdown.contains("~~~") else { return false }
+    let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+    let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+    var fence: FenceMarker?
+    var inList = false
+    var blankBefore = true
+    for rawLine in lines {
+      let line = String(rawLine)
+      if let open = fence {
+        if closesFence(line, opening: open) {
+          fence = nil
+        }
+        continue
+      }
+      let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
+      if !blank {
+        if isListItem(line) {
+          inList = true
+        } else if indentWidth(line) == 0 && blankBefore {
+          inList = false
+        }
+      }
+      if let open = openingFence(line, allowListPrefix: true, inList: inList) {
+        fence = open
+        blankBefore = false
+        continue
+      }
+      blankBefore = blank
+    }
+    return fence != nil
+  }
+
+  /// Preserves single line breaks in prose (appending CommonMark two-space hard breaks) while
+  /// leaving fenced code blocks—including quote- and list-prefixed math fences—untouched.
+  public static func keepingLineBreaks(_ markdown: String) -> String {
+    let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false)
+    var fence: FenceMarker?
+    var inList = false
+    var blankBefore = true
+    var kept: [String] = []
+    kept.reserveCapacity(lines.count)
+    for (index, rawLine) in lines.enumerated() {
+      let line = String(rawLine)
+      if let open = fence {
+        kept.append(line)
+        if closesFence(line, opening: open) {
+          fence = nil
+        }
+        continue
+      }
+      let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
+      if !blank {
+        if isListItem(line) {
+          inList = true
+        } else if indentWidth(line) == 0 && blankBefore {
+          inList = false
+        }
+      }
+      if let open = openingFence(line, allowListPrefix: true, inList: inList) {
+        fence = open
+        kept.append(line)
+        blankBefore = false
+        continue
+      }
+      blankBefore = blank
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      let next = index + 1 < lines.count ? lines[index + 1].trimmingCharacters(in: .whitespaces) : ""
+      let breaks = !trimmed.isEmpty && !next.isEmpty && !line.hasSuffix("  ") && !line.hasSuffix("\\")
+      kept.append(breaks ? line + "  " : line)
+    }
+    return kept.joined(separator: "\n")
+  }
+
   // MARK: - 围栏与块级前缀辅助
 
-  private struct FenceMarker {
+  struct FenceMarker {
     let marker: Character
     let count: Int
   }
@@ -187,7 +278,7 @@ public enum MathMarkup {
     let endIndex: Int
   }
 
-  private static func indentWidth(_ line: String) -> Int {
+  static func indentWidth(_ line: String) -> Int {
     var width = 0
     for ch in line {
       if ch == " " {
@@ -256,14 +347,26 @@ public enum MathMarkup {
     return String(line[i...])
   }
 
-  /// 识别 CommonMark 围栏代码块开标签（支持引用前缀与最多 3 空格缩进）。
-  private static func openingFence(_ line: String) -> FenceMarker? {
-    let (quoteEnd, quoteDepth) = parseQuotePrefix(line)
-    if quoteDepth == 0 && indentWidth(line) >= 4 { return nil }
-    guard quoteEnd < line.endIndex else { return nil }
-    let marker = line[quoteEnd]
+  /// 识别 CommonMark 围栏代码块开标签（支持引用前缀、可选列表前缀与最多 3 空格缩进）。
+  static func openingFence(
+    _ line: String, allowListPrefix: Bool = false, inList: Bool = false
+  ) -> FenceMarker? {
+    let start: String.Index
+    if allowListPrefix {
+      let prefix = parseLeadingPrefix(line)
+      if prefix.quoteDepth == 0 && prefix.listMarker.isEmpty && !inList && indentWidth(line) >= 4 {
+        return nil
+      }
+      start = prefix.contentStart
+    } else {
+      let (quoteEnd, quoteDepth) = parseQuotePrefix(line)
+      if quoteDepth == 0 && indentWidth(line) >= 4 { return nil }
+      start = quoteEnd
+    }
+    guard start < line.endIndex else { return nil }
+    let marker = line[start]
     guard marker == "`" || marker == "~" else { return nil }
-    var i = quoteEnd
+    var i = start
     var count = 0
     while i < line.endIndex && line[i] == marker {
       count += 1
@@ -275,7 +378,7 @@ public enum MathMarkup {
   }
 
   /// 判断行是否为匹配的围栏代码块闭合行。
-  private static func closesFence(_ line: String, opening: FenceMarker) -> Bool {
+  static func closesFence(_ line: String, opening: FenceMarker) -> Bool {
     let (quoteEnd, _) = parseQuotePrefix(line)
     guard quoteEnd < line.endIndex, line[quoteEnd] == opening.marker else { return false }
     var i = quoteEnd
@@ -323,7 +426,7 @@ public enum MathMarkup {
     return nil
   }
 
-  private static func isListItem(_ line: String) -> Bool {
+  static func isListItem(_ line: String) -> Bool {
     let (quoteEnd, _) = parseQuotePrefix(line)
     guard quoteEnd < line.endIndex else { return false }
     if parseListMarkerEnd(line, from: quoteEnd) != nil { return true }
@@ -414,10 +517,16 @@ public enum MathMarkup {
     )
   }
 
+  private enum BracketBlockResult {
+    case matched(BracketBlockMatch)
+    case trailingText
+    case unclosedEOF
+  }
+
   /// 扫描 `\[...\]` 块级公式：仅当第一个未转义 `\]` 之后行尾无非空白字符时成立。
   private static func matchBracketBlock(
     in lines: [String], start: Int, open: BlockPrefix
-  ) -> BracketBlockMatch? {
+  ) -> BracketBlockResult {
     var bodyLines: [String] = []
     for j in start..<lines.count {
       let segment: String
@@ -430,7 +539,7 @@ public enum MathMarkup {
       if let closeRange = findUnescapedBracketClose(in: segment) {
         // 如果 `\]` 后还有正文（如 `\[a\] and \[b\]`），则不是块级公式，回退给行内解析。
         if !segment[closeRange.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty {
-          return nil
+          return .trailingText
         }
         let before = String(segment[..<closeRange.lowerBound])
         if j == start {
@@ -439,7 +548,7 @@ public enum MathMarkup {
         } else if !before.trimmingCharacters(in: .whitespaces).isEmpty {
           bodyLines.append(before)
         }
-        return BracketBlockMatch(bodyLines: bodyLines, endIndex: j)
+        return .matched(BracketBlockMatch(bodyLines: bodyLines, endIndex: j))
       }
 
       if j > start || !segment.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -447,7 +556,7 @@ public enum MathMarkup {
       }
     }
     // 未闭合（例如流式输出中）时保持原文不动。
-    return nil
+    return .unclosedEOF
   }
 
   /// 在单行片段内查找第一个未转义且不在行内反引号内的 `\]`。
@@ -473,6 +582,21 @@ public enum MathMarkup {
     return nil
   }
 
+  /// Escapes `\[` and `\]` on raw empty bracket-block lines so CommonMark keeps the literal backslashes.
+  private static func escapeEmptyBracketLine(_ line: String, isStart: Bool, isEnd: Bool) -> String {
+    var out = line
+    if isStart {
+      let prefix = parseLeadingPrefix(out)
+      if out[prefix.contentStart...].hasPrefix("\\[") {
+        out.insert("\\", at: prefix.contentStart)
+      }
+    }
+    if isEnd, let closeRange = findUnescapedBracketClose(in: out) {
+      out.insert("\\", at: closeRange.lowerBound)
+    }
+    return out
+  }
+
   /// 将块级公式输出为 ```` ```math ```` 围栏块，并保留原有引用前缀与列表缩进。
   private static func appendMathFence(
     to out: inout [String],
@@ -495,6 +619,7 @@ public enum MathMarkup {
   // MARK: - 行内公式词法扫描
 
   /// 扫描单行文本，将代码段之外的行内公式改写为带哨兵字符的行内代码。
+  /// 使用失败边界水位缓存，避免未闭合反引号、`\(`、`\[`、`$$` 退化为 O(N^2)。
   private static func rewriteInline(_ line: String) -> String {
     guard line.contains("$") || line.contains("\\(") || line.contains("\\[") else { return line }
     let chars = Array(line)
@@ -502,6 +627,10 @@ public enum MathMarkup {
     var out = ""
     out.reserveCapacity(line.count + 8)
     var i = 0
+    var unmatchedBacktickLengths: Set<Int> = []
+    var failedParenReach = -1
+    var failedBracketReach = -1
+    var failedDoubleDollarReach = -1
 
     while i < count {
       let ch = chars[i]
@@ -511,10 +640,13 @@ public enum MathMarkup {
         var tickEnd = i
         while tickEnd < count && chars[tickEnd] == "`" { tickEnd += 1 }
         let tickLen = tickEnd - i
-        if let closeEnd = findMatchingBackticks(chars, from: tickEnd, length: tickLen) {
+        if !unmatchedBacktickLengths.contains(tickLen),
+          let closeEnd = findMatchingBackticks(chars, from: tickEnd, length: tickLen)
+        {
           out.append(contentsOf: chars[i..<closeEnd])
           i = closeEnd
         } else {
+          unmatchedBacktickLengths.insert(tickLen)
           out.append(contentsOf: chars[i..<tickEnd])
           i = tickEnd
         }
@@ -525,18 +657,38 @@ public enum MathMarkup {
       if ch == "\\" && i + 1 < count {
         let next = chars[i + 1]
         if next == "(" || next == "[" {
-          let closer: Character = next == "(" ? ")" : "]"
-          if let closeIndex = findClosingBackslashMath(chars, from: i + 2, closer: closer) {
-            let raw = String(chars[(i + 2)..<closeIndex])
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            if !trimmed.isEmpty {
-              out.append(wrapInlineMath(trimmed))
+          let isParen = next == "("
+          let closer: Character = isParen ? ")" : "]"
+          let failedReach = isParen ? failedParenReach : failedBracketReach
+          if i + 2 >= failedReach {
+            let result = findClosingBackslashMath(chars, from: i + 2, closer: closer)
+            if let closeIndex = result.closeIndex {
+              let raw = String(chars[(i + 2)..<closeIndex])
+              let trimmed = raw.trimmingCharacters(in: .whitespaces)
+              if !trimmed.isEmpty {
+                out.append(wrapInlineMath(trimmed))
+              } else {
+                // Keep empty `\( \)` / `\[ \]` verbatim by escaping the backslashes for CommonMark.
+                out.append("\\\\")
+                out.append(next)
+                out.append(raw)
+                out.append("\\\\")
+                out.append(closer)
+              }
               i = closeIndex + 2
               continue
+            } else {
+              if isParen {
+                failedParenReach = max(failedParenReach, result.stopIndex)
+              } else {
+                failedBracketReach = max(failedBracketReach, result.stopIndex)
+              }
             }
           }
-          out.append(ch)
-          i += 1
+          // Unclosed `\(` or `\[` stays verbatim instead of CommonMark stripping the backslash.
+          out.append("\\\\")
+          out.append(next)
+          i += 2
           continue
         }
         if next == "\\" || next == "$" {
@@ -553,20 +705,24 @@ public enum MathMarkup {
 
       // 3. 行内双美元 `$$...$$`
       if ch == "$" && i + 1 < count && chars[i + 1] == "$" {
-        if let closeIndex = findClosingDoubleDollar(chars, from: i + 2) {
-          let raw = String(chars[(i + 2)..<closeIndex])
-          let trimmed = raw.trimmingCharacters(in: .whitespaces)
-          if !trimmed.isEmpty {
-            out.append(wrapInlineMath(trimmed))
-          } else {
-            out.append(contentsOf: chars[i..<(closeIndex + 2)])
+        if i + 2 >= failedDoubleDollarReach {
+          let result = findClosingDoubleDollarWithReach(chars, from: i + 2)
+          if let closeIndex = result.closeIndex {
+            let raw = String(chars[(i + 2)..<closeIndex])
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            if !trimmed.isEmpty {
+              out.append(wrapInlineMath(trimmed))
+            } else {
+              out.append(contentsOf: chars[i..<(closeIndex + 2)])
+            }
+            i = closeIndex + 2
+            continue
           }
-          i = closeIndex + 2
-        } else {
-          // 未闭合的 `$$` 原样保留，绝不退化成单 `$`。
-          out.append("$$")
-          i += 2
+          failedDoubleDollarReach = max(failedDoubleDollarReach, result.stopIndex)
         }
+        // 未闭合的 `$$` 原样保留，绝不退化成单 `$`。
+        out.append("$$")
+        i += 2
         continue
       }
 
@@ -611,47 +767,53 @@ public enum MathMarkup {
     return nil
   }
 
-  /// 查找未转义且不穿透反引号的 `\)` 或 `\]`，返回闭合反斜杠的索引。
+  /// 查找未转义且不穿透反引号的 `\)` 或 `\]`，返回闭合反斜杠的索引及失败终止位置。
   private static func findClosingBackslashMath(
     _ chars: [Character], from start: Int, closer: Character
-  ) -> Int? {
+  ) -> (closeIndex: Int?, stopIndex: Int) {
     var j = start
     let count = chars.count
     while j < count {
       let c = chars[j]
-      if c == "`" { return nil }
+      if c == "`" { return (nil, j) }
       if c == "\\" && j + 1 < count {
         let next = chars[j + 1]
         if next == closer {
-          return j
+          return (j, j)
         }
-        if next == "`" { return nil }
+        if next == "`" { return (nil, j + 1) }
         j += 2
         continue
       }
       j += 1
     }
-    return nil
+    return (nil, count)
   }
 
   /// 查找同一行内未转义且不穿透反引号的 `$$`，返回第一个 `$` 的索引。
   private static func findClosingDoubleDollar(_ chars: [Character], from start: Int) -> Int? {
+    findClosingDoubleDollarWithReach(chars, from: start).closeIndex
+  }
+
+  private static func findClosingDoubleDollarWithReach(
+    _ chars: [Character], from start: Int
+  ) -> (closeIndex: Int?, stopIndex: Int) {
     var j = start
     let count = chars.count
     while j + 1 < count {
       let c = chars[j]
-      if c == "`" { return nil }
+      if c == "`" { return (nil, j) }
       if c == "\\" {
-        if j + 1 < count && chars[j + 1] == "`" { return nil }
+        if j + 1 < count && chars[j + 1] == "`" { return (nil, j + 1) }
         j += 2
         continue
       }
       if c == "$" && chars[j + 1] == "$" {
-        return j
+        return (j, j)
       }
       j += 1
     }
-    return nil
+    return (nil, count)
   }
 
   /// 按 Pandoc 货币安全规则查找单 `$` 闭合位置：

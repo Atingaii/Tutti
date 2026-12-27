@@ -8,6 +8,8 @@ import SwiftUI
 ///   expandable full text & metadata facts on tap, and centered 880 pt max column on wide screens.
 struct SwarmBoardView: View {
   let agents: [SwarmLaneAgent]
+  /// What each member runs, by its id.
+  let models: [String: RanModel]
   let messages: [SwarmBoardMessage]
   let live: Bool
   let wide: Bool
@@ -17,11 +19,11 @@ struct SwarmBoardView: View {
   @State private var flashedMessageId: String?
 
   private var agentById: [String: SwarmLaneAgent] {
-    Dictionary(uniqueKeysWithValues: agents.map { ($0.id.lowercased(), $0) })
+    Dictionary(agents.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { _, last in last })
   }
 
   private var messageById: [String: SwarmBoardMessage] {
-    Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+    Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
   }
 
   /// Ordered member tabs: `you` first when any message involves you, then speakers & all agents.
@@ -374,14 +376,16 @@ struct SwarmBoardView: View {
   }
 
   private func detailsFacts(for msg: SwarmBoardMessage) -> some View {
-    let model = agentById[msg.from.lowercased()]?.model
-    return HStack(spacing: 18) {
+    let model = agentById[msg.from.lowercased()].flatMap { models[$0.id] }
+    return HStack(alignment: .top, spacing: 18) {
       factItem(label: String(localized: "Post"), value: "#\(msg.seq)")
       if !msg.channel.isEmpty && msg.channel != defaultSwarmChannel {
         factItem(label: String(localized: "swarm.board.channel", defaultValue: "Channel"), value: "#\(msg.channel)")
       }
-      if let model, !model.isEmpty {
-        factItem(label: String(localized: "Model"), value: model)
+      if let model {
+        // A line that wraps ends with the dot instead of starting with it.
+        let words = model.words.replacingOccurrences(of: " \u{00B7} ", with: "\u{00A0}\u{00B7} ")
+        factItem(label: String(localized: "Model"), value: words, lines: 3)
       }
     }
     .padding(.top, 6)
@@ -390,7 +394,7 @@ struct SwarmBoardView: View {
     }
   }
 
-  private func factItem(label: String, value: String) -> some View {
+  private func factItem(label: String, value: String, lines: Int = 1) -> some View {
     VStack(alignment: .leading, spacing: 1) {
       Text(verbatim: label.uppercased())
         .font(Typography.scaled(10, .medium, relativeTo: .caption2))
@@ -399,7 +403,7 @@ struct SwarmBoardView: View {
       Text(verbatim: value)
         .font(Typography.scaled(12, .medium, relativeTo: .caption).monospacedDigit())
         .foregroundStyle(Palette.ink)
-        .lineLimit(1)
+        .lineLimit(lines)
     }
   }
 

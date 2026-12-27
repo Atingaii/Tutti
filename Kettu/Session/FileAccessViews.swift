@@ -127,11 +127,11 @@ struct FileAccessWaitingCard: View {
   private var whyText: some View {
     if let modeName {
       Text(
-        "This is macOS privacy, not \(model.agentName)’s permission mode: \(Text(verbatim: modeName).fontWeight(.semibold).foregroundStyle(Palette.ink)) is what Kettu lets \(model.agentName) do; macOS decides which files Kettu can open."
+        "This is macOS privacy, not \(model.agentName)’s permission mode: \(Text(verbatim: modeName).fontWeight(.semibold).foregroundStyle(Palette.ink)) is what Tutti lets \(model.agentName) do; macOS decides which files Tutti can open."
       )
     } else {
       Text(
-        "This is macOS privacy, not \(model.agentName)’s permission mode: macOS decides which files Kettu can open."
+        "This is macOS privacy, not \(model.agentName)’s permission mode: macOS decides which files Tutti can open."
       )
     }
   }
@@ -158,7 +158,7 @@ struct FileAccessWaitingCard: View {
             .threadFont(13.5, .semibold, relativeTo: .footnote)
             .foregroundStyle(Palette.ink)
           Text(
-            "Pick it in Finder. Kettu copies it into this session for \(model.agentName) to read; edits don’t go back to the original."
+            "Pick it in Finder. Tutti copies it into this session for \(model.agentName) to read; edits don’t go back to the original."
           )
           .threadFont(12.5, relativeTo: .caption)
           .foregroundStyle(Palette.ink2)
@@ -254,7 +254,8 @@ struct FileAccessFallbackCard: View {
 
   private var fileLabel: String {
     let inferredHome = FileAccessPathClassifier.inferHomeDir(from: entry.paths)
-    let first = entry.paths.first.map { FileAccessPathClassifier.describeFileAccessPath($0, homeDir: inferredHome).name }
+    let first =
+      entry.paths.first.map { FileAccessPathClassifier.describeFileAccessPath($0, homeDir: inferredHome).name }
       ?? String(localized: "file")
     if entry.paths.count > 1 {
       return String(localized: "\(first) and \(entry.paths.count - 1) more")

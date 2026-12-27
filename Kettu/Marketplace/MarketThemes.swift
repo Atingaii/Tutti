@@ -120,31 +120,58 @@ struct ThemeCardSwatch: View {
   }
 }
 
-/// Interactive light/dark preview card for a theme listing detail page.
+/// Interactive light/dark preview card for a theme listing or installed theme detail page.
 struct ThemeDetailPreviewCard: View {
   let summary: MarketThemeSummary
   let imageDataURL: String?
+  var installed: InstalledTheme? = nil
   @Environment(\.colorScheme) private var systemScheme
+  @State private var themes = ThemeStore.shared
   @State private var selectedMode: KettuThemeMode = .light
   @State private var initialized = false
 
+  private var modes: [KettuThemeMode] {
+    if let installed {
+      var list: [KettuThemeMode] = []
+      if installed.theme.light != nil { list.append(.light) }
+      if installed.theme.dark != nil { list.append(.dark) }
+      if !list.isEmpty { return list }
+    }
+    return summary.modes
+  }
+
+  private var pinnedMode: KettuThemeMode? {
+    installed?.theme.pinnedMode ?? summary.pinnedMode
+  }
+
   private var activeMode: KettuThemeMode {
-    summary.pinnedMode ?? selectedMode
+    pinnedMode ?? selectedMode
   }
 
   private var activeColors: ThemePreviewColors {
-    ThemePreviewColors.from(
+    if let installed {
+      return ThemePreviewColors.from(
+        installed: installed,
+        optionValues: themes.optionValues(for: installed.id),
+        dark: activeMode == .dark)
+    }
+    return ThemePreviewColors.from(
       colors: summary.previewColors(for: activeMode),
       dark: activeMode == .dark)
   }
 
+  private var shouldUseLivePreview: Bool {
+    guard let installed else { return false }
+    return !installed.theme.mobileVisibleOptions.isEmpty
+  }
+
   var body: some View {
     VStack(spacing: 12) {
-      if summary.modes.count > 1 {
+      if modes.count > 1 {
         Segmented(selection: $selectedMode, options: KettuThemeMode.allCases) { mode in
           Text(mode == .dark ? "Dark" : "Light")
         }
-      } else if let pinned = summary.pinnedMode {
+      } else if let pinned = pinnedMode {
         HStack(spacing: 6) {
           Image(icon: pinned == .dark ? .moon : .sun).font(Typography.icon(13))
           Text(verbatim: ThemePresentation.modeBadge(for: pinned))
@@ -156,7 +183,7 @@ struct ThemeDetailPreviewCard: View {
         .background(Palette.subtle, in: Capsule())
       }
 
-      if let image = PluginIcon.image(from: imageDataURL) {
+      if !shouldUseLivePreview, let image = PluginIcon.image(from: imageDataURL) {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Image(uiImage: image)
           .resizable()
@@ -189,7 +216,7 @@ struct ThemeDetailPreviewCard: View {
     .onAppear {
       if !initialized {
         initialized = true
-        selectedMode = summary.pinnedMode ?? (systemScheme == .dark ? .dark : .light)
+        selectedMode = pinnedMode ?? (systemScheme == .dark ? .dark : .light)
       }
     }
   }
@@ -207,6 +234,219 @@ struct ThemeDetailPreviewCard: View {
         .foregroundStyle(Palette.ink2)
         .lineLimit(1)
     }
+  }
+}
+
+// MARK: Declarative Theme Options Section
+
+/// Renders declarative format 2 theme options (`choice` with swatch dot, `toggle` with Kettu-blue
+/// `SoftSwitch`, and `range` with `Slider`) for an installed theme, applying updates immediately.
+/// Entirely hidden when the theme declares no mobile-applicable options.
+struct ThemeOptionsSection: View {
+  let installed: InstalledTheme
+  let host: HostModel?
+
+  @Environment(\.colorScheme) private var colorScheme
+  @State private var themes = ThemeStore.shared
+
+  private var visibleOptions: [KettuThemeOption] {
+    installed.theme.mobileVisibleOptions
+  }
+
+  private var locale: String { WorkflowLocale.code }
+
+  private var resolvedMode: KettuThemeMode {
+    installed.theme.pinnedMode ?? (colorScheme == .dark ? .dark : .light)
+  }
+
+  private var resolvedValues: [String: KettuThemeOptionValue] {
+    themes.resolvedOptionValues(for: installed)
+  }
+
+  var body: some View {
+    if !visibleOptions.isEmpty {
+      Section {
+        ForEach(visibleOptions) { option in
+          optionRow(option)
+        }
+      } header: {
+        HStack {
+          Text("Theme options")
+          Spacer(minLength: 8)
+          if themes.hasCustomOptions(for: installed) {
+            Button("Reset") {
+              themes.resetOptions(for: installed, host: host)
+            }
+            .font(Typography.scaled(13, .medium, relativeTo: .footnote))
+            .foregroundStyle(Palette.control)
+            .textCase(nil)
+          }
+        }
+      } footer: {
+        if installed.theme.hasDesktopOnlyOptions {
+          FormFootnoteMark {
+            Text("Options that only apply on desktop (such as window material) are hidden on mobile.")
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func optionRow(_ option: KettuThemeOption) -> some View {
+    switch option {
+    case .choice(let choiceOption):
+      choiceRow(choiceOption)
+    case .toggle(let toggleOption):
+      toggleRow(toggleOption)
+    case .range(let rangeOption):
+      rangeRow(rangeOption)
+    }
+  }
+
+  private func choiceRow(_ option: KettuThemeChoiceOption) -> some View {
+    let selectedValue = resolvedValues[option.id]?.stringValue ?? option.defaultValue
+    let description = option.description?.resolved(locale: locale)
+    return VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: option.label.resolved(locale: locale))
+          .font(Typography.scaled(15, .medium, relativeTo: .callout))
+          .foregroundStyle(Palette.ink)
+        if let description, !description.isEmpty {
+          Text(verbatim: description)
+            .font(Typography.scaled(12.5, relativeTo: .caption))
+            .foregroundStyle(Palette.ink3)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+
+      MarketFlow(spacing: 8) {
+        ForEach(option.choices) { choice in
+          let isSelected = choice.value == selectedValue
+          Button {
+            guard !isSelected else { return }
+            themes.setOptionValue(.string(choice.value), optionId: option.id, for: installed, host: host)
+          } label: {
+            HStack(spacing: 6) {
+              if let rgba = choice.swatch?.rgba(for: resolvedMode) {
+                Circle()
+                  .fill(Color(red: rgba.r, green: rgba.g, blue: rgba.b, opacity: rgba.a))
+                  .frame(width: 12, height: 12)
+                  .overlay(Circle().strokeBorder(Palette.lineStrong, lineWidth: 0.5))
+              }
+              Text(verbatim: choice.label.resolved(locale: locale))
+                .font(Typography.scaled(13.5, isSelected ? .semibold : .medium, relativeTo: .footnote))
+                .foregroundStyle(isSelected ? Palette.control : Palette.ink)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(
+              isSelected ? Palette.controlTint : Palette.subtle,
+              in: Capsule()
+            )
+            .overlay(
+              Capsule()
+                .strokeBorder(isSelected ? Palette.control : Palette.line, lineWidth: isSelected ? 1.25 : 0.5)
+            )
+          }
+          .buttonStyle(.plain)
+          .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+      }
+    }
+    .padding(.vertical, 4)
+  }
+
+  private func toggleRow(_ option: KettuThemeToggleOption) -> some View {
+    let current = resolvedValues[option.id]?.boolValue ?? option.defaultValue
+    let description = option.description?.resolved(locale: locale)
+    return Toggle(
+      isOn: Binding(
+        get: { current },
+        set: { next in
+          themes.setOptionValue(.bool(next), optionId: option.id, for: installed, host: host)
+        }
+      )
+    ) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: option.label.resolved(locale: locale))
+          .font(Typography.scaled(15, .medium, relativeTo: .callout))
+          .foregroundStyle(Palette.ink)
+        if let description, !description.isEmpty {
+          Text(verbatim: description)
+            .font(Typography.scaled(12.5, relativeTo: .caption))
+            .foregroundStyle(Palette.ink3)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+    }
+    .toggleStyle(.soft)
+    .padding(.vertical, 2)
+  }
+
+  private func rangeRow(_ option: KettuThemeRangeOption) -> some View {
+    let current = resolvedValues[option.id]?.numberValue ?? option.defaultValue
+    let clamped = min(option.max, max(option.min, current))
+    let description = option.description?.resolved(locale: locale)
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(verbatim: option.label.resolved(locale: locale))
+          .font(Typography.scaled(15, .medium, relativeTo: .callout))
+          .foregroundStyle(Palette.ink)
+        Spacer(minLength: 8)
+        Text(verbatim: formattedRangeValue(clamped, step: option.step, unit: option.unit))
+          .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
+          .foregroundStyle(Palette.ink2)
+          .monospacedDigit()
+      }
+      if let description, !description.isEmpty {
+        Text(verbatim: description)
+          .font(Typography.scaled(12.5, relativeTo: .caption))
+          .foregroundStyle(Palette.ink3)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if let step = option.step, step > 0 {
+        Slider(
+          value: Binding(
+            get: { clamped },
+            set: { next in
+              themes.setOptionValue(.number(next), optionId: option.id, for: installed, host: host)
+            }
+          ),
+          in: option.min...option.max,
+          step: step
+        )
+        .tint(Palette.control)
+      } else {
+        Slider(
+          value: Binding(
+            get: { clamped },
+            set: { next in
+              themes.setOptionValue(.number(next), optionId: option.id, for: installed, host: host)
+            }
+          ),
+          in: option.min...option.max
+        )
+        .tint(Palette.control)
+      }
+    }
+    .padding(.vertical, 4)
+  }
+
+  private func formattedRangeValue(_ value: Double, step: Double?, unit: String?) -> String {
+    let text: String
+    if abs(value.rounded() - value) < 0.0005 && (step == nil || abs(step!.rounded() - step!) < 0.0005) {
+      text = "\(Int(value.rounded()))"
+    } else if let step, step < 0.1 {
+      text = String(format: "%.2f", value)
+    } else {
+      text = String(format: "%.1f", value)
+    }
+    if let unit, !unit.isEmpty {
+      return "\(text)\(unit)"
+    }
+    return text
   }
 }
 
@@ -239,7 +479,7 @@ struct ThemeDiscoverRow: View {
   private var publisher: String { item.official == true ? "Tutti" : "@\(item.handle)" }
 
   var body: some View {
-    NavigationLink {
+    RowLink {
       CommunityItemPage(model: model, listingId: item.id, name: title)
     } label: {
       HStack(alignment: .top, spacing: 12) {
@@ -251,15 +491,10 @@ struct ThemeDiscoverRow: View {
           size: 52)
 
         VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 5) {
-            Text(verbatim: title)
-              .font(Typography.scaled(15.5, .semibold, relativeTo: .callout))
-              .foregroundStyle(Palette.ink)
-              .lineLimit(1)
-            if item.official == true {
-              MarketVerified(size: 14)
-            }
-          }
+          Text(verbatim: title)
+            .font(Typography.scaled(15.5, .semibold, relativeTo: .callout))
+            .foregroundStyle(Palette.ink)
+            .lineLimit(1)
 
           if !summaryText.isEmpty {
             Text(verbatim: summaryText)
@@ -283,7 +518,6 @@ struct ThemeDiscoverRow: View {
       .padding(.vertical, 3)
       .contentShape(Rectangle())
     }
-    .navigationLinkIndicatorVisibility(.hidden)
     .marketRowInsets()
     .alert(
       String(localized: "Replace existing theme?"),
@@ -408,14 +642,28 @@ struct ThemeSmallChip: View {
 struct ThemeListingDetailSections: View {
   let model: MarketplaceModel
   let listing: MarketListing
+  var preview: Bool = false
+
+  @State private var themes = ThemeStore.shared
 
   private var summary: MarketThemeSummary {
     listing.theme ?? MarketThemeSummary()
   }
 
+  private var installedTheme: InstalledTheme? {
+    preview ? nil : themes.installedTheme(forListingId: listing.id)
+  }
+
   var body: some View {
     Section {
-      ThemeDetailPreviewCard(summary: summary, imageDataURL: listing.resolvedThemeImage)
+      ThemeDetailPreviewCard(
+        summary: summary,
+        imageDataURL: listing.resolvedThemeImage,
+        installed: installedTheme)
+    }
+
+    if let installedTheme {
+      ThemeOptionsSection(installed: installedTheme, host: model.host)
     }
 
     if summary.totalContrastIssues > 0 {
@@ -541,7 +789,6 @@ struct ThemeListingDetailSections: View {
 struct InstalledThemesSection: View {
   let model: MarketplaceModel
   let needle: String
-  var compactOverview: Bool = false
 
   @State private var themes = ThemeStore.shared
   @State private var removing: InstalledTheme?
@@ -577,17 +824,17 @@ struct InstalledThemesSection: View {
 
   var body: some View {
     Group {
-      if !compactOverview, let broken = themes.brokenActiveTheme {
+      if let broken = themes.brokenActiveTheme {
         brokenThemeBanner(broken)
       }
 
-      if !compactOverview && !isOnline {
+      if !isOnline {
         Section {
           Banner(tone: .neutral, icon: .computer) {
             VStack(alignment: .leading, spacing: 2) {
               Text("\(host.displayName) is offline").fontWeight(.medium)
               Text(
-                "You can still switch between built-in Kettu and cached themes on this \(UIDevice.current.model). Connect to install, update, or remove themes."
+                "You can still switch between built-in Tutti and cached themes on this \(UIDevice.current.model). Connect to install, update, or remove themes."
               )
             }
           }
@@ -608,7 +855,7 @@ struct InstalledThemesSection: View {
             title: Text("Themes"),
             count: (showBuiltin ? 1 : 0) + filteredInstalled.count
           ) {
-            if !compactOverview && isOnline {
+            if isOnline {
               Button {
                 showFileImporter = true
               } label: {
@@ -624,21 +871,19 @@ struct InstalledThemesSection: View {
             }
           }
         } footer: {
-          if !compactOverview {
-            FormFootnoteMark {
-              Text(
-                "Themes install on \(host.displayName). The theme you choose applies only on this \(UIDevice.current.model) and is cached for offline use."
-              )
-            }
+          FormFootnoteMark {
+            Text(
+              "Themes install on \(host.displayName). The theme you choose applies only on this \(UIDevice.current.model) and is cached for offline use."
+            )
           }
         }
-      } else if !compactOverview {
+      } else {
         Section {
           MarketNote(text: Text("No installed theme matches \"\(model.query)\"."))
         }
       }
 
-      if !compactOverview && (!themes.failed.isEmpty || !themes.failedPlugins.isEmpty) {
+      if !themes.failed.isEmpty || !themes.failedPlugins.isEmpty {
         failedThemesSection
       }
     }
@@ -660,11 +905,11 @@ struct InstalledThemesSection: View {
     } message: { item in
       if themes.selectedId == item.id {
         Text(
-          "This removes \"\(item.theme.name)\" from \(host.displayName). This \(UIDevice.current.model) will switch back to Kettu."
+          "This removes \"\(item.theme.name)\" from \(host.displayName). This \(UIDevice.current.model) will switch back to Tutti."
         )
       } else {
         Text(
-          "This removes \"\(item.theme.name)\" from \(host.displayName). Any device using it switches back to Kettu."
+          "This removes \"\(item.theme.name)\" from \(host.displayName). Any device using it switches back to Tutti."
         )
       }
     }
@@ -827,10 +1072,11 @@ struct InstalledThemesSection: View {
 
   @ViewBuilder
   private func themeRowLeading(_ item: InstalledTheme) -> some View {
+    let options = themes.optionValues(for: item.id)
     let label = HStack(spacing: 12) {
       ThemeCardSwatch(
-        light: ThemePreviewColors.from(installed: item, dark: false),
-        dark: ThemePreviewColors.from(installed: item, dark: true),
+        light: ThemePreviewColors.from(installed: item, optionValues: options, dark: false),
+        dark: ThemePreviewColors.from(installed: item, optionValues: options, dark: true),
         pinnedMode: item.theme.pinnedMode,
         size: 44)
       VStack(alignment: .leading, spacing: 2) {
@@ -852,24 +1098,17 @@ struct InstalledThemesSection: View {
     }
 
     if let market = item.marketplace {
-      NavigationLink {
+      RowLink {
         CommunityItemPage(model: model, listingId: market.listingId, name: item.theme.name)
       } label: {
         label
       }
-      .navigationLinkIndicatorVisibility(.hidden)
-    } else if let plugin = item.plugin {
-      NavigationLink(value: AppRoute.plugin(hostId: host.id, pluginId: plugin.id)) {
+    } else {
+      RowLink {
+        InstalledThemeDetailPage(model: model, item: item)
+      } label: {
         label
       }
-      .navigationLinkIndicatorVisibility(.hidden)
-    } else {
-      Button {
-        themes.select(id: item.id, host: host, crossFade: true)
-      } label: {
-        label.contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
     }
   }
 
@@ -902,21 +1141,17 @@ struct InstalledThemesSection: View {
         }
       }
 
-      if item.isRemovable && isOnline && !compactOverview {
-        Menu {
+      if item.isRemovable && isOnline {
+        PopButton {
+          var items: [PopItem] = []
           if !isActive {
-            Button {
-              themes.select(id: item.id, host: host, crossFade: true)
-            } label: {
-              Label("Use theme", image: .check)
-            }
+            items.append(
+              .row(String(localized: "Use theme"), icon: .check) {
+                themes.select(id: item.id, host: host, crossFade: true)
+              })
           }
-          Button(role: .destructive) {
-            removing = item
-          } label: {
-            Label("Remove", image: .trash)
-          }
-          .destructiveMenuIcon()
+          items.append(.row(String(localized: "Remove"), icon: .trash, danger: true) { removing = item })
+          return items
         } label: {
           Image(icon: .more)
             .font(Typography.icon(17))
@@ -924,6 +1159,7 @@ struct InstalledThemesSection: View {
             .frame(width: 28, height: 28)
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(Text("More options for \(item.theme.name)"))
       }
     }
@@ -1024,13 +1260,23 @@ struct InstalledThemesSection: View {
   }
 
   private func handleFileImport(_ result: Result<URL, any Error>) async {
+    let url: URL
     do {
-      let url = try result.get()
-      let accessed = url.startAccessingSecurityScopedResource()
-      defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-      let data = try Data(contentsOf: url)
+      url = try result.get()
+    } catch {
+      importError = error.localizedDescription
+      return
+    }
+    let fileName = url.lastPathComponent
+    let maxBytes = PickedFileLimits.themeBytes(forFileName: fileName)
+    do {
+      let data = try await Task.detached(priority: .userInitiated) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        return try PickedFileReader.readBytes(at: url, maxBytes: maxBytes)
+      }.value
       let response = try await themes.installFile(
-        fileName: url.lastPathComponent, data: data, on: host, activate: true)
+        fileName: fileName, data: data, on: host, activate: true)
       switch response.status {
       case "installed":
         let displayName = response.name ?? url.deletingPathExtension().lastPathComponent
@@ -1047,6 +1293,8 @@ struct InstalledThemesSection: View {
           response.error.map(ThemeStore.describeError)
           ?? String(localized: "Could not read this theme file.")
       }
+    } catch AttachmentFile.ReadFailure.tooLarge {
+      importError = ThemeStore.describeError(ThemeFileError(code: "too-large", file: fileName, line: 1))
     } catch {
       importError = error.localizedDescription
     }
@@ -1112,21 +1360,28 @@ struct StandaloneInstalledThemesPage: View {
 
         ForEach(themes.installed) { item in
           let isActive = themes.selectedId == item.id && themes.brokenActiveTheme == nil
+          let options = themes.optionValues(for: item.id)
           HStack(spacing: 12) {
-            ThemeCardSwatch(
-              light: ThemePreviewColors.from(installed: item, dark: false),
-              dark: ThemePreviewColors.from(installed: item, dark: true),
-              pinnedMode: item.theme.pinnedMode,
-              size: 44)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(verbatim: item.theme.name)
-                .font(Typography.scaled(15.5, .semibold, relativeTo: .callout))
-                .foregroundStyle(Palette.ink)
-              Text("Cached on this \(UIDevice.current.model)")
-                .font(Typography.scaled(12.5, relativeTo: .caption))
-                .foregroundStyle(Palette.ink3)
+            RowLink {
+              InstalledThemeDetailPage(model: nil, item: item)
+            } label: {
+              HStack(spacing: 12) {
+                ThemeCardSwatch(
+                  light: ThemePreviewColors.from(installed: item, optionValues: options, dark: false),
+                  dark: ThemePreviewColors.from(installed: item, optionValues: options, dark: true),
+                  pinnedMode: item.theme.pinnedMode,
+                  size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(verbatim: item.theme.name)
+                    .font(Typography.scaled(15.5, .semibold, relativeTo: .callout))
+                    .foregroundStyle(Palette.ink)
+                  Text("Cached on this \(UIDevice.current.model)")
+                    .font(Typography.scaled(12.5, relativeTo: .caption))
+                    .foregroundStyle(Palette.ink3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+              }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             if isActive {
               Pill("Active", tone: .ok)
             } else {
@@ -1147,5 +1402,160 @@ struct StandaloneInstalledThemesPage: View {
       }
     }
     .formPage(Text("Themes"))
+  }
+}
+
+// MARK: Installed Theme Detail Page (file-installed, plugin-provided, or offline cached)
+
+/// Detail page for an installed theme without a Marketplace listing page (or when offline),
+/// showing a live preview card, activation controls, and declarative format 2 theme options.
+struct InstalledThemeDetailPage: View {
+  let model: MarketplaceModel?
+  let item: InstalledTheme
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var themes = ThemeStore.shared
+  @State private var confirmingRemove = false
+
+  private var current: InstalledTheme {
+    themes.installed.first(where: { $0.id == item.id }) ?? item
+  }
+
+  private var isActive: Bool {
+    themes.selectedId == current.id && themes.brokenActiveTheme == nil
+  }
+
+  private var host: HostModel? { model?.host }
+  private var isOnline: Bool { host?.state.isConnected == true }
+
+  private var syntheticSummary: MarketThemeSummary {
+    var modes: [KettuThemeMode] = []
+    if current.theme.light != nil { modes.append(.light) }
+    if current.theme.dark != nil { modes.append(.dark) }
+    return MarketThemeSummary(modes: modes.isEmpty ? [.light, .dark] : modes)
+  }
+
+  var body: some View {
+    Form {
+      Section {
+        ThemeDetailPreviewCard(summary: syntheticSummary, imageDataURL: nil, installed: current)
+      }
+
+      Section {
+        if isActive {
+          MarketGrayCapsuleButton(
+            title: Text("Active on this \(UIDevice.current.model)"),
+            icon: .check,
+            tint: Palette.ink2,
+            disabled: true
+          ) {}
+          .formBareRow()
+        } else {
+          MarketBlueCapsuleButton(title: Text("Use this theme"), icon: .paint) {
+            themes.select(id: current.id, host: host, crossFade: true)
+            model?.show(
+              String(localized: "Switched to \(current.theme.name) on this \(UIDevice.current.model)."))
+          }
+          .formBareRow()
+        }
+      }
+
+      ThemeOptionsSection(installed: current, host: host)
+
+      if let plugin = current.plugin, let host {
+        Section {
+          NavigationLink(value: AppRoute.plugin(hostId: host.id, pluginId: plugin.id)) {
+            LabeledContent {
+              Text(verbatim: plugin.title)
+            } label: {
+              Label("Plugin", image: .puzzle)
+            }
+          }
+        } header: {
+          Text("Provided by")
+        }
+      }
+
+      if current.theme.author != nil || current.theme.version != nil || current.theme.description != nil {
+        Section {
+          if let description = current.theme.description, !description.isEmpty {
+            Text(verbatim: description)
+              .font(Typography.scaled(14, relativeTo: .subheadline))
+              .foregroundStyle(Palette.ink2)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          if let author = current.theme.author, !author.isEmpty {
+            LabeledContent("Author", value: author)
+          }
+          if let version = current.theme.version, !version.isEmpty {
+            LabeledContent("Version", value: version)
+          }
+          LabeledContent(
+            "Modes",
+            value: ThemePresentation.modesDescription(for: syntheticSummary.modes))
+        } header: {
+          Text("About")
+        }
+      }
+    }
+    .formPage(Text(verbatim: current.theme.name))
+    .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        PopButton {
+          var items: [PopItem] = []
+          if let market = current.marketplace, let model, isOnline {
+            items.append(
+              .row(String(localized: "Check for updates"), icon: .refresh) {
+                Task {
+                  await model.checkSingleThemeUpdate(
+                    listingId: market.listingId, name: current.theme.name, installedVersion: market.version)
+                }
+              })
+          }
+          if !isActive {
+            items.append(
+              .row(String(localized: "Use this theme"), icon: .check) {
+                themes.select(id: current.id, host: host, crossFade: true)
+              })
+          }
+          if themes.hasCustomOptions(for: current) {
+            items.append(
+              .row(String(localized: "Reset options"), icon: .undo) { themes.resetOptions(for: current, host: host) })
+          }
+          if current.isRemovable, host != nil, isOnline {
+            if !items.isEmpty { items.append(.line) }
+            items.append(
+              .row(String(localized: "Remove"), icon: .trash, danger: true) { confirmingRemove = true })
+          }
+          return items
+        } label: {
+          Image(icon: .more)
+        }
+        .accessibilityLabel(Text("More options"))
+      }
+    }
+    .confirmationDialog(
+      Text("Remove \(current.theme.name)?"),
+      isPresented: $confirmingRemove,
+      titleVisibility: .visible
+    ) {
+      Button("Remove", role: .destructive) {
+        guard let host else { return }
+        Task {
+          do {
+            try await themes.remove(theme: current, on: host)
+            await model?.loadCommunityInstalled(refresh: true)
+            model?.show(String(localized: "Removed \"\(current.theme.name)\"."))
+            dismiss()
+          } catch {
+            model?.show(error.localizedDescription, ok: false)
+          }
+        }
+      }
+    } message: {
+      if let host {
+        Text("This removes \"\(current.theme.name)\" from \(host.displayName).")
+      }
+    }
   }
 }

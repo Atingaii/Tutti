@@ -51,7 +51,7 @@ struct LimitReachedNotice: View {
             Label("Switch agent", image: .swap)
           }
           Button {
-            app.open(.usage(hostId: model.host.id))
+            app.open(.usage(hostId: model.host.id, agent: session.agentId))
           } label: {
             Label("View usage", image: .usage)
           }

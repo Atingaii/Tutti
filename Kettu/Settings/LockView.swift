@@ -12,13 +12,11 @@ struct LockView: View {
   var body: some View {
     Form {
       Section {
-        Toggle(isOn: $openKettu) {
-          Label(AppLock.requireToOpenTitle, image: AppLock.biometryIcon)
-        }
+        SetSwitch(Text(AppLock.requireToOpenTitle), lead: .icon(AppLock.biometryIcon), on: $openKettu)
       } footer: {
         FormFootnoteMark {
           Text(
-            "While locked, Tutti hides your sessions, replies and artifacts, in the App Switcher too. Notifications still arrive and follow Show details on the Lock Screen. Sessions keep running on your computers."
+            "While locked, Tutti hides your sessions, replies and artifacts, in the App Switcher too. Notifications still arrive and follow Show what it says. Sessions keep running on your computers."
           )
         }
       }
@@ -26,7 +24,17 @@ struct LockView: View {
       if openKettu {
         Section {
           ForEach(AppLock.delays, id: \.self) { seconds in
-            ChoiceRow(title: name(seconds), on: delay == seconds) { delay = seconds }
+            let on = delay == seconds
+            SetAction(chevron: false) {
+              delay = seconds
+            } row: {
+              SetRow(name(seconds)) {
+                if on {
+                  Image(icon: .check).font(Typography.icon(17, .semibold)).foregroundStyle(Palette.control)
+                }
+              }
+            }
+            .accessibilityAddTraits(on ? .isSelected : [])
           }
         } header: {
           Text("Lock after")
@@ -38,12 +46,8 @@ struct LockView: View {
       }
 
       Section {
-        Toggle(isOn: $beforeAllowing) {
-          Label("Require it to allow a request", image: .shieldCheck)
-        }
-        Toggle(isOn: $beforeFullAccess) {
-          Label("Require it to choose Full access", image: .shield)
-        }
+        SetSwitch(Text("Require it to allow a request"), lead: .icon(.shieldCheck), on: $beforeAllowing)
+        SetSwitch(Text("Require it to choose Full access"), lead: .icon(.shield), on: $beforeFullAccess)
       } footer: {
         FormFootnoteMark {
           Text(AppLock.allowRequestsFooter)
@@ -51,13 +55,10 @@ struct LockView: View {
       }
 
       Section {
-        LabeledContent {
+        SetRow(
+          Text("Terminal lock"), note: Text("After 5 minutes away from a terminal"), lead: .icon(.terminal)
+        ) {
           Pill("Always on", tone: .ok)
-        } label: {
-          TwoLineLabel(
-            title: Text("Terminal lock"),
-            note: Text("Locks after 5 minutes away from a terminal"),
-            icon: .terminal)
         }
       } footer: {
         FormFootnoteMark {

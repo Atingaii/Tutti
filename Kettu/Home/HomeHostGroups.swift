@@ -49,7 +49,7 @@ struct HomeProjectsSnapshot: Equatable {
     sort: HomeProjectSort,
     showEmpty: Bool,
     flatOrder: [String],
-    hiddenBotIds: Set<String> = []
+    shownBotIds: Set<String> = []
   ) -> HomeProjectsSnapshot {
     let grouped = several && layout == .computer
 
@@ -57,12 +57,12 @@ struct HomeProjectsSnapshot: Equatable {
     var rawGroups: [HomeHostProjectGroup] = []
     var allRawItems: [HomeProject] = []
     for host in hosts {
-      let hostRows = HomeProject.rows(for: host, hiddenBotIds: hiddenBotIds)
+      let hostRows = HomeProject.rows(for: host, shownBotIds: shownBotIds)
       allRawItems.append(contentsOf: hostRows)
       let sortedHostRows = HomeProjectSorter.sortProjects(
         hostRows, by: sort, keepNoProjectFirstInCustom: true, descriptor: \.sortable
       )
-      let filtered = showEmpty ? sortedHostRows : sortedHostRows.filter { !$0.isEmptyProject }
+      let filtered = showEmpty ? sortedHostRows : sortedHostRows.filter { !$0.isEmptyProject || $0.isPinned }
       let hiddenCount = sortedHostRows.count - filtered.count
       let waiting = hostRows.reduce(0) { $0 + $1.waitingCount }
       let running = hostRows.reduce(0) { $0 + $1.runningCount }
@@ -102,7 +102,7 @@ struct HomeProjectsSnapshot: Equatable {
         baseFlatAll, by: sort, keepNoProjectFirstInCustom: true, descriptor: \.sortable
       )
     }
-    let flatVisible = showEmpty ? sortedFlatAll : sortedFlatAll.filter { !$0.isEmptyProject }
+    let flatVisible = showEmpty ? sortedFlatAll : sortedFlatAll.filter { !$0.isEmptyProject || $0.isPinned }
     let hiddenEmpty = sortedFlatAll.count - flatVisible.count
 
     let displayed = grouped ? orderedGroups.flatMap(\.items) : flatVisible
@@ -127,373 +127,6 @@ func homeHostFoldKey(_ hostId: String) -> String {
   "host:\(hostId)"
 }
 
-/// 首页 `Projects` 区域标题栏：项目数、非默认状态轻量胶囊（排序/隐藏空项目）与右侧 M1 原生配置菜单。
-struct HomeProjectsSectionBar: View {
-  let count: Int
-  let several: Bool
-  let grouped: Bool
-  /// 当前首页 Bots 区块展示开关状态（结合显式偏好与当前是否有 Bot 解析）。
-  let showBots: Bool
-  let hiddenEmptyCount: Int
-  let allCollapsed: Bool
-  let canToggleCollapseAll: Bool
-  let hosts: [HostModel]
-  let onToggleCollapseAll: () -> Void
-  @Environment(AppModel.self) private var app
-
-  var body: some View {
-    HStack(spacing: 6) {
-      Text(
-        "\(Text("Projects"))  \(Text(count, format: .number).foregroundStyle(Palette.faint).fontWeight(.regular))"
-      )
-      .lineLimit(1)
-      .fixedSize(horizontal: true, vertical: false)
-      .accessibilityAddTraits(.isHeader)
-      .padding(.vertical, 1.25)
-
-      if app.homeProjectSort != .custom {
-        statusPill(
-          icon: app.homeProjectSort == .recent ? .clock : .sort,
-          text: app.homeProjectSort == .recent ? Text("Recent") : Text("Name")
-        )
-        .layoutPriority(-1)
-      }
-      if !app.homeShowEmptyProjects && hiddenEmptyCount > 0 {
-        statusPill(
-          icon: nil,
-          text: Text("\(hiddenEmptyCount) empty hidden")
-        )
-        .layoutPriority(-1)
-      }
-
-      Spacer(minLength: 4)
-        .layoutPriority(-2)
-
-      HomeProjectsDisplayMenu(
-        several: several,
-        grouped: grouped,
-        showBots: showBots,
-        allCollapsed: allCollapsed,
-        canToggleCollapseAll: canToggleCollapseAll,
-        hosts: hosts,
-        onToggleCollapseAll: onToggleCollapseAll
-      )
-      .fixedSize()
-    }
-    .font(Typography.section)
-    .foregroundStyle(Palette.ink3)
-    .padding(.horizontal, 20)
-    .padding(.top, 22)
-    .padding(.bottom, 6)
-  }
-
-  private func statusPill(icon: ImageResource?, text: Text) -> some View {
-    HStack(spacing: 3) {
-      if let icon {
-        Image(icon: icon).font(Typography.icon(11))
-      }
-      text
-    }
-    .font(Typography.scaled(11.5, .medium, relativeTo: .caption2))
-    .foregroundStyle(Palette.ink3)
-    .padding(.horizontal, 7)
-    .padding(.vertical, 2)
-    .background(Palette.subtle, in: Capsule())
-    .lineLimit(1)
-    .truncationMode(.tail)
-  }
-}
-
-/// Native iOS 26 `•••` menu for Projects: style, layout, sort, show empty, show Bots,
-/// collapse/expand all (including Bots), and Archived sessions (no Edit order).
-struct HomeProjectsDisplayMenu: View {
-  let several: Bool
-  let grouped: Bool
-  /// 当前首页 Bots 区块展示开关状态（结合显式偏好与当前是否有 Bot 解析）。
-  let showBots: Bool
-  let allCollapsed: Bool
-  let canToggleCollapseAll: Bool
-  let hosts: [HostModel]
-  let onToggleCollapseAll: () -> Void
-  @Environment(AppModel.self) private var app
-
-  var body: some View {
-    Menu {
-      Section {
-        Picker(
-          "Style",
-          selection: Binding(
-            get: { app.homeProjectStyle },
-            set: { next in withAnimation(.snappy) { app.homeProjectStyle = next } }
-          )
-        ) {
-          Label("Project list", image: .folder).tag(HomeProjectStyle.drilldown)
-          Label("Expandable tree", image: .folderOpen).tag(HomeProjectStyle.tree)
-        }
-        .pickerStyle(.inline)
-      }
-
-      if several {
-        Section {
-          Picker(
-            "Layout",
-            selection: Binding(
-              get: { app.homeProjectLayout },
-              set: { next in withAnimation(.snappy) { app.homeProjectLayout = next } }
-            )
-          ) {
-            Label("By computer", image: .computer).tag(HomeProjectLayout.computer)
-            Label("Flat list", image: .list).tag(HomeProjectLayout.flat)
-          }
-          .pickerStyle(.inline)
-        }
-      }
-
-      Section {
-        Menu {
-          Picker(
-            "Sort by",
-            selection: Binding(
-              get: { app.homeProjectSort },
-              set: { next in withAnimation(.snappy) { app.homeProjectSort = next } }
-            )
-          ) {
-            Text("Custom").tag(HomeProjectSort.custom)
-            Text("Recent activity").tag(HomeProjectSort.recent)
-            Text("Name").tag(HomeProjectSort.name)
-          }
-        } label: {
-          Label("Sort by", image: .sort)
-          Text(sortSubtitle(app.homeProjectSort))
-        }
-
-        Toggle(
-          isOn: Binding(
-            get: { app.homeShowEmptyProjects },
-            set: { next in withAnimation(.snappy) { app.homeShowEmptyProjects = next } }
-          )
-        ) {
-          Label("Show empty projects", image: .eye)
-        }
-        .toggleStyle(.automatic)
-
-        Toggle(
-          isOn: Binding(
-            get: { showBots },
-            set: { next in withAnimation(.snappy) { app.homeShowBots = next } }
-          )
-        ) {
-          Label("Show Bots", image: .bot)
-        }
-        .toggleStyle(.automatic)
-
-        if canToggleCollapseAll {
-          Button(action: onToggleCollapseAll) {
-            if allCollapsed {
-              Label("Expand all", image: .expand)
-            } else {
-              Label("Collapse all", image: .shrink)
-            }
-          }
-        }
-      }
-
-      Section {
-        if hosts.count == 1, let host = hosts.first {
-          Button {
-            app.open(.archivedSessions(host.id))
-          } label: {
-            Label("Archived sessions", image: .archive)
-          }
-        } else {
-          Menu {
-            ForEach(hosts) { host in
-              Button {
-                app.open(.archivedSessions(host.id))
-              } label: {
-                Label {
-                  Text(verbatim: host.displayName)
-                } icon: {
-                  Image(host: host.info)
-                }
-              }
-            }
-          } label: {
-            Label("Archived sessions", image: .archive)
-          }
-        }
-      }
-    } label: {
-      Image(icon: .more)
-        .font(Typography.icon(17))
-        .foregroundStyle(Palette.ink3)
-        .frame(width: 36, height: 22)
-        .contentShape(Rectangle())
-    }
-    .menuOrder(.fixed)
-    .buttonStyle(.plain)
-    .tint(nil)
-    .accessibilityLabel("Project options")
-  }
-
-  private func sortSubtitle(_ sort: HomeProjectSort) -> LocalizedStringKey {
-    switch sort {
-    case .custom: "Custom"
-    case .recent: "Recent activity"
-    case .name: "Name"
-    }
-  }
-}
-
-/// 方案 H1：桌面同款轻分组头（36pt 紧凑无分隔线、系统图标 + 电脑名 + 项目数 + 紧跟名字的折叠箭头 + 右侧状态）。
-struct HomeHostSectionHeader: View {
-  let group: HomeHostProjectGroup
-  let isFirst: Bool
-  let collapsed: Bool
-  let onToggle: () -> Void
-  @Environment(AppModel.self) private var app
-
-  private var host: HostModel { group.host }
-
-  var body: some View {
-    Button(action: onToggle) {
-      HStack(spacing: 6) {
-        HostIcon(host.info, size: 13, relativeTo: .footnote)
-          .foregroundStyle(Palette.ink2)
-          .opacity(host.isOffline ? 0.48 : 1)
-          .fixedSize()
-        Text(verbatim: host.displayName)
-          .font(Typography.scaled(13.5, .semibold, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink2)
-          .opacity(host.isOffline ? 0.48 : 1)
-          .lineLimit(1)
-          .truncationMode(.tail)
-        Text(group.visibleProjectCount, format: .number)
-          .font(Typography.scaled(12.5, relativeTo: .caption))
-          .foregroundStyle(Palette.faint)
-          .monospacedDigit()
-          .fixedSize()
-        Image(icon: collapsed ? .chevronRight : .chevronDown)
-          .font(Typography.icon(12, .medium))
-          .foregroundStyle(Palette.faint)
-          .fixedSize()
-        Spacer(minLength: 8)
-          .layoutPriority(-1)
-        trailingSummary
-      }
-      .padding(.horizontal, 20)
-      .padding(.top, isFirst ? 2 : 12)
-      .padding(.bottom, 2)
-      .frame(minHeight: 36)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .contextMenu {
-      Button(action: onToggle) {
-        Label {
-          collapsed ? Text("Expand \(host.displayName)") : Text("Collapse \(host.displayName)")
-        } icon: {
-          Image(icon: collapsed ? .expand : .shrink)
-        }
-      }
-      Button {
-        app.pickComputer(host.id)
-      } label: {
-        Label("Show only \(host.displayName)", image: .filter)
-      }
-      Section {
-        if host.state.isConnected, host.info.sharedBy == nil, host.remoteDesktopStatus?.isReadyToConnect == true {
-          Button {
-            app.remoteDesktop = RemoteDesktopTarget(hostId: host.id)
-          } label: {
-            Label("Remote Desktop", image: .computer)
-          }
-        }
-        Button {
-          app.open(.host(host.id))
-        } label: {
-          Label("Computer settings", image: .settings)
-        }
-      }
-    }
-    .accessibilityElement(children: .combine)
-    .accessibilityHint(collapsed ? Text("Double-tap to expand") : Text("Double-tap to collapse"))
-  }
-
-  /// 折叠时优先呈现待审批或运行中摘要，避免收起电脑后遗漏活跃任务；展开或空闲时呈现简洁连接态。
-  @ViewBuilder private var trailingSummary: some View {
-    if collapsed && group.waitingCount > 0 {
-      HStack(spacing: 5) {
-        Circle()
-          .fill(Palette.att)
-          .frame(width: 6.5, height: 6.5)
-        Text("\(group.waitingCount) waiting")
-          .font(Typography.scaled(12.5, .medium, relativeTo: .caption))
-          .foregroundStyle(Palette.att)
-          .monospacedDigit()
-      }
-      .lineLimit(1)
-      .fixedSize()
-    } else if collapsed && group.runningCount > 0 {
-      HStack(spacing: 5) {
-        RunDots(live: host.state.isConnected, dot: 2.8)
-        Text("\(group.runningCount) running")
-          .font(Typography.scaled(12.5, .medium, relativeTo: .caption))
-          .foregroundStyle(Palette.ink2)
-          .monospacedDigit()
-      }
-      .lineLimit(1)
-      .fixedSize()
-    } else {
-      HStack(spacing: 5) {
-        ComputerDot(host: host, size: 6.5)
-          .fixedSize()
-        Text(verbatim: host.compactHeaderConnection())
-          .font(Typography.scaled(12.5, relativeTo: .caption))
-          .foregroundStyle(host.needsKettuUpdate ? Palette.warning : Palette.ink3)
-          .lineLimit(1)
-          .minimumScaleFactor(0.85)
-          .truncationMode(.tail)
-      }
-    }
-  }
-}
-
-/// 关闭「显示空项目」后某台电脑下无活跃项目时的轻提示行，支持一键恢复显示。
-struct HomeHostEmptyProjectsNote: View {
-  let hiddenCount: Int
-  let onShowAll: () -> Void
-
-  var body: some View {
-    HStack(spacing: 8) {
-      Text("^[\(hiddenCount) project](inflect: true) with no sessions")
-        .font(Typography.scaled(13.5, relativeTo: .footnote))
-        .foregroundStyle(Palette.ink3)
-        .lineLimit(1)
-      Spacer(minLength: 8)
-      Button("Show", action: onShowAll)
-        .font(Typography.scaled(13.5, .medium, relativeTo: .footnote))
-        .foregroundStyle(Palette.primaryInk)
-        .buttonStyle(.plain)
-    }
-    .padding(.horizontal, 20)
-    .padding(.vertical, 8)
-  }
-}
-
-/// 某台在线/离线电脑下确实没有任何项目（非空项目过滤）时的轻提示行。
-struct HomeHostNoProjectsHint: View {
-  let host: HostModel
-
-  var body: some View {
-    Text(host.state.isConnected ? "No projects yet" : "\(host.displayName) is offline")
-      .font(Typography.scaled(13.5, relativeTo: .footnote))
-      .foregroundStyle(Palette.faint)
-      .padding(.horizontal, 20)
-      .padding(.vertical, 8)
-  }
-}
-
 extension HostModel {
   /// Compact connection status text for Home computer section headers.
   func compactHeaderConnection(at now: Date = .now) -> String {
@@ -502,9 +135,7 @@ extension HostModel {
     switch signal {
     case .online:
       switch reach {
-      case .direct?: return String(localized: "Local network")
-      case .relay(_, _, _, true)?:
-        return String(localized: "Your relay")
+      case .direct?: return String(localized: "LAN")
       case .relay?: return String(localized: "Relay")
       default: return HostSignal.online.name
       }

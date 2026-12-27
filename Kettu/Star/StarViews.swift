@@ -107,7 +107,7 @@ struct StarCard: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 7) {
         GitHubMark(size: 17)
-        Text(verbatim: "KettuAI/Tutti").font(Typography.scaled(14, .semibold, relativeTo: .subheadline))
+        Text(verbatim: "Atingaii/Tutti").font(Typography.scaled(14, .semibold, relativeTo: .subheadline))
         Spacer(minLength: 0)
         if !done {
           Button {

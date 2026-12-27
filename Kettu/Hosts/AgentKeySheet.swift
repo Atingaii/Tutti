@@ -1,16 +1,28 @@
 import KettuKit
 import SwiftUI
 
-/// An API key for an agent, typed here and handed to the harness on the computer over the
-/// encrypted connection. Nothing of it stays on this device: the fields live only while the sheet
-/// is open and are emptied as it closes.
-struct AgentKeySheet: View {
+/// An agent's API key in a drawer of its own.
+struct AgentKeyDrawer: View {
   let host: HostModel
   let agent: AgentStatus
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
+
+  var body: some View {
+    AgentKeyForm(host: host, agent: agent, done: putAway).drawerHeight(.fit)
+  }
+}
+
+/// An API key for an agent, typed here and handed to the harness on the computer over the encrypted
+/// connection. Nothing of it stays on this device: the fields live only while the form shows and are
+/// emptied as it goes.
+struct AgentKeyForm: View {
+  let host: HostModel
+  let agent: AgentStatus
+  let done: () -> Void
   @State private var key = ""
   @State private var baseUrl = ""
   @State private var model = ""
+  @State private var shown = false
   @State private var saving = false
   @State private var failure: String?
 
@@ -19,99 +31,43 @@ struct AgentKeySheet: View {
   private var providers: Bool { agent.apiKey?.providers == true }
   private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-  @State private var shown = false
-
   var body: some View {
     VStack(spacing: 0) {
-      SheetHeader(
-        title: Text("API key for \(agent.name)"), note: Text("\(harness) on \(host.displayName)"))
-      Form {
-        Section {
-          if providers {
-            row(Text("Base URL")) {
-              field(TextField("Base URL", text: $baseUrl, prompt: Text(verbatim: "https://api.anthropic.com")))
-                .keyboardType(.URL)
-            }
-          }
-          row(Text("API key")) {
-            HStack(spacing: 8) {
-              Group {
-                if shown {
-                  field(TextField("API key", text: $key))
-                } else {
-                  field(SecureField("API key", text: $key))
-                }
-              }
-              Button {
-                shown.toggle()
-              } label: {
-                Image(icon: shown ? .eye : .eyeOff).font(Typography.icon(17)).foregroundStyle(Palette.faint)
-              }
-              .buttonStyle(.plain)
-              .accessibilityLabel(shown ? "Hide the key" : "Show the key")
-            }
-          }
-          if providers {
-            row(Text("Model")) {
-              field(TextField("Model", text: $model, prompt: Text("\(harness)’s default")))
-            }
-          }
-        } footer: {
-          FormFootnoteMark {
-            VStack(alignment: .leading, spacing: 6) {
-              Label {
-                Text(
-                  "Sent to \(host.displayName) over the encrypted channel and kept there. This \(UIDevice.current.model) keeps nothing."
-                )
-              } icon: {
-                Image(icon: .lock)
-              }
-              note
-            }
-          }
+      DrawerBar(title: Text("API key for \(agent.name)"))
+      SetFieldCard {
+        SetField(
+          name: Text("API key"), prompt: Text(verbatim: "sk-…"), text: $key, secret: !shown, mono: true,
+          keyboard: .asciiCapable
+        ) { SecretEye(shown: $shown) }
+        if providers {
+          SetField(
+            Text("Address"), prompt: Text(verbatim: "https://api.anthropic.com"), text: $baseUrl, mono: true,
+            keyboard: .URL)
+          SetField(Text("Model"), prompt: Text("\(harness)'s default"), text: $model, mono: true)
         }
       }
-      .deskForm()
-      SheetFooter {
-        Button("Cancel") { dismiss() }.buttonStyle(.secondary(.large, fill: true))
-        Button("Save key", action: save)
-          .buttonStyle(.primary(.large, fill: true))
-          .containerRelativeFrame(.horizontal) { width, _ in width * 0.58 }
-          .disabled(trimmed.isEmpty || saving)
-      }
-    }
-    .background(Palette.desk.ignoresSafeArea())
-    .failureAlert($failure)
-    .interactiveDismissDisabled(saving)
-    .onDisappear(perform: forget)
-    .presentationDetents([.height(providers ? 440 : 380), .large])
-    .kettuSheet(desk: true)
-  }
-
-  private func row(_ title: Text, @ViewBuilder content: () -> some View) -> some View {
-    HStack(spacing: 12) {
-      title.frame(width: 82, alignment: .leading)
-      content()
-    }
-  }
-
-  private func field(_ field: some View) -> some View {
-    field
-      .font(Typography.scaled(16, relativeTo: .body))
-      .textInputAutocapitalization(.never)
-      .autocorrectionDisabled()
       .privacySensitive()
+      SetNote(Text("Kept on \(host.displayName). This \(UIDevice.current.model) keeps no copy."))
+      note
+      Button(action: save) {
+        if saving { ProgressView().controlSize(.small) } else { Text("Save key") }
+      }
+      .buttonStyle(.primary(.large, fill: true))
+      .disabled(trimmed.isEmpty || saving)
+      .padding(16)
+    }
+    .failureAlert($failure)
+    .onDisappear(perform: forget)
   }
 
   /// What the key changes beyond this agent: the terminal's folder, or Codex's own login.
   @ViewBuilder private var note: some View {
     if agent.harnessKey == "codex" {
-      Text(
-        "Codex keeps the key through its own codex login. For another provider, set it up in this folder’s config.toml."
-      )
+      SetNote(
+        Text("Codex keeps it through its own login. For another provider, set it up in this folder's config.toml."))
     }
     if agent.isDefault == true, let command = agent.cli?.command {
-      Text("This is the folder \(harness) uses in a terminal too, so your \(command) there also switches to this key.")
+      SetNote(Text("Your \(command) in a terminal on it uses this key too."))
     }
   }
 
@@ -127,7 +83,7 @@ struct AgentKeySheet: View {
         try await host.client.setApiKey(
           agent.id, key: sent.key, baseUrl: providers ? sent.baseUrl : nil, model: providers ? sent.model : nil)
         forget()
-        dismiss()
+        done()
       } catch {
         failure = error.localizedDescription
       }
@@ -138,6 +94,24 @@ struct AgentKeySheet: View {
     key = ""
     baseUrl = ""
     model = ""
+  }
+}
+
+/// Shows or hides what is typed in a secret field.
+struct SecretEye: View {
+  @Binding var shown: Bool
+
+  var body: some View {
+    Button {
+      shown.toggle()
+    } label: {
+      Image(icon: shown ? .eye : .eyeOff).font(Typography.icon(18)).foregroundStyle(Palette.ink3)
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .padding(.vertical, -10)
+    .padding(.trailing, -12)
+    .accessibilityLabel(shown ? "Hide it" : "Show it")
   }
 }
 
@@ -156,7 +130,7 @@ enum AgentDot {
     }
   }
 
-  static func name(_ name: String) -> LocalizedStringKey {
+  static func name(_ name: String) -> LocalizedStringResource {
     switch name {
     case "teal": "Teal"
     case "violet": "Violet"
@@ -188,65 +162,6 @@ extension View {
       if let color {
         Circle().fill(AgentDot.color(color)).frame(width: size, height: size)
           .overlay(Circle().stroke(Palette.card, lineWidth: size / 5.5))
-      }
-    }
-  }
-}
-
-/// An added agent's color: six dots in a row, the chosen one ringed, since a system menu draws
-/// no colored dots.
-struct AgentColorSection: View {
-  let host: HostModel
-  let agent: AgentStatus
-  @Binding var failure: String?
-  /// The dot chosen here, shown until the computer's settings say it.
-  @State private var picked: String?
-
-  var body: some View {
-    let current = picked ?? host.agentColor(agent)
-    Section {
-      VStack(alignment: .leading, spacing: 12) {
-        LabeledContent {
-          if let current { Text(AgentDot.name(current)) }
-        } label: {
-          Label("Color", image: .paint)
-        }
-        HStack(spacing: 0) {
-          ForEach(AgentStatus.colors, id: \.self) { color in
-            Button {
-              choose(color)
-            } label: {
-              Circle().fill(AgentDot.color(color)).frame(width: 28, height: 28)
-                .overlay {
-                  if color == current { Circle().stroke(AgentDot.color(color), lineWidth: 2).padding(-5) }
-                }
-                .frame(maxWidth: .infinity, minHeight: 40)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(AgentDot.name(color)))
-            .accessibilityAddTraits(color == current ? .isSelected : [])
-          }
-        }
-      }
-      .padding(.vertical, 4)
-      .onChange(of: host.agentColor(agent)) { picked = nil }
-    } footer: {
-      FormFootnoteMark {
-        Text("The dot on its mark, wherever its sessions show.")
-      }
-    }
-  }
-
-  private func choose(_ color: String) {
-    let before = picked
-    picked = color
-    Task {
-      do {
-        try await host.client.setAgentColor(agent.id, color: color)
-      } catch {
-        picked = before
-        failure = error.localizedDescription
       }
     }
   }

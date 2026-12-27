@@ -100,20 +100,12 @@ struct PluginPanelView: View {
     .panelPage(Text(verbatim: viewTitle), subtitle: subtitle, gradient: false)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          Button {
-            Task { await load() }
-          } label: {
-            Label("Refresh", image: .refresh)
-          }
-          if plugin != nil {
-            Button {
-              openingPluginSettings = true
-            } label: {
-              Label("Plugin settings", image: .settings)
-            }
-          }
-        } label: {
+        PopButton(items: {
+          [.row(String(localized: "Refresh"), icon: .refresh) { Task { await load() } }]
+            + (plugin == nil
+              ? []
+              : [.row(String(localized: "Plugin settings"), icon: .settings) { openingPluginSettings = true }])
+        }) {
           Label("More", image: .more)
         }
       }
@@ -129,7 +121,7 @@ struct PluginPanelView: View {
     }
     .navigationDestination(isPresented: $openingPluginSettings) {
       if let plugin {
-        PluginDestination(model: MarketplaceModel(host: host), plugin: plugin)
+        PluginDestination(model: MarketplaceModel.of(host), plugin: plugin)
       }
     }
     .alert(
@@ -174,7 +166,7 @@ struct PluginPanelView: View {
       PanelEmpty(
         icon: .puzzle,
         title: Text("Update Tutti to view this panel"),
-        detail: Text("This plugin view uses “\(kind)”, which this version of Kettu doesn’t draw yet.")
+        detail: Text("This plugin view uses “\(kind)”, which this version of Tutti doesn’t draw yet.")
       )
     }
   }
@@ -424,6 +416,7 @@ struct PluginPanelView: View {
         detailGlassActionBar(actions)
       }
     }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
   }
 
   private func detailGlassActionBar(_ actions: [PluginViewAction]) -> some View {

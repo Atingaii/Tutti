@@ -25,7 +25,7 @@ struct LocalNetworkNoteView: View {
     } actions: {
       Button("Continue", action: onContinue).buttonStyle(.primary(.large, fill: true))
     }
-    .navigationTitle("Local network")
+    .kettuNavigationTitle(Text("Local network"))
     .navigationBarTitleDisplayMode(.inline)
     .kettuProtectedSurface()
   }

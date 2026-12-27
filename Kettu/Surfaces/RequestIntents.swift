@@ -110,51 +110,6 @@ struct AnswerQuestionOptionIntent: LiveActivityIntent {
   }
 }
 
-/// Submits an allowing permission option (Allow once / Always allow); requires unlocking the phone.
-struct AnswerPermissionOptionIntent: LiveActivityIntent {
-  static let title: LocalizedStringResource = "Answer permission"
-  static let isDiscoverable = false
-  static let authenticationPolicy = IntentAuthenticationPolicy.requiresAuthentication
-
-  @Parameter(title: "Request") var request: String
-  @Parameter(title: "Option") var optionId: String
-  @Parameter(title: "Allows") var allows: Bool
-
-  init() {}
-
-  init(_ notice: PushNotice, optionId: String, allows: Bool) {
-    self.request = LiveAnswers.encode(notice)
-    self.optionId = optionId
-    self.allows = allows
-  }
-
-  func perform() async throws -> some IntentResult {
-    await LiveAnswers.performOption(request, optionId: optionId, isQuestion: false, allows: allows)
-    return .result()
-  }
-}
-
-/// Submits a denying permission option from 3-way quick options without requiring phone unlock.
-struct DenyPermissionOptionIntent: LiveActivityIntent {
-  static let title: LocalizedStringResource = "Deny permission"
-  static let isDiscoverable = false
-
-  @Parameter(title: "Request") var request: String
-  @Parameter(title: "Option") var optionId: String
-
-  init() {}
-
-  init(_ notice: PushNotice, optionId: String) {
-    self.request = LiveAnswers.encode(notice)
-    self.optionId = optionId
-  }
-
-  func perform() async throws -> some IntentResult {
-    await LiveAnswers.performOption(request, optionId: optionId, isQuestion: false, allows: false)
-    return .result()
-  }
-}
-
 /// Immediately dismisses the current Live Activity (used on error, ended, limit, and sync-paused states)
 /// without unlocking the phone.
 struct DismissActivityIntent: LiveActivityIntent {

@@ -176,6 +176,10 @@ public struct ProviderModel: Codable, Hashable, Sendable, Identifiable {
   public var source: ProviderModelSource
   public var missingUpstream: Bool?
   public var userModified: Bool?
+  /// Whether the user set the effort levels, by the marks the computer keeps. It is only read.
+  public private(set) var levelsEdited = false
+  /// Whether Codex runs the model with a context length of its own instead. It is only read.
+  public private(set) var codexKeepsWindow = false
 
   public init(
     id: String, name: String? = nil, contextWindow: Int? = nil, maxOutputTokens: Int? = nil,
@@ -200,7 +204,8 @@ public struct ProviderModel: Codable, Hashable, Sendable, Identifiable {
 
   private enum CodingKeys: String, CodingKey {
     case id, name, contextWindow, maxOutputTokens, reasoning, reasoningLevels, protocols
-    case price, enabled, recommended, source, missingUpstream, userModified
+    case price, enabled, recommended, source, missingUpstream, userModified, onlyTicked, edits
+    case codexKeepsWindow
   }
 
   public init(from decoder: any Decoder) throws {
@@ -218,6 +223,15 @@ public struct ProviderModel: Codable, Hashable, Sendable, Identifiable {
     source = try c.decodeIfPresent(ProviderModelSource.self, forKey: .source) ?? .custom
     missingUpstream = try c.decodeIfPresent(Bool.self, forKey: .missingUpstream)
     userModified = try c.decodeIfPresent(Bool.self, forKey: .userModified)
+    if let edits = try? c.decode([String: JSONValue].self, forKey: .edits) {
+      // A field is marked `true`, or "maybe" when an earlier version marked the model as a whole.
+      let mark = edits["reasoning"]
+      levelsEdited = mark?.boolValue == true || mark?.stringValue == "maybe"
+    } else {
+      let onlyTicked = try? c.decode(Bool.self, forKey: .onlyTicked)
+      levelsEdited = userModified == true && onlyTicked != true
+    }
+    codexKeepsWindow = (try? c.decode(Bool.self, forKey: .codexKeepsWindow)) == true
   }
 
   public func encode(to encoder: any Encoder) throws {
@@ -248,6 +262,11 @@ public struct ProviderModel: Codable, Hashable, Sendable, Identifiable {
   public var displayName: String {
     guard let name, !name.isEmpty else { return id }
     return name
+  }
+
+  /// The context length an agent goes by; nil when it is not known.
+  public func contextWindow(for agentId: String) -> Int? {
+    codexKeepsWindow && AgentProviderRouting.harnessId(of: agentId) == "codex" ? nil : contextWindow
   }
 }
 
@@ -1049,7 +1068,7 @@ public struct SessionProviderSwitchResult: Codable, Hashable, Sendable {
 }
 
 /// Explicit provider parameter for session create/prepare/switch RPCs (`null` for official vs provider object).
-public enum SessionProviderArg: Hashable, Sendable {
+public enum SessionProviderArg: Codable, Hashable, Sendable {
   case official
   case provider(SessionProviderView)
 
@@ -1102,7 +1121,12 @@ public enum ProviderFormat {
   }
 
   public static func compactPriceAmount(_ amount: Double, currency: String) -> String {
-    let number = amount.rounded() == amount ? String(Int(amount)) : String(format: "%.2g", amount)
+    let number: String
+    if amount.isFinite, amount.rounded() == amount, let whole = GeometrySafety.finiteInt(amount) {
+      number = String(whole)
+    } else {
+      number = String(format: "%.2g", amount)
+    }
     if let sym = currencySymbol(currency) {
       return "\(sym)\(number)"
     }

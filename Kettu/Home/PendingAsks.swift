@@ -54,14 +54,11 @@ final class PendingAsks {
   private var times: [SessionRef: Double] = [:]
   /// Workflow suggestions waiting in each session.
   private var allSuggestions: [SessionRef: [KettuKit.WorkflowSuggestion]] = [:]
-  /// Last agent message per session, populated from `sessions.requests` or `sessions.outputs`.
-  private var lastMessages: [SessionRef: String] = [:]
-  /// What each waiting session was last read at, so only the sessions that changed since are read
-  /// again, coming back to Home or Overview too.
-  @ObservationIgnored private var readKeys: [SessionRef: String] = [:]
-  @ObservationIgnored private var messageReadKeys: [SessionRef: String] = [:]
-  /// How many sessions' requests are read at once.
-  private static let parallelReads = 4
+
+  /// Reads each waiting session again only once its key changed.
+  @ObservationIgnored private let reader = RequestReader<SessionRef, Waiting>()
+  /// Moves on as a page that shows the requests comes up, which reads them all again.
+  private var visits = 0
   /// What a card hid as it was answered, until the requests are read again, to put back if the
   /// answer fails. Observed, so the request bar and Inbox drop a request the moment it is answered.
   private var hidden: [SessionRef: (asks: [OpenRequest], suggestions: [KettuKit.WorkflowSuggestion])] = [:]
@@ -69,6 +66,9 @@ final class PendingAsks {
   private var hiddenEntries: [SessionRef: Set<String>] = [:]
   /// Why the last answer on a session's card or Inbox row failed, keyed by session and entry id.
   private var failures: [SessionRef: [String: String]] = [:]
+
+  /// The requests answered on this device a moment ago, by their own ids, or their session's.
+  @ObservationIgnored private var own = OwnAnswers()
 
   /// What is picked and written so far for the questions and plans on the card.
   @ObservationIgnored let drafts = RequestDrafts()
@@ -118,74 +118,52 @@ final class PendingAsks {
     return list.last
   }
 
-  /// The session's last agent message if already in memory or fetched from the host.
-  func lastAgentMessage(_ host: HostModel, _ sessionId: String) -> String? {
-    if let live = host.lastAgentMessage(in: sessionId) { return live }
-    return lastMessages[SessionRef(hostId: host.id, sessionId: sessionId)]
-  }
-
-  /// Fetches and caches the session's last agent message via `sessions.outputs` when not yet known.
-  func loadLastAgentMessage(for host: HostModel, sessionId: String, changedAt: Double) async {
-    guard host.state.isConnected else { return }
-    if host.lastAgentMessage(in: sessionId) != nil { return }
-    let ref = SessionRef(hostId: host.id, sessionId: sessionId)
-    let key = "\(changedAt)/\(host.state.isConnected)"
-    guard messageReadKeys[ref] != key else { return }
-    messageReadKeys[ref] = key
-    guard let outputs = try? await host.client.sessionOutputs(sessionId) else {
-      messageReadKeys[ref] = nil
-      return
-    }
-    let text = outputs.reply?.trimmingCharacters(in: .whitespacesAndNewlines)
-    let next = (text?.isEmpty == false) ? text : nil
-    if lastMessages[ref] != next { lastMessages[ref] = next }
-  }
-
   /// Changes whenever a waiting session or its host does, so the requests are read again.
   func key(_ sources: [AskSource]) -> String {
-    sources.map { "\($0.host.id)/\($0.sessionId)/\(Self.key($0))" }.joined(separator: ",")
+    sources.map { "\($0.host.id)/\($0.sessionId)/\(key($0))" }.joined(separator: ",")
   }
 
-  private static func key(_ source: AskSource) -> String {
-    "\(source.changedAt)/\(source.host.state.isConnected)"
+  private func key(_ source: AskSource) -> String {
+    let key = source.host.requestRounds.key(
+      source.sessionId, changedAt: source.changedAt, connected: source.host.state.isConnected)
+    return "\(key)/\(visits)"
   }
+
+  /// A page that shows the requests came up: they are read again, and what is shown stays meanwhile.
+  func cameUp() { visits += 1 }
 
   /// Reads the requests of the sessions that changed since they were last read, a few at a time,
   /// and lets go of those of sessions that no longer wait.
   func refresh(_ sources: [AskSource]) async {
-    let waiting = Set(sources.map(Self.ref))
-    for ref in readKeys.keys where !waiting.contains(ref) { set(ref, nil, key: nil) }
-    var seen: Set<SessionRef> = []
-    var pending: [(ref: SessionRef, key: String, host: HostModel, connected: Bool)] = []
-    for source in sources {
-      let ref = Self.ref(source)
-      let key = Self.key(source)
-      guard seen.insert(ref).inserted, readKeys[ref] != key else { continue }
-      pending.append((ref: ref, key: key, host: source.host, connected: source.host.state.isConnected))
-    }
-    var changed = pending.makeIterator()
-    await withTaskGroup(of: (ref: SessionRef, key: String, read: Waiting?).self) { group in
-      func readNext() {
-        guard !Task.isCancelled, let item = changed.next() else { return }
-        guard item.connected else { return group.addTask { (item.ref, item.key, nil) } }
-        group.addTask { (item.ref, item.key, await Self.waiting(item.host, item.ref.sessionId)) }
-      }
-      for _ in 0..<Self.parallelReads { readNext() }
-      for await done in group {
-        // A read given up as Home went or its sessions changed is not taken for nothing waiting.
-        if done.read != nil || !Task.isCancelled { set(done.ref, done.read, key: done.key) }
-        readNext()
-      }
-    }
+    let hosts = Dictionary(sources.map { (Self.ref($0), $0.host) }, uniquingKeysWith: { first, _ in first })
+    await reader.refresh(
+      sources.map { .init(place: Self.ref($0), key: key($0), connected: $0.host.state.isConnected) },
+      read: { ref in
+        guard let host = hosts[ref] else { return nil }
+        return await Self.waiting(host, ref.sessionId)
+      },
+      take: { ref, result in
+        switch result {
+        case .read(let read): set(ref, read)
+        case .nothing: set(ref, nil)
+        case .failed:
+          // What is shown stays, unless all of it was answered: the session's row then says that it
+          // waits, without what for.
+          let hiddenIds = hiddenEntries[ref] ?? []
+          let left =
+            (allAsks[ref] ?? []).contains { !hiddenIds.contains($0.id) }
+            || (allSuggestions[ref] ?? []).contains { !hiddenIds.contains($0.id) }
+          if !left { set(ref, nil) }
+        }
+      })
   }
 
   private static func ref(_ source: AskSource) -> SessionRef {
     SessionRef(hostId: source.host.id, sessionId: source.sessionId)
   }
 
-  /// What a session's requests read as, read at `key`; nil when it no longer waits or could not be
-  /// read.
-  private func set(_ ref: SessionRef, _ read: Waiting?, key: String?) {
+  /// What a session's requests read as; nil when it no longer waits or could not be read.
+  private func set(_ ref: SessionRef, _ read: Waiting?) {
     let list = read.map { OpenRequest.waiting(in: $0.entries).filter { !$0.calm } } ?? []
     let next: [OpenRequest]? = list.isEmpty ? nil : list
     if allAsks[ref] != next { allAsks[ref] = next }
@@ -194,13 +172,6 @@ final class PendingAsks {
     if times[ref] != read?.askedAt { times[ref] = read?.askedAt }
     let nextSuggestions = read?.suggestions.isEmpty == false ? read?.suggestions : nil
     if allSuggestions[ref] != nextSuggestions { allSuggestions[ref] = nextSuggestions }
-    if let message = read?.lastAgentMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
-      if lastMessages[ref] != message { lastMessages[ref] = message }
-    } else if read == nil {
-      lastMessages[ref] = nil
-      messageReadKeys[ref] = nil
-    }
-    readKeys[ref] = key
     if hidden[ref] != nil { hidden[ref] = nil }
     if hiddenEntries[ref] != nil { hiddenEntries[ref] = nil }
     if let existingFailures = failures[ref] {
@@ -219,9 +190,25 @@ final class PendingAsks {
     return hidden[ref] != nil
   }
 
+  /// Whether an item that just went from a list was answered on this device. `itemId` and the items
+  /// listed `now` may carry what they ask for after a tab, as `NeedItem.answersId` does: one still
+  /// listed that asks for something else gave way by itself.
+  func answeredHere(itemId: String, now items: [String] = []) -> Bool {
+    let item = { (id: String) in id.prefix { $0 != "\t" } }
+    let gone = item(itemId)
+    if items.contains(where: { item($0) == gone }) { return false }
+    let now = Date.now.timeIntervalSinceReferenceDate
+    return gone.split(separator: "/").contains { own.has(String($0), at: now) }
+  }
+
+  /// A task's step was answered on this device.
+  func answeredTask(_ taskId: String) { own.note(taskId, at: Date.now.timeIntervalSinceReferenceDate) }
+
   /// Hides the request at once; the session's next summary says what is still waiting.
   func answered(_ host: HostModel, _ sessionId: String, entryId: String? = nil) {
+    own.note(entryId ?? sessionId, at: Date.now.timeIntervalSinceReferenceDate)
     let ref = SessionRef(hostId: host.id, sessionId: sessionId)
+    reader.answered(ref)
     if let entryId {
       var ids = hiddenEntries[ref] ?? []
       ids.insert(entryId)
@@ -242,6 +229,9 @@ final class PendingAsks {
 
   /// The answer did not go: the request it hid comes back at once, with why on its card or row.
   func answerFailed(_ host: HostModel, _ sessionId: String, entryId: String? = nil, _ words: String?) {
+    own.forget(entryId ?? sessionId)
+    // A read that ended while the answer was under way was not taken.
+    host.requestsMayDiffer(sessionId)
     let ref = SessionRef(hostId: host.id, sessionId: sessionId)
     if let entryId {
       if var ids = hiddenEntries[ref] {
@@ -293,6 +283,11 @@ final class PendingAsks {
       sent: { [weak self] in
         self?.answered(host, sessionId, entryId: entryId)
         sent()
+      },
+      gone: { [weak self] in
+        // It was handled elsewhere, so what comes up in its place gets its pause.
+        self?.own.forget(entryId ?? sessionId)
+        host.app?.sayRequestsGone()
       })
   }
 
@@ -300,8 +295,7 @@ final class PendingAsks {
     entries: [ThreadEntry],
     entryTimes: [String: Double],
     askedAt: Double?,
-    suggestions: [KettuKit.WorkflowSuggestion],
-    lastAgentMessage: String?
+    suggestions: [KettuKit.WorkflowSuggestion]
   )
 
   /// The session's entries that wait for an answer, when each began to wait and any waiting
@@ -314,22 +308,12 @@ final class PendingAsks {
       let entryTimes = read.askedAt ?? [:]
       var times: [Double] = entries.compactMap { entry in entryTimes[entry.id] }
       times += suggestions.map(\.createdAt)
-      return (entries, entryTimes, times.max(), suggestions, read.lastAgentMessage)
+      return (entries, entryTimes, times.max(), suggestions)
     }
     guard let snapshot = try? await host.client.snapshot(sessionId),
       let thread = try? await ThreadState.reading(snapshot)
     else { return nil }
-    var lastReply: String?
-    for entry in thread.entries.reversed() {
-      if case .agent(let message) = entry {
-        let trimmed = message.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-          lastReply = trimmed
-          break
-        }
-      }
-    }
-    return (thread.entries, [:], nil, [], lastReply)
+    return (thread.entries, [:], nil, [])
   }
 }
 

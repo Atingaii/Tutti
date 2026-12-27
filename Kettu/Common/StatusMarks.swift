@@ -357,67 +357,6 @@ struct CountBadge: View {
   }
 }
 
-/// Corner-anchored count badge for toolbar / top-bar icon buttons (such as Overview), ringed with
-/// the surface background and offset outward by digit width so 2-digit and `99+` counts sit cleanly
-/// at the top-trailing shoulder without obscuring the underlying icon.
-struct ToolbarCountBadge: View {
-  let count: Int
-  var style: CountBadge.Style = .attention
-  /// Smaller sizing for compact 34–36pt sidebar icon buttons vs 42pt Liquid Glass buttons.
-  var compact = false
-  var ground: Color = Palette.app
-
-  var body: some View {
-    let minDim: CGFloat = compact ? 16 : 17
-    let hPad: CGFloat = compact ? (count >= 10 ? 4 : 3.5) : (count >= 10 ? 4.5 : 4)
-    Text(verbatim: OverviewBadgeState.formattedCount(count))
-      .font(Typography.scaled(compact ? 10.5 : 11, .semibold, relativeTo: .caption2))
-      .monospacedDigit()
-      .lineLimit(1)
-      .foregroundStyle(style == .muted ? Palette.ink2 : .white)
-      .padding(.horizontal, hPad)
-      .frame(minWidth: minDim, minHeight: minDim)
-      .background(fill, in: Capsule())
-      .overlay {
-        if style == .muted {
-          Capsule().strokeBorder(Palette.lineStrong, lineWidth: 0.5)
-        }
-      }
-      .padding(1.5)
-      .background(ground, in: Capsule())
-      .fixedSize()
-      .offset(x: xOffset, y: yOffset)
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
-  }
-
-  /// Expands outward toward the trailing side as digit width grows so the badge's leading edge
-  /// never creeps inward over the inbox glyph.
-  private var xOffset: CGFloat {
-    if compact {
-      if count > 99 { return 11 }
-      if count >= 10 { return 8 }
-      return 5
-    } else {
-      if count > 99 { return 9 }
-      if count >= 10 { return 6 }
-      return 4
-    }
-  }
-
-  private var yOffset: CGFloat {
-    compact ? -4 : -5
-  }
-
-  private var fill: Color {
-    switch style {
-    case .attention: Palette.attDot
-    case .blue: Palette.control
-    case .muted: Palette.subtle
-    }
-  }
-}
-
 /// The unread dot, blue.
 struct UnreadDot: View {
   var body: some View {

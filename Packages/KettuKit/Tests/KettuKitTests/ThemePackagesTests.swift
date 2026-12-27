@@ -501,23 +501,335 @@ import Testing
     #expect(restoredLight.resolvedMode(systemIsDark: true) == .light)
   }
 
-  @Test func notificationSoundSnapshotMapsScenariosAndProtectsSecurityNotices() {
+  @Test func notificationSoundSnapshotMapsAllFiveScenariosAndProtectsSecurityNotices() throws {
     let snapshot = ThemeNotificationSoundsSnapshot(
       themeId: "studio-theme",
       files: [
         "approval": "theme-studio-approval.wav",
         "turnEnded": "theme-studio-turn.caf",
+        "bot": "theme-studio-bot.wav",
+        "subtask": "theme-studio-subtask.wav",
         "error": "../escape.wav",
       ])
     #expect(snapshot.soundFilename(for: .permission) == "theme-studio-approval.wav")
     #expect(snapshot.soundFilename(for: .turnEnded) == "theme-studio-turn.caf")
-    #expect(snapshot.soundFilename(for: .routineEnded) == "theme-studio-turn.caf")
+    #expect(snapshot.soundFilename(for: .routineEnded) == "theme-studio-subtask.wav")
+    #expect(snapshot.soundFilename(for: .turnEnded, explicit: .bot) == "theme-studio-bot.wav")
+    #expect(snapshot.soundFilename(for: .turnEnded, explicit: .subtask) == "theme-studio-subtask.wav")
+    #expect(snapshot.soundFilename(for: .turnEnded, sessionOrigin: .botMain) == "theme-studio-bot.wav")
+    #expect(snapshot.soundFilename(for: .turnEnded, sessionOrigin: .botWork) == "theme-studio-subtask.wav")
+    #expect(snapshot.soundFilename(for: .turnEnded, sessionOrigin: .subagent) == "theme-studio-subtask.wav")
+    #expect(snapshot.soundFilename(for: .turnEnded, sessionOrigin: .task) == "theme-studio-subtask.wav")
+    #expect(
+      snapshot.soundFilename(for: .turnEnded, sessionOrigin: .user, hasParentSession: true)
+        == "theme-studio-subtask.wav")
+    #expect(
+      snapshot.soundFilename(for: .turnEnded, sessionOrigin: .user, hasParentSession: false)
+        == "theme-studio-turn.caf")
     // Invalid traversal path rejected cleanly.
     #expect(snapshot.soundFilename(for: .error) == nil)
-    // Security/pairing notices never use custom theme sounds.
-    #expect(snapshot.soundFilename(for: .deviceRequest) == nil)
-    #expect(snapshot.soundFilename(for: .deviceJoined) == nil)
-    #expect(snapshot.soundFilename(for: .planLimit) == nil)
+    // Valid error sound works for both `.error` and `.routinePaused`.
+    let withError = ThemeNotificationSoundsSnapshot(
+      themeId: "studio-theme",
+      files: ["error": "theme-studio-error.wav"])
+    #expect(withError.soundFilename(for: .error) == "theme-studio-error.wav")
+    #expect(withError.soundFilename(for: .routinePaused) == "theme-studio-error.wav")
+    // Security/pairing notices never use custom theme sounds even with an explicit override.
+    #expect(snapshot.soundFilename(for: .deviceRequest, explicit: .approval) == nil)
+    #expect(snapshot.soundFilename(for: .deviceJoined, explicit: .turnEnded) == nil)
+    #expect(snapshot.soundFilename(for: .planLimit, explicit: .error) == nil)
+
+    // PushContent carries soundScenario into PushNotice and resolves through the snapshot.
+    let botContent = try #require(
+      PushContent.unsealed([
+        "v": 1,
+        "host": "abcdefghijklmnopqrstuvwxyz",
+        "hostName": "Studio Mac",
+        "at": 1_700_000_000_000,
+        "tag": "turn-bot-1",
+        "kind": "turn-ended",
+        "sessionId": "s-bot-main",
+        "soundScenario": "bot",
+      ]))
+    let botNotice = try #require(PushNotice(botContent))
+    #expect(botNotice.soundScenario == .bot)
+    #expect(snapshot.soundFilename(for: botNotice) == "theme-studio-bot.wav")
+  }
+
+  @Test func valueTokenRegistryMatchesAll121CanonicalTokens() throws {
+    #expect(KettuThemeValueTokenSpec.all.count == 121)
+
+    // Newly aligned typography, spacing, and control tokens exist with expected bounds.
+    #expect(KettuThemeValueTokenSpec.all["line-height-prose-user"] != nil)
+    #expect(KettuThemeValueTokenSpec.all["line-height-heading"] != nil)
+    #expect(KettuThemeValueTokenSpec.all["line-height-title"] != nil)
+    #expect(KettuThemeValueTokenSpec.all["line-height-tight"] != nil)
+    #expect(KettuThemeValueTokenSpec.all["letter-spacing-prose"] != nil)
+    #expect(KettuThemeValueTokenSpec.all["letter-spacing-title"] != nil)
+    #expect(KettuThemeValueTokenSpec.all["letter-spacing-code"] != nil)
+    #expect(KettuThemeValueTokenSpec.all["weight-normal"] != nil)
+    #expect(KettuThemeValueTokenSpec.all["control-height-lg"] != nil)
+
+    // Legacy renamed token keys are no longer accepted.
+    #expect(KettuThemeValueTokenSpec.all["weight-regular"] == nil)
+    #expect(KettuThemeValueTokenSpec.all["letter-spacing-display"] == nil)
+    #expect(KettuThemeValueTokenSpec.all["letter-spacing-mono"] == nil)
+
+    // Validate bounds on representative tokens via parseManifest and rangeBounds.
+    let validTokensManifest = """
+      {
+        "kettuTheme": 2,
+        "name": "Token Bounds Valid",
+        "light": { "colors": { "bg-app": "#ffffff" } },
+        "tokens": {
+          "weight-normal": 400,
+          "control-height-lg": "36px",
+          "letter-spacing-code": -0.01,
+          "line-height-prose-user": 1.5,
+          "line-height-heading": 1.3,
+          "line-height-title": 1.2,
+          "line-height-tight": 1.35,
+          "letter-spacing-prose": 0,
+          "letter-spacing-title": -0.02
+        }
+      }
+      """
+    let validParsed = try KettuThemeManifestParser.parseManifest(validTokensManifest).get()
+    #expect(validParsed.ignored.isEmpty)
+    #expect(validParsed.theme.tokens?["weight-normal"] == .number(400))
+    #expect(validParsed.theme.tokens?["control-height-lg"] == .number(36))
+    #expect(validParsed.theme.tokens?["letter-spacing-code"] == .number(-0.01))
+
+    let clampedAndLegacyManifest = """
+      {
+        "kettuTheme": 2,
+        "name": "Token Bounds Clamped",
+        "light": { "colors": { "bg-app": "#ffffff" } },
+        "tokens": {
+          "weight-normal": 600,
+          "control-height-lg": "20px",
+          "letter-spacing-code": 0.2,
+          "weight-regular": 400,
+          "letter-spacing-display": 0,
+          "letter-spacing-mono": 0
+        }
+      }
+      """
+    let clampedParsed = try KettuThemeManifestParser.parseManifest(clampedAndLegacyManifest).get()
+    #expect(clampedParsed.theme.tokens?["weight-normal"] == .number(500))
+    #expect(clampedParsed.theme.tokens?["control-height-lg"] == .number(28))
+    #expect(clampedParsed.theme.tokens?["letter-spacing-code"] == .number(0.1))
+    #expect(clampedParsed.ignored.contains("tokens.weight-regular"))
+    #expect(clampedParsed.ignored.contains("tokens.letter-spacing-display"))
+    #expect(clampedParsed.ignored.contains("tokens.letter-spacing-mono"))
+
+    let controlBounds = try #require(KettuThemeValueTokenSpec.rangeBounds(for: "tokens.control-height-lg"))
+    #expect(controlBounds.min == 28 && controlBounds.max == 48)
+  }
+
+  @Test func svgAndJsonAssetSecurityValidationRejectsUnsafePayloads() {
+    // Valid static SVG with internal fragment gradient passes.
+    let safeSvg = Data(
+      """
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80">
+        <defs><linearGradient id="g"><stop offset="0%" stop-color="#111"/><stop offset="100%" stop-color="#333"/></linearGradient></defs>
+        <rect width="120" height="80" fill="url(#g)" />
+      </svg>
+      """.utf8)
+    #expect(KettuThemePath.validateSvgAsset(file: "assets/bg/safe.svg", data: safeSvg) == nil)
+    #expect(KettuThemePath.validAssetMagic(kind: .svg, ext: ".svg", data: safeSvg))
+
+    // Unsafe SVGs are rejected.
+    let unsafeSvgs: [String] = [
+      "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
+      "<svg xmlns='http://www.w3.org/2000/svg'><foreignObject><div>hi</div></foreignObject></svg>",
+      "<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'><rect width='10' height='10'/></svg>",
+      "<!DOCTYPE svg [<!ENTITY xxe SYSTEM 'file:///etc/passwd'>]><svg><rect/></svg>",
+      "<svg xmlns='http://www.w3.org/2000/svg'><a href='javascript:alert(1)'><rect/></a></svg>",
+      "<svg xmlns='http://www.w3.org/2000/svg'><image href='https://evil.example/a.png'/></svg>",
+      "<svg xmlns='http://www.w3.org/2000/svg'><rect fill='url(https://evil.example/bg.png)'/></svg>",
+      "<svg xmlns='http://www.w3.org/2000/svg'><style>@import url('https://evil.example/a.css');</style><rect/></svg>",
+      "<svg xmlns='http://www.w3.org/2000/svg'><use href='other.svg#x'/></svg>",
+    ]
+    for payload in unsafeSvgs {
+      let data = Data(payload.utf8)
+      let err = KettuThemePath.validateSvgAsset(file: "assets/bg/bad.svg", data: data)
+      #expect(err?.code == "unsafe-svg", "Expected unsafe-svg for payload: \(payload)")
+      #expect(!KettuThemePath.validAssetMagic(kind: .svg, ext: ".svg", data: data))
+    }
+
+    // Valid TextMate / VS Code theme JSON passes.
+    let safeCodeJson = Data(
+      """
+      {
+        "name": "Nord Code",
+        "type": "dark",
+        "colors": { "editor.background": "#2e3440", "editor.foreground": "#d8dee9" },
+        "tokenColors": [
+          { "scope": ["keyword", "storage"], "settings": { "foreground": "#81a1c1", "fontStyle": "bold italic" } }
+        ]
+      }
+      """.utf8)
+    #expect(KettuThemePath.validateCodeThemeAsset(file: "assets/code/nord.json", data: safeCodeJson) == nil)
+    #expect(KettuThemePath.validAssetMagic(kind: .code, ext: "json", data: safeCodeJson))
+
+    // Malformed or invalid JSON code themes fail.
+    #expect(
+      KettuThemePath.validateCodeThemeAsset(file: "assets/code/bad.json", data: Data("{broken".utf8))?.code
+        == "not-json")
+    #expect(
+      KettuThemePath.validateCodeThemeAsset(file: "assets/code/arr.json", data: Data("[1,2,3]".utf8))?.code
+        == "invalid-asset")
+    #expect(
+      KettuThemePath.validateCodeThemeAsset(
+        file: "assets/code/badcolor.json",
+        data: Data(#"{"colors":{"editor.background":"not-a-hex"}}"#.utf8)
+      )?.code == "invalid-asset")
+    #expect(
+      KettuThemePath.validateCodeThemeAsset(
+        file: "assets/code/badstyle.json",
+        data: Data(#"{"tokenColors":[{"settings":{"fontStyle":"blink"}}]}"#.utf8)
+      )?.code == "invalid-asset")
+  }
+
+  @Test func parsesValidatesAndAppliesFormat2ThemeOptions() throws {
+    let manifest = """
+      {
+        "kettuTheme": 2,
+        "name": "Aurora Studio",
+        "author": "Kettu",
+        "version": "1.0.0",
+        "light": {
+          "colors": { "bg-app": "#f7f8fa", "attention": "#2563eb", "text-primary": "#111827" }
+        },
+        "dark": {
+          "colors": { "bg-app": "#0f172a", "attention": "#38bdf8", "text-primary": "#f8fafc" }
+        },
+        "tokens": { "radius-md": "8px", "font-size-base": "14px" },
+        "backgrounds": {
+          "window": { "src": "assets/bg/default.png", "opacity": 0.4, "blur": 6 }
+        },
+        "options": [
+          {
+            "id": "accent",
+            "type": "choice",
+            "label": { "en": "Accent", "zh-CN": "强调色" },
+            "description": { "en": "Pick an accent color", "zh-CN": "选择强调色" },
+            "default": "sky",
+            "choices": [
+              { "value": "sky", "label": { "en": "Sky", "zh-CN": "天空蓝" }, "swatch": "#38bdf8" },
+              {
+                "value": "rose",
+                "label": { "en": "Rose", "zh-CN": "玫瑰粉" },
+                "swatch": { "light": "#e11d48", "dark": "#fb7185" },
+                "patch": {
+                  "light": { "colors": { "attention": "#e11d48" } },
+                  "dark": { "colors": { "attention": "#fb7185" } }
+                }
+              }
+            ]
+          },
+          {
+            "id": "wallpaper",
+            "type": "toggle",
+            "label": { "en": "Background image", "zh-CN": "背景图" },
+            "default": true,
+            "whenFalse": {
+              "backgrounds": { "window": null }
+            }
+          },
+          {
+            "id": "corner-radius",
+            "type": "range",
+            "label": { "en": "Corner radius", "zh-CN": "圆角" },
+            "default": 8,
+            "min": 0,
+            "max": 16,
+            "step": 2,
+            "unit": "px",
+            "target": "tokens.radius-card"
+          },
+          {
+            "id": "window-glass",
+            "type": "range",
+            "label": "Window opacity",
+            "default": 0.9,
+            "min": 0.5,
+            "max": 1.0,
+            "step": 0.05,
+            "target": "window.opacity"
+          }
+        ]
+      }
+      """
+
+    let parsed = try KettuThemeManifestParser.parseManifest(manifest, file: "theme.json").get()
+
+    let options = try #require(parsed.theme.options)
+    #expect(options.count == 4)
+    #expect(parsed.theme.mobileVisibleOptions.count == 3)
+    #expect(parsed.theme.hasDesktopOnlyOptions == true)
+    #expect(options[0].label.resolved(locale: "zh-Hans-CN") == "强调色")
+    #expect(options[0].label.resolved(locale: "en-US") == "Accent")
+    #expect(options[3].isDesktopOnly == true)
+
+    // Applying custom option values updates colors, clears background on null patch, and updates range token.
+    let values: [String: KettuThemeOptionValue] = [
+      "accent": .string("rose"),
+      "wallpaper": .bool(false),
+      "corner-radius": .number(14),
+    ]
+    let effective = parsed.theme.applyingOptions(values)
+    #expect(effective.light?.colors["attention"] == "#e11d48")
+    #expect(effective.dark?.colors["attention"] == "#fb7185")
+    #expect(effective.backgrounds?["window"] == nil)
+    #expect(effective.tokens?["radius-card"] == .number(14))
+
+    // KettuThemeResolver applies option values before computing resolved tokens and radii.
+    let installed = InstalledTheme(id: "aurora-studio", theme: parsed.theme, assets: ["assets/bg/default.png"])
+    let resolved = KettuThemeResolver.resolve(installed: installed, mode: .dark, optionValues: values)
+    #expect(resolved.colors["attention"] == ThemeColorRGBA.parse("#fb7185"))
+    #expect(resolved.radii.card == 14)
+    #expect(resolved.backgrounds[.window] == nil)
+
+    // More than 8 options is rejected cleanly.
+    let nineOptions = (1...9).map { idx in
+      """
+      {"id":"opt-\(idx)","type":"toggle","label":"Opt \(idx)","default":false,"whenTrue":{"tokens":{"radius-sm":"\(idx)px"}}}
+      """
+    }.joined(separator: ",")
+    let tooMany = """
+      {"kettuTheme":2,"name":"Too Many","light":{"colors":{"bg-app":"#fff"}},"options":[\(nineOptions)]}
+      """
+    if case .success = KettuThemeManifestParser.parseManifest(tooMany) {
+      Issue.record("Expected failure when manifest declares more than 8 options")
+    }
+  }
+
+  @Test func persistsOptionValuesPerThemeWithoutCrossThemeLeakage() throws {
+    let tempDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("kettu-theme-options-cache-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+
+    let cache = KettuThemeCache(rootDirectory: tempDir)
+    let saved: [String: [String: KettuThemeOptionValue]] = [
+      "aurora": ["accent": .string("rose"), "wallpaper": .bool(false), "radius": .number(12)],
+      "nordic": ["accent": .string("frost")],
+    ]
+    try cache.saveOptionValues(saved)
+
+    let reloaded = KettuThemeCache(rootDirectory: tempDir).load()
+    #expect(reloaded.optionValuesByTheme["aurora"]?["accent"] == .string("rose"))
+    #expect(reloaded.optionValuesByTheme["aurora"]?["wallpaper"] == .bool(false))
+    #expect(reloaded.optionValuesByTheme["aurora"]?["radius"] == .number(12))
+    #expect(reloaded.optionValuesByTheme["nordic"]?["accent"] == .string("frost"))
+    #expect(reloaded.optionValuesByTheme["nordic"]?["wallpaper"] == nil)
+
+    // Removing one theme clears only that theme's persisted option values.
+    cache.removePackage(themeId: "aurora")
+    let afterRemove = cache.loadOptionValues()
+    #expect(afterRemove["aurora"] == nil)
+    #expect(afterRemove["nordic"]?["accent"] == .string("frost"))
   }
 }
 

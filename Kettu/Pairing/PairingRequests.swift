@@ -12,6 +12,15 @@ final class PairingRequests {
     let hostId: String
     let requestId: Int
     var confirm: DiscoveryConfirm
+    /// When it ends on this iPhone's clock, in milliseconds since 1970.
+    let endsAt: Double
+
+    init(hostId: String, requestId: Int, confirm: DiscoveryConfirm, arrived: Date = .now) {
+      self.hostId = hostId
+      self.requestId = requestId
+      self.confirm = confirm
+      endsAt = confirm.endsAt(arrived: arrived)
+    }
   }
 
   /// What one sheet asks: a single request, or every request of a device connecting several of
@@ -25,7 +34,8 @@ final class PairingRequests {
     var id: String { group?.id ?? "\(requests[0].hostId):\(requests[0].requestId)" }
     var device: PairingRequest { requests[0].confirm.device }
     var startedAt: Double { requests.map(\.confirm.startedAt).min() ?? 0 }
-    var expiresAt: Double { requests.map(\.confirm.expiresAt).min() ?? 0 }
+    /// When the first of them ends on this iPhone's clock.
+    var endsAt: Double { requests.map(\.endsAt).min() ?? 0 }
     /// The asking device's user confirmed the code on every computer.
     var confirmed: Bool { requests.allSatisfy(\.confirm.deviceConfirmed) }
     /// The six-digit code grouped into two threes, such as "482 915".
@@ -96,7 +106,7 @@ final class PairingRequests {
   private func scheduleExpiration() {
     expirationTask?.cancel()
     expirationTask = nil
-    guard let soonest = waiting.map(\.confirm.expiresAt).min() else { return }
+    guard let soonest = waiting.map(\.endsAt).min() else { return }
     let delay = max(0, soonest / 1000 - Date.now.timeIntervalSince1970)
     expirationTask = Task { [weak self] in
       if delay > 0 {
@@ -236,12 +246,12 @@ final class PairingRequests {
 
   /// Requests past their time end on the computer too, which the first of them says.
   func expire(now: Date = .now) {
-    let ended = waiting.filter { $0.confirm.expiresAt / 1000 <= now.timeIntervalSince1970 }
+    let ended = waiting.filter { $0.endsAt / 1000 <= now.timeIntervalSince1970 }
     guard let first = ended.first else {
       scheduleExpiration()
       return
     }
-    waiting.removeAll { $0.confirm.expiresAt / 1000 <= now.timeIntervalSince1970 }
+    waiting.removeAll { $0.endsAt / 1000 <= now.timeIntervalSince1970 }
     for request in ended {
       let key = Self.key(request)
       answered.removeValue(forKey: key)
@@ -270,7 +280,7 @@ final class PairingRequests {
     let message =
       joined.count == 1
       ? String(localized: "\(device.name) joined \(host.displayName)")
-      : String(localized: "\(device.name) joined ^[\(joined.count) computer](inflect: true)")
+      : String(counted: "\(device.name) joined ^[\(joined.count) computer](inflect: true)")
     offerRemove(message, joined)
   }
 
@@ -306,7 +316,7 @@ final class PairingRequests {
     Task {
       let reason =
         place.map { String(localized: "Remove \(name) from \($0)") }
-        ?? String(localized: "Remove \(name) from ^[\(joined.count) computer](inflect: true)")
+        ?? String(counted: "Remove \(name) from ^[\(joined.count) computer](inflect: true)")
       switch await AppLock.confirm(reason: reason) {
       case .confirmed: break
       case .cancelled: return
@@ -324,7 +334,7 @@ final class PairingRequests {
       if let failure { return note(failure) }
       note(
         place.map { String(localized: "Removed \(name) from \($0)") }
-          ?? String(localized: "Removed \(name) from ^[\(joined.count) computer](inflect: true)"))
+          ?? String(counted: "Removed \(name) from ^[\(joined.count) computer](inflect: true)"))
     }
   }
 

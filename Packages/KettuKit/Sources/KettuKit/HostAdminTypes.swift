@@ -16,6 +16,39 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var lightModel: LightModel?
     /// The agent new sessions start with by default; nil asks each time.
     public var defaultAgent: String?
+    // Nil from hosts older than each.
+    /// A session waiting on a full plan window goes on by itself once it resets.
+    public var continueAfterLimit: Bool?
+    /// A session whose account ran out goes on with another account of the same agent.
+    public var autoSwitchAccountOnLimit: Bool?
+    /// Agents ask before anything that is not only reading.
+    public var strictPermissions: Bool?
+    /// Agents may type passwords and codes, each time after asking.
+    public var agentPasswords: Bool?
+  }
+
+  /// How many sessions agents start themselves run, report back and stay unarchived at once; nil
+  /// for no limit.
+  public struct StartedSessions: Codable, Hashable, Sendable {
+    public var working: Int?
+    public var reports: Int?
+    public var unarchived: Int?
+
+    public static let limits = 1...100
+  }
+
+  /// How one agent reaches the network, when not as the rest of the host does.
+  public struct AgentProxy: Codable, Hashable, Sendable {
+    /// `follow`, `direct` or `custom`.
+    public var mode: String
+    public var url: String?
+    public var noProxy: String?
+
+    public init(mode: String, url: String? = nil, noProxy: String? = nil) {
+      self.mode = mode
+      self.url = url
+      self.noProxy = noProxy
+    }
   }
 
   /// `small`: a small model of the task's agent, else the session's; `session`: the session's
@@ -91,6 +124,13 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var backgroundFetch: Bool
     /// Where sessions' worktrees go; nil puts them beside each project.
     public var worktreeRoot: String?
+    /// Where new sessions work: `local`, `worktree` or `remember`; nil from older hosts.
+    public var newSessionWorkspace: String?
+    /// How many failures in a row stop AutoFix; nil from older hosts.
+    public var autoFixMaxFailures: Int?
+
+    public static let workspaces = ["local", "worktree", "remember"]
+    public static let autoFixFailures = 1...20
   }
 
   public struct Mcp: Codable, Hashable, Sendable {
@@ -105,6 +145,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
   public struct Updates: Codable, Hashable, Sendable {
     /// `download`, `restart`, `notify` or `off`.
     public var automatic: String
+    /// `stable` or `beta`; nil from hosts with one channel.
+    public var channel: String?
   }
 
   public struct Usage: Codable, Hashable, Sendable {
@@ -130,6 +172,18 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.port = port
         self.addresses = addresses
         self.web = web
+      }
+
+      private enum CodingKeys: String, CodingKey {
+        case enabled, port, addresses, web
+      }
+
+      public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        port = try c.decodeIfPresent(Int.self, forKey: .port)
+        addresses = try c.decodeIfPresent([DirectAddress].self, forKey: .addresses) ?? []
+        web = try c.decodeIfPresent(Bool.self, forKey: .web)
       }
     }
 
@@ -282,6 +336,12 @@ public struct HostSettings: Codable, Hashable, Sendable {
   public var idleSessions: IdleSessions?
   /// Nil from hosts without Workflows.
   public var workflow: Workflow?
+  // Nil from hosts older than each.
+  /// The agents in the order the owner set; the rest follow in the host's own.
+  public var agentOrder: [String]?
+  /// The agents that reach the network their own way.
+  public var agentProxies: [String: AgentProxy]?
+  public var startedSessions: StartedSessions?
   /// Read-only cloud availability reported by the host; absent from older hosts, which are treated as on.
   public var cloud: Cloud?
   /// Read-only computer use settings reported by the host; absent from older hosts and from hosts
@@ -356,14 +416,18 @@ public struct HostSettings: Codable, Hashable, Sendable {
 
     /// Whole hours remaining while detailed records are on, rounded up; nil when off.
     public func verboseHoursLeft(at nowMs: Double) -> Int? {
-      guard let verboseUntil, verboseUntil.isFinite, verboseUntil > nowMs else { return nil }
-      return max(1, Int(ceil((verboseUntil - nowMs) / (60 * 60 * 1000))))
+      guard let verboseUntil, verboseUntil.isFinite, nowMs.isFinite, verboseUntil > nowMs else { return nil }
+      let hours = ceil((verboseUntil - nowMs) / (60 * 60 * 1000))
+      guard let whole = GeometrySafety.finiteInt(hours) else { return nil }
+      return max(1, whole)
     }
   }
 
   public struct Workflow: Codable, Hashable, Sendable {
     /// How many step sessions work at once across the host's tasks.
     public var maxWorkingSteps: Int
+    /// Model ids the owner typed in, by agent, beside the ones each agent lists.
+    public var customModels: [String: [String]]?
 
     public static let workingStepLimits = Array(1...12)
   }
@@ -478,6 +542,38 @@ public struct HostSettingsPatch: Hashable, Sendable {
     return next
   }
 
+  public func continueAfterLimit(_ on: Bool) -> Self { setting("general", ["continueAfterLimit": .bool(on)]) }
+  public func autoSwitchAccountOnLimit(_ on: Bool) -> Self {
+    setting("general", ["autoSwitchAccountOnLimit": .bool(on)])
+  }
+  public func strictPermissions(_ on: Bool) -> Self { setting("general", ["strictPermissions": .bool(on)]) }
+  public func agentPasswords(_ on: Bool) -> Self { setting("general", ["agentPasswords": .bool(on)]) }
+  /// The order the agents show in, replaced whole; the rest follow in the host's own.
+  public func agentOrder(_ ids: [String]) -> Self {
+    replacing("agentOrder", .array(ids.map(JSONValue.string)))
+  }
+  /// Nil has the agent follow the host's proxy again.
+  public func agentProxy(_ agentId: String, _ proxy: HostSettings.AgentProxy?) -> Self {
+    setting("agentProxies", [agentId: proxy.flatMap { try? JSONValue(encoding: $0) } ?? .null])
+  }
+  /// How many sessions agents start themselves work at once; nil for no limit.
+  public func startedWorking(_ count: Int?) -> Self {
+    setting("startedSessions", ["working": count.map(JSONValue.int) ?? .null])
+  }
+  /// Every agent's typed-in model ids, replaced whole.
+  public func customModels(_ ids: [String: [String]]) -> Self {
+    setting("workflow", ["customModels": .object(ids.mapValues { .array($0.map(JSONValue.string)) })])
+  }
+  public func newSessionWorkspace(_ mode: String) -> Self {
+    setting("git", ["newSessionWorkspace": .string(mode)])
+  }
+  public func autoFixMaxFailures(_ count: Int) -> Self { setting("git", ["autoFixMaxFailures": .int(count)]) }
+  public func computerUse(_ on: Bool) -> Self { setting("computerUse", ["enabled": .bool(on)]) }
+  public func computerPauseOnUse(_ on: Bool) -> Self { setting("computerUse", ["pauseOnUse": .bool(on)]) }
+  /// The apps agents may use without asking, replaced whole.
+  public func computerApps(_ apps: [HostSettings.ComputerUse.App]) -> Self {
+    setting("computerUse", ["allowedApps": (try? JSONValue(encoding: apps)) ?? .array([])])
+  }
   public func sessionTitles(_ on: Bool) -> Self { setting("general", ["sessionTitles": .bool(on)]) }
   public func promptSuggestions(_ on: Bool) -> Self { setting("general", ["promptSuggestions": .bool(on)]) }
   /// Replaced whole. Hosts before 0.1.13 refuse the key.
@@ -510,6 +606,7 @@ public struct HostSettingsPatch: Hashable, Sendable {
   }
   public func usageFromComputer(_ on: Bool) -> Self { setting("usage", ["fromComputer": .bool(on)]) }
   public func automaticUpdates(_ mode: String) -> Self { setting("updates", ["automatic": .string(mode)]) }
+  public func updateChannel(_ channel: String) -> Self { setting("updates", ["channel": .string(channel)]) }
   public func allowUserForwards(_ on: Bool) -> Self { setting("remote", ["allowUserForwards": .bool(on)]) }
   public func allowLanForwards(_ on: Bool) -> Self { setting("remote", ["allowLanForwards": .bool(on)]) }
   public func inboxRequireConfirm(_ on: Bool) -> Self { setting("remote", ["inbox": ["requireConfirm": .bool(on)]]) }
@@ -721,7 +818,7 @@ public struct RelayRegionStatus: Hashable, Sendable, Identifiable {
           if let label = val.stringValue, !label.isEmpty { localizedNames[locale] = label }
         }
       }
-      let rtt = item["rtt"]?.numberValue.map { Int($0.rounded()) }
+      let rtt = item["rtt"]?.numberValue.flatMap { GeometrySafety.finiteInt($0, rounding: .toNearestOrAwayFromZero) }
       let group = item["group"]?.stringValue.flatMap(RelayGroup.init(rawValue:))
       return RelayRegionStatus(
         id: id,
@@ -789,7 +886,7 @@ public struct OwnRelayReport: Hashable, Sendable {
     enabled = json["enabled"]?.boolValue ?? true
     pinned = json["pinned"]?.boolValue ?? false
     version = json["version"]?.stringValue
-    rtt = json["rtt"]?.numberValue.map { Int($0.rounded()) }
+    rtt = json["rtt"]?.numberValue.flatMap { GeometrySafety.finiteInt($0, rounding: .toNearestOrAwayFromZero) }
     web = json["web"]?.boolValue ?? false
     keyEnd = json["keyEnd"]?.stringValue
     if let conn = json["connection"], let state = conn["state"]?.stringValue {
@@ -1144,6 +1241,9 @@ public struct DiscoveryConfirm: Hashable, Sendable {
   /// Unix milliseconds.
   public var startedAt: Double
   public var expiresAt: Double
+  /// How long it had left when the host sent it, for a reader whose clock is not the host's; nil
+  /// from a host that does not say.
+  public var remainingMs: Double?
   /// The asking device's user confirmed the code; Add waits for it.
   public var deviceConfirmed: Bool
   /// The exchange's hash and nonces, from which a group's code is worked out; nil from a host
@@ -1153,16 +1253,24 @@ public struct DiscoveryConfirm: Hashable, Sendable {
   public var group: PairGroup?
 
   public init(
-    device: PairingRequest, code: String, startedAt: Double, expiresAt: Double, deviceConfirmed: Bool,
-    transcript: DiscoveryTranscript? = nil, group: PairGroup? = nil
+    device: PairingRequest, code: String, startedAt: Double, expiresAt: Double, remainingMs: Double? = nil,
+    deviceConfirmed: Bool, transcript: DiscoveryTranscript? = nil, group: PairGroup? = nil
   ) {
     self.device = device
     self.code = code
     self.startedAt = startedAt
     self.expiresAt = expiresAt
+    self.remainingMs = remainingMs
     self.deviceConfirmed = deviceConfirmed
     self.transcript = transcript
     self.group = group
+  }
+
+  /// When it ends on this device's clock, in milliseconds, for a request that came at `arrived`:
+  /// from the time it had left, or by the host's own time when the host does not say.
+  public func endsAt(arrived: Date) -> Double {
+    guard let remainingMs else { return expiresAt }
+    return arrived.timeIntervalSince1970 * 1000 + min(remainingMs, max(0, expiresAt - startedAt))
   }
 
   init?(json: JSONValue) {
@@ -1172,6 +1280,7 @@ public struct DiscoveryConfirm: Hashable, Sendable {
     else { return nil }
     self.init(
       device: device, code: code, startedAt: startedAt, expiresAt: expiresAt,
+      remainingMs: json["remainingMs"]?.numberValue.flatMap { $0 >= 0 ? $0 : nil },
       deviceConfirmed: json["deviceConfirmed"]?.boolValue ?? false,
       transcript: DiscoveryTranscript(json: json["transcript"]),
       group: json["group"].flatMap { PairGroup(json: $0) })
@@ -1249,13 +1358,18 @@ public struct HostDetails: Codable, Hashable, Sendable {
   public var configSync: Bool?
   /// Supports managed SSH Vault (`sshVault.*`, `ssh.*`); absent from older hosts.
   public var sshVault: Bool?
+  /// Measuring and clearing Kettu's own files (`storage.*`); absent from older hosts.
+  public var storage: Bool?
+  /// Finding and bringing in sessions across the whole host (`sessions.discoverImportable`,
+  /// `sessions.importBatch`); absent from older hosts.
+  public var sessionImportV2: Bool?
 
   public init(
     name: String, version: String, system: String, sharing: Bool, updates: Bool, remoteUpdateFlow: Bool? = nil,
     remoteSwitch: Bool, remoteReset: Bool, ownRelay: Bool? = nil, dualRelay: Bool? = nil,
     multiRelay: Bool? = nil, relayMeasure: Bool? = nil, drives: Bool? = nil, computerUse: Bool? = nil,
     logsPath: String? = nil, diagnostics: Bool? = nil, remoteDataControl: Bool? = nil,
-    configSync: Bool? = nil, sshVault: Bool? = nil
+    configSync: Bool? = nil, sshVault: Bool? = nil, storage: Bool? = nil, sessionImportV2: Bool? = nil
   ) {
     self.name = name
     self.version = version
@@ -1276,6 +1390,39 @@ public struct HostDetails: Codable, Hashable, Sendable {
     self.remoteDataControl = remoteDataControl
     self.configSync = configSync
     self.sshVault = sshVault
+    self.storage = storage
+    self.sessionImportV2 = sessionImportV2
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case name, version, system, sharing, updates, remoteUpdateFlow, remoteSwitch, remoteReset
+    case ownRelay, dualRelay, multiRelay, relayMeasure, drives, computerUse, logsPath, diagnostics
+    case remoteDataControl, configSync, sshVault, storage, sessionImportV2
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    name = try c.decode(String.self, forKey: .name)
+    version = try c.decode(String.self, forKey: .version)
+    system = try c.decode(String.self, forKey: .system)
+    sharing = try c.decodeIfPresent(Bool.self, forKey: .sharing) ?? false
+    updates = try c.decodeIfPresent(Bool.self, forKey: .updates) ?? false
+    remoteUpdateFlow = try c.decodeIfPresent(Bool.self, forKey: .remoteUpdateFlow)
+    remoteSwitch = try c.decodeIfPresent(Bool.self, forKey: .remoteSwitch) ?? false
+    remoteReset = try c.decodeIfPresent(Bool.self, forKey: .remoteReset) ?? false
+    ownRelay = try c.decodeIfPresent(Bool.self, forKey: .ownRelay)
+    dualRelay = try c.decodeIfPresent(Bool.self, forKey: .dualRelay)
+    multiRelay = try c.decodeIfPresent(Bool.self, forKey: .multiRelay)
+    relayMeasure = try c.decodeIfPresent(Bool.self, forKey: .relayMeasure)
+    drives = try c.decodeIfPresent(Bool.self, forKey: .drives)
+    computerUse = try c.decodeIfPresent(Bool.self, forKey: .computerUse)
+    logsPath = try c.decodeIfPresent(String.self, forKey: .logsPath)
+    diagnostics = try c.decodeIfPresent(Bool.self, forKey: .diagnostics)
+    remoteDataControl = try c.decodeIfPresent(Bool.self, forKey: .remoteDataControl)
+    configSync = try c.decodeIfPresent(Bool.self, forKey: .configSync)
+    sshVault = try c.decodeIfPresent(Bool.self, forKey: .sshVault)
+    storage = try c.decodeIfPresent(Bool.self, forKey: .storage)
+    sessionImportV2 = try c.decodeIfPresent(Bool.self, forKey: .sessionImportV2)
   }
 }
 

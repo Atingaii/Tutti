@@ -12,6 +12,12 @@ struct TaskDeliverableRows: View {
   var block = false
   let openDocument: (_ artifactId: String, _ version: Int) -> Void
   @Environment(\.openURL) private var openURL
+  /// The file whose sheet is open.
+  @State private var openedFile: DeliveredPath?
+
+  private struct DeliveredPath: Identifiable {
+    let id: String
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -28,6 +34,7 @@ struct TaskDeliverableRows: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    .sheet(item: $openedFile) { DeliveredFileSheet(host: host, path: $0.id) }
     .task(id: deliverables) {
       for case .pullRequest(let url) in deliverables {
         if let reference = URL(string: url).flatMap(GitHubReference.init(link:)) { host.references.read(reference) }
@@ -77,11 +84,16 @@ struct TaskDeliverableRows: View {
       .buttonStyle(.plain)
     case .file(let title, let detail, let path):
       let display = TaskDeliverableDisplay.file(title: title, detail: detail, path: path)
-      TaskDeliveredRow(
-        icon: .file, color: Palette.iconInk, line: line(first: first), block: block, subtitle: display.subtitle
-      ) {
-        Text(verbatim: display.title).fontWeight(.medium)
+      Button {
+        openedFile = DeliveredPath(id: path)
+      } label: {
+        TaskDeliveredRow(
+          icon: .file, color: Palette.iconInk, line: line(first: first), block: block, subtitle: display.subtitle
+        ) {
+          Text(verbatim: display.title).fontWeight(.medium)
+        }
       }
+      .buttonStyle(.plain)
     case .link(let title, let detail, let url):
       let display = TaskDeliverableDisplay.link(title: title, detail: detail, url: url)
       Button {
@@ -164,7 +176,8 @@ private struct TaskDeliveredRow<Title: View, End: View>: View {
     }
     .padding(.vertical, block ? 9 : 11)
     .frame(maxWidth: .infinity, minHeight: block ? 40 : 46, alignment: .leading)
-    .contentShape(Rectangle())
+    // The block's 40 point rows still take a 44 point touch.
+    .contentShape(Rectangle().inset(by: block ? -2 : 0))
     .overlay(alignment: .top) {
       if let line {
         Rectangle().fill(line).frame(height: 0.5).padding(.leading, block ? 0 : iconWidth + spacing)

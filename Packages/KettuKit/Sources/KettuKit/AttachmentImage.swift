@@ -26,19 +26,87 @@ public enum AttachmentLimits {
 /// A file from the device sent as bytes: text goes as text, anything else as a file the host
 /// keeps and gives the agent a link to.
 public enum AttachmentFile {
+  public enum ReadFailure: Error, Hashable, Sendable {
+    /// File exceeds the host upload limit (`ByteStreams.maxUpload`).
+    case tooLarge
+  }
+
   /// The types besides `text/*` the hosts take as text.
   static let textTypes: Set<String> = [
     "application/json", "application/xml", "application/yaml", "application/toml", "application/sql",
   ]
 
+  /// MIME fallbacks for common video/audio container extensions that `UTType` may not resolve.
+  private static let mediaExtensionMimeTypes: [String: String] = [
+    "mp4": "video/mp4",
+    "m4v": "video/x-m4v",
+    "mov": "video/quicktime",
+    "webm": "video/webm",
+    "mkv": "video/x-matroska",
+    "ogv": "video/ogg",
+    "avi": "video/avi",
+    "3gp": "video/3gpp",
+  ]
+
+  /// Returns the regular file's byte size on disk (following symlinks), or `nil` if unavailable.
+  public static func fileSize(at url: URL) -> Int64? {
+    let resolved = url.resolvingSymlinksInPath()
+    if let size = try? resolved.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+      return Int64(size)
+    }
+    if let attrs = try? FileManager.default.attributesOfItem(atPath: resolved.path),
+      let size = (attrs[.size] as? NSNumber)?.int64Value
+    {
+      return size
+    }
+    return nil
+  }
+
+  /// Reads a file's bytes up to `maxBytes`, pre-checking its size on disk and capping the in-memory
+  /// read so oversized files (such as large videos) fail with `.tooLarge` without exhausting RAM.
+  public static func readBoundedBytes(at url: URL, maxBytes: Int = ByteStreams.maxUpload) throws -> Data {
+    let limit = max(0, maxBytes)
+    let resolved = url.resolvingSymlinksInPath()
+    let knownSize = fileSize(at: resolved)
+    if let knownSize, knownSize > Int64(limit) {
+      throw ReadFailure.tooLarge
+    }
+
+    let handle = try FileHandle(forReadingFrom: resolved)
+    defer { try? handle.close() }
+
+    var data = Data()
+    if let knownSize, knownSize > 0, knownSize <= Int64(limit) {
+      data.reserveCapacity(Int(knownSize))
+    }
+
+    let chunkSize = 256 * 1024
+    while true {
+      let remainingToExceed = (limit - data.count) + 1
+      let toRead = min(chunkSize, remainingToExceed)
+      guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else {
+        break
+      }
+      data.append(chunk)
+      if data.count > limit {
+        throw ReadFailure.tooLarge
+      }
+    }
+    return data
+  }
+
   /// 根据文件字节与文件名推导上传 MIME：
   /// 超过内联阈值（256 KB）的大文件由主机端直接作为文件链接发送，无需整块解码为 UTF-8 字符串，直接保留扩展名 MIME。
   public static func mimeType(_ data: Data, name: String) -> String {
-    let named = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType
+    let ext = (name as NSString).pathExtension.lowercased()
+    let named = UTType(filenameExtension: ext)?.preferredMIMEType ?? mediaExtensionMimeTypes[ext]
     if data.count > AttachmentLimits.embedBytes {
       return named ?? "application/octet-stream"
     }
     let isText = { (type: String) in type.hasPrefix("text/") || textTypes.contains(type) }
+    if let named, !isText(named), named.hasPrefix("video/") || named.hasPrefix("audio/") {
+      return named
+    }
     if !data.contains(0), String(validating: data, as: UTF8.self) != nil {
       return named.flatMap { isText($0) ? $0 : nil } ?? "text/plain"
     }

@@ -98,6 +98,8 @@ public struct SshCredentialMeta: Codable, Hashable, Sendable, Identifiable {
 public struct SshVaultServer: Codable, Hashable, Sendable, Identifiable {
   public var id: String
   public var alias: String
+  /// What the owner calls it; nil shows the alias.
+  public var name: String?
   public var host: String
   public var port: Int
   public var username: String
@@ -107,8 +109,15 @@ public struct SshVaultServer: Codable, Hashable, Sendable, Identifiable {
   public var jumpServerId: String?
   public var credentialId: String?
   public var hostKey: SshHostKey?
+  /// What the host's last check of it found.
+  public var lastCheck: SshServerCheck?
+  /// `ssh_config` when it signs in the way the host's own SSH does.
+  public var signIn: String?
   public var updatedAt: Double
   public var deletedAt: Double?
+
+  /// Its name, or its alias without one.
+  public var title: String { name.flatMap { $0.isEmpty ? nil : $0 } ?? alias }
 
   public var endpoint: String {
     port == 22 ? "\(username)@\(host)" : "\(username)@\(host):\(port)"
@@ -137,7 +146,7 @@ public struct SshVaultServer: Codable, Hashable, Sendable, Identifiable {
 
   private enum CodingKeys: String, CodingKey {
     case id, alias, host, port, username, groups, tier, note
-    case jumpServerId, credentialId, hostKey, updatedAt, deletedAt
+    case jumpServerId, credentialId, hostKey, updatedAt, deletedAt, name, lastCheck, signIn
   }
 
   public init(from decoder: any Decoder) throws {
@@ -153,8 +162,56 @@ public struct SshVaultServer: Codable, Hashable, Sendable, Identifiable {
     jumpServerId = try c.decodeIfPresent(String.self, forKey: .jumpServerId)
     credentialId = try c.decodeIfPresent(String.self, forKey: .credentialId)
     hostKey = try c.decodeIfPresent(SshHostKey.self, forKey: .hostKey)
+    name = try c.decodeIfPresent(String.self, forKey: .name)
+    lastCheck = try? c.decodeIfPresent(SshServerCheck.self, forKey: .lastCheck)
+    signIn = try c.decodeIfPresent(String.self, forKey: .signIn)
     updatedAt = try c.decodeIfPresent(Double.self, forKey: .updatedAt) ?? 0
     deletedAt = try c.decodeIfPresent(Double.self, forKey: .deletedAt)
+  }
+}
+
+/// How a server answered the last time the host tried it.
+public struct SshServerCheck: Codable, Hashable, Sendable {
+  public struct Key: Codable, Hashable, Sendable {
+    public var algorithm: String
+    public var fingerprint: String
+  }
+
+  /// `ready`, `signin_failed`, `new_host_key`, `host_key_changed`, `unreachable` or `git_only`.
+  public var status: String
+  /// Unix milliseconds.
+  public var checkedAt: Double
+  public var latencyMs: Double?
+  public var error: String?
+  public var offeredKey: Key?
+  public var expectedKey: Key?
+}
+
+/// A host the computer's own SSH configuration names, which can join the servers.
+public struct SshConfigCandidate: Hashable, Sendable, Identifiable {
+  public var alias: String
+  public var host: String
+  public var port: Int
+  public var username: String
+  public var jumpAlias: String?
+  /// It only serves Git, so agents have nothing to run on it.
+  public var gitOnly: Bool
+  public var alreadyAdded: Bool
+  /// The candidate as the host sent it, which it takes back whole.
+  public var json: JSONValue
+
+  public var id: String { alias }
+
+  public init?(json: JSONValue) {
+    guard let alias = json["alias"]?.stringValue, !alias.isEmpty else { return nil }
+    self.alias = alias
+    host = json["host"]?.stringValue ?? alias
+    port = json["port"]?.intValue ?? 22
+    username = json["username"]?.stringValue ?? ""
+    jumpAlias = json["jumpAlias"]?.stringValue
+    gitOnly = json["gitOnly"]?.boolValue ?? false
+    alreadyAdded = json["alreadyAdded"]?.boolValue ?? false
+    self.json = json
   }
 }
 
@@ -209,12 +266,15 @@ public struct SshServerUpsertInput: Hashable, Sendable {
   public var note: String
   public var jumpServerId: String?
   public var credentialId: String?
+  /// What the owner calls it, when that differs from the alias; empty clears it.
+  public var name: String?
 
   public init(
     id: String? = nil, alias: String, host: String, port: Int = 22, username: String,
     groups: [String] = [], tier: SshServerTier = .standard, note: String = "",
-    jumpServerId: String? = nil, credentialId: String? = nil
+    jumpServerId: String? = nil, credentialId: String? = nil, name: String? = nil
   ) {
+    self.name = name
     self.id = id
     self.alias = alias
     self.host = host
@@ -240,6 +300,7 @@ public struct SshServerUpsertInput: Hashable, Sendable {
       "credentialId": credentialId.map(JSONValue.string) ?? .null,
     ]
     if let id { obj["id"] = .string(id) }
+    if let name { obj["name"] = name.isEmpty ? .null : .string(name) }
     return .object(obj)
   }
 }
@@ -295,11 +356,22 @@ public struct SshTrustHostKeyEntry: Codable, Hashable, Sendable {
   public var serverId: String
   public var algorithm: String
   public var fingerprint: String
+  // A server that signs in as the host's own SSH does needs the key itself.
+  public var publicKeyBase64: String?
+  public var hostPattern: String?
+  /// It takes the place of the key trusted before.
+  public var replace: Bool?
 
-  public init(serverId: String, algorithm: String, fingerprint: String) {
+  public init(
+    serverId: String, algorithm: String, fingerprint: String, publicKeyBase64: String? = nil,
+    hostPattern: String? = nil, replace: Bool? = nil
+  ) {
     self.serverId = serverId
     self.algorithm = algorithm
     self.fingerprint = fingerprint
+    self.publicKeyBase64 = publicKeyBase64
+    self.hostPattern = hostPattern
+    self.replace = replace
   }
 }
 
@@ -404,6 +476,9 @@ public enum SshProbeStatus: String, Codable, Hashable, Sendable {
   case verified
   case newFingerprint = "new_fingerprint"
   case mismatch
+  case authFailed = "auth_failed"
+  case gitOnly = "git_only"
+  case unreachable
   case error
 
   public init(from decoder: any Decoder) throws {
@@ -426,6 +501,8 @@ public struct SshProbeResult: Codable, Hashable, Sendable, Identifiable {
   public var expectedFingerprint: String?
   public var latencyMs: Int?
   public var error: String?
+  public var publicKeyBase64: String?
+  public var hostPattern: String?
 
   public var id: String { serverId }
 
@@ -453,6 +530,7 @@ public struct SshProbeResult: Codable, Hashable, Sendable, Identifiable {
   private enum CodingKeys: String, CodingKey {
     case serverId, alias, host, port, username, jumpAlias, status
     case algorithm, fingerprint, expectedAlgorithm, expectedFingerprint, latencyMs, error
+    case publicKeyBase64, hostPattern
   }
 
   public init(from decoder: any Decoder) throws {
@@ -474,6 +552,8 @@ public struct SshProbeResult: Codable, Hashable, Sendable, Identifiable {
       latencyMs = try c.decodeIfPresent(Int.self, forKey: .latencyMs)
     }
     error = try c.decodeIfPresent(String.self, forKey: .error)
+    publicKeyBase64 = try c.decodeIfPresent(String.self, forKey: .publicKeyBase64)
+    hostPattern = try c.decodeIfPresent(String.self, forKey: .hostPattern)
   }
 }
 

@@ -146,7 +146,7 @@ public struct PushOpener: Sendable {
       recordFailure("aead-fail")
       return nil
     }
-    guard let json = try? JSONDecoder().decode(JSONValue.self, from: opened.body) else {
+    guard let json = try? JSONValue(parsing: opened.body) else {
       Logger.push.error("PushOpener failed: decrypted payload is not valid JSON")
       recordFailure("bad-json")
       return nil

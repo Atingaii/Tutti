@@ -20,37 +20,39 @@ struct ComposerArea: View {
   var compactHeight: Bool = false
   @State private var focused = false
   @State private var highlighted = 0
+  @State private var slashPopover = SlashPopoverState()
+  @State private var completedSlash: CompletedSlash?
   @State private var choosingPhotos = false
   @State private var takingPhoto = false
   @State private var choosingFiles = false
   @State private var attachDialogOpen = false
-  @State private var card: ComposerCard?
-  /// Model & agent picker bottom sheet state (`g3-session/model.html`).
+  /// The drawer of agents and models.
   @State private var modelSheetOpen = false
   @State private var queueOpen = false
-  @State private var area: CGRect = .zero
   /// Stable global top Y of `ComposerTray` so expanding/collapsing the queue above it never
   /// feeds back into its own height calculation.
   @State private var trayTop: CGFloat = 0
-  @State private var controlTop: CGFloat = 0
   @State private var caret = 0
   @State private var moveCaret: Int?
   @State private var files = MentionFiles()
   @State private var pluginMentions = PluginMentionSearch()
   @State private var history: InputHistory?
-  /// The expired cache's pop was closed, or the message it warned about went.
-  @State private var cachePopDismissed = false
-  /// When enabled from the expired-cache pop, compacts the conversation before sending the draft.
-  @State private var summarizeBeforeSend = false
-  @State private var historyOpen = false
-  /// The model button's press that slides onto a row of the model menu.
-  @State private var slide = ModelSlide()
+  /// The prompt cache once it has run out, which brings its notice while a message is being written.
+  @State private var expiredCache: CacheExpiry?
+  /// When the cache was last written that the expiry notice was closed for, so it stays closed until
+  /// the next one expires, and the drop its own notice was closed for.
+  @State private var closedExpiryNotice: Double?
+  @State private var closedDropNotice: Double?
+  /// The draft and caret `esc` closed the slash or mention list at, which stays closed until either moves.
+  @State private var dismissedList: SlashTriggerInput?
   @AppStorage(RunningSendMode.storageKey) private var runningSendMode = RunningSendMode.queue
   @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
+  @AppStorage(ComposerPreferences.cacheExpiryNoticeKey) private var tellsExpiredCache = true
+  @AppStorage(ComposerPreferences.cacheDropNoticeKey) private var tellsCacheDrop = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.menuSafeTop) private var menuSafeTop
 
   private var running: Bool { session.isActivelyRunning }
+  private var displayedQueue: [QueuedPrompt] { model.displayedQueue(for: session.queue) }
   private var steersByDefault: Bool {
     runningSendMode.effectiveMode(supportsSteering: model.supportsSteering) == .steer
   }
@@ -74,14 +76,19 @@ struct ComposerArea: View {
     return model.host.bot(botId)
   }
 
-  /// Active background `bot_work` request rendered as a single-line live strip above the composer tray.
-  private var activeBotWorkRequest: BotRequest? {
-    if let req = botContext?.activeWorkRequest { return req }
-    guard let bot = currentBot else { return nil }
-    return model.host.requests(forBot: bot.id)
-      .filter { $0.archivedAt == nil && ($0.status == .running || $0.status == .queued || $0.status == .received) }
-      .sorted { $0.updatedAt > $1.updatedAt }
-      .first
+  /// The Bot, when the words go to its account at another service.
+  private var externalBot: BotView? {
+    currentBot.flatMap { $0.isExternal ? $0 : nil }
+  }
+
+  /// Why nothing can be written to that account now.
+  private var externalLock: LocalizedStringResource? { externalBot?.externalLock }
+
+  /// The draft can go now.
+  private var canSend: Bool {
+    guard model.canSend else { return false }
+    guard let externalBot else { return true }
+    return externalBot.externalLock == nil && externalBot.externalRefusal(model.attachments) == nil
   }
 
   /// The agent the next message goes to: the one picked to take over, or the session's own.
@@ -97,22 +104,11 @@ struct ComposerArea: View {
       && model.host.isOfficialDisabled(for: agentId)
       && (switchingOtherAgent || !model.hasTurns)
   }
-  private var activeProviderName: String? {
-    activeProvider.map { view in
-      model.host.provider(id: view.providerId)?.name ?? view.providerId
-    }
-  }
-  private var activeProviderModelName: String? {
-    guard let activeProvider else { return nil }
-    let record = model.host.provider(id: activeProvider.providerId)
-    let entry = record?.models.first { $0.id == activeProvider.model }
-    return AgentProviderRouting.displayModelName(modelId: activeProvider.model, modelName: entry?.name)
-  }
 
   /// The options the controls show: the picked agent's as they will start, or the session's.
   private var options: [ConfigOption] {
     guard let picked = model.switchingTo, picked != session.agentId else { return model.config }
-    return model.host.agentOptions.first { $0.agentId == picked }?.startConfig(picks: model.switchOptions) ?? []
+    return model.host.startOptions(of: picked, picks: model.switchOptions, provider: activeProvider)
   }
 
   private func setOption(_ id: String, _ value: ConfigValue) {
@@ -123,9 +119,12 @@ struct ComposerArea: View {
     }
   }
 
-  /// The permission request a typed reply answers: it is denied with the words as what to do instead.
+  /// The permission request a typed reply answers: it is denied with the words as what to do
+  /// instead. An external Bot's service takes no words with an answer, so there they are a message.
   private var waiting: ToolEntry? {
-    if case .permission(let tool) = model.dockRequest { tool } else { nil }
+    guard externalBot == nil else { return nil }
+    if case .permission(let tool) = model.dockRequest { return tool }
+    return nil
   }
 
   /// The draft's GitHub links, with the reference each names.
@@ -141,32 +140,34 @@ struct ComposerArea: View {
     for (link, reference) in draftReferences {
       if let title = model.host.references.found[reference.url]?.title { titles[link] = title }
     }
+    for token in SessionMentionDraft.tokens(in: model.draft) {
+      titles[token] = model.host.summary(String(token.dropFirst("@session:".count)))?.shownTitle
+    }
     return titles
   }
 
   /// The agent's commands with Kettu's, those of plugins and of the user's own folder.
   private var commands: [SlashCommand] {
-    session.commands.merged(withKettu: HostPlugins.of(model.host).commands)
+    guard externalBot == nil else { return [] }
+    return session.commands.merged(withKettu: HostPlugins.of(model.host).commands)
   }
 
-  /// The command the draft starts with, drawn in blue like the desktop's.
-  private var leadingCommand: [String] {
-    guard model.draft.hasPrefix("/") else { return [] }
-    let word = String(model.draft.dropFirst().prefix { !$0.isWhitespace })
-    return commands.contains { $0.name == word } && model.draft.count > word.count + 1 ? ["/" + word] : []
+  /// Active `/word` slash completion query at the caret while focused.
+  private var activeSlash: SlashQuery? {
+    guard focused, !commands.isEmpty, !isListDismissed else { return nil }
+    return SlashQuery.nextPopoverState(
+      from: slashPopover,
+      text: model.draft,
+      caret: caret,
+      commands: commands,
+      completed: completedSlash
+    ).slash
   }
 
-  /// Commands matching a draft that is only a slash and part of a name, prefix matches first.
+  /// Commands matching the active slash word at the caret, prefix matches first.
   private var slashMatches: [SlashCommand] {
-    let draft = model.draft
-    guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
-    let query = draft.dropFirst().lowercased()
-    let all = commands
-    let prefix = all.filter { $0.name.lowercased().hasPrefix(query) }
-    let inside = all.filter {
-      !$0.name.lowercased().hasPrefix(query) && $0.name.lowercased().contains(query)
-    }
-    return prefix + inside
+    guard let slash = activeSlash else { return [] }
+    return SlashQuery.matching(commands, query: slash.query)
   }
 
   /// Whether project files can be listed and attached via `@`.
@@ -176,8 +177,8 @@ struct ComposerArea: View {
 
   /// Whether the `@` mention picker can offer files, session browser tabs, terminals, devices, or plugins.
   private var canOpenMention: Bool {
-    guard model.host.state.isConnected else { return false }
-    return canMentionFiles
+    guard model.host.state.isConnected, externalBot == nil else { return false }
+    return canMentionFiles || session.origin == .user
       || !model.host.browserTabs.tabs(for: model.id).isEmpty
       || !SessionResource.of(model, matching: "").isEmpty
       || !HostPlugins.of(model.host).mentionSources.isEmpty
@@ -185,8 +186,22 @@ struct ComposerArea: View {
 
   /// The `@` word being typed, while files or session surfaces can be mentioned.
   private var mention: MentionQuery? {
-    guard focused, canOpenMention else { return nil }
+    guard focused, canOpenMention, !isListDismissed else { return nil }
     return MentionQuery.at(model.draft, caret: caret)
+  }
+
+  private var isListDismissed: Bool { dismissedList == SlashTriggerInput(text: model.draft, caret: caret) }
+
+  /// `esc` in the box puts away the list or the history first, so it does not stop the turn.
+  private func dismissForEscape() -> Bool {
+    if !slashMatches.isEmpty || mention != nil {
+      dismissedList = SlashTriggerInput(text: model.draft, caret: caret)
+    } else if history != nil {
+      leaveHistory()
+    } else {
+      return false
+    }
+    return true
   }
 
   /// The folder whose files the active `@` mention lists, or nil when no `@` file mention is open.
@@ -226,7 +241,7 @@ struct ComposerArea: View {
       if asked { openModelMenu() }
     }
     .onReceive(NotificationCenter.default.publisher(for: .kettuAddFiles)) { _ in
-      guard isActiveScreen, connected, model.attachments.canAttach else { return }
+      guard isActiveScreen, connected, externalBot == nil, model.attachments.canAttach else { return }
       choosingFiles = true
     }
     .onReceive(NotificationCenter.default.publisher(for: .kettuOpenAttachMenu)) { _ in
@@ -234,12 +249,12 @@ struct ComposerArea: View {
       attachDialogOpen = true
     }
     .confirmationDialog("Attach", isPresented: $attachDialogOpen, titleVisibility: .hidden) {
-      if model.attachments.canAttach {
+      if model.attachments.canAttach, externalLock == nil, externalBot?.external?.provider.abilities.images != false {
         Button("Photos") { choosingPhotos = true }
         if CameraPicker.isAvailable {
           Button("Take photo") { takingPhoto = true }
         }
-        Button("Choose files") { choosingFiles = true }
+        if externalBot == nil { Button("Choose files") { choosingFiles = true } }
       }
       if let mentionAction {
         Button("Mention", action: mentionAction)
@@ -258,13 +273,14 @@ struct ComposerArea: View {
   }
 
   private var stack: some View {
-    let matches = slashMatches
+    let slash = activeSlash
+    let matches = slash.map { SlashQuery.matching(commands, query: $0.query) } ?? []
     let mention = matches.isEmpty ? self.mention : nil
     return VStack(spacing: 0) {
-      if !matches.isEmpty {
+      if let slash, !matches.isEmpty {
         SlashMenu(
-          commands: matches, query: String(model.draft.dropFirst()), highlighted: min(highlighted, matches.count - 1),
-          agentId: agentId, pick: pick
+          commands: matches, query: slash.query, highlighted: min(highlighted, matches.count - 1),
+          agentId: agentId, pick: { pick($0, replacing: slash) }
         )
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
@@ -272,6 +288,7 @@ struct ComposerArea: View {
         let folder = canMentionFiles ? model.folder : nil
         let fileRows = folder.map { files.rows(mention.query, used: MentionFiles.used(in: model.entries, folder: $0)) }
         MentionList(
+          model: model, query: mention.query,
           rows: fileRows ?? [],
           loading: folder != nil && files.paths == nil,
           browserTabs: model.host.browserTabs.matching(mention.query, for: model.id),
@@ -279,6 +296,10 @@ struct ComposerArea: View {
           plugins: pluginMentions.groups
         ) {
           if let folder { pickMention($0, at: mention, in: folder) }
+        } write: { word in
+          let (text, at) = mention.replaced(in: model.draft, with: word)
+          model.draft = text
+          moveCaret = at
         } pickBrowserTab: { tab in
           let (text, at) = mention.replaced(in: model.draft, with: tab.mention)
           model.attachments.attachSurface(tab.ref, token: tab.mentionToken)
@@ -308,7 +329,7 @@ struct ComposerArea: View {
           .lineLimit(1)
           Spacer(minLength: 4)
           Button("Answer") {
-            withAnimation(.easeOut(duration: 0.22)) { model.replyingInstead = false }
+            withAnimation(.easeOut(duration: 0.22)) { model.returnToDock() }
           }
           .fontWeight(.medium)
           .foregroundStyle(Palette.control)
@@ -337,12 +358,12 @@ struct ComposerArea: View {
       } else if !running, let limit = RateLimitCard.resolve(model, session) {
         RateLimitCard(model: model, session: session, resolved: limit)
           .transition(.move(edge: .bottom).combined(with: .opacity))
-      } else if !session.queue.isEmpty {
+      } else if !displayedQueue.isEmpty {
         let canTuckUnderTray =
-          model.held.isEmpty && !(isBotMainComposer && activeBotWorkRequest != nil)
+          model.held.isEmpty && model.unconfirmed.isEmpty
         ComposerQueue(
           model: model,
-          queue: session.queue,
+          queue: displayedQueue,
           paused: session.queuePaused,
           running: running,
           open: $queueOpen,
@@ -352,19 +373,13 @@ struct ComposerArea: View {
         )
         .zIndex(0)
       }
-      if !model.held.isEmpty {
+      if let refusal = externalBot?.externalRefusal(model.attachments) { ComposerRefusal(words: refusal) }
+      if !model.held.isEmpty || !model.unconfirmed.isEmpty {
         HeldMessages(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
       }
-      if isBotMainComposer, let activeReq = activeBotWorkRequest {
-        BotLiveWorkStrip(request: activeReq) {
-          botContext?.onOpenActiveWork()
-        }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 7)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-      }
-      ComposerTray(dimmed: !connected && !reconnecting, folded: isKeyboardDocked) {
-        if historyOpen {
+      // An external Bot has no project, and its computer is under its name.
+      ComposerTray(dimmed: !connected && !reconnecting, folded: isKeyboardDocked || externalBot != nil) {
+        if model.historyOpen {
           HistoryList(
             project: isBotMainComposer
               ? (currentBot?.name ?? model.host.displayName)
@@ -375,16 +390,21 @@ struct ComposerArea: View {
               model.draft = text
               moveCaret = (text as NSString).length
               focused = true
-              historyOpen = false
+              model.historyOpen = false
             },
-            close: { historyOpen = false }
+            close: { model.historyOpen = false }
           )
         } else {
           field
         }
       } row: {
         trayRow
+      } state: {
+        if let cacheNotice {
+          cacheNoticeRow(cacheNotice).transition(.opacity)
+        }
       }
+      .typing(!model.historyOpen && (connected || reconnecting) && externalLock == nil ? $focused : nil)
       .onGeometryChange(for: CGFloat?.self) {
         let frame = $0.frame(in: .global)
         return GeometrySafety.isValidRect(frame) ? frame.minY : nil
@@ -394,12 +414,15 @@ struct ComposerArea: View {
       }
       .zIndex(1)
     }
-    .onChange(of: session.id) { queueOpen = false }
+    .onChange(of: session.id) {
+      queueOpen = false
+      slashPopover = SlashPopoverState()
+      completedSlash = nil
+    }
     .animation(.easeOut(duration: 0.22), value: model.switchingTo)
-    .animation(.easeOut(duration: 0.22), value: historyOpen)
+    .animation(.easeOut(duration: 0.22), value: model.historyOpen)
     .animation(.easeOut(duration: 0.22), value: session.computer)
     .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: session.rewound)
-    .animation(.easeOut(duration: 0.22), value: activeBotWorkRequest?.id)
     .task(id: mentionFolder) {
       guard let folder = mentionFolder else {
         files.forget()
@@ -434,61 +457,17 @@ struct ComposerArea: View {
       if let history, model.draft != history.text { self.history = nil }
       if history == nil { model.attachments.keepMentions(in: model.draft) }
     }
-    .overlay(alignment: .top) {
-      if cachePopShown {
-        CacheExpiredPop(
-          tokens: cacheSnapshot.cachedContextTokens,
-          estimate: cacheSnapshot.expiry?.estimate ?? false,
-          summarizeFirst: $summarizeBeforeSend
-        ) {
-          withAnimation(.easeOut(duration: 0.18)) { cachePopDismissed = true }
-        }
-        .alignmentGuide(.top) { $0[.bottom] + 8 }
-        .transition(.opacity.combined(with: .move(edge: .bottom)))
-      }
+    .onChange(of: SlashTriggerInput(text: model.draft, caret: caret)) { _, input in
+      syncSlashPopover(text: input.text, caret: input.caret)
     }
-    .animation(.easeOut(duration: 0.2), value: cachePopShown)
-    .onChange(of: session.usage?.cache) {
-      cachePopDismissed = false
-      summarizeBeforeSend = false
-    }
-    .coordinateSpace(.named(ComposerCard.space))
-    .onGeometryChange(for: CGRect.self) {
-      $0.frame(in: .global)
-    } action: { frame in
-      if GeometrySafety.rectChangedMeaningfully(from: area, to: frame) {
-        area = frame
-      }
-    }
-    .overlay(alignment: .bottom) { cardLayer }
-    .sheet(isPresented: $modelSheetOpen, onDismiss: { model.choosingAgent = false }) {
-      ComposerModelMenu(
-        model: model,
-        agentId: agentId,
-        options: options,
-        running: running,
-        activeProvider: activeProvider,
-        baseProvider: switchingOtherAgent ? activeProvider : model.baseProvider,
-        hasTurns: switchingOtherAgent ? false : model.hasTurns,
-        providers: model.host.providers,
-        agentProviders: model.host.agentProviders,
-        startsOnAgents: model.choosingAgent,
-        maxHeight: 640,
-        slide: slide,
-        sheetMode: true,
-        set: setOption,
-        pickProvider: { selection in model.selectProvider(selection) },
-        close: {
-          modelSheetOpen = false
-          model.choosingAgent = false
-        }
-      )
-      .equatable()
-      .presentationDetents([.medium, .large])
-      .presentationDragIndicator(.visible)
-      .kettuSheet()
-    }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: cacheNotice)
+    .task(id: CacheWait(expiry: cacheSnapshot.expiry, offset: model.host.clock.offset)) { await followCacheExpiry() }
     .keyboardAway(while: modelSheetOpen, focused: $focused)
+    .onChange(of: focused, initial: true) { model.composing = focused }
+    .onDisappear {
+      model.composing = false
+      model.historyOpen = false
+    }
   }
 
   // MARK: The card
@@ -514,18 +493,23 @@ struct ComposerArea: View {
         AttachmentTray(attachments: model.attachments, pasteAsText: insertAtCaret).padding(.horizontal, 8)
       }
       Group {
-        if connected || reconnecting {
+        if (connected || reconnecting) && externalLock == nil {
           // A hardware keyboard moves through the slash menu, picks with Return or Tab, and accepts
           // an empty-box next-message suggestion on Tab.
+          let slash = activeSlash
+          let matches = slash.map { SlashQuery.matching(commands, query: $0.query) } ?? []
           PlainTextEditor(
             placeholder: placeholder, text: $model.draft, lines: compactHeight ? 1...4 : 2...6, isFocused: $focused,
             onKey: { key in
-              let matches = slashMatches
-              if !matches.isEmpty {
+              if key == .keyboardEscape { return dismissForEscape() }
+              let currentSlash = activeSlash
+              let currentMatches = currentSlash.map { SlashQuery.matching(commands, query: $0.query) } ?? []
+              if !currentMatches.isEmpty {
                 switch key {
-                case .keyboardUpArrow: highlighted = max(0, min(highlighted, matches.count - 1) - 1)
-                case .keyboardDownArrow: highlighted = min(matches.count - 1, highlighted + 1)
-                case .keyboardReturnOrEnter, .keyboardTab: pick(matches[min(highlighted, matches.count - 1)])
+                case .keyboardUpArrow: highlighted = max(0, min(highlighted, currentMatches.count - 1) - 1)
+                case .keyboardDownArrow: highlighted = min(currentMatches.count - 1, highlighted + 1)
+                case .keyboardReturnOrEnter, .keyboardTab:
+                  pick(currentMatches[min(highlighted, currentMatches.count - 1)], replacing: currentSlash)
                 default: return false
                 }
                 return true
@@ -537,18 +521,21 @@ struct ComposerArea: View {
               return false
             },
             style: .callout,
-            references: leadingCommand, chips: model.attachments.mentionTokens,
+            references: SlashQuery.committedTokens(in: model.draft, commands: commands, active: slash),
+            chips: model.attachments.mentionTokens + SessionMentionDraft.tokens(in: model.draft),
             chipTitles: chipTitles,
-            tinted: slashMatches.isEmpty
+            tinted: matches.isEmpty
               ? mention.map { NSRange(location: $0.start, length: 1 + ($0.query as NSString).length) }
-              : NSRange(location: 0, length: (model.draft as NSString).length),
+              : slash?.range,
             caret: $caret, moveCaret: $moveCaret,
             onPaste: { text in
-              (text as NSString).length > Self.pastedTextChars && model.attachments.attachPastedText(text)
+              externalBot == nil && (text as NSString).length > Self.pastedTextChars
+                && model.attachments.attachPastedText(text)
             },
             returnToSend: returnToSend,
             canSubmit: canReturnSubmit,
-            onSubmit: submitFromReturn,
+            onSubmit: { submitFromReturn() },
+            onCommandSubmit: { submitFromReturn(now: true) },
             suggestion: activeSuggestion,
             onAcceptSuggestion: { acceptSuggestion(focus: focused) },
             onEditSuggestion: { acceptSuggestion(focus: true) },
@@ -558,7 +545,10 @@ struct ComposerArea: View {
               model.dismissSuggestion()
             }
           )
-          .onChange(of: model.draft) { highlighted = 0 }
+          .onChange(of: model.draft) {
+            highlighted = 0
+            dismissedList = nil
+          }
         } else {
           // Nothing can be typed while the computer is away; the line says when it can.
           Text(placeholder)
@@ -570,22 +560,32 @@ struct ComposerArea: View {
       }
       .padding(.horizontal, 8)
       controlRow
-        .onGeometryChange(for: CGFloat?.self) {
-          let frame = $0.frame(in: .named(ComposerCard.space))
-          return GeometrySafety.isValidRect(frame) ? frame.minY : nil
-        } action: { top in
-          guard let top, GeometrySafety.valueChangedMeaningfully(from: controlTop, to: top) else { return }
-          controlTop = top
-        }
     }
   }
 
-  private var controlRow: some View {
+  @ViewBuilder private var controlRow: some View {
+    if let bot = externalBot, let provider = bot.external?.provider {
+      let open = connected && externalLock == nil
+      HStack(spacing: 6) {
+        ExternalComposerControls(
+          bot: bot, provider: provider, attachments: model.attachments, open: open,
+          choosePhotos: { choosingPhotos = true }, takePhoto: { takingPhoto = true })
+        Spacer(minLength: 0)
+        actionControls
+          .layoutPriority(3)
+          .offline(externalLock != nil)
+      }
+    } else {
+      agentControlRow
+    }
+  }
+
+  private var agentControlRow: some View {
     let mode = options.first { $0.category == .mode }
     return HStack(spacing: 6) {
       AttachMenu(
         attachments: model.attachments, commands: commands,
-        addCommand: { model.draft = "/\($0.name) " + model.draft }, choosePhotos: { choosingPhotos = true },
+        addCommand: { pick($0, replacing: activeSlash) }, choosePhotos: { choosingPhotos = true },
         takePhoto: { takingPhoto = true }, chooseFiles: { choosingFiles = true }, mention: mentionAction,
         history: historyAction, command: commandAction,
         sideChat: session.sideChat == nil ? nil : { model.sideChatOpen = true },
@@ -594,45 +594,37 @@ struct ComposerArea: View {
       .layoutPriority(3)
       .offline(!connected)
       if let mode {
-        Button {
-          toggle(.mode)
-        } label: {
-          // The mode gives way to its icon before the model's name is cut.
-          ViewThatFits(in: .horizontal) {
-            ModeChipLabel(mode: mode)
-            ModeChipLabel(mode: mode, compact: true)
-          }
-        }
-        .buttonStyle(ComposerChipStyle(filled: true, open: card == .mode))
-        .layoutPriority(1)
-        .offline(!connected)
-        .accessibilityLabel(Text("Mode, \(mode.valueName)"))
+        ModeButton(mode: mode) { modeItems }
+          .layoutPriority(1)
+          .offline(!connected)
       }
       Spacer(minLength: 0)
+      let chip = ModelChipLabel(
+        host: model.host, agentId: agentId, options: options, provider: activeProvider, online: connected,
+        hideOfficialModel: hideOfficialModel)
       Button {
         openModelMenu()
       } label: {
-        ModelChipLabel(
-          agentId: agentId,
-          options: options,
-          fallback: agentName,
-          online: connected,
-          providerName: activeProviderName,
-          modelOverride: activeProviderModelName,
-          hideOfficialModel: hideOfficialModel
-        )
+        chip
       }
       .buttonStyle(ComposerChipStyle(open: modelSheetOpen, inset: 10))
+      .drawer(isPresented: $modelSheetOpen) {
+        AgentPanel(
+          host: model.host, agentId: agentId, options: options, running: running, activeProvider: activeProvider,
+          baseProvider: switchingOtherAgent ? activeProvider : model.baseProvider,
+          hasTurns: switchingOtherAgent ? false : model.hasTurns, set: setOption,
+          pickProvider: { model.selectProvider($0) },
+          choose: { agent, values, selection in
+            model.switchTo(agent, options: values)
+            if let selection { model.selectProvider(selection) }
+          },
+          takeoverNote: Text("Takes over from your next message"), startsOnOthers: model.choosingAgent
+        )
+        .onDisappear { model.choosingAgent = false }
+      }
       .layoutPriority(2)
       .offline(!connected)
-      .accessibilityLabel(
-        ComposerOptions.modelLabel(
-          options,
-          fallback: agentName,
-          providerName: activeProviderName,
-          modelOverride: activeProviderModelName,
-          hideOfficialModel: hideOfficialModel
-        ))
+      .accessibilityLabel(chip.words)
       // While the computer is reached again only Send works, and what it sends is held here.
       actionControls
         .layoutPriority(3)
@@ -642,40 +634,23 @@ struct ComposerArea: View {
   /// Whether pressing Return (or Cmd+Return) can submit the current draft.
   private var canReturnSubmit: Bool {
     guard connected || reconnecting else { return false }
-    if waiting != nil { return model.canSend }
-    return model.canSend
+    return canSend
   }
 
-  /// Submits the current draft using the exact same delivery action as the Send button.
-  private func submitFromReturn() {
+  /// Submits the current draft using the exact same delivery action as the Send button, or with
+  /// `now` as its Send now does: into the running turn where the agent can steer, else queued.
+  private func submitFromReturn(now: Bool = false) {
     guard connected || reconnecting else { return }
-    if let waiting, model.canSend {
+    if let waiting, canSend {
       model.deny(waiting)
       return
     }
-    if model.canSend {
-      sendCurrentDraft()
+    if canSend {
+      if now { model.send(runningMode: .steer) } else { sendCurrentDraft() }
     }
   }
 
-  /// Sends the current draft, compacting first when `Summarize first` is active on an expired cache.
   private func sendCurrentDraft() {
-    let shouldSummarize = summarizeBeforeSend && cachePopShown && model.switchingTo == nil && !running
-    summarizeBeforeSend = false
-    if shouldSummarize {
-      let hasCompact = commands.contains { $0.name == "compact" }
-      if hasCompact {
-        Task {
-          _ = try? await model.host.client.queue(model.id, content: [.text("/compact")])
-          model.send(runningMode: .queue)
-        }
-        return
-      }
-      let trimmed = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty {
-        model.draft = "First summarize the earlier conversation concisely, then handle this request:\n\n" + trimmed
-      }
-    }
     model.send(runningMode: runningSendMode)
   }
 
@@ -685,10 +660,10 @@ struct ComposerArea: View {
       ComposerControlsInput(
         status: session.status,
         waitingBackground: session.waitingBackground == true,
-        queue: session.queue,
+        queue: displayedQueue,
         queuePaused: session.queuePaused,
         hasDraftContent: model.hasDraftContent,
-        canSendDraft: model.canSend,
+        canSendDraft: canSend,
         hasWaitingPermission: waiting != nil,
         isSwitchingAgent: model.switchingTo != nil,
         isConnected: connected,
@@ -741,85 +716,43 @@ struct ComposerArea: View {
     switch state.primary {
     case .denyAndSend:
       if let waiting {
-        Menu {
-          Button {
-            model.send(runningMode: .queue)
-          } label: {
-            Label("Queue it", image: .queue)
-          }
-        } label: {
+        PopButton(
+          items: { [.row(String(localized: "Queue it"), icon: .queue) { model.send(runningMode: .queue) }] },
+          primary: { model.deny(waiting) }
+        ) {
           SendFace(face: .send, compactHitArea: compactHitArea)
-        } primaryAction: {
-          model.deny(waiting)
         }
-        .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .accessibilityLabel("Deny and send")
         .accessibilityHint("Hold to queue instead")
       }
     case .queueDraft:
-      Menu {
-        Button {
-          model.send(runningMode: .queue)
-        } label: {
-          Label {
-            Text("Queue it")
-          } icon: {
-            Image(icon: .queue)
-          }
-          Text("Sends when this turn ends")
-        }
-        Button {
-          model.sendIntoTurn()
-        } label: {
-          Label {
-            Text("Send now")
-          } icon: {
-            Image(icon: .bolt)
-          }
-          Text("Sends it into this turn straight away")
-        }
-      } label: {
+      PopButton(
+        items: {
+          [
+            .row(String(localized: "Queue it"), icon: .queue, on: true) { model.send(runningMode: .queue) },
+            .row(String(localized: "Send now"), icon: .bolt) { model.sendIntoTurn() },
+          ]
+        },
+        primary: { model.send(runningMode: .queue) }
+      ) {
         SendFace(face: .send, compactHitArea: compactHitArea)
-      } primaryAction: {
-        model.send(runningMode: .queue)
       }
-      .menuOrder(.fixed)
-      .tint(Palette.ink)
-      .menuIndicator(.hidden)
       .buttonStyle(.plain)
       .accessibilityLabel("Queue it")
       .accessibilityHint("Hold for Send now")
     case .steerDraft:
-      Menu {
-        Button {
-          model.send(runningMode: .steer)
-        } label: {
-          Label {
-            Text("Send now")
-          } icon: {
-            Image(icon: .bolt)
-          }
-          Text("Sends it into this turn straight away")
-        }
-        Button {
-          model.send(runningMode: .queue)
-        } label: {
-          Label {
-            Text("Queue it")
-          } icon: {
-            Image(icon: .queue)
-          }
-          Text("Sends when this turn ends")
-        }
-      } label: {
+      PopButton(
+        items: {
+          [
+            .row(String(localized: "Send now"), icon: .bolt, on: true) { model.send(runningMode: .steer) },
+            .row(String(localized: "Queue it"), icon: .queue) { model.send(runningMode: .queue) },
+          ]
+        },
+        primary: { model.send(runningMode: .steer) }
+      ) {
         SendFace(face: .send, compactHitArea: compactHitArea)
-      } primaryAction: {
-        model.send(runningMode: .steer)
       }
-      .menuOrder(.fixed)
-      .tint(Palette.ink)
-      .menuIndicator(.hidden)
       .buttonStyle(.plain)
       .accessibilityLabel("Send now")
       .accessibilityHint("Hold to queue instead")
@@ -871,9 +804,7 @@ struct ComposerArea: View {
             .padding(.trailing, 3)
             .fixedSize()
             .layoutPriority(ComposerTrayPlaceLayout.iconPriority)
-          Text(verbatim: model.host.displayName)
-            .lineLimit(1)
-            .truncationMode(.tail)
+          TrayPlaceName(name: model.host.displayName)
             .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
         }
         .frame(minHeight: 34, alignment: .leading)
@@ -917,9 +848,7 @@ struct ComposerArea: View {
               .padding(.trailing, 3)
               .fixedSize()
               .layoutPriority(ComposerTrayPlaceLayout.iconPriority)
-            Text(verbatim: model.host.displayName)
-              .lineLimit(1)
-              .truncationMode(.tail)
+            TrayPlaceName(name: model.host.displayName)
               .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
           }
           .layoutPriority(ComposerTrayPlaceLayout.hostNamePriority)
@@ -970,7 +899,7 @@ struct ComposerArea: View {
       TrayConnectionBadge(signal: model.host.signal)
         .layoutPriority(ComposerTrayPlaceLayout.connectionBadgePriority)
     } else {
-      PromptCacheClock(expiry: cacheSnapshot.expiry) { nowMs in
+      PromptCacheClock(expiry: cacheSnapshot.expiry, clock: model.host.clock) { nowMs in
         let cacheAlert = CacheTrayIndicator.showsAlert(snapshot: cacheSnapshot, running: running, nowMs: nowMs)
         HStack(spacing: 8) {
           let showOfficialLimit =
@@ -982,7 +911,7 @@ struct ComposerArea: View {
           if showOfficialLimit,
             let agent = model.host.agents.first(where: { $0.id == agentId }),
             let window = model.host.planLimits(of: agent).holding(modelOption)
-              .tightest(now: nowMs)
+              .tightest(now: Date.now.timeIntervalSince1970 * 1000)
           {
             Button {
               model.infoOpen = true
@@ -1028,118 +957,61 @@ struct ComposerArea: View {
   // MARK: Menus
 
   private func openModelMenu() {
-    card = nil
     model.refreshModels()
     modelSheetOpen = true
   }
 
-  private func toggle(_ next: ComposerCard) {
-    if next == .model {
-      openModelMenu()
-      return
+  private var modeItems: [PopItem] {
+    guard let mode = options.first(where: { $0.category == .mode }) else { return [] }
+    let ceiling = isBotMainComposer ? botContext?.chatCeiling ?? .full : .full
+    let capped = botContext?.isOutsideGroup == true && ceiling != .full
+    let limits = botContext.flatMap { context -> (title: String, open: () -> Void)? in
+      guard isBotMainComposer else { return nil }
+      return capped
+        ? (String(localized: "Settings › Triggers"), context.onOpenEntries)
+        : (String(localized: "Settings › Access"), context.onOpenProjects)
     }
-    withAnimation(cardAnimation(opening: card != next)) { card = card == next ? nil : next }
+    return ModeMenu.items(
+      mode, running: running,
+      isDisabled: ceiling == .full
+        ? nil : { !BotPermissionMode.isAllowed(agentId: agentId, mode: $0, ceiling: ceiling) },
+      limits: limits
+    ) { setOption(mode.id, .string($0)) }
   }
 
-  private func closeCard() {
-    model.choosingAgent = false
-    modelSheetOpen = false
-    withAnimation(cardAnimation(opening: false)) { card = nil }
-  }
-
-  private func cardAnimation(opening: Bool) -> Animation {
-    if reduceMotion { return .easeOut(duration: 0.15) }
-    return opening ? .spring(response: 0.3, dampingFraction: 0.82) : .easeOut(duration: 0.15)
-  }
-
-  /// The open menu over the thread, right above its button, and under it a layer that closes the
-  /// menu on a tap without passing the tap on.
-  private var cardLayer: some View {
-    let bounds = GeometrySafety.overlayVerticalBounds(area: area, controlTop: controlTop)
-    let bottom = bounds.bottom
-    // What the menu may take: up to under the top bar, so the keyboard takes height from it.
-    let room = FloatingMenuLayout.maxHeightAbove(
-      anchorY: bounds.anchorY,
-      containerTop: menuSafeTop
-    )
-    let areaWidth = GeometrySafety.isValidRect(area) ? area.width : 0
-    let modeMenuLeading = CGFloat(
-      SessionViewportLayout.modeMenuLeadingPadding(
-        containerWidth: Double(areaWidth)
-      )
-    )
-    return ZStack(alignment: .bottomLeading) {
-      if card != nil {
-        Color.clear
-          .contentShape(Rectangle())
-          .onTapGesture(perform: closeCard)
-          .accessibilityHidden(true)
-      }
-      if card == .mode, let mode = options.first(where: { $0.category == .mode }) {
-        let botCeiling = botContext?.chatCeiling ?? .full
-        let botOutsideCapped = botContext?.isOutsideGroup == true && botCeiling != .full
-        let modeDisabled: ((String) -> Bool)? =
-          isBotMainComposer && botCeiling != .full
-          ? { !BotPermissionMode.isAllowed(agentId: agentId, mode: $0, ceiling: botCeiling) }
-          : nil
-        let footerNote: String? =
-          if isBotMainComposer, botContext != nil {
-            botOutsideCapped
-              ? String(
-                localized:
-                  "Outside group chats are capped at \(BotV2Labels.grantLevelTitle(botCeiling)); higher modes are locked."
-              )
-              : String(
-                localized:
-                  "Applies to this Bot's chat in its workspace; work sessions dispatched to projects stay within Access."
-              )
-          } else {
-            nil
-          }
-        let footerActionTitle: String? =
-          if isBotMainComposer, botContext != nil {
-            botOutsideCapped ? String(localized: "Settings › Triggers") : String(localized: "Settings › Access")
-          } else {
-            nil
-          }
-        ModeMenu(
-          option: mode,
-          running: running,
-          maxHeight: room,
-          isDisabled: modeDisabled,
-          footerNote: footerNote,
-          footerActionTitle: footerActionTitle,
-          onFooterAction: botContext.map { ctx in
-            {
-              closeCard()
-              if botOutsideCapped {
-                ctx.onOpenEntries()
-              } else {
-                ctx.onOpenProjects()
-              }
-            }
-          }
-        ) { value in
-          setOption(mode.id, .string(value))
-          closeCard()
-        }
-        .padding(.leading, modeMenuLeading)
-        .padding(.trailing, 12)
-        .padding(.bottom, bottom)
-        .transition(cardTransition(anchor: .bottomLeading))
-      }
+  private func syncSlashPopover(text: String, caret: Int) {
+    let raw = SlashQuery.at(text, caret: caret)
+    if !SlashQuery.keepsCompleted(text, completed: completedSlash, raw: raw) {
+      completedSlash = nil
     }
-    .frame(height: bounds.totalHeight, alignment: .bottom)
-    .frame(maxWidth: .infinity)
+    slashPopover =
+      SlashQuery.nextPopoverState(
+        from: slashPopover,
+        text: text,
+        caret: caret,
+        commands: commands,
+        completed: completedSlash
+      ).state
   }
 
-  /// Grows from its button.
-  private func cardTransition(anchor: UnitPoint, scale: CGFloat = 0.9) -> AnyTransition {
-    reduceMotion ? .opacity : .scale(scale: scale, anchor: anchor).combined(with: .opacity)
-  }
-
-  private func pick(_ command: SlashCommand) {
-    model.draft = "/\(command.name) "
+  private func pick(_ command: SlashCommand, replacing slash: SlashQuery?) {
+    let insertedStart: Int
+    let next: (text: String, caret: Int)
+    if let slash {
+      insertedStart = slash.start
+      next = slash.replaced(in: model.draft, with: command.name)
+    } else {
+      let inserted = SlashQuery.insertCommand(command.name, in: model.draft, at: caret)
+      insertedStart = max(0, inserted.caret - (command.name as NSString).length - 2)
+      next = inserted
+    }
+    completedSlash = CompletedSlash(start: insertedStart, name: command.name)
+    slashPopover = SlashPopoverState(text: next.text, caret: next.caret, activeStart: nil)
+    highlighted = 0
+    model.draft = next.text
+    caret = next.caret
+    moveCaret = next.caret
+    focused = true
   }
 
   // MARK: Mentions and history
@@ -1151,17 +1023,26 @@ struct ComposerArea: View {
 
   private var historyAction: (() -> Void)? {
     guard model.older != nil || model.hasSentMessages else { return nil }
-    return { historyOpen = true }
+    return { model.historyOpen = true }
   }
 
   private var commandAction: (() -> Void)? {
     commands.isEmpty ? nil : { startCommand() }
   }
 
-  /// Commands in the + menu: a slash in the box, which opens their list.
+  /// Commands in the + menu: a slash at the caret on a word boundary, which opens their list.
   private func startCommand() {
-    if !model.draft.hasPrefix("/") { model.draft = "/" + model.draft }
-    moveCaret = 1
+    let (text, at) = SlashQuery.insert(in: model.draft, at: caret)
+    completedSlash = nil
+    highlighted = 0
+    slashPopover = SlashPopoverState(
+      text: text,
+      caret: at,
+      activeStart: SlashQuery.at(text, caret: at)?.start
+    )
+    model.draft = text
+    caret = at
+    moveCaret = at
     focused = true
   }
 
@@ -1212,16 +1093,51 @@ struct ComposerArea: View {
     moveCaret = (history.draft as NSString).length
   }
 
-  /// Once the prompt cache has expired, typing a message brings a pop over the composer that says
-  /// what the next message costs; it never stands in the way of Send.
-  private var cachePopShown: Bool {
-    // A failure says its own pop in the same place.
-    guard !cachePopDismissed, !running, !model.draft.isEmpty, model.actionFailure == nil,
-      let expiry = cacheSnapshot.expiry, !expiry.estimate
-    else {
-      return false
+  /// What the tray says about the prompt cache between turns: that a message is started on an expired
+  /// one, else that the last turn's hits fell sharply. It never stands in the way of Send, and makes
+  /// room for a switch of agent or provider, which writes the cache anew anyway.
+  private var cacheNotice: CacheNotice? {
+    guard !running, session.status != .starting, !model.historyOpen, model.switchingTo == nil,
+      model.providerSwitchNotice == nil
+    else { return nil }
+    let cache = cacheSnapshot
+    if tellsExpiredCache, model.hasDraftContent, let expiry = cache.expiry, expiry == expiredCache,
+      expiry.lastRequestAt != closedExpiryNotice, cache.cachedContextTokens >= CacheExpiry.noticeMinTokens
+    {
+      return .expired(tokens: cache.cachedContextTokens, estimate: expiry.estimate)
     }
-    return expiry.phase(now: Date.now.timeIntervalSince1970 * 1000) == .expired
+    if tellsCacheDrop, let drop = cache.drop, drop.at != closedDropNotice { return .dropped(drop) }
+    return nil
+  }
+
+  @ViewBuilder private func cacheNoticeRow(_ notice: CacheNotice) -> some View {
+    switch notice {
+    case .expired:
+      CacheNoticeRow(notice: notice, disable: { tellsExpiredCache = false }) {
+        closedExpiryNotice = cacheSnapshot.expiry?.lastRequestAt
+      }
+    case .dropped(let drop):
+      CacheNoticeRow(notice: notice) { closedDropNotice = drop.at }
+    }
+  }
+
+  /// Marks the prompt cache as expired once its time is up, also while a message is being written.
+  private func followCacheExpiry() async {
+    guard let expiry = cacheSnapshot.expiry else {
+      expiredCache = nil
+      return
+    }
+    let left = expiry.remainingMs(now: model.host.clock.hostMs())
+    if left > 0 {
+      expiredCache = nil
+      // Left to itself, the system may end a long wait up to a minute late.
+      do {
+        try await Task.sleep(for: .milliseconds(Int64(left.rounded(.up))), tolerance: .milliseconds(500))
+      } catch {
+        return
+      }
+    }
+    expiredCache = expiry
   }
 
   /// Next-message suggestion shown in the empty box when the session is idle and nothing else
@@ -1242,7 +1158,7 @@ struct ComposerArea: View {
         hasDraftText: !model.draft.isEmpty,
         hasAttachments: AttachmentTray.shows(model.attachments),
         hasComments: !model.comments.isEmpty,
-        isHistoryOpen: historyOpen,
+        isHistoryOpen: model.historyOpen,
         isBrowsingHistory: history != nil,
         isPickerOpen: !slashMatches.isEmpty || mention != nil
       )
@@ -1268,6 +1184,7 @@ struct ComposerArea: View {
 
   private var placeholder: LocalizedStringResource {
     if offline { return "You can send when \(model.host.displayName) is back" }
+    if let externalLock { return externalLock }
     if reconnecting { return "Reply…" }
     if session.status == .starting { return "Starting \(agentName)…" }
     if waiting != nil { return "Tell \(agentName) what to do instead" }
@@ -1277,7 +1194,7 @@ struct ComposerArea: View {
     }
     if running { return steersByDefault ? "Send into this turn" : "Queue a message" }
     if session.origin == .botMain, let bot = currentBot {
-      return bot.handle.isEmpty ? "Message \(bot.name)…" : "Message \(bot.name) (@\(bot.handle))…"
+      return "Message \(bot.name)…"
     }
     if session.origin == .task { return "Reply… the flow moves on when it reports" }
     // A task this session's workflow card started runs on its own.
@@ -1288,65 +1205,6 @@ struct ComposerArea: View {
   }
 }
 
-/// Which of the composer's menus is open over the thread.
-enum ComposerCard: Equatable {
-  case model, mode
-
-  nonisolated static let space = "composer"
-}
-
-/// The model menu over a session's composer, redrawn only when what it shows changes: the composer
-/// redraws on every batch of a running turn, and the menu's actions only call into the session and
-/// the composer's state, so skipping a redraw with the same values never leaves a stale action.
-private struct ComposerModelMenu: View, Equatable {
-  let model: SessionModel
-  let agentId: String
-  let options: [ConfigOption]
-  let running: Bool
-  let activeProvider: SessionProviderView?
-  let baseProvider: SessionProviderView?
-  let hasTurns: Bool
-  let providers: [HostModelProvider]
-  let agentProviders: [String: AgentProvidersConfig]
-  let startsOnAgents: Bool
-  let maxHeight: CGFloat
-  let slide: ModelSlide
-  var sheetMode = false
-  let set: (String, ConfigValue) -> Void
-  let pickProvider: (ModelMenuProviderSelection) -> Void
-  let close: () -> Void
-
-  static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.model === rhs.model && lhs.agentId == rhs.agentId && lhs.options == rhs.options
-      && lhs.running == rhs.running && lhs.activeProvider == rhs.activeProvider
-      && lhs.baseProvider == rhs.baseProvider && lhs.hasTurns == rhs.hasTurns
-      && lhs.providers == rhs.providers && lhs.agentProviders == rhs.agentProviders
-      && lhs.startsOnAgents == rhs.startsOnAgents && lhs.maxHeight == rhs.maxHeight
-      && lhs.slide === rhs.slide && lhs.sheetMode == rhs.sheetMode
-  }
-
-  var body: some View {
-    ModelMenu(
-      agentId: agentId,
-      host: model.host,
-      options: options,
-      running: running,
-      set: set,
-      activeProvider: activeProvider,
-      baseProvider: baseProvider,
-      hasTurns: hasTurns,
-      onPickProvider: pickProvider,
-      agentNote: "Takes over from your next message",
-      startsOnAgents: startsOnAgents,
-      choose: { agent, values in model.switchTo(agent, options: values) },
-      close: close,
-      maxHeight: maxHeight,
-      slide: slide,
-      sheetMode: sheetMode
-    )
-  }
-}
-
 /// Notice tab shown over the composer when switching model provider between turns or handing off.
 private struct ProviderSwitchTab: View {
   let agentId: String
@@ -1354,7 +1212,7 @@ private struct ProviderSwitchTab: View {
   let undo: () -> Void
 
   var body: some View {
-    let targetLabel = "\(notice.targetProviderName) \u{00B7} \(notice.targetModelName)"
+    let targetLabel = notice.targetTitle.words
     HStack(spacing: 9) {
       AgentMark(agentId, size: 16)
       Group {
@@ -1592,120 +1450,36 @@ struct AttachMenu: View {
   var quickDispatch: (() -> Void)?
 
   var body: some View {
-    Menu {
-      if let quickDispatch {
-        Section {
-          Button(action: quickDispatch) {
-            Label {
-              Text("Quick dispatch")
-            } icon: {
-              Image(icon: .bolt)
-            }
-          }
-        }
-      }
-      Section {
-        Button(action: choosePhotos) {
-          Label {
-            Text("Photos")
-          } icon: {
-            Image(icon: .image)
-          }
-        }.disabled(!canAttach)
-        Button(action: takePhoto) {
-          Label {
-            Text("Take photo")
-          } icon: {
-            Image(icon: .camera)
-          }
-        }.disabled(!canAttach || !CameraPicker.isAvailable)
-        Button(action: chooseFiles) {
-          Label {
-            Text("Choose files")
-          } icon: {
-            Image(icon: .folder)
-          }
-        }.disabled(!canAttach)
-      }
-      Section {
-        Button {
-          mention?()
-        } label: {
-          Label {
-            Text("Mention")
-          } icon: {
-            Image(icon: .at)
-          }
-        }.disabled(mention == nil)
-        if let command {
-          Button(action: command) {
-            Label {
-              Text("Commands")
-            } icon: {
-              Image(icon: .slash)
-            }
-          }
-        } else {
-          Menu {
-            ForEach(commands, id: \.name) { command in
-              Button {
-                addCommand(command)
-              } label: {
-                Text("/\(command.name)")
-                Text(command.description)
-              }
-            }
-          } label: {
-            Label {
-              Text("Slash commands")
-            } icon: {
-              Image(icon: .slash)
-            }
-          }
-          .disabled(commands.isEmpty)
-        }
-        if history != nil {
-          Button {
-            history?()
-          } label: {
-            Label {
-              Text("History")
-            } icon: {
-              Image(icon: .history)
-            }
-          }
-        }
-      }
-      if let sideChat {
-        Section {
-          Button(action: sideChat) {
-            Label {
-              Text("Side chat")
-            } icon: {
-              Image(icon: .sideChat)
-            }
-          }
-        }
-      }
-      if let workflow {
-        Section {
-          Button(action: workflow) {
-            Label {
-              Text("Workflow")
-            } icon: {
-              Image(icon: .flowchart)
-            }
-          }
-        }
-      }
-    } label: {
-      PlusLabel()
+    PopButton(items: items) { PlusLabel() }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Add")
+  }
+
+  private func items() -> [PopItem] {
+    var out: [PopItem] = [
+      .tiles([
+        .row(String(localized: "Photos"), icon: .image, disabled: !canAttach) { choosePhotos() },
+        .row(
+          String(localized: "Camera"), icon: .camera, disabled: !canAttach || !CameraPicker.isAvailable
+        ) { takePhoto() },
+        .row(String(localized: "Files"), icon: .folder, disabled: !canAttach) { chooseFiles() },
+      ]),
+      .line,
+      .row(String(localized: "Mention"), icon: .at, disabled: mention == nil) { mention?() },
+    ]
+    if let command {
+      out.append(.row(String(localized: "Slash commands"), icon: .slash) { command() })
+    } else if !commands.isEmpty {
+      out.append(
+        .more(
+          String(localized: "Slash commands"), icon: .slash,
+          commands.map { command in .row("/\(command.name)") { addCommand(command) } }))
     }
-    .menuOrder(.fixed)
-    // The rows' icons in ink, as the composer's other menus draw them.
-    .tint(Palette.ink)
-    .buttonStyle(.plain)
-    .accessibilityLabel("Add")
+    if let history { out.append(.row(String(localized: "History"), icon: .history) { history() }) }
+    if let sideChat { out.append(.row(String(localized: "Side chat"), icon: .sideChat) { sideChat() }) }
+    if let workflow { out.append(.row(String(localized: "Run a workflow"), icon: .flowchart) { workflow() }) }
+    if let quickDispatch { out.append(.row(String(localized: "Quick dispatch"), icon: .bolt) { quickDispatch() }) }
+    return out
   }
 
   private var canAttach: Bool { attachments?.canAttach ?? false }
@@ -1777,5 +1551,20 @@ private struct ComposerBalancedPlaceRow: Layout {
       anchor: .leading,
       proposal: ProposedViewSize(width: w1, height: bounds.height)
     )
+  }
+}
+
+/// The computer's name after its mark in the tray. Where not even a few letters fit, the mark stands
+/// alone rather than before a bare "…".
+private struct TrayPlaceName: View {
+  let name: String
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      Text(verbatim: name).lineLimit(1).fixedSize()
+      Text(verbatim: name).lineLimit(1).truncationMode(.tail)
+        .frame(minWidth: 46, idealWidth: 46, maxWidth: .infinity, alignment: .leading)
+      Color.clear.frame(width: 0, height: 1)
+    }
   }
 }

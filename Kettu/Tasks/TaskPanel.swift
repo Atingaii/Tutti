@@ -97,7 +97,7 @@ struct TaskPanelPage: View {
         }
       }
     }
-    .navigationTitle("Documents")
+    .kettuNavigationTitle(Text("Documents"))
     .navigationBarTitleDisplayMode(.inline)
   }
 }

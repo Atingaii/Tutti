@@ -155,6 +155,9 @@ struct UnifiedDiffRows: View {
   let revealed: Set<Int>
   let reveal: (Int) -> Void
 
+  @AppStorage(TextSizeChoice.codeKey) private var codeTextSize = TextSizeChoice.followsInterface
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
   private enum Row: Identifiable {
     case empty
     case hunk(Int, header: String)
@@ -212,16 +215,21 @@ struct UnifiedDiffRows: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
     case .hunk(_, let header):
+      let _ = dynamicTypeSize
+      let codeTraits = TextSizeChoice.effectiveTraits(codeTextSize)
+      let gutter = DiffLineRow.gutterWidth(codeTraits: codeTraits)
       Text(verbatim: header)
-        .font(.system(size: 11, design: .monospaced))
+        .font(Typography.codeMono(11, relativeTo: .caption2, traits: codeTraits))
         .foregroundStyle(.secondary)
         .lineLimit(1)
-        .padding(.leading, DiffLineRow.gutter)
+        .padding(.leading, gutter)
         .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
         .background(Palette.subtle)
     case .line(let index):
       DiffLineRow(line: document.diff.lines[index], text: document.text(index))
     case .gap(let index, let count):
+      let _ = dynamicTypeSize
+      let gutter = DiffLineRow.gutterWidth(codeTraits: TextSizeChoice.effectiveTraits(codeTextSize))
       Button {
         reveal(index)
       } label: {
@@ -231,7 +239,7 @@ struct UnifiedDiffRows: View {
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
-        .padding(.leading, DiffLineRow.gutter)
+        .padding(.leading, gutter)
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
         .contentShape(Rectangle())
       }
@@ -246,24 +254,40 @@ private struct DiffLineRow: View {
   let line: DiffLine
   let text: AttributedString
 
+  @AppStorage(TextSizeChoice.codeKey) private var codeTextSize = TextSizeChoice.followsInterface
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
   /// Where the code starts: the edge, two number columns and the sign.
-  static let gutter: CGFloat = 67
+  static func gutterWidth(codeTraits: UITraitCollection?) -> CGFloat {
+    let scale = numScale(codeTraits: codeTraits)
+    return 67 * scale
+  }
+
+  private static func numScale(codeTraits: UITraitCollection?) -> CGFloat {
+    let pt = Typography.codeMonoUI(10.5, like: .caption2, traits: codeTraits).pointSize
+    return max(1, pt / 10.5)
+  }
 
   private var color: Color { line.kind == .added ? Palette.ghOpen : Palette.ghClosed }
 
   var body: some View {
+    let _ = dynamicTypeSize
+    let codeTraits = TextSizeChoice.effectiveTraits(codeTextSize)
+    let scale = Self.numScale(codeTraits: codeTraits)
+    let numFont = Typography.codeMono(10.5, relativeTo: .caption2, traits: codeTraits)
+    let lineFont = Typography.codeMono(12, relativeTo: .footnote, traits: codeTraits)
     HStack(alignment: .firstTextBaseline, spacing: 0) {
-      Text(verbatim: line.oldNumber.map(String.init) ?? "").frame(width: 26, alignment: .trailing)
-      Text(verbatim: line.newNumber.map(String.init) ?? "").frame(width: 26, alignment: .trailing)
+      Text(verbatim: line.oldNumber.map(String.init) ?? "").frame(width: 26 * scale, alignment: .trailing)
+      Text(verbatim: line.newNumber.map(String.init) ?? "").frame(width: 26 * scale, alignment: .trailing)
       Text(verbatim: line.kind == .added ? "+" : line.kind == .removed ? "\u{2212}" : " ")
         .foregroundStyle(line.kind == .context ? AnyShapeStyle(.tertiary) : AnyShapeStyle(color))
-        .frame(width: 15, alignment: .trailing)
+        .frame(width: 15 * scale, alignment: .trailing)
       Text(text.characters.isEmpty ? AttributedString(" ") : text)
-        .font(.system(size: 12, design: .monospaced))
+        .font(lineFont)
         .padding(.leading, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .font(.system(size: 10.5, design: .monospaced))
+    .font(numFont)
     .foregroundStyle(.tertiary)
     .padding(.vertical, 1.5)
     .padding(.leading, 3)

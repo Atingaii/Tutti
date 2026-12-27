@@ -233,20 +233,48 @@ struct ReferenceContext {
   }
 
   /// Links the references written in prose, `owner/repo#12` and `#12`, outside code and links.
+  /// Walks `text` and `out` with an incremental forward cursor so huge messages with thousands of
+  /// runs stay strictly O(N).
   func linkingMentions(in text: AttributedString) -> AttributedString {
     guard enabled, text.characters.contains("#") else { return text }
     var out = text
-    for run in text.runs where run.link == nil && run.inlinePresentationIntent?.contains(.code) != true {
-      let piece = String(text[run.range].characters)
-      // By offset: an index of `text` is not one of the copy once it changed.
-      let base = text.characters.distance(from: text.startIndex, to: run.range.lowerBound)
-      for mention in GitHubReference.mentions(in: piece, repository: repository) {
-        let from = base + piece.distance(from: piece.startIndex, to: mention.range.lowerBound)
-        let length = piece.distance(from: mention.range.lowerBound, to: mention.range.upperBound)
-        let start = out.characters.index(out.startIndex, offsetBy: from)
-        let end = out.characters.index(start, offsetBy: length)
-        out[start..<end].link = URL(string: mention.reference.url)
+    var updates: [(Range<AttributedString.Index>, URL)] = []
+    var srcCursor = text.startIndex
+    var outCursor = out.startIndex
+
+    for run in text.runs {
+      let gap = text.characters.distance(from: srcCursor, to: run.range.lowerBound)
+      if gap > 0 {
+        outCursor = out.characters.index(outCursor, offsetBy: gap)
       }
+      let runLength = text.characters.distance(from: run.range.lowerBound, to: run.range.upperBound)
+      let outRunEnd = out.characters.index(outCursor, offsetBy: runLength)
+
+      if run.link == nil && run.inlinePresentationIntent?.contains(.code) != true {
+        let piece = String(text[run.range].characters)
+        if piece.contains("#") {
+          var pieceCursor = piece.startIndex
+          var attrCursor = outCursor
+          for mention in GitHubReference.mentions(in: piece, repository: repository) {
+            guard let url = URL(string: mention.reference.url) else { continue }
+            let skip = piece.distance(from: pieceCursor, to: mention.range.lowerBound)
+            let length = piece.distance(from: mention.range.lowerBound, to: mention.range.upperBound)
+            let start = out.characters.index(attrCursor, offsetBy: skip)
+            let end = out.characters.index(start, offsetBy: length)
+            updates.append((start..<end, url))
+            pieceCursor = mention.range.upperBound
+            attrCursor = end
+          }
+        }
+      }
+
+      srcCursor = run.range.upperBound
+      outCursor = outRunEnd
+    }
+
+    guard !updates.isEmpty else { return text }
+    for (range, url) in updates {
+      out[range].link = url
     }
     return out
   }

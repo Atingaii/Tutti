@@ -14,6 +14,33 @@ public enum ShareAccess: String, Codable, Hashable, Sendable, CaseIterable {
   }
 }
 
+/// Access code rules matching the host: 4 to 16 lowercase ASCII letters or digits.
+public enum ShareAccessCode {
+  public static let minLength = 4
+  public static let maxLength = 16
+  private static let randomAlphabet = Array("23456789abcdefghjkmnpqrstuvwxyz")
+
+  /// Trims outer whitespace and lowercases ASCII letters.
+  public static func normalize(_ raw: String) -> String {
+    raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+
+  /// Validates and normalizes an access code; returns nil when not 4–16 ASCII alphanumerics.
+  public static func parse(_ raw: String) -> String? {
+    let normalized = normalize(raw)
+    guard (minLength...maxLength).contains(normalized.utf8.count) else { return nil }
+    guard normalized.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x7A).contains($0) }) else {
+      return nil
+    }
+    return normalized
+  }
+
+  /// Generates a 4-character random code without ambiguous characters (0/o/1/l/i).
+  public static func random() -> String {
+    String((0..<minLength).map { _ in randomAlphabet[Int.random(in: 0..<randomAlphabet.count)] })
+  }
+}
+
 /// Where a page is published.
 public enum SharingTarget: String, Codable, Hashable, Sendable {
   case kettu, cloudflare
@@ -169,18 +196,20 @@ extension HostClient {
 
   public func sharingStatus() async throws -> SharingStatus { try await call("sharing.status") }
 
-  /// Publishes a version to Kettu at a level, or to the host's Cloudflare account, where a page
-  /// is always public.
+  /// Publishes a version to Kettu at a level (optionally with a custom 4–16 char alphanumeric code),
+  /// or to the host's Cloudflare account, where a page is always public.
   public func publish(
-    _ id: String, version: Int, access: ShareAccess, target: SharingTarget = .kettu
+    _ id: String, version: Int, access: ShareAccess, target: SharingTarget = .kettu, code: String? = nil
   ) async throws -> SharingStatus {
     let cloudflare = target == .cloudflare
-    return try await sharing(
-      "sharing.publish",
-      [
-        "id": .string(id), "version": .int(version), "target": cloudflare ? "cloudflare" : "kettu",
-        "access": .string(cloudflare ? ShareAccess.public.rawValue : access.rawValue),
-      ])
+    var params: [String: JSONValue] = [
+      "id": .string(id), "version": .int(version), "target": cloudflare ? "cloudflare" : "kettu",
+      "access": .string(cloudflare ? ShareAccess.public.rawValue : access.rawValue),
+    ]
+    if !cloudflare, access == .code, let code {
+      params["code"] = .string(code)
+    }
+    return try await sharing("sharing.publish", .object(params))
   }
 
   /// Puts another version on the page, at the same address.
@@ -188,11 +217,20 @@ extension HostClient {
     try await sharing("sharing.update", ["id": .string(id), "version": .int(version)])
   }
 
-  public func setShareAccess(_ id: String, _ access: ShareAccess) async throws -> SharingStatus {
-    try await sharing("sharing.setAccess", ["id": .string(id), "access": .string(access.rawValue)])
+  public func setShareAccess(_ id: String, _ access: ShareAccess, code: String? = nil) async throws -> SharingStatus {
+    var params: [String: JSONValue] = ["id": .string(id), "access": .string(access.rawValue)]
+    if access == .code, let code {
+      params["code"] = .string(code)
+    }
+    return try await sharing("sharing.setAccess", .object(params))
   }
 
-  /// A new access code; the old one stops working at once.
+  /// Sets a custom 4–16 character alphanumeric access code; the old one stops working at once.
+  public func setShareCode(_ id: String, code: String) async throws -> SharingStatus {
+    try await sharing("sharing.setCode", ["id": .string(id), "code": .string(code)])
+  }
+
+  /// A new random access code; the old one stops working at once.
   public func newShareCode(_ id: String) async throws -> SharingStatus {
     try await sharing("sharing.newCode", ["id": .string(id)])
   }

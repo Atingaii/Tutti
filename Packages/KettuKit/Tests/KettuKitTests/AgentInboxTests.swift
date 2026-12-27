@@ -54,7 +54,10 @@ private func sampleInboxItemJSON(
         "id": "a",
         "title": "A",
         "summary": "Outline",
-        "preview": ["kind": "image", "blob": .string(String(repeating: "a", count: 64)), "mimeType": "image/png", "width": 120, "height": 120],
+        "preview": [
+          "kind": "image", "blob": .string(String(repeating: "a", count: 64)), "mimeType": "image/png", "width": 120,
+          "height": 120,
+        ],
       ],
       [
         "id": "b",
@@ -69,7 +72,10 @@ private func sampleInboxItemJSON(
         "id": "c",
         "title": "C",
         "summary": "Two-tone",
-        "preview": ["kind": "html", "htmlBlob": .string(String(repeating: "c", count: 64)), "pngBlob": .string(String(repeating: "d", count: 64))],
+        "preview": [
+          "kind": "html", "htmlBlob": .string(String(repeating: "c", count: 64)),
+          "pngBlob": .string(String(repeating: "d", count: 64)),
+        ],
       ],
     ],
     "facts": [
@@ -300,6 +306,79 @@ private func sampleInboxItemJSON(
     }
     #expect(payload3.allRead == true)
   }
+
+  @Test func approvalSubmissionPreservesDeclineSemanticsEvenWhenNoteEntered() {
+    let declineEmpty = AgentInboxApprovalSubmission.resolve(action: .decline, note: "")
+    #expect(declineEmpty == AgentInboxApprovalSubmission(answer: .decline, label: .declined))
+    #expect(declineEmpty.answer.json == .string("decline"))
+
+    let declineWhitespace = AgentInboxApprovalSubmission.resolve(action: .decline, note: "  \n\t ")
+    #expect(declineWhitespace == AgentInboxApprovalSubmission(answer: .decline, label: .declined))
+
+    let declineWithNote = AgentInboxApprovalSubmission.resolve(action: .decline, note: "  Hold off on merging  ")
+    #expect(declineWithNote == AgentInboxApprovalSubmission(answer: .decline, label: .declined))
+    #expect(declineWithNote.answer.json == .string("decline"))
+
+    let approveEmpty = AgentInboxApprovalSubmission.resolve(action: .primary, note: "")
+    #expect(approveEmpty == AgentInboxApprovalSubmission(answer: .approve, label: .approved))
+    #expect(approveEmpty.answer.json == .string("approve"))
+
+    let approveWhitespace = AgentInboxApprovalSubmission.resolve(action: .primary, note: " \n ")
+    #expect(approveWhitespace == AgentInboxApprovalSubmission(answer: .approve, label: .approved))
+
+    let sendWithNote = AgentInboxApprovalSubmission.resolve(action: .primary, note: "  Hold off on merging  ")
+    #expect(
+      sendWithNote == AgentInboxApprovalSubmission(answer: .reply(option: nil, text: "Hold off on merging"), label: nil)
+    )
+    #expect(sendWithNote.answer.json == ["text": "Hold off on merging"])
+    #expect(declineWithNote != sendWithNote)
+  }
+
+  @Test func approvalRPCSubmitsExactWirePayloadForDeclineWithNoteVsApproveAndSend() async throws {
+    let declinedDone = sampleInboxItemJSON(
+      id: "apr-1",
+      kind: "report",
+      renderKind: "approval",
+      status: "done",
+      unread: false,
+      done: ["answer": "decline", "at": 300_000, "label": "Declined", "outcome": "Declined"]
+    )
+    let recorder = CallRecorder([
+      "agentInbox.answer": ["item": declinedDone]
+    ])
+    let client = HostClient(channel: recorder)
+
+    let declineWithNote = AgentInboxApprovalSubmission.resolve(action: .decline, note: "Do not ship yet")
+    let declinedItem = try await client.agentInboxAnswer(
+      id: "apr-1",
+      answer: declineWithNote.answer,
+      label: declineWithNote.label?.rawValue
+    )
+    #expect(declinedItem.done?.answer == .decline)
+    #expect(declinedItem.done?.label == "Declined")
+    #expect(recorder.requests[0].method == "agentInbox.answer")
+    #expect(recorder.requests[0].params["id"]?.stringValue == "apr-1")
+    #expect(recorder.requests[0].params["answer"] == .string("decline"))
+    #expect(recorder.requests[0].params["label"]?.stringValue == "Declined")
+
+    let approveEmpty = AgentInboxApprovalSubmission.resolve(action: .primary, note: "")
+    _ = try await client.agentInboxAnswer(
+      id: "apr-1",
+      answer: approveEmpty.answer,
+      label: approveEmpty.label?.rawValue
+    )
+    #expect(recorder.requests[1].params["answer"] == .string("approve"))
+    #expect(recorder.requests[1].params["label"]?.stringValue == "Approved")
+
+    let sendNote = AgentInboxApprovalSubmission.resolve(action: .primary, note: "  Wait for QA  ")
+    _ = try await client.agentInboxAnswer(
+      id: "apr-1",
+      answer: sendNote.answer,
+      label: sendNote.label?.rawValue
+    )
+    #expect(recorder.requests[2].params["answer"] == ["text": "Wait for QA"])
+    #expect(recorder.requests[2].params["label"] == nil)
+  }
 }
 
 @Suite struct InboxBadgeGroupingAndSortingTests {
@@ -444,10 +523,14 @@ private func sampleInboxItemJSON(
     calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
 
     let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 15, minute: 0)))
-    let todayMorning = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 8, minute: 42)))
-    let todayEarlier = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 7, minute: 55)))
-    let yesterdayEvening = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 18, minute: 20)))
-    let threeDaysAgo = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 11, minute: 0)))
+    let todayMorning = try #require(
+      calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 8, minute: 42)))
+    let todayEarlier = try #require(
+      calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 7, minute: 55)))
+    let yesterdayEvening = try #require(
+      calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 18, minute: 20)))
+    let threeDaysAgo = try #require(
+      calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 11, minute: 0)))
 
     struct DoneStub { let id: String; let at: Double }
     let list = [

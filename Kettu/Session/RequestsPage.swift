@@ -94,9 +94,9 @@ struct RequestsPage: View {
     let tokens = overview?.tokens
     let cells: [(Text, String?, Bool)] = [
       (Text("Requests"), overview?.requests.map { $0.formatted() }, false),
-      (Text("Input"), tokens?.inputTotal.map(Self.compact), false),
-      (Text("Cached"), tokens?.cacheRead.map(Self.compact), false),
-      (Text("Output"), tokens?.output.map(Self.compact), false),
+      (Text("Input"), tokens?.inputTotal.map(Self.tokens), false),
+      (Text("Cached"), tokens?.cacheRead.map(Self.tokens), false),
+      (Text("Output"), tokens?.output.map(Self.tokens), false),
       (Text("Cost"), overview?.costUsd.map { $0.formatted(.currency(code: "USD")) }, true),
     ]
     return HStack(spacing: 0) {
@@ -249,9 +249,9 @@ struct RequestsPage: View {
           .font(Typography.scaled(12, relativeTo: .caption))
           .foregroundStyle(Palette.ink3),
         what: RequestAction(request: request),
-        input: Text(verbatim: request.tokens.inputTotal.map(Self.compact) ?? "\u{2014}"),
+        input: Text(verbatim: request.tokens.inputTotal.map(Self.tokens) ?? "\u{2014}"),
         output: Text(
-          verbatim: request.status == .running ? "\u{2026}" : request.tokens.output.map(Self.compact) ?? "\u{2014}"),
+          verbatim: request.status == .running ? "\u{2026}" : request.tokens.output.map(Self.tokens) ?? "\u{2014}"),
         cached: Text(verbatim: hit.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "\u{2014}")
           .foregroundStyle(Self.hitColor(hit)),
         took: Text(verbatim: Self.took(request) ?? (request.status == .running ? "\u{2026}" : "\u{2014}"))
@@ -313,11 +313,21 @@ struct RequestsPage: View {
     case "codex": String(localized: "Codex's session file")
     case "opencode": String(localized: "OpenCode's session file")
     case "cline": String(localized: "Cline's session file")
-    default: String(localized: "messages since Tutti started")
+    case "antigravity": String(localized: "Antigravity's session file")
+    case "pi": String(localized: "Pi's session file")
+    case "omp": String(localized: "OMP's session file")
+    case "acp": String(localized: "messages since Tutti started")
+    // Every source but `acp` is an agent's own record, also one a newer desktop adds.
+    default: String(localized: "the agent's session file")
     }
   }
 
-  /// A token count, compactly: "980", "41.6k", "1.91M".
+  /// `compact` for tokens: in the unit this device shows them in.
+  static func tokens(_ count: Int) -> String {
+    TokenUnitStore.shared.unit.text(Double(count)) { _ in compact(count) }
+  }
+
+  /// A count, compactly: "980", "41.6k", "1.91M".
   static func compact(_ count: Int) -> String {
     count.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)))
   }

@@ -31,69 +31,57 @@ extension View {
     }
   }
 
-  /// 兼容导航栏标题与文本副标题：iOS 26+ 使用原生 `navigationSubtitle`，iOS 18 回退为双行居中标题栏。
-  @ViewBuilder
-  func kettuNavigationTitle(_ title: Text, subtitle: Text?) -> some View {
-    if #available(iOS 26.0, *) {
-      if let subtitle {
-        navigationTitle(title)
-          .navigationSubtitle(subtitle)
-      } else {
-        navigationTitle(title)
-      }
-    } else {
-      navigationTitle(title)
-        .toolbar {
-          if let subtitle {
-            ToolbarItem(placement: .principal) {
-              NavTitleStack(title: title) {
-                subtitle
-                  .font(Typography.scaled(12.5, relativeTo: .caption))
-                  .foregroundStyle(Palette.ink3)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-              }
-            }
-          }
+  /// A page's title, on `ground` as the others below.
+  func kettuNavigationTitle(_ title: Text, ground: Color = Palette.app) -> some View {
+    modifier(PageTitle(title: title, ground: ground, hasSubtitle: false) { EmptyView() })
+  }
+
+  /// A page's title with the line under it, if it has one. Both lie on `ground`, the page's own color:
+  /// no bar stands behind them, and the page scrolls under them. The system keeps the plain title for
+  /// the back button's menu.
+  func kettuNavigationTitle(_ title: Text, subtitle: Text?, ground: Color = Palette.app) -> some View {
+    modifier(
+      PageTitle(title: title, ground: ground, hasSubtitle: subtitle != nil) {
+        if let subtitle {
+          subtitle
+            .font(Typography.scaled(12.5, relativeTo: .caption))
+            .foregroundStyle(Palette.ink3)
+            .lineLimit(1)
+            .truncationMode(.middle)
         }
-    }
+      })
   }
 
-  /// 兼容导航栏标题与字符串副标题，空字符串时仅展示单行主标题。
-  @ViewBuilder
-  func kettuNavigationTitle(_ title: Text, subtitle: String?) -> some View {
-    let trimmed = subtitle?.isEmpty == false ? subtitle : nil
-    kettuNavigationTitle(title, subtitle: trimmed.map { Text(verbatim: $0) })
+  /// A page's title with a line of text under it, which an empty string leaves out.
+  func kettuNavigationTitle(_ title: Text, subtitle: String?, ground: Color = Palette.app) -> some View {
+    let line = subtitle.flatMap { $0.isEmpty ? nil : Text(verbatim: $0) }
+    return kettuNavigationTitle(title, subtitle: line, ground: ground)
   }
 
-  /// 兼容导航栏标题与自定义副标题视图：iOS 26+ 放入 `.subtitle` 槽位，iOS 18 合并进 `.principal` 双行展示。
-  @ViewBuilder
+  /// A page's title with a line of its own under it, such as a computer's mark and name.
   func kettuNavigationTitle<Subtitle: View>(
-    _ title: Text,
+    _ title: Text, ground: Color = Palette.app,
     @ViewBuilder subtitle: @escaping () -> Subtitle
   ) -> some View {
+    modifier(PageTitle(title: title, ground: ground, hasSubtitle: true, subtitle: subtitle))
+  }
+
+  /// Lets the page run up to the screen's top on iOS 26+, fading and blurring there with no line
+  /// across it. A sheet does not take it from the page that opens it.
+  @ViewBuilder
+  func kettuScrollEdgeSoftTop() -> some View {
     if #available(iOS 26.0, *) {
-      navigationTitle(title)
-        .toolbar {
-          ToolbarItem(placement: .subtitle) {
-            subtitle()
-          }
-        }
+      scrollEdgeEffectStyle(.soft, for: .top)
     } else {
-      navigationTitle(title)
-        .toolbar {
-          ToolbarItem(placement: .principal) {
-            NavTitleStack(title: title, subtitle: subtitle)
-          }
-        }
+      self
     }
   }
 
-  /// 兼容 iOS 26 顶部硬边缘滚动过渡效果；iOS 18 导航栏滚动时系统默认自动磨砂遮挡，直接透传即可。
+  /// Leaves the page's top as it is on iOS 26+ while `hidden`, such as where no top bar is shown.
   @ViewBuilder
-  func kettuScrollEdgeHardTop() -> some View {
+  func kettuScrollEdgeTopHidden(_ hidden: Bool) -> some View {
     if #available(iOS 26.0, *) {
-      scrollEdgeEffectStyle(.hard, for: .top)
+      scrollEdgeEffectHidden(hidden, for: .top)
     } else {
       self
     }
@@ -139,6 +127,17 @@ extension View {
         bar: content
       )
     )
+  }
+
+  /// Starts a hand-made top bar after the window controls of a windowed iPad app, which the
+  /// navigation bar does by itself. It changes nothing in a window that has none there.
+  @ViewBuilder
+  func kettuClearsWindowControls() -> some View {
+    if #available(iOS 26.0, *) {
+      containerCornerOffset(.leading, sizeToFit: true)
+    } else {
+      self
+    }
   }
 
   /// 兼容 iOS 26 向下滚动收起底栏；iOS 18 不支持该行为，保持原样。
@@ -295,6 +294,38 @@ private struct AnchoredBottomBarModifier<Bar: View>: ViewModifier {
   }
 }
 
+/// The title of a page and the line under it, drawn on the page's own ground in the middle of the bar.
+/// Where the bar stands at the screen's side, the system draws both at the page's start and scrolls
+/// them away with the page, so nothing passes under them and they need no ground.
+private struct PageTitle<Subtitle: View>: ViewModifier {
+  let title: Text
+  let ground: Color
+  let hasSubtitle: Bool
+  @ViewBuilder let subtitle: () -> Subtitle
+  @State private var barAtSide = false
+
+  func body(content: Content) -> some View {
+    content
+      .kettuScrollEdgeSoftTop()
+      .navigationTitle(title)
+      .toolbar {
+        // A page with no title here draws its own, such as one that opens on a head.
+        if title != Text(verbatim: "") {
+          if #available(iOS 26.0, *), barAtSide {
+            if hasSubtitle {
+              ToolbarItem(placement: .subtitle) { subtitle() }
+            }
+          } else {
+            ToolbarItem(placement: .principal) {
+              NavTitleStack(title: title, subtitle: subtitle).modifier(TitleGround(color: ground))
+            }
+          }
+        }
+      }
+      .kettuOnVerticalBarEdgeChange { barAtSide = $0 != nil }
+  }
+}
+
 /// iOS 18 双行导航栏居中标题容器。
 private struct NavTitleStack<Subtitle: View>: View {
   let title: Text
@@ -310,6 +341,7 @@ private struct NavTitleStack<Subtitle: View>: View {
       subtitle()
     }
     .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isHeader)
   }
 }
 

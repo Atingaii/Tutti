@@ -67,8 +67,7 @@ enum ArtifactWeb {
       .replacingOccurrences(of: "<", with: "\\u003c") ?? "{}"
     let script =
       "<script>(()=>{\(runtimeScript);__kettuRuntime.start(\(json));document.currentScript?.remove()})()</script>"
-    let at =
-      html.firstMatch(of: /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/.ignoresCase())?.range.upperBound ?? html.startIndex
+    let at = SafeTextParsers.htmlDoctypeEndIndex(in: html)
     return String(html[..<at]) + script + String(html[at...])
   }
 
@@ -172,10 +171,17 @@ enum ArtifactWeb {
   /// A configuration for one artifact's web views; nil when the rule list cannot compile, since
   /// a page must never show without it.
   static func configuration(_ handler: ArtifactSchemeHandler) async -> WKWebViewConfiguration? {
+    guard let configuration = await walledConfiguration() else { return nil }
+    configuration.setURLSchemeHandler(handler, forURLScheme: scheme)
+    return configuration
+  }
+
+  /// What any page that is not the app's own runs in, an artifact's or a delivered file's; nil
+  /// when the rule list cannot compile.
+  static func walledConfiguration() async -> WKWebViewConfiguration? {
     guard let rules = await ruleList() else { return nil }
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
-    configuration.setURLSchemeHandler(handler, forURLScheme: scheme)
     configuration.userContentController.add(rules)
     configuration.userContentController.addUserScript(
       WKUserScript(source: noPeerConnections, injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -565,8 +571,9 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
   ]
 
-  /// The policy again in the page itself, and no DNS prefetching to carry data out in names.
-  private static var headStart: String {
+  /// The policy again in the page itself, and no DNS prefetching to carry data out in names. A
+  /// delivered file's page, which has no response headers, takes its policy from this alone.
+  static var headStart: String {
     "<meta http-equiv=\"Content-Security-Policy\" content=\"\(Artifacts.contentSecurityPolicy)\">"
       + "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">"
   }
@@ -612,6 +619,9 @@ final class ArtifactWebGuard: NSObject, WKNavigationDelegate, WKUIDelegate {
   /// The viewer's page reports how far it scrolled, so the share capsule can step aside.
   var onScroll: ((CGFloat) -> Void)?
   var scrolling: NSKeyValueObservation?
+  /// The viewer's page reports its own color, for the title over it.
+  var onColor: ((UIColor) -> Void)?
+  var coloring: NSKeyValueObservation?
 
   init(origin: String) {
     self.origin = origin

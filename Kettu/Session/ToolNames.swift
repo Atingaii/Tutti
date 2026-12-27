@@ -19,26 +19,9 @@ struct McpCall: Equatable {
     return calls.compactMap(\.self)
   }
 
-  // Built once: a regex literal is parsed again each time it is evaluated.
-  private static let claudeName = /mcp__(\S+?)__(\S+)/
-  private static let colonName = /kettu\s*[:：]\s*([a-z0-9_]+)/
-  private static let joinedName = /kettu([_.\/])([a-z0-9_]+)/
-
   private static func one(_ title: String) -> McpCall? {
-    let name = title.trimmingCharacters(in: .whitespaces)
-    // Claude Code and the agents that title a call as it does.
-    if let match = name.wholeMatch(of: Self.claudeName) {
-      return McpCall(server: String(match.1), tool: String(match.2), direct: true)
-    }
-    // Codex, Cline, dsh and Pi, with a full-width colon in Chinese.
-    if let match = name.wholeMatch(of: Self.colonName) {
-      return McpCall(server: kettu, tool: String(match.1), direct: true)
-    }
-    // A dot is OpenCode's Code Mode, whose script calls `tools.kettu.<tool>`.
-    if let match = name.wholeMatch(of: Self.joinedName) {
-      return McpCall(server: kettu, tool: String(match.2), direct: match.1 != ".")
-    }
-    return nil
+    guard let parsed = SafeTextParsers.parseMcpToolTitle(title) else { return nil }
+    return McpCall(server: parsed.server, tool: parsed.tool, direct: parsed.direct)
   }
 }
 
@@ -231,7 +214,7 @@ struct ToolName: Equatable {
   /// A call's arguments: the hosts keep its input as JSON, or as the command alone.
   private static func arguments(_ raw: String?) -> [String: Any] {
     guard let raw, let data = raw.data(using: .utf8),
-      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      let object = try? JSONValue.object(parsing: data) as? [String: Any]
     else { return raw.map { ["command": $0] } ?? [:] }
     return object
   }
@@ -311,7 +294,10 @@ extension ToolEntry {
       return (verb, target.isEmpty ? nil : target, true)
     default:
       let text = target.trimmingCharacters(in: .whitespacesAndNewlines)
-      return (verb, text.isEmpty || text == verb ? nil : text, true)
+      let repeatsVerb =
+        text.caseInsensitiveCompare(verb) == .orderedSame
+        || text.caseInsensitiveCompare(self.verb) == .orderedSame
+      return (verb, text.isEmpty || repeatsVerb ? nil : text, true)
     }
   }
 }

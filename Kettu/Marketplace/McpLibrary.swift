@@ -248,7 +248,7 @@ enum McpWords {
     case .byAgent:
       String(
         localized:
-          "\(changes.count) tools changed on \(date). Each agent runs this server itself, so Kettu cannot hold them back."
+          "\(changes.count) tools changed on \(date). Each agent runs this server itself, so Tutti cannot hold them back."
       )
     }
   }

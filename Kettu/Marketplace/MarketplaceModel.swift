@@ -58,7 +58,7 @@ enum MarketSpace: Hashable, CaseIterable {
 
 /// Type filter pills on Discover.
 enum DiscoverFilter: Hashable, CaseIterable {
-  case all, plugins, skills, mcp, workflows, themes
+  case all, plugins, mcp, skills, workflows, themes
 
   var name: String {
     switch self {
@@ -82,30 +82,6 @@ enum DiscoverFilter: Hashable, CaseIterable {
     case .all: nil
     }
   }
-}
-
-/// Type filter pills on Installed.
-enum InstalledFilter: Hashable, CaseIterable {
-  case overview, plugins, skills, mcp, workflows, themes
-
-  var name: String {
-    switch self {
-    case .overview: String(localized: "All")
-    case .plugins: String(localized: "Plugins")
-    case .skills: String(localized: "Skills")
-    case .mcp: String(localized: "MCP servers")
-    case .workflows: String(localized: "Workflows")
-    case .themes: String(localized: "Themes")
-    }
-  }
-}
-
-/// Attention summary item for Installed.
-struct InstalledAttention: Identifiable, Hashable {
-  let id: String
-  let filter: InstalledFilter
-  let label: String
-  let count: Int
 }
 
 /// Deep-link entry target for Marketplace routes across the app.
@@ -143,30 +119,6 @@ enum MarketTab: Hashable, CaseIterable {
     case .mcp: .mcp
     case .themes: .themes
     default: .all
-    }
-  }
-
-  /// Initial Installed filter when landing on Installed.
-  var defaultInstalledFilter: InstalledFilter {
-    switch self {
-    case .mcp: .mcp
-    case .plugins: .plugins
-    case .skills: .skills
-    case .workflows: .workflows
-    case .themes, .installedThemes: .themes
-    default: .overview
-    }
-  }
-
-  /// The kind of Kettu Marketplace listings the tab lists; nil for every kind.
-  var communityKind: String? {
-    switch self {
-    case .plugins: "agent-plugin"
-    case .skills: "skill"
-    case .mcp: "mcp-server"
-    case .workflows: "workflow"
-    case .themes, .installedThemes: "theme"
-    default: nil
     }
   }
 }
@@ -218,6 +170,13 @@ final class MarketplaceModel {
   private(set) var searching = false
   /// What is being installed or changed, by item id.
   var busy: Set<String> = []
+  /// Per-channel queued edits for installed plugins, keyed by plugin id and channel id.
+  var pluginChannelQueues: [String: PluginSwitchQueue<[String]>] = [:]
+  /// Per-plugin queued edits for tool-agent assignment, keyed by plugin id.
+  var pluginToolAgentQueues: [String: PluginSwitchQueue<MarketAgents>] = [:]
+  /// Plugins whose tool-agent assignment drawer is currently open.
+  var openToolAgentsDrawers: Set<String> = []
+  @ObservationIgnored var pluginTurns: [String: Task<Void, Never>] = [:]
   var connecting: ConnectFlow?
   /// The latest change, for the page's toast.
   var toast: MarketToast?
@@ -226,46 +185,21 @@ final class MarketplaceModel {
   var space: MarketSpace = .discover
   /// Discover type filter pill.
   var discoverFilter: DiscoverFilter = .all
-  /// Installed type filter pill.
-  var installedFilter: InstalledFilter = .overview
   /// Cached `SKILL.md` and file lists read from the host, keyed by skill id or path.
   var skillFilesCache: [String: SkillFilesResult] = [:]
   /// Upstream skill update statuses checked on this host, keyed by installed skill id.
   private(set) var skillUpdates: [String: SkillUpdateInfo] = [:]
 
-  /// Compatibility adapter for legacy callers reading or writing `tab`.
-  var tab: MarketTab {
-    get {
-      switch space {
-      case .installed:
-        switch installedFilter {
-        case .mcp: .mcp
-        case .themes: .installedThemes
-        default: .installed
-        }
-      case .discover:
-        switch discoverFilter {
-        case .all: .all
-        case .plugins: .plugins
-        case .skills: .skills
-        case .mcp: .mcp
-        case .workflows: .workflows
-        case .themes: .themes
-        }
-      }
-    }
-    set { apply(newValue) }
-  }
-
   /// Applies an external route tab to the two-segment layout and sub-filter.
   func apply(_ routeTab: MarketTab) {
     space = routeTab.defaultSpace
-    if space == .discover {
-      discoverFilter = routeTab.defaultDiscoverFilter
-    } else if space == .installed {
-      installedFilter = routeTab.defaultInstalledFilter
-    }
+    if space == .discover { discoverFilter = routeTab.defaultDiscoverFilter }
   }
+
+  /// What is installed has been read at least once.
+  private(set) var keptRead = false
+  @ObservationIgnored private var followers = 0
+  @ObservationIgnored private var following: Task<Void, Never>?
 
   // The Kettu Marketplace and Published, read with the computer's own Kettu account.
 
@@ -277,10 +211,17 @@ final class MarketplaceModel {
   var listings: [String: ListingRead] = [:]
   /// Workflow listings' flows as their current versions' files read, by listing id.
   var listingFlows: [String: ListingFlow] = [:]
+  /// State of the host's Marketplace account check (`market.account`).
+  var accountState = MarketAccountLoadState()
   /// The computer's Kettu account; nil while it is signed out or its services are off.
-  var account: MarketAccount?
+  var account: MarketAccount? {
+    get { accountState.account }
+    set { accountState.account = newValue }
+  }
   /// 是否已完成一次账号状态检查，避免未登录时在 Published 持续转圈。
-  var accountLoaded = false
+  var accountLoaded: Bool { accountState.loaded }
+  /// Last failure from checking the host's Kettu account, if any.
+  var accountError: String? { accountState.error }
   var published: MarketPublished?
   var publishedError: String?
   /// A server added by hand and what its sign-in check found, for the sheet that follows Add.
@@ -307,22 +248,84 @@ final class MarketplaceModel {
     async let k: Void = ThemeStore.shared.refresh(from: host)
     _ = await (a, b, c, d, e, f, g, h, i, j, k)
     Task { await checkSkillUpdates() }
-    for await event in host.events() {
-      if let change = MarketConnectionChange(event: event) {
-        connections[change.serverId] = change.connection
-        finishConnect(change)
-        continue
+    for await event in host.events() { await take(event) }
+  }
+
+  /// Takes what the host says changed.
+  private func take(_ event: JSONValue) async {
+    if let change = MarketConnectionChange(event: event) {
+      connections[change.serverId] = change.connection
+      finishConnect(change)
+      return
+    }
+    switch event["type"]?.stringValue {
+    case "market.keysChanged": await loadKeys()
+    case "market.publishedChanged": await loadAccount()
+    case "settings.changed":
+      if let settings = try? (event["settings"]?["marketplace"] ?? .null).decode(as: MarketSettings.self) {
+        kept = settings
       }
-      switch event["type"]?.stringValue {
-      case "market.keysChanged": await loadKeys()
-      case "market.publishedChanged": await loadAccount()
-      case "settings.changed":
-        if let settings = try? (event["settings"]?["marketplace"] ?? .null).decode(as: MarketSettings.self) {
-          kept = settings
-        }
+    default: break
+    }
+  }
+
+  // MARK: What is installed, for the pages that show every computer's
+
+  /// The computer's model, the same one for every page, so a sign-in or an install under way shows
+  /// wherever the item does.
+  static func of(_ host: HostModel) -> MarketplaceModel {
+    if let model = models.object(forKey: host) { return model }
+    let model = MarketplaceModel(host: host)
+    models.setObject(model, forKey: host)
+    return model
+  }
+
+  private static let models = NSMapTable<HostModel, MarketplaceModel>.weakToStrongObjects()
+
+  /// Keeps what the computer has installed current while the calling page shows, without its catalog.
+  func followInstalled() async {
+    async let a: Void = followKept()
+    async let b: Void = kettuPlugins.follow()
+    async let c: Void = WorkflowLibrary.of(host).follow()
+    _ = await (a, b, c)
+  }
+
+  private func followKept() async {
+    followers += 1
+    if following == nil {
+      following = Task { [weak self] in await self?.runKept() }
+    }
+    // Held until the page goes, which cancels this task.
+    while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    followers -= 1
+    if followers == 0 {
+      following?.cancel()
+      following = nil
+    }
+  }
+
+  private func runKept() async {
+    let updates = host.updates()
+    await readKept()
+    for await update in updates {
+      switch update {
+      case .connected, .foreground: await readKept()
+      case .event(let event): await take(event)
       default: break
       }
     }
+  }
+
+  private func readKept() async {
+    guard host.state.isConnected else { return }
+    async let a: Void = loadKept()
+    async let b: Void = loadConnections()
+    async let c: Void = loadCommunityInstalled()
+    async let d: Void = McpLibrary.of(host).loadChecks()
+    async let e: Void = McpLibrary.of(host).loadToolChanges()
+    _ = await (a, b, c, d, e)
+    keptRead = true
+    await checkSkillUpdates()
   }
 
   func refresh() async {
@@ -434,9 +437,6 @@ final class MarketplaceModel {
   /// Pi starts with fixed arguments, so Kettu has nowhere to hand it a skills folder.
   static func takesSkills(_ agentId: String) -> Bool { AgentMark.harness(agentId) != "pi" }
 
-  /// Top-level segments shown in the segmented control.
-  var spaces: [MarketSpace] { MarketSpace.allCases }
-
   /// Number of items on Your page that need attention (drafts or refused/held versions).
   var youNeedsAttentionCount: Int {
     guard let published, published.account != nil else { return 0 }
@@ -459,6 +459,15 @@ final class MarketplaceModel {
     }
   }
 
+  /// Records or clears the cached update status for one installed skill.
+  func setSkillUpdate(_ info: SkillUpdateInfo?, for id: String) {
+    if let info {
+      skillUpdates[id] = info
+    } else {
+      skillUpdates.removeValue(forKey: id)
+    }
+  }
+
   /// Reads a skill's `SKILL.md` and file list from the host, caching successful reads.
   func loadSkillFiles(id: String, kind: String? = nil, path: String? = nil) async -> SkillFilesResult? {
     let cacheKey = "\(kind ?? ""):\(id):\(path ?? "")"
@@ -466,78 +475,6 @@ final class MarketplaceModel {
     guard let read = try? await host.client.skillFiles(id: id, kind: kind, path: path) else { return nil }
     skillFilesCache[cacheKey] = read
     return read
-  }
-
-  /// How many things Kettu and the agents keep, as the Installed tab counts them.
-  var installedCount: Int {
-    (kept?.mcp.count ?? 0) + (kept?.skills.count ?? 0) + kettuPlugins.installed.count
-      + WorkflowLibrary.of(host).entries.count
-  }
-
-  /// 汇总 Installed 空间需要关注的待办项（插件待配置/权限更新/异常、MCP 需登录/工具变更/新发现、Workflow 待审批）。
-  var installedAttention: [InstalledAttention] {
-    var items: [InstalledAttention] = []
-    let needsSetup = kettuPlugins.installed.count { $0.state == .needsSetup }
-    if needsSetup > 0 {
-      items.append(
-        InstalledAttention(
-          id: "plugin-setup", filter: .plugins,
-          label: String(localized: "^[\(needsSetup) plugin](inflect: true) need setup"),
-          count: needsSetup))
-    }
-    let heldPlugins = kettuPlugins.installed.count { $0.held != nil }
-    if heldPlugins > 0 {
-      items.append(
-        InstalledAttention(
-          id: "plugin-held", filter: .plugins,
-          label: String(localized: "^[\(heldPlugins) plugin update](inflect: true) waiting"),
-          count: heldPlugins))
-    }
-    let errorPlugins = kettuPlugins.installed.count { $0.state == .error }
-    if errorPlugins > 0 {
-      items.append(
-        InstalledAttention(
-          id: "plugin-error", filter: .plugins,
-          label: String(localized: "^[\(errorPlugins) plugin](inflect: true) stopped"),
-          count: errorPlugins))
-    }
-    let mcpLib = McpLibrary.of(host)
-    let mcpIssues =
-      (kept?.mcp ?? []).count { server in
-        if mcpLib.toolChanges[server.id] != nil { return true }
-        switch mcpLib.state(of: server, connection: connections[server.id]) {
-        case .needsSignIn?, .error?: return true
-        default: return false
-        }
-      } + (mcpLib.discovery?.notice != nil ? mcpLib.fresh.count : 0)
-    if mcpIssues > 0 {
-      items.append(
-        InstalledAttention(
-          id: "mcp-issues", filter: .mcp,
-          label: String(localized: "^[\(mcpIssues) MCP server](inflect: true) need attention"),
-          count: mcpIssues))
-    }
-    let pendingWorkflows = WorkflowLibrary.of(host).entries.count { $0.block?.waits == true }
-    if pendingWorkflows > 0 {
-      items.append(
-        InstalledAttention(
-          id: "workflow-approval", filter: .workflows,
-          label: String(localized: "^[\(pendingWorkflows) Workflow](inflect: true) need approval"),
-          count: pendingWorkflows))
-    }
-    if ThemeStore.shared.brokenActiveTheme != nil {
-      items.append(
-        InstalledAttention(
-          id: "theme-broken", filter: .themes,
-          label: String(localized: "Active theme couldn't load"),
-          count: 1))
-    }
-    return items
-  }
-
-  /// Installed 顶层分段红点/数字角标总数。
-  var installedAttentionCount: Int {
-    installedAttention.reduce(0) { $0 + $1.count }
   }
 
   /// 判断 Kettu 内置 Skill 当前是否处于启用状态。
@@ -548,6 +485,16 @@ final class MarketplaceModel {
 
   /// Toggles a built-in Kettu skill by name and updates the host settings and local snapshot.
   func setBuiltInSkill(name: String, on: Bool) async {
+    do {
+      try await host.saves.run("market/builtin-skills") { [self] in
+        try await saveBuiltInSkill(name: name, on: on)
+      }
+    } catch {
+      show(String(localized: "Couldn't change \(name): \(error.localizedDescription)"), ok: false)
+    }
+  }
+
+  private func saveBuiltInSkill(name: String, on: Bool) async throws {
     var off: Set<String>
     if let keptOff = kept?.disabledBuiltinSkills {
       off = Set(keptOff)
@@ -555,19 +502,15 @@ final class MarketplaceModel {
       off = Set((skills?.builtIn ?? []).filter { !$0.isEnabled }.map(\.name))
     }
     if on { off.remove(name) } else { off.insert(name) }
-    do {
-      let updated = try await host.client.setDisabledBuiltinSkills(off.sorted())
-      kept = updated
-      let resolvedOff = Set(updated.disabledBuiltinSkills ?? [])
-      if var currentSkills = skills, var builtIn = currentSkills.builtIn {
-        for idx in builtIn.indices {
-          builtIn[idx].enabled = !resolvedOff.contains(builtIn[idx].name)
-        }
-        currentSkills.builtIn = builtIn
-        skills = currentSkills
+    let updated = try await host.client.setDisabledBuiltinSkills(off.sorted())
+    kept = updated
+    let resolvedOff = Set(updated.disabledBuiltinSkills ?? [])
+    if var currentSkills = skills, var builtIn = currentSkills.builtIn {
+      for idx in builtIn.indices {
+        builtIn[idx].enabled = !resolvedOff.contains(builtIn[idx].name)
       }
-    } catch {
-      show(String(localized: "Couldn't change \(name): \(error.localizedDescription)"), ok: false)
+      currentSkills.builtIn = builtIn
+      skills = currentSkills
     }
   }
 
@@ -643,7 +586,7 @@ final class MarketplaceModel {
         updatedCount += 1
       } else if skillUpdates[skill.id]?.hasUpdate == true {
         if let reloaded = try? await host.client.reloadSkill(skill.id) {
-          try? await saveSkills((kept?.skills ?? []).map { $0.id == reloaded.id ? reloaded : $0 })
+          try? await editSkills { $0.map { $0.id == reloaded.id ? reloaded : $0 } }
           updatedCount += 1
         }
       }
@@ -673,7 +616,7 @@ final class MarketplaceModel {
     await checkSkillUpdates()
     await loadCommunityInstalled(refresh: true)
     if updatedCount > 0 {
-      show(String(localized: "Updated ^[\(updatedCount) item](inflect: true)."))
+      show(String(counted: "Updated ^[\(updatedCount) item](inflect: true)."))
     }
   }
 
@@ -715,12 +658,30 @@ final class MarketplaceModel {
 
   // MARK: Servers
 
-  func saveServers(_ servers: [MarketServer]) async throws {
-    kept = try await host.client.setMarketServers(servers)
+  /// Changes the servers Kettu keeps, built on the list the change before it left.
+  func editServers(_ edit: @escaping @MainActor ([MarketServer]) -> [MarketServer]) async throws {
+    try await host.saves.run("market/servers") { [self] in
+      kept = try await host.client.setMarketServers(edit(kept?.mcp ?? []))
+    }
   }
 
-  func saveSkills(_ skills: [MarketSkill]) async throws {
-    kept = try await host.client.setMarketSkills(skills)
+  /// Changes the skills Kettu keeps, built on the list the change before it left.
+  func editSkills(_ edit: @escaping @MainActor ([MarketSkill]) -> [MarketSkill]) async throws {
+    try await host.saves.run("market/skills") { [self] in
+      kept = try await host.client.setMarketSkills(edit(kept?.skills ?? []))
+    }
+  }
+
+  /// Sends some servers to change or remove by id, after the server changes before it.
+  private func editByID(
+    put: @escaping @MainActor ([MarketServer]) -> [MarketServer], remove: [String] = []
+  ) async throws {
+    try await host.saves.run("market/servers") { [self] in
+      let servers = (kept?.mcp ?? []).filter { !remove.contains($0.id) }
+      let changed = put(servers)
+      let next = servers.map { server in changed.first { $0.id == server.id } ?? server }
+      kept = try await host.client.editMarketServers(put: changed, remove: remove, kept: next)
+    }
   }
 
   func show(
@@ -763,12 +724,15 @@ final class MarketplaceModel {
     guard !busy.contains(server.id) else { return false }
     busy.insert(server.id)
     defer { busy.remove(server.id) }
-    let others = (kept?.mcp ?? []).filter { $0.id != server.id }
-    let entry = MarketServer(
-      id: server.id, name: MarketServer.name(for: server.id, kept: others), title: server.title,
-      source: Self.source(of: server.id), version: server.version, spec: server.spec, agents: agents, on: true)
     do {
-      try await saveServers(others + [entry])
+      try await editServers { list in
+        let others = list.filter { $0.id != server.id }
+        return others + [
+          MarketServer(
+            id: server.id, name: MarketServer.name(for: server.id, kept: others), title: server.title,
+            source: Self.source(of: server.id), version: server.version, spec: server.spec, agents: agents, on: true)
+        ]
+      }
     } catch {
       show(String(localized: "Couldn't install \(server.title): \(error.localizedDescription)"), ok: false)
       return false
@@ -814,7 +778,7 @@ final class MarketplaceModel {
 
   /// Opens the install sheet for an OAuth server so the user confirms agents and computer first.
   func connect(_ server: CatalogServer) -> MarketSheet? {
-    .install(server)
+    .install(.server(server))
   }
 
   /// The servers added here that still wait for their sign-in on the computer.
@@ -826,40 +790,45 @@ final class MarketplaceModel {
     }
   }
 
-  func changeServer(_ id: String, _ change: (inout MarketServer) -> Void) async {
-    guard var servers = kept?.mcp, let index = servers.firstIndex(where: { $0.id == id }) else { return }
-    change(&servers[index])
+  func changeServer(_ id: String, _ change: @escaping @MainActor (inout MarketServer) -> Void) async {
+    guard let title = keptServer(id)?.title else { return }
     do {
       // By id, so a change made at the same time on the computer or another device is kept.
-      kept = try await host.client.editMarketServers(put: [servers[index]], kept: servers)
+      try await editByID(put: { servers in
+        guard var server = servers.first(where: { $0.id == id }) else { return [] }
+        change(&server)
+        return [server]
+      })
     } catch {
-      show(String(localized: "Couldn't change \(servers[index].title): \(error.localizedDescription)"), ok: false)
+      show(String(localized: "Couldn't change \(title): \(error.localizedDescription)"), ok: false)
     }
   }
 
   /// 仅更新单个 MCP 服务器的 `terminal` 开关字段并无损保留其余字段；若旧版宿主（< v0.1.57）拒绝该字段，提示升级且不破坏配置。
   @discardableResult
   func setServerTerminal(_ id: String, on: Bool) async -> Bool {
-    guard var servers = kept?.mcp, let index = servers.firstIndex(where: { $0.id == id }) else { return false }
-    servers[index].terminal = on
+    guard let title = keptServer(id)?.title else { return false }
     do {
-      kept = try await host.client.editMarketServers(put: [servers[index]], kept: servers)
+      try await editByID(put: { servers in
+        guard var server = servers.first(where: { $0.id == id }) else { return [] }
+        server.terminal = on
+        return [server]
+      })
       return true
     } catch let error as HostRequestError where error.rejectsMarketServerTerminal {
       show(
-        String(localized: "Update Kettu on \(host.displayName) to control terminal sync per server."),
+        String(localized: "Update Tutti on \(host.displayName) to control terminal sync per server."),
         ok: false)
       return false
     } catch {
-      show(String(localized: "Couldn't change \(servers[index].title): \(error.localizedDescription)"), ok: false)
+      show(String(localized: "Couldn't change \(title): \(error.localizedDescription)"), ok: false)
       return false
     }
   }
 
   func uninstallServer(_ server: MarketServer) async {
     do {
-      kept = try await host.client.editMarketServers(
-        remove: [server.id], kept: (kept?.mcp ?? []).filter { $0.id != server.id })
+      try await editByID(put: { _ in [] }, remove: [server.id])
       show(String(localized: "\(server.title) uninstalled."))
     } catch {
       show(String(localized: "Couldn't change \(server.title): \(error.localizedDescription)"), ok: false)
@@ -882,14 +851,15 @@ final class MarketplaceModel {
     connecting = ConnectFlow(serverId: id, title: title, fresh: false, showReady: showReady, phase: .starting)
     if let server, keptServer(id) == nil {
       connecting?.fresh = true
-      let others = (kept?.mcp ?? []).filter { $0.id != id }
       do {
-        try await saveServers(
-          others + [
+        try await editServers { list in
+          let others = list.filter { $0.id != id }
+          return others + [
             MarketServer(
               id: id, name: MarketServer.name(for: id, kept: others), title: title, source: Self.source(of: id),
               version: server.version, spec: server.spec, agents: agents, on: true)
-          ])
+          ]
+        }
       } catch {
         connecting = ConnectFlow(
           serverId: id, title: title, fresh: false, showReady: showReady, phase: .failed(error.localizedDescription))
@@ -948,7 +918,7 @@ final class MarketplaceModel {
   }
 
   private func dropFresh(_ id: String) async {
-    try? await saveServers((kept?.mcp ?? []).filter { $0.id != id })
+    try? await editServers { $0.filter { $0.id != id } }
   }
 
   /// 通知宿主机重新在本地浏览器中打开进行中的 OAuth 授权页；无头宿主或旧版宿主优雅降级为复制链接。
@@ -1000,7 +970,8 @@ final class MarketplaceModel {
       var skill = try await host.client.addSkill(source)
       skill.agents = agents
       skill.on = true
-      try await saveSkills((kept?.skills ?? []).filter { $0.id != skill.id } + [skill])
+      let added = skill
+      try await editSkills { $0.filter { $0.id != added.id } + [added] }
       ready(MarketText.title(skill.name), agents, onChange: onChange)
       return true
     } catch {
@@ -1009,21 +980,22 @@ final class MarketplaceModel {
     }
   }
 
-  func changeSkill(_ id: String, _ change: (inout MarketSkill) -> Void) async {
-    guard var skills = kept?.skills, let index = skills.firstIndex(where: { $0.id == id }) else { return }
-    change(&skills[index])
+  func changeSkill(_ id: String, _ change: @escaping @MainActor (inout MarketSkill) -> Void) async {
+    guard let name = kept?.skills.first(where: { $0.id == id })?.name else { return }
     do {
-      try await saveSkills(skills)
+      try await editSkills { skills in
+        var skills = skills
+        if let index = skills.firstIndex(where: { $0.id == id }) { change(&skills[index]) }
+        return skills
+      }
     } catch {
-      show(
-        String(localized: "Couldn't change \(MarketText.title(skills[index].name)): \(error.localizedDescription)"),
-        ok: false)
+      show(String(localized: "Couldn't change \(MarketText.title(name)): \(error.localizedDescription)"), ok: false)
     }
   }
 
   func removeSkill(_ skill: MarketSkill) async {
     do {
-      try await saveSkills((kept?.skills ?? []).filter { $0.id != skill.id })
+      try await editSkills { $0.filter { $0.id != skill.id } }
       show(String(localized: "\(MarketText.title(skill.name)) removed."))
     } catch {
       show(

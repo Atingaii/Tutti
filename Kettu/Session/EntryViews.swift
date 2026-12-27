@@ -7,12 +7,21 @@ struct ConversationItemView: View, Equatable {
   /// The last item of a thread whose turn still runs.
   var latest = false
   @Environment(AppModel.self) private var app
+  @Environment(\.dockedAsks) private var dockedAsks
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.item == rhs.item && lhs.model === rhs.model && lhs.latest == rhs.latest
   }
 
   var body: some View {
+    if let request = dockedAsks[item.id] {
+      DockedAskLine(request: request, model: model) { drawn }
+    } else {
+      drawn
+    }
+  }
+
+  @ViewBuilder private var drawn: some View {
     switch item {
     case .user(let entry):
       if let event = entry.kettuEvent, event.isKettuDivider {
@@ -25,7 +34,7 @@ struct ConversationItemView: View, Equatable {
         SubagentInstructions(entry: entry, model: model)
       } else if let from = entry.from, let ended = from.ended {
         ReportLine(from: from, ended: ended, host: model.host)
-      } else if entry.from != nil || entry.kettu == true {
+      } else if (entry.from != nil && entry.from?.job == nil) || entry.kettu == true {
         QuotedMessage(entry: entry, model: model)
       } else {
         UserMessage(entry: entry, model: model)
@@ -49,12 +58,27 @@ struct ConversationItemView: View, Equatable {
       } else {
         PermissionCard(tool: tool, model: model)
       }
-    case .answered(let tool): AnsweredStep(tool: tool, model: model)
+    case .answered(let tool):
+      if let end = tool.unanswered {
+        UnansweredQuestion(end: end, question: tool.askedLine)
+      } else {
+        AnsweredStep(tool: tool, model: model)
+      }
     case .workflowSuggestion(let tool): WorkflowSuggestionCard(tool: tool, model: model)
     case .workflowCreated(let tool): WorkflowCreatedCard(tool: tool, model: model)
     case .subagent(let entry): ThreadSessionCard(entry: entry, host: model.host)
-    case .notice(let entry): NoticeCard(entry: entry, model: model)
+    case .notice(let entry):
+      if let there = entry.answerThere {
+        ExternalAnswerThere(
+          entry: entry, provider: there.provider, waits: model.entries.last?.id == entry.id)
+      } else {
+        NoticeCard(entry: entry, model: model)
+      }
+    case .proactive(_, let at): ExternalProactive(at: at, model: model)
+    case .subtask(let tool, let subtask): ExternalSubtaskRow(tool: tool, subtask: subtask, model: model)
     case .turnEnd(let entry, let afterUser): TurnEndLine(entry: entry, model: model, trailing: afterUser)
+    case .emptyReply(let endId, let promptId, let retryable):
+      EmptyReplyNotice(endId: endId, promptId: promptId, retryable: retryable, model: model)
     case .git(let entry): GitLine(entry: entry, model: model)
     case .artifact(let entry): ThreadArtifactCard(entry: entry, model: model)
     case .compaction(let entry): CompactionMarker(entry: entry)
@@ -77,6 +101,12 @@ struct ConversationItemView: View, Equatable {
         McpChangeCard(entry: entry, model: model)
       } else {
         McpChangeLine(entry: entry, model: model)
+      }
+    case .extensionChange(let entry):
+      if entry.outcome == nil {
+        ExtensionChangeCard(entry: entry, model: model)
+      } else {
+        ExtensionChangeLine(entry: entry, model: model)
       }
     case .botDispatch(let entry):
       BotDispatchCard(entry: entry, model: model)
@@ -113,7 +143,7 @@ struct ConversationItemView: View, Equatable {
     case .botNotice(let entry):
       BotNoticeCard(entry: entry, model: model)
     case .botEvent(let entry):
-      BotEventLine(entry: entry)
+      BotEventLine(entry: entry, clock: model.host.clock)
     case .botDelivery(let entry):
       BotDeliveryCard(entry: entry, model: model)
     case .routineChange(let entry):
@@ -204,6 +234,9 @@ struct ConversationItemView: View, Equatable {
 extension EnvironmentValues {
   /// Leading inset for right-aligned user bubbles, adapting smoothly on narrow outer displays.
   @Entry var sessionUserBubbleLeadingInset: CGFloat = CGFloat(SessionViewportLayout.standardUserBubbleLeadingInset)
+  /// Available width for right-aligned user bubbles and sent-attachment grids inside the active
+  /// session thread row, or `0` when the enclosing container has not measured it yet.
+  @Entry var sessionUserBubbleAvailableWidth: CGFloat = 0
 }
 
 /// The user's message: a bubble on the right, its Markdown drawn with each line break kept, any
@@ -215,6 +248,7 @@ extension EnvironmentValues {
 struct UserMessage: View {
   let entry: UserEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @Environment(AppModel.self) private var app
   @Environment(\.sessionUserBubbleLeadingInset) private var bubbleLeadingInset
   @State private var expanded = false
@@ -234,8 +268,10 @@ struct UserMessage: View {
           ChannelSourceHeader(channel: channel, at: entry.at)
             .padding(.leading, bubbleLeadingInset)
         }
+        ExternalSaid(entry: entry, host: model.host)
         if !attachments.isEmpty {
           SentAttachments(attachments: attachments, model: model, contextMenu: optionalMenu)
+            .padding(.leading, bubbleLeadingInset)
         }
         if carries {
           richBubble.padding(.leading, bubbleLeadingInset)
@@ -250,7 +286,10 @@ struct UserMessage: View {
       if isRoutinePrompt, let routine = model.session?.routine { RoutineSentLine(routine: routine, host: model.host) }
       if entry.steered == true { note(icon: .subsession, Text("Steered")) }
     }
-    .sheet(isPresented: $full) { FullMessage(text: text, projectPath: model.folder) }
+    .frame(maxWidth: .infinity, alignment: .trailing)
+    .drawer(isPresented: $full) {
+      FullMessage(text: text, projectPath: model.folder, sessionProject: model.summary?.projectPath)
+    }
   }
 
   /// The message carries content other than its text and attachments.
@@ -314,12 +353,18 @@ struct UserMessage: View {
   private var copiedText: String {
     entry.content.displayContent.compactMap { content -> String? in
       switch content {
-      case .text(let text), .command(let text, _): text
+      case .text(let text), .command(let text, _): SessionMentions.visibleText(text)
       case .ref(.link(let uri, _)): uri
       default: nil
       }
     }
     .joined(separator: "\n")
+  }
+
+  /// The message's words as a reply to it quotes them.
+  private var quotable: String {
+    Self.split(SessionMentions.visibleText(entry.content.plainText)).body.trimmingCharacters(
+      in: .whitespacesAndNewlines)
   }
 
   private var canEdit: Bool { model.canEditFrom(entry.id) }
@@ -356,9 +401,20 @@ struct UserMessage: View {
           full = true
         } label: {
           Label {
-            Text("Show full message")
+            Text("Select text")
           } icon: {
-            Image(icon: .chat)
+            Image(icon: .text)
+          }
+        }
+        if model.origin != .subagent, !quotable.isEmpty {
+          Button {
+            model.replyQuote = quotable
+          } label: {
+            Label {
+              Text("Quote")
+            } icon: {
+              Image(icon: .quote)
+            }
           }
         }
       }
@@ -381,8 +437,10 @@ struct UserMessage: View {
           case .text(let raw):
             let text = index == firstTextIndex ? BotContextPreamble.strip(from: raw) : raw
             if !text.isEmpty {
+              let (shown, sent) = SentSessions.read(text, in: model.summary?.projectPath)
               MarkdownText(
-                markdown: text, font: .system(size: size), projectPath: model.folder, selectsText: false, chips: true
+                markdown: shown, font: .system(size: size), projectPath: model.folder, selectsText: false, chips: true,
+                sent: sent
               )
               .fixedSize(horizontal: false, vertical: true)
             }
@@ -401,7 +459,7 @@ struct UserMessage: View {
       .padding(.horizontal, 14)
       .padding(.vertical, 9)
       .background(Palette.subtle, in: shape)
-      .contentShape(.contextMenuPreview, shape)
+      .contentShape(.contextMenuPreview, BubbleLift())
       .optionalContextMenu(optionalMenu)
     }
   }
@@ -412,14 +470,15 @@ struct UserMessage: View {
   }
 
   private func bubble(_ text: String) -> some View {
-    let (quote, body) = Self.split(text)
+    let (shown, sent) = SentSessions.read(text, in: model.summary?.projectPath)
+    let (quote, body) = Self.split(shown)
     let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
     let folded = !expanded && whole > foldHeight + 2
     return HStack(spacing: 0) {
       Spacer(minLength: 0)
       VStack(alignment: .leading, spacing: 6) {
         if let quote {
-          Text(quote)
+          Text(sent?.mentions.restored(quote) ?? quote)
             .threadFont(14, relativeTo: .subheadline)
             .foregroundStyle(Palette.ink2)
             .lineLimit(3)
@@ -431,7 +490,7 @@ struct UserMessage: View {
         } else {
           MarkdownText(
             markdown: body, font: .system(size: size),
-            projectPath: model.folder, selectsText: false, chips: true
+            projectPath: model.folder, selectsText: false, chips: true, sent: sent
           )
           // Only the agent's replies get the command bar.
           .environment(\.replyRuns, nil)
@@ -459,7 +518,7 @@ struct UserMessage: View {
           }
           if folded {
             Button {
-              withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { expanded = true }
+              openInPlace { expanded = true }
             } label: {
               Text("Show more").threadFont(13.5, .semibold, relativeTo: .footnote).foregroundStyle(Palette.control)
             }
@@ -471,7 +530,7 @@ struct UserMessage: View {
       .padding(.horizontal, 14)
       .padding(.vertical, 9)
       .background(Palette.subtle, in: shape)
-      .contentShape(.contextMenuPreview, shape)
+      .contentShape(.contextMenuPreview, BubbleLift())
       .optionalContextMenu(optionalMenu)
     }
   }
@@ -484,6 +543,15 @@ struct UserMessage: View {
     let quote = quoted.map { $0.dropFirst().trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
     let rest = lines.dropFirst(quoted.count).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     return rest.isEmpty ? (nil, text) : (quote, rest)
+  }
+}
+
+/// What of a bubble lifts when it is held: its top part, since the system shrinks the whole of a
+/// tall one to the screen's height until nobody can read it.
+private nonisolated struct BubbleLift: Shape {
+  func path(in rect: CGRect) -> Path {
+    let top = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(rect.height, 360))
+    return Path(roundedRect: top, cornerRadius: 20, style: .continuous)
   }
 }
 
@@ -505,23 +573,20 @@ struct SubagentInstructions: View {
 private struct FullMessage: View {
   let text: String
   var projectPath: String?
-  @Environment(\.dismiss) private var dismiss
+  /// The project its sessions' own are told apart from.
+  var sessionProject: String?
 
   var body: some View {
-    NavigationStack {
-      ScrollView {
-        MarkdownText(markdown: text, projectPath: projectPath)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(16)
-      }
-      .background(Palette.app)
-      .navigationTitle("Your message")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-      }
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("Your message"))
+      let (shown, sent) = SentSessions.read(text, in: sessionProject)
+      MarkdownText(markdown: shown, projectPath: projectPath, sent: sent)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 24)
     }
-    .presentationDetents([.medium, .large])
+    .drawerHeight(.fit, fill: Palette.card)
   }
 }
 
@@ -659,7 +724,7 @@ struct TurnFooter: View {
     HStack(spacing: 8) {
       HStack(spacing: 0) {
         Button {
-          UIPasteboard.general.string = reply.markdown
+          UIPasteboard.general.string = ReplyCard.plain(reply.markdown)
           copied = true
         } label: {
           Image(icon: copied ? .check : .copy).font(Typography.icon(16))
@@ -703,8 +768,8 @@ struct TurnFooter: View {
   }
 }
 
-/// A subagent as one card that opens its own page: its agent, what it was asked, and whether it
-/// runs, failed or is done.
+/// A sub-agent as one card that opens its own page: the agent that runs it, its title over its
+/// model, effort, tools and time, and its state.
 struct SubagentCard: View {
   let entry: SubagentEntry
   let host: HostModel
@@ -713,60 +778,64 @@ struct SubagentCard: View {
   var body: some View {
     let summary = host.summary(entry.sessionId)
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-    let running = summary?.status.isRunning == true
-    let failed = summary?.attention == .error || summary?.status == .failed
-    let waiting = summary?.attention == .permission
     Button {
       app.open(.session(SessionRef(hostId: host.id, sessionId: entry.sessionId)))
     } label: {
-      HStack(spacing: 11) {
-        SessionCardMark { Image(icon: .subagent).font(Typography.icon(17)).foregroundStyle(Palette.iconInk) }
-        VStack(alignment: .leading, spacing: 2) {
-          Text(summary?.title ?? summary?.description ?? String(localized: "Subagent"))
-            .threadFont(15, .medium, relativeTo: .subheadline)
-            .foregroundStyle(Palette.threadInk)
-            .lineLimit(1)
-          HStack(spacing: 6) {
-            if waiting {
-              NeedsApprovalTag()
-            } else if running {
-              DotMatrix(phase: .chase, size: 11)
-              Text("Running")
-            } else if failed {
-              Image(icon: .alertCircle).font(Typography.icon(12)).foregroundStyle(Palette.dangerStrong)
-              Text("Failed").foregroundStyle(Palette.dangerStrong)
-            } else {
-              Image(icon: .check).font(Typography.icon(12)).foregroundStyle(Palette.ok)
-              Text("Done")
+      Group {
+        if let summary {
+          let facts = SubagentFacts(host: host, summary: summary, detail: host.subSessionDetails[summary.id])
+          SubagentClock(facts: facts) { now in
+            row(title: facts.title, state: facts.state) {
+              SubagentMark(host: host, agentId: summary.agentId, size: 17)
+            } line: {
+              line(facts.line(at: now))
             }
-            if let detail = detail(summary, waiting: waiting) {
-              if !waiting { Text(verbatim: "·") }
-              Text(verbatim: detail).lineLimit(1)
-            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(facts.spoken(at: now))
           }
-          .threadFont(13, relativeTo: .footnote)
-          .foregroundStyle(Palette.threadMuted)
+        } else {
+          row(title: String(localized: "Subagent"), state: nil) {
+            Image(icon: .subagents).font(Typography.icon(17)).foregroundStyle(Palette.iconInk)
+          } line: {
+            EmptyView()
+          }
         }
-        Spacer(minLength: 2)
-        Image(icon: .chevronRight).font(Typography.icon(16)).foregroundStyle(Palette.threadFaint)
       }
       .padding(.leading, 12)
       .padding(.trailing, 10)
       .padding(.vertical, 10)
-      .sessionCard(attention: waiting, in: shape)
+      .sessionCard(attention: summary?.needsAnswer == true, in: shape)
       .contentShape(shape)
     }
     .buttonStyle(.plain)
+    .task(id: summary.map { SubSessionDetails.key(host, [$0]) }) {
+      if let summary { await host.subSessionDetails.refresh(host, [summary]) }
+    }
   }
 
-  /// Its steps, counted only from a thread this device already holds, else what it was asked.
-  private func detail(_ summary: SessionSummary?, waiting: Bool) -> String? {
-    if let thread = host.loadedThread(entry.sessionId) {
-      let steps = thread.entries.count { if case .tool = $0 { true } else { false } }
-      if steps > 0 { return String(localized: "\(steps) steps") }
+  private func line(_ line: SubagentLine) -> some View {
+    var line = line
+    line.ink = Palette.threadInk
+    line.quiet = Palette.threadMuted
+    return line.threadFont(13, relativeTo: .footnote)
+  }
+
+  private func row(
+    title: String, state: SubagentState?, @ViewBuilder mark: () -> some View, @ViewBuilder line: () -> some View
+  ) -> some View {
+    let mark = mark()
+    return HStack(spacing: 11) {
+      SessionCardMark { mark }
+      VStack(alignment: .leading, spacing: 2) {
+        SubagentTitle(title)
+          .threadFont(15, .medium, relativeTo: .subheadline)
+          .foregroundStyle(Palette.threadInk)
+        line()
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if let state { SubagentStateMark(state: state, live: host.state.isConnected) }
+      Image(icon: .chevronRight).font(Typography.icon(16)).foregroundStyle(Palette.threadFaint)
     }
-    guard let summary, summary.title != nil else { return nil }
-    return summary.description
   }
 }
 
@@ -776,8 +845,9 @@ struct SubagentCard: View {
 struct NoticeCard: View {
   let entry: NoticeEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @Environment(AppModel.self) private var app
-  @State private var copied = false
+  @State private var opened = false
   @State private var resumed = false
 
   /// A notice that ended the last turn offers to run it again; one for want of credit also leads
@@ -800,18 +870,23 @@ struct NoticeCard: View {
     return !model.entries[(at + 1)...].contains { if case .user = $0 { true } else { false } }
   }
 
-  /// 预编译链接检测器，避免在 NoticeCard.body 中重复实例化高开销的 NSDataDetector。
-  private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-
   /// The description with its web links as links, which ask before they open.
+  /// Uses a single-pass O(N) URL scanner instead of `NSDataDetector` so large error notices never
+  /// stall `NoticeCard.body` on the main thread.
   private func linked(_ text: String) -> AttributedString {
     var out = AttributedString(text)
-    guard let detector = Self.linkDetector else { return out }
-    for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-      guard let url = match.url, url.scheme == "http" || url.scheme == "https",
-        let range = Range(match.range, in: text), let start = AttributedString.Index(range.lowerBound, within: out),
-        let end = AttributedString.Index(range.upperBound, within: out)
-      else { continue }
+    let ranges = SentChipScanner.webURLRanges(in: text)
+    guard !ranges.isEmpty else { return out }
+    var textCursor = text.startIndex
+    var attrCursor = out.startIndex
+    for range in ranges {
+      let skip = text.distance(from: textCursor, to: range.lowerBound)
+      let length = text.distance(from: range.lowerBound, to: range.upperBound)
+      let start = out.characters.index(attrCursor, offsetBy: skip)
+      let end = out.characters.index(start, offsetBy: length)
+      textCursor = range.upperBound
+      attrCursor = end
+      guard let url = URL(string: String(text[range])), url.scheme == "http" || url.scheme == "https" else { continue }
       out[start..<end].link = url
       out[start..<end].foregroundColor = Palette.control
       out[start..<end].underlineStyle = .single
@@ -828,25 +903,39 @@ struct NoticeCard: View {
 
   var body: some View {
     if failure {
-      NoticeFrame(failure: true) {
-        Image(icon: .alertCircle).font(Typography.icon(20)).foregroundStyle(Palette.dangerStrong)
-          .padding(.top, 1)
-          .accessibilityHidden(true)
-      } content: {
-        Text(entry.title)
-          .threadFont(15.5, .medium, relativeTo: .callout)
-          .foregroundStyle(Palette.threadInk)
-          .fixedSize(horizontal: false, vertical: true)
+      VStack(alignment: .leading, spacing: 0) {
+        // One line says why, with what to do about it next to it, or under it where both do not fit.
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .firstTextBaseline, spacing: 10) {
+            failureTitle.lineLimit(1)
+            Spacer(minLength: 8)
+            actions
+          }
+          VStack(alignment: .leading, spacing: 8) {
+            failureTitle.fixedSize(horizontal: false, vertical: true)
+            actions
+          }
+        }
+        .contextMenu {
+          Button {
+            UIPasteboard.general.string = details
+          } label: {
+            Label("Copy details", image: .copy)
+          }
+        }
         if let description = entry.description {
           Text(linked(description))
-            .threadFont(14, relativeTo: .subheadline)
-            .foregroundStyle(Palette.threadText)
-            .lineSpacing(2)
+            .threadFont(13.5, relativeTo: .footnote)
+            .foregroundStyle(Palette.threadMuted)
+            .lineSpacing(1.5)
+            .lineLimit(opened ? nil : 2)
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 26)
             .padding(.top, 3)
+            .contentShape(Rectangle())
+            .onTapGesture { openInPlace { opened.toggle() } }
             .environment(\.openURL, OpenURLAction { LinkConfirmation.shared.ask($0) ? .handled : .discarded })
         }
-        if agentStopped ? resumable : endsLastTurn { actions.padding(.top, 11) }
       }
     } else {
       HStack(alignment: .top, spacing: 10) {
@@ -877,73 +966,148 @@ struct NoticeCard: View {
     }
   }
 
-  private var actions: some View {
-    HStack(spacing: 8) {
-      if agentStopped {
-        Button {
-          resumed = true
-          model.resume()
-        } label: {
-          Label("Resume", image: .play)
+  private var failureTitle: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 9) {
+      Image(icon: .alertCircle).font(Typography.icon(17)).foregroundStyle(Palette.dangerStrong)
+        .accessibilityHidden(true)
+      Text(entry.title).threadFont(15.5, .medium, relativeTo: .callout).foregroundStyle(Palette.threadInk)
+    }
+  }
+
+  private var details: String { [entry.title, entry.description].compactMap(\.self).joined(separator: "\n") }
+
+  @ViewBuilder private var actions: some View {
+    if agentStopped ? resumable : endsLastTurn {
+      HStack(spacing: 8) {
+        if entry.cause == "out_of_credit" {
+          Button("View usage") { app.open(.usage(hostId: model.host.id, agent: model.summary?.agentId)) }
+            .buttonStyle(.secondary(.small))
         }
-        .buttonStyle(KettuButtonStyle(kind: .secondary, size: .small))
-      } else {
-        Button {
-          model.retry()
-        } label: {
-          Label("Retry", image: .refresh)
+        if agentStopped {
+          Button("Continue") {
+            resumed = true
+            model.resume()
+          }
+          .buttonStyle(.secondary(.small))
+        } else {
+          Button("Retry") { model.retry() }
+            .buttonStyle(.secondary(.small))
         }
-        .buttonStyle(KettuButtonStyle(kind: .secondary, size: .small))
       }
-      Button {
-        UIPasteboard.general.string = [entry.title, entry.description].compactMap(\.self).joined(separator: "\n")
-        copied = true
-      } label: {
-        Label(copied ? "Copied" : "Copy details", image: copied ? .check : .copy)
-      }
-      .buttonStyle(KettuButtonStyle(kind: .ghost, size: .small))
-      .sensoryFeedback(.selection, trigger: copied)
-      if entry.cause == "out_of_credit" {
-        Button {
-          app.open(.usage(hostId: model.host.id))
-        } label: {
-          Label("View usage", image: .usage)
+      .fixedSize()
+    }
+  }
+}
+
+/// Under a turn that ended normally though the agent gave nothing: a quiet box that says so, and
+/// while the turn is the latest, Retry, which sends its message again.
+struct EmptyReplyNotice: View {
+  let endId: String
+  let promptId: String
+  /// The turn itself allows Retry.
+  let retryable: Bool
+  let model: SessionModel
+
+  private var offered: Bool {
+    retryable && model.latestTurnStartId == promptId && EmptyReply.allowsRetry(model.origin)
+      && !model.host.isArchived(model.id)
+  }
+
+  /// Off while a turn runs, and while the session cannot take a message.
+  private var free: Bool {
+    (model.status == .ready || model.status == .closed) && model.session?.heldOutside != true
+  }
+
+  var body: some View {
+    if !model.overtakenEndIds.contains(endId) {
+      HStack(alignment: .top, spacing: 10) {
+        Image(icon: .info).font(Typography.icon(16))
+          .foregroundStyle(Palette.threadMuted)
+          .padding(.top, 1)
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 8) {
+          // Retry beside the words, or under them where both do not fit.
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+              title.lineLimit(1)
+              Spacer(minLength: 8)
+              retry
+            }
+            VStack(alignment: .leading, spacing: 8) {
+              title.fixedSize(horizontal: false, vertical: true)
+              retry
+            }
+          }
+          if offered, let failure = model.retryFailures[endId] {
+            Text(verbatim: failure)
+              .threadFont(14, relativeTo: .subheadline)
+              .foregroundStyle(Palette.threadMuted)
+              .fixedSize(horizontal: false, vertical: true)
+          }
         }
-        .buttonStyle(KettuButtonStyle(kind: .secondary, size: .small))
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 12)
+      .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+  }
+
+  private var title: some View {
+    Text("The agent returned nothing.")
+      .threadFont(15.5, .medium, relativeTo: .callout)
+      .foregroundStyle(Palette.threadInk)
+  }
+
+  @ViewBuilder private var retry: some View {
+    if offered {
+      Button("Retry") { model.retryEmptyReply(endId) }
+        .buttonStyle(.secondary(.small))
+        .disabled(!free || model.retryingReplies.contains(endId))
     }
   }
 }
 
 /// How a turn ended other than on its own: an icon, the reason and, for a stop or the length
-/// limit, how long it ran. For the latest cancelled turn when rewind is available, offers a quick
-/// Edit action matching desktop and Android.
+/// limit, how long it ran. The latest one cut short goes on from there with Continue, and a stopped
+/// one can go back to its message with Edit.
 struct TurnEndLine: View {
   let entry: TurnEndEntry
   let model: SessionModel
   /// Under the user's message, on the right.
   var trailing = false
+  @State private var continued = false
+
+  /// The latest turn, cut short with the agent free again.
+  private var continues: Bool {
+    guard !continued, entry.stopReason != .refusal, model.entries.last?.id == entry.id else { return false }
+    return model.origin == .user && model.status?.isRunning == false && model.host.state.isConnected
+  }
 
   var body: some View {
     if let (icon, text) = words {
       let editUserId = entry.stopReason == .cancelled ? model.canEditCancelledTurn(turnEndId: entry.id) : nil
-      HStack(spacing: 10) {
+      HStack(spacing: 8) {
         HStack(spacing: 6) {
           Image(icon: icon).font(Typography.icon(14)).accessibilityHidden(true)
           Text(verbatim: text).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
+        .padding(.trailing, 2)
+        if continues {
+          Button("Continue") {
+            continued = true
+            model.resume()
+          }
+          .buttonStyle(.secondary(.small))
+        }
         if let editUserId {
           Button {
             model.requestEditFrom(editUserId)
           } label: {
             Text(LocalizedStringResource("Edit from here: confirm", defaultValue: "Edit"))
-              .fontWeight(.medium)
-              .foregroundStyle(Palette.control)
-              .frame(minHeight: 24)
-              .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.ghost(.small))
         }
       }
       .threadFont(13, relativeTo: .footnote)
@@ -960,7 +1124,7 @@ struct TurnEndLine: View {
     switch entry.stopReason {
     case .endTurn: nil
     case .cancelled:
-      (.stopCircle, time.map { String(localized: "Cancelled · \($0)") } ?? String(localized: "Cancelled"))
+      (.stopCircle, time.map { String(localized: "Stopped · \($0)") } ?? String(localized: "Stopped"))
     case .maxTokens:
       (
         .info,
@@ -1112,6 +1276,7 @@ struct QuietLine: View {
 struct TakeoverLine: View {
   let entry: TakeoverEntry
   let host: HostModel
+  @Environment(\.openInPlace) private var openInPlace
   /// 默认折叠交接上下文，点击分隔条后再展开（与桌面端保持一致）
   @State private var open = false
   @State private var whole = false
@@ -1121,7 +1286,7 @@ struct TakeoverLine: View {
     let carried = entry.carried.flatMap { $0.isEmpty ? nil : $0 }
     VStack(spacing: 0) {
       Button {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { open.toggle() }
+        openInPlace { open.toggle() }
       } label: {
         ThreadDivider {
           AgentMark(entry.agentId, size: 14)
@@ -1184,7 +1349,7 @@ struct TakeoverLine: View {
         }
       }
       Button {
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { whole.toggle() }
+        openInPlace { whole.toggle() }
       } label: {
         HStack(spacing: 4) {
           Image(icon: whole ? .chevronUp : .chevronDown).font(Typography.icon(13))
@@ -1268,27 +1433,21 @@ struct CompactionMarker: View {
     .buttonStyle(.plain)
     .disabled(!summary)
     .accessibilityHint(summary ? Text("Shows the summary it kept") : Text(verbatim: ""))
-    .sheet(isPresented: $showing) { CompactionSummary(summary: entry.summary) }
+    .drawer(isPresented: $showing) { CompactionSummary(summary: entry.summary) }
   }
 }
 
 private struct CompactionSummary: View {
   let summary: String
-  @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    NavigationStack {
-      ScrollView {
-        MarkdownText(markdown: summary).padding(16)
-      }
-      .background(Palette.app)
-      .navigationTitle("Summary")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+    VStack(spacing: 0) {
+      DrawerHead(title: Text("Summary"))
+      DrawerScroll {
+        MarkdownText(markdown: summary).padding(.horizontal, 20).padding(.bottom, 20)
       }
     }
-    .presentationDetents([.medium, .large])
+    .drawerHeight(.half(440, tall: 760), fill: Palette.card)
   }
 }
 
@@ -1677,9 +1836,7 @@ struct RunStatusLine: View {
     if let sessions = run.subagents {
       let running = sessions.count { host.summary($0)?.status.isRunning == true }
       if running > 0 {
-        return (
-          .think, String(AttributedString(localized: "Waiting for ^[\(running) subagent](inflect: true)").characters)
-        )
+        return (.think, String(localized: "Waiting for \(running) sub-agents"))
       }
     }
     switch run.step {
@@ -1710,7 +1867,7 @@ struct RunStatusLine: View {
   }
 
   private func elapsed(at date: Date) -> String? {
-    session.turnStartedAt.map { Elapsed.text(date.timeIntervalSince1970 - $0 / 1000) }
+    session.turnStartedAt.map { Elapsed.text(date.timeIntervalSince1970 - host.clock.local($0) / 1000) }
   }
 
   /// The context the turn has added.
@@ -1788,6 +1945,7 @@ struct RunActivity: Equatable {
         return .answer
       case .deviceAccess(let access) where access.decision == nil: return .answer
       case .mcpChange(let change) where change.outcome == nil: return .approval
+      case .extensionChange(let change) where change.outcome == nil: return .approval
       case .botChange(let change) where change.outcome == nil: return .approval
       case .botTargetAccess(let ask) where ask.outcome == nil: return .approval
       case .botSshAccess(let ask) where ask.outcome == nil: return .approval
@@ -1841,20 +1999,10 @@ extension ToolEntry {
     }
   }
 
-  /// What the step acted on: a file's name alone, a command as typed, or the tool's own title.
+  /// What the step acted on: a file's name alone, a command as typed, a parsed search/fetch target,
+  /// or the tool's own title.
   var target: String {
-    switch toolKind {
-    case .read, .edit, .delete, .move:
-      if let path { return (path as NSString).lastPathComponent }
-      // A title such as "Read File" says no more than the verb.
-      return title.lowercased().hasPrefix(verb.lowercased()) ? "" : title
-    case .execute:
-      // Without the input, the title is the agent's own label and may already say "Run".
-      return (rawInput ?? title.replacingOccurrences(of: "^[Rr]un\\s+", with: "", options: .regularExpression))
-        .replacingOccurrences(of: "\n", with: " ")
-    case .switchMode, .other: return ""
-    default: return rawInput ?? title
-    }
+    stepTarget(verb: verb)
   }
 }
 
@@ -1864,6 +2012,7 @@ struct AnsweredStep: View {
   let tool: ToolEntry
   let model: SessionModel
 
+  @Environment(\.openInPlace) private var openInPlace
   /// 仅失败且非用户拒绝的工具默认展开；运行中默认折叠为精炼摘要。
   private var defaultOpen: Bool {
     tool.status == .failed && !Self.denied(tool) && ToolCallCard.hasDetails(tool)
@@ -1923,6 +2072,6 @@ struct AnsweredStep: View {
   }
 
   private func toggle() {
-    model.toggleToolExpanded(tool.id, defaultOpen: defaultOpen)
+    openInPlace { model.toggleToolExpanded(tool.id, defaultOpen: defaultOpen) }
   }
 }

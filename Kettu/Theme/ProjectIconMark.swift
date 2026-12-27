@@ -135,6 +135,8 @@ struct ProjectFolderMark: View {
   var size: CGFloat = 16
   /// A Git repository's folder carries a white branch, as in the desktop's folder browser.
   var repo = false
+  /// One color for both blues, the tab fainter, where a surface has no colors.
+  var tint: Color?
 
   private static let tab = SVGPath.parse(
     "M2.5 6.6A2.6 2.6 0 0 1 5.1 4h3.6c.7 0 1.4.3 1.9.8l.9.9c.2.2.5.3.8.3h6.1A2.6 2.6 0 0 1 21 8.6V12H2.5V6.6Z")
@@ -144,9 +146,9 @@ struct ProjectFolderMark: View {
   var body: some View {
     let box = CGRect(x: 0, y: 0, width: 24, height: 24)
     ZStack {
-      VectorShape(path: Self.tab, viewBox: box).fill(Color(hex: 0x1A8CF0))
-      VectorShape(path: Self.body, viewBox: box).fill(Color(hex: 0x45B6FF))
-      if repo {
+      VectorShape(path: Self.tab, viewBox: box).fill(tint?.opacity(0.65) ?? Color(hex: 0x1A8CF0))
+      VectorShape(path: Self.body, viewBox: box).fill(tint ?? Color(hex: 0x45B6FF))
+      if repo, tint == nil {
         Image(icon: .branch)
           .font(.system(size: size * 0.5))
           .foregroundStyle(.white)
@@ -175,8 +177,9 @@ struct DashedFolder: View {
   }
 }
 
-/// Renders a project's custom icon (built-in linear icon with optional preset color, or single
-/// emoji) or falls back to the caller's default folder appearance when unconfigured.
+/// Renders a project's custom icon (built-in linear icon with optional preset color, single
+/// emoji, or cached custom image) or falls back to the caller's default folder appearance when
+/// unconfigured or unreadable.
 struct ProjectIconMark: View {
   enum Fallback {
     /// Linear folder symbol tinted with `color` (defaults to `Palette.iconInk` when `nil`).
@@ -192,6 +195,7 @@ struct ProjectIconMark: View {
   let defaultIconTint: Color
   let dynamicType: Bool
   @ScaledMetric private var scaledSize: CGFloat
+  @State private var loadedSvg: (key: String, image: UIImage)?
 
   init(
     icon: ProjectIcon?,
@@ -213,18 +217,46 @@ struct ProjectIconMark: View {
     dynamicType ? min(scaledSize, baseSize * IconGrowth.largest) : baseSize
   }
 
+  static func imageCornerRadius(for size: CGFloat) -> CGFloat {
+    size <= 16 ? 4 : max(4, (size * 0.25).rounded())
+  }
+
+  private var svgLoadTaskId: String? {
+    guard case .image(let value, let dataUrl?) = icon,
+      dataUrl.hasPrefix("data:image/svg+xml;base64,")
+    else { return nil }
+    return ProjectIconImageCache.taskIdentifier(value: value, dataUrl: dataUrl)
+  }
+
+  @ViewBuilder private var fallbackView: some View {
+    switch fallback {
+    case .line(let tint):
+      Image(icon: .folder)
+        .font(.system(size: resolvedSize))
+        .foregroundStyle(tint ?? Palette.iconInk)
+    case .folder(let repo):
+      ProjectFolderMark(size: resolvedSize, repo: repo)
+    }
+  }
+
+  private func resolvedCustomImage(value: String, dataUrl: String?) -> UIImage? {
+    guard let dataUrl else { return nil }
+    if let cached = ProjectIconImageCache.cachedOrDecodeRaster(value: value, dataUrl: dataUrl) {
+      return cached
+    }
+    if let loadedSvg,
+      loadedSvg.key == ProjectIconImageCache.taskIdentifier(value: value, dataUrl: dataUrl)
+    {
+      return loadedSvg.image
+    }
+    return nil
+  }
+
   var body: some View {
     Group {
       switch icon {
       case nil:
-        switch fallback {
-        case .line(let tint):
-          Image(icon: .folder)
-            .font(.system(size: resolvedSize))
-            .foregroundStyle(tint ?? Palette.iconInk)
-        case .folder(let repo):
-          ProjectFolderMark(size: resolvedSize, repo: repo)
-        }
+        fallbackView
       case .icon(let name, let color):
         Image(icon: name.imageResource)
           .font(.system(size: resolvedSize))
@@ -235,6 +267,34 @@ struct ProjectIconMark: View {
           .lineLimit(1)
           .minimumScaleFactor(0.75)
           .frame(width: resolvedSize, height: resolvedSize)
+      case .image(let value, let dataUrl):
+        if let image = resolvedCustomImage(value: value, dataUrl: dataUrl) {
+          let radius = Self.imageCornerRadius(for: resolvedSize)
+          Image(uiImage: image)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(width: resolvedSize, height: resolvedSize)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+          fallbackView
+        }
+      }
+    }
+    .task(id: svgLoadTaskId) {
+      guard let key = svgLoadTaskId,
+        case .image(let value, let dataUrl?) = icon
+      else { return }
+      if let cached = ProjectIconImageCache.cachedImage(value: value, dataUrl: dataUrl) {
+        if loadedSvg?.key != key {
+          loadedSvg = (key, cached)
+        }
+        return
+      }
+      if let image = await ProjectIconImageCache.loadSvgImage(value: value, dataUrl: dataUrl),
+        !Task.isCancelled
+      {
+        loadedSvg = (key, image)
       }
     }
     .accessibilityHidden(true)
@@ -242,8 +302,10 @@ struct ProjectIconMark: View {
 }
 
 extension Image {
-  /// 生成供原生系统 `Menu` 使用的原色项目图标，覆盖默认双色文件夹（含可选 Git 分支标）、
-  /// 自定义内置彩色图标、Emoji 与无项目虚线文件夹，避免被系统菜单压成单色模板。
+  /// Generates an original-color project icon bitmap for native system `Menu` items, covering
+  /// the default two-tone folder (with optional Git branch emblem), custom built-in icons, emojis,
+  /// cached custom images, and the dashed no-project folder so iOS does not flatten them into
+  /// monochrome templates.
   init(
     projectIcon icon: ProjectIcon?,
     repo: Bool = false,
@@ -277,14 +339,151 @@ extension Image {
       } else {
         self.init(icon: .folder, tint: fallbackTint)
       }
+    case .image(let value, let dataUrl):
+      if let dataUrl,
+        let rendered = ProjectIconImageCache.menuImage(value: value, dataUrl: dataUrl, size: size)
+      {
+        self.init(uiImage: rendered)
+      } else if let rendered = ProjectMenuImageCache.folder(repo: repo, size: size) {
+        self.init(uiImage: rendered)
+      } else {
+        self.init(icon: .folder, tint: fallbackTint)
+      }
     }
   }
 }
 
-/// 缓存光栅化后的项目菜单位图，避免每次展开原生菜单重复离屏渲染。
+/// Bounded in-memory cache and decoder for custom `kind: "image"` project icons (PNG, WebP, and
+/// off-screen rasterized SVG), shared by the main app and the Share extension.
+@MainActor
+enum ProjectIconImageCache {
+  private struct Entry {
+    let dataUrl: String
+    /// `nil` records a deterministic decode failure (invalid payload, magic bytes, or bounds).
+    let image: UIImage?
+  }
+
+  private static var entries: [String: Entry] = [:]
+  private static var order: [String] = []
+  private static var inFlightSvgTasks: [String: Task<UIImage?, Never>] = [:]
+  private static var svgRasterizer: (@MainActor (String) async -> UIImage?)?
+  private static let maxEntries = 128
+
+  /// Registers the app's off-screen SVG rasterizer (e.g. `BlockRenderer.shared.renderSvg`).
+  /// Extensions without a WebKit rasterizer leave this unset and safely fall back to folder icons.
+  static func registerSvgRasterizer(_ rasterizer: @escaping @MainActor (String) async -> UIImage?) {
+    svgRasterizer = rasterizer
+  }
+
+  /// Releases cached project icon bitmaps and menu thumbnails on memory warnings.
+  static func trimMemory() {
+    entries.removeAll(keepingCapacity: false)
+    order.removeAll(keepingCapacity: false)
+    ProjectMenuImageCache.trimMemory()
+  }
+
+  static func lookupKey(value: String, dataUrl: String) -> String {
+    if !value.isEmpty { return value }
+    return "inline:\(dataUrl.utf8.count):\(dataUrl.prefix(48)):\(dataUrl.suffix(24))"
+  }
+
+  static func taskIdentifier(value: String, dataUrl: String) -> String {
+    "\(lookupKey(value: value, dataUrl: dataUrl))#\(dataUrl.utf8.count)#\(dataUrl.suffix(16))"
+  }
+
+  /// Returns an already cached decoded/rasterized image without triggering new decoding.
+  static func cachedImage(value: String, dataUrl: String) -> UIImage? {
+    let key = lookupKey(value: value, dataUrl: dataUrl)
+    guard let entry = entries[key], entry.dataUrl == dataUrl else { return nil }
+    return entry.image
+  }
+
+  /// Returns a cached image for any format, or synchronously decodes and caches bounded PNG/WebP
+  /// payloads (`<= 32 KiB`, `<= 64px`). Uncached SVG payloads return `nil` for async rasterization.
+  static func cachedOrDecodeRaster(value: String, dataUrl: String) -> UIImage? {
+    let key = lookupKey(value: value, dataUrl: dataUrl)
+    if let entry = entries[key], entry.dataUrl == dataUrl {
+      return entry.image
+    }
+    if dataUrl.hasPrefix("data:image/svg+xml;base64,") {
+      return nil
+    }
+    guard let payload = ProjectIconImagePayload.decode(dataUrl: dataUrl),
+      !payload.isSVG,
+      let decoded = UIImage(data: payload.data),
+      let cgImage = decoded.cgImage,
+      cgImage.width > 0,
+      cgImage.height > 0,
+      cgImage.width <= ProjectIcon.imageMaxPixels,
+      cgImage.height <= ProjectIcon.imageMaxPixels
+    else {
+      store(key: key, dataUrl: dataUrl, image: nil)
+      return nil
+    }
+    store(key: key, dataUrl: dataUrl, image: decoded)
+    return decoded
+  }
+
+  /// Rasterizes and caches a validated SVG project icon via the registered off-screen rasterizer,
+  /// deduplicating concurrent requests for the same icon.
+  static func loadSvgImage(value: String, dataUrl: String) async -> UIImage? {
+    let key = lookupKey(value: value, dataUrl: dataUrl)
+    if let entry = entries[key], entry.dataUrl == dataUrl {
+      return entry.image
+    }
+    guard let payload = ProjectIconImagePayload.decode(dataUrl: dataUrl),
+      let svgMarkup = payload.svgMarkup
+    else {
+      store(key: key, dataUrl: dataUrl, image: nil)
+      return nil
+    }
+    guard let rasterizer = svgRasterizer else { return nil }
+    let taskKey = taskIdentifier(value: value, dataUrl: dataUrl)
+    if let existingTask = inFlightSvgTasks[taskKey] {
+      return await existingTask.value
+    }
+    let task = Task<UIImage?, Never> {
+      await rasterizer(svgMarkup)
+    }
+    inFlightSvgTasks[taskKey] = task
+    let image = await task.value
+    inFlightSvgTasks.removeValue(forKey: taskKey)
+    if let image {
+      store(key: key, dataUrl: dataUrl, image: image)
+    }
+    return image
+  }
+
+  /// Returns an original-color rounded menu bitmap for a custom image icon when available in the
+  /// synchronous cache (PNG/WebP decoded on demand; SVG once rasterized).
+  static func menuImage(value: String, dataUrl: String, size: CGFloat) -> UIImage? {
+    guard let decoded = cachedOrDecodeRaster(value: value, dataUrl: dataUrl) else { return nil }
+    let menuKey = taskIdentifier(value: value, dataUrl: dataUrl)
+    return ProjectMenuImageCache.customImage(decoded, cacheKey: menuKey, size: size)
+  }
+
+  private static func store(key: String, dataUrl: String, image: UIImage?) {
+    if entries[key] != nil {
+      order.removeAll { $0 == key }
+    } else if entries.count >= maxEntries, let oldest = order.first {
+      order.removeFirst()
+      entries.removeValue(forKey: oldest)
+    }
+    entries[key] = Entry(dataUrl: dataUrl, image: image)
+    order.append(key)
+  }
+}
+
+/// Caches rasterized project menu bitmaps so opening native menus avoids redundant off-screen draws.
 private enum ProjectMenuImageCache {
   private static var cache: [String: UIImage] = [:]
+  private static var order: [String] = []
   private static let maxEntries = 128
+
+  static func trimMemory() {
+    cache.removeAll(keepingCapacity: false)
+    order.removeAll(keepingCapacity: false)
+  }
 
   static func folder(repo: Bool, size: CGFloat) -> UIImage? {
     render(key: "folder:\(repo):\(size)") {
@@ -309,14 +508,52 @@ private enum ProjectMenuImageCache {
     }
   }
 
+  static func customImage(_ image: UIImage, cacheKey: String, size: CGFloat) -> UIImage? {
+    let key = "image:\(cacheKey):\(size)"
+    if let existing = cache[key] { return existing }
+    let sourceSize = image.size
+    guard size > 0, sourceSize.width > 0, sourceSize.height > 0 else { return nil }
+    let format = UIGraphicsImageRendererFormat.default()
+    format.scale = max(UITraitCollection.current.displayScale, 2)
+    format.opaque = false
+    let canvasSize = CGSize(width: size, height: size)
+    let radius = ProjectIconMark.imageCornerRadius(for: size)
+    let scale = min(size / sourceSize.width, size / sourceSize.height)
+    let drawWidth = sourceSize.width * scale
+    let drawHeight = sourceSize.height * scale
+    let drawRect = CGRect(
+      x: (size - drawWidth) / 2,
+      y: (size - drawHeight) / 2,
+      width: drawWidth,
+      height: drawHeight
+    )
+    let rendered = UIGraphicsImageRenderer(size: canvasSize, format: format).image { _ in
+      UIBezierPath(roundedRect: CGRect(origin: .zero, size: canvasSize), cornerRadius: radius).addClip()
+      image.draw(in: drawRect)
+    }
+    let original = rendered.withRenderingMode(.alwaysOriginal)
+    store(key: key, image: original)
+    return original
+  }
+
   private static func render<Content: View>(key: String, @ViewBuilder content: () -> Content) -> UIImage? {
     if let existing = cache[key] { return existing }
     let renderer = ImageRenderer(content: content())
     renderer.scale = max(UITraitCollection.current.displayScale, 2)
     guard let image = renderer.uiImage, image.size.width > 0, image.size.height > 0 else { return nil }
     let original = image.withRenderingMode(.alwaysOriginal)
-    if cache.count >= maxEntries { cache.removeAll(keepingCapacity: true) }
-    cache[key] = original
+    store(key: key, image: original)
     return original
+  }
+
+  private static func store(key: String, image: UIImage) {
+    if cache[key] != nil {
+      order.removeAll { $0 == key }
+    } else if cache.count >= maxEntries, let oldest = order.first {
+      order.removeFirst()
+      cache.removeValue(forKey: oldest)
+    }
+    cache[key] = image
+    order.append(key)
   }
 }

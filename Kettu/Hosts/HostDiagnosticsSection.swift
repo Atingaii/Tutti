@@ -2,10 +2,8 @@ import KettuKit
 import SwiftUI
 import UIKit
 
-/// Diagnostics and debug mode sections inside a host's Settings › Advanced page.
-/// Exposes reproduction recording, detailed records (`diagnostics.verboseUntil`), host logs path,
-/// and read-only debug mode status with normal restart on desktop hosts. Turning debug mode on
-/// stays strictly local to the host computer and is never offered here.
+/// Finding out what went wrong on a host: reporting it, recording the steps, its logs, detailed
+/// records and debug mode, which only the host itself can turn on.
 struct HostDiagnosticsSections: View {
   let host: HostModel
   let settings: HostSettings
@@ -24,118 +22,89 @@ struct HostDiagnosticsSections: View {
   private var diagnostics: HostDiagnosticsStatus? { admin.diagnostics }
 
   var body: some View {
-    if admin.supportsDiagnostics {
-      Section {
-        if let diagnostics, diagnostics.canRecord {
-          recordStepsRow(recording: diagnostics.recording)
-        }
-        detailedRecordsRow
-        if let logsPath = admin.details?.logsPath, !logsPath.isEmpty {
-          logsPathRow(logsPath)
-        }
-        NavigationLink(value: AppRoute.manage(host.id, .report)) {
-          Label("Report a problem", image: .bug)
-        }
-        .disabled(!host.state.isConnected)
-      } header: {
-        Text("Diagnostics")
+    Section {
+      NavigationLink(value: AppRoute.manage(host.id, .report)) {
+        Label("Report a problem", image: .bug)
       }
-
-      if let diagnostics {
-        debugModeSection(diagnostics)
+      .disabled(!host.state.isConnected)
+      if admin.supportsDiagnostics {
+        if let diagnostics, diagnostics.canRecord { recordRow(diagnostics.recording) }
+        if let path = admin.details?.logsPath, !path.isEmpty {
+          NavigationLink(value: AppRoute.hostFiles(host.id, path: path)) {
+            TwoLineLabel(title: Text("Logs"), note: Text(verbatim: NewSessionView.shortPath(path)), icon: .file)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+          .contextMenu {
+            Button {
+              UIPasteboard.general.string = path
+            } label: {
+              Label("Copy path", image: .copy)
+            }
+          }
+        }
+        detailedRecords
+        if let diagnostics { debugMode(diagnostics) }
       }
+    } header: {
+      Text("When something goes wrong")
     }
+    if let diagnostics, admin.supportsDiagnostics, diagnostics.debug.on { debugPorts(diagnostics) }
   }
 
-  // MARK: Record steps to reproduce
+  // MARK: Recording the steps
 
-  private func recordStepsRow(recording: ReportRecording?) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      VStack(alignment: .leading, spacing: 1) {
-        Text("Record steps to reproduce")
-        Text(
-          "Turns on detailed records while you repeat the problem, for up to 30 minutes, then opens a report of just that time."
-        )
-        .font(Typography.facts)
-        .foregroundStyle(Palette.ink3)
-      }
-      HStack(spacing: 10) {
+  private func recordRow(_ recording: ReportRecording?) -> some View {
+    Button {
+      if recording == nil { startRecording() } else { stopRecording() }
+    } label: {
+      HStack(spacing: 12) {
         if let recording {
-          HStack(spacing: 6) {
-            Circle()
-              .fill(Palette.dangerStrong)
-              .frame(width: 7, height: 7)
-              .accessibilityHidden(true)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-              let nowMs = max(context.date.timeIntervalSince1970, Date.now.timeIntervalSince1970) * 1000
-              Text(verbatim: recording.elapsedText(at: nowMs))
-                .font(Typography.facts)
-                .foregroundStyle(Palette.ink2)
-                .monospacedDigit()
+          Label {
+            VStack(alignment: .leading, spacing: 1) {
+              Text("Stop and report").foregroundStyle(Palette.dangerStrong)
+              TimelineView(.periodic(from: .now, by: 1)) { context in
+                let nowMs = host.clock.hostMs(max(context.date, .now))
+                Text("Recording · \(recording.elapsedText(at: nowMs))").monospacedDigit()
+              }
+              .font(Typography.facts)
+              .foregroundStyle(Palette.ink3)
             }
+          } icon: {
+            Image(icon: .record).foregroundStyle(Palette.dangerStrong)
           }
-          Spacer(minLength: 4)
-          Button {
-            stopRecording()
-          } label: {
-            HStack(spacing: 6) {
-              if recordingBusy { DotMatrix(phase: .think, size: 12, tint: Palette.danger) }
-              Text("Stop and report")
-            }
-          }
-          .buttonStyle(.danger(.small))
-          .disabled(recordingBusy || !host.state.isConnected)
         } else {
-          Button {
-            startRecording()
-          } label: {
-            HStack(spacing: 6) {
-              if recordingBusy { DotMatrix(phase: .think, size: 12, tint: Palette.ink2) }
-              Text("Start recording")
-            }
-          }
-          .buttonStyle(.secondary(.small))
-          .disabled(recordingBusy || !host.state.isConnected)
+          TwoLineLabel(
+            title: Text("Record the steps").foregroundStyle(Palette.ink),
+            note: Text("Keeps detailed logs for 30 minutes, then opens a report"), icon: .record)
+        }
+        Spacer(minLength: 0)
+        if recordingBusy {
+          DotMatrix(phase: .think, size: 14, tint: Palette.ink3)
+        } else if recording == nil {
+          Image(icon: .chevronRight).font(Typography.icon(14, .semibold)).foregroundStyle(Palette.faint)
         }
       }
+      .contentShape(Rectangle())
     }
-    .padding(.vertical, 2)
+    .buttonStyle(.plain)
+    .disabled(recordingBusy || !host.state.isConnected)
   }
 
   // MARK: Detailed records
 
-  private var detailedRecordsRow: some View {
+  private var detailedRecords: some View {
     TimelineView(.periodic(from: .now, by: 60)) { context in
-      let nowMs = max(context.date.timeIntervalSince1970, Date.now.timeIntervalSince1970) * 1000
-      let diagSettings = settings.diagnostics ?? HostSettings.Diagnostics()
-      let verboseOn = diagSettings.isVerboseActive(at: nowMs)
-      let hoursLeft = diagSettings.verboseHoursLeft(at: nowMs)
-      let canClearVerbose = diagnostics?.canClearVerbose == true
-
+      let nowMs = host.clock.hostMs(max(context.date, .now))
+      let kept = settings.diagnostics ?? HostSettings.Diagnostics()
+      let on = kept.isVerboseActive(at: nowMs)
       VStack(alignment: .leading, spacing: 8) {
-        Toggle(
-          isOn: Binding(
-            get: { verboseOn },
-            set: { setVerbose($0) }
-          )
-        ) {
-          VStack(alignment: .leading, spacing: 1) {
-            Text("Detailed records")
-            Text(
-              "Also records the full messages with agents: prompts, code and tool output, with any keys an agent read. Turns off after 24 hours."
-            )
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-          }
+        Toggle(isOn: Binding(get: { on }, set: { setVerbose($0) })) {
+          TwoLineLabel(
+            title: Text("Detailed records"), note: recordsNote(on, kept.verboseHoursLeft(at: nowMs)), icon: .database)
         }
         .disabled(!host.state.isConnected || verboseBusy)
-
-        if verboseOn, let hoursLeft {
-          Text("^[\(hoursLeft) hour](inflect: true) left")
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink2)
-            .monospacedDigit()
-        } else if !verboseOn, canClearVerbose {
+        if !on, diagnostics?.canClearVerbose == true {
           Button {
             clearVerbose()
           } label: {
@@ -148,119 +117,56 @@ struct HostDiagnosticsSections: View {
           .disabled(!host.state.isConnected || clearingVerbose || verboseBusy)
         }
       }
-      .padding(.vertical, 2)
-      .onDisappear {
-        copyResetTask?.cancel()
-        copyResetTask = nil
-      }
     }
   }
 
-  // MARK: Logs path
-
-  private func logsPathRow(_ path: String) -> some View {
-    let isCopied = copiedKey == "logs"
-    return HStack(spacing: 10) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text("Logs")
-        Text(verbatim: path)
-          .font(Typography.mono(13, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink2)
-          .lineLimit(1)
-          .truncationMode(.middle)
-          .textSelection(.enabled)
-      }
-      Spacer(minLength: 4)
-      Button {
-        copyText(path, key: "logs")
-      } label: {
-        Image(icon: isCopied ? .check : .copy)
-          .font(Typography.icon(15))
-          .foregroundStyle(isCopied ? Palette.ok : Palette.ink2)
-          .frame(width: 30, height: 30)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(Text("Copy logs path"))
-    }
+  private func recordsNote(_ on: Bool, _ hours: Int?) -> Text {
+    if on, let hours { return Text("With every message and key an agent read. ^[\(hours) hour](inflect: true) left") }
+    return Text("Also keeps the full messages with agents, with any keys they read, for 24 hours")
   }
 
   // MARK: Debug mode
 
-  @ViewBuilder private func debugModeSection(_ status: HostDiagnosticsStatus) -> some View {
-    if !status.debug.on {
-      Section {
-        LabeledContent {
-          Pill("Off")
+  /// Turning it on opens ports, so only the computer itself can; from here it can only go off.
+  private func debugMode(_ status: HostDiagnosticsStatus) -> some View {
+    HStack(spacing: 12) {
+      TwoLineLabel(
+        title: Text("Debug mode"),
+        note: status.debug.on ? Text("On until Tutti restarts") : Text("Can only be turned on at the computer"),
+        icon: .code)
+      Spacer(minLength: 8)
+      if status.debug.on, status.canRestartNormally {
+        Button {
+          restartNormally()
         } label: {
-          Text("Debug mode")
+          HStack(spacing: 6) {
+            if restarting { DotMatrix(phase: .think, size: 12, tint: Palette.ink2) }
+            Text(restarting ? LocalizedStringKey("Restarting…") : LocalizedStringKey("Restart normally"))
+          }
         }
-      } header: {
-        Text("Debug mode")
-      } footer: {
-        FormFootnoteMark {
-          Text(
-            "Opens debugging ports on \(host.displayName) for one run, so a developer can look into Kettu while it works."
-          )
-          Text("Debug mode can only be turned on from \(host.displayName).")
-        }
+        .buttonStyle(.secondary(.small))
+        .disabled(restarting || !host.state.isConnected)
+      } else {
+        Text(status.debug.on ? "On" : "Off").foregroundStyle(status.debug.on ? Palette.warning : Palette.ink3)
       }
-    } else {
-      Section {
-        VStack(alignment: .leading, spacing: 10) {
-          HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text("Debug mode")
-              Text("On until Tutti restarts. The ports are also listed in debug-ports.json in the logs folder.")
-                .font(Typography.facts)
-                .foregroundStyle(Palette.ink3)
-            }
-            Spacer(minLength: 8)
-            Pill("On", tone: .warn)
-          }
-          if status.canRestartNormally {
-            Button {
-              restartNormally()
-            } label: {
-              HStack(spacing: 6) {
-                if restarting { DotMatrix(phase: .think, size: 12, tint: Palette.ink2) }
-                Text(restarting ? LocalizedStringKey("Restarting…") : LocalizedStringKey("Restart normally"))
-              }
-            }
-            .buttonStyle(.secondary(.small))
-            .disabled(restarting || !host.state.isConnected)
-          }
-        }
-        .padding(.vertical, 2)
+    }
+  }
 
-        if status.showsDebugPorts {
-          if status.showsCDP {
-            portRow(
-              key: "cdp",
-              name: String(localized: "DevTools Protocol"),
-              value: status.debug.cdpAddress,
-              note: cdpNote(status.debug.cdp),
-              isWarning: status.debug.cdp == .failed
-            )
-          }
-          ForEach(status.debug.inspectors) { inspector in
-            portRow(
-              key: "inspector:\(inspector.name)",
-              name: inspector.name,
-              value: inspector.url,
-              note: nil,
-              isWarning: false
-            )
-          }
+  @ViewBuilder private func debugPorts(_ status: HostDiagnosticsStatus) -> some View {
+    if status.showsDebugPorts {
+      Section {
+        if status.showsCDP {
+          portRow(
+            key: "cdp", name: String(localized: "DevTools Protocol"), value: status.debug.cdpAddress,
+            note: cdpNote(status.debug.cdp), isWarning: status.debug.cdp == .failed)
+        }
+        ForEach(status.debug.inspectors) { inspector in
+          portRow(
+            key: "inspector:\(inspector.name)", name: inspector.name, value: inspector.url, note: nil,
+            isWarning: false)
         }
       } header: {
-        Text("Debug mode")
-      } footer: {
-        if !status.canRestartNormally {
-          FormFootnoteMark {
-            Text("Restart Kettu on \(host.displayName) to turn debug mode off.")
-          }
-        }
+        Text("Debug ports")
       }
     }
   }
@@ -342,7 +248,7 @@ struct HostDiagnosticsSections: View {
     guard !verboseBusy else { return }
     verboseBusy = true
     let until: Double? =
-      on ? floor(Date.now.timeIntervalSince1970 * 1000) + HostSettings.Diagnostics.verboseDurationMs : nil
+      on ? floor(host.clock.hostMs()) + HostSettings.Diagnostics.verboseDurationMs : nil
     Task {
       defer { verboseBusy = false }
       do {
@@ -418,7 +324,7 @@ struct HostDiagnosticsBanners: View {
                     .foregroundStyle(Palette.ink)
                   Spacer(minLength: 4)
                   TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let nowMs = max(context.date.timeIntervalSince1970, Date.now.timeIntervalSince1970) * 1000
+                    let nowMs = host.clock.hostMs(max(context.date, .now))
                     Text(verbatim: recording.elapsedText(at: nowMs))
                       .font(Typography.facts)
                       .foregroundStyle(Palette.danger)

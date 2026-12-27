@@ -17,12 +17,14 @@ struct QuotedMessage: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-    let text = entry.content.plainText
+    let (shown, sent) = SentSessions.read(entry.content.plainText, in: model.summary?.projectPath)
     let card = VStack(alignment: .leading, spacing: 6) {
       QuotedMessageHead(entry: entry, host: model.host, heading: heading, markAgent: markAgent)
-      MarkdownText(markdown: text, font: .system(size: 15.5), projectPath: model.folder, selectsText: false)
-        .foregroundStyle(Palette.prose)
-        .fixedSize(horizontal: false, vertical: true)
+      MarkdownText(
+        markdown: shown, font: .system(size: 15.5), projectPath: model.folder, selectsText: false, sent: sent
+      )
+      .foregroundStyle(Palette.prose)
+      .fixedSize(horizontal: false, vertical: true)
     }
     .padding(.horizontal, 12)
     .padding(.top, 10)
@@ -39,7 +41,7 @@ struct QuotedMessage: View {
     .contentShape(.contextMenuPreview, shape)
     .contextMenu {
       Button {
-        UIPasteboard.general.string = text
+        UIPasteboard.general.string = SessionMentions.visibleText(entry.content.plainText)
       } label: {
         Label {
           Text("Copy")
@@ -249,7 +251,8 @@ struct KettuEventLine: View {
       case "plan":
         return String(localized: "sent its plan for review")
       case "elicitation":
-        return clean.isEmpty ? String(localized: "waits for an answer") : String(localized: "waits for an answer: \(clean)")
+        return clean.isEmpty
+          ? String(localized: "waits for an answer") : String(localized: "waits for an answer: \(clean)")
       default:
         return clean.isEmpty ? String(localized: "waits for an answer") : clean
       }
@@ -257,7 +260,8 @@ struct KettuEventLine: View {
       switch reason {
       case "background":
         return String(
-          localized: "The computer was cut off while background work ran; Tutti asked this work to check it and continue"
+          localized:
+            "The computer was cut off while background work ran; Tutti asked this work to check it and continue"
         )
       case "released":
         return String(localized: "Started again; Tutti asked this work to continue from where it stopped")
@@ -265,7 +269,8 @@ struct KettuEventLine: View {
         return String(localized: "The computer was cut off; Tutti asked this work to continue from where it stopped")
       }
     case .decisionAnswer(_, let answer, let optionId, let optionLabel, let note):
-      let chosen = optionLabel?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+      let chosen =
+        optionLabel?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         ?? optionId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         ?? String(localized: "an option")
       let cleanNote = note?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
@@ -333,7 +338,7 @@ struct HandoffResultCard: View {
             Text(verbatim: handoff.name)
               .threadFont(13.5, .semibold, relativeTo: .footnote)
               .foregroundStyle(Palette.ink)
-            Text(failed ? "could not finish" : "handed back")
+            Text(failed ? "could not finish" : handoff.later == true ? "later added" : "handed back")
               .threadFont(13, relativeTo: .footnote)
               .foregroundStyle(failed ? Palette.dangerStrong : Palette.ink2)
             if let tookLabel {
@@ -389,10 +394,17 @@ struct HandoffResultCard: View {
         }
       }
 
-      Text("This session cannot see \(handoff.name)’s memory or workspace, only what this job handed back")
-        .threadFont(11.5, relativeTo: .caption2)
-        .foregroundStyle(Palette.ink3)
-        .fixedSize(horizontal: false, vertical: true)
+      Group {
+        if model.host.bot(handoff.botId)?.isExternal == true {
+          Text(
+            "This session sees only the answer to this job, none of your other conversations with \(handoff.name)")
+        } else {
+          Text("This session cannot see \(handoff.name)’s memory or workspace, only what this job handed back")
+        }
+      }
+      .threadFont(11.5, relativeTo: .caption2)
+      .foregroundStyle(Palette.ink3)
+      .fixedSize(horizontal: false, vertical: true)
     }
     .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)

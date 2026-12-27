@@ -376,7 +376,7 @@ struct ComputerLiveView: View {
               .disabled(togglingSetting || !host.state.isConnected)
             } else {
               NavigationLink {
-                ComputerUsePage(host: host)
+                PermissionsPage(host: host)
               } label: {
                 HStack(spacing: 4) {
                   Text(host.admin.settings?.effectiveComputerUse.enabled == true ? "On" : "Off")
@@ -476,7 +476,7 @@ struct ComputerLiveView: View {
           "computer.type", ["sessionId": .string(sessionId), "text": .string(value)])
       } catch let error as HostRequestError where error.unknownMethod {
         toast = MarketToast(
-          text: String(localized: "Remote typing into desktop apps needs a newer Kettu on \(host.displayName)."),
+          text: String(localized: "Remote typing into desktop apps needs a newer Tutti on \(host.displayName)."),
           ok: false)
       } catch {
         toast = MarketToast(text: host.words(for: error) ?? error.localizedDescription, ok: false)

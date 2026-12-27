@@ -7,7 +7,7 @@ import SwiftUI
 /// Reporting a problem from this iPhone: what happened (auto-drafted or redrafted by an online
 /// computer's agent), up to 4 screenshots, this iPhone's logs/crash/performance reports, selected
 /// computers' logs with configurable time range (`1 hour` / `Today` / `2 days`), and a pre-send
-/// review step that supports both sending to Kettu and exporting/sharing locally.
+/// review before exporting the bundle via the system share sheet.
 struct PhoneReportPage: View {
   struct ScreenshotItem: Identifiable {
     let id = UUID()
@@ -38,8 +38,7 @@ struct PhoneReportPage: View {
   /// What goes once packed, for the user to look over.
   @State private var bundle: PhoneBundle?
   @State private var packed: [(host: HostModel, report: DeviceReport)] = []
-  @State private var sending = false
-  @State private var sent: String?
+  @State private var packingTask: Task<Void, Never>?
   @State private var failure: String?
   @State private var shared: URL?
 
@@ -57,17 +56,24 @@ struct PhoneReportPage: View {
 
   var body: some View {
     Form {
-      if let sent {
-        done(sent)
-      } else if let bundle {
+      if let bundle {
         review(bundle)
       } else {
         form
       }
     }
     .formPage(Text("Report a problem"))
+    // The look-over replaces the form on this same page, so the system's back button and swipe would
+    // leave the page and drop what was written. Back goes to the form instead.
+    .navigationBarBackButtonHidden(bundle != nil)
     .toolbar {
-      if sent == nil && bundle == nil {
+      if let bundle {
+        ToolbarItem(placement: .topBarLeading) {
+          Button("Back", image: .chevronLeft) { backToForm(bundle) }
+            .labelStyle(.iconOnly)
+        }
+      }
+      if bundle == nil {
         ToolbarItem(placement: .confirmationAction) {
           if packing {
             ProgressView()
@@ -81,15 +87,26 @@ struct PhoneReportPage: View {
     .onAppear { if crash { CrashReports.shared.closeNotice() } }
     .task(id: online.map(\.id)) { await drafting(force: false) }
     .task(id: withCrash) {
-      // Signed out, the crash report can still be shared by hand.
-      guard withCrash, !app.account.isSignedIn, !crashes.isEmpty else { return }
-      shared = try? PhoneBundle.make(device: deviceFacts, log: false, crashes: crashes, screenshots: []).zip
+      if let shared { try? FileManager.default.removeItem(at: shared) }
+      shared = nil
+      guard withCrash, !crashes.isEmpty else { return }
+      let facts = deviceFacts
+      let files = crashes
+      let zip = await Task.detached(priority: .utility) {
+        try? PhoneBundle.make(device: facts, log: false, crashes: files).zip
+      }.value
+      if Task.isCancelled {
+        if let zip { try? FileManager.default.removeItem(at: zip) }
+      } else {
+        shared = zip
+      }
     }
     .onChange(of: pickedItems) { _, items in
       guard !items.isEmpty else { return }
       Task { await loadScreenshots(items) }
     }
     .onDisappear {
+      packingTask?.cancel()
       if let shared { try? FileManager.default.removeItem(at: shared) }
       bundle?.discard()
     }
@@ -267,16 +284,11 @@ struct PhoneReportPage: View {
       Text("Attached")
     } footer: {
       FormFootnoteMark {
-        Text(
-          "Logs hold no messages, code or keys, and you see what is in them before anything is sent. Reports go to the Tutti team with your Tutti account, or you can export and share locally."
-        )
-        if !app.account.isSignedIn {
-          Text("Sign in to Tutti under You to send directly, or tap Review to export and share locally.")
-        }
+        Text("Review the report before sharing it with a recipient you choose.")
       }
     }
 
-    if !app.account.isSignedIn && withCrash && !crashes.isEmpty, let shared {
+    if withCrash && !crashes.isEmpty, let shared {
       Section {
         ShareLink(item: shared) {
           Label("Share the crash report", image: .share)
@@ -291,7 +303,7 @@ struct PhoneReportPage: View {
     Section {
       ForEach(bundle.files, id: \.name) { file($0.name, size: $0.size) }
     } header: {
-      Text("From this \(device)")
+      Text("Report a problem")
     } footer: {
       FormFootnoteMark {
         Text("\(StoredPart.bytes(bundle.size)) in all, ready to send or export.")
@@ -304,28 +316,12 @@ struct PhoneReportPage: View {
         Text("From \(item.host.displayName)")
       } footer: {
         FormFootnoteMark {
-          Text(
-            "\(StoredPart.bytes(Int64(item.report.size))) in all, sent with \(item.host.displayName)'s Kettu account."
-          )
+          Text("\(StoredPart.bytes(Int64(item.report.size))) in all, ready to send or export.")
         }
       }
     }
     Section {
       VStack(spacing: 10) {
-        if app.account.isSignedIn {
-          Button {
-            send(bundle)
-          } label: {
-            HStack(spacing: 8) {
-              if sending { ProgressView().controlSize(.small).tint(Palette.primaryInk) }
-              Text("Send to Tutti")
-            }
-            .frame(maxWidth: .infinity)
-          }
-          .buttonStyle(.primary(.large, fill: true))
-          .disabled(sending)
-        }
-
         ShareLink(item: bundle.zip) {
           HStack(spacing: 8) {
             Image(icon: .share).font(Typography.icon(15))
@@ -333,25 +329,14 @@ struct PhoneReportPage: View {
           }
           .frame(maxWidth: .infinity)
         }
-        .buttonStyle(app.account.isSignedIn ? .secondary(.large, fill: true) : .primary(.large, fill: true))
-        .disabled(sending)
+        .buttonStyle(.primary(.large, fill: true))
 
-        Button("Back") {
-          bundle.discard()
-          self.bundle = nil
-          packed = []
-        }
-        .buttonStyle(.ghost(.large, fill: true))
-        .disabled(sending)
+        Button("Back") { backToForm(bundle) }
+          .buttonStyle(.ghost(.large, fill: true))
+
       }
       .padding(.vertical, 2)
       .formBareRow()
-    } footer: {
-      if !app.account.isSignedIn {
-        FormFootnoteMark {
-          Text("Sign in under You to send directly to Tutti, or export and share the diagnostic archive yourself.")
-        }
-      }
     }
   }
 
@@ -364,26 +349,6 @@ struct PhoneReportPage: View {
       } icon: {
         Image(icon: .doc)
       }
-    }
-  }
-
-  private func done(_ id: String) -> some View {
-    Section {
-      VStack(spacing: 8) {
-        Image(icon: .checkCircle).font(Typography.icon(34)).foregroundStyle(Palette.ok)
-        Text("Sent as \(id)").font(.headline)
-        Text("Name this id in an issue so it can be found.")
-          .font(.subheadline).foregroundStyle(Palette.ink3).multilineTextAlignment(.center)
-        Button {
-          UIPasteboard.general.string = id
-        } label: {
-          Label("Copy id", image: .copy)
-        }
-        .buttonStyle(.secondary(.small, pill: true))
-        .padding(.top, 4)
-      }
-      .padding(.vertical, 12)
-      .frame(maxWidth: .infinity)
     }
   }
 
@@ -434,25 +399,48 @@ struct PhoneReportPage: View {
     for item in items.prefix(remaining) {
       do {
         let kind = item.supportedContentTypes.first?.preferredFilenameExtension ?? "png"
-        if let data = try await item.loadTransferable(type: Data.self) {
-          let thumb = await Task.detached(priority: .userInitiated) {
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(
-                source, 0,
-                [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 180,
-                ] as CFDictionary)
-            else { return UIImage(data: data) }
-            return UIImage(cgImage: cg)
-          }.value
-          screenshots.append(ScreenshotItem(data: data, kind: kind, thumb: thumb))
+        guard let transferred = try await item.loadTransferable(type: PickedImageTransfer.self) else {
+          failure = String(localized: "This picture can't be read.")
+          continue
         }
+        let data: Data
+        switch transferred.outcome {
+        case .data(let bytes):
+          data = bytes
+        case .tooLarge:
+          failure = RemoteChannel.tooLarge
+          continue
+        case .unreadable:
+          failure = String(localized: "This picture can't be read.")
+          continue
+        case .failed(let message):
+          failure = message
+          continue
+        }
+        let thumb = await Task.detached(priority: .userInitiated) {
+          guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let cg = CGImageSourceCreateThumbnailAtIndex(
+              source, 0,
+              [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 180,
+              ] as CFDictionary)
+          else { return UIImage(data: data) }
+          return UIImage(cgImage: cg)
+        }.value
+        screenshots.append(ScreenshotItem(data: data, kind: kind, thumb: thumb))
       } catch {
         failure = error.localizedDescription
       }
     }
+  }
+
+  /// Leaves the look-over for the form as it was, throwing away what was packed.
+  private func backToForm(_ bundle: PhoneBundle) {
+    bundle.discard()
+    self.bundle = nil
+    packed = []
   }
 
   /// Packs this iPhone's part and each chosen computer's, for the user to look over.
@@ -464,58 +452,34 @@ struct PhoneReportPage: View {
     let metricFiles = withMetrics ? metrics : []
     let shotList = screenshots.map { (data: $0.data, kind: $0.kind) }
     let chosenRange = computerRange
-    Task {
+    let reportText = description
+    let selected = online.filter { computers.contains($0.id) }
+    packingTask = Task {
       defer { packing = false }
-      let made: PhoneBundle
-      do {
-        made = try await Task.detached(priority: .userInitiated) {
-          try PhoneBundle.make(
-            device: facts, log: includeLog, crashes: crashFiles, metrics: metricFiles, screenshots: shotList)
-        }.value
-      } catch {
-        failure = error.localizedDescription
-        return
-      }
       var found: [(HostModel, DeviceReport)] = []
-      for host in online where computers.contains(host.id) {
+      for host in selected {
+        guard !Task.isCancelled else { return }
         do {
-          found.append(
-            (host, try await host.client.buildReport(description: description, range: chosenRange, extras: [])))
+          let report = try await host.client.buildReport(description: reportText, range: chosenRange, extras: [])
+          found.append((host, report))
         } catch {
-          made.discard()
-          failure = ReportWords.failure(error, host: host.displayName)
+          if !Task.isCancelled { failure = ReportWords.failure(error, host: host.displayName) }
           return
         }
       }
-      packed = found
-      bundle = made
-    }
-  }
-
-  private func send(_ bundle: PhoneBundle) {
-    sending = true
-    Task {
-      defer { sending = false }
-      var lines: [String] = []
-      for item in packed {
-        do {
-          let submitted = try await item.host.client.submitReport(item.report.ref)
-          lines.append("Logs from \(item.host.displayName): \(submitted.id)")
-        } catch {
-          failure = ReportWords.failure(error, host: item.host.displayName)
-          return
-        }
-      }
+      guard !Task.isCancelled else { return }
+      let reports = found.map { $0.1.zip }
       do {
-        let zipURL = bundle.zip
-        let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: zipURL) }.value
-        let full = ([description] + (lines.isEmpty ? [] : [lines.joined(separator: "\n")])).joined(separator: "\n\n")
-        sent = try await app.account.submitReport(bundle: data, description: full)
-        if withCrash { CrashReports.shared.sent() }
-        bundle.discard()
-        self.bundle = nil
+        let made = try await Task.detached(priority: .userInitiated) {
+          try PhoneBundle.make(
+            device: facts, log: includeLog, crashes: crashFiles, metrics: metricFiles,
+            screenshots: shotList, description: reportText, reports: reports)
+        }.value
+        guard !Task.isCancelled else { made.discard(); return }
+        packed = found
+        bundle = made
       } catch {
-        failure = Self.failure(error)
+        if !Task.isCancelled { failure = error.localizedDescription }
       }
     }
   }
@@ -527,20 +491,6 @@ struct PhoneReportPage: View {
     ]
   }
 
-  private static func failure(_ error: any Error) -> String {
-    switch error {
-    case let error as AccountServiceError:
-      switch error.code {
-      case "rate_limited": String(localized: "Too many reports for now. Try again later.")
-      case "report_too_large": String(localized: "The bundle is too large to send.")
-      default: String(localized: "The report wasn't sent. Try again.")
-      }
-    case is AccountNotSignedIn:
-      String(localized: "Sign in to Kettu under You to send a report from this \(UIDevice.current.model).")
-    case is AccountNetworkError: String(localized: "Couldn't reach Tutti. Try again.")
-    default: error.localizedDescription
-    }
-  }
 }
 
 /// This iPhone's part of a report, zipped by the system as for an upload: its app, system and
@@ -553,15 +503,21 @@ struct PhoneBundle {
 
   nonisolated static func make(
     device: [String: String], log: Bool, crashes: [URL], metrics: [URL] = [],
-    screenshots: [(data: Data, kind: String)] = []
+    screenshots: [(data: Data, kind: String)] = [], description: String = "", reports: [Data] = []
   ) throws -> PhoneBundle {
     let manager = FileManager.default
     let folder = manager.temporaryDirectory.appending(
-      path: "kettu-report-\(UUID().uuidString)", directoryHint: .isDirectory)
+      path: "tutti-report-\(UUID().uuidString)", directoryHint: .isDirectory)
     try manager.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? manager.removeItem(at: folder) }
     try JSONSerialization.data(withJSONObject: device, options: [.prettyPrinted, .sortedKeys])
       .write(to: folder.appending(path: "device.json"))
+    if !description.isEmpty {
+      try Data(description.utf8).write(to: folder.appending(path: "description.txt"))
+    }
+    for (index, data) in reports.enumerated() {
+      try data.write(to: folder.appending(path: "computer-\(index + 1).zip"))
+    }
     if log {
       try Data(PhoneLog.text().utf8).write(to: folder.appending(path: "log.txt"))
       if let container = AppGroup.container,
@@ -587,7 +543,7 @@ struct PhoneBundle {
     var copyError: (any Error)?
     NSFileCoordinator().coordinate(readingItemAt: folder, options: .forUploading, error: &failure) { url in
       let out = manager.temporaryDirectory.appending(
-        path: "kettu-report-\(Date.now.formatted(.iso8601.year().month().day()))-\(UUID().uuidString.prefix(6)).zip")
+        path: "tutti-report-\(Date.now.formatted(.iso8601.year().month().day()))-\(UUID().uuidString.prefix(6)).zip")
       do {
         try manager.copyItem(at: url, to: out)
         zipped = out

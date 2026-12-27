@@ -65,11 +65,12 @@ struct ScheduleEditor: View {
       .padding(.top, 4)
     case .every(let minutes, let from):
       SchedRow(icon: .repeat, title: Text("Every")) {
-        Menu {
-          Picker("Every", selection: Binding(get: { minutes }, set: { schedule = .every(minutes: $0, from: from) })) {
-            ForEach(Self.choices(minutes), id: \.self) { Text(RoutineFormat.minutes($0)).tag($0) }
+        PopButton {
+          Self.choices(minutes).map { choice in
+            .row(RoutineFormat.minutes(choice), on: choice == minutes) {
+              schedule = .every(minutes: choice, from: from)
+            }
           }
-          .pickerStyle(.inline)
         } label: {
           MenuValue(text: Text(RoutineFormat.minutes(minutes)))
             .font(Typography.scaled(15, relativeTo: .subheadline))
@@ -286,7 +287,7 @@ struct NextRunsRow: View {
         .font(Typography.scaled(16, relativeTo: .callout))
         .foregroundStyle(Palette.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
-      VStack(alignment: .trailing, spacing: 4) {
+      VStack(alignment: .trailing, spacing: 6) {
         ForEach(runs, id: \.self) { at in
           Text(verbatim: RoutineFormat.preview(at, now: now))
         }

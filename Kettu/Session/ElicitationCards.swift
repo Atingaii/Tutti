@@ -297,8 +297,6 @@ struct ElicitationFormCard: View {
     }
   }
 
-  private static let email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
   /// Why a field's value can't go, or nil; the host checks the same again.
   private func error(_ field: FormField) -> String? {
     let text = (texts[field.key] ?? "").trimmingCharacters(in: .whitespaces)
@@ -311,7 +309,7 @@ struct ElicitationFormCard: View {
       if let maxLength, text.count > maxLength {
         return String(AttributedString(localized: "At most ^[\(maxLength) character](inflect: true)").characters)
       }
-      if format == "email", (try? Self.email.wholeMatch(in: text)) == nil {
+      if format == "email", !SafeTextParsers.isValidEmail(text) {
         return String(localized: "Not an email address")
       }
       if format == "uri", URL(string: text)?.scheme.map({ $0 == "http" || $0 == "https" }) != true {
@@ -516,6 +514,7 @@ struct ElicitationLine: View {
   let tool: ToolEntry
   let asked: AskedElicitation
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open = false
   @Environment(\.openURL) private var openURL
 
@@ -527,7 +526,7 @@ struct ElicitationLine: View {
           LineButton(title: Text("Open again"), icon: .external) { openURL(page) }
         } else if !fields.isEmpty {
           Button {
-            withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+            openInPlace { open.toggle() }
           } label: {
             DoneLineToggle(title: Text(open ? "Hide values" : "Show values"), open: open)
           }

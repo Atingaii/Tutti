@@ -1264,10 +1264,8 @@ public struct GenUiEntry: Codable, Hashable, Sendable, Identifiable {
     html = try c.decodeIfPresent(String.self, forKey: .html)
     if let intHeight = try? c.decodeIfPresent(Int.self, forKey: .height) {
       height = intHeight
-    } else if let doubleHeight = try? c.decodeIfPresent(Double.self, forKey: .height),
-      doubleHeight.isFinite
-    {
-      height = Int(doubleHeight.rounded())
+    } else if let doubleHeight = try? c.decodeIfPresent(Double.self, forKey: .height) {
+      height = GeometrySafety.finiteInt(doubleHeight, rounding: .toNearestOrAwayFromZero)
     } else {
       height = nil
     }

@@ -300,6 +300,35 @@ private func installed(extra: JSONObject = [:]) -> JSONValue {
     #expect(
       PluginPermission("kettu.connector").kind == .kettuConnector && PluginPermission("kettu.connector").risk == .high)
   }
+
+  @Test func readsMemoryBackendDeclarationAndActiveMemoryLayers() throws {
+    var withMemory = contents.objectValue ?? [:]
+    withMemory["memoryBackend"] = [
+      "id": "mem0",
+      "title": ["en": "Mem0 Cloud", "zh-CN": "Mem0 云记忆"],
+      "description": ["en": "Hosted semantic memory", "zh-CN": "托管语义记忆"],
+      "layers": ["global", "bot"],
+      "capabilities": [
+        "semanticSearch": true, "write": true, "update": true, "delete": true, "sessionContext": true,
+      ],
+    ]
+    let plugin: InstalledKettuPlugin = try installed(extra: [
+      "contents": .object(withMemory),
+      "activeMemoryLayers": ["global", "bot"],
+    ]).decode()
+    let backend = try #require(plugin.contents.memoryBackend)
+    #expect(backend.id == "mem0")
+    #expect(backend.shownTitle(locale: "zh-CN") == "Mem0 云记忆")
+    #expect(backend.shownTitle(locale: "en") == "Mem0 Cloud")
+    #expect(backend.shownDescription(locale: "zh-CN") == "托管语义记忆")
+    #expect(backend.layers == [.global, .bot])
+    #expect(backend.capabilities.semanticSearch && backend.capabilities.write)
+    #expect(plugin.activeMemoryLayers == [.global, .bot])
+
+    let legacy: InstalledKettuPlugin = try installed().decode()
+    #expect(legacy.contents.memoryBackend == nil)
+    #expect(legacy.activeMemoryLayers == nil)
+  }
 }
 
 @Suite struct PluginThreadShapes {
@@ -523,5 +552,44 @@ private func installed(extra: JSONObject = [:]) -> JSONValue {
       "errors": [["agentId": "codex", "message": "not signed in"]],
     ]).decode()
     #expect(own.plugins.first?.name == "code-review" && own.errors.first?.agentId == "codex")
+  }
+
+  @Test func decodesLocalizedPluginSettingsInSplitAndInlineObjectForms() throws {
+    // 1. Split format emitted by agent-host (`title` + `titles`, `description` + `descriptions`).
+    let splitSetting: PluginSetting = try j([
+      "key": "mode",
+      "type": "select",
+      "title": "Sync mode",
+      "titles": ["en": "Sync mode", "zh-CN": "同步模式"],
+      "description": "How often to sync",
+      "descriptions": ["en": "How often to sync", "zh-CN": "同步频率"],
+      "options": [
+        ["value": "auto", "title": "Automatic", "titles": ["en": "Automatic", "zh-CN": "自动"]],
+        ["value": "manual", "title": "Manual", "titles": ["en": "Manual", "zh-CN": "手动"]],
+      ],
+    ]).decode()
+    #expect(splitSetting.shownTitle(locale: "zh-Hans-CN") == "同步模式")
+    #expect(splitSetting.shownTitle(locale: "en-US") == "Sync mode")
+    #expect(splitSetting.shownDescription(locale: "zh-CN") == "同步频率")
+    #expect(splitSetting.options?.first?.shownTitle(locale: "zh-Hans") == "自动")
+
+    // 2. Inline localized map format (`title: Record<string, string>`, `description: Record<string, string>`).
+    let inlineSetting: PluginSetting = try j([
+      "key": "channel",
+      "type": "select",
+      "title": ["en": "Delivery channel", "zh-CN": "投递渠道"],
+      "description": ["en": "Select where alerts go", "zh-CN": "选择提醒去向"],
+      "options": [
+        ["value": "dm", "title": ["en": "Direct message", "zh-CN": "私聊"]],
+        ["value": "group", "title": ["en": "Group chat", "zh-CN": "群聊"]],
+      ],
+    ]).decode()
+    #expect(inlineSetting.title == "Delivery channel")
+    #expect(inlineSetting.shownTitle(locale: "zh-CN") == "投递渠道")
+    #expect(inlineSetting.shownTitle(locale: "en") == "Delivery channel")
+    #expect(inlineSetting.shownDescription(locale: "zh-Hans-CN") == "选择提醒去向")
+    #expect(inlineSetting.shownDescription(locale: "en-US") == "Select where alerts go")
+    #expect(inlineSetting.options?[0].shownTitle(locale: "zh-CN") == "私聊")
+    #expect(inlineSetting.options?[1].shownTitle(locale: "en-US") == "Group chat")
   }
 }

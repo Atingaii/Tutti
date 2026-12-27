@@ -23,7 +23,7 @@ struct ConfirmOnComputerView: View {
           title: Text("Confirm on your computer"),
           detail: verificationCode != nil
             ? Text(
-              "Check that Kettu on your computer shows the same 6-digit code before adding this \(UIDevice.current.model)."
+              "Check that Tutti on your computer shows the same 6-digit code before adding this \(UIDevice.current.model)."
             )
             : Text(
               "Connecting to your computer. A 6-digit verification code will appear once connected."
@@ -217,15 +217,15 @@ struct PairingFailureView: View {
       Text(
         "This code reaches your computer only through the Official relay. Sign in with the account your computer uses.")
     case .wrongAccount:
-      Text("The relay connects this \(device) only while it is signed in to the same Kettu account as the computer.")
+      Text("The relay connects this \(device) only while it is signed in to the same Tutti account as the computer.")
     case .deviceLimit(let devices, let maxDevices):
       if let devices, let maxDevices {
         Text(
-          "Your plan allows up to \(maxDevices) signed-in devices (\(devices) used). Sign out an unused device or upgrade your plan to add this host."
+          "Your account allows up to \(maxDevices) signed-in devices (\(devices) used). Sign out an unused device to add this host."
         )
       } else {
         Text(
-          "Your Tutti account has reached its signed-in device limit. Sign out an unused device or upgrade your plan to add this host."
+          "Your Tutti account has reached its signed-in device limit. Sign out an unused device to add this host."
         )
       }
     }
@@ -253,7 +253,7 @@ struct PairingFailureView: View {
         .disabled(model.app.account.isSigningIn)
       Button("Scan again", action: model.scanAgain).buttonStyle(.secondary(.large, fill: true))
     case .deviceLimit:
-      Button("Manage devices on kettu.sh") {
+      Button("Manage devices on tutti.sparkon.cn") {
         openURL(model.app.account.devicesURL)
       }
       .buttonStyle(.primary(.large, fill: true))

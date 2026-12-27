@@ -120,6 +120,7 @@ public final class MuxStream: Sendable {
     var recvInFlight: Int = 0
     var unackedConsumed: Int = 0
     var localEnded = false
+    var localEndSent = false
     var remoteEnded = false
     var closed = false
     var closeError: HostRequestError?
@@ -193,6 +194,9 @@ public final class MuxStream: Sendable {
 
       do {
         try mux.transport.sendBytes(stream: id, data: slice)
+      } catch is CancellationError {
+        finalize(HostRequestError(code: "unavailable", message: "Failed writing to stream \(id)"))
+        throw CancellationError()
       } catch {
         let err = HostRequestError(code: "unavailable", message: "Failed writing to stream \(id)")
         finalize(err)
@@ -206,13 +210,31 @@ public final class MuxStream: Sendable {
     try await acquireWriteTurn()
     defer { releaseWriteTurn() }
 
-    let (shouldSend, shouldFinalize) = state.withLock { state -> (Bool, Bool) in
-      guard !state.closed, !state.localEnded else { return (false, false) }
+    let shouldSend = state.withLock { state -> Bool in
+      guard !state.closed, !state.localEnded else { return false }
       state.localEnded = true
-      return (true, state.remoteEnded)
+      return true
     }
     guard shouldSend else { return }
-    try muxRef?.transport.sendJson(.end(stream: id))
+    guard let mux = muxRef else {
+      let err = HostRequestError(code: "unavailable", message: "Stream \(id) is closed")
+      finalize(err)
+      throw err
+    }
+    do {
+      try mux.transport.sendJson(.end(stream: id))
+    } catch is CancellationError {
+      finalize(HostRequestError(code: "unavailable", message: "Failed ending stream \(id)"))
+      throw CancellationError()
+    } catch {
+      let err = HostRequestError(code: "unavailable", message: "Failed ending stream \(id)")
+      finalize(err)
+      throw err
+    }
+    let shouldFinalize = state.withLock { state -> Bool in
+      state.localEndSent = true
+      return !state.closed && state.remoteEnded
+    }
     if shouldFinalize {
       finalize(nil)
     }
@@ -331,7 +353,7 @@ public final class MuxStream: Sendable {
     let (shouldEmitEnd, shouldFinalize) = state.withLock { state -> (Bool, Bool) in
       guard !state.closed, !state.remoteEnded else { return (false, false) }
       state.remoteEnded = true
-      return (true, state.localEnded)
+      return (true, state.localEndSent)
     }
     guard shouldEmitEnd else { return }
     continuation.yield(.end)
@@ -522,6 +544,8 @@ public final class StreamMux: Sendable {
     var pendingOpens: [UInt32: PendingOpen] = [:]
     var closed = false
     var closeError: HostRequestError?
+    var notifyingActiveCount = false
+    var activeCountDirty = false
   }
 
   public let role: StreamMuxRole
@@ -565,6 +589,7 @@ public final class StreamMux: Sendable {
     meta: JSONObject? = nil,
     timeout: Duration = DataLaneConstants.defaultOpenTimeout
   ) async throws -> MuxStream {
+    try Task.checkCancellation()
     let window = initWindow ?? defaultWindowBytes
     guard DataLaneValidation.isValidWindow(window) else {
       throw HostRequestError(code: "invalid_params", message: "Invalid initWindow: \(window)")
@@ -574,11 +599,15 @@ public final class StreamMux: Sendable {
         code: "invalid_params", message: "lane.open meta exceeds \(DataLaneConstants.maxMetaBytes) bytes")
     }
 
-    let streamIdBox = Mutex<UInt32?>(nil)
+    let openBox = Mutex<(id: UInt32?, cancelled: Bool, sendError: HostRequestError?)>((nil, false, nil))
 
-    return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        let allocated: Result<(id: UInt32, activeCount: Int), HostRequestError> = state.withLock { state in
+    let stream: MuxStream = try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<MuxStream, any Error>) in
+        if openBox.withLock({ $0.cancelled }) {
+          continuation.resume(throwing: CancellationError())
+          return
+        }
+        let allocated: Result<UInt32, HostRequestError> = state.withLock { state in
           if state.closed {
             return .failure(
               state.closeError ?? HostRequestError(code: "unavailable", message: "Data lane is closed"))
@@ -605,32 +634,57 @@ public final class StreamMux: Sendable {
             continuation: continuation,
             timer: timer
           )
-          return .success((id: id, activeCount: state.streams.count + state.pendingOpens.count))
+          return .success(id)
         }
 
         switch allocated {
         case .failure(let error):
           continuation.resume(throwing: error)
 
-        case .success(let info):
-          streamIdBox.withLock { $0 = info.id }
-          onActiveCountChange?(info.activeCount)
+        case .success(let id):
+          let cancelledBeforeSend = openBox.withLock { box -> Bool in
+            box.id = id
+            return box.cancelled
+          }
+          if cancelledBeforeSend {
+            cancelPendingOpen(id: id, sendCancel: false)
+            return
+          }
+          notifyActiveCount()
           do {
-            try transport.sendJson(.open(stream: info.id, target: target, initWindow: window, meta: meta))
+            try transport.sendJson(.open(stream: id, target: target, initWindow: window, meta: meta))
+          } catch is CancellationError {
+            cancelPendingOpen(id: id, sendCancel: false)
           } catch {
-            failPendingOpen(
-              id: info.id,
-              error: HostRequestError(code: "unavailable", message: "Failed sending lane.open"),
-              sendCancel: false
-            )
+            let err = HostRequestError(code: "unavailable", message: "Failed sending lane.open")
+            if !failPendingOpen(id: id, error: err, sendCancel: false) {
+              openBox.withLock { $0.sendError = err }
+              if let opened = state.withLock({ $0.streams[id] }) {
+                opened.cancel(err)
+              }
+            }
           }
         }
       }
     } onCancel: {
-      if let id = streamIdBox.withLock({ $0 }) {
+      let id = openBox.withLock { box -> UInt32? in
+        box.cancelled = true
+        return box.id
+      }
+      if let id {
         self.cancelPendingOpen(id: id)
       }
     }
+
+    if let sendError = openBox.withLock({ $0.sendError }) {
+      stream.cancel(sendError)
+      throw sendError
+    }
+    if Task.isCancelled {
+      stream.cancel()
+      throw CancellationError()
+    }
+    return stream
   }
 
   /// Processes one decoded JSON control message arriving from the underlying encrypted channel.
@@ -669,16 +723,17 @@ public final class StreamMux: Sendable {
       }
 
     case .cancel(let streamId, let error):
-      if let pending = removePendingOpen(id: streamId) {
+      let (pending, stream) = state.withLock { state -> (PendingOpen?, MuxStream?) in
+        (state.pendingOpens.removeValue(forKey: streamId), state.streams[streamId])
+      }
+      if let pending {
         pending.timer.cancel()
+        notifyActiveCount()
         pending.continuation.resume(
           throwing: error ?? HostRequestError(code: "unavailable", message: "Stream \(streamId) cancelled by peer"))
-        notifyActiveCount()
         return
       }
-      if let stream = state.withLock({ $0.streams[streamId] }) {
-        stream.finalize(error)
-      }
+      stream?.finalize(error)
     }
   }
 
@@ -710,18 +765,17 @@ public final class StreamMux: Sendable {
     for stream in teardown.streams {
       stream.finalize(error)
     }
-    onActiveCountChange?(0)
+    if !teardown.streams.isEmpty || !teardown.pending.isEmpty {
+      notifyActiveCount()
+    }
   }
 
   // MARK: - Internal helpers
 
   func removeStream(id: UInt32) {
-    let newCount = state.withLock { state -> Int? in
-      guard state.streams.removeValue(forKey: id) != nil else { return nil }
-      return state.streams.count + state.pendingOpens.count
-    }
-    if let newCount {
-      onActiveCountChange?(newCount)
+    let removed = state.withLock { $0.streams.removeValue(forKey: id) != nil }
+    if removed {
+      notifyActiveCount()
     }
   }
 
@@ -779,17 +833,22 @@ public final class StreamMux: Sendable {
           creditThreshold: self.creditThreshold,
           mux: self
         )
-        let activeCount = self.state.withLock { state -> Int? in
-          guard !state.closed else { return nil }
+        let accepted = self.state.withLock { state -> Bool in
+          guard !state.closed else { return false }
           state.streams[streamId] = stream
-          return state.streams.count + state.pendingOpens.count
+          return true
         }
-        guard let activeCount else {
+        guard accepted else {
           stream.finalize(HostRequestError(code: "unavailable", message: "Data lane closed"))
           return stream
         }
-        try? self.transport.sendJson(.ackOk(stream: streamId, initWindow: recvWindow))
-        self.onActiveCountChange?(activeCount)
+        do {
+          try self.transport.sendJson(.ackOk(stream: streamId, initWindow: recvWindow))
+          self.notifyActiveCount()
+        } catch {
+          stream.finalize(
+            HostRequestError(code: "unavailable", message: "Failed sending lane.ack for stream \(streamId)"))
+        }
         return stream
       },
       reject: { [weak self] error in
@@ -800,8 +859,11 @@ public final class StreamMux: Sendable {
   }
 
   private func handleAckOk(streamId: UInt32, peerWindow: Int) {
-    let resolved = state.withLock { state -> (PendingOpen, MuxStream, Int)? in
-      guard !state.closed, let pending = state.pendingOpens.removeValue(forKey: streamId) else { return nil }
+    let (resolved, sendStaleCancel) = state.withLock { state -> ((PendingOpen, MuxStream)?, Bool) in
+      guard !state.closed else { return (nil, false) }
+      guard let pending = state.pendingOpens.removeValue(forKey: streamId) else {
+        return (nil, role.isLocalStreamId(streamId) && state.streams[streamId] == nil)
+      }
       let stream = MuxStream(
         id: streamId,
         target: pending.target,
@@ -812,11 +874,15 @@ public final class StreamMux: Sendable {
         mux: self
       )
       state.streams[streamId] = stream
-      return (pending, stream, state.streams.count + state.pendingOpens.count)
+      return ((pending, stream), false)
     }
-    guard let (pending, stream, activeCount) = resolved else { return }
+    guard let (pending, stream) = resolved else {
+      if sendStaleCancel {
+        try? transport.sendJson(.cancel(stream: streamId, error: nil))
+      }
+      return
+    }
     pending.timer.cancel()
-    onActiveCountChange?(activeCount)
     pending.continuation.resume(returning: stream)
   }
 
@@ -829,36 +895,73 @@ public final class StreamMux: Sendable {
   }
 
   private func timeoutPendingOpen(id: UInt32) {
-    failPendingOpen(
+    _ = failPendingOpen(
       id: id,
       error: HostRequestError(code: "timeout", message: "Timed out waiting for lane.ack on stream \(id)"),
       sendCancel: true
     )
   }
 
-  private func cancelPendingOpen(id: UInt32) {
-    guard let pending = removePendingOpen(id: id) else { return }
-    pending.timer.cancel()
-    notifyActiveCount()
-    try? transport.sendJson(.cancel(stream: id, error: nil))
-    pending.continuation.resume(throwing: CancellationError())
+  private func cancelPendingOpen(id: UInt32, sendCancel: Bool = true) {
+    let (pending, opened) = state.withLock { state -> (PendingOpen?, MuxStream?) in
+      (state.pendingOpens.removeValue(forKey: id), state.streams[id])
+    }
+    if let pending {
+      pending.timer.cancel()
+      notifyActiveCount()
+      if sendCancel {
+        try? transport.sendJson(.cancel(stream: id, error: nil))
+      }
+      pending.continuation.resume(throwing: CancellationError())
+    } else {
+      opened?.cancel()
+    }
   }
 
-  private func failPendingOpen(id: UInt32, error: HostRequestError, sendCancel: Bool) {
-    guard let pending = removePendingOpen(id: id) else { return }
+  @discardableResult
+  private func failPendingOpen(id: UInt32, error: HostRequestError, sendCancel: Bool) -> Bool {
+    guard let pending = removePendingOpen(id: id) else { return false }
     pending.timer.cancel()
     notifyActiveCount()
     if sendCancel {
       try? transport.sendJson(.cancel(stream: id, error: error))
     }
     pending.continuation.resume(throwing: error)
+    return true
   }
 
   private func removePendingOpen(id: UInt32) -> PendingOpen? {
     state.withLock { $0.pendingOpens.removeValue(forKey: id) }
   }
 
+  /// Serializes `onActiveCountChange` outside `state`'s lock while draining the live count.
+  /// Any change signaled while a callback is in flight sets `activeCountDirty` so the loop
+  /// delivers another notification with the live count even if the count returned to its
+  /// previous value (e.g. `0 -> 1 -> 0` while a listener already observed `1`).
   private func notifyActiveCount() {
-    onActiveCountChange?(activeCount)
+    guard let listener = onActiveCountChange else { return }
+    let initial: Int? = state.withLock { state in
+      if state.notifyingActiveCount {
+        state.activeCountDirty = true
+        return nil
+      }
+      state.notifyingActiveCount = true
+      state.activeCountDirty = false
+      return state.streams.count + state.pendingOpens.count
+    }
+    guard var nextCount = initial else { return }
+    while true {
+      listener(nextCount)
+      let more: Int? = state.withLock { state in
+        if state.activeCountDirty {
+          state.activeCountDirty = false
+          return state.streams.count + state.pendingOpens.count
+        }
+        state.notifyingActiveCount = false
+        return nil
+      }
+      guard let more else { return }
+      nextCount = more
+    }
   }
 }

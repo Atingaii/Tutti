@@ -1,120 +1,156 @@
 import KettuKit
 import SwiftUI
+import UIKit
 
-/// Share to Kettu: what was shared, a note, and where it goes: a new session on a computer, in a
-/// project, with an agent, or a recent session. Offline computers are left out and named under
-/// the list.
+/// Share to Kettu: what was shared, a note, and where it goes: a Bot, a new session in a project,
+/// or a recent session. Offline computers are left out and named at the end.
 struct ShareView: View {
   @Bindable var model: ShareModel
   let close: (_ saved: Bool) -> Void
+  @State private var showsAll = false
+
+  /// How many projects show before the rest are asked for.
+  private static let shownPlaces = 3
 
   var body: some View {
-    NavigationStack {
-      Group {
-        if model.choices.hosts.isEmpty {
-          ContentUnavailableView {
-            Text(model.offline.isEmpty ? "No computer yet" : "No computer is online")
-          } description: {
-            Text(
-              model.offline.isEmpty
-                ? "Open Tutti and add a computer first, then share to one of its sessions."
-                : "Tutti can add this once one of your computers is online.")
-          }
-        } else {
-          form
+    VStack(spacing: 0) {
+      header
+      if model.choices.hosts.isEmpty {
+        ContentUnavailableView {
+          Text(model.offline.isEmpty ? "No computer yet" : "No computer is online")
+        } description: {
+          Text(
+            model.offline.isEmpty
+              ? "Open Tutti and add a computer first, then share to one of its sessions."
+              : "Tutti can add this once one of your computers is online.")
         }
-      }
-      .background(Palette.desk)
-      .navigationTitle(Text(verbatim: "Tutti"))
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { close(false) }
-            .foregroundStyle(Palette.ink)
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button(action: save) {
-            if model.saving {
-              ProgressView()
-            } else {
-              Text("Add to draft")
-            }
-          }
-          .foregroundStyle(model.canSave ? Palette.primaryInk : Palette.faint)
-          .disabled(!model.canSave)
-        }
-      }
-      .alert(
-        "Couldn't add this", isPresented: Binding(get: { model.failure != nil }, set: { _ in model.failure = nil })
-      ) {
-        Button("OK", role: .cancel) {}
-      } message: {
-        Text(model.failure ?? "")
+      } else {
+        form
       }
     }
+    .background(Palette.app)
     .tint(Palette.control)
+    .alert(
+      "Couldn't add this", isPresented: Binding(get: { model.failure != nil }, set: { _ in model.failure = nil })
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(model.failure ?? "")
+    }
+  }
+
+  private var header: some View {
+    ZStack {
+      Text("Add to Tutti").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ink)
+        .accessibilityAddTraits(.isHeader)
+      HStack {
+        Button("Cancel") { close(false) }.font(.system(size: 17))
+        Spacer(minLength: 0)
+        if model.saving {
+          ProgressView()
+        } else {
+          Button("Add", action: save).font(.system(size: 17, weight: .semibold)).disabled(!model.canSave)
+        }
+      }
+      .foregroundStyle(Palette.primaryInk)
+      .buttonStyle(ShareBarButton())
+    }
+    .frame(minHeight: 44)
+    .padding(.horizontal, 20)
+    .padding(.top, 14)
   }
 
   private var form: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         SharedPreview(model: model)
-          .padding(.leading, 10)
-          .padding(.trailing, 12)
-          .padding(.vertical, 9)
-          .raised(.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-          .padding(.horizontal, 16)
-          .padding(.top, 4)
-        ForEach(model.tooLarge, id: \.self) { name in
-          ShareFooter(text: Text("\(name) is larger than 20 MB, so it stays out."))
+          .padding(10)
+          .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+          .padding(.top, 8)
+        if model.tooLarge.count == 1, let name = model.tooLarge.first {
+          ShareWarningNote(text: Text("Skipped 1 item because it is larger than 20 MB (\(name))."))
+        } else if model.tooLarge.count > 1 {
+          ShareWarningNote(text: Text("Skipped \(model.tooLarge.count) items because they are larger than 20 MB."))
+        }
+        if model.skippedForLimit > 0 {
+          ShareWarningNote(
+            text: Text(
+              "Skipped \(model.skippedForLimit) items because one message holds up to \(AttachmentLimits.count) attachments."
+            ))
         }
         TextField("Add a note…", text: $model.note, axis: .vertical)
-          .font(.system(size: 16))
+          .font(.system(size: 17))
           .foregroundStyle(Palette.ink)
           .lineLimit(1...6)
-          .padding(.horizontal, 12)
-          .padding(.vertical, 13)
-          .frame(minHeight: 48, alignment: .leading)
-          .raised(.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-          .padding(.horizontal, 16)
-          .padding(.top, 10)
-        if model.canStartSession {
-          ShareGroupHeader(text: Text("Start a new session"))
-          NewSessionGroup(model: model)
-        }
-        if !model.choices.sessions.isEmpty {
-          ShareGroupHeader(text: Text("Or add it to a recent session"))
-          VStack(spacing: 0) {
-            ForEach(Array(model.choices.sessions.enumerated()), id: \.element.id) { index, session in
-              Button {
-                model.session = session
-              } label: {
-                SessionChoiceRow(
-                  session: session, host: model.choices.host(session.hostId), checked: model.session == session)
+          .padding(.vertical, 14)
+          .padding(.horizontal, 2)
+          .frame(minHeight: 50, alignment: .leading)
+        if let bots = model.choices.bots, !bots.isEmpty {
+          ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 19) {
+              ForEach(bots) { bot in
+                BotChoiceTile(bot: bot, face: model.faces.faces[bot.id], chosen: model.target == .bot(bot)) {
+                  model.target = .bot(bot)
+                }
               }
-              .shareSeparator(index > 0, leading: 46)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+          }
+          .scrollIndicators(.hidden)
+          .padding(.horizontal, -20)
+          Rectangle().fill(Palette.line).frame(height: 0.5).padding(.top, 8)
+        }
+        if !model.places.isEmpty {
+          ShareHead(text: Text("New session in"))
+          ForEach(model.places.prefix(showsAll ? model.places.count : Self.shownPlaces)) { place in
+            PlaceRow(model: model, place: place)
+          }
+          if !showsAll, model.places.count > Self.shownPlaces {
+            Button {
+              showsAll = true
+            } label: {
+              Text("All projects").font(.system(size: 16)).foregroundStyle(Palette.primaryInk)
+                .padding(.leading, 34)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
           }
-          .shareGroup()
         }
-        ShareFooter(text: footer)
+        if !model.choices.sessions.isEmpty {
+          ShareHead(text: Text("Or add to"))
+          ForEach(model.choices.sessions) { session in
+            ShareRow(
+              title: session.title ?? String(localized: "New session"),
+              detail: session.waiting
+                ? "\(session.projectName) · \(String(localized: "Waiting for you"))" : session.projectName,
+              chosen: model.target == .session(session)
+            ) {
+              model.target = .session(session)
+            } lead: {
+              AgentMark(session.agentId, size: 21)
+            }
+          }
+        }
+        ShareNote(text: footer)
       }
+      .padding(.horizontal, 20)
       .padding(.bottom, 24)
     }
     .scrollDismissesKeyboard(.immediately)
     .buttonStyle(.plain)
   }
 
-  /// The computers left out, then where the share lands.
+  /// Where the share lands, then the computers left out.
   private var footer: Text {
-    let lands = Text("Tutti puts this in the session's draft; you send it from there.")
+    let lands = Text("It waits in the draft there. You send it from Tutti.")
     let names = model.offline.map(\.info.displayName)
     guard let first = names.first else { return lands }
     let left =
       names.count == 1
       ? Text("\(first) is offline, so it isn't listed.")
       : Text("\(names.formatted(.list(type: .and))) are offline, so they aren't listed.")
-    return Text("\(left) \(lands)")
+    return Text("\(lands) \(left)")
   }
 
   private func save() {
@@ -124,128 +160,174 @@ struct ShareView: View {
   }
 }
 
-/// New session, then where it starts, each picked from a menu as a Settings row is.
-private struct NewSessionGroup: View {
-  @Bindable var model: ShareModel
+private struct ShareBarButton: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
 
-  var body: some View {
-    VStack(spacing: 0) {
-      Button {
-        model.session = nil
-      } label: {
-        HStack(spacing: 12) {
-          ShareRadio(on: model.session == nil)
-          Text("New session").font(.system(size: 16)).foregroundStyle(Palette.ink)
-          Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 50)
-        .contentShape(Rectangle())
-      }
-      .accessibilityAddTraits(model.session == nil ? .isSelected : [])
-      if let host = model.host {
-        PickRow(title: "Computer") {
-          Picker("Computer", selection: $model.hostId) {
-            ForEach(model.choices.hosts.filter { !$0.projects.isEmpty }) { host in
-              Text(verbatim: host.info.displayName).tag(Optional(host.id))
-            }
-          }
-        } value: {
-          HostIcon(host.info, size: 13)
-          Text(verbatim: host.info.displayName)
-        }
-        let selectedProject = host.projects.first { $0.path == model.projectPath }
-        PickRow(title: "Project") {
-          Picker("Project", selection: $model.projectPath) {
-            ForEach(host.projects) { project in
-              switch project.icon {
-              case nil:
-                Text(verbatim: project.name).tag(Optional(project.path))
-              case .icon(let builtIn, _):
-                Label {
-                  Text(verbatim: project.name)
-                } icon: {
-                  Image(icon: builtIn.imageResource)
-                }
-                .tag(Optional(project.path))
-              case .emoji(let emoji):
-                Text(verbatim: "\(emoji) \(project.name)").tag(Optional(project.path))
-              }
-            }
-          }
-        } value: {
-          ProjectIconMark(
-            icon: selectedProject?.icon,
-            size: 15,
-            fallback: .line(Palette.folder),
-            defaultIconTint: Palette.iconInk,
-            dynamicType: false
-          )
-          Text(verbatim: selectedProject?.name ?? "")
-        }
-        if let agents = host.agents, !agents.isEmpty {
-          PickRow(title: "Agent") {
-            Picker("Agent", selection: $model.agentId) {
-              ForEach(agents) { agent in
-                Text(verbatim: agent.name).tag(Optional(agent.id))
-              }
-            }
-          } value: {
-            if let agent = agents.first(where: { $0.id == model.agentId }) {
-              AgentMark(agent.id, size: 14)
-              Text(verbatim: agent.name)
-            }
-          }
-        }
-      }
-    }
-    .shareGroup()
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(Rectangle())
+      .opacity(isEnabled ? (configuration.isPressed ? 0.5 : 1) : 0.35)
   }
 }
 
-/// A row under New session: its name, and the value that opens a menu of the others.
-private struct PickRow<Choices: View, Value: View>: View {
-  let title: LocalizedStringKey
-  @ViewBuilder let choices: Choices
-  @ViewBuilder let value: Value
+/// A Bot on its own color, ringed when it is the one.
+private struct BotChoiceTile: View {
+  let bot: ShareChoices.Bot
+  let face: BotFace?
+  let chosen: Bool
+  let pick: () -> Void
+  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    Menu {
-      choices
-    } label: {
-      HStack(spacing: 12) {
-        Text(title).font(.system(size: 15)).foregroundStyle(Palette.ink2)
-        Spacer(minLength: 8)
-        HStack(spacing: 5) { value }
-          .font(.system(size: 15))
-          .foregroundStyle(Palette.ink2)
+    Button(action: pick) {
+      VStack(spacing: 9) {
+        ZStack {
+          LinearGradient(colors: ground, startPoint: .top, endPoint: .bottom)
+          if let picture {
+            Image(uiImage: picture).resizable().interpolation(.high)
+              .frame(width: face?.shape == .picture ? 60 : 50, height: face?.shape == .picture ? 60 : 50)
+          } else {
+            Image(icon: .bot).font(.system(size: 26)).foregroundStyle(Palette.ink2)
+          }
+        }
+        .frame(width: 60, height: 60)
+        .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .overlay {
+          if chosen {
+            RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.control, lineWidth: 2.5)
+              .padding(-5)
+          }
+        }
+        Text(verbatim: bot.name)
+          .font(.system(size: 13.5, weight: chosen ? .semibold : .medium))
+          .foregroundStyle(chosen ? Palette.primaryInk : Palette.ink)
           .lineLimit(1)
-        Image(icon: .upDown).font(.system(size: 15)).foregroundStyle(Palette.faint).padding(.leading, -4)
       }
-      .padding(.leading, 48)
-      .padding(.trailing, 14)
-      .frame(minHeight: 46)
+      .frame(width: 74)
       .contentShape(Rectangle())
     }
-    .shareSeparator(true, leading: 48)
+    .accessibilityAddTraits(chosen ? .isSelected : [])
+  }
+
+  private var ground: [Color] {
+    guard let face else { return [Palette.subtle, Palette.subtle] }
+    let colors = face.isNight == true ? face.color.nightGround : face.color.ground(dark: scheme == .dark)
+    return colors.map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
+  }
+
+  private var picture: UIImage? {
+    guard let container = AppGroup.container, let file = face?.file(.idle, oneColor: false) else { return nil }
+    return UIImage(contentsOfFile: BotFaces.folder(in: container).appending(path: file).path)?
+      .preparingThumbnail(of: CGSize(width: 180, height: 180))
   }
 }
 
-/// The kit's radio: a ring, or the blue disc with a white dot.
-private struct ShareRadio: View {
-  let on: Bool
+/// A project to start in, and once it is the one, the agent to start with.
+private struct PlaceRow: View {
+  @Bindable var model: ShareModel
+  let place: ShareModel.Place
 
   var body: some View {
-    ZStack {
-      if on {
-        Circle().fill(Palette.control)
-        Circle().fill(.white).frame(width: 8, height: 8)
-      } else {
-        Circle().strokeBorder(Palette.lineStrong, lineWidth: 1.5)
+    let chosen = model.target == place.target
+    HStack(spacing: 8) {
+      ShareRow(title: place.project.name, detail: place.host.info.displayName, chosen: chosen) {
+        model.target = place.target
+      } lead: {
+        ProjectIconMark(
+          icon: place.project.icon, size: 24, fallback: .folder(repo: place.project.isRepository),
+          defaultIconTint: Palette.iconInk, dynamicType: false)
+      }
+      if chosen, let agents = place.host.agents, agents.count > 1, let picked = model.agentId(on: place.host) {
+        Menu {
+          Picker(
+            "Agent",
+            selection: Binding(get: { picked }, set: { model.agents[place.host.id] = $0 })
+          ) {
+            ForEach(agents) { Text(verbatim: $0.name).tag($0.id) }
+          }
+        } label: {
+          HStack(spacing: 4) {
+            AgentMark(picked, size: 17)
+            Image(icon: .upDown).font(.system(size: 14)).foregroundStyle(Palette.ink3)
+          }
+          .padding(.horizontal, 10)
+          .frame(minHeight: 44)
+          .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text("Agent"))
+        .accessibilityValue(Text(verbatim: agents.first { $0.id == picked }?.name ?? picked))
       }
     }
-    .frame(width: 20, height: 20)
-    .accessibilityHidden(true)
+  }
+}
+
+private struct ShareRow<Lead: View>: View {
+  let title: String
+  let detail: String
+  let chosen: Bool
+  let pick: () -> Void
+  @ViewBuilder let lead: Lead
+
+  var body: some View {
+    Button(action: pick) {
+      HStack(spacing: 11) {
+        lead.frame(width: 24)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(verbatim: title).font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.ink)
+          Text(verbatim: detail).font(.system(size: 13)).foregroundStyle(Palette.ink3)
+        }
+        .lineLimit(1)
+        Spacer(minLength: 8)
+        if chosen {
+          Image(icon: .check).font(.system(size: 18, weight: .semibold)).foregroundStyle(Palette.control)
+            .accessibilityHidden(true)
+        }
+      }
+      .frame(minHeight: 50)
+      .contentShape(Rectangle())
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+  }
+}
+
+private struct ShareHead: View {
+  let text: Text
+
+  var body: some View {
+    text
+      .font(.system(size: 13.5, weight: .semibold))
+      .foregroundStyle(Palette.ink2)
+      .padding(.top, 14)
+      .padding(.bottom, 4)
+      .accessibilityAddTraits(.isHeader)
+  }
+}
+
+private struct ShareNote: View {
+  let text: Text
+
+  var body: some View {
+    text
+      .font(.footnote)
+      .lineSpacing(2)
+      .foregroundStyle(Palette.ink3)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.top, 10)
+  }
+}
+
+private struct ShareWarningNote: View {
+  let text: Text
+
+  var body: some View {
+    text
+      .font(.footnote)
+      .lineSpacing(2)
+      .foregroundStyle(Palette.warning)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.top, 10)
   }
 }
 
@@ -254,12 +336,12 @@ private struct SharedPreview: View {
   let model: ShareModel
 
   var body: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 12) {
       tile
       VStack(alignment: .leading, spacing: 1) {
-        Text(title).font(.system(size: 14.5, weight: .medium)).foregroundStyle(Palette.ink).lineLimit(1)
+        Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ink).lineLimit(1)
         if let subtitle {
-          Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Palette.ink3).lineLimit(1)
+          Text(subtitle).font(.system(size: 13)).foregroundStyle(Palette.ink3).lineLimit(1)
         }
       }
       Spacer(minLength: 0)
@@ -268,24 +350,24 @@ private struct SharedPreview: View {
   }
 
   private var tile: some View {
-    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-    return Color.clear
-      .frame(width: 28, height: 28)
-      .raised(.card, in: shape)
-      .overlay {
-        if let thumbnail = model.thumbnail {
-          Image(uiImage: thumbnail).resizable().scaledToFill().clipShape(shape)
-        } else if model.loading {
-          ProgressView().controlSize(.small)
-        } else {
-          Image(icon: icon).font(.system(size: 16)).accessibilityHidden(true).foregroundStyle(Palette.iconInk)
-        }
+    ZStack {
+      Color(light: 0xE9EEFB, dark: 0x26304A)
+      if let thumbnail = model.thumbnail {
+        Image(uiImage: thumbnail).resizable().scaledToFill()
+      } else if model.loading {
+        ProgressView().controlSize(.small)
+      } else {
+        Image(icon: icon).font(.system(size: 22)).foregroundStyle(Color(light: 0x3A66C8, dark: 0x9DB8F5))
       }
+    }
+    .frame(width: 44, height: 44)
+    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+    .accessibilityHidden(true)
   }
 
   private var icon: ImageResource {
     switch model.items.first {
-    case .link: .link
+    case .link: .globe
     case .text: .text
     case .image: .image
     case .file, nil: .file
@@ -313,84 +395,6 @@ private struct SharedPreview: View {
       let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
       return Int64(size).formatted(.byteCount(style: .file))
     }
-  }
-}
-
-private struct SessionChoiceRow: View {
-  let session: ShareChoices.Session
-  let host: ShareChoices.Host?
-  let checked: Bool
-
-  var body: some View {
-    HStack(spacing: 12) {
-      ShareRadio(on: checked)
-      VStack(alignment: .leading, spacing: 1) {
-        Text(session.title ?? String(localized: "New session")).font(.system(size: 16)).foregroundStyle(Palette.ink)
-          .lineLimit(1)
-        HStack(spacing: 5) {
-          AgentMark(session.agentId, size: 12)
-          Text(subtitle).lineLimit(1)
-        }
-        .font(.system(size: 13))
-        .foregroundStyle(Palette.ink3)
-      }
-      Spacer(minLength: 8)
-    }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 9)
-    .frame(minHeight: 50)
-    .contentShape(Rectangle())
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(checked ? .isSelected : [])
-  }
-
-  private var subtitle: String {
-    let status = session.waiting ? String(localized: "Waiting for you") : nil
-    return [session.projectName, host.map(\.info.displayName), status].compactMap { $0 }.joined(separator: " · ")
-  }
-}
-
-extension View {
-  /// The kit's `.group`: a white card on the sheet's gray, 16 pt from the edges.
-  fileprivate func shareGroup() -> some View {
-    let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-    return clipShape(shape).raised(.card, in: shape).padding(.horizontal, 16)
-  }
-
-  fileprivate func shareSeparator(_ shown: Bool, leading: CGFloat) -> some View {
-    overlay(alignment: .top) {
-      if shown { Rectangle().fill(Palette.line).frame(height: 0.5).padding(.leading, leading) }
-    }
-  }
-}
-
-/// A group's title (`.group-h`).
-private struct ShareGroupHeader: View {
-  let text: Text
-
-  var body: some View {
-    text
-      .font(.system(size: 13.5, weight: .medium))
-      .foregroundStyle(Palette.ink3)
-      .padding(.horizontal, 32)
-      .padding(.top, 22)
-      .padding(.bottom, 8)
-      .accessibilityAddTraits(.isHeader)
-  }
-}
-
-/// A quiet line under a group (`.group-f`).
-private struct ShareFooter: View {
-  let text: Text
-
-  var body: some View {
-    text
-      .font(.system(size: 13))
-      .lineSpacing(2)
-      .foregroundStyle(Palette.ink3)
-      .fixedSize(horizontal: false, vertical: true)
-      .padding(.horizontal, 32)
-      .padding(.top, 8)
   }
 }
 

@@ -1,10 +1,7 @@
 import KettuKit
 import SwiftUI
 
-// The composer's mode menu, a small card rather than the system's menu: a selection's check sits
-// at the end of its row in the accent blue. In a session it opens over the thread right at its
-// button (ComposerArea); New session shows the same card as a popover. The model menu is in
-// ModelMenu.swift.
+// The composer's mode button and what it opens. The agents and models are in AgentPanel.swift.
 
 /// A mode's icon, from its value or name: ask, accept edits, plan, auto or full access.
 enum ModeIcon {
@@ -25,19 +22,17 @@ enum ModeIcon {
     return ["bypass", "full", "yolo", "danger"].contains { text.contains($0) }
   }
 
-  /// Short composer pill label (`Ask`, `Auto-edit`, `Plan`, `Auto`, `Bypass`) matching the hi-fi design;
-  /// falls back to the mode's full name for custom harness modes.
+  /// The mode in a word or two for the composer's button: Ask, Accept edits, Plan, Auto or Full
+  /// access; its own name for a mode only its agent has.
   static func shortLabel(_ value: String, name: String) -> String {
     let raw = value.lowercased()
     let lower = "\(value) \(name)".lowercased()
-    if isFullAccess(value, name: name) {
-      return raw.contains("bypass") ? String(localized: "Bypass") : String(localized: "Bypass")
-    }
+    if isFullAccess(value, name: name) { return String(localized: "Full access") }
     if lower.contains("plan") || lower.contains("read-only") || lower.contains("read only") {
       return String(localized: "Plan")
     }
     if lower.contains("accept") || lower.contains("auto-edit") || lower.contains("autoedit") {
-      return String(localized: "Auto-edit")
+      return String(localized: "Accept edits")
     }
     if raw == "auto" || lower == "auto" || name.lowercased() == "auto" {
       return String(localized: "Auto")
@@ -61,184 +56,65 @@ struct ModeChipLabel: View {
     HStack(spacing: 5) {
       Image(icon: ModeIcon.icon(raw, name: mode.valueName))
         .font(Typography.icon(17))
-      if !compact { Text(verbatim: label).fontWeight(.medium).fixedSize() }
+      if !compact { Text(verbatim: label).font(Typography.scaled(15, relativeTo: .subheadline)).fixedSize() }
     }
     .foregroundStyle(full ? Palette.dangerStrong : Palette.ink)
   }
 }
 
-/// The permission mode menu: a heading, then each mode's icon, name and what it allows, the
-/// current one checked. Full access comes last in red, only where the agent offers it, and choosing
-/// it waits for Face ID when the app lock asks for it.
-struct ModeMenu: View {
-  let option: ConfigOption
-  var running = false
-  var maxHeight: CGFloat? = nil
-  /// 返回 true 时该模式项置灰禁用（如外部群聊超过入口上限的权限模式）。
-  var isDisabled: ((String) -> Bool)? = nil
-  /// 底部护栏说明文字（用于提示 Bot 资源或入口上限约束）。
-  var footerNote: String? = nil
-  /// 底部护栏跳转链接文案。
-  var footerActionTitle: String? = nil
-  /// 点击底部护栏链接的回调。
-  var onFooterAction: (() -> Void)? = nil
-  let pick: (String) -> Void
-  /// 防止面容 ID 验证过程中连续点击重复拉起系统认证弹窗。
-  @State private var confirmingFullAccess = false
-  @AppStorage(AppLock.fullAccessKey) private var requiresFullAccessVerification = false
-
-  init(
-    option: ConfigOption,
-    running: Bool = false,
-    maxHeight: CGFloat? = nil,
-    isDisabled: ((String) -> Bool)? = nil,
-    footerNote: String? = nil,
-    footerActionTitle: String? = nil,
-    onFooterAction: (() -> Void)? = nil,
-    pick: @escaping (String) -> Void
-  ) {
-    self.option = option
-    self.running = running
-    self.maxHeight = maxHeight
-    self.isDisabled = isDisabled
-    self.footerNote = footerNote
-    self.footerActionTitle = footerActionTitle
-    self.onFooterAction = onFooterAction
-    self.pick = pick
+/// The permission modes as a button's menu: each mode by its name, then Full access in red, only
+/// where the agent offers it; choosing that waits for Face ID when the app lock asks for it.
+enum ModeMenu {
+  /// Some modes may be held, such as those over the ceiling of a Bot's chat; `limits` then leads to
+  /// where the ceiling is set.
+  static func items(
+    _ option: ConfigOption, running: Bool = false, isDisabled: ((String) -> Bool)? = nil,
+    limits: (title: String, open: () -> Void)? = nil, pick: @escaping (String) -> Void
+  ) -> [PopItem] {
+    let choices = option.choices ?? []
+    let full = choices.filter { ModeIcon.isFullAccess($0.value, name: $0.name) }
+    let held = option.idleOnly == true && running
+    var items = choices.filter { !ModeIcon.isFullAccess($0.value, name: $0.name) }.map { choice in
+      PopItem.row(
+        choice.name, icon: ModeIcon.icon(choice.value, name: choice.name), on: choice.value == option.stringValue,
+        disabled: held || isDisabled?(choice.value) == true
+      ) { pick(choice.value) }
+    }
+    if !full.isEmpty {
+      if !items.isEmpty { items.append(.line) }
+      items += full.map { choice in
+        PopItem.row(
+          full.count == 1 ? String(localized: "Full access") : choice.name, icon: .alert,
+          on: choice.value == option.stringValue, danger: true,
+          disabled: held || isDisabled?(choice.value) == true
+        ) {
+          guard choice.value != option.stringValue else { return }
+          Task { if await AppLock.mayChooseFullAccess() { pick(choice.value) } }
+        }
+      }
+    }
+    if held {
+      items += [.line, .row(String(localized: "Changes between turns"), icon: .clock, disabled: true) {}]
+    } else if let limits {
+      items += [.line, .row(limits.title, icon: .settings) { limits.open() }]
+    }
+    return items
   }
+}
+
+/// The composer's mode button with its menu; its icon alone where the row needs the room.
+struct ModeButton: View {
+  let mode: ConfigOption
+  let items: () -> [PopItem]
 
   var body: some View {
-    let choices = option.choices ?? []
-    let plain = choices.filter { !ModeIcon.isFullAccess($0.value, name: $0.name) }
-    let full = choices.filter { ModeIcon.isFullAccess($0.value, name: $0.name) }
-    let showsBiometricHint = !full.isEmpty && requiresFullAccessVerification
-    let hasFooter = (footerNote?.isEmpty == false) || showsBiometricHint
-    Group {
-      if hasFooter {
-        MenuCard(maxHeight: maxHeight, scrollToID: option.stringValue) {
-          rows(plain: plain, full: full)
-        } header: {
-          heading
-        } footer: {
-          footer(note: footerNote, biometricHint: showsBiometricHint)
-        }
-      } else {
-        MenuCard(maxHeight: maxHeight, scrollToID: option.stringValue) {
-          rows(plain: plain, full: full)
-        } header: {
-          heading
-        }
+    PopButton(items: items) {
+      ViewThatFits(in: .horizontal) {
+        ModeChipLabel(mode: mode)
+        ModeChipLabel(mode: mode, compact: true)
       }
     }
-    .frame(maxWidth: 340)
-    .disabled(option.idleOnly == true && running)
-    .sensoryFeedback(.selection, trigger: option.stringValue)
-  }
-
-  private var heading: some View {
-    Text("Permission mode")
-      .font(Typography.scaled(13, .medium, relativeTo: .footnote))
-      .foregroundStyle(Palette.ink3)
-      .padding(.horizontal, 12)
-      .padding(.top, 6)
-      .padding(.bottom, 4)
-  }
-
-  @ViewBuilder private func rows(plain: [ConfigOption.Choice], full: [ConfigOption.Choice]) -> some View {
-    ForEach(plain, id: \.value) { row($0, full: false).id($0.value) }
-    if !full.isEmpty {
-      if !plain.isEmpty { MenuRule() }
-      ForEach(full, id: \.value) { row($0, full: true).id($0.value) }
-    }
-  }
-
-  private func footer(note: String?, biometricHint: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      MenuRule()
-      VStack(alignment: .leading, spacing: 5) {
-        if biometricHint {
-          HStack(spacing: 6) {
-            Image(icon: AppLock.biometryIcon)
-              .font(Typography.icon(14))
-              .foregroundStyle(Palette.ink3)
-            Text(AppLock.fullAccessRequiredHint)
-              .font(Typography.scaled(12, relativeTo: .caption))
-              .foregroundStyle(Palette.ink3)
-              .fixedSize(horizontal: false, vertical: true)
-          }
-        }
-        if let note, !note.isEmpty {
-          Text(verbatim: note)
-            .font(Typography.scaled(11.5, relativeTo: .caption2))
-            .foregroundStyle(Palette.ink3)
-            .fixedSize(horizontal: false, vertical: true)
-          if let footerActionTitle, let onFooterAction {
-            Button(action: onFooterAction) {
-              Text(verbatim: footerActionTitle)
-                .font(Typography.scaled(11.5, .medium, relativeTo: .caption2))
-                .foregroundStyle(Palette.primaryInk)
-            }
-            .buttonStyle(.plain)
-          }
-        }
-      }
-      .padding(.horizontal, 12)
-      .padding(.top, 4)
-      .padding(.bottom, 6)
-    }
-  }
-
-  private func row(_ choice: ConfigOption.Choice, full: Bool) -> some View {
-    let selected = option.stringValue == choice.value
-    let locked = isDisabled?(choice.value) == true
-    let tint = full ? Palette.dangerStrong : Palette.ink
-    return Button {
-      guard !locked else { return }
-      guard !selected else { return pick(choice.value) }
-      if full {
-        guard !confirmingFullAccess else { return }
-        confirmingFullAccess = true
-        Task {
-          defer { confirmingFullAccess = false }
-          if await AppLock.mayChooseFullAccess() { pick(choice.value) }
-        }
-      } else {
-        pick(choice.value)
-      }
-    } label: {
-      HStack(alignment: .firstTextBaseline, spacing: 11) {
-        Image(icon: ModeIcon.icon(choice.value, name: choice.name))
-          .font(Typography.icon(18))
-          .foregroundStyle(full ? AnyShapeStyle(Palette.dangerStrong) : AnyShapeStyle(Palette.iconInk))
-          .frame(width: Typography.iconSpace(20))
-          .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 6 }
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(choice.name)
-            .font(Typography.body.weight(selected ? .medium : .regular))
-            .foregroundStyle(tint)
-          if let description = choice.description, !description.isEmpty {
-            Text(description)
-              .font(Typography.scaled(13, relativeTo: .footnote))
-              .foregroundStyle(full ? AnyShapeStyle(Palette.dangerStrong.opacity(0.85)) : AnyShapeStyle(Palette.ink3))
-              .fixedSize(horizontal: false, vertical: true)
-          }
-        }
-        Spacer(minLength: 8)
-        if selected {
-          Image(icon: .check).font(Typography.icon(16, .semibold)).foregroundStyle(Palette.control)
-        }
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 8)
-      .frame(minHeight: 42)
-      .background(selected ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .contentShape(Rectangle())
-      .accessibilityElement(children: .combine)
-      .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-    .buttonStyle(MenuCardRowStyle())
-    .disabled(locked)
-    .accessibilityHint(Text(choice.description ?? ""))
+    .buttonStyle(ComposerChipStyle(inset: 5))
+    .accessibilityLabel(Text("Mode, \(mode.valueName)"))
   }
 }

@@ -8,9 +8,10 @@ struct SideChatSheet: View {
   /// A side chat to draw in place of the session's, for the debug gallery.
   var shown: SideChatView?
   var shownAgents: [SideChatAgent]?
+  @Environment(\.putAway) private var putAway
   @State private var text = ""
   @State private var focused = false
-  @State private var detent: PresentationDetent = .medium
+  @State private var pulledUp = false
   @State private var agents: [SideChatAgent] = []
   @State private var picked: String?
   /// For a session whose agent can't answer: the user has chosen who does.
@@ -55,12 +56,11 @@ struct SideChatSheet: View {
         input
       }
     }
-    .presentationDetents([.medium, .large], selection: $detent)
     // 输入框聚焦时自动展开到大屏，避免半屏状态下键盘挡住对话与输入区。
     .onChange(of: focused) { _, isFocused in
-      if isFocused { detent = .large }
+      if isFocused { withAnimation(.spring(duration: 0.36, bounce: 0.1)) { pulledUp = true } }
     }
-    .kettuSheet()
+    .drawerHeight(.half(480, tall: 900), pulledUp: $pulledUp, fill: Palette.card)
     .task { await readAgents() }
     .alert("Something went wrong", isPresented: Binding(get: { error != nil }, set: { _ in error = nil })) {
       Button("OK", role: .cancel) {}
@@ -72,14 +72,10 @@ struct SideChatSheet: View {
   // MARK: Parts
 
   private var head: some View {
-    HStack(spacing: 9) {
-      Image(icon: .sideChat).font(Typography.icon(20)).foregroundStyle(Palette.control)
-      VStack(alignment: .leading, spacing: 1) {
-        Text("Side chat").font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.ink)
-        Text(other ? "Answered by another agent · temporary session" : "Not in the conversation · no tools")
-          .font(.system(size: 12)).foregroundStyle(Palette.ink3)
-      }
-      Spacer(minLength: 0)
+    DrawerHead(
+      title: Text("Side chat"),
+      note: other ? Text("Answered by another agent") : Text("Not in the conversation")
+    ) {
       if cleared {
         Button("Undo") { call { try await $0.sideClear(model.id, undo: true) } }
           .buttonStyle(.secondary(.small))
@@ -88,19 +84,7 @@ struct SideChatSheet: View {
           .buttonStyle(.secondary(.small))
           .disabled(answering)
       }
-      Button {
-        model.sideChatOpen = false
-      } label: {
-        Image(icon: .close).font(Typography.icon(16)).foregroundStyle(Palette.ink3)
-          .frame(width: 32, height: 32).background(Palette.subtle, in: Circle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Close")
     }
-    .padding(.leading, 18)
-    .padding(.trailing, 12)
-    .padding(.top, 18)
-    .padding(.bottom, 10)
   }
 
   private var intro: some View {
@@ -135,18 +119,23 @@ struct SideChatSheet: View {
         HStack {
           Text("Answer with").foregroundStyle(Palette.ink)
           Spacer(minLength: 8)
-          Menu {
-            ForEach(agents) { agent in
-              Button(agent.name) { picked = agent.agentId }
+          PopButton(items: {
+            agents.map { agent in
+              .row(
+                agent.name, art: AgentMark(agent.agentId, size: 17), on: agent.agentId == (picked ?? agents[0].agentId)
+              ) { picked = agent.agentId }
             }
-          } label: {
+          }) {
             HStack(spacing: 6) {
               AgentMark(picked ?? agents[0].agentId, size: 16)
               Text(model.host.agentName(picked ?? agents[0].agentId))
               Image(icon: .upDown).font(Typography.icon(11))
             }
             .foregroundStyle(Palette.ink2)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
         }
         .font(.system(size: 15))
         .padding(.horizontal, 14)
@@ -224,7 +213,7 @@ struct SideChatSheet: View {
           Label("Quote in composer", image: .quote)
         }
         Button {
-          UIPasteboard.general.string = entry.answer
+          UIPasteboard.general.string = ReplyCard.plain(entry.answer)
         } label: {
           Label("Copy", image: .copy)
         }
@@ -318,7 +307,7 @@ struct SideChatSheet: View {
     let quoted = answer.split(separator: "\n", omittingEmptySubsequences: false)
       .map { $0.isEmpty ? ">" : "> \($0)" }.joined(separator: "\n")
     model.draft = model.draft.isEmpty ? quoted + "\n\n" : model.draft + "\n\n" + quoted + "\n\n"
-    model.sideChatOpen = false
+    putAway()
   }
 
   private func call(_ action: @escaping (HostClient) async throws -> Void) {

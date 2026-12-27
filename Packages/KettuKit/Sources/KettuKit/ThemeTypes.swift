@@ -18,6 +18,12 @@ public enum KettuThemeConstants {
   public static let maxFontBytes = 4 * 1024 * 1024
   public static let maxAudioBytes = 2 * 1024 * 1024
   public static let maxCodeBytes = 512 * 1024
+  public static let maxOptions = 8
+  public static let maxOptionChoices = 12
+  public static let maxOptionLocales = 16
+  public static let maxOptionLabel = 64
+  public static let maxOptionDescription = 160
+  public static let maxOptionUnit = 8
 
   /// Tokens drawn in Marketplace theme preview cards (`PREVIEW_TOKENS`).
   public static let previewTokens: [String] = [
@@ -445,6 +451,624 @@ public struct KettuThemeVariant: Codable, Hashable, Sendable {
   }
 }
 
+// MARK: Format 2 Declarative Theme Options
+
+/// Single-language string or locale map (`{ "en": ..., "zh-CN": ... }`) for theme option copy.
+public enum KettuThemeLocalizedText: Codable, Hashable, Sendable {
+  case plain(String)
+  case localized([String: String])
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    if let text = try? container.decode(String.self) {
+      self = .plain(text)
+    } else if let map = try? container.decode([String: String].self) {
+      self = .localized(map)
+    } else {
+      throw DecodingError.typeMismatch(
+        KettuThemeLocalizedText.self,
+        DecodingError.Context(
+          codingPath: decoder.codingPath,
+          debugDescription: "Expected localized string or locale dictionary"))
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    switch self {
+    case .plain(let text): try container.encode(text)
+    case .localized(let map): try container.encode(map)
+    }
+  }
+
+  /// Resolves localized copy for `locale`, matching desktop `resolveThemeLocalizedText`.
+  public func resolved(locale: String) -> String {
+    switch self {
+    case .plain(let text):
+      return text
+    case .localized(let map):
+      if let exact = map[locale], !exact.isEmpty { return exact }
+      let normalized = locale.replacingOccurrences(of: "_", with: "-")
+      if let hit = map[normalized], !hit.isEmpty { return hit }
+      let lower = normalized.lowercased()
+      let lang = lower.split(separator: "-").first.map(String.init) ?? ""
+      if !lang.isEmpty {
+        if lang == "zh" {
+          if lower.contains("hant") || lower.contains("tw") || lower.contains("hk") || lower.contains("mo") {
+            for candidate in ["zh-TW", "zh-Hant", "zh-HK"] {
+              if let hit = map[candidate], !hit.isEmpty { return hit }
+            }
+          } else {
+            for candidate in ["zh-CN", "zh-Hans", "zh"] {
+              if let hit = map[candidate], !hit.isEmpty { return hit }
+            }
+          }
+        }
+        if let hit = map[lang], !hit.isEmpty { return hit }
+        let prefix = "\(lang)-"
+        for key in map.keys.sorted() {
+          if key.replacingOccurrences(of: "_", with: "-").lowercased().hasPrefix(prefix),
+            let val = map[key], !val.isEmpty
+          {
+            return val
+          }
+        }
+      }
+      if let en = map["en"], !en.isEmpty { return en }
+      if let zhCN = map["zh-CN"], !zhCN.isEmpty { return zhCN }
+      for key in map.keys.sorted() {
+        if let val = map[key], !val.isEmpty { return val }
+      }
+      return ""
+    }
+  }
+}
+
+/// Optional explicit JSON `null` vs present value for declarative option patches.
+public enum KettuThemePatchValue<T: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
+  case clear
+  case set(T)
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    if container.decodeNil() {
+      self = .clear
+    } else {
+      self = .set(try container.decode(T.self))
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    switch self {
+    case .clear: try container.encodeNil()
+    case .set(let value): try container.encode(value)
+    }
+  }
+}
+
+private extension KeyedDecodingContainer {
+  func decodePatchValue<T: Codable & Hashable & Sendable>(
+    _ type: T.Type, forKey key: Key
+  ) throws -> KettuThemePatchValue<T>? {
+    guard contains(key) else { return nil }
+    if try decodeNil(forKey: key) { return .clear }
+    return .set(try decode(T.self, forKey: key))
+  }
+}
+
+private extension KeyedEncodingContainer {
+  mutating func encodePatchValue<T: Codable & Hashable & Sendable>(
+    _ value: KettuThemePatchValue<T>?, forKey key: Key
+  ) throws {
+    guard let value else { return }
+    switch value {
+    case .clear: try encodeNil(forKey: key)
+    case .set(let wrapped): try encode(wrapped, forKey: key)
+    }
+  }
+}
+
+/// Visual color swatch shown on a `choice` option chip: single CSS color or light/dark pair.
+public enum KettuThemeOptionSwatch: Codable, Hashable, Sendable {
+  case single(String)
+  case adaptive(light: String, dark: String)
+
+  private enum CodingKeys: String, CodingKey { case light, dark }
+
+  public init(from decoder: any Decoder) throws {
+    if let singleContainer = try? decoder.singleValueContainer(),
+      let color = try? singleContainer.decode(String.self)
+    {
+      self = .single(color)
+      return
+    }
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let light = try c.decode(String.self, forKey: .light)
+    let dark = try c.decode(String.self, forKey: .dark)
+    self = .adaptive(light: light, dark: dark)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    switch self {
+    case .single(let color):
+      var c = encoder.singleValueContainer()
+      try c.encode(color)
+    case .adaptive(let light, let dark):
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encode(light, forKey: .light)
+      try c.encode(dark, forKey: .dark)
+    }
+  }
+
+  public func cssColor(for mode: KettuThemeMode) -> String {
+    switch self {
+    case .single(let color): color
+    case .adaptive(let light, let dark): mode == .dark ? dark : light
+    }
+  }
+
+  public func rgba(for mode: KettuThemeMode) -> ThemeColorRGBA? {
+    ThemeColorRGBA.parse(cssColor(for: mode))
+  }
+}
+
+/// Partial background region override applied by an option patch.
+public struct KettuThemeOptionBackgroundPatch: Codable, Hashable, Sendable {
+  public var src: String?
+  public var fit: KettuThemeBackgroundFit?
+  public var position: String?
+  public var overlay: KettuThemePatchValue<String>?
+  public var overlayOpacity: Double?
+  public var blur: Double?
+  public var opacity: Double?
+
+  public init(
+    src: String? = nil,
+    fit: KettuThemeBackgroundFit? = nil,
+    position: String? = nil,
+    overlay: KettuThemePatchValue<String>? = nil,
+    overlayOpacity: Double? = nil,
+    blur: Double? = nil,
+    opacity: Double? = nil
+  ) {
+    self.src = src
+    self.fit = fit
+    self.position = position
+    self.overlay = overlay
+    self.overlayOpacity = overlayOpacity
+    self.blur = blur
+    self.opacity = opacity
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case src, fit, position, overlay, overlayOpacity, blur, opacity
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    src = try? c.decodeIfPresent(String.self, forKey: .src)
+    if let fitRaw = try? c.decodeIfPresent(String.self, forKey: .fit) {
+      fit = KettuThemeBackgroundFit(rawValue: fitRaw)
+    } else {
+      fit = nil
+    }
+    position = try? c.decodeIfPresent(String.self, forKey: .position)
+    overlay = try? c.decodePatchValue(String.self, forKey: .overlay)
+    overlayOpacity = try? c.decodeIfPresent(Double.self, forKey: .overlayOpacity)
+    if let blurVal = try? c.decodeIfPresent(KettuThemeTokenValue.self, forKey: .blur) {
+      blur = blurVal.pixelLength
+    } else {
+      blur = nil
+    }
+    opacity = try? c.decodeIfPresent(Double.self, forKey: .opacity)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encodeIfPresent(src, forKey: .src)
+    try c.encodeIfPresent(fit, forKey: .fit)
+    try c.encodeIfPresent(position, forKey: .position)
+    try c.encodePatchValue(overlay, forKey: .overlay)
+    try c.encodeIfPresent(overlayOpacity, forKey: .overlayOpacity)
+    try c.encodeIfPresent(blur, forKey: .blur)
+    try c.encodeIfPresent(opacity, forKey: .opacity)
+  }
+
+  public var isEmpty: Bool {
+    src == nil && fit == nil && position == nil && overlay == nil
+      && overlayOpacity == nil && blur == nil && opacity == nil
+  }
+}
+
+/// Per-mode variant patch applied by an option choice or toggle branch.
+public struct KettuThemeOptionVariantPatch: Codable, Hashable, Sendable {
+  public var colors: [String: String]?
+  public var tokens: [String: KettuThemeTokenValue]?
+  public var code: KettuThemePatchValue<String>?
+  public var backgrounds: [String: KettuThemePatchValue<KettuThemeOptionBackgroundPatch>]?
+  public var window: KettuThemePatchValue<KettuThemeWindowStyle>?
+
+  public init(
+    colors: [String: String]? = nil,
+    tokens: [String: KettuThemeTokenValue]? = nil,
+    code: KettuThemePatchValue<String>? = nil,
+    backgrounds: [String: KettuThemePatchValue<KettuThemeOptionBackgroundPatch>]? = nil,
+    window: KettuThemePatchValue<KettuThemeWindowStyle>? = nil
+  ) {
+    self.colors = colors
+    self.tokens = tokens
+    self.code = code
+    self.backgrounds = backgrounds
+    self.window = window
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case colors, tokens, code, backgrounds, window
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    colors = try? c.decodeIfPresent([String: String].self, forKey: .colors)
+    tokens = try? c.decodeIfPresent([String: KettuThemeTokenValue].self, forKey: .tokens)
+    code = try? c.decodePatchValue(String.self, forKey: .code)
+    backgrounds = try? c.decodeIfPresent(
+      [String: KettuThemePatchValue<KettuThemeOptionBackgroundPatch>].self, forKey: .backgrounds)
+    window = try? c.decodePatchValue(KettuThemeWindowStyle.self, forKey: .window)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encodeIfPresent(colors, forKey: .colors)
+    try c.encodeIfPresent(tokens, forKey: .tokens)
+    try c.encodePatchValue(code, forKey: .code)
+    try c.encodeIfPresent(backgrounds, forKey: .backgrounds)
+    try c.encodePatchValue(window, forKey: .window)
+  }
+
+  public var isEmpty: Bool {
+    (colors?.isEmpty ?? true) && (tokens?.isEmpty ?? true) && code == nil
+      && (backgrounds?.isEmpty ?? true) && window == nil
+  }
+}
+
+/// Declarative, script-free patch applied when an option choice or toggle branch is active.
+public struct KettuThemeOptionPatch: Codable, Hashable, Sendable {
+  public var fonts: KettuThemeFonts?
+  public var tokens: [String: KettuThemeTokenValue]?
+  public var backgrounds: [String: KettuThemePatchValue<KettuThemeOptionBackgroundPatch>]?
+  public var window: KettuThemePatchValue<KettuThemeWindowStyle>?
+  public var light: KettuThemeOptionVariantPatch?
+  public var dark: KettuThemeOptionVariantPatch?
+
+  public init(
+    fonts: KettuThemeFonts? = nil,
+    tokens: [String: KettuThemeTokenValue]? = nil,
+    backgrounds: [String: KettuThemePatchValue<KettuThemeOptionBackgroundPatch>]? = nil,
+    window: KettuThemePatchValue<KettuThemeWindowStyle>? = nil,
+    light: KettuThemeOptionVariantPatch? = nil,
+    dark: KettuThemeOptionVariantPatch? = nil
+  ) {
+    self.fonts = fonts
+    self.tokens = tokens
+    self.backgrounds = backgrounds
+    self.window = window
+    self.light = light
+    self.dark = dark
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case fonts, tokens, backgrounds, window, light, dark
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    fonts = try? c.decodeIfPresent(KettuThemeFonts.self, forKey: .fonts)
+    tokens = try? c.decodeIfPresent([String: KettuThemeTokenValue].self, forKey: .tokens)
+    backgrounds = try? c.decodeIfPresent(
+      [String: KettuThemePatchValue<KettuThemeOptionBackgroundPatch>].self, forKey: .backgrounds)
+    window = try? c.decodePatchValue(KettuThemeWindowStyle.self, forKey: .window)
+    light = try? c.decodeIfPresent(KettuThemeOptionVariantPatch.self, forKey: .light)
+    dark = try? c.decodeIfPresent(KettuThemeOptionVariantPatch.self, forKey: .dark)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encodeIfPresent(fonts, forKey: .fonts)
+    try c.encodeIfPresent(tokens, forKey: .tokens)
+    try c.encodeIfPresent(backgrounds, forKey: .backgrounds)
+    try c.encodePatchValue(window, forKey: .window)
+    try c.encodeIfPresent(light, forKey: .light)
+    try c.encodeIfPresent(dark, forKey: .dark)
+  }
+
+  public var isEmpty: Bool {
+    (fonts?.hasAny != true) && (tokens?.isEmpty ?? true) && (backgrounds?.isEmpty ?? true)
+      && window == nil && (light?.isEmpty ?? true) && (dark?.isEmpty ?? true)
+  }
+
+  /// True when every field modified by this patch only affects desktop-only surfaces (`window` or `blur-*`).
+  public var isDesktopOnly: Bool {
+    var hasAny = false
+    if fonts?.hasAny == true { return false }
+    if let backgrounds, !backgrounds.isEmpty { return false }
+    if let tokens, !tokens.isEmpty {
+      hasAny = true
+      if tokens.keys.contains(where: { !$0.hasPrefix("blur-") }) { return false }
+    }
+    if window != nil { hasAny = true }
+    for variant in [light, dark].compactMap({ $0 }) {
+      if let colors = variant.colors, !colors.isEmpty { return false }
+      if variant.code != nil { return false }
+      if let bgs = variant.backgrounds, !bgs.isEmpty { return false }
+      if let vTokens = variant.tokens, !vTokens.isEmpty {
+        hasAny = true
+        if vTokens.keys.contains(where: { !$0.hasPrefix("blur-") }) { return false }
+      }
+      if variant.window != nil { hasAny = true }
+    }
+    return hasAny
+  }
+}
+
+public struct KettuThemeOptionChoice: Codable, Hashable, Sendable, Identifiable {
+  public var value: String
+  public var label: KettuThemeLocalizedText
+  public var swatch: KettuThemeOptionSwatch?
+  public var patch: KettuThemeOptionPatch?
+
+  public var id: String { value }
+
+  public init(
+    value: String,
+    label: KettuThemeLocalizedText,
+    swatch: KettuThemeOptionSwatch? = nil,
+    patch: KettuThemeOptionPatch? = nil
+  ) {
+    self.value = value
+    self.label = label
+    self.swatch = swatch
+    self.patch = patch
+  }
+}
+
+public struct KettuThemeChoiceOption: Codable, Hashable, Sendable, Identifiable {
+  public var id: String
+  public var label: KettuThemeLocalizedText
+  public var description: KettuThemeLocalizedText?
+  public var defaultValue: String
+  public var choices: [KettuThemeOptionChoice]
+
+  public init(
+    id: String,
+    label: KettuThemeLocalizedText,
+    description: KettuThemeLocalizedText? = nil,
+    defaultValue: String,
+    choices: [KettuThemeOptionChoice]
+  ) {
+    self.id = id
+    self.label = label
+    self.description = description
+    self.defaultValue = defaultValue
+    self.choices = choices
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, label, description, defaultValue = "default", choices
+  }
+}
+
+public struct KettuThemeToggleOption: Codable, Hashable, Sendable, Identifiable {
+  public var id: String
+  public var label: KettuThemeLocalizedText
+  public var description: KettuThemeLocalizedText?
+  public var defaultValue: Bool
+  public var whenTrue: KettuThemeOptionPatch?
+  public var whenFalse: KettuThemeOptionPatch?
+
+  public init(
+    id: String,
+    label: KettuThemeLocalizedText,
+    description: KettuThemeLocalizedText? = nil,
+    defaultValue: Bool,
+    whenTrue: KettuThemeOptionPatch? = nil,
+    whenFalse: KettuThemeOptionPatch? = nil
+  ) {
+    self.id = id
+    self.label = label
+    self.description = description
+    self.defaultValue = defaultValue
+    self.whenTrue = whenTrue
+    self.whenFalse = whenFalse
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, label, description, defaultValue = "default", whenTrue, whenFalse
+  }
+}
+
+public struct KettuThemeRangeOption: Codable, Hashable, Sendable, Identifiable {
+  public var id: String
+  public var label: KettuThemeLocalizedText
+  public var description: KettuThemeLocalizedText?
+  public var defaultValue: Double
+  public var min: Double
+  public var max: Double
+  public var step: Double?
+  public var unit: String?
+  public var target: String
+
+  public init(
+    id: String,
+    label: KettuThemeLocalizedText,
+    description: KettuThemeLocalizedText? = nil,
+    defaultValue: Double,
+    min: Double,
+    max: Double,
+    step: Double? = nil,
+    unit: String? = nil,
+    target: String
+  ) {
+    self.id = id
+    self.label = label
+    self.description = description
+    self.defaultValue = defaultValue
+    self.min = min
+    self.max = max
+    self.step = step
+    self.unit = unit
+    self.target = target
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, label, description, defaultValue = "default", min, max, step, unit, target
+  }
+}
+
+/// Declarative format 2 theme option (`choice`, `toggle`, or `range`).
+public enum KettuThemeOption: Codable, Hashable, Sendable, Identifiable {
+  case choice(KettuThemeChoiceOption)
+  case toggle(KettuThemeToggleOption)
+  case range(KettuThemeRangeOption)
+
+  public var id: String {
+    switch self {
+    case .choice(let opt): opt.id
+    case .toggle(let opt): opt.id
+    case .range(let opt): opt.id
+    }
+  }
+
+  public var label: KettuThemeLocalizedText {
+    switch self {
+    case .choice(let opt): opt.label
+    case .toggle(let opt): opt.label
+    case .range(let opt): opt.label
+    }
+  }
+
+  public var description: KettuThemeLocalizedText? {
+    switch self {
+    case .choice(let opt): opt.description
+    case .toggle(let opt): opt.description
+    case .range(let opt): opt.description
+    }
+  }
+
+  /// True when an option only affects desktop-only surfaces (such as window material/opacity or backdrop blur).
+  public var isDesktopOnly: Bool {
+    switch self {
+    case .range(let opt):
+      return opt.target == "window.opacity" || opt.target.hasPrefix("tokens.blur-")
+    case .toggle(let opt):
+      let patches = [opt.whenTrue, opt.whenFalse].compactMap { $0 }
+      return !patches.isEmpty && patches.allSatisfy(\.isDesktopOnly)
+    case .choice(let opt):
+      let patches = opt.choices.compactMap(\.patch)
+      return !patches.isEmpty && patches.allSatisfy(\.isDesktopOnly)
+    }
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case type, id, label, description, defaultValue = "default"
+    case choices, whenTrue, whenFalse, min, max, step, unit, target
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let type = try c.decode(String.self, forKey: .type)
+    switch type {
+    case "choice":
+      self = .choice(try KettuThemeChoiceOption(from: decoder))
+    case "toggle":
+      self = .toggle(try KettuThemeToggleOption(from: decoder))
+    case "range":
+      self = .range(try KettuThemeRangeOption(from: decoder))
+    default:
+      throw DecodingError.dataCorruptedError(
+        forKey: .type, in: c, debugDescription: "Unsupported theme option type: \(type)")
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    switch self {
+    case .choice(let opt):
+      try c.encode("choice", forKey: .type)
+      try c.encode(opt.id, forKey: .id)
+      try c.encode(opt.label, forKey: .label)
+      try c.encodeIfPresent(opt.description, forKey: .description)
+      try c.encode(opt.defaultValue, forKey: .defaultValue)
+      try c.encode(opt.choices, forKey: .choices)
+    case .toggle(let opt):
+      try c.encode("toggle", forKey: .type)
+      try c.encode(opt.id, forKey: .id)
+      try c.encode(opt.label, forKey: .label)
+      try c.encodeIfPresent(opt.description, forKey: .description)
+      try c.encode(opt.defaultValue, forKey: .defaultValue)
+      try c.encodeIfPresent(opt.whenTrue, forKey: .whenTrue)
+      try c.encodeIfPresent(opt.whenFalse, forKey: .whenFalse)
+    case .range(let opt):
+      try c.encode("range", forKey: .type)
+      try c.encode(opt.id, forKey: .id)
+      try c.encode(opt.label, forKey: .label)
+      try c.encodeIfPresent(opt.description, forKey: .description)
+      try c.encode(opt.defaultValue, forKey: .defaultValue)
+      try c.encode(opt.min, forKey: .min)
+      try c.encode(opt.max, forKey: .max)
+      try c.encodeIfPresent(opt.step, forKey: .step)
+      try c.encodeIfPresent(opt.unit, forKey: .unit)
+      try c.encode(opt.target, forKey: .target)
+    }
+  }
+}
+
+/// Persisted user selection for one declarative theme option.
+public enum KettuThemeOptionValue: Codable, Hashable, Sendable {
+  case string(String)
+  case bool(Bool)
+  case number(Double)
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    if let flag = try? container.decode(Bool.self) {
+      self = .bool(flag)
+    } else if let num = try? container.decode(Double.self), num.isFinite {
+      self = .number(num)
+    } else if let text = try? container.decode(String.self) {
+      self = .string(text)
+    } else {
+      throw DecodingError.typeMismatch(
+        KettuThemeOptionValue.self,
+        DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Expected bool, number, or string"))
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    switch self {
+    case .string(let value): try container.encode(value)
+    case .bool(let value): try container.encode(value)
+    case .number(let value): try container.encode(value)
+    }
+  }
+
+  public var stringValue: String? {
+    if case .string(let v) = self { return v }
+    return nil
+  }
+
+  public var boolValue: Bool? {
+    if case .bool(let v) = self { return v }
+    return nil
+  }
+
+  public var numberValue: Double? {
+    if case .number(let v) = self, v.isFinite { return v }
+    return nil
+  }
+}
+
 public struct KettuThemeDefinition: Codable, Hashable, Sendable {
   public var format: Int?
   public var name: String
@@ -459,6 +1083,7 @@ public struct KettuThemeDefinition: Codable, Hashable, Sendable {
   public var window: KettuThemeWindowStyle?
   public var icons: KettuThemeIcons?
   public var sounds: [String: String]?
+  public var options: [KettuThemeOption]?
   public var light: KettuThemeVariant?
   public var dark: KettuThemeVariant?
 
@@ -476,6 +1101,7 @@ public struct KettuThemeDefinition: Codable, Hashable, Sendable {
     window: KettuThemeWindowStyle? = nil,
     icons: KettuThemeIcons? = nil,
     sounds: [String: String]? = nil,
+    options: [KettuThemeOption]? = nil,
     light: KettuThemeVariant? = KettuThemeVariant(),
     dark: KettuThemeVariant? = KettuThemeVariant()
   ) {
@@ -492,13 +1118,14 @@ public struct KettuThemeDefinition: Codable, Hashable, Sendable {
     self.window = window
     self.icons = icons
     self.sounds = sounds
+    self.options = options
     self.light = light
     self.dark = dark
   }
 
   private enum CodingKeys: String, CodingKey {
     case format, kettuTheme, name, author, version, license, description, preview,
-      fonts, tokens, backgrounds, window, icons, sounds, light, dark
+      fonts, tokens, backgrounds, window, icons, sounds, options, light, dark
   }
 
   public init(from decoder: any Decoder) throws {
@@ -518,6 +1145,7 @@ public struct KettuThemeDefinition: Codable, Hashable, Sendable {
     window = try? c.decodeIfPresent(KettuThemeWindowStyle.self, forKey: .window)
     icons = try? c.decodeIfPresent(KettuThemeIcons.self, forKey: .icons)
     sounds = try? c.decodeIfPresent([String: String].self, forKey: .sounds)
+    options = try? c.decodeIfPresent([KettuThemeOption].self, forKey: .options)
     light = try? c.decodeIfPresent(KettuThemeVariant.self, forKey: .light)
     dark = try? c.decodeIfPresent(KettuThemeVariant.self, forKey: .dark)
   }
@@ -537,8 +1165,19 @@ public struct KettuThemeDefinition: Codable, Hashable, Sendable {
     try c.encodeIfPresent(window, forKey: .window)
     try c.encodeIfPresent(icons, forKey: .icons)
     try c.encodeIfPresent(sounds, forKey: .sounds)
+    try c.encodeIfPresent(options, forKey: .options)
     try c.encodeIfPresent(light, forKey: .light)
     try c.encodeIfPresent(dark, forKey: .dark)
+  }
+
+  /// Options that affect mobile-applicable surfaces (desktop-only window/blur options hidden).
+  public var mobileVisibleOptions: [KettuThemeOption] {
+    (options ?? []).filter { !$0.isDesktopOnly }
+  }
+
+  /// True when the theme declares at least one desktop-only option that is hidden on mobile.
+  public var hasDesktopOnlyOptions: Bool {
+    (options ?? []).contains(where: \.isDesktopOnly)
   }
 
   /// Mode a single-mode theme pins while chosen, or nil when both (or neither) modes are defined.
@@ -621,6 +1260,31 @@ public struct KettuThemeDefinition: Codable, Hashable, Sendable {
     if let sounds {
       for sound in sounds.values {
         add(sound) { $0 == .audio }
+      }
+    }
+    if let options {
+      func addPatchAssets(_ patch: KettuThemeOptionPatch?) {
+        guard let patch else { return }
+        for map in [patch.backgrounds, patch.light?.backgrounds, patch.dark?.backgrounds] {
+          if let map {
+            for entry in map.values {
+              if case .set(let bg) = entry {
+                add(bg.src) { $0 == .image }
+              }
+            }
+          }
+        }
+      }
+      for option in options {
+        switch option {
+        case .choice(let opt):
+          for choice in opt.choices { addPatchAssets(choice.patch) }
+        case .toggle(let opt):
+          addPatchAssets(opt.whenTrue)
+          addPatchAssets(opt.whenFalse)
+        case .range:
+          break
+        }
       }
     }
     add(preview) { $0 == .image }
@@ -867,67 +1531,6 @@ public struct ThemeAssetResponse: Codable, Hashable, Sendable {
 
   public var decodedData: Data? {
     Data(base64Encoded: dataBase64)
-  }
-}
-
-public struct CatalogThemePreview: Codable, Hashable, Sendable {
-  public var light: [String: String]
-  public var dark: [String: String]
-
-  public init(light: [String: String] = [:], dark: [String: String] = [:]) {
-    self.light = light
-    self.dark = dark
-  }
-
-  private enum CodingKeys: String, CodingKey { case light, dark }
-
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    light = (try? c.decodeIfPresent([String: String].self, forKey: .light)) ?? [:]
-    dark = (try? c.decodeIfPresent([String: String].self, forKey: .dark)) ?? [:]
-  }
-}
-
-public struct CatalogTheme: Codable, Hashable, Sendable, Identifiable {
-  public var id: String
-  public var name: String
-  public var author: String
-  public var version: String
-  public var license: String
-  public var preview: CatalogThemePreview
-  public var action: String
-
-  public init(
-    id: String, name: String, author: String, version: String, license: String,
-    preview: CatalogThemePreview = CatalogThemePreview(), action: String = "install"
-  ) {
-    self.id = id
-    self.name = name
-    self.author = author
-    self.version = version
-    self.license = license
-    self.preview = preview
-    self.action = action
-  }
-}
-
-public struct ThemeCatalogState: Codable, Hashable, Sendable {
-  public var status: String
-  public var themes: [CatalogTheme]
-
-  public var isOK: Bool { status == "ok" }
-
-  public init(status: String, themes: [CatalogTheme] = []) {
-    self.status = status
-    self.themes = themes
-  }
-
-  private enum CodingKeys: String, CodingKey { case status, themes }
-
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    status = try c.decode(String.self, forKey: .status)
-    themes = (try? c.decodeIfPresent([CatalogTheme].self, forKey: .themes)) ?? []
   }
 }
 

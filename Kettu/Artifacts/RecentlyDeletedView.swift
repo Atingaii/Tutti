@@ -78,7 +78,7 @@ struct RecentlyDeletedView: View {
   /// A deleted artifact (`.drow`): its kind's tile, faded, the title, its kind and version with the
   /// days it has left, and Restore.
   private func row(_ host: HostModel, _ artifact: ArtifactSummary) -> some View {
-    let days = Artifacts.daysLeft(deletedAt: artifact.deletedAt ?? 0, now: Date.now.timeIntervalSince1970 * 1000)
+    let days = Artifacts.daysLeft(deletedAt: artifact.deletedAt ?? 0, now: host.clock.hostMs())
     return HStack(spacing: 12) {
       Button {
         opened = ArtifactRef(hostId: host.id, id: artifact.id)

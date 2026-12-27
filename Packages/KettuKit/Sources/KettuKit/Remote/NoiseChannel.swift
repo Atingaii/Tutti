@@ -27,6 +27,14 @@ public struct NoiseChannel: Sendable {
     case ended
   }
 
+  /// A whole message of the other side's whose text is not JSON. The channel goes on, since the
+  /// frames were read and the next message starts anew.
+  struct Unreadable: Error, Hashable {
+    /// What the message says before its payload, such as its type and the request it answers.
+    let head: JSONValue
+    let failure: ReplyFailure
+  }
+
   /// The longest message, joined from its frames or inflated.
   public static let maxMessage = 32 * 1024 * 1024
 
@@ -75,6 +83,10 @@ public struct NoiseChannel: Sendable {
       body = try RawDeflate.deflate(body)
       kind = Self.deflatedKind
     }
+    return try seal(kind, body)
+  }
+
+  mutating func seal(_ kind: UInt8, _ body: Data) throws -> [Data] {
     var frames: [Data] = []
     var offset = 0
     repeat {
@@ -88,11 +100,14 @@ public struct NoiseChannel: Sendable {
 
   /// Reads one transport message from the other side: the message it completes, or nil while a
   /// message goes on. A frame that fails to decrypt, has an unknown flag, a length past the frame
-  /// or padding that is not zero, or a message past 32 MiB ends the channel.
+  /// or padding that is not zero, a message past 32 MiB, or one that says nothing that can be read
+  /// ends the channel; one that says what it is before its text breaks throws `Unreadable`.
   public mutating func open(_ sealed: Data) throws -> Message? {
     guard !ended else { throw Failure.ended }
     do {
       return try read(sealed)
+    } catch let error as Unreadable {
+      throw error
     } catch {
       ended = true
       throw error
@@ -182,12 +197,23 @@ public struct NoiseChannel: Sendable {
     }
     let json = kind == deflatedKind ? try RawDeflate.inflate(body, limit: maxMessage) : body
     // 零拷贝严格校验 UTF-8，避免对最大 32MiB 的消息额外复制一份完整 String。
-    guard Self.isValidUTF8(json) else { throw Failure.notJSON }
+    guard Self.isValidUTF8(json) else { throw broken(json, code: "notUTF8") }
     do {
       return .json(try JSONValue(parsing: json))
     } catch {
-      throw Failure.notJSON
+      throw broken(json, code: String((error as NSError).code))
     }
+  }
+
+  /// The hosts write a message's type and id first, then its payload, which is what breaks.
+  private static func broken(_ json: Data, code: String) -> any Error {
+    let start = json.prefix(256)
+    let payload = [#","result":"#, #","event":"#, #","error":"#].compactMap { start.range(of: Data($0.utf8)) }
+      .map(\.lowerBound).min()
+    guard let payload, let head = try? JSONValue(parsing: json[..<payload] + Data("}".utf8)), head["type"] != nil else {
+      return Failure.notJSON
+    }
+    return Unreadable(head: head, failure: ReplyFailure(stage: .parse, code: code))
   }
 
   /// 零堆分配流式严格校验 UTF-8 字节序列。

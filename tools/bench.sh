@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Runs the session benches on an iOS simulator and prints what they measured.
 #
-#   tools/bench.sh [simulator id] [all|scroll|stream|memory|idle|code|open|home]
+#   tools/bench.sh [simulator id] [all|scroll|stream|memory|idle|code|open|home|usage|hand|live|busy]
 #
 # Builds the Debug app, installs it on the simulator (the booted one by default), launches it with
 # -KettuBench, which opens the panel gallery's main session on the generated thread, scrolls it and
 # streams a turn into it, with memory reads the app's footprint as it opens 20 sessions, with idle
 # times the main thread in an idle session, with code streams a long code block and counts its
-# parses, with open opens sessions the device saved, or with home keeps Home with a few hundred
-# sessions still and scrolls it, then prints Documents/bench/latest.json from the app's container.
+# parses, with open opens sessions the device saved, with home keeps Home with a few hundred
+# sessions still and scrolls it, with usage does so with Usage's statistics, with hand times the
+# thread for 20 s while you scroll it, with live does so while a turn is written, or with busy
+# scrolls it while the home bench's sessions work, then prints Documents/bench/latest.json from the
+# app's container.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,8 +35,8 @@ xcrun simctl launch --terminate-running-process "$device" sh.kettu.ios \
   -KettuBench "$which" -localNetworkNoteShown YES >/dev/null
 
 # The scroll takes about a minute, the streamed turn about 20 s, the memory bench about 2 min, the
-# idle one about 40 s, the code one about 20 s, the open one about a minute and the home one about
-# 40 s.
+# idle one about 40 s, the code one about 20 s, the open one about a minute, the home one about 40 s
+# and the usage one about 30 s.
 for _ in $(seq 1 600); do
   [ -f "$results" ] && break
   sleep 1

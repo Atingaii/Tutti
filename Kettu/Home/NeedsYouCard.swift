@@ -46,7 +46,7 @@ private struct NeedRow: View {
   let view: TaskView?
   let choose: () -> Void
   @Environment(AppModel.self) private var app
-  @Environment(\.horizontalSizeClass) private var sizeClass
+  @Environment(\.splitCanDockColumns) private var splitCanDockColumns
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -67,6 +67,6 @@ private struct NeedRow: View {
   }
 
   private func openTarget() {
-    item.open(in: app, regular: sizeClass == .regular)
+    item.open(in: app, regular: splitCanDockColumns)
   }
 }

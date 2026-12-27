@@ -489,18 +489,28 @@ extension PlanLimit {
   /// How long the window runs in milliseconds, which orders a card's windows; nil when its id
   /// does not say.
   public var length: Double? {
+    let id = window.firstIndex(of: ":").map { String(window[window.index(after: $0)...]) } ?? window
+    if let own = Self.wholePlanLengthMs(id) { return own }
+    if id.hasPrefix("seven_day_") { return 7 * 86_400_000.0 }
+    if id.hasPrefix("five_hour_") { return 5 * 3_600_000.0 }
+    if let ending = id.firstMatch(of: #/_(five_hour|seven_day|monthly|annual|\d+_(?:minute|hour|day))$/#) {
+      return Self.wholePlanLengthMs(String(ending.1))
+    }
+    return nil
+  }
+
+  private static func wholePlanLengthMs(_ id: String) -> Double? {
     let minute = 60_000.0
     let hour = 60 * minute
     let day = 24 * hour
-    switch window {
+    switch id {
     case "five_hour", "rolling": return 5 * hour
     case "seven_day", "weekly": return 7 * day
+    case "daily": return day
     case "monthly": return 30 * day
     case "annual": return 365 * day
     default:
-      if window.hasPrefix("seven_day_") { return 7 * day }
-      if window.hasPrefix("five_hour_") { return 5 * hour }
-      let parts = window.split(separator: "_")
+      let parts = id.split(separator: "_")
       guard parts.count == 2, let n = Double(parts[0]) else { return nil }
       switch parts[1] {
       case "minute": return n * minute
@@ -511,28 +521,37 @@ extension PlanLimit {
     }
   }
 
-  /// A window for one model or model group, such as Claude Code's weekly Opus window or
-  /// Antigravity's 5-hour window for its Gemini models, by its id's end.
+  /// A window for one model or model group, such as Claude Code's weekly Opus window,
+  /// Antigravity's 5-hour or untimed window for its Gemini models, or a Codex per-model pool.
   public var model: String? {
-    for prefix in ["seven_day_", "five_hour_"] where window.hasPrefix(prefix) {
-      return String(window.dropFirst(prefix.count))
+    let id = window.firstIndex(of: ":").map { String(window[window.index(after: $0)...]) } ?? window
+    for prefix in ["seven_day_", "five_hour_"] where id.hasPrefix(prefix) {
+      let suffix = String(id.dropFirst(prefix.count))
+      return suffix.isEmpty ? nil : suffix
+    }
+    if label.contains(" · "),
+      let ending = id.firstMatch(
+        of: #/^(.+)_(five_hour|seven_day|monthly|annual|usage|budget|unlimited|\d+_(?:minute|hour|day))$/#)
+    {
+      let prefix = String(ending.1)
+      return prefix.isEmpty ? nil : prefix
     }
     return nil
   }
 
   /// The model or model group a window counts only, as its agent names it after the length in
-  /// its label, "Weekly · Fable", without a closing "models": "Fable", "Gemini"; nil for a window
-  /// over the whole plan.
+  /// its label, "Weekly · Fable", without a closing "model"/"models": "Fable", "Gemini"; nil for
+  /// a window over the whole plan.
   public var scope: String? {
     guard let model else { return nil }
-    let parts = label.components(separatedBy: " · ")
-    var name =
-      parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : model.replacingOccurrences(of: "_", with: " ")
-    if let range = name.range(of: " models", options: [.caseInsensitive, .anchored, .backwards]) {
-      name.removeSubrange(range)
-    }
+    let raw = matchingScope ?? model.replacingOccurrences(of: "_", with: " ")
+    let collapsed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    guard !collapsed.isEmpty else { return nil }
+    var name = collapsed.replacing(#/(?i)\s+models?$/#, with: "")
     // A model's limit counts every version of it, as its vendor names it: "Fable", not "Fable 5.2".
     name.replace(#/\s+\d+(?:\.\d+)*$/#, with: "")
+    name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    if name.isEmpty { name = collapsed }
     return name.prefix(1).uppercased() + name.dropFirst()
   }
 
@@ -583,8 +602,9 @@ extension PlanLimit {
     }
 
     if let named,
-      let ending = id.firstMatch(of: #/_(five_hour|seven_day|monthly|annual|\d+_(?:minute|hour|day))$/#),
-      Self.isWholePlanLength(String(ending.1))
+      let ending = id.firstMatch(
+        of: #/_(five_hour|seven_day|monthly|annual|budget|usage|unlimited|\d+_(?:minute|hour|day))$/#),
+      Self.isWholePlanLength(String(ending.1)) || ["budget", "usage", "unlimited"].contains(String(ending.1))
     {
       return named
     }
@@ -666,8 +686,23 @@ public struct CardWindow: Hashable, Sendable {
   }
 }
 
-private enum PlanModelFamily: Hashable {
+enum PlanModelFamily: Hashable {
   case gemini, claude, gpt
+}
+
+extension CardGroup {
+  /// Model families referenced by this group's scope, window ids, labels, or explicit model lists.
+  var modelFamilies: Set<PlanModelFamily> {
+    var families: Set<PlanModelFamily> = []
+    for window in windows {
+      let listed = (window.limit.models ?? [])
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+      let tokens = [PlanLimit].words(listed.map(Optional.some) + [scope, window.limit.window, window.limit.label])
+      families.formUnion([PlanLimit].modelFamilies(tokens))
+    }
+    return families
+  }
 }
 
 private struct AnalyzedPlanLimit {
@@ -701,19 +736,53 @@ extension [PlanLimit] {
   }
 
   /// The windows as a card lists them: the whole plan's first, then each model's or group's in the
-  /// order the agent first names them, each the longest first.
+  /// order the agent first names them, each the longest first. Matching scopes are grouped
+  /// case-insensitively (normalizing whitespace and `and`/`&`) so 7-day and 5-hour windows from the
+  /// same model pool never split or reorder across pools.
   public func cardGroups(now: Double) -> [CardGroup] {
-    let windows = cardWindows(now: now)
-    var groups: [CardGroup] = []
-    for window in windows.filter({ $0.limit.model == nil }) + windows.filter({ $0.limit.model != nil }) {
-      let scope = window.limit.scope
-      if let index = groups.firstIndex(where: { $0.scope == scope }) {
-        groups[index].windows.append(window)
+    var indexedGroups: [(key: String?, scope: String?, entries: [(offset: Int, window: CardWindow)])] = []
+    for (offset, limit) in enumerated() where limit.usedPercent != nil {
+      let stale = limit.isStale(now: now)
+      let cardWindow = CardWindow(
+        limit: limit,
+        percent: stale ? 0 : Int((limit.usedPercent ?? 0).rounded()),
+        level: stale ? .ok : limit.level,
+        reached: limit.isReached(now: now))
+      let scope = limit.scope
+      let key = scope.map(Self.normalizedScopeKey)
+      if let index = indexedGroups.firstIndex(where: { $0.key == key }) {
+        indexedGroups[index].entries.append((offset, cardWindow))
       } else {
-        groups.append(CardGroup(scope: scope, windows: [window]))
+        indexedGroups.append((key: key, scope: scope, entries: [(offset, cardWindow)]))
       }
     }
-    return groups
+
+    let orderedGroups = indexedGroups.filter { $0.key == nil } + indexedGroups.filter { $0.key != nil }
+    return orderedGroups.map { group in
+      let sorted = group.entries.sorted { a, b in
+        let (la, lb) = (a.window.limit.length ?? -1, b.window.limit.length ?? -1)
+        if la != lb { return la > lb }
+        let (ma, mb) = (a.window.limit.model != nil, b.window.limit.model != nil)
+        if ma != mb { return !ma }
+        return a.offset < b.offset
+      }
+      return CardGroup(scope: group.scope, windows: sorted.map(\.window))
+    }
+  }
+
+  /// Canonical comparison key for grouping and matching pool scopes across casing, spacing, and
+  /// `and`/`&` formatting variations.
+  static func normalizedScopeKey(_ scope: String) -> String {
+    let collapsed =
+      scope
+      .split(whereSeparator: \.isWhitespace)
+      .joined(separator: " ")
+      .lowercased()
+    return
+      collapsed
+      .replacing(#/\s+models?$/#, with: "")
+      .replacing(#/\s*(?:&|\band\b)\s*/#, with: " and ")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   /// The fullest window, a used-up one first; the card's headline.
@@ -828,7 +897,9 @@ extension [PlanLimit] {
   }
 
   private static func normalizeVersion(_ text: String) -> String {
-    text.replacing(#/(\d+)\.0(?=$|[^0-9])/#) { match in
+    // Most names have no such version, and the pattern costs far more than a look for one.
+    guard text.contains(".0") else { return text }
+    return text.replacing(#/(\d+)\.0(?=$|[^0-9])/#) { match in
       String(match.1)
     }
   }
@@ -842,7 +913,7 @@ extension [PlanLimit] {
       .map(String.init)
   }
 
-  private static func words(_ texts: [String?]) -> Set<String> {
+  static func words(_ texts: [String?]) -> Set<String> {
     Set(wordList(texts))
   }
 
@@ -856,13 +927,53 @@ extension [PlanLimit] {
     return core.contains(where: { word in !word.allSatisfy { $0.isASCII && $0.isNumber } }) ? core : tokens
   }
 
+  /// Strips trailing effort suffixes such as `(high)` or `-xhigh` in strictly O(N) time without
+  /// nested-quantifier regex backtracking.
   private static func stripEffortValue(_ value: String) -> String {
-    value
-      .replacing(
-        #/(?i)(?:\s*\(\s*(?:low|medium|high|xhigh|minimal|max|thinking)\s*\)|[-_\s]+(?:low|medium|high|xhigh|minimal|max|thinking))+$/#,
-        with: ""
-      )
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+    var slice = value[...]
+    while !slice.isEmpty {
+      if slice.last == ")" {
+        var idx = slice.index(before: slice.endIndex)
+        while idx > slice.startIndex, slice[slice.index(before: idx)].isWhitespace {
+          idx = slice.index(before: idx)
+        }
+        let wordEnd = idx
+        while idx > slice.startIndex, slice[slice.index(before: idx)].isLetter {
+          idx = slice.index(before: idx)
+        }
+        let word = slice[idx..<wordEnd].lowercased()
+        guard effortWords.contains(word) else { break }
+        while idx > slice.startIndex, slice[slice.index(before: idx)].isWhitespace {
+          idx = slice.index(before: idx)
+        }
+        guard idx > slice.startIndex, slice[slice.index(before: idx)] == "(" else { break }
+        idx = slice.index(before: idx)
+        while idx > slice.startIndex, slice[slice.index(before: idx)].isWhitespace {
+          idx = slice.index(before: idx)
+        }
+        slice = slice[..<idx]
+        continue
+      }
+
+      var idx = slice.endIndex
+      while idx > slice.startIndex, slice[slice.index(before: idx)].isLetter {
+        idx = slice.index(before: idx)
+      }
+      let word = slice[idx..<slice.endIndex].lowercased()
+      guard effortWords.contains(word), idx > slice.startIndex else { break }
+      let sepEnd = idx
+      while idx > slice.startIndex {
+        let prev = slice[slice.index(before: idx)]
+        if prev == "-" || prev == "_" || prev.isWhitespace {
+          idx = slice.index(before: idx)
+        } else {
+          break
+        }
+      }
+      guard idx < sepEnd else { break }
+      slice = slice[..<idx]
+    }
+    return slice.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   private static func matchesModelName(_ own: Set<String>, _ name: String) -> Bool {
@@ -873,7 +984,7 @@ extension [PlanLimit] {
     return core.count < tokens.count && core.allSatisfy(own.contains)
   }
 
-  private static func modelFamilies(_ tokens: Set<String>) -> Set<PlanModelFamily> {
+  static func modelFamilies(_ tokens: Set<String>) -> Set<PlanModelFamily> {
     var families: Set<PlanModelFamily> = []
     if tokens.contains("gemini")
       || (tokens.contains("orchestrator") && orchestratorCodenames.contains(where: tokens.contains))

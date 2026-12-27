@@ -17,6 +17,7 @@ final class NotificationsModel {
   static let liveActivityKey = "notificationsLiveActivity"
   static let liveActivityProgressKey = "notificationsLiveActivityProgress"
   static let detailsKey = "notificationsDetails"
+  static let soundPreferencesKey = "notificationsSoundPreferences"
 
   /// iOS's permission for Kettu's notifications.
   private(set) var authorization: UNAuthorizationStatus = .notDetermined
@@ -24,6 +25,8 @@ final class NotificationsModel {
   private(set) var states: [String: NotificationsState] = [:]
   /// The hosts that cannot tell whether the user is at them, as the daemon, which has no screen.
   private(set) var screenless: Set<String> = []
+  /// Device-local notification sound preferences shared with `KettuNotifications` and hosts.
+  private(set) var soundPreferences: NotificationSoundPreferences = NotificationsModel.loadSoundPreferences()
 
   /// The Live Activity while requests wait or sessions run, on every host; this device's, not a host's.
   var liveActivity: Bool {
@@ -38,8 +41,9 @@ final class NotificationsModel {
     }
   }
 
-  /// D4: whether Live Activity follows all states (running, finished, limits) or only states that
-  /// need user attention (waiting requests and errors). Synced to hosts' `liveActivityProgress`.
+  /// Whether running work, finished turns and reached limits show by themselves, as they do unless
+  /// the user turns it off: without it only requests and errors do, from the app and from the hosts,
+  /// which get it as `liveActivityProgress`. Agents that ask for nothing would then never show.
   var liveActivityProgress: Bool {
     get {
       access(keyPath: \.liveActivityProgress)
@@ -52,6 +56,89 @@ final class NotificationsModel {
       syncLiveActivitiesNow(force: true)
       syncAll()
     }
+  }
+
+  /// How smoothly what works moves in the closed Dynamic Island. The widgets draw it, so it is kept
+  /// where they read it.
+  var islandMotion: IslandMotion {
+    get {
+      access(keyPath: \.islandMotion)
+      return AppGroup.container.flatMap { AppGroupFile.islandMotion(in: $0).read() } ?? .standard
+    }
+    set {
+      guard let container = AppGroup.container else { return }
+      do {
+        try withMutation(keyPath: \.islandMotion) { try AppGroupFile.islandMotion(in: container).write(newValue) }
+      } catch {
+        Logger.notifications.error("Could not keep the island's motion: \(error.localizedDescription)")
+        return
+      }
+      Following.shared.redraw()
+      activities.redraw()
+      syncLiveActivitiesNow(force: true)
+    }
+  }
+
+  /// Whether key Live Activity state transitions (waiting, finished, error, limit) play a sound.
+  var liveActivitySound: Bool {
+    get { soundPreferences.liveActivitySoundEnabled }
+    set {
+      guard soundPreferences.liveActivitySoundEnabled != newValue else { return }
+      soundPreferences.liveActivitySoundEnabled = newValue
+      persistSoundPreferences()
+      syncAll()
+    }
+  }
+
+  /// Explicit user override for `scenario`, or nil when following the active theme / built-in default.
+  func soundOverride(for scenario: KettuNotificationSoundScenario) -> KettuNotificationSoundPreset? {
+    soundPreferences.override(for: scenario)
+  }
+
+  /// Sets or clears (`nil`) the per-scenario sound override and syncs to App Group and hosts.
+  func setSoundOverride(
+    _ preset: KettuNotificationSoundPreset?,
+    for scenario: KettuNotificationSoundScenario
+  ) {
+    guard soundPreferences.override(for: scenario) != preset else { return }
+    soundPreferences.setOverride(preset, for: scenario)
+    persistSoundPreferences()
+    syncAll()
+  }
+
+  /// Clears all per-scenario manual overrides, restoring built-in defaults or active theme sounds.
+  func resetSoundOverrides() {
+    guard soundPreferences.hasAnyOverride else { return }
+    soundPreferences.resetOverrides()
+    persistSoundPreferences()
+    syncAll()
+  }
+
+  var hasCustomSoundOverrides: Bool {
+    soundPreferences.hasAnyOverride
+  }
+
+  /// Concrete resolved sound for `scenario` considering user overrides, active theme, and defaults.
+  func resolvedSound(for scenario: KettuNotificationSoundScenario) -> ResolvedNotificationSound {
+    soundPreferences.resolvedSound(for: scenario, themeSounds: ThemeSoundManager.shared.currentSnapshot)
+  }
+
+  /// Concise trailing value for the Settings › Notifications › Sounds navigation row.
+  func soundsSummary(themeName: String?, hasThemeSounds: Bool) -> String {
+    let snapshot = ThemeSoundManager.shared.currentSnapshot
+    if soundPreferences.allMuted(themeSounds: snapshot) {
+      return String(localized: "Muted")
+    }
+    if soundPreferences.hasAnyOverride {
+      return String(localized: "Custom")
+    }
+    if hasThemeSounds {
+      if let themeName, !themeName.isEmpty {
+        return themeName
+      }
+      return String(localized: "Theme")
+    }
+    return String(localized: "Default")
   }
 
   /// Titles and text in notifications and the Live Activity, from every host.
@@ -72,15 +159,84 @@ final class NotificationsModel {
   @ObservationIgnored private var deviceToken: String?
   @ObservationIgnored let activities = LiveActivities()
   @ObservationIgnored private var lastAsks: PendingAsks?
+  @ObservationIgnored private var backgroundWaits = BackgroundWaits()
   @ObservationIgnored private var lastControlNeedsCount: Int?
   /// The target last sent to each host since launch, so a connection sends it only when it changed.
   @ObservationIgnored private var sent: [String: NotificationsUpdate.Target] = [:]
+  @ObservationIgnored private var sentLiveActivitySound: [String: Bool] = [:]
+  @ObservationIgnored private var sentLiveActivitySounds: [String: [String: String]] = [:]
+  @ObservationIgnored private var inMemorySoundLedger = NotificationSoundLedger()
   @ObservationIgnored private var followed: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private var syncing: Task<Void, Never>?
   /// Serializes `push-hosts.json` writes and supports synchronous flushing before backgrounding.
-  @ObservationIgnored private let pushHostsQueue = DispatchQueue(label: "cn.sparkon.tutti.ios.push-hosts", qos: .utility)
+  @ObservationIgnored private let pushHostsQueue = DispatchQueue(
+    label: "cn.sparkon.tutti.ios.push-hosts", qos: .utility)
 
   private init() {}
+
+  private static func loadSoundPreferences() -> NotificationSoundPreferences {
+    if let container = AppGroup.container,
+      let stored = AppGroupFile.notificationSounds(in: container).read()
+    {
+      return stored
+    }
+    if let data = UserDefaults.standard.data(forKey: soundPreferencesKey),
+      let decoded = try? JSONDecoder().decode(NotificationSoundPreferences.self, from: data)
+    {
+      return decoded
+    }
+    return NotificationSoundPreferences()
+  }
+
+  private func persistSoundPreferences() {
+    if let data = try? JSONEncoder().encode(soundPreferences) {
+      UserDefaults.standard.set(data, forKey: Self.soundPreferencesKey)
+    }
+    if let container = AppGroup.container {
+      try? AppGroupFile.notificationSounds(in: container).write(soundPreferences)
+    }
+  }
+
+  /// Merges the in-memory and App Group recent-alert sound ledgers for cross-channel deduplication.
+  func mergedSoundLedger(now: Date = .now) -> NotificationSoundLedger {
+    var merged = inMemorySoundLedger
+    if let container = AppGroup.container,
+      let shared = AppGroupFile.notificationSoundLedger(in: container).read()
+    {
+      merged.merge(shared, now: now)
+    } else {
+      merged.prune(now: now)
+    }
+    inMemorySoundLedger = merged
+    return merged
+  }
+
+  /// True when a Live Activity alert sound for `notice` was already played recently, so foreground
+  /// push presentation suppresses `.sound` and avoids double-ringing.
+  func hasRecentLiveActivitySound(for notice: PushNotice, now: Date = .now) -> Bool {
+    guard let key = NotificationSoundDedupeKey(notice: notice) else { return false }
+    return mergedSoundLedger(now: now).containsMatch(for: key, from: .liveActivity, now: now)
+  }
+
+  /// Records a sounded event in both memory and App Group so the counterpart channel does not double-ring.
+  func recordSounded(
+    _ key: NotificationSoundDedupeKey?,
+    source: NotificationSoundLedger.Source,
+    now: Date = .now
+  ) {
+    guard let key else { return }
+    var ledger = mergedSoundLedger(now: now)
+    ledger.record(key, source: source, now: now)
+    inMemorySoundLedger = ledger
+    if let container = AppGroup.container {
+      try? AppGroupFile.notificationSoundLedger(in: container).write(ledger)
+    }
+  }
+
+  /// Records that a push notification played a sound so local Live Activity updates stay deduplicated.
+  func recordPushSounded(for notice: PushNotice, now: Date = .now) {
+    recordSounded(NotificationSoundDedupeKey(notice: notice), source: .push, now: now)
+  }
 
   /// Follows the app's hosts from launch: each connection of one with notifications reads its state
   /// and sends this device's target.
@@ -89,6 +245,10 @@ final class NotificationsModel {
     self.app = app
     waiting.forEach { $0.resume(returning: app) }
     waiting = []
+    persistSoundPreferences()
+    ThemeSoundManager.shared.onSoundsChanged = { [weak self] in
+      self?.syncAll()
+    }
     UNUserNotificationCenter.current().setNotificationCategories(Self.categories())
     UIApplication.shared.registerForRemoteNotifications()
     // Ensure the dedicated Live Activity decryption key exists in the App Group container early.
@@ -116,6 +276,7 @@ final class NotificationsModel {
   /// entered the background, eliminating foreground/background dual-write races.
   func prepareForBackground() {
     _ = try? LiveActivityKeyStore.shared.key()
+    persistSoundPreferences()
     flushPushHosts()
     syncLiveActivitiesNow(force: true)
     activities.markBackgroundHandover()
@@ -193,6 +354,8 @@ final class NotificationsModel {
     followed.removeValue(forKey: host.id)?.cancel()
     states[host.id] = nil
     sent[host.id] = nil
+    sentLiveActivitySound[host.id] = nil
+    sentLiveActivitySounds[host.id] = nil
     activities.end(host: host.id)
     if let remote = host.remote, host.state == .connected, host.features.contains(Push.feature) {
       _ = try? await withTimeout(.seconds(3)) { try await remote.setNotifications(NotificationsUpdate(target: .clear)) }
@@ -219,7 +382,9 @@ final class NotificationsModel {
         states[id] = nil
       }
       keepPushHosts()
-      await app.nextChange { _ = app.hosts }
+      await app.nextChange {
+        for host in app.hosts { _ = host.clock.measured }
+      }
     }
   }
 
@@ -232,6 +397,8 @@ final class NotificationsModel {
       guard let app else { return }
       for host in app.hosts where host.state == .connected {
         sent[host.id] = nil
+        sentLiveActivitySound[host.id] = nil
+        sentLiveActivitySounds[host.id] = nil
         await sync(host)
       }
     }
@@ -252,16 +419,25 @@ final class NotificationsModel {
         if app { screenless.remove(host.id) } else { screenless.insert(host.id) }
       }
       let target = target(for: host.id)
+      let soundMap = soundPreferences.apnsSoundMap(themeSounds: ThemeSoundManager.shared.currentSnapshot)
       var update = NotificationsUpdate()
       if sent[host.id] != target || !state.matches(target) { update.target = target }
       if state.choices.details != showDetails { update.details = showDetails }
       if (state.choices.liveActivityProgress ?? true) != liveActivityProgress {
         update.liveActivityProgress = liveActivityProgress
       }
+      if state.choices.liveActivitySound != liveActivitySound && sentLiveActivitySound[host.id] != liveActivitySound {
+        update.liveActivitySound = liveActivitySound
+      }
+      if state.choices.liveActivitySounds != soundMap && sentLiveActivitySounds[host.id] != soundMap {
+        update.liveActivitySounds = soundMap
+      }
       guard update != NotificationsUpdate() else { return }
       state = try await remote.setNotifications(update)
       states[host.id] = state
       sent[host.id] = target
+      sentLiveActivitySound[host.id] = liveActivitySound
+      sentLiveActivitySounds[host.id] = soundMap
       keepPushHosts()
     } catch PushError.unsupported {
       states[host.id] = nil
@@ -298,6 +474,8 @@ final class NotificationsModel {
       if SystemGallery.isOn { return }
     #endif
     guard let app, let folder = AppGroup.container else { return }
+    // Nothing is known of the hosts while their file is unread; the keys kept before stay.
+    if case .file = app.knownHosts.issue { return }
     let visibleHosts = app.hosts
     let known = app.knownHosts.hosts
     let ids = Set(visibleHosts.map(\.id))
@@ -306,11 +484,15 @@ final class NotificationsModel {
       preserveNonEmpty
       ? known.filter { !$0.wasRemoved }
       : known.filter { ids.contains($0.id) }
-    let liveKeys = Dictionary(uniqueKeysWithValues: states.map { ($0.key, $0.value.hostKey) })
-    let hosts = PushHosts(known: filtered, liveKeys: liveKeys)
+    let liveKeys = Dictionary(states.map { ($0.key, $0.value.hostKey) }, uniquingKeysWith: { _, last in last })
+    let clockOffsets = Dictionary(
+      visibleHosts.map { ($0.id, $0.clock.measured) }, uniquingKeysWith: { first, _ in first }
+    ).compactMapValues(\.self)
+    let read = PushHosts(known: filtered, liveKeys: liveKeys, clockOffsets: clockOffsets)
     let file = AppGroupFile.pushHosts(in: folder)
     let work: @Sendable () -> Void = {
       let existing = file.read()
+      let hosts = read.keepingClockOffsets(of: existing)
       if preserveNonEmpty, hosts.hosts.isEmpty, let existing, !existing.hosts.isEmpty {
         return
       }
@@ -363,8 +545,18 @@ final class NotificationsModel {
     }
   }
 
+  /// Resolves the local session origin and parent-session hint for a push notice so foreground
+  /// notification sounds distinguish Bot (`bot_main`) and subtask/subagent turns cleanly.
+  func sessionSoundContext(for notice: PushNotice) -> (origin: SessionOrigin?, hasParent: Bool) {
+    guard let sessionId = notice.sessionId,
+      let host = host(signedAs: notice.host),
+      let summary = host.summaries[sessionId]
+    else { return (nil, false) }
+    return (summary.origin, summary.parentId != nil)
+  }
+
   private func tidy() async {
-    guard let app else { return }
+    guard app != nil else { return }
     let center = UNUserNotificationCenter.current()
     let delivered = await center.deliveredNotifications()
     if !delivered.isEmpty {
@@ -378,7 +570,7 @@ final class NotificationsModel {
           stale.append(request.identifier)
           continue
         }
-        guard host.isLive, let sessionId = notice.sessionId else { continue }
+        guard host.isLive, let sessionId = notice.sessionId, notice.typed == nil else { continue }
         let summary = host.summaries[sessionId]
         let applies =
           switch notice.kind {
@@ -407,6 +599,7 @@ final class NotificationsModel {
     let requireFaceID = UserDefaults.standard.bool(forKey: AppLock.allowKey)
     let knownById = Dictionary(app.knownHosts.hosts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     let dismissed = AppGroup.container.flatMap { AppGroupFile.liveActivity(in: $0).read() } ?? LocalActivitySnapshot()
+    for host in activeHosts where host.isLive { backgroundWaits.note(host.summaries.values, host: host.id) }
     let draft: LocalActivityDraft? =
       liveActivity
       ? LiveActivityPicker.pickGlobal(
@@ -417,8 +610,10 @@ final class NotificationsModel {
         focusedSession: app.focusedSession,
         showDetails: showDetails,
         includeProgress: liveActivityProgress,
+        carded: Following.shared.carded,
         requireFaceIDToAllow: requireFaceID,
-        dismissed: dismissed)
+        dismissed: dismissed,
+        waits: backgroundWaits)
       : nil
     activities.syncGlobal(
       draft: draft, liveHostIds: liveIds, activeHostIds: activeIds, enabled: liveActivity, force: force)
@@ -443,10 +638,11 @@ final class NotificationsModel {
     let removedNotice = await removeDelivered(tag: push.tag)
     var clearedActivity = false
     if let host = host(signedAs: push.host) {
-      if host.isLive {
+      if app?.foreground == true, host.isLive {
         syncLiveActivitiesNow(force: true)
       } else {
-        // When offline in the background, end any active waiting Live Activity matching this withdrawal.
+        // In the background the app's own lists may still have the request, though the host counts as
+        // live. End any active waiting Live Activity matching this withdrawal.
         clearedActivity = await activities.endWaitingActivityIfWithdrawn(hostId: host.id, sessionId: sessionId)
       }
     }
@@ -455,13 +651,16 @@ final class NotificationsModel {
   }
 
   /// Removes the notification of a tag: APNs gives it the tag as its identifier, and the extension
-  /// leaves the tag in the notice too.
+  /// leaves the tag in the notice too. One that keeps what was typed stays.
   @discardableResult
   func removeDelivered(tag: String) async -> Bool {
     let center = UNUserNotificationCenter.current()
     let opener = PushOpener.shared()
     let ids = await center.deliveredNotifications().map(\.request)
-      .filter { $0.identifier == tag || Self.notice(of: $0.content, opener: opener)?.tag == tag }
+      .filter { request in
+        let notice = Self.notice(of: request.content, opener: opener)
+        return notice?.typed == nil && (request.identifier == tag || notice?.tag == tag)
+      }
       .map(\.identifier)
     center.removeDeliveredNotifications(withIdentifiers: ids)
     return !ids.isEmpty
@@ -474,7 +673,7 @@ final class NotificationsModel {
     let ids = await center.deliveredNotifications().map(\.request)
       .filter { request in
         guard let notice = Self.notice(of: request.content, opener: opener) else { return false }
-        guard notice.host == signingHostId, notice.sessionId == sessionId else { return false }
+        guard notice.host == signingHostId, notice.sessionId == sessionId, notice.typed == nil else { return false }
         return kind == nil || notice.kind == kind
       }
       .map(\.identifier)
@@ -496,6 +695,7 @@ final class NotificationsModel {
   /// - 单选提问（2–3 项）：选第 1/2/3 项（需解锁）/ 打字回答（免解锁）/ 打开
   /// - 自由输入单题提问：打字回答（免解锁）/ 打开
   /// - 会话事件（完成/报错/Routine）：打开 / 静音此会话（后台静默执行）
+  /// - Bot 的消息：回复（免解锁）/ 打开 / 静音一小时
   /// - 套餐限额：打开用量页
   static func categories() -> Set<UNNotificationCategory> {
     let allow = UNNotificationAction(
@@ -532,6 +732,15 @@ final class NotificationsModel {
       textInputButtonTitle: String(localized: "Send"),
       textInputPlaceholder: String(localized: "Type an answer…"))
 
+    // A message to a Bot allows nothing, so it is sent without unlocking too.
+    let replyToBot = UNTextInputNotificationAction(
+      identifier: PushNotice.botReplyAction, title: String(localized: "Reply"), options: [],
+      icon: UNNotificationActionIcon(templateImageName: "reply"), textInputButtonTitle: String(localized: "Send"),
+      textInputPlaceholder: String(localized: "Message"))
+    let quiet = UNNotificationAction(
+      identifier: PushNotice.quietAction, title: String(localized: "Mute for 1 hour"), options: [],
+      icon: UNNotificationActionIcon(templateImageName: "bell-off"))
+
     let allows = UserDefaults.standard.bool(forKey: AppLock.allowKey) ? [open] : [allow, open]
     return [
       UNNotificationCategory(
@@ -551,6 +760,8 @@ final class NotificationsModel {
       UNNotificationCategory(
         identifier: PushNotice.sessionCategory, actions: [open, mute], intentIdentifiers: [], options: []),
       UNNotificationCategory(
+        identifier: PushNotice.botCategory, actions: [replyToBot, open, quiet], intentIdentifiers: [], options: []),
+      UNNotificationCategory(
         identifier: PushNotice.planLimitCategory, actions: [openUsage], intentIdentifiers: [], options: []),
     ]
   }
@@ -563,17 +774,28 @@ extension HostModel {
 
 struct TimedOut: Error {}
 
-/// The work's result, or `TimedOut` once `limit` passes first.
+/// The work's result, or `TimedOut` once `limit` passes first. The work is cancelled then and not
+/// waited for, since a request to a host may go on for as long as it has no answer.
 func withTimeout<T: Sendable>(_ limit: Duration, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
-  try await withThrowingTaskGroup(of: T.self) { group in
-    group.addTask { try await work() }
-    group.addTask {
-      try await Task.sleep(for: limit)
-      throw TimedOut()
+  let (results, first) = AsyncThrowingStream<T, any Error>.makeStream()
+  let working = Task {
+    do {
+      first.yield(try await work())
+      first.finish()
+    } catch {
+      first.finish(throwing: error)
     }
-    defer { group.cancelAll() }
-    return try await group.next()!
   }
+  let timer = Task {
+    try await Task.sleep(for: limit)
+    first.finish(throwing: TimedOut())
+  }
+  defer {
+    working.cancel()
+    timer.cancel()
+  }
+  for try await result in results { return result }
+  throw CancellationError()
 }
 
 extension Logger {

@@ -160,24 +160,23 @@ extension NeedItem {
     }
   }
 
-  /// Semantic category of this waiting request for Inbox filtering and destructive styling.
-  func inboxKind(_ asks: PendingAsks) -> InboxRequestRowKind {
-    guard let ask = ask(asks) else { return .other }
-    switch ask {
-    case .permission(let tool): return .permission(tool.effectivePermissionRisk)
-    case .decision: return .decision
-    case .questions: return .question
-    case .plan: return .plan
-    default: return .other
-    }
-  }
-
   /// Non-nil only for connected, unflagged permissions eligible for Inbox batch actions.
   func batchPermission(_ asks: PendingAsks) -> (sessionId: String, entryId: String, tool: ToolEntry)? {
     guard host.state.isConnected, let sessionId, case .permission(let tool)? = ask(asks),
-      tool.isBatchSafePermission
+      tool.isBatchSafePermission(folder: folder)
     else { return nil }
     return (sessionId, entryId ?? tool.id, tool)
+  }
+
+  /// What it asks for in the batch's list, all of it: its command, file or address.
+  func batchLine(_ asks: PendingAsks) -> String {
+    guard let tool = batchPermission(asks)?.tool else { return "" }
+    let line = AskedSubject(tool, folder: folder).line
+    switch tool.toolKind {
+    case .execute: return line
+    case .read, .edit, .delete, .move, .fetch: return tool.askedLine(folder: folder)
+    default: return tool.title.isEmpty || tool.title.contains(line) ? line : "\(tool.title): \(line)"
+    }
   }
 
   /// Whether this row can be selected in Inbox batch mode.
@@ -185,13 +184,18 @@ extension NeedItem {
     batchPermission(asks) != nil
   }
 
-  /// What a task waits for that a person does: a review, a step of theirs, or a stuck step.
+  /// What a task waits for that a person does: a review, a step of theirs, or a stuck step; else
+  /// what a step's session asks, which is answered there.
   func taskNeed(_ view: TaskView?) -> TaskNeed? {
-    view?.needs.last { need in
-      if case .asking = need { return false }
-      if case .unknown = need { return false }
-      return true
-    }
+    let needs = view.map(TaskDock.needs) ?? []
+    return needs.last { if case .asking = $0 { false } else { true } } ?? needs.last
+  }
+
+  /// What its card can answer now: a request by its own id, once it is read, and a task's step by the
+  /// step and round after a tab.
+  func answersId(_ view: TaskView?) -> String {
+    guard case .task = kind else { return id }
+    return "\(id)\t\(taskNeed(view).map(TaskDockWords.key) ?? "")"
   }
 
   /// The mark of what it asks, in front of `line`.
@@ -253,6 +257,22 @@ extension NeedItem {
       app.open(TaskRef(hostId: host.id, taskId: task.id))
     case .run(let need):
       need.open()
+    }
+  }
+}
+
+extension NeedItem: Equatable {
+  /// Whether both read the same on screen and open the same thing.
+  static func == (a: NeedItem, b: NeedItem) -> Bool {
+    guard a.host === b.host, a.askedAt == b.askedAt, a.entryId == b.entryId, a.suggestionId == b.suggestionId,
+      a.parentTitle == b.parentTitle
+    else { return false }
+    switch (a.kind, b.kind) {
+    case (.session(let one), .session(let other)): return one == other && a.node == b.node
+    case (.task(let one), .task(let other)): return one == other && a.node == b.node
+    case (.run(let one), .run(let other)):
+      return one.routine == other.routine && one.run == other.run && one.sessionId == other.sessionId
+    default: return false
     }
   }
 }

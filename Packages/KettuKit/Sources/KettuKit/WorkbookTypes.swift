@@ -435,7 +435,7 @@ public struct Workbook: Codable, Hashable, Sendable {
   }
 
   public static func parse(_ data: Data) throws -> Workbook {
-    try JSONDecoder().decode(Workbook.self, from: data)
+    try JSONValue(parsing: data).decode()
   }
 
   /// Column letters for a 0-based column index (`0 -> "A"`, `25 -> "Z"`, `26 -> "AA"`).

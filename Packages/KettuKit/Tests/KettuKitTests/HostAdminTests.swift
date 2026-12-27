@@ -426,6 +426,31 @@ private let sharingStatus: JSONValue = [
     #expect(HostAdminEvent(json: ["type": "sharing.changed", "status": ["published": []]]) == nil)
   }
 
+  @Test func sendsOptionalCustomAccessCodesInSharingRequests() async throws {
+    let channel = RecordingChannel([
+      "sharing.publish": ["status": sharingStatus],
+      "sharing.setAccess": ["status": sharingStatus],
+      "sharing.setCode": ["status": sharingStatus],
+    ])
+    let client = HostClient(channel: channel)
+
+    _ = try await client.publish("art_1", version: 2, access: .code, target: .kettu, code: "demo2026")
+    _ = try await client.publish("art_1", version: 2, access: .public, target: .kettu, code: "ignored")
+    _ = try await client.setShareAccess("art_1", .code, code: "launch01")
+    _ = try await client.setShareCode("art_1", code: "projectalpha2026")
+
+    #expect(
+      channel.requests.map(\.method) == ["sharing.publish", "sharing.publish", "sharing.setAccess", "sharing.setCode"])
+    #expect(
+      channel.requests[0].params
+        == ["id": "art_1", "version": 2, "target": "kettu", "access": "code", "code": "demo2026"])
+    #expect(
+      channel.requests[1].params
+        == ["id": "art_1", "version": 2, "target": "kettu", "access": "public"])
+    #expect(channel.requests[2].params == ["id": "art_1", "access": "code", "code": "launch01"])
+    #expect(channel.requests[3].params == ["id": "art_1", "code": "projectalpha2026"])
+  }
+
   @Test func decodesDualRelaySettingsAndOwnConnectionWhenOfficialIsOff() throws {
     let dualSettings: JSONValue = [
       "general": ["sessionTitles": true],

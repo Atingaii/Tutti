@@ -62,7 +62,9 @@
           "title": .string(title), "status": "closed", "attention": "none", "permissionCount": 0,
           "createdAt": .double(now - (ago + 60) * 60_000), "updatedAt": .double(now - ago * 60_000),
           "parentId": nil, "origin": "user", "routine": nil, "task": nil, "description": nil, "missing": false,
-          "branch": nil, "pr": nil, "prs": [], "cache": nil, "model": nil, "pinnedAt": nil, "archivedAt": nil,
+          "branch": nil, "pr": nil, "prs": [], "cache": nil, "model": nil, "pinnedAt": nil,
+          // The whole app's demo has sessions of its own on Home.
+          "archivedAt": DemoGallery.isOn ? .double(now - ago * 60_000) : nil,
           "plan": nil, "turnStartedAt": nil, "activity": nil, "phase": nil, "lastTurn": nil,
         ]
       }
@@ -92,7 +94,9 @@
 
       var entry: String {
         canvas
-          ? ArtifactPaths.canvas : type == "document" ? "document.md" : type == "slides" ? "slides.json" : "index.html"
+          ? ArtifactPaths.canvas
+          : type == "document"
+            ? "document.md" : type == "slides" ? "slides.json" : type == "sheet" ? "workbook.json" : "index.html"
       }
 
       func summary(now: Double) -> JSONValue {
@@ -157,6 +161,9 @@
           Item(
             id: "art_sync", title: "Sync job timings", project: tracker, session: .report, version: 2, ago: 16 * 1440,
             type: "slides", share: (.code, "M4TX"), files: ["slides.json": Pages.sync]),
+          Item(
+            id: "art_budget", title: "Hosting budget", project: tracker, session: .report, version: 1, ago: 17 * 1440,
+            type: "sheet", files: ["workbook.json": Pages.budget]),
           Item(
             id: "art_draft", title: "Habits draft", project: tracker, session: .report, version: 2, ago: 40 * 1440,
             deleted: 1, files: ["index.html": Pages.draft]),
@@ -383,6 +390,14 @@
     // MARK: Contents
 
     nonisolated private enum Pages {
+      static let budget = #"""
+        {"sheets":[{"name":"2026","columns":{"A":150,"B":90,"C":90,"D":100},"cells":{
+        "A1":{"f":"SUM(D2:D4)","v":714},"B1":"Per month","C1":"Months","D1":"Year",
+        "A2":"Build machine","B2":38,"C2":12,"D2":{"f":"B2*C2","v":456},
+        "A3":"Backups","B3":9.5,"C3":12,"D3":{"f":"B3*C3","v":114},
+        "A4":"Domain and mail","B4":12,"C4":12,"D4":{"f":"B4*C4","v":144}}}]}
+        """#
+
       static let report = #"""
         <!doctype html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

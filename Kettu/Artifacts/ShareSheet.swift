@@ -11,8 +11,14 @@ struct ShareSheet: View {
   @Environment(\.openURL) private var openURL
   @State private var choice: ShareAccess = .private
   @State private var target: SharingTarget?
+  @State private var publishCode = ""
+  @State private var editCode = ""
   @State private var busy = false
   @State private var copied = false
+  @State private var copiedWithCode = false
+  @State private var codeCopied = false
+  @State private var copyResetTask: Task<Void, Never>?
+  @State private var codeCopyResetTask: Task<Void, Never>?
   @State private var unpublishing = false
   @State private var visitors: Int?
 
@@ -26,9 +32,8 @@ struct ShareSheet: View {
   }
 
   var body: some View {
-    FittedSheet {
-      SheetHeader(title: Text("Share"), note: Text(model.title))
-    } content: {
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("Share"))
       VStack(alignment: .leading, spacing: 0) {
         if let page {
           published(page)
@@ -37,17 +42,24 @@ struct ShareSheet: View {
         } else if !host.cloudEnabled {
           note(
             Text(
-              "Kettu cloud is off on \(host.displayName). Connect a Cloudflare account in Settings › Sharing to publish."
+              "Tutti cloud is off on \(host.displayName). Connect a Cloudflare account in Settings › Sharing to publish."
             )
           )
         } else {
-          note(Text("Publishing to Kettu needs a Kettu account signed in on \(host.displayName)."))
+          note(Text("Publishing to Tutti needs a Tutti account signed in on \(host.displayName)."))
         }
       }
       .padding(.horizontal, 16)
       .padding(.bottom, 12)
     }
+    .drawerHeight(.fit, fill: Palette.card)
     .task(id: "\(page?.id ?? ""):\(page?.access.rawValue ?? ""):\(host.cloudEnabled)") { await followVisitors() }
+    .onAppear { editCode = page?.code ?? "" }
+    .onDisappear {
+      copyResetTask?.cancel()
+      codeCopyResetTask?.cancel()
+    }
+    .onChange(of: page?.code) { _, next in editCode = next ?? "" }
   }
 
   // MARK: Parts
@@ -85,28 +97,27 @@ struct ShareSheet: View {
       .padding(.top, 12)
   }
 
-  private static func name(_ target: SharingTarget) -> Text {
-    target == .cloudflare ? Text(verbatim: "Cloudflare") : Text(verbatim: "Tutti")
+  private static func name(_ target: SharingTarget) -> String {
+    target == .cloudflare ? "Cloudflare" : "Tutti"
   }
 
   /// Where it is published, a choice only while there is one to make.
   private func publishTo(_ current: SharingTarget, choosing: Bool) -> some View {
     row(Text("Publish to")) {
       let value = HStack(spacing: 6) {
-        Self.name(current).font(Typography.scaled(15, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
+        Text(verbatim: Self.name(current)).font(Typography.scaled(15, .medium, relativeTo: .subheadline))
+          .foregroundStyle(Palette.ink)
         if choosing { Image(icon: .upDown).font(Typography.icon(14)).foregroundStyle(Palette.ink2) }
       }
       if choosing {
-        Menu {
-          Picker("Publish to", selection: Binding(get: { current }, set: { target = $0 })) {
-            ForEach(targets, id: \.self) { Self.name($0).tag($0) }
-          }
+        PopButton {
+          targets.map { next in .row(Self.name(next), on: next == current) { target = next } }
         } label: {
           value.frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Publish to"))
-        .accessibilityValue(Self.name(current))
+        .accessibilityValue(Text(verbatim: Self.name(current)))
       } else {
         value
       }
@@ -170,14 +181,13 @@ struct ShareSheet: View {
     }
     label(Text("Published URL"))
     address(page)
+    if copied && copiedWithCode {
+      note(Text("Copied on this device · clears in 60 seconds."))
+        .foregroundStyle(Palette.ink2)
+        .padding(.top, -6)
+    }
     if page.access == .code, let code = page.code {
-      row(Text("Access code")) {
-        accessCode(code)
-        Button("New code") { run { try await host.client.newShareCode(model.id) } }
-          .buttonStyle(.secondary(.small))
-          .disabled(locked)
-      }
-      .padding(.top, 8)
+      publishedCodeSection(code, locked: locked)
       if page.codeLocked {
         note(
           Text("Too many wrong codes were entered, so the page takes none for now. A new code lets people in again.")
@@ -199,7 +209,7 @@ struct ShareSheet: View {
     versionLine(page)
     if let storage = status?.kettu.storage, storage.limit > 0, page.target == .kettu { storageLine(storage) }
     if cloudLocked {
-      note(Text("Kettu cloud is off on \(host.displayName), so this page cannot be changed here."))
+      note(Text("Tutti cloud is off on \(host.displayName), so this page cannot be changed here."))
     } else if page.otherAccount {
       note(
         page.accountEmail.map { Text("This page was published with \($0). Sign in with that account to change it.") }
@@ -270,31 +280,100 @@ struct ShareSheet: View {
     .raised(.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
   }
 
-  /// The code as tiles (`.code`), which copy it alone.
-  private func accessCode(_ code: String) -> some View {
-    Button {
-      UIPasteboard.general.string = code
-      UINotificationFeedbackGenerator().notificationOccurred(.success)
-    } label: {
-      HStack(spacing: 5) {
-        ForEach(Array(code.enumerated()), id: \.offset) { _, character in
-          Text(String(character))
-            .font(Typography.mono(15, relativeTo: .subheadline).weight(.medium))
-            .foregroundStyle(Palette.ink)
-            .frame(width: 28, height: 32)
-            .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
+  /// Editable access code for an already-published page: direct 4–16 char customization, copy, and one-click regenerate.
+  @ViewBuilder private func publishedCodeSection(_ code: String, locked: Bool) -> some View {
+    let normalized = ShareAccessCode.normalize(editCode)
+    let parsed = ShareAccessCode.parse(editCode)
+    let dirty = normalized != ShareAccessCode.normalize(code)
+    let invalid = dirty && parsed == nil
+
+    HStack {
+      label(Text("Access code"))
+      Spacer(minLength: 0)
+      if !locked {
+        Button("Regenerate") { run { try await host.client.newShareCode(model.id) } }
+          .buttonStyle(.quiet(.small))
+          .padding(.top, 10)
       }
     }
-    .buttonStyle(.plain)
-    .accessibilityLabel(Text("Access code \(code.map(String.init).joined(separator: " "))"))
-    .accessibilityHint("Copies the access code")
+    HStack(spacing: 8) {
+      Image(icon: .key).font(Typography.icon(17)).foregroundStyle(Palette.ink3)
+      if locked {
+        Text(verbatim: code)
+          .font(Typography.mono(15, relativeTo: .subheadline).weight(.medium))
+          .foregroundStyle(Palette.ink)
+          .lineLimit(1)
+          .truncationMode(.middle)
+          .textSelection(.enabled)
+        Spacer(minLength: 0)
+      } else {
+        TextField(String(localized: "4–16 letters or numbers"), text: $editCode)
+          .font(Typography.mono(15, relativeTo: .subheadline).weight(.medium))
+          .foregroundStyle(Palette.ink)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .submitLabel(.done)
+          .onChange(of: editCode) { _, next in
+            if next.count > ShareAccessCode.maxLength {
+              editCode = String(next.prefix(ShareAccessCode.maxLength))
+            }
+          }
+          .onSubmit {
+            if dirty, let valid = parsed {
+              run { try await host.client.setShareCode(model.id, code: valid) }
+            }
+          }
+      }
+      if !locked, dirty {
+        Button("Save") {
+          guard let valid = parsed else { return }
+          run { try await host.client.setShareCode(model.id, code: valid) }
+        }
+        .buttonStyle(.secondary(.small))
+        .disabled(parsed == nil)
+      } else {
+        Button {
+          copyAccessCode(code)
+        } label: {
+          Label {
+            codeCopied ? Text("Copied") : Text("Copy")
+          } icon: {
+            Image(icon: codeCopied ? .check : .copy).font(Typography.icon(14))
+          }
+        }
+        .buttonStyle(.quiet(.small))
+        .accessibilityHint("Copies the access code")
+      }
+    }
+    .padding(.leading, 12)
+    .padding(.trailing, 6)
+    .frame(minHeight: 44)
+    .raised(.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .overlay {
+      if invalid {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+          .stroke(Palette.danger, lineWidth: 1)
+      }
+    }
+    if invalid {
+      note(Text("Use 4–16 letters (A–Z) and numbers (0–9)."))
+        .foregroundStyle(Palette.danger)
+        .padding(.top, -6)
+    } else if codeCopied {
+      note(Text("Copied on this device · clears in 60 seconds."))
+        .foregroundStyle(Palette.ink2)
+        .padding(.top, -6)
+    } else if !locked {
+      note(Text("4–16 letters or numbers, case-insensitive."))
+        .padding(.top, -6)
+    }
   }
 
   /// The version the page shows and when it went up, whether it follows new ones, and Update
   /// while it does not and a newer one is written.
   @ViewBuilder private func versionLine(_ page: PublishedArtifact) -> some View {
-    let when = Date(timeIntervalSince1970: page.publishedAt / 1000).formatted(.relative(presentation: .named))
+    let when = Date(timeIntervalSince1970: host.clock.local(page.publishedAt) / 1000).formatted(
+      .relative(presentation: .named))
     let follows = page.target == .kettu ? status?.auto?.enabled : nil
     switch follows {
     case true?: note(Text("Version \(page.version), published \(when) · Follows the latest version automatically."))
@@ -340,16 +419,74 @@ struct ShareSheet: View {
   // MARK: Not published
 
   @ViewBuilder private func unpublished(_ current: SharingTarget) -> some View {
+    let trimmedPublishCode = publishCode.trimmingCharacters(in: .whitespacesAndNewlines)
+    let parsedPublishCode = trimmedPublishCode.isEmpty ? nil : ShareAccessCode.parse(trimmedPublishCode)
+    let publishCodeInvalid =
+      current == .kettu && choice == .code && !trimmedPublishCode.isEmpty && parsedPublishCode == nil
+
     publishTo(current, choosing: targets.count > 1)
     if current == .kettu {
       label(Text("Who can open"), top: 8)
-      levels(choice) { choice = $0 }
+      levels(choice) { next in
+        choice = next
+        if next != .code { publishCode = "" }
+      }
+      if choice == .code {
+        HStack {
+          label(Text("Access code"))
+          Spacer(minLength: 0)
+          Button("Random") {
+            publishCode = ShareAccessCode.random()
+          }
+          .buttonStyle(.quiet(.small))
+          .disabled(busy)
+          .padding(.top, 10)
+        }
+        HStack(spacing: 8) {
+          Image(icon: .key).font(Typography.icon(17)).foregroundStyle(Palette.ink3)
+          TextField(String(localized: "Leave blank for random"), text: $publishCode)
+            .font(Typography.mono(15, relativeTo: .subheadline).weight(.medium))
+            .foregroundStyle(Palette.ink)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .disabled(busy)
+            .onChange(of: publishCode) { _, next in
+              if next.count > ShareAccessCode.maxLength {
+                publishCode = String(next.prefix(ShareAccessCode.maxLength))
+              }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .raised(.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+          if publishCodeInvalid {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+              .stroke(Palette.danger, lineWidth: 1)
+          }
+        }
+        if publishCodeInvalid {
+          note(Text("Use 4–16 letters (A–Z) and numbers (0–9)."))
+            .foregroundStyle(Palette.danger)
+            .padding(.top, -6)
+        } else {
+          note(
+            trimmedPublishCode.isEmpty
+              ? Text("Leave blank for a random 4-character code, or enter 4–16 letters or numbers.")
+              : Text("4–16 letters or numbers, case-insensitive.")
+          )
+          .padding(.top, -6)
+        }
+      }
     } else {
       note(Text("Pages on Cloudflare are public: anyone with the link can open them.")).padding(.top, -4)
     }
     Button {
-      guard let version = model.shown?.version ?? model.head else { return }
-      run { try await host.client.publish(model.id, version: version, access: choice, target: current) }
+      guard !publishCodeInvalid, let version = model.shown?.version ?? model.head else { return }
+      let customCode = current == .kettu && choice == .code ? parsedPublishCode : nil
+      run {
+        try await host.client.publish(model.id, version: version, access: choice, target: current, code: customCode)
+      }
     } label: {
       Group {
         if busy { ProgressView() } else { Text("Publish") }
@@ -357,7 +494,7 @@ struct ShareSheet: View {
       .frame(maxWidth: .infinity)
     }
     .buttonStyle(.primary(.large, fill: true))
-    .disabled(busy || model.head == nil)
+    .disabled(busy || model.head == nil || publishCodeInvalid)
     .padding(.top, 16)
     note(Text("The page loads its scripts and fonts from public CDNs."))
   }
@@ -366,16 +503,33 @@ struct ShareSheet: View {
 
   /// With a code, the link and the code go together, ready to paste into a message.
   private func copy(_ page: PublishedArtifact) {
+    let hasCode = page.access == .code && page.code != nil
     if page.access == .code, let code = page.code {
-      UIPasteboard.general.string = String(localized: "\(page.url)\nAccess code: \(code)")
+      SensitiveClipboard.copy(String(localized: "\(page.url)\nAccess code: \(code)"))
     } else {
       UIPasteboard.general.string = page.url
     }
     UINotificationFeedbackGenerator().notificationOccurred(.success)
     copied = true
-    Task {
-      try? await Task.sleep(for: .seconds(2))
+    copiedWithCode = hasCode
+    copyResetTask?.cancel()
+    copyResetTask = Task {
+      try? await Task.sleep(for: .seconds(hasCode ? 4 : 2))
+      guard !Task.isCancelled else { return }
       copied = false
+      copiedWithCode = false
+    }
+  }
+
+  private func copyAccessCode(_ code: String) {
+    SensitiveClipboard.copy(code)
+    UINotificationFeedbackGenerator().notificationOccurred(.success)
+    codeCopied = true
+    codeCopyResetTask?.cancel()
+    codeCopyResetTask = Task {
+      try? await Task.sleep(for: .seconds(4))
+      guard !Task.isCancelled else { return }
+      codeCopied = false
     }
   }
 
@@ -413,6 +567,7 @@ struct ShareSheet: View {
     case "rate_limited": String(localized: "Too many publishes in a short time. Try again in a few minutes.")
     case "not_found": String(localized: "The page is no longer online. Publish it again.")
     case "invalid_token": String(localized: "Cloudflare refused the API token. Check it in Settings › Sharing.")
+    case "invalid_code": String(localized: "Use 4–16 letters (A–Z) and numbers (0–9).")
     case "no_subdomain":
       String(localized: "The account has no workers.dev subdomain. Choose one in Cloudflare's dashboard.")
     case "worker_limit":

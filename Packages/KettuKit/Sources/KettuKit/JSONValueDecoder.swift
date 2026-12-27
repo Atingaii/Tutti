@@ -4,7 +4,63 @@ extension JSONValue {
   /// Reads JSON text with Foundation's parser, much faster than decoding `JSONValue` with
   /// `JSONDecoder`, which tries each kind of value in turn. A whole number is an `int`, as there.
   public init(parsing data: Data) throws {
-    self = try Self(parsed: JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]))
+    self = try Self(parsed: Self.object(parsing: data))
+  }
+
+  /// Reads JSON text a host wrote into Foundation's objects.
+  ///
+  /// JavaScript writes half a surrogate pair, as an emoji cut in two leaves, as an escape on its
+  /// own, which Foundation refuses with the whole text. Such text is read again with U+FFFD in the
+  /// place of each half; text Foundation takes at once is never touched.
+  public static func object(parsing data: Data) throws -> Any {
+    do {
+      return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+    } catch {
+      guard let whole = replacingLoneSurrogates(in: data) else { throw error }
+      return try JSONSerialization.jsonObject(with: whole, options: [.fragmentsAllowed])
+    }
+  }
+
+  /// The JSON text with each `\uXXXX` escape that is half a surrogate pair written as `\ufffd`,
+  /// which is as long; nil when it has none.
+  private static func replacingLoneSurrogates(in data: Data) -> Data? {
+    var text = [UInt8](data)
+    let backslash = UInt8(ascii: "\\")
+
+    /// The UTF-16 unit of the `\uXXXX` escape at `index`, nil when there is none.
+    func unit(at index: Int) -> UInt16? {
+      guard index + 6 <= text.count, text[index] == backslash, text[index + 1] == UInt8(ascii: "u") else { return nil }
+      var unit: UInt16 = 0
+      for digit in text[(index + 2)..<(index + 6)] {
+        guard let value = Character(UnicodeScalar(digit)).hexDigitValue else { return nil }
+        unit = unit << 4 | UInt16(value)
+      }
+      return unit
+    }
+
+    var replaced = false
+    var index = 0
+    while index < text.count {
+      guard text[index] == backslash else {
+        index += 1
+        continue
+      }
+      guard let first = unit(at: index) else {
+        // Another escape, such as a backslash's own, whose second character starts none.
+        index += 2
+        continue
+      }
+      if UTF16.isLeadSurrogate(first), let second = unit(at: index + 6), UTF16.isTrailSurrogate(second) {
+        index += 12
+        continue
+      }
+      if UTF16.isSurrogate(first) {
+        text.replaceSubrange((index + 2)..<(index + 6), with: "fffd".utf8)
+        replaced = true
+      }
+      index += 6
+    }
+    return replaced ? Data(text) : nil
   }
 
   private init(parsed object: Any) throws {

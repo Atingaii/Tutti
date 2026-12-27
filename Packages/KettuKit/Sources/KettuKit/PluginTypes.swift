@@ -113,10 +113,27 @@ public struct PluginSetting: Hashable, Sendable, Codable, Identifiable {
     public var title: String
     public var titles: [String: String]?
 
+    private enum CodingKeys: String, CodingKey { case value, title, titles }
+
     public init(value: String, title: String, titles: [String: String]? = nil) {
       self.value = value
       self.title = title
       self.titles = titles
+    }
+
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      value = try c.decode(String.self, forKey: .value)
+      let decoded = try PluginText.decodeLocalizedField(from: c, textKey: .title, mapKey: .titles)
+      title = decoded.text ?? value
+      titles = decoded.texts
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encode(value, forKey: .value)
+      try c.encode(title, forKey: .title)
+      try c.encodeIfPresent(titles, forKey: .titles)
     }
 
     public func shownTitle(locale: String) -> String {
@@ -134,6 +151,61 @@ public struct PluginSetting: Hashable, Sendable, Codable, Identifiable {
   public var `default`: JSONValue?
   public var options: [Option]?
   public var required: Bool?
+
+  private enum CodingKeys: String, CodingKey {
+    case key, type, title, titles, description, descriptions, `default`, options, required
+  }
+
+  public init(
+    key: String,
+    type: String,
+    title: String,
+    titles: [String: String]? = nil,
+    description: String? = nil,
+    descriptions: [String: String]? = nil,
+    `default`: JSONValue? = nil,
+    options: [Option]? = nil,
+    required: Bool? = nil
+  ) {
+    self.key = key
+    self.type = type
+    self.title = title
+    self.titles = titles
+    self.description = description
+    self.descriptions = descriptions
+    self.`default` = `default`
+    self.options = options
+    self.required = required
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    key = try c.decode(String.self, forKey: .key)
+    type = try c.decode(String.self, forKey: .type)
+    let decodedTitle = try PluginText.decodeLocalizedField(from: c, textKey: .title, mapKey: .titles)
+    title = decodedTitle.text ?? key
+    titles = decodedTitle.texts
+    let decodedDescription = try PluginText.decodeLocalizedField(
+      from: c, textKey: .description, mapKey: .descriptions)
+    description = decodedDescription.text
+    descriptions = decodedDescription.texts
+    `default` = try c.decodeIfPresent(JSONValue.self, forKey: .default)
+    options = try c.decodeIfPresent([Option].self, forKey: .options)
+    required = try c.decodeIfPresent(Bool.self, forKey: .required)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(key, forKey: .key)
+    try c.encode(type, forKey: .type)
+    try c.encode(title, forKey: .title)
+    try c.encodeIfPresent(titles, forKey: .titles)
+    try c.encodeIfPresent(description, forKey: .description)
+    try c.encodeIfPresent(descriptions, forKey: .descriptions)
+    try c.encodeIfPresent(`default`, forKey: .default)
+    try c.encodeIfPresent(options, forKey: .options)
+    try c.encodeIfPresent(required, forKey: .required)
+  }
 
   public var id: String { key }
   public var isSecret: Bool { type == "secret" }
@@ -350,17 +422,74 @@ public struct PluginLinkDecl: Hashable, Sendable, Codable, Identifiable {
 
 /// A plugin's texts by language tag, in the language shown, else English, else the package's own.
 public enum PluginText {
-  public static func pick(_ texts: [String: String], own: String, locale: String) -> String {
-    let normalized = locale.replacingOccurrences(of: "_", with: "-")
-    if let exact = texts[normalized] ?? texts[locale] { return exact }
-    let lower = normalized.lowercased()
-    let short = lower.split(separator: "-").first.map(String.init) ?? lower
-    if short == "zh", lower.contains("hans") || lower.contains("cn") || lower == "zh",
-      let zh = texts["zh-CN"] ?? texts["zh-Hans"] ?? texts["zh"]
-    {
-      return zh
+  /// Decodes a localized field that may arrive either as `field: String` with an optional sibling
+  /// `fields: [String: String]`, or directly as `field: [String: String]`.
+  static func decodeLocalizedField<K: CodingKey>(
+    from container: KeyedDecodingContainer<K>,
+    textKey: K,
+    mapKey: K
+  ) throws -> (text: String?, texts: [String: String]?) {
+    var texts = try container.decodeIfPresent([String: String].self, forKey: mapKey)
+    if let direct = try? container.decodeIfPresent(String.self, forKey: textKey) {
+      return (direct, texts)
     }
-    return texts[short] ?? texts["en"] ?? own
+    if let localized = try? container.decodeIfPresent([String: String].self, forKey: textKey) {
+      var merged = localized
+      if let extra = texts {
+        for (k, v) in extra { merged[k] = v }
+      }
+      texts = merged.isEmpty ? nil : merged
+      let fallback =
+        merged["en"] ?? merged["en-US"]
+        ?? merged.sorted(by: { $0.key < $1.key }).first(where: {
+          !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        })?.value
+      return (fallback, texts)
+    }
+    let fallback =
+      texts?["en"] ?? texts?["en-US"]
+      ?? texts?.sorted(by: { $0.key < $1.key }).first(where: {
+        !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      })?.value
+    return (fallback, texts)
+  }
+
+  public static func pick(_ texts: [String: String], own: String, locale: String) -> String {
+    func nonEmpty(_ text: String?) -> String? {
+      guard let text else { return nil }
+      return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    let normalized = locale.replacingOccurrences(of: "_", with: "-")
+    if let exact = nonEmpty(texts[normalized]) ?? nonEmpty(texts[locale]) { return exact }
+    let lower = normalized.lowercased()
+    for (key, value) in texts where key.replacingOccurrences(of: "_", with: "-").lowercased() == lower {
+      if let picked = nonEmpty(value) { return picked }
+    }
+    let short = lower.split(separator: "-").first.map(String.init) ?? lower
+    if short == "zh" {
+      if lower.contains("hant") || lower.contains("tw") || lower.contains("hk") || lower.contains("mo") {
+        if let zhHant = nonEmpty(texts["zh-TW"]) ?? nonEmpty(texts["zh-Hant"]) ?? nonEmpty(texts["zh-HK"]) {
+          return zhHant
+        }
+      }
+      if let zhHans = nonEmpty(texts["zh-CN"]) ?? nonEmpty(texts["zh-Hans"]) ?? nonEmpty(texts["zh"]) {
+        return zhHans
+      }
+    }
+    if let base = nonEmpty(texts[short]) { return base }
+    if let byPrefix = texts.sorted(by: { $0.key < $1.key }).first(where: {
+      $0.key.replacingOccurrences(of: "_", with: "-").lowercased().hasPrefix(short + "-")
+        && nonEmpty($0.value) != nil
+    }) {
+      return byPrefix.value
+    }
+    if let en = nonEmpty(texts["en"]) ?? nonEmpty(texts["en-US"]) { return en }
+    if let ownValue = nonEmpty(own) { return ownValue }
+    if let any = texts.sorted(by: { $0.key < $1.key }).first(where: { nonEmpty($0.value) != nil }) {
+      return any.value
+    }
+    return own
   }
 }
 
@@ -404,6 +533,8 @@ public struct PluginContents: Hashable, Sendable, Codable {
   public var channels: [PluginChannelDecl]
   /// 双向 Bot 渠道声明；旧宿主省略时为空。
   public var botChannels: [PluginBotChannelDecl]
+  /// Pluggable memory storage backend declaration; nil when undeclared or on older hosts.
+  public var memoryBackend: PluginMemoryBackendDecl?
   /// 能力场景分类；旧宿主省略时为 nil。
   public var category: String?
   /// 目录检索关键词标签列表（对应 JSON 键 `tags`，与资产摘要计算属性 `tags: [PluginTag]` 区分）。
@@ -425,7 +556,7 @@ public struct PluginContents: Hashable, Sendable, Codable {
   private enum CodingKeys: String, CodingKey {
     case name, title, description, version, author, homepage, repository, license, titles, descriptions, kettu, icon
     case skills, servers, commands, roles, workflows, themes, templates, script, permissions, events, settings, tools
-    case views, actions, mentions, links, channels, botChannels, category
+    case views, actions, mentions, links, channels, botChannels, memoryBackend, category
     case marketTags = "tags"
     case locales, runtimeTier, hooks, warnings
   }
@@ -439,6 +570,7 @@ public struct PluginContents: Hashable, Sendable, Codable {
     permissions: [String] = [], events: [String] = [], settings: [PluginSetting] = [], tools: [PluginTool] = [],
     views: [PluginViewDecl] = [], actions: [PluginActionDecl] = [], mentions: [PluginMentionDecl] = [],
     links: [PluginLinkDecl] = [], channels: [PluginChannelDecl] = [], botChannels: [PluginBotChannelDecl] = [],
+    memoryBackend: PluginMemoryBackendDecl? = nil,
     category: String? = nil, marketTags: [String]? = nil, locales: MarketLocales? = nil, runtimeTier: String? = nil,
     hooks: Bool = false, warnings: [String] = []
   ) {
@@ -472,6 +604,7 @@ public struct PluginContents: Hashable, Sendable, Codable {
     self.links = links
     self.channels = channels
     self.botChannels = botChannels
+    self.memoryBackend = memoryBackend
     self.category = category
     self.marketTags = marketTags
     self.locales = locales
@@ -512,6 +645,7 @@ public struct PluginContents: Hashable, Sendable, Codable {
     links = try c.decodeIfPresent([PluginLinkDecl].self, forKey: .links) ?? []
     channels = try c.decodeIfPresent([PluginChannelDecl].self, forKey: .channels) ?? []
     botChannels = try c.decodeIfPresent([PluginBotChannelDecl].self, forKey: .botChannels) ?? []
+    memoryBackend = try c.decodeIfPresent(PluginMemoryBackendDecl.self, forKey: .memoryBackend)
     category = try c.decodeIfPresent(String.self, forKey: .category)
     marketTags = try c.decodeIfPresent([String].self, forKey: .marketTags)
     locales = try? c.decodeIfPresent(MarketLocales.self, forKey: .locales)
@@ -648,6 +782,8 @@ public struct InstalledKettuPlugin: Hashable, Sendable, Codable, Identifiable {
   public var runtimeTier: String?
   /// 顶层摘要 Bot 渠道列表（若宿主放在摘要层而非 `contents` 内时同样可读）。
   public var botChannels: [PluginBotChannelDecl]?
+  /// Memory layers currently routed to this plugin's `memoryBackend` (for uninstall impact notices).
+  public var activeMemoryLayers: [MemoryLayer]?
 
   /// Kettu 判定的插件运行状态，与桌面端 `pluginState` 规则完全一致。
   public enum State: String, Hashable, Sendable {

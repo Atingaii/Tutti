@@ -1,8 +1,7 @@
 import KettuKit
 import SwiftUI
 
-/// Continue on another computer / Delegate sheet (`g3-session/offline-continue.html`):
-/// picks a paired computer, project, agent, optional Git worktree toggle, and editable carried
+/// Continue on another computer: picks a paired computer, project, agent, optional Git worktree toggle, and editable carried
 /// context, then delegates via `sessions.delegate` (same computer) or creates a remote session
 /// and records the delegation (`sessions.recordRemoteDelegation`).
 struct SessionDelegateSheet: View {
@@ -10,7 +9,7 @@ struct SessionDelegateSheet: View {
   let opened: (SessionRef) -> Void
 
   @Environment(AppModel.self) private var app
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
 
   @State private var selectedHostId: String = ""
   @State private var selectedProjectPath: String? = nil
@@ -63,14 +62,6 @@ struct SessionDelegateSheet: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
-          Text(
-            "Starts a normal session on a paired computer under your Tutti account. Its result or failure reports back here."
-          )
-          .font(Typography.scaled(14, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal, 20)
-
           if let errorText {
             HStack(spacing: 8) {
               Image(icon: .alert).font(Typography.icon(15)).foregroundStyle(Palette.dangerStrong)
@@ -91,8 +82,7 @@ struct SessionDelegateSheet: View {
               hostRow(host)
             }
           }
-          .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+          .hairlineCard()
           .padding(.horizontal, 16)
 
           VStack(spacing: 0) {
@@ -104,8 +94,7 @@ struct SessionDelegateSheet: View {
               worktreeRow
             }
           }
-          .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+          .hairlineCard()
           .padding(.horizontal, 16)
 
           VStack(alignment: .leading, spacing: 0) {
@@ -135,8 +124,7 @@ struct SessionDelegateSheet: View {
                 .padding(.bottom, 14)
             }
           }
-          .background(Palette.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+          .hairlineCard()
           .padding(.horizontal, 16)
 
           Button {
@@ -159,9 +147,7 @@ struct SessionDelegateSheet: View {
       }
       .scrollDismissesKeyboard(.interactively)
     }
-    .background(Palette.app)
-    .presentationDetents([.large])
-    .presentationDragIndicator(.visible)
+    .drawerHeight(.full)
     .task {
       bootstrapSelections()
       await loadSameHostDelegateAgents()
@@ -172,31 +158,12 @@ struct SessionDelegateSheet: View {
   }
 
   private var header: some View {
-    HStack(spacing: 10) {
-      Image(icon: .swap)
-        .font(Typography.icon(20))
-        .foregroundStyle(Palette.ink2)
-      VStack(alignment: .leading, spacing: 1) {
-        Text("Continue on another computer")
-          .font(Typography.navTitle)
-          .foregroundStyle(Palette.ink)
-        if !model.host.state.isConnected, let since = model.host.cachedAt ?? model.cachedAt {
-          Text("\(model.host.displayName) is offline since \(OfflineCapsule.time(since))")
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-        } else {
-          Text("From \(model.host.displayName)")
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-        }
-      }
-      Spacer(minLength: 0)
-      SheetCloseButton()
-    }
-    .padding(.leading, 20)
-    .padding(.trailing, 16)
-    .padding(.top, 18)
-    .padding(.bottom, 12)
+    let host = model.host
+    let since = host.state.isConnected ? nil : host.cachedAt ?? model.cachedAt
+    return DrawerHead(
+      title: Text("Continue on another computer"),
+      note: since.map { Text("\(host.displayName) is offline since \(OfflineCapsule.time($0))") }
+        ?? Text("From \(host.displayName)"))
   }
 
   private func sectionHeading(_ title: LocalizedStringKey) -> some View {
@@ -251,28 +218,19 @@ struct SessionDelegateSheet: View {
         .font(Typography.scaled(15, relativeTo: .callout))
         .foregroundStyle(Palette.ink)
       Spacer(minLength: 8)
-      Menu {
-        Button {
-          selectedProjectPath = nil
-        } label: {
-          if selectedProjectPath == nil {
-            Label("No project", image: .check)
-          } else {
-            Text("No project")
+      PickButton(
+        title: Text("Target project"), prompt: Text("Search projects"),
+        items: [
+          .row(String(localized: "No project"), icon: .chat, on: selectedProjectPath == nil) {
+            selectedProjectPath = nil
           }
-        }
-        ForEach(targetProjects) { project in
-          Button {
-            selectedProjectPath = project.path
-          } label: {
-            if selectedProjectPath == project.path {
-              Label(project.name, image: .check)
-            } else {
-              Text(verbatim: project.name)
+        ]
+          + targetProjects.map { project in
+            .row(project.name, icon: .folder, on: selectedProjectPath == project.path) {
+              selectedProjectPath = project.path
             }
           }
-        }
-      } label: {
+      ) {
         HStack(spacing: 5) {
           ProjectFolderMark(size: 14)
           Text(verbatim: projectName)
@@ -282,7 +240,7 @@ struct SessionDelegateSheet: View {
           Image(icon: .upDown).font(Typography.icon(12)).foregroundStyle(Palette.faint)
         }
       }
-      .menuOrder(.fixed)
+      .buttonStyle(.plain)
     }
     .padding(.horizontal, 14)
     .frame(minHeight: 46)
@@ -295,19 +253,13 @@ struct SessionDelegateSheet: View {
         .font(Typography.scaled(15, relativeTo: .callout))
         .foregroundStyle(Palette.ink)
       Spacer(minLength: 8)
-      Menu {
-        ForEach(targetAgents, id: \.id) { agent in
-          Button {
+      PopButton(items: {
+        targetAgents.map { agent in
+          .row(agent.name, art: AgentMark(agent.id, size: 17), on: selectedAgentId == agent.id) {
             selectedAgentId = agent.id
-          } label: {
-            if selectedAgentId == agent.id {
-              Label(agent.name, image: .check)
-            } else {
-              Text(verbatim: agent.name)
-            }
           }
         }
-      } label: {
+      }) {
         HStack(spacing: 5) {
           if !selectedAgentId.isEmpty { AgentMark(selectedAgentId, size: 15) }
           Text(verbatim: agentName.isEmpty ? String(localized: "Choose agent") : agentName)
@@ -317,7 +269,7 @@ struct SessionDelegateSheet: View {
           Image(icon: .upDown).font(Typography.icon(12)).foregroundStyle(Palette.faint)
         }
       }
-      .menuOrder(.fixed)
+      .buttonStyle(.plain)
     }
     .padding(.horizontal, 14)
     .frame(minHeight: 46)
@@ -400,16 +352,20 @@ struct SessionDelegateSheet: View {
       do {
         let created: SessionSummary
         if sameHost {
-          created = try await model.host.client.delegate(
-            model.id, agentId: selectedAgentId, content: content, title: title)
+          let client = model.host.client
+          let agentId = selectedAgentId
+          created = try await SendOnce.shared(
+            from: "delegate", on: model.host.id, to: model.id, sent: [agentId, title, promptText], client: client,
+            untilAnswered: true,
+            send: {
+              try await client.delegate(model.id, agentId: agentId, content: content, title: title, requestId: $0)
+            })
         } else {
           let worktree: NewWorktree? =
             (separateWorktree && selectedProjectPath != nil) ? NewWorktree(base: "HEAD", branch: nil) : nil
-          created = try await targetHost.client.createSession(
-            agentId: selectedAgentId,
-            projectPath: selectedProjectPath,
-            prompt: content,
-            worktree: worktree)
+          created = try await SendOnce.shared.startSession(
+            from: model.id, on: targetHost.id, agentId: selectedAgentId, projectPath: selectedProjectPath,
+            prompt: content, worktree: worktree, client: targetHost.client)
           if model.host.state.isConnected {
             let record = RemoteDelegationRecord(
               sessionId: model.id,
@@ -429,10 +385,10 @@ struct SessionDelegateSheet: View {
             _ = try? await model.host.client.recordRemoteDelegation(record)
           }
         }
-        dismiss()
+        putAway()
         opened(SessionRef(hostId: targetHost.id, sessionId: created.id))
       } catch {
-        errorText = targetHost.words(for: error)
+        errorText = targetHost.words(forSend: error)
       }
     }
   }
@@ -453,7 +409,7 @@ struct SessionDelegateSheet: View {
       guard case .user(let u) = entry, u.approval != true, u.kettu != true, u.kettuEvent?.isKettuDivider != true else {
         return nil
       }
-      let text = u.content.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+      let text = SessionMentions.visibleText(u.content.plainText).trimmingCharacters(in: .whitespacesAndNewlines)
       return text.isEmpty ? nil : text
     }.suffix(2)
 

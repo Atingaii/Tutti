@@ -27,7 +27,7 @@ nonisolated final class DeviceRecorder: @unchecked Sendable {
   private var failure: Failure?
 
   init() {
-    url = FileManager.default.temporaryDirectory.appendingPathComponent("Kettu recording \(UUID().uuidString).mp4")
+    url = FileManager.default.temporaryDirectory.appendingPathComponent("Tutti recording \(UUID().uuidString).mp4")
   }
 
   func append(_ image: CVImageBuffer) {

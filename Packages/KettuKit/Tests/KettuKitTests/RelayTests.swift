@@ -219,6 +219,119 @@ private func base64URLDecoded(_ text: String) -> Data? {
     for text in file.ownRelay.invalidLinks { #expect(OwnRelay.parse(text) == nil, "\(text)") }
   }
 
+  @Test func sanitizesNewlinesAndWhitespaceInRelayLinksAndKeysWithoutCrashing() throws {
+    let file = try #require(RelayVectors.file)
+    let key = file.ownRelay.accessKey
+    let pin = file.ownRelay.pin
+    let keySplit = key.index(key.startIndex, offsetBy: 12)
+    let pinSplit = pin.index(pin.startIndex, offsetBy: 14)
+
+    // Exact issue #378 reproduction structure: embedded LF inside `#key=...` from terminal wrap.
+    #expect(
+      OwnRelay.parse("https://server.relay-example.ts.net:8443#key=example_key\n_newline")
+        == .init(url: "https://server.relay-example.ts.net:8443", key: "example_key_newline"))
+    #expect(
+      OwnRelay.parse("https://server.relay-example.ts.net:8443#key=example_key\r\n_newline")
+        == .init(url: "https://server.relay-example.ts.net:8443", key: "example_key_newline"))
+    #expect(
+      OwnRelay.parse("https://server.relay-example.ts.net:8443#key=example_key\r_newline")
+        == .init(url: "https://server.relay-example.ts.net:8443", key: "example_key_newline"))
+    #expect(
+      OwnRelay.parse("  https://server.relay-example.ts.net:8443#key=example_\n  key\r\n\t _newline \n")
+        == .init(url: "https://server.relay-example.ts.net:8443", key: "example_key_newline"))
+    #expect(
+      OwnRelay.parse("https://server.relay-example.ts.net:8443#key=example_key _newline")
+        == .init(url: "https://server.relay-example.ts.net:8443", key: "example_key_newline"))
+    #expect(
+      OwnRelay.parse("https://server.relay-example.ts.net:8443#key=example_key\u{2028}_newline")
+        == .init(url: "https://server.relay-example.ts.net:8443", key: "example_key_newline"))
+
+    // Line wraps in host, before `#`, and inside `&pin=...` also parse cleanly.
+    #expect(
+      OwnRelay.parse("https://server.relay-\nexample.ts.net:8443#key=example_key\n_newline")
+        == .init(url: "https://server.relay-example.ts.net:8443", key: "example_key_newline"))
+    #expect(
+      OwnRelay.parse("https://server.relay-example.ts.net:8443\r\n#key=example_key\r\n_newline")
+        == .init(url: "https://server.relay-example.ts.net:8443", key: "example_key_newline"))
+    #expect(
+      OwnRelay.parse(
+        "https://203.0.113.7:7443/#key=\(key[..<keySplit])\n\(key[keySplit...])&\r\npin=\(pin[..<pinSplit])\n\(pin[pinSplit...])"
+      ) == .init(url: "https://203.0.113.7:7443", key: key, pin: pin))
+
+    // Valid percent-encoded printable ASCII in key decodes normally; empty fragment keeps nil key/pin.
+    #expect(
+      OwnRelay.parse("https://relay.example.com#key=krk_foo%2Bbar%3Dbaz%251234")
+        == .init(url: "https://relay.example.com", key: "krk_foo+bar=baz%1234"))
+    #expect(OwnRelay.parse("https://relay.example.com#") == .init(url: "https://relay.example.com"))
+    #expect(OwnRelay.parse("https://relay.example.com#\n") == .init(url: "https://relay.example.com"))
+
+    // Direct access-key sanitization strips whitespace/newlines while keeping `isAccessKey` strict.
+    #expect(OwnRelay.sanitizeAccessKey("  example_key\r\n\t _newline  ") == "example_key_newline")
+    #expect(OwnRelay.isAccessKey("example_key_newline"))
+    #expect(!OwnRelay.isAccessKey("example_key\n_newline"))
+    #expect(!OwnRelay.isAccessKey("example_key _newline"))
+  }
+
+  @Test func rejectsMalformedFragmentsAndKeysGracefullyWithoutCrashing() throws {
+    let file = try #require(RelayVectors.file)
+    let key = file.ownRelay.accessKey
+
+    // Malformed keys, invalid percent escapes, non-ASCII, control chars, and overlong keys must never throw/crash.
+    let invalidKeyLinks = [
+      "https://server.relay-example.ts.net:8443#key=",
+      "https://server.relay-example.ts.net:8443#key=\n",
+      "https://server.relay-example.ts.net:8443#key=   \r\n\t  ",
+      "https://server.relay-example.ts.net:8443#key=short\n_bad",
+      "https://server.relay-example.ts.net:8443#key=example_key%ZZ_newline",
+      "https://server.relay-example.ts.net:8443#key=example_key_1234%2",
+      "https://server.relay-example.ts.net:8443#key=example_key_1234%",
+      "https://server.relay-example.ts.net:8443#key=example_key%0A_newline",
+      "https://server.relay-example.ts.net:8443#key=example_key%20_newline",
+      "https://server.relay-example.ts.net:8443#key=example_key\u{0000}_newline",
+      "https://server.relay-example.ts.net:8443#key=example_key\u{0007}_newline",
+      "https://server.relay-example.ts.net:8443#key=中文密钥测试1234567890",
+      "https://server.relay-example.ts.net:8443#key=example_key_🔑_123456",
+      "https://server.relay-example.ts.net:8443#key=\(String(repeating: "a", count: 513))",
+    ]
+    for link in invalidKeyLinks {
+      #expect(OwnRelay.parseLink(link) == .failure(.invalidKey), "\(link)")
+      #expect(OwnRelay.parse(link) == nil, "\(link)")
+    }
+
+    // Malformed pins return `.invalidPin` without crashing.
+    for link in [
+      "https://203.0.113.7:7443#key=\(key)&pin=",
+      "https://203.0.113.7:7443#key=\(key)&pin=bad%ZZpin",
+      "https://203.0.113.7:7443#key=\(key)&pin=short\npin",
+      "https://203.0.113.7:7443#key=\(key)&pin=中文指纹",
+    ] {
+      #expect(OwnRelay.parseLink(link) == .failure(.invalidPin), "\(link)")
+      #expect(OwnRelay.parse(link) == nil, "\(link)")
+    }
+
+    // Intra-line prose after address or malformed fragment parameter names return `.invalidAddress`.
+    for link in [
+      "",
+      "   \r\n\t ",
+      "https://relay.example.com extra text",
+      "https://relay.example.com extra#key=\(key)",
+      "https://relay.example.com#%ZZ=value",
+      "https://relay.example.com#key=\(key)&other=%ZZ",
+    ] {
+      #expect(OwnRelay.parseLink(link) == .failure(.invalidAddress), "\(link)")
+      #expect(OwnRelay.parse(link) == nil, "\(link)")
+    }
+
+    // Characters rejected by `URLComponents.percentEncodedQuery` (`#`, `<`, `>`, `{`, `}`, `|`, `\`, `^`, `` ` ``)
+    // must never trigger an NSInvalidArgumentException.
+    #expect(
+      OwnRelay.parse("https://relay.example.com#key=krk_valid#12345678")
+        == .init(url: "https://relay.example.com", key: "krk_valid#12345678"))
+    #expect(
+      OwnRelay.parse("https://relay.example.com#key=krk_valid<>{}|\\^`123")
+        == .init(url: "https://relay.example.com", key: "krk_valid<>{}|\\^`123"))
+  }
+
   @Test func refusesAddressesTheHostRefuses() {
     #expect(OwnRelay.problem("https://relay.example.com") == nil)
     #expect(OwnRelay.problem("http://127.0.0.1:7080") == nil)
@@ -865,7 +978,8 @@ private struct MoveSetup: Sendable {
     listening: Bool = true, standby: Bool = false, timing: RemoteChannel.Timing = fastTiming
   ) async throws -> MoveSetup {
     let setup = await RelaySetup(addresses: [loopback])
-    setup.relays.latency.withLock { $0 = .milliseconds(100) }
+    // Slow enough that the direct path still wins when the machine stalls for over 100 ms.
+    setup.relays.latency.withLock { $0 = .milliseconds(200) }
     await setup.base.host.useRelay(setup.hostRelay)
     await setup.base.host.listen(at: listening ? [loopback] : [])
     await setup.base.host.speak(3)
@@ -885,7 +999,10 @@ private struct MoveSetup: Sendable {
 
 @Suite struct DirectMoves {
   @Test func movesTheSessionToADirectConnectionAndBackToTheRelayWhenItDrops() async throws {
-    let t = try await MoveSetup.onTheRelay()
+    var timing = fastTiming
+    // However long the way back to the relay takes, the host does not count as offline meanwhile.
+    timing.reconnecting = patience
+    let t = try await MoveSetup.onTheRelay(timing: timing)
     // A request the host read and answered, its answer still on its way when the device moves.
     await t.host.mute(true)
     let pending = Task { try await t.channel.request("echo", "kept") }
@@ -1442,6 +1559,33 @@ private struct MoveSetup: Sendable {
     await setup.base.host.drop()
     try await recorder.until { $0.reaches.last == .relay(origin: mainRelay, region: nil, own: false) }
     #expect(setup.relays.opened.dropFirst(openedBeforeDrop).first?.host() == URL(string: mainRelay)?.host())
+    await channel.stop()
+  }
+
+  @Test func reconnectClosesStandbyInsteadOfResumingSilently() async throws {
+    let setup = await RelaySetup(addresses: [MoveSetup.loopback])
+    setup.relays.latency.withLock { $0 = .milliseconds(30) }
+    await setup.base.host.useRelay(setup.hostRelay)
+    await setup.base.host.listen(at: [MoveSetup.loopback])
+    await setup.base.host.speak(3)
+    await setup.base.host.offer(features: [standbyFeature])
+
+    let channel = setup.channel()
+    let recorder = Recorder(channel.messages())
+    try await recorder.until { $0.states.last == .connected }
+    #expect(recorder.reaches.last == .direct(MoveSetup.loopback))
+    try await waitFor { await channel.hasStandby }
+    let standbySocket = try #require(setup.relays.sockets.first)
+
+    // Explicit `reconnect()` must close the standby and establish a brand-new non-resumed session
+    // instead of silently promoting the standby while keeping `.connected`.
+    await channel.reconnect()
+    try await waitFor { standbySocket.isClosed }
+    try await recorder.until { $0.states.count == 4 }
+    #expect(recorder.states == [.connecting, .connected, .reconnecting, .connected])
+    #expect(recorder.resumes == 0)
+    #expect(await setup.base.host.promotes.isEmpty)
+    #expect(try await channel.request("echo", "fresh-after-standby") == "fresh-after-standby")
     await channel.stop()
   }
 }

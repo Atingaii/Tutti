@@ -192,9 +192,8 @@ final class RelayRegionStatus {
   }
 }
 
-/// Settings › Connection: official Kettu relay toggle with isolation note when off, collapsed
-/// official relay region selector opening a pure-official picker sheet, connected computer route
-/// summary, and end-to-end encryption details.
+/// The relay on this device: Kettu's own with its region, relays of the user's, the way each computer
+/// is reached now, and what a relay can see.
 struct ConnectionView: View {
   @Environment(AppModel.self) private var app
   @State private var showingRegionPicker = false
@@ -222,45 +221,23 @@ struct ConnectionView: View {
     Form {
       Section {
         if signedIn {
-          Toggle(isOn: Binding(get: { app.account.relayOn }, set: { app.setRelay($0) })) {
-            TwoLineLabel(
-              title: Text("Use official Tutti relay"),
-              note: officialToggleNote(use: use),
-              icon: .relay)
-          }
-          Button {
+          SetSwitch(
+            Text("Use official Tutti relay"), note: officialToggleNote(use: use), lead: .icon(.relay),
+            on: Binding(get: { app.account.relayOn }, set: { app.setRelay($0) }))
+          SetAction {
             showingRegionPicker = true
-          } label: {
-            HStack(spacing: 10) {
-              TwoLineLabel(
-                title: Text("Official relay region"),
-                note: Text(verbatim: officialPreferenceSummary(use: use)),
-                icon: .globe
-              )
-              .foregroundStyle(Palette.ink)
-              Spacer(minLength: 8)
-              HStack(spacing: 4) {
-                Text("Choose")
-                Image(icon: .chevronRight).font(Typography.icon(13, .semibold))
-              }
-              .font(Typography.scaled(14, relativeTo: .subheadline))
-              .foregroundStyle(Palette.ink3)
-              .fixedSize()
-            }
-            .contentShape(Rectangle())
+          } row: {
+            SetRow(
+              Text("Official relay region"), note: Text(verbatim: officialPreferenceSummary(use: use)),
+              lead: .icon(.globe)
+            ) {}
           }
-          .buttonStyle(.plain)
-          .opacity(showOfficialNodes ? 1 : 0.45)
           .disabled(!showOfficialNodes)
         } else {
-          LabeledContent {
-            Text("Needs an account")
-          } label: {
-            TwoLineLabel(
-              title: Text("Official Tutti relay"),
-              note: Text("Reach computers without your own relay and enable one-tap discovery"),
-              icon: .relay)
-          }
+          SetRow(
+            Text("Official Tutti relay"),
+            note: Text("Reach computers without your own relay and enable one-tap discovery"), lead: .icon(.relay),
+            value: Text("Needs an account"))
         }
       } header: {
         Text("Official relay")
@@ -273,7 +250,7 @@ struct ConnectionView: View {
               )
             } else {
               Text(
-                "The official Kettu relay needs a Kettu account. Without one this \(device) reaches your computers on your local network or VPN only."
+                "The official Tutti relay needs a Tutti account. Without one this \(device) reaches your computers on your local network or VPN only."
               )
             }
           }
@@ -340,7 +317,7 @@ struct ConnectionView: View {
         }
       }
     }
-    .formPage(Text("Connection"))
+    .formPage(Text("Relay"), subtitle: Text("On this \(device)"))
     .refreshable {
       await app.refreshRelaySpeeds()
     }
@@ -350,9 +327,7 @@ struct ConnectionView: View {
         app.setPreferredRelay(.automatic)
       }
     }
-    .sheet(isPresented: $showingRegionPicker) {
-      OfficialRelayRegionSheet(use: use)
-    }
+    .drawer(isPresented: $showingRegionPicker) { OfficialRelayRegionDrawer(use: use) }
     .confirmationDialog(
       Text("Remove saved relay?"),
       isPresented: $confirmingClearOwnRelay,
@@ -425,30 +400,18 @@ struct ConnectionView: View {
   /// One computer's live route summary row, linking to its detail page for per-host preferences.
   private func computerRouteRow(_ host: HostModel) -> some View {
     let summary = hostRouteSummary(host)
-    return NavigationLink(value: AppRoute.host(host.id)) {
-      HStack(spacing: 12) {
-        MarkTile(size: .small) { HostIcon(host.info, size: 16, relativeTo: .callout) }
-          .opacity(host.signal == .offline ? 0.5 : 1)
-        VStack(alignment: .leading, spacing: 1) {
-          Text(verbatim: host.displayName)
-            .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
-            .foregroundStyle(Palette.ink)
-            .lineLimit(1)
-            .truncationMode(.middle)
-          Text(verbatim: summary.detail)
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-            .lineLimit(1)
-        }
-        Spacer(minLength: 8)
+    return SetLink(.host(host.id)) {
+      SetRow(
+        Text(verbatim: host.displayName), note: summary.detail.map { Text(verbatim: $0) },
+        lead: .view(HostIcon(host.info, size: 20, relativeTo: .callout).opacity(host.signal == .offline ? 0.5 : 1))
+      ) {
         Pill(summary.pillText, tone: summary.pillTone)
       }
-      .padding(.vertical, 1)
     }
     .accessibilityElement(children: .combine)
   }
 
-  private func hostRouteSummary(_ host: HostModel) -> (detail: String, pillText: Text, pillTone: Tone) {
+  private func hostRouteSummary(_ host: HostModel) -> (detail: String?, pillText: Text, pillTone: Tone) {
     let officialPaused =
       app.account.isSignedIn && !app.account.relayOn && host.usesKettuRelay && host.ownRelayEndpoints.isEmpty
     switch host.state {
@@ -456,7 +419,7 @@ struct ConnectionView: View {
       let active = host.activeRouteInfo
       switch active.kind {
       case .direct:
-        return (String(localized: "Local network"), Text("Local network"), .ok)
+        return (nil, Text("Local network"), .ok)
       case .ownRelay(let origin, let label, _):
         let detail =
           active.isFailover
@@ -474,7 +437,7 @@ struct ConnectionView: View {
           let tone: Tone = active.isFailover ? .warn : ((regions.roundTripMs(origin) ?? Int.max) < 80 ? .ok : .fox)
           return (detail, Text(verbatim: rtt), tone)
         }
-        return (detail, Text("Pro"), active.isFailover ? .warn : .fox)
+        return (detail, Text("Official"), active.isFailover ? .warn : .fox)
       case .communityRelay(let origin, let region, let regionNames):
         let label = regions.regionLabel(origin, main: main, fallbackRegion: region, fallbackNames: regionNames)
         let base = label.map { String(localized: "Community pool · \($0)") } ?? String(localized: "Community pool")
@@ -492,7 +455,7 @@ struct ConnectionView: View {
         }
         return (detail, Text("Main"), active.isFailover ? .warn : .neutral)
       case .disconnected:
-        return (String(localized: "Online"), Text("Online"), .ok)
+        return (nil, Text("Online"), .ok)
       }
     case .connecting, .reconnecting:
       return (host.statusLabel, Text("Connecting"), .blue)
@@ -500,7 +463,7 @@ struct ConnectionView: View {
       if officialPaused {
         return (String(localized: "Official relay off (direct only)"), Text("Paused"), .neutral)
       }
-      return (host.notice ?? String(localized: "Offline"), Text("Offline"), .neutral)
+      return (host.notice, Text("Offline"), .neutral)
     }
   }
 
@@ -525,13 +488,11 @@ struct ConnectionView: View {
   }
 }
 
-/// Pure-official relay region picker sheet: strictly lists "Automatic" and localized official
-/// Kettu relay regions with round-trip latencies and speed testing; never mixes in own relays or
-/// displays raw official hostnames/IPs.
-private struct OfficialRelayRegionSheet: View {
+/// The official relay's regions with their round trips, the fastest by itself or one picked. A
+/// self-hosted relay is a computer's own setting and never shows here.
+private struct OfficialRelayRegionDrawer: View {
   let use: RelayUse
   @Environment(AppModel.self) private var app
-  @Environment(\.dismiss) private var dismiss
   @State private var measuring = false
 
   private var main: String { app.account.services.relay }
@@ -545,169 +506,93 @@ private struct OfficialRelayRegionSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
+    let grouped = groupedRegionOrigins()
+    let paid = app.account.hasOfficialRelayEntitlement
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("Relay region")) {
+        Button {
+          guard !measuring else { return }
+          measuring = true
+          Task {
+            await app.refreshRelaySpeeds()
+            measuring = false
+          }
+        } label: {
+          HStack(spacing: 6) {
+            if measuring { ProgressView().controlSize(.mini) }
+            Text(measuring ? "Testing…" : "Test")
+          }
+        }
+        .buttonStyle(.secondary(.small))
+        .disabled(measuring)
+        .accessibilityLabel("Test speeds")
+      }
       Form {
         Section {
-          automaticRow(isSelected: currentSelection == .automatic)
-        } footer: {
-          FormFootnoteMark {
-            Text(
-              "Only localized Tutti cloud regions are shown here. Self-hosted relays are configured per computer or under self-hosted discovery."
-            )
+          SetAction(chevron: false) {
+            app.setPreferredRelay(.automatic)
+          } row: {
+            SetRow(Text("Automatic"), note: Text("Picks the fastest official region")) {
+              SetRadio(on: currentSelection == .automatic)
+            }
           }
+          .accessibilityAddTraits(currentSelection == .automatic ? .isSelected : [])
         }
-
-        let grouped = groupedRegionOrigins()
         if !grouped.official.isEmpty {
           Section {
-            ForEach(grouped.official, id: \.self) { origin in
-              let regionId = regions.regionId(for: origin, main: main)
-              officialRegionRow(
-                origin: origin,
-                regionId: regionId,
-                inUse: use.kettuOrigins.contains(origin),
-                isSelected: regionId.map { currentSelection == .official(id: $0) } ?? false,
-                locked: !app.account.hasOfficialRelayEntitlement)
-            }
+            ForEach(grouped.official, id: \.self) { region($0, locked: !paid) }
           } header: {
-            HStack(spacing: 6) {
-              Text("Official Relay")
-              Pill("Pro", tone: .fox)
-            }
+            Text("Official relay")
           } footer: {
             FormFootnoteMark {
-              if !app.account.hasOfficialRelayEntitlement {
-                Text("Requires Tutti Pro. Supports Remote Desktop video streaming.")
-              } else {
+              if paid {
                 Text("Dedicated low-latency nodes that also support Remote Desktop.")
+              } else {
+                Text("Supports Remote Desktop. Unlock it with points or by sponsoring a quality server.")
               }
             }
           }
         }
-
         if !grouped.community.isEmpty {
           Section {
-            ForEach(grouped.community, id: \.self) { origin in
-              let regionId = regions.regionId(for: origin, main: main)
-              officialRegionRow(
-                origin: origin,
-                regionId: regionId,
-                inUse: use.kettuOrigins.contains(origin),
-                isSelected: regionId.map { currentSelection == .official(id: $0) } ?? false,
-                locked: false)
-            }
+            ForEach(grouped.community, id: \.self) { region($0, locked: false) }
           } header: {
-            HStack(spacing: 6) {
-              Text("Community Sponsored Pool")
-              Pill("Free", tone: .ok)
-            }
+            Text("Community pool")
           }
         }
       }
-      .formPage(Text("Cloud relay regions"), density: .compact)
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button {
-            guard !measuring else { return }
-            measuring = true
-            Task {
-              await app.refreshRelaySpeeds()
-              measuring = false
-            }
-          } label: {
-            HStack(spacing: 6) {
-              if measuring {
-                DotMatrix(phase: .fetch, size: 13, tint: Palette.primaryInk)
-                Text("Testing…")
-              } else {
-                Image(icon: .refresh).font(Typography.icon(15))
-                Text("Test speeds")
-              }
-            }
-            .font(Typography.scaled(14.5, .medium, relativeTo: .subheadline))
-            .foregroundStyle(Palette.primaryInk)
-          }
-          .disabled(measuring)
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { dismiss() }
-        }
-      }
+      .deskForm()
     }
-    .presentationDetents([.medium, .large])
-    .kettuSheet(desk: true)
+    .drawerHeight(.half(480, tall: 720))
   }
 
-  private func automaticRow(isSelected: Bool) -> some View {
-    Button {
-      app.setPreferredRelay(.automatic)
-    } label: {
-      HStack(spacing: 12) {
-        radioIcon(selected: isSelected)
-        VStack(alignment: .leading, spacing: 1) {
-          Text("Automatic").foregroundStyle(Palette.ink)
-          Text("Picks the fastest official region")
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-            .lineLimit(1)
-        }
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-        Spacer(minLength: 8)
-        Pill("Recommended", tone: .blue)
-      }
-      .contentShape(Rectangle())
-    }
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
-  }
-
-  private func officialRegionRow(
-    origin: String, regionId: String?, inUse: Bool, isSelected: Bool, locked: Bool
-  ) -> some View {
-    let rttText = regions.roundTrip(origin)
-    let rttMs = regions.roundTripMs(origin)
-    let fallback = RelayRegionStatus.reachFallback(for: origin, in: app.hosts)
-    let label = regions.name(origin, main: main, fallbackRegion: fallback.region, fallbackNames: fallback.names)
-    return Button {
-      guard let regionId, !locked else { return }
-      app.setPreferredRelay(.official(id: regionId))
-    } label: {
-      HStack(spacing: 12) {
-        if locked {
-          Image(icon: .lock)
-            .font(Typography.icon(15))
-            .foregroundStyle(Palette.ink3)
-            .frame(width: 22)
-        } else {
-          radioIcon(selected: isSelected)
-        }
-        HStack(spacing: 7) {
-          Text(verbatim: label)
-            .foregroundStyle(locked ? Palette.ink3 : Palette.ink)
-            .lineLimit(1)
-          if inUse {
-            ConnectionMark(signal: .online, size: 7)
+  private func region(_ origin: String, locked: Bool) -> some View {
+    let id = regions.regionId(for: origin, main: main)
+    let on = id.map { currentSelection == .official(id: $0) } ?? false
+    let inUse = use.kettuOrigins.contains(origin)
+    let known = RelayRegionStatus.reachFallback(for: origin, in: app.hosts)
+    let name = regions.name(origin, main: main, fallbackRegion: known.region, fallbackNames: known.names)
+    return SetAction(chevron: false) {
+      guard let id, !locked else { return }
+      app.setPreferredRelay(.official(id: id))
+    } row: {
+      SetRow(Text(verbatim: name), tag: inUse ? Text("In use") : nil) {
+        HStack(spacing: 10) {
+          if let time = regions.roundTrip(origin) {
+            Text(verbatim: time).monospacedDigit()
+              .foregroundStyle((regions.roundTripMs(origin) ?? .max) < 80 ? Palette.ok : Palette.ink2)
+          }
+          if locked {
+            Image(icon: .lock).font(Typography.icon(16)).foregroundStyle(Palette.faint)
+          } else {
+            SetRadio(on: on)
           }
         }
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-        Spacer(minLength: 8)
-        if let rttText {
-          Pill(Text(verbatim: rttText), tone: (rttMs ?? Int.max) < 80 ? .ok : .neutral)
-        } else if inUse {
-          Pill("In use", tone: .ok)
-        }
       }
-      .contentShape(Rectangle())
     }
-    .disabled(regionId == nil || locked)
+    .disabled(id == nil || locked)
     .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(isSelected ? .isSelected : [])
-  }
-
-  private func radioIcon(selected: Bool) -> some View {
-    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-      .font(Typography.icon(18, selected ? .semibold : .regular))
-      .foregroundStyle(selected ? Palette.control : Palette.ink3)
-      .frame(width: 22)
+    .accessibilityAddTraits(on ? .isSelected : [])
   }
 
   /// Active cloud regions split into Official Relay (Pro) and Community Sponsored Pool, ordered by latency.
@@ -745,7 +630,7 @@ extension RelayUse {
   }
 }
 
-/// 连接设置页的自建中继免账号发现配置与管理区块（拆分为独立子视图以保持视图层级扁平）。
+/// The relays of the user's own that this device searches for computers, without an account.
 private struct SelfHostedRelayDiscoverySection: View {
   @Environment(AppModel.self) private var app
   let onRemove: () -> Void
@@ -753,50 +638,26 @@ private struct SelfHostedRelayDiscoverySection: View {
   var body: some View {
     let saved = app.ownRelayDiscoveries
     Section {
+      ForEach(saved) { summary in
+        SetLink(.ownRelayDiscovery) {
+          SetRow(
+            Text(verbatim: summary.displayName), note: Text(verbatim: detailLine(for: summary)), lead: .icon(.relay)
+          ) {}
+        }
+      }
+      SetLink(.ownRelayDiscovery) {
+        SetRow(
+          saved.isEmpty ? Text("Your own relay") : Text("Manage self-hosted relays"),
+          note: saved.isEmpty ? Text("Find computers on your own relays without a Tutti account") : nil,
+          lead: .icon(saved.isEmpty ? .relay : .settings)
+        ) {}
+      }
       if !saved.isEmpty {
-        ForEach(saved) { summary in
-          NavigationLink(value: AppRoute.ownRelayDiscovery) {
-            TwoLineLabel(
-              title: Text(verbatim: summary.displayName),
-              note: Text(verbatim: detailLine(for: summary)),
-              icon: .relay
-            )
-          }
-        }
-        NavigationLink(value: AppRoute.ownRelayDiscovery) {
-          Label("Manage self-hosted relays", image: .settings)
-            .foregroundStyle(Palette.primaryInk)
-        }
-        .labelStyle(TintedLabelStyle())
-        Button(role: .destructive, action: onRemove) {
-          Label(
-            saved.count > 1 ? "Remove all saved relays" : "Remove saved relay",
-            image: .trash
-          )
-          .foregroundStyle(Palette.dangerStrong)
-        }
-      } else {
-        NavigationLink(value: AppRoute.ownRelayDiscovery) {
-          HStack(spacing: 10) {
-            TwoLineLabel(
-              title: Text("Self-hosted relay discovery"),
-              note: Text("Find computers on your own relays without a Tutti account"),
-              icon: .relay
-            )
-            Spacer(minLength: 8)
-            Text("Configure")
-              .font(Typography.scaled(14, relativeTo: .subheadline))
-              .foregroundStyle(Palette.ink3)
-              .fixedSize()
-          }
-        }
+        SetDanger(
+          title: saved.count > 1 ? Text("Remove all saved relays") : Text("Remove saved relay"), action: onRemove)
       }
     } header: {
-      if saved.isEmpty {
-        Text("Self-hosted relay discovery")
-      } else {
-        CountedHeader(title: Text("Self-hosted relay discovery"), count: saved.count)
-      }
+      SetHead(Text("Self-hosted relays"), count: saved.isEmpty ? nil : saved.count)
     } footer: {
       FormFootnoteMark {
         Text(

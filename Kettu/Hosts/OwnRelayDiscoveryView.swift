@@ -136,16 +136,14 @@ struct OwnRelayDiscoveryView: View {
         }
       }
     }
-    .sheet(item: $pairing, onDismiss: { Task { await loadHosts() } }) { host in
+    .drawer(item: $pairing) { host in
       AccountPairSheet(host: host) { failure in
         if let failure {
           notAdded = AccountPairingAlert(name: host.name, failure: failure, ownRelayOrigin: host.ownRelayOrigin)
         }
       }
-      .presentationDetents([.height(420), .large])
-      .presentationDragIndicator(.visible)
-      .presentationBackground(Palette.card)
     }
+    .onChange(of: pairing == nil) { _, closed in if closed { Task { await loadHosts() } } }
     .sheet(item: $group, onDismiss: { Task { await loadHosts() } }) { model in
       GroupPairSheet(model: model)
     }
@@ -235,24 +233,20 @@ struct OwnRelayDiscoveryView: View {
         }
       }
       Spacer(minLength: 4)
-      Menu {
-        Button {
-          editor = .edit(summary)
-        } label: {
-          Label("Edit relay or key…", image: .key)
-        }
-        Divider()
-        Button(role: .destructive) {
-          removingSummary = summary
-        } label: {
-          Label("Remove saved relay", image: .trash)
-        }
-      } label: {
+      PopButton(items: {
+        [
+          .row(String(localized: "Edit relay or key…"), icon: .key) { editor = .edit(summary) },
+          .line,
+          .row(String(localized: "Remove saved relay"), icon: .trash, danger: true) { removingSummary = summary },
+        ]
+      }) {
         Image(icon: .more)
-          .font(Typography.icon(16))
+          .font(Typography.icon(18))
           .foregroundStyle(Palette.ink3)
-          .frame(width: 28, height: 28)
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
       }
+      .buttonStyle(.plain)
       .accessibilityLabel(Text("More options"))
     }
     .padding(.vertical, 2)
@@ -423,13 +417,14 @@ private struct OwnRelayDiscoveryConfigForm: View {
     guard let link = OwnRelay.parse(address), OwnRelay.problem(link.url) == nil else { return false }
     let trimmedAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
     if !trimmedAlias.isEmpty && Relay.normalizedOwnRelayName(trimmedAlias) == nil { return false }
-    let resolvedKey = key.isEmpty ? link.key : key
+    let cleanedKey = OwnRelay.sanitizeAccessKey(key)
+    let resolvedKey = cleanedKey.isEmpty ? link.key : cleanedKey
     if existing != nil && resolvedKey == nil { return true }
     return resolvedKey.map(OwnRelay.isAccessKey) ?? false
   }
 
   private var activePin: String? {
-    guard let origin = Relay.origin(of: address) else { return nil }
+    guard let origin = OwnRelay.parse(address)?.url else { return nil }
     return pinFor == origin ? pin : nil
   }
 
@@ -455,8 +450,7 @@ private struct OwnRelayDiscoveryConfigForm: View {
       .autocorrectionDisabled()
       .focused($focused, equals: .address)
       .onChange(of: address) { old, text in
-        errorMessage = nil
-        if text.contains("#") || text.count > old.count + 1 { split(text) }
+        handleAddressChange(old: old, new: text)
       }
 
       Button {
@@ -496,7 +490,9 @@ private struct OwnRelayDiscoveryConfigForm: View {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .focused($focused, equals: .key)
-        .onChange(of: key) { _, _ in errorMessage = nil }
+        .onChange(of: key) { old, text in
+          handleKeyChange(old: old, new: text)
+        }
 
         Button {
           showsKey.toggle()
@@ -559,12 +555,48 @@ private struct OwnRelayDiscoveryConfigForm: View {
     existing != nil ? Text("Leave blank to keep saved key") : Text(verbatim: "krk_…")
   }
 
-  private func split(_ text: String) {
-    guard let link = OwnRelay.parse(text), link.key != nil || link.pin != nil else { return }
-    address = link.url
-    if let parsedKey = link.key { key = parsedKey }
-    pin = link.pin
-    pinFor = link.url
+  private func handleAddressChange(old: String, new text: String) {
+    let pasted = text.count > old.count + 1
+    let hasNewline = text.contains(where: \.isNewline)
+    guard text.contains("#") || hasNewline || pasted else {
+      let currentProblem = OwnRelay.parse(text).flatMap { OwnRelay.problem($0.url) }.map(Self.addressProblemMessage)
+      if OwnRelay.parse(old)?.url != text && errorMessage != currentProblem { errorMessage = nil }
+      return
+    }
+    switch OwnRelay.parseLink(text) {
+    case .success(let link):
+      let problem = OwnRelay.problem(link.url)
+      if link.key != nil || link.pin != nil || hasNewline {
+        if address != link.url { address = link.url }
+        if let parsedKey = link.key { key = parsedKey }
+        if link.key != nil || link.pin != nil {
+          pin = link.pin
+          pinFor = link.url
+        }
+      }
+      errorMessage = problem.map(Self.addressProblemMessage)
+    case .failure(let error):
+      errorMessage = pasted ? Self.parseErrorMessage(error) : nil
+    }
+  }
+
+  private func handleKeyChange(old: String, new text: String) {
+    let cleaned = OwnRelay.sanitizeAccessKey(text)
+    let pasted = text.count > old.count + 1
+    if cleaned != text {
+      key = cleaned
+    }
+    if cleaned.isEmpty || OwnRelay.isAccessKey(cleaned) {
+      if let parsed = OwnRelay.parse(address), let addressProblem = OwnRelay.problem(parsed.url) {
+        errorMessage = Self.addressProblemMessage(addressProblem)
+      } else {
+        errorMessage = nil
+      }
+    } else if pasted {
+      errorMessage = String(localized: "Enter the access key the relay printed.")
+    } else if cleaned == text, OwnRelay.sanitizeAccessKey(old) != cleaned {
+      errorMessage = nil
+    }
   }
 
   private func pasteFromClipboard() {
@@ -573,20 +605,28 @@ private struct OwnRelayDiscoveryConfigForm: View {
       errorMessage = String(localized: "Nothing to paste from the clipboard.")
       return
     }
-    guard let link = OwnRelay.parse(text) else {
-      errorMessage = String(localized: "Not a relay address. Use https:// and the relay's name or IP address.")
-      return
+    switch OwnRelay.parseLink(text) {
+    case .success(let link):
+      address = link.url
+      if let parsedKey = link.key { key = parsedKey }
+      pin = link.pin
+      pinFor = link.url
+      if let problem = OwnRelay.problem(link.url) {
+        errorMessage = Self.addressProblemMessage(problem)
+      }
+    case .failure(let error):
+      errorMessage = Self.parseErrorMessage(error)
     }
-    address = link.url
-    if let parsedKey = link.key { key = parsedKey }
-    pin = link.pin
-    pinFor = link.url
   }
 
   private func save() {
     errorMessage = nil
-    guard let parsed = OwnRelay.parse(address) else {
-      errorMessage = String(localized: "Not a relay address. Use https:// and the relay's name or IP address.")
+    let parsed: OwnRelay.Link
+    switch OwnRelay.parseLink(address) {
+    case .success(let link):
+      parsed = link
+    case .failure(let error):
+      errorMessage = Self.parseErrorMessage(error)
       return
     }
     if let problem = OwnRelay.problem(parsed.url) {
@@ -599,8 +639,8 @@ private struct OwnRelayDiscoveryConfigForm: View {
       errorMessage = String(localized: "Display name must be 1–64 characters with no control characters.")
       return
     }
-    let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-    let resolvedKey: String? = trimmedKey.isEmpty ? parsed.key : trimmedKey
+    let cleanedKey = OwnRelay.sanitizeAccessKey(key)
+    let resolvedKey: String? = cleanedKey.isEmpty ? parsed.key : cleanedKey
     if existing == nil {
       guard let resolvedKey, OwnRelay.isAccessKey(resolvedKey) else {
         errorMessage = String(localized: "Enter the access key the relay printed.")
@@ -627,6 +667,17 @@ private struct OwnRelayDiscoveryConfigForm: View {
     }
   }
 
+  private static func parseErrorMessage(_ error: OwnRelay.ParseError) -> String {
+    switch error {
+    case .invalidAddress:
+      String(localized: "Not a relay address. Use https:// and the relay's name or IP address.")
+    case .invalidKey:
+      String(localized: "Enter the access key the relay printed.")
+    case .invalidPin:
+      String(localized: "Invalid certificate pin. Paste the full link the relay printed.")
+    }
+  }
+
   private static func addressProblemMessage(_ problem: OwnRelay.AddressProblem) -> String {
     switch problem {
     case .address:
@@ -647,118 +698,6 @@ private struct OwnRelayDiscoveryConfigForm: View {
     case .limitReached: String(localized: "You can save up to 8 self-hosted relays on this device.")
     case .notFound: String(localized: "This saved relay no longer exists.")
     case .invalidName: String(localized: "Display name must be 1–64 characters with no control characters.")
-    }
-  }
-}
-
-/// Home (`HostsView`) discovery section aggregating online unpaired computers across all saved
-/// self-hosted relays without requiring a Kettu account.
-struct OwnRelayHomeDiscoverySection: View {
-  let summaries: [OwnRelayDiscoverySummary]
-  let result: OwnRelayHosts?
-  let loading: Bool
-  let onRefresh: () -> Void
-  let onManage: () -> Void
-  let onConnect: (AccountHost) -> Void
-  let onConnectAll: ([AccountHost]) -> Void
-
-  private var hosts: [AccountHost] {
-    if case .listed(let listed) = result { listed } else { [] }
-  }
-
-  private var headerTitle: Text {
-    if summaries.count == 1, let only = summaries.first {
-      return Text("On \(only.displayName)")
-    }
-    return Text("On your self-hosted relays")
-  }
-
-  private var targetName: String {
-    if summaries.count == 1, let only = summaries.first {
-      return only.displayName
-    }
-    return String(localized: "your saved relays")
-  }
-
-  var body: some View {
-    Section {
-      switch result {
-      case .listed:
-        ForEach(hosts) { host in
-          AccountComputerRow(
-            computer: AccountComputer(
-              id: host.relayId, name: host.name, platform: host.platform, client: nil, state: .connect(host)),
-            waiting: false,
-            connect: { onConnect(host) },
-            answer: {}
-          )
-        }
-        if hosts.isEmpty {
-          Text("No unpaired computers online on \(targetName) right now.")
-            .foregroundStyle(Palette.ink3)
-        }
-        if hosts.count >= 2 {
-          Button {
-            onConnectAll(hosts)
-          } label: {
-            Label("Connect all \(hosts.count) with one code", image: .link)
-          }
-          .labelStyle(TintedLabelStyle())
-          .fontWeight(.medium)
-        }
-
-      case .keyRefused:
-        HStack(spacing: 10) {
-          Text("The relay refused this access key.").foregroundStyle(Palette.dangerStrong)
-          Spacer()
-          Button("Update key", action: onManage)
-            .buttonStyle(.secondary(.small))
-        }
-
-      case .unsupported:
-        Text("This self-hosted relay doesn't support discovery yet. Update kettu-relay.")
-          .foregroundStyle(Palette.ink3)
-
-      case .unreachable:
-        HStack(spacing: 10) {
-          Text("Couldn't reach \(targetName).").foregroundStyle(Palette.ink3)
-          Spacer()
-          Button("Try again", action: onRefresh).buttonStyle(.secondary(.small))
-        }
-
-      case nil:
-        HStack(spacing: 10) {
-          DotMatrix(phase: .fetch, size: 14, tint: Palette.ink3)
-          Text("Looking for computers…").foregroundStyle(Palette.ink3)
-        }
-        .font(Typography.scaled(14.5, relativeTo: .subheadline))
-      }
-    } header: {
-      HStack {
-        CountedHeader(title: headerTitle, count: hosts.count)
-        Spacer()
-        Button(action: onRefresh) {
-          HStack(spacing: 5) {
-            if loading {
-              DotMatrix(phase: .fetch, size: 12, tint: Palette.ink3)
-            } else {
-              Image(icon: .refresh).font(Typography.icon(14))
-            }
-            Text("Refresh")
-          }
-          .font(Typography.facts)
-          .foregroundStyle(Palette.ink3)
-        }
-        .buttonStyle(.plain)
-        .disabled(loading)
-        .accessibilityLabel("Refresh")
-      }
-    } footer: {
-      FormFootnoteMark {
-        Text(
-          "Connecting shows a 6-digit code on both devices. Confirm it on that computer or on another paired device."
-        )
-      }
     }
   }
 }

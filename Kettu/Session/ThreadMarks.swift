@@ -62,15 +62,17 @@ struct ThreadMarks: Equatable {
     let plain = String(text.characters)
     func mark(_ needle: String, _ color: UIColor, caseless: Bool) {
       var from = plain.startIndex
+      var attrCursor = marked.startIndex
       while let found = plain.range(
         of: needle, options: caseless ? [.caseInsensitive] : [], range: from..<plain.endIndex)
       {
-        let lower = plain.distance(from: plain.startIndex, to: found.lowerBound)
+        let skip = plain.distance(from: from, to: found.lowerBound)
         let length = plain.distance(from: found.lowerBound, to: found.upperBound)
-        let start = marked.characters.index(marked.startIndex, offsetBy: lower)
+        let start = marked.characters.index(attrCursor, offsetBy: skip)
         let end = marked.characters.index(start, offsetBy: length)
         marked[start..<end].backgroundColor = Color(uiColor: color)
         from = found.upperBound
+        attrCursor = end
       }
     }
     for word in words where word.count >= 2 { mark(word, current ? Self.found : Self.find, caseless: true) }

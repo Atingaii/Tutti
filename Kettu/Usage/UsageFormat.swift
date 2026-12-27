@@ -11,6 +11,13 @@ nonisolated enum UsageFormat {
 
   static func count(_ value: Int) -> String { count(Double(value)) }
 
+  /// `count` for tokens: in the unit this device shows them in.
+  static func tokens(_ value: Double) -> String {
+    TokenUnitStore.shared.unit.text(GeometrySafety.finite(value)) { count($0) }
+  }
+
+  static func tokens(_ value: Int) -> String { tokens(Double(value)) }
+
   /// A count in full with the locale's grouping: "1,284".
   static func whole(_ value: Double) -> String {
     let safe = GeometrySafety.finite(value)
@@ -20,13 +27,25 @@ nonisolated enum UsageFormat {
   /// US dollars, with cents under $100.
   static func usd(_ amount: Double) -> String {
     let safe = GeometrySafety.finite(amount)
-    return safe.formatted(.currency(code: "USD").precision(.fractionLength(safe < 100 ? 2 : 0)))
+    return safe.formatted(.currency(code: "USD").presentation(.narrow).precision(.fractionLength(safe < 100 ? 2 : 0)))
+  }
+
+  /// US dollars where there is little room: "$18.8K" from ten thousand on.
+  static func usdShort(_ amount: Double) -> String {
+    let safe = GeometrySafety.finite(amount)
+    guard abs(safe) >= 10_000 else {
+      return safe == safe.rounded() && safe < 100
+        ? safe.formatted(.currency(code: "USD").presentation(.narrow).precision(.fractionLength(0))) : usd(safe)
+    }
+    let sign = 0.formatted(.currency(code: "USD").presentation(.narrow).precision(.fractionLength(0))).replacing(
+      "0", with: "")
+    return sign.trimmingCharacters(in: .whitespaces) + figure(safe)
   }
 
   /// A balance in its own currency, with cents.
   static func money(_ amount: Double, _ currency: String) -> String {
     GeometrySafety.finite(amount).formatted(
-      .currency(code: currency.isEmpty ? "USD" : currency).precision(.fractionLength(2)))
+      .currency(code: currency.isEmpty ? "USD" : currency).presentation(.narrow).precision(.fractionLength(2)))
   }
 
   /// A share with at most one decimal: "84.4%".
@@ -60,6 +79,15 @@ nonisolated enum UsageFormat {
     return date.formatted(.relative(presentation: .named, unitsStyle: .wide))
   }
 
+  /// "just now", "3 min ago", "5 h ago", "2 d ago": when something was read, beside other words.
+  static func agoShort(_ at: Double, now: Date) -> String {
+    let minutes = Int(now.timeIntervalSince(date(at)) / 60)
+    if minutes < 1 { return String(localized: "just now") }
+    if minutes < 60 { return String(localized: "\(minutes) min ago") }
+    if minutes < 1440 { return String(localized: "\(minutes / 60) h ago") }
+    return String(localized: "\(minutes / 1440) d ago")
+  }
+
   /// Time left in its two largest units: "42 min", "2 hr, 40 min", "1 day, 5 hr".
   static func timeLeft(_ ms: Double) -> String {
     let seconds = max(60, GeometrySafety.nonNegativeFinite(ms) / 1000)
@@ -76,6 +104,11 @@ nonisolated enum UsageFormat {
       : date.formatted(.dateTime.year().month(.abbreviated).day())
   }
 
+  /// The weekday over the day: "Wed", "Oct 21".
+  static func dayInTwo(_ at: Double) -> String {
+    "\(date(at).formatted(.dateTime.weekday(.abbreviated)))\n\(day(at))"
+  }
+
   /// "Wed, Oct 21", with the year when it is not this one.
   static func weekdayDay(_ at: Double) -> String {
     let date = date(at)
@@ -87,14 +120,6 @@ nonisolated enum UsageFormat {
 
   static func clock(_ at: Double) -> String {
     date(at).formatted(.dateTime.hour().minute())
-  }
-
-  /// An hour of the day alone: "9 AM", "21时".
-  static func hour(_ hour: Int) -> String {
-    let day = Calendar.current.startOfDay(for: .now)
-    let normalized = ((hour % 24) + 24) % 24
-    return (Calendar.current.date(bySettingHour: normalized, minute: 0, second: 0, of: day) ?? day)
-      .formatted(.dateTime.hour())
   }
 
   /// When a window resets: the time today, the weekday and time within the week, else the date.
@@ -171,12 +196,19 @@ nonisolated enum UsageFormat {
     return days <= 6 ? date.formatted(.dateTime.weekday(.abbreviated).hour().minute()) : day(at)
   }
 
-  /// An hour of the day on a chart's axis: "6:00", or "6:00 AM" where the clock has twelve hours.
+  /// An hour of the day: "14:00", or "2 PM" where the clock counts to 12.
   static func axisHour(_ hour: Int) -> String {
     let day = Calendar.current.startOfDay(for: .now)
     let normalized = ((hour % 24) + 24) % 24
-    return (Calendar.current.date(bySettingHour: normalized, minute: 0, second: 0, of: day) ?? day)
-      .formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated)).minute(.twoDigits))
+    let date = Calendar.current.date(bySettingHour: normalized, minute: 0, second: 0, of: day) ?? day
+    return halfDays
+      ? date.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated)))
+      : date.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated)).minute(.twoDigits))
+  }
+
+  /// Whether the clock counts to 12 twice a day.
+  static var halfDays: Bool {
+    DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") == true
   }
 
   /// A figure to three digits at most, as the overview's large numbers read: "1.95M", "840K".
@@ -184,9 +216,9 @@ nonisolated enum UsageFormat {
     GeometrySafety.finite(value).formatted(.number.notation(.compactName).precision(.significantDigits(1...3)))
   }
 
-  /// An hour of the day as a span: "9:00–10:00".
-  static func hourSpan(_ hour: Int, length: Int = 1) -> String {
-    String(localized: "\(axisHour(hour))–\(axisHour(hour + length))")
+  /// `figure` for tokens: in the unit this device shows them in.
+  static func tokenFigure(_ value: Double) -> String {
+    TokenUnitStore.shared.unit.text(GeometrySafety.finite(value)) { figure($0) }
   }
 }
 
@@ -269,7 +301,13 @@ extension PlanLimit {
     case "annual": (String(localized: "Annual"), nil)
     default:
       if let scope {
-        (length == 5 * 3_600_000 ? String(localized: "5-hour") : String(localized: "7-day"), scope)
+        if length == 5 * 3_600_000 {
+          (String(localized: "5-hour"), scope)
+        } else if length == 7 * 86_400_000 {
+          (String(localized: "7-day"), scope)
+        } else {
+          (label.components(separatedBy: " · ").first ?? label, scope)
+        }
       } else {
         (label, nil)
       }
@@ -303,13 +341,18 @@ extension PlanLimit {
   }
 
   /// How long the window runs, as a card's last line names it: "5h", "7d"; a window for one model
-  /// goes by its length too.
+  /// goes by its length too, or its label prefix when untimed (avoiding recursion into `barName`).
   var lengthName: String {
-    guard model != nil, let length, length >= 3_600_000 else { return barName }
-    if length == 5 * 3_600_000 { return String(localized: "5h") }
-    if length == 7 * 86_400_000 { return String(localized: "7d") }
-    let hours = Int((length / 3_600_000).rounded())
-    return hours % 24 == 0 ? String(localized: "\(hours / 24)d") : String(localized: "\(hours)h")
+    if model != nil {
+      guard let length, length >= 3_600_000 else {
+        return label.components(separatedBy: " · ").first ?? label
+      }
+      if length == 5 * 3_600_000 { return String(localized: "5h") }
+      if length == 7 * 86_400_000 { return String(localized: "7d") }
+      let hours = Int((length / 3_600_000).rounded())
+      return hours % 24 == 0 ? String(localized: "\(hours / 24)d") : String(localized: "\(hours)h")
+    }
+    return barName
   }
 }
 

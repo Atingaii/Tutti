@@ -134,7 +134,7 @@ struct ProjectIconPickerSheet: View {
         ProjectIconMark(
           icon: draft,
           size: 22,
-          fallback: .folder(),
+          fallback: .folder(repo: liveProject.isRepository),
           defaultIconTint: Palette.iconInk,
           dynamicType: false
         )

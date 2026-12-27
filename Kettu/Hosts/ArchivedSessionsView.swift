@@ -12,7 +12,7 @@ struct ArchivedSessionsView: View {
   var noProject = false
 
   @Environment(AppModel.self) private var app
-  @Environment(\.inSplitLayout) private var inSplitLayout
+  @Environment(\.splitCanDockColumns) private var splitCanDockColumns
   @State private var projectFilter: ArchivedProjectFilter
   @State private var agentFilter: String?
   @State private var query = ""
@@ -450,6 +450,11 @@ struct ArchivedSessionsView: View {
             }
           }
           .disabled(!online)
+          Button {
+            app.copySessionID(summary.copyableID)
+          } label: {
+            Label("Copy session ID", image: .copy)
+          }
           Divider()
           Button(role: .destructive) {
             deletingOne = summary
@@ -534,7 +539,7 @@ struct ArchivedSessionsView: View {
   // MARK: - 操作与辅助
 
   private func openReadOnly(_ summary: SessionSummary) {
-    app.open(SessionRef(hostId: host.id, sessionId: summary.id), regular: inSplitLayout || app.regular)
+    app.open(SessionRef(hostId: host.id, sessionId: summary.id), regular: splitCanDockColumns)
   }
 
   private func restoreOne(_ summary: SessionSummary) {
@@ -553,7 +558,7 @@ struct ArchivedSessionsView: View {
       host.unarchive(id)
     }
     exitSelection()
-    app.toast = Toast(message: String(localized: "Restored ^[\(ids.count) session](inflect: true)")) {
+    app.toast = Toast(message: String(counted: "Restored ^[\(ids.count) session](inflect: true)")) {
       for id in ids { host.archive(id) }
     }
   }
@@ -769,6 +774,6 @@ private struct ArchivedSessionRow: View {
   private var archivedWhen: String? {
     let ms = summary.archivedAt ?? summary.updatedAt
     guard ms > 0 else { return nil }
-    return RelativeTime.short(ms)
+    return RelativeTime.short(host.clock.local(ms))
   }
 }

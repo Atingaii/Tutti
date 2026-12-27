@@ -25,6 +25,7 @@ struct WorkLine: View {
   let model: SessionModel
   /// The last thing in the thread of a turn that still runs.
   var latest = false
+  @Environment(\.openInPlace) private var openInPlace
 
   /// 工作组标识，用于将展开状态按组持久化到 `SessionModel`，避免增量补丁重绘丢失展开态。
   private var workId: String { id ?? ("work:" + (steps.first?.id ?? "")) }
@@ -115,7 +116,7 @@ struct WorkLine: View {
   private var running: Bool { steps.contains(where: \.isActive) }
 
   private func toggle() {
-    model.toggleWorkExpanded(workId)
+    openInPlace { model.toggleWorkExpanded(workId) }
   }
 
   /// "Edited 2 files, running 1 command" in gray, the failures in red, then the latest thought's
@@ -158,8 +159,7 @@ struct WorkLine: View {
     if !parts.done.isEmpty { add(parts.done, Palette.threadText) }
     if let running = parts.running { add(running, Palette.threadText) }
     if parts.failed > 0 { add(WorkSummary.failedText(parts.failed), Palette.dangerStrong) }
-    let joined = pieces.dropFirst().reduce(pieces.first ?? Text(verbatim: "")) { Text("\($0)\($1)") }
-    return joined
+    return BalancedReduce.reduce(pieces) { Text("\($0)\($1)") } ?? Text(verbatim: "")
   }
 
   /// How long the run took, once it is done and this device saw every step start and end.
@@ -254,13 +254,28 @@ private struct Thumb: View {
   let item: MediaItem
   let model: SessionModel
   @State private var image: UIImage?
+  @State private var loadedSource: MediaItem.Source?
+  @State private var loadedScale: CGFloat?
+  @State private var loadedRevision: UInt64?
+  @State private var refreshGeneration: UInt64 = 0
   @Environment(\.displayScale) private var scale
   private static let size = CGSize(width: 38, height: 26)
+
+  private struct LoadKey: Equatable {
+    let id: MediaItem.Source
+    let scale: CGFloat
+    let refreshGeneration: UInt64
+  }
+
+  private var fileMediaGeneration: UInt64 {
+    item.isMutableFile ? model.mediaGeneration : 0
+  }
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
     // One decoded before, as for a row drawn again, shows at once.
-    let shown = image ?? MediaLoading.keptThumbnail(item, host: model.host, filling: Self.size, scale: scale)
+    let currentImage = (loadedSource == item.source && loadedScale == scale) ? image : nil
+    let shown = currentImage ?? MediaLoading.keptThumbnail(item, host: model.host, filling: Self.size, scale: scale)
     Group {
       if shown != nil || item.kind == .video {
         Button {
@@ -288,14 +303,64 @@ private struct Thumb: View {
         Color.clear.frame(width: 0, height: 0)
       }
     }
-    .task(id: item.id) {
-      guard item.kind != .video, image == nil else { return }
-      if let kept = MediaLoading.keptThumbnail(item, host: model.host, filling: Self.size, scale: scale) {
-        image = kept
+    .task(id: LoadKey(id: item.id, scale: scale, refreshGeneration: refreshGeneration)) {
+      guard item.kind != .video else { return }
+      let sameTarget = loadedSource == item.source && loadedScale == scale
+      if !sameTarget {
+        image = nil
+        loadedSource = nil
+        loadedScale = nil
+        loadedRevision = nil
+      }
+      if let kept = MediaLoading.keptThumbnailPayload(item, host: model.host, filling: Self.size, scale: scale) {
+        if image == nil || loadedRevision != kept.revision {
+          image = kept.thumbnail
+          loadedSource = item.source
+          loadedScale = scale
+          loadedRevision = kept.revision
+        }
+        if !MediaLoading.needsRevalidation(item, host: model.host) {
+          return
+        }
+      } else if image != nil && !item.isMutableFile {
         return
       }
-      let loaded = try? await MediaLoading.thumbnail(item, host: model.host, filling: Self.size, scale: scale)
-      withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+      do {
+        let loaded = try await MediaLoading.thumbnailPayload(item, host: model.host, filling: Self.size, scale: scale)
+        guard !Task.isCancelled else { return }
+        if image == nil {
+          withAnimation(.easeOut(duration: 0.2)) { image = loaded.thumbnail }
+        } else if loadedRevision != loaded.revision {
+          image = loaded.thumbnail
+        }
+        loadedSource = item.source
+        loadedScale = scale
+        loadedRevision = loaded.revision
+      } catch is CancellationError {
+      } catch let failure as MediaFailure {
+        switch failure {
+        case .notFound, .forbidden, .notMedia:
+          guard !Task.isCancelled else { return }
+          image = nil
+          loadedSource = nil
+          loadedScale = nil
+          loadedRevision = nil
+        case .tooLarge, .unreadable, .unsupported:
+          break
+        }
+      } catch {
+      }
+    }
+    .onChange(of: fileMediaGeneration) { _, _ in
+      guard item.isMutableFile else { return }
+      refreshGeneration &+= 1
+    }
+    .onReceive(NotificationCenter.default.publisher(for: MediaLoading.didChangeFileNotification)) { notification in
+      guard item.isMutableFile,
+        let changedKey = MediaLoading.changedCacheKey(from: notification),
+        changedKey == item.cacheKey(hostId: model.host.id)
+      else { return }
+      refreshGeneration &+= 1
     }
   }
 }
@@ -345,6 +410,7 @@ struct StepRow: View {
   var first = false
   var last = false
   var lone = false
+  @Environment(\.openInPlace) private var openInPlace
 
   init(step: WorkStep, model: SessionModel, first: Bool = false, last: Bool = false, lone: Bool = false) {
     self.step = step
@@ -468,7 +534,7 @@ struct StepRow: View {
   }
 
   private func toggle() {
-    model.toggleToolExpanded(step.id, defaultOpen: defaultOpen)
+    openInPlace { model.toggleToolExpanded(step.id, defaultOpen: defaultOpen) }
   }
 }
 
@@ -579,20 +645,10 @@ private struct Shimmer: ViewModifier {
   func body(content: Content) -> some View {
     if active && !reduceMotion {
       content.overlay {
-        // 限制扫光帧率上限为 30fps，避免 ProMotion 高刷空耗。
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-          let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
-          content.foregroundStyle(Palette.ink)
-            .mask {
-              GeometryReader { geometry in
-                LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
-                  .frame(width: geometry.size.width * 0.45)
-                  .offset(x: geometry.size.width * (phase * 1.7 - 0.45))
-              }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        content.foregroundStyle(Palette.ink)
+          .mask { LoopLight(color: .white, period: 1.8, width: 0.45, from: -0.45, to: 1.25) }
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
       }
     } else {
       content
@@ -944,6 +1000,7 @@ private struct CardSection<Content: View>: View {
 /// Show all.
 private struct ClampedCommand: View {
   let command: String
+  @Environment(\.openInPlace) private var openInPlace
   @State private var whole = false
   @State private var isLong = false
 
@@ -1012,7 +1069,7 @@ private struct ClampedCommand: View {
       }
       if long {
         Button {
-          whole.toggle()
+          openInPlace { whole.toggle() }
         } label: {
           HStack(spacing: 4) {
             Image(icon: whole ? .chevronUp : .chevronDown).font(Typography.icon(13))
@@ -1036,6 +1093,7 @@ private struct ClampedCommand: View {
 private struct OutputSection: View {
   let label: LocalizedStringKey
   let text: String
+  @Environment(\.openInPlace) private var openInPlace
   @State private var whole = false
 
   private struct Prepared {
@@ -1084,7 +1142,7 @@ private struct OutputSection: View {
       VStack(alignment: .leading, spacing: 4) {
         if prepared.hidden > 0 {
           Button {
-            whole = true
+            openInPlace { whole = true }
           } label: {
             HStack(spacing: 5) {
               Image(icon: .chevronRight).font(Typography.icon(11))

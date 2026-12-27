@@ -143,7 +143,7 @@ public enum BotTargetAuthorization {
     }
     guard !rules.isEmpty else { return [] }
 
-    let rulesByHost = Dictionary(uniqueKeysWithValues: rules.map { ($0.hostId, $0) })
+    let rulesByHost = Dictionary(rules.map { ($0.hostId, $0) }, uniquingKeysWith: { _, last in last })
     var authorized: [BotHostTarget] = []
     var matchedHostIds: Set<String> = []
 

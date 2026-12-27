@@ -184,18 +184,13 @@ struct McpAgentsMenu: View {
   var bare = false
 
   var body: some View {
-    Menu {
-      ForEach(model.agents, id: \.id) { agent in
-        Toggle(
-          isOn: Binding(
-            get: { agents.includes(agent.id) },
-            set: { agents = agents.setting(agent.id, $0, in: model) })
-        ) {
-          Text(verbatim: model.host.agentName(agent.id))
-        }
+    PopButton {
+      model.agents.map { agent in
+        let on = agents.includes(agent.id)
+        return PopItem(
+          art: AnyView(AgentMark(agent.id, size: 19)), name: model.host.agentName(agent.id), on: on, stays: true
+        ) { agents = agents.setting(agent.id, !on, in: model) }
       }
-      // 恢复系统菜单原生的勾选样式，避免继承根视图 `.toggleStyle(.soft)` 导致拆分与禁用。
-      .toggleStyle(.automatic)
     } label: {
       if bare {
         Image(icon: .chevronRight).font(Typography.icon(14)).foregroundStyle(Palette.faint)
@@ -212,8 +207,9 @@ struct McpAgentsMenu: View {
         .background { Color.clear.raised(.card, in: RoundedRectangle(cornerRadius: 9, style: .continuous)) }
       }
     }
-    .menuActionDismissBehavior(.disabled)
+    .buttonStyle(.plain)
     .accessibilityLabel(Text("Use in"))
+    .accessibilityValue(Text(verbatim: words))
   }
 
   private var words: String {

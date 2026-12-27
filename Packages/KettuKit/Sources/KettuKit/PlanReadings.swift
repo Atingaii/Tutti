@@ -1,16 +1,6 @@
 import Foundation
 
 extension AgentStatus {
-  /// What tells one subscription account on any computer: the harness, the email, the plan and its
-  /// tier. Nil when the agent signs in some other way or reports no email, so its account cannot be told.
-  public var accountKey: String? {
-    guard let account, account.kind == "account",
-      let email = account.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !email.isEmpty
-    else { return nil }
-    let harness = harnessId ?? String(id.prefix { $0 != "~" })
-    return [harness, email, account.label, account.tier ?? ""].joined(separator: "\n")
-  }
-
   /// When its plan limits were read last; nil while it has none.
   public var limitsReadAt: Double? { limits.map(\.observedAt).max() }
 }
@@ -26,25 +16,31 @@ public struct PlanReadings: Sendable {
     public var readAt: Double
   }
 
+  /// The accounts' keys, told over every host given.
+  public let accounts: AccountKeys
   private var byAccount: [String: Reading] = [:]
 
   /// The readings of `hosts`, each given with its agents. A reading is kept whole: windows of two
   /// readings are never mixed, so a window only an older one has does not come back.
   public init(hosts: [(id: String, agents: [AgentStatus])]) {
+    accounts = AccountKeys(hosts.lazy.flatMap(\.agents).map(\.accountIdentity))
     for host in hosts {
       for agent in host.agents {
-        guard let key = agent.accountKey, let readAt = agent.limitsReadAt else { continue }
+        guard let key = accounts.key(of: agent.accountIdentity), let readAt = agent.limitsReadAt else { continue }
         if let kept = byAccount[key], kept.readAt >= readAt { continue }
         byAccount[key] = Reading(hostId: host.id, agentId: agent.id, limits: agent.limits, readAt: readAt)
       }
     }
   }
 
+  /// The key of the agent's account; nil when it cannot be told.
+  public func accountKey(of agent: AgentStatus) -> String? { accounts.key(of: agent.accountIdentity) }
+
   public func reading(_ accountKey: String) -> Reading? { byAccount[accountKey] }
 
   /// The agent's limits as last read of its account on any host, or its own when its account
   /// cannot be told.
   public func limits(of agent: AgentStatus) -> [PlanLimit] {
-    agent.accountKey.flatMap { byAccount[$0]?.limits } ?? agent.limits
+    accountKey(of: agent).flatMap { byAccount[$0]?.limits } ?? agent.limits
   }
 }

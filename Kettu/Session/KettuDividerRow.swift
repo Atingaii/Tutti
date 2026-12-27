@@ -10,6 +10,7 @@ struct KettuDividerRow: View {
   let entry: UserEntry
   let event: FromKettuEvent
 
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open = false
   @State private var expandedFull = false
 
@@ -28,7 +29,7 @@ struct KettuDividerRow: View {
         switch reason {
         case "update":
           if let version, !version.isEmpty {
-            String(localized: "Kettu updated to \(version)")
+            String(localized: "Tutti updated to \(version)")
           } else {
             String(localized: "Tutti updated")
           }
@@ -61,7 +62,7 @@ struct KettuDividerRow: View {
     VStack(alignment: .leading, spacing: 8) {
       Button {
         guard !sentText.isEmpty else { return }
-        withAnimation(.snappy(duration: 0.22)) { open.toggle() }
+        openInPlace { open.toggle() }
       } label: {
         HStack(spacing: 8) {
           Rectangle().fill(Palette.lineSubtle).frame(height: 0.5)

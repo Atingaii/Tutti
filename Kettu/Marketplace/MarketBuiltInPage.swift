@@ -20,9 +20,9 @@ struct MarketBuiltInPage: View {
       terminalSection
     }
     .deskForm()
-    .navigationTitle(Text("Built into Tutti"))
+    .kettuNavigationTitle(Text("Built into Tutti"), ground: Palette.desk)
     .navigationBarTitleDisplayMode(.inline)
-    .sheet(item: $sheet) { MarketSheetView(model: model, sheet: $0) }
+    .marketSheets(model, $sheet)
     .alert(
       "Couldn't update Tutti's server",
       isPresented: Binding(get: { kettuError != nil }, set: { if !$0 { kettuError = nil } })
@@ -196,7 +196,7 @@ struct MarketBuiltInPage: View {
         }
       }
     } footer: {
-      Text("Share Kettu's MCP servers with CLI agents and desktop apps on \(host.displayName).")
+      Text("Share Tutti's MCP servers with CLI agents and desktop apps on \(host.displayName).")
     }
   }
 
@@ -222,9 +222,9 @@ struct McpTerminalPage: View {
       McpTerminalGroup(model: model, sheet: $sheet)
     }
     .deskForm()
-    .navigationTitle(Text("Terminal and apps"))
+    .kettuNavigationTitle(Text("Terminal and apps"), ground: Palette.desk)
     .navigationBarTitleDisplayMode(.inline)
-    .sheet(item: $sheet) { MarketSheetView(model: model, sheet: $0) }
+    .marketSheets(model, $sheet)
     .task {
       await McpLibrary.of(model.host).loadTerminal()
     }

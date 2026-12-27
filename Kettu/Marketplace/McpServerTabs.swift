@@ -169,12 +169,12 @@ private enum CallRange: String, CaseIterable, Hashable {
     }
   }
 
-  var words: Text {
+  var words: String {
     switch self {
-    case .hour: Text("Last hour")
-    case .day: Text("Last 24 hours")
-    case .week: Text("Last 7 days")
-    case .month: Text("Last 30 days")
+    case .hour: String(localized: "Last hour")
+    case .day: String(localized: "Last 24 hours")
+    case .week: String(localized: "Last 7 days")
+    case .month: String(localized: "Last 30 days")
     }
   }
 }
@@ -209,15 +209,11 @@ struct McpCallsTab: View {
           .frame(width: 184)
           .accessibilityLabel(Text("Which calls"))
           Spacer(minLength: 0)
-          Menu {
-            Picker(selection: $range) {
-              ForEach(CallRange.allCases, id: \.self) { $0.words.tag($0) }
-            } label: {
-              Text("Time range")
-            }
+          PopButton {
+            CallRange.allCases.map { choice in .row(choice.words, on: choice == range) { range = choice } }
           } label: {
             HStack(spacing: 4) {
-              range.words.lineLimit(1)
+              Text(verbatim: range.words).lineLimit(1)
               Image(icon: .chevronDown).font(Typography.icon(13)).foregroundStyle(Palette.faint)
             }
             .font(Typography.scaled(14, .medium, relativeTo: .subheadline))
@@ -225,7 +221,9 @@ struct McpCallsTab: View {
             .padding(.horizontal, 11).frame(minHeight: 30)
             .background { Color.clear.raised(.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous)) }
           }
+          .buttonStyle(.plain)
           .accessibilityLabel(Text("Time range"))
+          .accessibilityValue(Text(verbatim: range.words))
         }
       }
       .formBareRow()
@@ -475,14 +473,12 @@ struct McpLogsTab: View {
   }
 
   private func picker(_ logs: [McpServerLog], _ log: McpServerLog) -> some View {
-    Menu {
-      Picker(selection: Binding(get: { log.instance }, set: { chosen = $0 })) {
-        ForEach(logs) { item in
-          Text(verbatim: "\(label(item)) · \(item.running ? String(localized: "running") : String(localized: "ended"))")
-            .tag(item.instance)
-        }
-      } label: {
-        Text("Process")
+    PopButton {
+      logs.map { item in
+        .row(
+          label(item), value: item.running ? String(localized: "running") : String(localized: "ended"),
+          on: item.instance == log.instance
+        ) { chosen = item.instance }
       }
     } label: {
       HStack(spacing: 8) {
@@ -499,6 +495,7 @@ struct McpLogsTab: View {
         Color.clear.raised(.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
     }
+    .buttonStyle(.plain)
     .accessibilityLabel(Text("Process"))
   }
 }
@@ -618,7 +615,7 @@ struct McpSettingsTab: View {
       Text(remote ? "Address" : "Command")
     } footer: {
       FormFootnoteMark {
-        if !remote { Text("Kettu starts it on \(host.displayName) in your login shell, in each session’s folder.") }
+        if !remote { Text("Tutti starts it on \(host.displayName) in your login shell, in each session’s folder.") }
       }
     }
     .onAppear { text = initial }

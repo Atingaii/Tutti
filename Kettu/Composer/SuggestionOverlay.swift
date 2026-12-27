@@ -196,32 +196,17 @@ struct SuggestionInlineOverlay: View {
   private var pillControl: some View {
     let shape = RoundedRectangle(cornerRadius: 7.5, style: .continuous)
     let fill = colorScheme == .dark ? Palette.raised : Palette.card
-    return Menu {
-      Button(action: onEdit) {
-        Label {
-          Text("Edit this")
-        } icon: {
-          Image(icon: .arrowRightToLine)
-        }
-        Text("Put it in the box to edit")
-      }
-      Button(action: onSendNow) {
-        Label {
-          Text("Send now")
-        } icon: {
-          Image(icon: .send)
-        }
-        Text("Send this suggestion straight away")
-      }
-      Divider()
-      Button(action: onDismiss) {
-        Label {
-          Text("Dismiss suggestion")
-        } icon: {
-          Image(icon: .close)
-        }
-      }
-    } label: {
+    return PopButton(
+      items: {
+        [
+          .row(String(localized: "Edit this"), icon: .arrowRightToLine) { onEdit() },
+          .row(String(localized: "Send now"), icon: .send) { onSendNow() },
+          .line,
+          .row(String(localized: "Dismiss suggestion"), icon: .close) { onDismiss() },
+        ]
+      },
+      primary: onAccept
+    ) {
       Image(icon: .arrowRightToLine)
         .font(Typography.icon(13, .medium))
         .foregroundStyle(Palette.ink2)
@@ -230,12 +215,7 @@ struct SuggestionInlineOverlay: View {
         .overlay(shape.strokeBorder(Palette.lineStrong, lineWidth: 0.75))
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.06), radius: 1.5, y: 1)
         .contentShape(Rectangle().inset(by: -10))
-    } primaryAction: {
-      onAccept()
     }
-    .menuOrder(.fixed)
-    .tint(Palette.ink)
-    .menuIndicator(.hidden)
     .buttonStyle(.plain)
     .accessibilityLabel(Text("Use suggested message"))
     .accessibilityValue(Text(verbatim: previewText))

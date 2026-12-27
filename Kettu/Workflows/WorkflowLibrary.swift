@@ -98,21 +98,16 @@ enum WorkflowLocale {
   }
 }
 
-/// Why a workflow cannot start a task now, most pressing first.
-enum WorkflowBlock {
-  case unreadable, problems, pending, changed
-
+extension WorkflowBlock {
   var label: LocalizedStringKey {
     switch self {
     case .unreadable: "Can't be read"
     case .problems: "Has problems"
     case .pending: "Workflow needs approval"
     case .changed: "Changed"
+    case .unavailable: "Unavailable"
     }
   }
-
-  /// Approval waits on the person, the rest on the file.
-  var waits: Bool { self == .pending || self == .changed }
 }
 
 extension WorkflowEntry {
@@ -122,14 +117,6 @@ extension WorkflowEntry {
   var shownDescription: String? {
     let text = workflow?.text(locale: WorkflowLocale.code).description.trimmingCharacters(in: .whitespacesAndNewlines)
     return text?.isEmpty == false ? text : nil
-  }
-
-  var block: WorkflowBlock? {
-    if workflow == nil { return .unreadable }
-    if approval == .pending { return .pending }
-    if approval == .changed { return .changed }
-    if !problems.isEmpty { return .problems }
-    return nil
   }
 
   /// The user still has to approve it, the only state Approve clears.

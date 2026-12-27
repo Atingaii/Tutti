@@ -23,7 +23,9 @@ struct DeviceAccessCard: View {
         RequestSubject(icon: .phone, text: entry.deviceName, on: model.host.displayName)
         RequestReason(
           Text("It can tap, type and take screenshots, and the screenshots go to the agent's model provider."))
-        if let expiresAt = entry.expiresAt, !answersInDock { AutoDenyNote(expiresAt: expiresAt) }
+        if let expiresAt = entry.expiresAt, !answersInDock {
+          AutoDenyNote(expiresAt: expiresAt, clock: model.host.clock)
+        }
       }
       .padding(12)
       if !answersInDock {

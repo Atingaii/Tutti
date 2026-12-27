@@ -150,6 +150,8 @@ public struct PushContent: Hashable, Sendable {
   /// Present only while the device wants details.
   public var title: String?
   public var body: String?
+  /// What they are made of; nil where only the text is known.
+  public var parts: AttentionParts?
   public var kind: Kind
   /// What a Live Activity's state says beyond its kind, from hosts that send it.
   public var facts = ActivityFacts()
@@ -183,6 +185,18 @@ public struct PushContent: Hashable, Sendable {
     body = json["body"]?.stringValue
     self.kind = kind
     facts = ActivityFacts(json: json)
+    parts = Self.parts(json, of: kind)
+  }
+
+  /// The parts of a text of this kind; those of another kind say something else than the text.
+  private static func parts(_ json: JSONValue, of kind: Kind) -> AttentionParts? {
+    guard let parts = AttentionParts(json: json["parts"]) else { return nil }
+    let endsTurn = if case .turnEnded = parts { true } else { false }
+    switch kind {
+    case .permission, .waiting: return endsTurn ? nil : parts
+    case .turnEnded: return endsTurn ? parts : nil
+    default: return nil
+    }
   }
 
   private static func kind(_ json: JSONValue) -> Kind? {
@@ -259,6 +273,14 @@ public struct ActivityFacts: Hashable, Sendable {
   public var resetsAt: Date?
   /// 当前会话所属的项目目录名，供运行中与结束卡片展示。
   public var projectName: String?
+  /// What a request is about in the agent's words, above the command in the body.
+  public var ask: String?
+  /// What allowing the request leads to beyond the folder.
+  public var caution: String?
+  /// The pull request a finished session opened.
+  public var pullRequest: Int?
+  /// The project's folder is a Git repository.
+  public var projectIsRepo = false
   /// 请求动作类型（如 execute、edit、review），用于展示对应语义图标。
   public var actionKind: String?
   /// 文件编辑请求的新增与删除行数摘要。
@@ -279,6 +301,9 @@ public struct ActivityFacts: Hashable, Sendable {
   public var phase: String?
   /// 运行中会话当前工具类型（如 execute / edit / read / search / fetch）。
   public var activityKind: String?
+  /// The ended turn left work running in the background, and how much when its host counts it.
+  public var waitsOnBackground = false
+  public var backgroundTasks: Int?
   /// Number of concurrent running sessions across visible hosts (>1 shows "+N running").
   public var runningCount: Int?
   /// Permission risk rating when carried by the host push or local Live Activity snapshot.
@@ -293,8 +318,12 @@ public struct ActivityFacts: Hashable, Sendable {
   public var feedbackSubnote: String?
   /// Short status pill shown on the trailing side of the optimistic feedback state.
   public var feedbackPill: String?
+  /// Remaining waiting requests after the answered request, preserved across updates and expiry.
+  public var feedbackRemaining: Int?
   /// Stable dismiss key for user-dismissible terminal states (`error`, `ended`, `limit`).
   public var dismissKey: String?
+  /// Optional sound scenario override from the host (for example, `bot` or `subtask`).
+  public var soundScenario: KettuNotificationSoundScenario?
 
   public init() {}
 
@@ -310,6 +339,7 @@ public struct ActivityFacts: Hashable, Sendable {
     if case .bool(let flag) = json["redacted"] { redacted = flag }
     feedbackSubnote = json["feedbackSubnote"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     feedbackPill = json["feedbackPill"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    feedbackRemaining = json["feedbackRemaining"]?.intValue.flatMap { $0 >= 0 ? $0 : nil }
     dismissKey = json["dismissKey"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     since = Self.date(json["since"])
     if let done = json["plan"]?["done"]?.intValue, let total = json["plan"]?["total"]?.intValue, total > 0,
@@ -326,6 +356,10 @@ public struct ActivityFacts: Hashable, Sendable {
     window = json["label"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     resetsAt = Self.date(json["resetsAt"])
     projectName = json["project"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    ask = json["ask"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    caution = json["caution"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    projectIsRepo = json["repo"]?.boolValue == true
+    pullRequest = json["pullRequest"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
     actionKind = json["actionKind"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     diffAdded = json["diffAdded"]?.intValue.flatMap { $0 >= 0 ? $0 : nil }
     diffRemoved = json["diffRemoved"]?.intValue.flatMap { $0 >= 0 ? $0 : nil }
@@ -337,7 +371,10 @@ public struct ActivityFacts: Hashable, Sendable {
     limitLevel = json["limitLevel"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     phase = json["phase"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
     activityKind = json["activityKind"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    backgroundTasks = json["backgroundTasks"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
+    waitsOnBackground = backgroundTasks != nil || json["waitsOnBackground"]?.boolValue == true
     runningCount = json["runningCount"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
+    soundScenario = json["soundScenario"]?.stringValue.flatMap(KettuNotificationSoundScenario.init(rawValue:))
   }
 
   private static func date(_ json: JSONValue?) -> Date? {

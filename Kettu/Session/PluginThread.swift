@@ -36,12 +36,13 @@ struct PluginDenialLine: View {
 struct SentExpansion: View {
   let run: CommandRun?
   let attached: [PluginAttached]
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open = false
 
   var body: some View {
     VStack(alignment: .trailing, spacing: 6) {
       Button {
-        withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+        openInPlace { open.toggle() }
       } label: {
         HStack(spacing: 4) {
           Image(icon: .puzzle).font(Typography.icon(12)).accessibilityHidden(true)
@@ -148,7 +149,6 @@ struct PluginLinkSheet: View {
   @State private var unreachable = false
   @State private var confirming = false
   @State private var copied = false
-  @State private var height: CGFloat = 320
   @Environment(\.openURL) private var openURL
 
   var body: some View {
@@ -168,16 +168,7 @@ struct PluginLinkSheet: View {
     .padding(.top, 24)
     .padding(.bottom, 12)
     .frame(maxWidth: .infinity, alignment: .top)
-    .onGeometryChange(for: CGFloat.self) {
-      GeometrySafety.nonNegativeFinite($0.size.height)
-    } action: { measured in
-      guard measured > 0, GeometrySafety.valueChangedMeaningfully(from: height, to: measured) else { return }
-      height = measured
-    }
-    .presentationDetents([.height(GeometrySafety.detentHeight(height, fallback: 320))])
-    .presentationDragIndicator(.visible)
-    .presentationBackground(Palette.card)
-    .presentationCornerRadius(26)
+    .drawerHeight(.fit, fill: Palette.card)
     .task { await load() }
     .alert("Open this link?", isPresented: $confirming) {
       Button("Open") { if let url = URL(string: target.url) { openURL(url) } }

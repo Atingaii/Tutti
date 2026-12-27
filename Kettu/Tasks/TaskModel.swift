@@ -91,9 +91,20 @@ final class TaskPageModel {
     }
   }
 
-  func update(title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil, unread: Bool? = nil) async {
+  func update(
+    title: String? = nil,
+    pinned: Bool? = nil,
+    pinScope: PinScope? = nil,
+    archived: Bool? = nil,
+    unread: Bool? = nil
+  ) async {
     let id = taskId
-    await run { try await $0.updateTask(id, title: title, pinned: pinned, archived: archived, unread: unread) }
+    let supportsSidebar = host.supportsSidebarPins
+    await run {
+      try await $0.updateTask(
+        id, title: title, pinned: pinned, pinScope: pinScope, archived: archived, unread: unread,
+        sidebarPins: supportsSidebar)
+    }
   }
 
   func cancel() async {
@@ -113,25 +124,99 @@ final class TaskPageModel {
     }
   }
 
+  /// The question about removing a worktree the ended task left on disk.
+  func removal(of kept: TaskKeptWorktree, done: @escaping (String) -> Void) -> WorktreeQuestion {
+    let (host, id) = (host, taskId)
+    return WorktreeQuestion(
+      title: Text("Delete the worktree of \(kept.branch)?"), path: kept.path, branch: nil,
+      base: view?.branch, host: host,
+      removal: WorktreeRemoval {
+        try await host.client.inspectTaskWorktree(taskId: id, lane: kept.lane)
+      } remove: { [weak self] shown in
+        await host.endTerminals(in: kept.path)
+        let result = try await host.client.removeTaskWorktree(taskId: id, lane: kept.lane, inspected: shown)
+        self?.view = result.task
+        let left = result.kept ?? []
+        return WorktreeRemoved(
+          text: left.isEmpty
+            ? String(localized: "Removed the worktree of \(kept.branch)")
+            : String(localized: "Part of the worktree of \(kept.branch) was kept"),
+          kept: TaskWords.holds(left), saved: result.saved ?? [])
+      }, done: done)
+  }
+
   /// Who does a step for this task only; nil goes back to Auto.
   func pin(_ stepId: String, _ pick: StepPick?) async -> Bool {
     let id = taskId
     return await run { try await $0.pinStep(taskId: id, stepId: stepId, pick: pick) }
   }
 
+  /// Answers the step `need` waits at; false when nothing went, with why in `actionError`.
+  @discardableResult
+  private func settle(_ matches: (TaskNeed) -> Bool, _ request: @escaping (HostClient) async throws -> TaskView) async
+    -> Bool
+  {
+    // A second tap comes after the step stopped waiting, or finds its answer on the way.
+    guard let need = view.map(TaskDock.needs)?.first(where: matches) else { return false }
+    switch await host.send(taskId, host.stepKey(taskId, need), request) {
+    case .sent(let next):
+      view = next
+      return true
+    case .handled(let next):
+      view = next
+      actionError = HostModel.stepHandled
+    case .failed(let words):
+      actionError = words
+    case .ignored: break
+    }
+    return false
+  }
+
+  @discardableResult
   func review(_ roundId: String, approve: Bool, note: String?) async -> Bool {
     let id = taskId
-    return await run { try await $0.reviewRound(taskId: id, roundId: roundId, approve: approve, note: note) }
+    return await settle({ if case .review(_, roundId) = $0 { true } else { false } }) {
+      try await $0.reviewRound(taskId: id, roundId: roundId, approve: approve, note: note)
+    }
   }
 
+  @discardableResult
   func answer(_ roundId: String, outcome: String, note: String?) async -> Bool {
     let id = taskId
-    return await run { try await $0.answerStep(taskId: id, roundId: roundId, outcome: outcome, note: note) }
+    return await settle({ if case .person(_, roundId) = $0 { true } else { false } }) {
+      try await $0.answerStep(taskId: id, roundId: roundId, outcome: outcome, note: note)
+    }
   }
 
+  @discardableResult
   func retry(_ stepId: String, note: String?) async -> Bool {
     let id = taskId
-    return await run { try await $0.retryStep(taskId: id, stepId: stepId, note: note) }
+    return await settle({
+      switch $0 {
+      case .stuck(stepId, _, _, _), .blocked(stepId, _), .endMerge(stepId, _, _): true
+      default: false
+      }
+    }) { try await $0.retryStep(taskId: id, stepId: stepId, note: note) }
+  }
+
+  /// Runs `recovery` for the need it was offered on, named by its key.
+  @discardableResult
+  func recover(_ recovery: TaskRecovery, _ need: TaskNeed, note: String?) async -> Bool {
+    let id = taskId
+    let key = TaskDockWords.key(need)
+    return await settle({ TaskDockWords.key($0) == key }) { client in
+      switch (recovery, need) {
+      case (.extendRounds, _), (.extendMinutes, _):
+        return try await client.extendCircuitBreaker(taskId: id, by: recovery, note: note)
+      // The computer's request takes no note; its Retry does the same thing and takes one.
+      case (.allowSendBack, .stuck(let step, _, _, _)):
+        return note == nil
+          ? try await client.extendSendBackLimit(taskId: id, stepId: step)
+          : try await client.retryStep(taskId: id, stepId: step, note: note)
+      default:
+        return try await client.task(id)
+      }
+    }
   }
 
   func addNote(_ text: String) async -> Bool {

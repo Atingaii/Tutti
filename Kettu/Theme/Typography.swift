@@ -3,29 +3,73 @@ import SwiftUI
 import Synchronization
 import UIKit
 
+/// Separate text size roles controlled in Settings > Appearance > Text.
+nonisolated enum TextSizeRole: Hashable, Sendable {
+  case interface
+  case reply
+  case code
+}
+
 /// The kit's type: the system font everywhere, SF Mono for code, paths and commands, and Source
 /// Serif 4 only for New session's greeting, the first run and an artifact's documents. Chinese
 /// falls back to the system font in every role. Every size follows Dynamic Type.
 enum Typography {
+  private nonisolated(unsafe) static var contentSizeObserver: NSObjectProtocol?
+
   /// The bundled faces carry only their Latin subset; other scripts fall back to the system font.
   static func registerFonts() {
     let urls = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) ?? []
     for url in urls {
       CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
     }
+    if contentSizeObserver == nil {
+      contentSizeObserver = NotificationCenter.default.addObserver(
+        forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: nil
+      ) { _ in
+        clearScaledFonts()
+      }
+    }
+  }
+
+  /// Empties the scaled font cache, e.g. after any text size setting or system category changes.
+  nonisolated static func clearScaledFonts() {
+    scaledFonts.withLock { $0.removeAll() }
   }
 
   /// The text size picked on Appearance, or nil while Kettu follows iOS. UIKit's metrics read
   /// iOS's own size, not a window's, so every size measured through them passes it.
   nonisolated(unsafe) static var sizeTraits: UITraitCollection? {
-    didSet { scaledFonts.withLock { $0.removeAll() } }
+    didSet { clearScaledFonts() }
   }
 
-  /// `font` scaled like `style` at Kettu's text size.
-  static func scale(_ font: UIFont, like style: UIFont.TextStyle, maximumPointSize: CGFloat? = nil) -> UIFont {
+  /// The reply text size override picked on Appearance, or nil while replies follow the interface size.
+  nonisolated(unsafe) static var replySizeTraits: UITraitCollection? {
+    didSet { clearScaledFonts() }
+  }
+
+  /// The code text size override picked on Appearance, or nil while code follows the interface size.
+  nonisolated(unsafe) static var codeSizeTraits: UITraitCollection? {
+    didSet { clearScaledFonts() }
+  }
+
+  /// The active trait override for `role`, falling back to the interface size for reply and code.
+  nonisolated static func traits(for role: TextSizeRole) -> UITraitCollection? {
+    switch role {
+    case .interface: sizeTraits
+    case .reply: replySizeTraits ?? sizeTraits
+    case .code: codeSizeTraits ?? sizeTraits
+    }
+  }
+
+  /// `font` scaled like `style` at the active text size for `role`.
+  static func scale(
+    _ font: UIFont, like style: UIFont.TextStyle, maximumPointSize: CGFloat? = nil,
+    for role: TextSizeRole = .interface, traitsOverride: UITraitCollection? = nil
+  ) -> UIFont {
     let metrics = UIFontMetrics(forTextStyle: style)
-    guard let maximumPointSize else { return metrics.scaledFont(for: font, compatibleWith: sizeTraits) }
-    return metrics.scaledFont(for: font, maximumPointSize: maximumPointSize, compatibleWith: sizeTraits)
+    let traits = traitsOverride ?? traits(for: role)
+    guard let maximumPointSize else { return metrics.scaledFont(for: font, compatibleWith: traits) }
+    return metrics.scaledFont(for: font, maximumPointSize: maximumPointSize, compatibleWith: traits)
   }
 
   /// Active theme font family overrides per role (nil means built-in default; text size is never overridden).
@@ -63,6 +107,8 @@ enum Typography {
     let heading: Bool
     let style: UIFont.TextStyle
     let maximum: CGFloat?
+    let role: TextSizeRole
+    let sizeCategory: String
   }
 
   nonisolated private struct ScaledFont: @unchecked Sendable {
@@ -93,11 +139,19 @@ enum Typography {
 
   private static func scaledFont(
     _ size: CGFloat, _ weight: UIFont.Weight, mono: Bool = false, icon: Bool = false, heading: Bool = false,
-    like style: UIFont.TextStyle, maximumPointSize: CGFloat? = nil
+    like style: UIFont.TextStyle, maximumPointSize: CGFloat? = nil, for role: TextSizeRole = .interface,
+    traitsOverride: UITraitCollection? = nil
   ) -> ScaledFont {
+    let resolvedTraits = traitsOverride ?? traits(for: role)
+    let sizeCategory: String =
+      if let explicit = resolvedTraits?.preferredContentSizeCategory, explicit != .unspecified {
+        explicit.rawValue
+      } else {
+        UITraitCollection.current.preferredContentSizeCategory.rawValue
+      }
     let key = FontKey(
       size: size, weight: weight.rawValue, mono: mono, icon: icon, heading: heading, style: style,
-      maximum: maximumPointSize)
+      maximum: maximumPointSize, role: role, sizeCategory: sizeCategory)
     if let known = scaledFonts.withLock({ $0[key] }) { return known }
     let families = themeFontFamilies.withLock { $0 }
     let base: UIFont
@@ -117,15 +171,42 @@ enum Typography {
         base = .systemFont(ofSize: size, weight: weight)
       }
     }
-    let ui = scale(base, like: style, maximumPointSize: maximumPointSize)
+    let ui = scale(base, like: style, maximumPointSize: maximumPointSize, for: role, traitsOverride: resolvedTraits)
     let made = ScaledFont(ui: ui, font: Font(ui))
     scaledFonts.withLock { $0[key] = made }
     return made
   }
 
   /// The system font at `size` and `weight` scaled like `style`, as UIKit text takes it.
-  static func system(_ size: CGFloat, _ weight: UIFont.Weight = .regular, like style: UIFont.TextStyle) -> UIFont {
-    scaledFont(size, weight, like: style).ui
+  static func system(
+    _ size: CGFloat, _ weight: UIFont.Weight = .regular, like style: UIFont.TextStyle,
+    for role: TextSizeRole = .interface, traitsOverride: UITraitCollection? = nil
+  ) -> UIFont {
+    scaledFont(size, weight, like: style, for: role, traitsOverride: traitsOverride).ui
+  }
+
+  /// The system font scaled for replies at `size` and `weight`.
+  static func reply(
+    _ size: CGFloat, _ weight: UIFont.Weight = .regular, like style: UIFont.TextStyle,
+    traits: UITraitCollection? = nil
+  ) -> Font {
+    scaledFont(size, weight, like: style, for: .reply, traitsOverride: traits).font
+  }
+
+  /// SF Mono scaled for code at `size`, as UIKit text takes it.
+  static func codeMonoUI(
+    _ size: CGFloat, like style: UIFont.TextStyle, weight: UIFont.Weight = .regular,
+    traits: UITraitCollection? = nil
+  ) -> UIFont {
+    scaledFont(size, weight, mono: true, like: style, for: .code, traitsOverride: traits).ui
+  }
+
+  /// SF Mono scaled for code at `size`.
+  static func codeMono(
+    _ size: CGFloat, relativeTo style: Font.TextStyle = .footnote, weight: UIFont.Weight = .regular,
+    traits: UITraitCollection? = nil
+  ) -> Font {
+    scaledFont(size, weight, mono: true, like: style.uiStyle, for: .code, traitsOverride: traits).font
   }
 
   /// The system font of `style` at Kettu's text size.
@@ -181,8 +262,11 @@ enum Typography {
   static var code: Font { mono(13, relativeTo: .footnote) }
 
   /// The system font at a size the text styles do not have, scaled like `style`.
-  static func scaled(_ size: CGFloat, _ weight: UIFont.Weight = .regular, relativeTo style: Font.TextStyle) -> Font {
-    scaledFont(size, weight, like: style.uiStyle).font
+  static func scaled(
+    _ size: CGFloat, _ weight: UIFont.Weight = .regular, relativeTo style: Font.TextStyle,
+    maximumPointSize: CGFloat? = nil
+  ) -> Font {
+    scaledFont(size, weight, like: style.uiStyle, maximumPointSize: maximumPointSize).font
   }
 
   // MARK: Icons

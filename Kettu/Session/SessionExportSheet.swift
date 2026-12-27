@@ -1,12 +1,10 @@
 import KettuKit
 import SwiftUI
 
-/// Markdown conversation export preview sheet (`g3-session/export.html`) with file header,
-/// excluded-content notice, and system Share sheet integration.
+/// The conversation as a Markdown file, to look over and share.
 struct SessionExportSheet: View {
   let model: SessionModel
 
-  @Environment(\.dismiss) private var dismiss
   @State private var exportURL: URL?
 
   private var title: String {
@@ -47,7 +45,7 @@ struct SessionExportSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      header
+      DrawerHead(title: Text("Export conversation"))
 
       VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 11) {
@@ -55,8 +53,7 @@ struct SessionExportSheet: View {
             .font(Typography.icon(19))
             .foregroundStyle(Palette.ink2)
             .frame(width: 36, height: 36)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+            .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
           VStack(alignment: .leading, spacing: 1) {
             Text(verbatim: filename)
@@ -84,23 +81,17 @@ struct SessionExportSheet: View {
         }
         .frame(maxHeight: 280)
       }
-      .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+      .hairlineCard()
       .padding(.horizontal, 16)
 
-      Text("Messages and replies as written, each tool call as one line. Tool output and thinking stay out.")
+      Text("Tool output and thinking stay out.")
         .font(Typography.scaled(13, relativeTo: .footnote))
         .foregroundStyle(Palette.ink3)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 20)
         .padding(.top, 12)
 
-      Spacer(minLength: 14)
-
-      HStack(spacing: 10) {
-        Button("Cancel") { dismiss() }
-          .buttonStyle(.secondary(.large, fill: true))
-
+      Group {
         if let exportURL {
           ShareLink(item: exportURL) {
             Label {
@@ -124,33 +115,13 @@ struct SessionExportSheet: View {
         }
       }
       .padding(.horizontal, 16)
-      .padding(.bottom, 16)
+      .padding(.top, 16)
+      .padding(.bottom, 12)
     }
-    .background(Palette.app)
-    .presentationDetents([.medium, .large])
-    .presentationDragIndicator(.visible)
+    .drawerHeight(.fit)
     .task {
       exportURL = writeTempMarkdownFile()
     }
-  }
-
-  private var header: some View {
-    HStack(spacing: 10) {
-      VStack(alignment: .leading, spacing: 1) {
-        Text("Export conversation")
-          .font(Typography.navTitle)
-          .foregroundStyle(Palette.ink)
-        Text("As a Markdown file")
-          .font(Typography.facts)
-          .foregroundStyle(Palette.ink3)
-      }
-      Spacer(minLength: 0)
-      SheetCloseButton()
-    }
-    .padding(.leading, 20)
-    .padding(.trailing, 16)
-    .padding(.top, 18)
-    .padding(.bottom, 12)
   }
 
   private func writeTempMarkdownFile() -> URL? {
@@ -173,8 +144,10 @@ struct SessionExportSheet: View {
     lines.append("")
     let agentName = model.agentName
     lines.append("- Agent: \(agentName)")
-    if let modelName = model.config.first(where: { $0.category == .model })?.valueName, !modelName.isEmpty {
-      lines.append("- Model: \(modelName)")
+    if let session = model.session,
+      let title = model.host.modelTitle(model.config, provider: model.effectiveProvider, agentId: session.agentId)
+    {
+      lines.append("- Model: \(title.words)")
     }
     if let projectPath = model.projectPath, model.summary?.scratch != true {
       lines.append("- Project: \(model.host.projectName(projectPath))")
@@ -192,7 +165,7 @@ struct SessionExportSheet: View {
       switch entry {
       case .user(let user):
         if user.approval == true || user.kettu == true || user.kettuEvent?.isKettuDivider == true { continue }
-        let body = user.content.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = SessionMentions.visibleText(user.content.plainText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { continue }
         lines.append("")
         lines.append("## You")
@@ -200,7 +173,7 @@ struct SessionExportSheet: View {
         lines.append(body)
 
       case .agent(let agent):
-        let body = agent.markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = ReplyCard.plain(agent.markdown).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { continue }
         lines.append("")
         lines.append("## \(agentName)")

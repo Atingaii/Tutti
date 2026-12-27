@@ -13,6 +13,34 @@ extension HostClient {
     try await call("memory.list", ["scope": scope.json])
   }
 
+  /// Paged / semantic memory query returning items with `hasMore`, `total`, and search `mode`.
+  public func queryMemory(
+    _ scope: MemoryScope, query: String? = nil, offset: Int? = nil, limit: Int? = nil
+  ) async throws -> MemoryListResult {
+    var params: JSONObject = ["scope": scope.json]
+    if let query, !query.isEmpty { params["query"] = .string(query) }
+    if let offset { params["offset"] = .int(offset) }
+    if let limit { params["limit"] = .int(limit) }
+    return try await call("memory.query", .object(params))
+  }
+
+  /// Reads a single memory entry by scope and ID (builtin or external); returns nil when absent.
+  public func memoryEntry(_ scope: MemoryScope, id: String) async throws -> MemoryEntry? {
+    let raw = try await channel.request("memory.get", ["scope": scope.json, "id": .string(id)])
+    if raw == .null { return nil }
+    return try raw.decode()
+  }
+
+  /// Updates per-layer memory backend routing (`defaultBackend` and optional `layerOverrides`).
+  public func setMemoryProviders(_ config: MemoryProvidersConfig) async throws -> MemoryProvidersConfig {
+    try await call("memory.setProviders", config.json)
+  }
+
+  /// Probes live health, counts, and quota for `"builtin"` or an installed memory backend plugin.
+  public func memoryBackendStatus(_ backendId: String) async throws -> MemoryBackendStatusResponse {
+    try await call("memory.backendStatus", ["backendId": .string(backendId)])
+  }
+
   /// Writes the user's entry: a new one when `id` is nil, else that entry changed. The host
   /// refuses one that looks like it holds a secret.
   public func saveMemory(_ scope: MemoryScope, id: String?, draft: MemoryDraft) async throws -> MemoryEntry {

@@ -8,6 +8,8 @@ struct SheetArtifactView: View {
   let workbook: Workbook
   /// Top inset reserved for the viewer's glass navigation bar.
   let top: CGFloat
+  /// Whether the window lies on its side, for the button that turns it; nil where none is needed.
+  var rotated: Bool?
 
   @State private var activeSheetIndex = 0
   @State private var selectedCell: CellAt?
@@ -111,6 +113,20 @@ struct SheetArtifactView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text("Copy"))
       }
+
+      if let rotated {
+        Button {
+          OrientationLock.toggleOrientation()
+        } label: {
+          Image(icon: .screenRotate)
+            .font(Typography.icon(16))
+            .foregroundStyle(rotated ? Palette.control : Palette.ink2)
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(rotated ? Text("Portrait view") : Text("Landscape view"))
+      }
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 7)
@@ -184,7 +200,9 @@ struct SheetGridData {
       lookup[CellAt(row: cell.row, col: cell.col)] = cell
     }
     cellsByAt = lookup
-    firstPopulatedCell = resolved.first { !$0.value.isEmpty || $0.formula != nil }.map { CellAt(row: $0.row, col: $0.col) }
+    firstPopulatedCell = resolved.first { !$0.value.isEmpty || $0.formula != nil }.map {
+      CellAt(row: $0.row, col: $0.col)
+    }
 
     let range = Workbook.usedRange(of: resolved, merges: sheet.merges)
     let rawRows = (range?.r2 ?? 0) + 1
@@ -465,7 +483,9 @@ struct SheetMiniPreview: View {
                 .foregroundStyle(fill != nil ? Color(hex: 0x1B1E23) : Palette.ink)
                 .lineLimit(1)
                 .padding(.horizontal, 3)
-                .frame(maxWidth: .infinity, minHeight: 13, alignment: cell?.value.isNumeric == true ? .trailing : .leading)
+                .frame(
+                  maxWidth: .infinity, minHeight: 13, alignment: cell?.value.isNumeric == true ? .trailing : .leading
+                )
                 .background(fill ?? Palette.card)
                 .overlay(alignment: .trailing) { Rectangle().fill(Palette.lineSubtle).frame(width: 0.5) }
             }

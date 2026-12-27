@@ -21,7 +21,7 @@ enum ProjectRemoval {
     let count = sessions.count
     let running = sessions.filter { $0.status.isRunning }
     var parts: [String] = []
-    if count > 0 { parts.append(String(localized: "Its \(count) sessions leave Kettu.")) }
+    if count > 0 { parts.append(String(localized: "Its \(count) sessions leave Tutti.")) }
     let named = stopping.compactMap { work in work.title ?? host.summaries[work.sessionId]?.title }
     if !named.isEmpty {
       let list = named.prefix(3).formatted(.list(type: .and))
@@ -50,7 +50,8 @@ private struct RemoveProjectConfirmation: ViewModifier {
   let host: HostModel
   let project: Project?
   let remove: () -> Void
-  @State private var stopping: [RunningWork] = []
+  /// What the alert says, made once it is asked for: every row of a list has one of these.
+  @State private var message = ""
   @State private var shown = false
 
   func body(content: Content) -> some View {
@@ -58,7 +59,8 @@ private struct RemoveProjectConfirmation: ViewModifier {
       .onChange(of: asking) { _, now in
         guard now, let project else { return }
         Task {
-          stopping = await ProjectRemoval.stopping(host, project.path)
+          let stopping = await ProjectRemoval.stopping(host, project.path)
+          message = ProjectRemoval.message(host, project.path, stopping: stopping)
           asking = false
           shown = true
         }
@@ -67,7 +69,7 @@ private struct RemoveProjectConfirmation: ViewModifier {
         Button("Cancel", role: .cancel) {}
         Button("Remove", role: .destructive, action: remove)
       } message: {
-        if let project { Text(verbatim: ProjectRemoval.message(host, project.path, stopping: stopping)) }
+        Text(verbatim: message)
       }
   }
 }

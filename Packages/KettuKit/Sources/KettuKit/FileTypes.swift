@@ -34,11 +34,11 @@ public struct FileList: Codable, Hashable, Sendable {
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    paths = try c.decode([String].self, forKey: .paths)
+    paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? []
     folders = try c.decodeIfPresent([String].self, forKey: .folders) ?? []
     ignored = try c.decodeIfPresent([String].self, forKey: .ignored) ?? []
     ignoredFolders = try c.decodeIfPresent([String].self, forKey: .ignoredFolders) ?? []
-    truncated = try c.decode(Bool.self, forKey: .truncated)
+    truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
   }
 
   /// Whether the host reported any git-ignored files or folders.
@@ -91,14 +91,29 @@ public struct MediaFile: Codable, Hashable, Sendable {
   /// Pixels, when the header holds them.
   public var width: Int?
   public var height: Int?
+  /// Last modified time on disk (ms), when reported by the host.
+  public var mtimeMs: Double?
+  /// Opaque content/stat fingerprint reported by the host that changes when overwritten in place.
+  public var version: String?
 
-  public init(name: String, kind: MediaKind, mimeType: String, size: Int, width: Int? = nil, height: Int? = nil) {
+  public init(
+    name: String,
+    kind: MediaKind,
+    mimeType: String,
+    size: Int,
+    width: Int? = nil,
+    height: Int? = nil,
+    mtimeMs: Double? = nil,
+    version: String? = nil
+  ) {
     self.name = name
     self.kind = kind
     self.mimeType = mimeType
     self.size = size
     self.width = width
     self.height = height
+    self.mtimeMs = mtimeMs
+    self.version = version
   }
 }
 
@@ -152,19 +167,24 @@ public enum FileContent: Codable, Hashable, Sendable {
     let kind = try c.decode(String.self, forKey: .kind)
     switch kind {
     case "text":
+      let text = try c.decode(String.self, forKey: .text)
       self = .text(
-        path: try c.decode(String.self, forKey: .path), size: try c.decode(Int.self, forKey: .size),
-        text: try c.decode(String.self, forKey: .text), version: try c.decode(String.self, forKey: .version),
-        editable: try c.decode(Bool.self, forKey: .editable))
+        path: try c.decode(String.self, forKey: .path),
+        size: try c.decodeIfPresent(Int.self, forKey: .size) ?? text.utf8.count,
+        text: text,
+        version: try c.decodeIfPresent(String.self, forKey: .version) ?? "",
+        editable: try c.decodeIfPresent(Bool.self, forKey: .editable) ?? false)
     case "media":
       self = .media(
         path: try c.decode(String.self, forKey: .path), media: try c.decode(MediaFile.self, forKey: .media))
     case "binary":
-      self = .binary(path: try c.decode(String.self, forKey: .path), size: try c.decode(Int.self, forKey: .size))
+      self = .binary(
+        path: try c.decode(String.self, forKey: .path), size: try c.decodeIfPresent(Int.self, forKey: .size) ?? 0)
     case "too-large":
       self = .tooLarge(
-        path: try c.decode(String.self, forKey: .path), size: try c.decode(Int.self, forKey: .size),
-        limit: try c.decode(Int.self, forKey: .limit))
+        path: try c.decode(String.self, forKey: .path),
+        size: try c.decodeIfPresent(Int.self, forKey: .size) ?? 0,
+        limit: try c.decodeIfPresent(Int.self, forKey: .limit) ?? 0)
     default: self = .unsupported(kind: kind)
     }
   }
@@ -220,6 +240,16 @@ public struct FileSearch: Codable, Hashable, Sendable {
   public init(matches: [FileMatch], truncated: Bool) {
     self.matches = matches
     self.truncated = truncated
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case matches, truncated
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    matches = try c.decodeIfPresent([FileMatch].self, forKey: .matches) ?? []
+    truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
   }
 }
 

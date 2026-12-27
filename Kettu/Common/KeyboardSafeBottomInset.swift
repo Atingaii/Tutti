@@ -128,8 +128,8 @@ final class KeyboardInsetObserver {
 
   func attach(to view: KeyboardInsetAnchorView) {
     guard anchorView !== view else { return }
-    // 先解绑旧锚点，防止旧视图退场时的 willMove(toWindow: nil) 误把当前状态置为未挂载。
-    anchorView?.observer = nil
+    // The replaced anchor keeps its observer, so that it can claim it again on entering a window.
+    // Its callbacks are ignored meanwhile, as they check `anchorView === view`.
     anchorView = view
     view.observer = self
     if view.window != nil {
@@ -805,6 +805,9 @@ final class KeyboardInsetAnchorView: UIView {
   override func didMoveToWindow() {
     super.didMoveToWindow()
     let attached = window != nil
+    // SwiftUI can make a second anchor and still update the first before it drops it, as when a
+    // link rebuilds the navigation stack. The one that is in a window is the one to follow.
+    if attached { observer?.attach(to: self) }
     observer?.handleWindowAttachmentChanged(attached: attached, from: self)
     if attached {
       resetTrackedGeometry()
@@ -982,6 +985,21 @@ struct KeyboardBottomPadding: ViewModifier {
   }
 }
 
+/// Lets a list over `.safeAreaInset(edge: .bottom)` take its new inset at once as the keyboard goes.
+///
+/// Animating it, SwiftUI draws the list cut short at the inset, then gives it its full height a frame
+/// before the inset is back: a thread at its end drops by the composer's height and comes back.
+/// The composer still moves with the keyboard.
+struct KeyboardDismissUnanimated: ViewModifier {
+  let observer: KeyboardInsetObserver
+
+  func body(content: Content) -> some View {
+    content.transaction(value: observer.isVisible) { transaction in
+      if !observer.isVisible { transaction.animation = nil }
+    }
+  }
+}
+
 /// Invokes `onShow` once whenever the tracked keyboard transitions from hidden to visible, without
 /// subscribing the enclosing screen body to frame-by-frame inset updates.
 struct KeyboardShowFollow: View {
@@ -1008,6 +1026,45 @@ private extension KeyboardRect {
       height: Double(rect.size.height)
     )
   }
+}
+
+extension View {
+  /// Scrolls the field being typed in back above a keyboard that changed height, for a container
+  /// that only resizes for the keyboard: its scroll views are not told, so nothing else does.
+  func revealsFocusedInputOnKeyboardChange() -> some View {
+    onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
+      // The next turn, once the container has its new height.
+      DispatchQueue.main.async { revealFocusedInput() }
+    }
+  }
+}
+
+private func revealFocusedInput() {
+  let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+  guard
+    let window = scenes.first(where: { $0.activationState == .foregroundActive })?.keyWindow,
+    let input = UIResponder.activeTextInputView(in: window)
+  else { return }
+  var ancestor = input.superview
+  while let current = ancestor {
+    if let scrollView = current as? UIScrollView, !(scrollView is UITextView), scrollView.isScrollEnabled {
+      let target = caretRect(of: input, in: scrollView) ?? input.convert(input.bounds, to: scrollView)
+      scrollView.scrollRectToVisible(target.insetBy(dx: 0, dy: -12), animated: true)
+      return
+    }
+    ancestor = current.superview
+  }
+}
+
+/// Where the typing happens, in `view`'s coordinates: the end of the selection, since a field that
+/// grew taller than the room above the keyboard cannot all be shown. Nil when the input has no
+/// usable caret.
+private func caretRect(of input: UIView, in view: UIView) -> CGRect? {
+  guard let text = input as? UITextInput, let end = text.selectedTextRange?.end else { return nil }
+  let caret = text.caretRect(for: end)
+  let usable = !caret.isInfinite && caret.minX.isFinite && caret.minY.isFinite && caret.height.isFinite
+  guard usable, caret.height > 0 else { return nil }
+  return (text.textInputView ?? input).convert(caret, to: view)
 }
 
 private enum FirstResponderProbe {

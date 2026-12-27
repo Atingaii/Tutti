@@ -1,76 +1,345 @@
 import KettuKit
 import SwiftUI
 
-/// A host's agents in one list, each with its account and plan and its tightest plan window; then
-/// Harnesses, when idle sessions let their agent go, and the Workflow settings.
+/// A computer's agents: one row for each with its plan and how much of it is used, the accounts of
+/// one agent together; then what new sessions start with, what happens when a plan runs out, and
+/// how many sessions agents may start.
 struct AgentsPage: View {
   let host: HostModel
   @Environment(AppModel.self) private var app
+  @State private var lightAgents: [LightAgent]?
+  @State private var commands: Int?
+  @State private var signingIn: AgentStatus?
+  @State private var failure: String?
+  /// The order shown while a move is being saved.
+  @State private var moved: [String]?
+  @State private var dragging: String?
+
+  private var admin: HostAdminModel { host.admin }
 
   var body: some View {
-    let agents = host.setUpAgents
+    let groups = groups
     Form {
       Section {
-        if agents.isEmpty {
-          Text("No agents on \(host.displayName) yet.").foregroundStyle(Palette.ink3)
-        }
-        ForEach(agents) { agent in
-          Button {
-            app.open(.manage(host.id, .agent(agent.id)))
-          } label: {
-            AgentListRow(host: host, agent: agent)
+        if let missing = host.missing(of: [.agents]) {
+          SetRow(Text("Couldn't load \(missing)"), lead: .icon(.alert)) {
+            Button("Retry") { host.retry() }.buttonStyle(.secondary(.small)).disabled(host.readingLists)
           }
-          .buttonStyle(.plain)
+        } else if groups.isEmpty {
+          SetRow(
+            Text("No agents yet"), note: Text("Install a harness on \(host.displayName) and its agent shows here."),
+            lead: .icon(.robot))
+        }
+        ForEach(groups) { group in
+          row(group)
+            .opacity(dragging == group.id ? 0.55 : 1)
+            .background {
+              ListDragReorder(
+                scope: "agents.\(host.id)",
+                id: group.id,
+                enabled: groups.count > 1 && admin.settings != nil,
+                onDragging: { active in
+                  withAnimation(.snappy(duration: 0.2)) {
+                    if active {
+                      dragging = group.id
+                    } else if dragging == group.id {
+                      dragging = nil
+                    }
+                  }
+                }
+              ) { source in
+                _ = move(source, to: group.id, in: groups)
+              }
+            }
+            .contextMenu { menu(group, in: groups) }
         }
       } header: {
-        CountedHeader(title: Text("On this computer"), count: agents.count)
+        SetHead(
+          Text("On this computer"), count: groups.isEmpty && host.missing(of: [.agents]) != nil ? nil : groups.count)
       } footer: {
-        FormFootnoteMark {
-          Text(
-            "Tutti adds an agent for each harness it finds when a computer first starts, and for each one you install in Tutti."
-          )
+        if groups.count > 1, admin.settings?.agentOrder != nil {
+          FormFootnoteMark { Text("Hold and drag to set the order they appear in.") }
         }
       }
-      Section {
-        NavigationLink(value: AppRoute.manage(host.id, .harnesses)) {
-          LabeledContent {
-            harnessesValue
-          } label: {
-            Label("Harnesses", image: .package)
-          }
-        }
+      if let settings = admin.settings {
+        newSessions(settings)
+        planRunsOut(settings.general)
+        StartedSessionsSection(host: host)
+        WorkflowSettingsSection(host: host)
+      } else {
+        Section { LoadingRow(host: host) }
       }
-      IdleSessionsSection(host: host)
-      WorkflowSettingsSections(host: host)
     }
-    .formPage(Text("Agents"), computer: host, density: .compact)
+    .formPage(Text("Agents"), computer: host)
     .toolbar {
-      if canAdd(agents) {
+      if canAdd {
         ToolbarItem(placement: .topBarTrailing) {
-          NavigationLink(value: AppRoute.manage(host.id, .addAgent)) {
-            Image(icon: .plus)
-          }
-          .accessibilityLabel("Add agent")
+          NavigationLink(value: AppRoute.manage(host.id, .addAgent)) { Image(icon: .plus) }
+            .accessibilityLabel("Add agent")
+        }
+      }
+    }
+    .drawer(item: $signingIn) { AgentSignInDrawer(host: host, agent: $0) }
+    .failureAlert($failure)
+    .task(id: host.state.isConnected) {
+      guard host.state.isConnected else { return }
+      // A host before 0.1.13 cannot pin a model, and an older one keeps no commands: left out.
+      lightAgents = try? await host.client.lightAgents()
+      commands = (try? await host.client.kettuCommands())?.count
+    }
+    .onChange(of: admin.settings?.agentOrder) { moved = nil }
+  }
+
+  private var groups: [AgentGroup] {
+    let groups = host.agentGroups
+    guard let moved else { return groups }
+    return groups.sorted { a, b in
+      (moved.firstIndex(of: a.id) ?? .max) < (moved.firstIndex(of: b.id) ?? .max)
+    }
+  }
+
+  private var canAdd: Bool {
+    host.setUpAgents.contains { ["claude-code", "codex"].contains(AgentMark.harness($0.id)) && $0.isDefault == true }
+  }
+
+  // MARK: The agents
+
+  private func row(_ group: AgentGroup) -> some View {
+    let agent = group.current
+    let needsSignIn = host.requiresOfficialSignIn(agent)
+    return SetLink(.manage(host.id, .agent(agent.id)), chevron: !needsSignIn) {
+      SetRow(
+        Text(verbatim: agent.name), note: note(group, needsSignIn: needsSignIn),
+        tag: host.isDefaultAgent(agent) ? Text("Default") : nil,
+        lead: .view(
+          AgentMark(agent.id, size: 21).agentDot(host.agentColor(agent), size: 8).opacity(agent.isOff ? 0.45 : 1))
+      ) {
+        if agent.isOff {
+          Text("Off")
+        } else if needsSignIn {
+          Button("Sign in") { signingIn = agent }.buttonStyle(.primary(.small)).disabled(!host.state.isConnected)
+        } else {
+          AgentQuota(host: host, agent: agent)
         }
       }
     }
   }
 
-  /// "6 installed · 2 updates".
-  private var harnessesValue: Text {
-    let installed = Text("\(host.harnessStatuses.count(where: \.isInstalledHarness)) installed")
-    let updates = host.harnessStatuses.count { HarnessOffer($0) != nil }
-    guard updates > 0 else { return installed }
-    return Text("\(installed) · \(Text("\(updates) updates").foregroundStyle(Palette.primaryInk))")
+  private func note(_ group: AgentGroup, needsSignIn: Bool) -> Text? {
+    let agent = group.current
+    if agent.isOff { return Text("Turned off") }
+    if needsSignIn { return Text("Not signed in") }
+    let line: String? =
+      agent.account?.plan ?? agent.account?.label
+      ?? host.boundProviders(for: agent.id).map(\.provider.name).nonEmptyList ?? agent.providerLine
+    guard group.accounts.count > 1 else { return line.map { Text(verbatim: $0) } }
+    let count = Text("\(group.accounts.count) accounts")
+    return line.map { Text("\(Text(verbatim: $0)) · \(count)") } ?? count
   }
 
-  private func canAdd(_ agents: [AgentStatus]) -> Bool {
-    agents.contains { ["claude-code", "codex"].contains(AgentMark.harness($0.id)) && $0.isDefault == true }
+  @ViewBuilder private func menu(_ group: AgentGroup, in groups: [AgentGroup]) -> some View {
+    let index = groups.firstIndex { $0.id == group.id } ?? 0
+    if admin.settings != nil {
+      if index > 0 {
+        Button("Move up", image: .arrowUp) { _ = move(group.id, to: groups[index - 1].id, in: groups) }
+      }
+      if index < groups.count - 1 {
+        Button("Move down", image: .arrowDown) { _ = move(group.id, to: groups[index + 1].id, in: groups) }
+      }
+      if !group.current.isOff && !host.isDefaultAgent(group.current) {
+        Button("Use for new sessions", image: .star) { change(HostSettingsPatch().defaultAgent(group.current.id)) }
+      }
+    }
+  }
+
+  private func move(_ id: String, to target: String, in groups: [AgentGroup]) -> Bool {
+    guard id != target, let from = groups.firstIndex(where: { $0.id == id }),
+      let to = groups.firstIndex(where: { $0.id == target }), admin.settings != nil
+    else { return false }
+    var next = groups
+    next.insert(next.remove(at: from), at: to)
+    withAnimation(.snappy) { moved = next.map(\.id) }
+    change(HostSettingsPatch().agentOrder(next.flatMap { $0.accounts.map(\.id) }))
+    return true
+  }
+
+  // MARK: What sessions start with
+
+  private func newSessions(_ settings: HostSettings) -> some View {
+    Section {
+      SetMenu(
+        Text("Default agent"),
+        value: settings.general.defaultAgent.map { Text(verbatim: host.agentName($0)) } ?? Text("Ask each time")
+      ) {
+        let chosen = settings.general.defaultAgent
+        return host.setUpAgents.filter { !$0.isOff }.map { agent in
+          PopItem.row(agent.name, art: AgentMark(agent.id, size: 19), on: chosen == agent.id) {
+            change(HostSettingsPatch().defaultAgent(agent.id))
+          }
+        } + [
+          .line,
+          .row(String(localized: "Ask each time"), icon: .help, on: chosen == nil) {
+            change(HostSettingsPatch().defaultAgent(nil))
+          },
+        ]
+      }
+      if let model = settings.general.lightModel {
+        SetMenu(
+          Text("Model for lightweight tasks"), note: Text("Titles, summaries, commit messages"),
+          value: Text(verbatim: lightName(model)), cut: .head
+        ) { lightItems(model) }
+      }
+      if let commands {
+        SetLink(.manage(host.id, .commands)) {
+          SetRow(Text("Your commands"), value: Text(commands, format: .number))
+        }
+      }
+    } header: {
+      Text("New sessions")
+    }
+    .disabled(!host.state.isConnected)
+  }
+
+  private func lightName(_ model: HostSettings.LightModel) -> String {
+    switch model {
+    case .small: String(localized: "A small one")
+    case .session: String(localized: "The session's")
+    case .pinned(let agentId, let model): host.modelTitle(model, agentId: agentId).words
+    case .other(let mode): mode
+    }
+  }
+
+  private func lightItems(_ model: HostSettings.LightModel) -> [PopItem] {
+    var items: [PopItem] = [
+      .row(String(localized: "A small one of each agent"), icon: .bolt, on: model == .small) { setLight(.small) },
+      .row(String(localized: "The session's own model"), icon: .chat, on: model == .session) { setLight(.session) },
+    ]
+    let agents = (lightAgents ?? []).filter { !models($0.agentId).isEmpty }
+    if !agents.isEmpty { items.append(.line) }
+    for agent in agents {
+      let chosen: String? = if case .pinned(agent.agentId, let model) = model { model } else { nil }
+      var item = PopItem.more(
+        agent.name,
+        host.modelItems(of: agent.agentId, on: chosen) { setLight(.pinned(agentId: agent.agentId, model: $0)) })
+      item.art = AnyView(AgentMark(agent.agentId, size: 19))
+      items.append(item)
+    }
+    return items
+  }
+
+  /// The models the agent lists, from its cached options.
+  private func models(_ agentId: String) -> [ConfigOption.Choice] {
+    host.agentOptions.first { $0.agentId == agentId }?.config.first { $0.category == .model }?.choices ?? []
+  }
+
+  private func setLight(_ model: HostSettings.LightModel) { change(HostSettingsPatch().lightModel(model)) }
+
+  // MARK: When a plan runs out
+
+  @ViewBuilder private func planRunsOut(_ general: HostSettings.General) -> some View {
+    if general.autoSwitchAccountOnLimit != nil || general.continueAfterLimit != nil {
+      Section {
+        if let on = general.autoSwitchAccountOnLimit {
+          SetSwitch(
+            Text("Switch to another account of the same agent"),
+            on: Binding(get: { on }, set: { change(HostSettingsPatch().autoSwitchAccountOnLimit($0)) }))
+        }
+        if let on = general.continueAfterLimit {
+          SetSwitch(
+            Text("Carry on once the plan resets"), note: Text("A session that stopped goes on by itself"),
+            on: Binding(get: { on }, set: { change(HostSettingsPatch().continueAfterLimit($0)) }))
+        }
+      } header: {
+        Text("When a plan runs out")
+      }
+      .disabled(!host.state.isConnected)
+    }
+  }
+
+  private func change(_ patch: HostSettingsPatch) {
+    Task {
+      do { try await admin.update(patch) } catch {
+        withAnimation(.snappy) { moved = nil }
+        failure = error.localizedDescription
+      }
+    }
   }
 }
 
-/// When idle Claude Code sessions let their agent go, and what the host follows now.
-private struct IdleSessionsSection: View {
+/// The accounts of one agent, the one new sessions use first asked for.
+struct AgentGroup: Identifiable {
+  let accounts: [AgentStatus]
+  let current: AgentStatus
+
+  var id: String { AgentMark.harness(current.id) }
+}
+
+extension HostModel {
+  /// The agents set up on the computer in the order its owner gave them.
+  var orderedAgents: [AgentStatus] {
+    let agents = setUpAgents
+    guard let order = admin.settings?.agentOrder, !order.isEmpty else { return agents }
+    let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+    return agents.enumerated().sorted { a, b in
+      let (pa, pb) = (place[a.element.id] ?? .max, place[b.element.id] ?? .max)
+      return pa == pb ? a.offset < b.offset : pa < pb
+    }
+    .map(\.element)
+  }
+
+  /// Every agent with its accounts together, the ones turned off last.
+  var agentGroups: [AgentGroup] {
+    let agents = orderedAgents
+    var order: [String] = []
+    for agent in agents where !order.contains(AgentMark.harness(agent.id)) { order.append(AgentMark.harness(agent.id)) }
+    let groups = order.compactMap { harness -> AgentGroup? in
+      let accounts = agents.filter { AgentMark.harness($0.id) == harness }
+      return accountInUse(accounts).map { AgentGroup(accounts: accounts, current: $0) }
+    }
+    return groups.filter { !$0.current.isOff } + groups.filter(\.current.isOff)
+  }
+
+  /// The account new sessions of an agent use: the default agent when it is one of them, else the
+  /// first that is on.
+  func accountInUse(_ accounts: [AgentStatus]) -> AgentStatus? {
+    accounts.first { isDefaultAgent($0) && !$0.isOff } ?? accounts.first { !$0.isOff } ?? accounts.first
+  }
+
+  /// New sessions start with this agent.
+  func isDefaultAgent(_ agent: AgentStatus) -> Bool { admin.settings?.general.defaultAgent == agent.id }
+}
+
+extension [String] {
+  /// The names joined by commas; nil without any.
+  var nonEmptyList: String? { isEmpty ? nil : joined(separator: ", ") }
+}
+
+/// How much of an agent's plan is used, or what is left of its balance, at its row's end.
+struct AgentQuota: View {
+  let host: HostModel
+  let agent: AgentStatus
+  @AppStorage(PlanLimitDisplayMode.storageKey) private var mode = PlanLimitDisplayMode.used
+
+  var body: some View {
+    let now = Date.now.timeIntervalSince1970 * 1000
+    if let window = host.planLimits(of: agent).tightest(now: now) {
+      SetMeter(
+        fraction: window.shownShare(in: mode), share: window.formattedPercent(in: mode),
+        tone: Palette.limit(window.level)
+      )
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(
+        Text(
+          verbatim: mode.accessibilityLabel(
+            windowName: window.limit.windowName, percent: window.shownPercent(in: mode))))
+    } else if let balance = agent.balances?.first ?? agent.balance {
+      Text(balance.amount, format: .currency(code: balance.currency))
+    }
+  }
+}
+
+/// How many sessions agents start at once and when idle ones let their agent go.
+private struct StartedSessionsSection: View {
   let host: HostModel
   @State private var state: IdleReleaseState?
   @State private var failure: String?
@@ -78,75 +347,85 @@ private struct IdleSessionsSection: View {
   private var admin: HostAdminModel { host.admin }
 
   var body: some View {
-    if let idle = admin.settings?.idleSessions {
+    let idle = admin.settings?.idleSessions
+    if admin.settings?.startedSessions != nil || idle != nil {
       Section {
-        Picker(selection: Binding(get: { idle.release }, set: { set(idle, release: $0) })) {
-          Text("Auto").tag("auto")
-          Text("Custom").tag("custom")
-          Text("Never").tag("never")
-        } label: {
-          Text("Release idle sessions' agents")
-        }
-        if idle.release == "custom" {
-          Picker(
-            selection: Binding(
-              get: { idle.outOfView },
-              set: {
-                var next = idle; next.outOfView = $0; apply(next)
-              })
+        if let started = admin.settings?.startedSessions {
+          SetMenu(
+            Text("Working at once"), value: started.working.map { Text($0, format: .number) } ?? Text("No limit")
           ) {
-            ForEach(HostSettings.IdleSessions.outOfViewMinutes, id: \.self) { Text(Self.minutes($0)).tag($0) }
-          } label: {
-            Text("After leaving view")
-          }
-          Picker(
-            selection: Binding(
-              get: { idle.inView },
-              set: {
-                var next = idle; next.inView = $0; apply(next)
-              })
-          ) {
-            ForEach(HostSettings.IdleSessions.inViewMinutes, id: \.self) { Text(Self.minutes($0)).tag($0) }
-          } label: {
-            Text("Idle in view")
-          }
-          Picker(
-            selection: Binding(
-              get: { idle.limit },
-              set: {
-                var next = idle; next.limit = $0; apply(next)
-              })
-          ) {
-            ForEach(HostSettings.IdleSessions.limits, id: \.self) { limit in
-              if let limit { Text(limit, format: .number).tag(limit) } else { Text("No limit").tag(Int?.none) }
-            }
-          } label: {
-            Text("Idle agents kept")
+            [2, 3, 4, 6, 8, 12, 16, 24].map { count in
+              PopItem.row(count.formatted(), on: started.working == count) {
+                apply(HostSettingsPatch().startedWorking(count))
+              }
+            } + [
+              .line,
+              .row(String(localized: "No limit"), on: started.working == nil) {
+                apply(HostSettingsPatch().startedWorking(nil))
+              },
+            ]
           }
         }
+        if let idle { release(idle) }
       } header: {
-        Text("Idle sessions")
+        Text("Sessions agents start")
       } footer: {
-        FormFootnoteMark {
-          if let state { Text(Self.describe(state)) }
-        }
+        if idle != nil, let state { FormFootnoteMark { Text(verbatim: Self.describe(state)) } }
       }
-      .tint(Palette.ink2)
+      .disabled(!host.state.isConnected)
       .task(id: idle) { await read() }
       .failureAlert($failure)
     }
   }
 
-  private func set(_ idle: HostSettings.IdleSessions, release: String) {
-    var next = idle
-    next.release = release
-    apply(next)
+  @ViewBuilder private func release(_ idle: HostSettings.IdleSessions) -> some View {
+    SetMenu(
+      Text("Release idle sessions"),
+      value: idle.release == "custom"
+        ? Text("After \(Self.minutes(idle.outOfView))") : idle.release == "never" ? Text("Never") : Text("Auto")
+    ) {
+      [
+        .row(String(localized: "Auto"), icon: .auto, on: idle.release == "auto") { set(idle) { $0.release = "auto" } },
+        .row(String(localized: "Never"), icon: .unavailable, on: idle.release == "never") {
+          set(idle) { $0.release = "never" }
+        },
+        .line, .head(String(localized: "After leaving view")),
+      ]
+        + HostSettings.IdleSessions.outOfViewMinutes.map { count in
+          PopItem.row(Self.minutes(count), on: idle.release == "custom" && idle.outOfView == count) {
+            set(idle) {
+              $0.release = "custom"
+              $0.outOfView = count
+            }
+          }
+        }
+    }
+    if idle.release == "custom" {
+      SetMenu(Text("While still in view"), value: Text("After \(Self.minutes(idle.inView))")) {
+        HostSettings.IdleSessions.inViewMinutes.map { count in
+          PopItem.row(Self.minutes(count), on: idle.inView == count) { set(idle) { $0.inView = count } }
+        }
+      }
+      SetMenu(Text("Idle agents kept"), value: idle.limit.map { Text($0, format: .number) } ?? Text("No limit")) {
+        HostSettings.IdleSessions.limits.map { count in
+          PopItem.row(count?.formatted() ?? String(localized: "No limit"), on: idle.limit == count) {
+            set(idle) { $0.limit = count }
+          }
+        }
+      }
+    }
   }
 
-  private func apply(_ idle: HostSettings.IdleSessions) {
+  private func set(_ idle: HostSettings.IdleSessions, _ change: (inout HostSettings.IdleSessions) -> Void) {
+    var next = idle
+    change(&next)
+    apply(HostSettingsPatch().idleSessions(next))
+  }
+
+  private func apply(_ patch: HostSettingsPatch) {
     Task {
       do {
-        try await admin.update(HostSettingsPatch().idleSessions(idle))
+        try await admin.update(patch)
         await read()
       } catch {
         failure = error.localizedDescription
@@ -160,8 +439,8 @@ private struct IdleSessionsSection: View {
     state = try? await host.client.idleRelease()
   }
 
-  private static func minutes(_ minutes: Int) -> LocalizedStringKey {
-    minutes % 60 == 0 ? "\(minutes / 60) hours" : "\(minutes) minutes"
+  private static func minutes(_ minutes: Int) -> String {
+    Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
   }
 
   private static func duration(_ minutes: Double) -> String {
@@ -196,10 +475,10 @@ private struct IdleSessionsSection: View {
   }
 }
 
-/// The Workflow settings of the host: whether agents may suggest a workflow, how many steps work
-/// at once, and which Claude Code and Codex agents Auto may pick. The host sends no event for the
-/// suggestions and the picks, so its answer to each change is what shows.
-private struct WorkflowSettingsSections: View {
+/// The computer's workflow settings: whether agents may suggest a workflow, how many steps work at
+/// once, and which agents Auto may pick. The host sends no event for the suggestions and the picks,
+/// so its answer to each change is what shows.
+private struct WorkflowSettingsSection: View {
   let host: HostModel
   @State private var settings: WorkflowSettings?
   @State private var failure: String?
@@ -207,39 +486,24 @@ private struct WorkflowSettingsSections: View {
   var body: some View {
     Section {
       if let settings {
-        Toggle(
-          isOn: Binding(
-            get: { settings.suggest }, set: { on in change { try await $0.setWorkflowSettings(suggest: on) } })
-        ) {
-          Text("Agents can suggest a workflow")
-        }
+        SetSwitch(
+          Text("Agents can suggest a workflow"),
+          on: Binding(
+            get: { settings.suggest }, set: { on in change { try await $0.setWorkflowSettings(suggest: on) } }))
         if let steps = host.admin.settings?.workflow?.maxWorkingSteps {
-          Picker(
-            selection: Binding(
-              get: { steps },
-              set: { count in
-                Task {
-                  do { try await host.admin.update(HostSettingsPatch().maxWorkingSteps(count)) } catch {
-                    failure = error.localizedDescription
-                  }
-                }
-              })
-          ) {
-            ForEach(HostSettings.Workflow.workingStepLimits, id: \.self) { Text($0, format: .number).tag($0) }
-          } label: {
-            Text("Steps working at once")
+          SetMenu(Text("Steps working at once"), value: Text(steps, format: .number)) {
+            HostSettings.Workflow.workingStepLimits.map { count in
+              PopItem.row(count.formatted(), on: count == steps) { setSteps(count) }
+            }
           }
         }
-        NavigationLink {
+        SetPush {
           AutoPickPage(host: host, settings: $settings)
         } label: {
-          LabeledContent {
-            if !settings.agents.isEmpty {
-              Text("\(settings.agents.count { $0.allowed }) of \(settings.agents.count)")
-            }
-          } label: {
-            Text("Agents Auto can pick")
-          }
+          SetRow(
+            Text("Agents Auto can pick"),
+            value: settings.agents.isEmpty
+              ? nil : Text("\(settings.agents.count { $0.allowed }) of \(settings.agents.count)"))
         }
       } else if let failure {
         Text("Couldn't read the workflow settings: \(failure)").font(Typography.facts).foregroundStyle(Palette.ink3)
@@ -249,8 +513,16 @@ private struct WorkflowSettingsSections: View {
     } header: {
       Text("Workflows")
     }
-    .tint(Palette.ink2)
+    .disabled(!host.state.isConnected)
     .task(id: host.state.isConnected) { await read() }
+  }
+
+  private func setSteps(_ count: Int) {
+    Task {
+      do { try await host.admin.update(HostSettingsPatch().maxWorkingSteps(count)) } catch {
+        failure = error.localizedDescription
+      }
+    }
   }
 
   private func read() async {
@@ -274,6 +546,64 @@ private struct WorkflowSettingsSections: View {
   }
 }
 
+/// Kettu's own commands on the computer: the owner's and the ones plugins bring, each typed after a
+/// slash in any session.
+struct HostCommandsPage: View {
+  let host: HostModel
+  @State private var commands: [KettuCommand]?
+  @State private var failed: String?
+
+  var body: some View {
+    Form {
+      if let commands {
+        let own = commands.filter { $0.origin == .user }
+        let others = commands.filter { $0.origin != .user }
+        if commands.isEmpty {
+          Section {
+            SetRow(
+              Text("No commands yet"),
+              note: Text("A command is a prompt you type after a slash. Add one on \(host.displayName)."),
+              lead: .icon(.slash))
+          }
+        }
+        if !own.isEmpty { section(Text("Yours"), own) }
+        if !others.isEmpty { section(Text("From plugins"), others) }
+      } else if let failed {
+        Section { Text(verbatim: failed).font(Typography.facts).foregroundStyle(Palette.ink3) }
+      } else {
+        Section { LoadingRow(host: host) }
+      }
+    }
+    .formPage(Text("Your commands"), computer: host)
+    .task(id: host.state.isConnected) {
+      guard host.state.isConnected else { return }
+      do {
+        commands = try await host.client.kettuCommands()
+        failed = nil
+      } catch {
+        failed = error.localizedDescription
+      }
+    }
+  }
+
+  private func section(_ title: Text, _ commands: [KettuCommand]) -> some View {
+    Section {
+      ForEach(Array(commands.enumerated()), id: \.offset) { _, command in
+        SetRow(
+          Text(verbatim: "/" + command.name),
+          note: command.description.isEmpty ? nil : Text(verbatim: command.description), lead: .icon(.slash)
+        ) {
+          if let hint = command.inputHint, !hint.isEmpty {
+            Text(verbatim: hint).font(Typography.mono(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3)
+          }
+        }
+      }
+    } header: {
+      SetHead(title, count: commands.count)
+    }
+  }
+}
+
 /// Which Claude Code and Codex agents Auto may pick for a workflow step, and the defaults.
 private struct AutoPickPage: View {
   let host: HostModel
@@ -286,44 +616,35 @@ private struct AutoPickPage: View {
       if let settings {
         Section {
           if settings.agents.isEmpty {
-            VStack(alignment: .leading, spacing: 1) {
-              Text("No Claude Code or Codex agent")
-              Text("Steps run on Claude Code and Codex. Add one of them to let Auto pick it.").font(.subheadline)
-                .foregroundStyle(.secondary)
-            }
+            SetRow(
+              Text("No Claude Code or Codex agent"), note: Text("Steps run on those two. Add one to let Auto pick it."),
+              lead: .icon(.robot), noteLines: nil
+            ) {}
           }
           ForEach(settings.agents, id: \.agentId) { agent in
-            Toggle(
-              isOn: Binding(
+            // A subscription starts on and says nothing; an API key starts off, and says why.
+            SetSwitch(
+              Text(verbatim: host.agentName(agent.agentId)),
+              note: agent.byDefault ? nil : Text("Off by default: paid by the token"), lead: .agent(agent.agentId),
+              on: Binding(
                 get: { agent.allowed },
-                set: { on in change { try await $0.setWorkflowSettings(autoPick: [agent.agentId: on]) } })
-            ) {
-              HStack(spacing: 12) {
-                Bubble(size: 30) { AgentMark(agent.agentId, size: 17) }
-                VStack(alignment: .leading, spacing: 1) {
-                  Text(verbatim: host.agentName(agent.agentId)).lineLimit(1)
-                  // A subscription starts on and says nothing; an API key starts off, and says why.
-                  if !agent.byDefault {
-                    Text("Off by default: paid by the token").font(Typography.facts).foregroundStyle(Palette.ink3)
-                      .lineLimit(1)
-                  }
-                }
-              }
-            }
-          }
-          if settings.agents.contains(where: { $0.allowed != $0.byDefault }) {
-            Button("Use the defaults", action: useDefaults).disabled(resetting)
+                set: { on in change { try await $0.setWorkflowSettings(autoPick: [agent.agentId: on]) } }))
           }
         } footer: {
-          FormFootnoteMark {
-            Text(
-              "When a step is Auto, the agent handing off to it picks one of these. An agent signed in with an API key starts off here, since every step it runs is paid by the token."
-            )
+          FormFootnoteMark { Text("When a step is Auto, the agent handing it over picks one of these.") }
+        }
+        if settings.agents.contains(where: { $0.allowed != $0.byDefault }) {
+          Section {
+            SetAction(chevron: false, action: useDefaults) {
+              SetRow(Text("Use the defaults"), lead: .icon(.undo)) {}
+            }
+            .disabled(resetting)
           }
         }
       }
     }
-    .formPage(Text("Agents Auto can pick"), density: .compact)
+    .disabled(!host.state.isConnected)
+    .formPage(Text("Agents Auto can pick"), computer: host)
     .failureAlert($failure)
   }
 
@@ -347,17 +668,6 @@ private struct AutoPickPage: View {
         failure = error.localizedDescription
       }
     }
-  }
-}
-
-/// A small quiet tag beside a name or at a row's end: Default, This; in the attention color for
-/// what waits for the user.
-struct RowTag: View {
-  let text: Text
-  var waiting = false
-
-  var body: some View {
-    Pill(text, tone: waiting ? .fox : .neutral)
   }
 }
 
@@ -388,8 +698,6 @@ extension AgentStatus {
     providers?.lazy.compactMap { $0.usage?.balances.first }.first
   }
 
-  /// The harness's own program and its version: the user's CLI, else the program it runs.
-  var programPath: String? { cli?.installed?.path ?? binaryOverride ?? binaryCommand }
   var programVersion: String? { cli.map { $0.installed?.version } ?? version }
 
   /// The newer version an update brings, and the command it runs when the host says it.
@@ -424,6 +732,7 @@ struct AddAgentPage: View {
   @State private var key = ""
   @State private var baseUrl = ""
   @State private var model = ""
+  @State private var shown = false
   @State private var saving = false
   @State private var failure: String?
 
@@ -459,77 +768,46 @@ struct AddAgentPage: View {
     Form {
       if let chosen {
         Section {
-          Menu {
-            Picker(selection: $harness) {
-              ForEach(harnesses) { agent in
-                Text(verbatim: agent.harnessName ?? agent.name).tag(AgentMark.harness(agent.id))
-              }
-            } label: {
-              EmptyView()
+          SetMenu(
+            Text("Harness"), lead: .agent(chosen.id), value: Text(verbatim: chosen.harnessName ?? chosen.name)
+          ) {
+            harnesses.map { agent in
+              .row(
+                agent.harnessName ?? agent.name, art: AgentMark(agent.id, size: 20), value: agent.programVersion,
+                on: agent.id == chosen.id
+              ) { harness = AgentMark.harness(agent.id) }
             }
-          } label: {
-            HStack(spacing: 12) {
-              AgentMark(chosen.id, size: 20)
-              Text(verbatim: chosen.harnessName ?? chosen.name).foregroundStyle(Palette.ink)
-              Spacer()
-              MenuValue(text: Text(verbatim: chosen.programVersion ?? ""))
-            }
-            .contentShape(Rectangle())
           }
-        } header: {
-          Text("Harness")
         }
         Section {
           if canUseCurrent {
-            RadioRow(
-              title: Text("Use the configuration you already use"),
-              note: chosen.configDir.map {
-                Text(
-                  "\(Text(verbatim: NewSessionView.shortPath($0.runs)).font(Typography.mono(12.5, relativeTo: .footnote))), the one your terminal uses"
-                )
-              },
+            pick(
+              Text("The one you already use"),
+              note: chosen.configDir.map { Text(verbatim: NewSessionView.shortPath($0.runs)) },
               on: useCurrent
             ) { config = .current }
           }
           if canAdd {
-            RadioRow(
-              title: Text("A new folder"), note: Text("Tutti makes it next to the first"),
+            pick(
+              Text("A new folder"), note: Text("Tutti makes it next to the first"),
               on: config == .new || (config == .current && !canUseCurrent)
             ) { config = .new }
-            RadioRow(title: Text("A folder you already use"), on: config == .folder) {
-              config = .folder
-            } extra: {
-              VStack(alignment: .leading, spacing: 8) {
-                NavigationLink {
-                  HostPathPage(
-                    host: host, title: String(localized: "Folder"), kind: .folder, initial: folder ?? "",
-                    note: String(
-                      localized: "A configuration folder on \(host.displayName), such as one with another sign-in.")
-                  ) { picked in
-                    folder = picked
-                  }
-                } label: {
-                  HStack(spacing: 10) {
-                    Image(icon: .folder).foregroundStyle(Palette.ink3)
-                    Text(verbatim: folder.map(NewSessionView.shortPath) ?? String(localized: "Choose a folder"))
-                      .font(Typography.mono(15, relativeTo: .body))
-                      .foregroundStyle(folder == nil ? Palette.ink3 : Palette.ink)
-                      .lineLimit(1)
-                      .truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    if folder != nil { Image(icon: .check).foregroundStyle(Palette.online) }
-                  }
-                  .padding(.horizontal, 14)
-                  .padding(.vertical, 11)
-                  .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            pick(Text("A folder with another sign-in"), on: config == .folder) { config = .folder }
+            if config == .folder {
+              SetPush {
+                HostPathPage(
+                  host: host, title: String(localized: "Folder"), kind: .folder, initial: folder ?? "",
+                  note: String(
+                    localized: "A configuration folder on \(host.displayName), such as one with another sign-in.")
+                ) { picked in
+                  folder = picked
                 }
-                .buttonStyle(.plain)
-                Text("Completes from \(host.displayName)\u{2019}s folders as you type.")
-                  .font(Typography.facts)
-                  .foregroundStyle(Palette.ink3)
+              } label: {
+                SetRow(
+                  Text("Folder"), lead: .icon(.folder),
+                  value: folder.map { Text(verbatim: NewSessionView.shortPath($0)) } ?? Text("Choose"),
+                  monoValue: folder != nil)
               }
-              .padding(.top, 10)
-              .padding(.bottom, 4)
             }
           }
         } header: {
@@ -537,50 +815,48 @@ struct AddAgentPage: View {
         }
         if !useCurrent {
           Section {
-            TextField("Work", text: $name)
-          } header: {
-            Text("Name")
+            SetField(Text("Name"), prompt: Text("Work"), text: $name)
           } footer: {
             FormFootnoteMark {
               if trimmed.count > 40 { Text("At most 40 characters.").foregroundStyle(Palette.danger) }
             }
           }
           Section {
-            RadioRow(
-              title: Text("In a terminal"), note: Text("On \(host.displayName), where it opens a browser"),
-              on: !withKey
-            ) { withKey = false }
+            pick(Text("After adding it"), note: Text("In a browser, from its page"), on: !withKey) { withKey = false }
             if chosen.apiKey != nil {
-              RadioRow(
-                title: Text("With an API key"), note: Text("Typed here, sent to \(host.displayName) and kept there"),
-                on: withKey
+              pick(
+                Text("With an API key"), note: Text("Kept in \(host.displayName)'s keychain"), on: withKey
               ) { withKey = true }
+            }
+            if withKey {
+              if chosen.apiKey?.providers == true {
+                SetField(
+                  Text("Address"), prompt: Text(verbatim: "https://api.example.com"), text: $baseUrl, mono: true,
+                  keyboard: .URL)
+              }
+              SetField(
+                name: Text("API key"), prompt: Text(verbatim: "sk-…"), text: $key, secret: !shown, mono: true,
+                keyboard: .asciiCapable
+              ) { SecretEye(shown: $shown) }
+              if chosen.apiKey?.providers == true {
+                SetField(Text("Model"), text: $model, mono: true)
+              }
             }
           } header: {
             Text("Sign in")
           }
-          if withKey {
-            Section {
-              if chosen.apiKey?.providers == true {
-                TextField("Base URL", text: $baseUrl).keyboardType(.URL)
-              }
-              SecureField("API key", text: $key)
-              if chosen.apiKey?.providers == true {
-                TextField("Model", text: $model)
-              }
-            }
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-          }
+          .privacySensitive()
         }
       } else {
         Section {
-          Text("No harness on \(host.displayName) takes another agent. Install one in Harnesses first.")
-            .foregroundStyle(Palette.ink3)
+          SetRow(
+            Text("Nothing here takes another agent"), note: Text("Install a harness on \(host.displayName) first."),
+            lead: .icon(.package), noteLines: nil
+          ) {}
         }
       }
     }
-    .formPage(Text("Add agent"), computer: host, density: .compact)
+    .formPage(Text("Add agent"), computer: host)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
         if saving {
@@ -599,6 +875,16 @@ struct AddAgentPage: View {
       if chosen?.apiKey == nil { withKey = false }
     }
     .failureAlert($failure)
+  }
+
+  /// One of a few ways that exclude each other.
+  private func pick(_ title: Text, note: Text? = nil, on: Bool, action: @escaping () -> Void) -> some View {
+    Button {
+      withAnimation(.snappy, action)
+    } label: {
+      SetRow(title, note: note) { SetRadio(on: on) }
+    }
+    .accessibilityAddTraits(on ? .isSelected : [])
   }
 
   private func add() {

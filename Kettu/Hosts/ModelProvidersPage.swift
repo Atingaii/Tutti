@@ -1,116 +1,78 @@
 import KettuKit
 import SwiftUI
 
-/// Model providers on one computer: configured providers with protocols, model count, agent
-/// assignments and balances, auto-discovered config-file providers ready to import, and a 3-step
-/// Add Provider wizard.
+/// The model providers of a computer: each with its models, the agents that use it and what is left
+/// on it, then the ones the agents' own configuration files name, ready to import.
 struct ModelProvidersPage: View {
   let host: HostModel
   @State private var providers: [HostModelProvider] = []
   @State private var discovered: [DiscoveredConfigProvider] = []
-  @State private var agentBindings: [String: AgentProvidersConfig] = [:]
+  /// What each agent uses; nil until it was read.
+  @State private var bindings: [String: AgentProvidersConfig]?
   @State private var loading = true
   @State private var unsupported = false
-  @State private var importingId: String?
-  @State private var showAddSheet = false
+  @State private var importing: String?
+  @State private var adding = false
   @State private var failure: String?
 
-  private var unimportedDiscovered: [DiscoveredConfigProvider] {
-    discovered.filter { $0.matchedProviderId == nil }
-  }
-
   var body: some View {
+    let found = discovered.filter { $0.matchedProviderId == nil }
     Form {
       if unsupported {
-        Section {
-          Banner(tone: .neutral, icon: .plug) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text("Update Kettu on \(host.displayName)").fontWeight(.medium)
-              Text("Model providers require a newer version of Kettu on \(host.displayName).")
-            }
-          }
-          .formBareRow()
-        }
+        Section { NeedsNewerKettu(host: host, icon: .plug) }
       } else if loading && providers.isEmpty {
-        Section {
-          HStack(spacing: 10) {
-            DotMatrix(phase: .think, size: 14, tint: Palette.ink3)
-            Text("Reading from \(host.displayName)…")
-              .font(.subheadline)
-              .foregroundStyle(.secondary)
-          }
-        }
+        Section { LoadingRow(host: host) }
       } else {
         Section {
           if providers.isEmpty {
-            VStack(spacing: 10) {
-              Image(icon: .plug).font(Typography.icon(28)).foregroundStyle(Palette.ink3)
-              Text("No model providers yet")
-                .font(Typography.scaled(16, .semibold, relativeTo: .headline))
-                .foregroundStyle(Palette.ink)
-              Text("Add an API key for an official vendor, coding plan, aggregator or local endpoint.")
-                .font(Typography.facts)
-                .foregroundStyle(Palette.ink3)
-                .multilineTextAlignment(.center)
-              Button("Add a provider") { showAddSheet = true }
-                .buttonStyle(.primary())
-                .padding(.top, 2)
+            SetAction {
+              adding = true
+            } row: {
+              SetRow(
+                Text("Add a provider"),
+                note: Text("Your own API key for any vendor, a coding plan, or a model running on the computer."),
+                lead: .icon(.plug), noteLines: nil
+              ) {}
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-          } else {
-            ForEach(providers) { provider in
-              NavigationLink {
-                ModelProviderDetailPage(
-                  host: host,
-                  initialProvider: provider,
-                  assignedAgents: assignedAgents(for: provider.id),
-                  onChanged: { updated in
-                    replace(updated)
-                    Task { await host.admin.refreshProviders() }
-                  },
-                  onRemoved: { removedId in
-                    providers.removeAll { $0.id == removedId }
-                    Task { await host.admin.refreshProviders() }
-                  })
-              } label: {
-                providerRow(provider)
-              }
+          }
+          ForEach(providers) { provider in
+            SetPush {
+              ModelProviderDetailPage(
+                host: host, provider: provider, bindings: $bindings,
+                onChanged: { updated in
+                  replace(updated)
+                  Task { await host.admin.refreshProviders() }
+                },
+                onRemoved: { id in
+                  providers.removeAll { $0.id == id }
+                  Task { await host.admin.refreshProviders() }
+                })
+            } label: {
+              row(provider)
             }
           }
         } header: {
-          CountedHeader(title: Text("On this computer"), count: providers.count)
+          SetHead(Text("On this computer"), count: providers.count)
         } footer: {
-          FormFootnoteMark {
-            Text(
-              "API keys are encrypted in \(host.displayName)'s system keychain and never leave the computer in read requests."
-            )
-          }
+          if found.isEmpty { FormFootnoteMark { keys } }
         }
-
-        if !unimportedDiscovered.isEmpty {
+        if !found.isEmpty {
           Section {
-            ForEach(unimportedDiscovered) { item in
-              discoveredRow(item)
-            }
+            ForEach(found) { foundRow($0) }
           } header: {
-            CountedHeader(title: Text("Found in config files"), count: unimportedDiscovered.count)
+            SetHead(Text("Found in config files"), count: found.count)
           } footer: {
-            FormFootnoteMark {
-              Text(
-                "Found in existing agent configuration files on \(host.displayName). Import to manage keys and models in Kettu."
-              )
-            }
+            FormFootnoteMark { keys }
           }
         }
       }
     }
-    .formPage(Text("Model providers"), computer: host, density: .compact)
+    .formPage(Text("Model providers"), computer: host)
     .toolbar {
       if !unsupported {
         ToolbarItem(placement: .topBarTrailing) {
           Button {
-            showAddSheet = true
+            adding = true
           } label: {
             Image(icon: .plus)
           }
@@ -120,131 +82,92 @@ struct ModelProvidersPage: View {
       }
     }
     .refreshable { await load() }
-    .task { await load() }
-    .sheet(isPresented: $showAddSheet) {
-      AddModelProviderSheet(
-        host: host,
-        existingPresetIds: Set(providers.compactMap(\.presetId)),
-        onCreated: { created in
-          providers.append(created)
-          Task { await host.admin.refreshProviders() }
-        })
+    .task(id: host.state.isConnected) { await load() }
+    .drawer(isPresented: $adding) {
+      AddModelProviderDrawer(host: host, known: Set(providers.compactMap(\.presetId))) { created, agentIds in
+        replace(created)
+        Task {
+          await host.admin.refreshProviders()
+          await turnOn(created, for: agentIds)
+        }
+      }
     }
     .failureAlert($failure)
   }
 
-  private func providerRow(_ provider: HostModelProvider) -> some View {
-    let agents = assignedAgents(for: provider.id)
-    let enabledModels = provider.models.count { $0.enabled }
-    let protoLabels = provider.endpoints.availableProtocols.map(\.shortLabel)
-    let metaLine = (protoLabels + [Inflected.text("^[\(enabledModels) model](inflect: true)")]).joined(separator: " · ")
+  private var keys: Text { Text("Keys stay in \(host.displayName)'s keychain.") }
 
-    return HStack(alignment: .top, spacing: 12) {
-      ProviderMarkTile(name: provider.name, kind: provider.kind)
-        .padding(.top, 2)
-      VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 6) {
-          Text(verbatim: provider.name)
-            .font(Typography.scaled(16, .medium, relativeTo: .callout))
-            .foregroundStyle(Palette.ink)
-            .lineLimit(1)
-          providerStateDot(provider.status.state)
-          Spacer(minLength: 4)
-          if let bal = ProviderFormat.balance(provider.balance) {
-            Text(verbatim: bal)
-              .font(Typography.scaled(14, .medium, relativeTo: .subheadline))
-              .foregroundStyle(Palette.ink)
-              .monospacedDigit()
-          }
-        }
-        Text(verbatim: metaLine)
-          .font(Typography.facts)
-          .foregroundStyle(Palette.ink2)
-          .lineLimit(1)
-        if agents.isEmpty {
-          Text("Not assigned to an agent")
-            .font(Typography.facts)
-            .foregroundStyle(Palette.faint)
-            .lineLimit(1)
-        } else {
-          Text("Used by \(agents.map(\.name).formatted(.list(type: .and)))")
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-            .lineLimit(1)
-        }
-      }
-    }
-    .padding(.vertical, 2)
-  }
-
-  @ViewBuilder
-  private func providerStateDot(_ state: ProviderConnectionState) -> some View {
-    switch state {
-    case .connected:
-      Circle().fill(Palette.online).frame(width: 7, height: 7)
-    case .authError, .unreachable, .error:
-      Circle().fill(Palette.dangerStrong).frame(width: 7, height: 7)
-    case .unknown:
-      EmptyView()
+  private func row(_ provider: HostModelProvider) -> some View {
+    let problem = provider.problem
+    return SetRow(
+      Text(verbatim: provider.name), note: problem.map { Text(verbatim: $0) } ?? facts(provider),
+      lead: .view(ProviderMark(provider: provider)), noteTone: problem == nil ? nil : Palette.danger
+    ) {
+      SetValue(text: ProviderFormat.balance(provider.balance).map { Text(verbatim: $0) })
     }
   }
 
-  private func discoveredRow(_ item: DiscoveredConfigProvider) -> some View {
-    HStack(spacing: 12) {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: item.hostLabel)
-          .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
-          .foregroundStyle(Palette.ink)
-          .lineLimit(1)
-        Text(verbatim: item.sourceFileName.isEmpty ? item.sourceFile : item.sourceFileName)
-          .font(Typography.mono(12, relativeTo: .caption))
-          .foregroundStyle(Palette.ink3)
-          .lineLimit(1)
-          .truncationMode(.middle)
-        if let presetName = item.matchedPresetName {
-          Text("Recognized as \(presetName)")
-            .font(Typography.facts)
-            .foregroundStyle(Palette.primaryInk)
-        }
-      }
-      Spacer(minLength: 8)
-      if importingId == item.id {
+  /// "3 models · used by OpenCode, Claude Code", with the key's end where two share a name.
+  private func facts(_ provider: HostModelProvider) -> Text {
+    let count = provider.models.count { $0.enabled }
+    let models =
+      provider.isLocal
+      ? Text("^[\(count) model](inflect: true) on this computer") : Text("^[\(count) model](inflect: true)")
+    let agents = host.setUpAgents.filter { agent in
+      AgentProviderRouting.isOn(provider, for: agent.id, in: bindings?[agent.id])
+    }
+    let used =
+      agents.isEmpty
+      ? Text("no agent uses it yet") : Text("used by \(agents.map(\.name).joined(separator: ", "))")
+    let line = bindings == nil ? models : Text("\(models) · \(used)")
+    if providers.count(where: { $0.name == provider.name }) > 1, let end = provider.key.last4 {
+      return Text("\(Text(verbatim: "…\(end)")) · \(line)")
+    }
+    return line
+  }
+
+  private func foundRow(_ item: DiscoveredConfigProvider) -> some View {
+    let file = NewSessionView.shortPath(item.sourceFile)
+    return SetRow(
+      Text(verbatim: item.hostLabel),
+      note: item.matchedPresetName.map { Text("In \(file) · \($0)") } ?? Text("In \(file)"),
+      lead: .agent(item.agentId)
+    ) {
+      if importing == item.id {
         ProgressView().controlSize(.small)
       } else {
-        Button("Import") {
-          Task { await importDiscovered(item) }
-        }
-        .buttonStyle(.secondary(.small))
+        Button("Import") { Task { await bring(item) } }
+          .buttonStyle(.secondary(.small))
+          .disabled(importing != nil || !host.state.isConnected)
       }
     }
-  }
-
-  private func assignedAgents(for providerId: String) -> [AgentStatus] {
-    let matchedAgentIds = Set(
-      agentBindings.compactMap { agentId, config in
-        config.bindings.contains(where: { $0.providerId == providerId }) ? agentId : nil
-      })
-    return host.setUpAgents.filter { matchedAgentIds.contains($0.id) }
   }
 
   private func replace(_ updated: HostModelProvider) {
     if let index = providers.firstIndex(where: { $0.id == updated.id }) {
       providers[index] = updated
     } else {
-      providers.append(updated)
+      withAnimation(.snappy) { providers.append(updated) }
     }
   }
 
   private func load() async {
+    guard host.state.isConnected else {
+      if let known = host.admin.providers {
+        providers = known
+        loading = false
+      }
+      return
+    }
     loading = true
     defer { loading = false }
     do {
       async let list = host.client.listProviders()
-      async let disc = host.client.discoverConfigProviders()
-      async let bindings = host.client.listAllAgentProviders()
+      async let files = host.client.discoverConfigProviders()
+      async let used = host.client.listAllAgentProviders()
       providers = try await list
-      discovered = (try? await disc) ?? []
-      agentBindings = (try? await bindings) ?? [:]
+      discovered = (try? await files) ?? []
+      if let used = try? await used { bindings = used }
       unsupported = false
     } catch let error as HostRequestError where error.isUnsupportedMethod {
       unsupported = true
@@ -253,13 +176,25 @@ struct ModelProvidersPage: View {
     }
   }
 
-  private func importDiscovered(_ item: DiscoveredConfigProvider) async {
-    importingId = item.id
-    defer { importingId = nil }
+  private func turnOn(_ provider: HostModelProvider, for agentIds: [String]) async {
+    guard !agentIds.isEmpty else { return }
     do {
-      let name = item.matchedPresetName ?? item.hostLabel
+      let change = try await host.switchProvider(provider, on: true, for: agentIds)
+      bindings = (bindings ?? [:]).merging(change.configs) { $1 }
+      failure = change.failure
+    } catch {
+      failure = error.localizedDescription
+    }
+  }
+
+  private func bring(_ item: DiscoveredConfigProvider) async {
+    importing = item.id
+    defer { importing = nil }
+    do {
       let result = try await host.client.importConfigProvider(
-        ProviderImportInput(agentId: item.agentId, discoveredId: item.id, name: name, bindAgent: true))
+        ProviderImportInput(
+          agentId: item.agentId, discoveredId: item.id, name: item.matchedPresetName ?? item.hostLabel, bindAgent: true)
+      )
       replace(result.provider)
       await load()
       await host.admin.refreshProviders()
@@ -269,490 +204,375 @@ struct ModelProvidersPage: View {
   }
 }
 
-// MARK: Provider Detail Page
+/// A page's one row when the computer's Kettu is older than what the page needs.
+struct NeedsNewerKettu: View {
+  let host: HostModel
+  let icon: ImageResource
 
+  var body: some View {
+    SetRow(
+      Text("Needs a newer Tutti"), note: Text("Update Tutti on \(host.displayName) to use this."), lead: .icon(icon))
+  }
+}
+
+extension HostModelProvider {
+  /// Why it does not answer now; nil while it does or nothing is known.
+  fileprivate var problem: String? {
+    switch status.state {
+    case .authError: status.error ?? String(localized: "Its key was refused")
+    case .unreachable: status.error ?? String(localized: "It can't be reached")
+    case .error: status.error ?? String(localized: "It answered with an error")
+    case .connected, .unknown: nil
+    }
+  }
+}
+
+/// A provider's mark: the vendor's when Kettu draws it, a computer for one running there, else its
+/// initial.
+struct ProviderMark: View {
+  let name: String
+  let icon: String
+  var local = false
+  var size: CGFloat = 21
+
+  init(provider: HostModelProvider, size: CGFloat = 21) {
+    self.init(name: provider.name, icon: provider.icon, local: provider.isLocal, size: size)
+  }
+
+  init(name: String, icon: String, local: Bool = false, size: CGFloat = 21) {
+    self.name = name
+    self.icon = icon
+    self.local = local
+    self.size = size
+  }
+
+  var body: some View {
+    if let vendor {
+      AgentMark(vendor, size: size)
+    } else if local {
+      Image(icon: .computer).font(Typography.icon(size * 0.92)).foregroundStyle(Palette.iconInk)
+        .frame(width: size, height: size)
+    } else {
+      ProviderInitial(name: name, size: size)
+    }
+  }
+
+  /// The agent mark that is also the vendor's.
+  private var vendor: String? {
+    let known = [
+      "deepseek": "deepseek", "anthropic": "claude-code", "claude": "claude-code", "openai": "codex",
+      "gemini": "gemini", "google": "gemini", "kimi": "kimi", "moonshot": "kimi", "qwen": "qwen", "bailian": "qwen",
+      "xai": "grok", "grok": "grok", "mistral": "vibe", "opencode": "opencode",
+    ]
+    let words = [icon.lowercased(), name.lowercased()]
+    return known.first { key, mark in words.contains { $0.contains(key) } && AgentMark.hasMark(mark) }?.value
+  }
+}
+
+// MARK: One provider
+
+/// One provider: what is left on it and how fast it answered, the agents that use it, its models,
+/// and how it is reached.
 struct ModelProviderDetailPage: View {
   let host: HostModel
-  let initialProvider: HostModelProvider
-  let assignedAgents: [AgentStatus]
+  @Binding var bindings: [String: AgentProvidersConfig]?
   let onChanged: (HostModelProvider) -> Void
   let onRemoved: (String) -> Void
 
-  @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
   @State private var provider: HostModelProvider
   @State private var testing = false
-  @State private var lastTest: ProviderTestResult?
-  @State private var refreshingBalance = false
-  @State private var syncingModels = false
-  @State private var syncPreview: ProviderSyncModelsResult?
-  @State private var showKeySheet = false
-  @State private var showEditSheet = false
-  @State private var showAddModelSheet = false
-  @State private var contextEditingModel: ProviderModel?
+  @State private var result: ProviderTestResult?
+  @State private var sync = ProviderModelSyncState()
+  @State private var changing: Set<String> = []
+  @State private var switchingAll = false
+  @State private var settingKey = false
+  @State private var editing = false
+  @State private var addingModel = false
+  @State private var shownModel: ProviderModel?
   @State private var confirm: Confirmation?
   @State private var failure: String?
 
   init(
-    host: HostModel, initialProvider: HostModelProvider, assignedAgents: [AgentStatus],
+    host: HostModel, provider: HostModelProvider, bindings: Binding<[String: AgentProvidersConfig]?>,
     onChanged: @escaping (HostModelProvider) -> Void, onRemoved: @escaping (String) -> Void
   ) {
     self.host = host
-    self.initialProvider = initialProvider
-    self.assignedAgents = assignedAgents
+    _bindings = bindings
     self.onChanged = onChanged
     self.onRemoved = onRemoved
-    _provider = State(initialValue: initialProvider)
+    _provider = State(initialValue: provider)
   }
 
   var body: some View {
     Form {
-      heroSection
-      connectionSection
-      if provider.balance != nil || provider.balanceSpec != nil {
-        balanceSection
-      }
-      modelsSection
-      usedInSection
       Section {
-        DestructiveRow(title: Text("Remove this provider…")) {
-          askRemove()
-        }
-      } footer: {
-        FormFootnoteMark {
-          Text("Deletes this provider and its saved API key from \(host.displayName).")
-        }
-      }
-    }
-    .formPage(Text(verbatim: provider.name), computer: host)
-    .confirmation($confirm)
-    .failureAlert($failure)
-    .sheet(isPresented: $showKeySheet) {
-      ProviderApiKeySheet(host: host, provider: provider) { updated in
-        apply(updated)
-      }
-    }
-    .sheet(isPresented: $showEditSheet) {
-      EditProviderSheet(host: host, provider: provider) { updated in
-        apply(updated)
-      }
-    }
-    .sheet(isPresented: $showAddModelSheet) {
-      AddCustomModelSheet(host: host, provider: provider) { updated in
-        apply(updated)
-      }
-    }
-    .sheet(item: $contextEditingModel) { model in
-      SetModelContextSheet(model: model) { newWindow in
-        Task { await updateModelContext(modelId: model.id, contextWindow: newWindow) }
-      }
-    }
-    .sheet(
-      item: Binding(
-        get: { syncPreview.map { SyncPreviewBox(result: $0) } },
-        set: { if $0 == nil { syncPreview = nil } }
-      )
-    ) { box in
-      ProviderModelSyncSheet(host: host, provider: provider, syncResult: box.result) { updated in
-        apply(updated)
-      }
-    }
-  }
-
-  // MARK: Sections
-
-  private var heroSection: some View {
-    Section {
-      VStack(alignment: .leading, spacing: 12) {
-        HStack(spacing: 12) {
-          ProviderMarkTile(name: provider.name, kind: provider.kind, large: true)
-          VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: provider.name)
-              .font(Typography.scaled(19, .semibold, relativeTo: .title3))
-              .foregroundStyle(Palette.ink)
-            Text(verbatim: heroSubtitle)
-              .font(Typography.facts)
-              .foregroundStyle(Palette.ink3)
-              .lineLimit(1)
-            HStack(spacing: 6) {
-              Circle().fill(statusColor).frame(width: 7, height: 7)
-              Text(verbatim: statusLine)
-                .font(Typography.facts)
-                .foregroundStyle(statusColor == Palette.online ? Palette.ink2 : statusColor)
-            }
-          }
-        }
-
-        if let lastTest {
-          testResultBanner(lastTest)
-        }
-
-        Button {
-          Task { await testConnection() }
-        } label: {
-          HStack(spacing: 8) {
-            if testing {
-              ProgressView().controlSize(.small)
-              Text("Testing connection…")
-            } else {
-              Image(icon: .bolt).font(Typography.icon(15))
-              Text("Test connection")
-            }
-          }
-          .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.secondary(fill: true))
-        .disabled(testing)
-      }
-      .padding(.vertical, 4)
-    }
-  }
-
-  private var connectionSection: some View {
-    Section {
-      HStack {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("API key")
-          Text(verbatim: apiKeyText)
-            .font(Typography.mono(12.5, relativeTo: .footnote))
-            .foregroundStyle(provider.key.set ? Palette.ink2 : Palette.warning)
-        }
-        Spacer()
-        Button(provider.key.set ? "Replace" : "Set key") {
-          showKeySheet = true
-        }
-        .buttonStyle(.secondary(.small))
-      }
-
-      endpointRow(title: String(localized: "Anthropic"), url: provider.endpoints.url(for: .anthropic), absentNote: nil)
-      endpointRow(title: String(localized: "OpenAI Chat"), url: provider.endpoints.url(for: .chat), absentNote: nil)
-      endpointRow(
-        title: String(localized: "OpenAI Responses"),
-        url: provider.endpoints.url(for: .responses),
-        absentNote: String(localized: "Not supported — Codex cannot connect"))
-
-      if provider.presetId != nil {
-        Toggle(
-          isOn: Binding(
-            get: { provider.followPresetUpdates },
-            set: { next in
-              Task {
-                do {
-                  let updated = try await host.client.updateProvider(
-                    provider.id, patch: ProviderUpdatePatch(followPresetUpdates: next))
-                  apply(updated)
-                } catch {
-                  failure = error.localizedDescription
-                }
-              }
-            })
-        ) {
-          VStack(alignment: .leading, spacing: 1) {
-            Text("Follow preset updates")
-            Text("Automatically receive updated endpoints and pricing for this preset.")
-              .font(Typography.facts)
-              .foregroundStyle(Palette.ink3)
-          }
-        }
-      }
-    } header: {
-      HStack {
-        Text("Connection")
-        Spacer()
-        Button("Edit") { showEditSheet = true }
-          .font(Typography.facts)
-          .foregroundStyle(Palette.primaryInk)
-          .buttonStyle(.plain)
-      }
-    }
-  }
-
-  private var balanceSection: some View {
-    Section {
-      if let bal = provider.balance {
-        HStack {
-          VStack(alignment: .leading, spacing: 2) {
-            if let formatted = ProviderFormat.balance(bal) {
-              Text(verbatim: formatted)
-                .font(Typography.scaled(22, .semibold, relativeTo: .title2))
-                .foregroundStyle(Palette.ink)
-                .monospacedDigit()
-            } else if let err = bal.error {
-              Text(verbatim: err)
-                .font(Typography.facts)
-                .foregroundStyle(Palette.danger)
-            } else {
-              Text("Unavailable").foregroundStyle(Palette.ink3)
-            }
-            if bal.fetchedAt > 0 {
-              Text(
-                "Updated \(Date(timeIntervalSince1970: bal.fetchedAt / 1000).formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))"
-              )
-              .font(Typography.facts)
-              .foregroundStyle(Palette.ink3)
-            }
-          }
-          Spacer()
+        SetHero(title: Text(verbatim: provider.name), line: line) {
+          ProviderMark(provider: provider, size: 28)
+        } end: {
           Button {
-            Task { await refreshBalance() }
+            Task { await test() }
           } label: {
-            if refreshingBalance {
-              ProgressView().controlSize(.small)
-            } else {
-              Image(icon: .refresh).font(Typography.icon(15))
-            }
+            if testing { ProgressView().controlSize(.small) } else { Text("Test") }
           }
           .buttonStyle(.secondary(.small))
-          .disabled(refreshingBalance)
+          .disabled(testing)
         }
-        if let parts = bal.parts, !parts.isEmpty {
-          ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-            LabeledContent {
-              Text(verbatim: ProviderFormat.money(part.amount, currency: part.currency))
-                .monospacedDigit()
-                .foregroundStyle(Palette.ink2)
-            } label: {
-              Text(verbatim: part.label ?? part.kind)
-            }
-          }
-        }
-      } else {
-        HStack {
-          Text("Balance not loaded yet").foregroundStyle(Palette.ink3)
-          Spacer()
-          Button("Refresh") { Task { await refreshBalance() } }
-            .buttonStyle(.secondary(.small))
-            .disabled(refreshingBalance)
+        if let problem = failed {
+          Banner(tone: .bad, icon: .alertCircle) { Text(verbatim: problem) }.formBareRow()
         }
       }
-    } header: {
-      Text("Balance")
+      agentsSection
+      modelsSection
+      connection
+      if let parts = provider.balance?.parts, parts.count > 1 { balance(parts) }
+    }
+    .heroPage(Text(verbatim: provider.name)) { ProviderMark(provider: provider) }
+    .disabled(!host.state.isConnected)
+    .toolbar { ToolbarItem(placement: .topBarTrailing) { SetMore { menu } } }
+    .confirmation($confirm)
+    .failureAlert($failure)
+    .drawer(isPresented: $settingKey) { ProviderSecretDrawer(host: host, provider: provider, onUpdated: apply) }
+    .drawer(isPresented: $editing) { EditProviderDrawer(host: host, provider: provider, onUpdated: apply) }
+    .drawer(isPresented: $addingModel) { AddCustomModelDrawer(host: host, provider: provider, onUpdated: apply) }
+    .drawer(item: $shownModel) { model in
+      ProviderModelDrawer(provider: provider, model: model) { change in
+        Task { await setModels(change) }
+      }
+    }
+    .drawer(item: $sync.preview) { preview in
+      ProviderModelSyncDrawer(host: host, provider: provider, found: preview.result, onUpdated: apply)
     }
   }
+
+  // MARK: Head
+
+  private var line: Text? {
+    var parts: [Text] = []
+    if let left = ProviderFormat.balance(provider.balance) { parts.append(Text("\(left) left")) }
+    if provider.status.state == .connected, let ms = provider.status.latencyMs {
+      let seconds = (Double(ms) / 1000).formatted(.number.precision(.fractionLength(1)))
+      parts.append(Text("replied in \(seconds) s"))
+    } else if provider.status.state == .unknown {
+      parts.append(Text("not tested yet"))
+    }
+    if parts.isEmpty { return provider.endpoints.primaryHost.map { Text(verbatim: $0) } }
+    return parts.dropFirst().reduce(parts[0]) { Text("\($0) · \($1)") }
+  }
+
+  private var failed: String? {
+    if let result, result.outcome != .ok, result.outcome != .noModelsEndpoint {
+      return result.message ?? provider.problem ?? String(localized: "It did not answer.")
+    }
+    return provider.problem
+  }
+
+  private var menu: [PopItem] {
+    let online = host.state.isConnected
+    var items: [PopItem] = [
+      .row(String(localized: "Edit"), icon: .edit, disabled: !online) { editing = true },
+      .row(String(localized: "Add a model ID"), icon: .tag, disabled: !online) { addingModel = true },
+    ]
+    if provider.balance != nil || provider.balanceSpec != nil {
+      items.append(
+        .row(String(localized: "Read the balance again"), icon: .refresh, disabled: !online) {
+          Task { await readBalance() }
+        })
+    }
+    items += [
+      .line,
+      .row(String(localized: "Remove provider…"), icon: .trash, danger: true, disabled: !online) { askRemove() },
+    ]
+    return items
+  }
+
+  // MARK: Agents
+
+  @ViewBuilder private var agentsSection: some View {
+    let agents = host.agentsTakingProviders
+    if !agents.isEmpty {
+      let able = agents.filter { lacks($0) == nil }
+      let off = able.filter { !isOn($0) }
+      Section {
+        if bindings == nil {
+          SetRow(Text("Couldn't read which agents use it.")) {
+            Button("Try again") { Task { await readAgents() } }.buttonStyle(.secondary(.small))
+          }
+        } else {
+          ForEach(agents) { agent in
+            let on = isOn(agent)
+            let lacks = lacks(agent)
+            SetSwitch(
+              Text(verbatim: agent.name), note: lacks,
+              lead: .view(AgentMark(agent.id, size: 21).agentDot(host.agentColor(agent), size: 8)),
+              on: Binding(get: { on }, set: { use([agent], $0) })
+            )
+            .disabled((lacks != nil && !on) || changing.contains(agent.id))
+          }
+        }
+      } header: {
+        SetHead(title: Text("Agents that use it"), count: bindings == nil ? nil : agents.count(where: isOn)) {
+          if bindings != nil, able.count > 1 {
+            SetHeadButton(title: off.isEmpty ? Text("Turn off for all") : Text("Turn on for all"), busy: switchingAll) {
+              use(off.isEmpty ? able : off, !off.isEmpty)
+            }
+            .disabled(!changing.isEmpty)
+          }
+        }
+      } footer: {
+        FormFootnoteMark { Text("Turned on, its models join that agent's model menu.") }
+      }
+    }
+  }
+
+  private func isOn(_ agent: AgentStatus) -> Bool {
+    // One the agent has but can no longer reach stays on, so that it can be turned off.
+    AgentProviderRouting.isOn(provider, for: agent.id, in: bindings?[agent.id])
+      || lacks(agent) != nil && bindings?[agent.id]?.bindings.contains { $0.providerId == provider.id } == true
+  }
+
+  /// What the provider would need for this agent to reach it; nil when it can.
+  private func lacks(_ agent: AgentStatus) -> Text? {
+    guard
+      case .unavailable = AgentProviderRouting.resolveRoute(agentId: agent.id, provider: provider)
+    else { return nil }
+    let wanted = AgentProviderRouting.supportedProtocols(for: agent.id).first?.shortLabel ?? ""
+    return Text("Needs a \(wanted) address")
+  }
+
+  private func use(_ agents: [AgentStatus], _ on: Bool) {
+    let ids = agents.map(\.id)
+    let before = bindings
+    for id in ids {
+      var next = bindings?[id] ?? AgentProvidersConfig()
+      next.bindings.removeAll { $0.providerId == provider.id }
+      if on { next.bindings.append(AgentProviderBinding(providerId: provider.id)) }
+      bindings?[id] = next
+    }
+    changing.formUnion(ids)
+    switchingAll = ids.count > 1
+    Task {
+      defer {
+        changing.subtract(ids)
+        switchingAll = false
+      }
+      do {
+        let change = try await host.switchProvider(provider, on: on, for: ids)
+        for id in ids { bindings?[id] = change.configs[id] ?? before?[id] }
+        failure = change.failure
+      } catch {
+        for id in ids { bindings?[id] = before?[id] }
+        failure = error.localizedDescription
+      }
+    }
+  }
+
+  private func readAgents() async {
+    do {
+      bindings = try await host.client.listAllAgentProviders()
+    } catch {
+      failure = error.localizedDescription
+    }
+  }
+
+  // MARK: Models
 
   private var modelsSection: some View {
     Section {
       if provider.models.isEmpty {
-        Text("No models added yet. Sync from the provider or add a custom model ID.")
-          .font(Typography.facts)
-          .foregroundStyle(Palette.ink3)
-      } else {
-        ForEach(provider.models) { model in
-          modelRow(model)
-        }
+        SetRow(Text("No models yet"), note: Text("Fetch them from the provider, or add a model ID."))
       }
-    } header: {
-      HStack(spacing: 12) {
-        CountedHeader(title: Text("Models"), count: provider.models.count)
-        Spacer()
-        Button {
-          Task { await syncModels() }
-        } label: {
-          HStack(spacing: 4) {
-            if syncingModels {
-              ProgressView().controlSize(.mini)
-            } else {
-              Image(icon: .refresh).font(Typography.icon(13))
-            }
-            Text("Sync")
-          }
-          .font(Typography.facts)
-          .foregroundStyle(Palette.primaryInk)
-        }
-        .buttonStyle(.plain)
-        .disabled(syncingModels)
-
-        Button {
-          showAddModelSheet = true
-        } label: {
-          HStack(spacing: 4) {
-            Image(icon: .plus).font(Typography.icon(13))
-            Text("Add")
-          }
-          .font(Typography.facts)
-          .foregroundStyle(Palette.primaryInk)
-        }
-        .buttonStyle(.plain)
-      }
-    }
-  }
-
-  private func modelRow(_ model: ProviderModel) -> some View {
-    HStack(alignment: .top, spacing: 10) {
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 6) {
-          Text(verbatim: model.displayName)
-            .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
-            .foregroundStyle(model.enabled ? Palette.ink : Palette.ink3)
-            .lineLimit(1)
-          if model.missingUpstream == true {
-            Pill("Missing", tone: .warn)
-          }
-        }
-        if let name = model.name, !name.isEmpty, name != model.id {
-          Text(verbatim: model.id)
-            .font(Typography.mono(12, relativeTo: .caption))
-            .foregroundStyle(Palette.faint)
-            .lineLimit(1)
-        }
-        if let ctx = model.contextWindow, ctx > 0 {
-          Text(verbatim: modelMetaLine(model, contextText: "\(ProviderFormat.contextTokens(ctx)) context"))
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-            .lineLimit(2)
-        } else {
-          HStack(spacing: 6) {
-            Text("Context length unknown")
-              .font(Typography.facts)
-              .foregroundStyle(Palette.att)
-            Button("Set context") {
-              contextEditingModel = model
-            }
-            .font(Typography.scaled(12.5, .semibold, relativeTo: .caption))
-            .foregroundStyle(Palette.primaryInk)
-            .buttonStyle(.plain)
-          }
-          Text(verbatim: modelMetaLine(model, contextText: nil))
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-            .lineLimit(1)
-        }
-      }
-      Spacer(minLength: 6)
-      Toggle(
-        "",
-        isOn: Binding(
-          get: { model.enabled },
-          set: { next in Task { await toggleModel(model.id, enabled: next) } })
-      )
-      .labelsHidden()
-    }
-    .padding(.vertical, 2)
-  }
-
-  private var usedInSection: some View {
-    Section {
-      if assignedAgents.isEmpty {
-        Text("Not assigned to any agent yet. Bind this provider in an agent's page on \(host.displayName).")
-          .font(Typography.facts)
-          .foregroundStyle(Palette.ink3)
-      } else {
-        ForEach(assignedAgents) { agent in
+      ForEach(provider.models) { model in
+        HStack(spacing: 12) {
           Button {
-            app.open(.manage(host.id, .agent(agent.id)))
+            shownModel = model
           } label: {
-            ChevronRow {
-              AgentMark(agent.id, size: 22)
-              Text(verbatim: agent.name).foregroundStyle(Palette.ink)
-              Spacer()
-            }
+            SetLabel(
+              title: Text(verbatim: model.displayName), note: facts(model),
+              noteTone: model.missingUpstream == true ? Palette.warning : nil
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
+          .accessibilityHint(Text("Shows its context and price"))
+          Toggle(
+            isOn: Binding(
+              get: { model.enabled },
+              set: { on in
+                Task {
+                  await setModels { models in
+                    guard let index = models.firstIndex(where: { $0.id == model.id }) else { return }
+                    models[index].enabled = on
+                    models[index].userModified = true
+                  }
+                }
+              })
+          ) { Text(verbatim: model.displayName) }
+          .labelsHidden()
         }
       }
     } header: {
-      Text("Used in")
-    }
-  }
-
-  // MARK: Helpers
-
-  private var heroSubtitle: String {
-    let kindText: String =
-      switch provider.kind {
-      case .preset: String(localized: "Preset")
-      case .local: String(localized: "Local")
-      case .plugin: String(localized: "Plugin")
-      case .custom: String(localized: "Custom")
-      }
-    return [kindText, provider.endpoints.primaryHost].compactMap { $0 }.joined(separator: " · ")
-  }
-
-  private var statusColor: Color {
-    switch provider.status.state {
-    case .connected: Palette.online
-    case .authError, .unreachable, .error: Palette.dangerStrong
-    case .unknown: Palette.faint
-    }
-  }
-
-  private var statusLine: String {
-    switch provider.status.state {
-    case .connected:
-      var parts = [String(localized: "Connected")]
-      if let ms = provider.status.latencyMs { parts.append("\(ms) ms") }
-      if let checked = provider.status.checkedAt {
-        parts.append(
-          Date(timeIntervalSince1970: checked / 1000).formatted(
-            .relative(presentation: .named, unitsStyle: .abbreviated)))
-      }
-      return parts.joined(separator: " · ")
-    case .authError:
-      return provider.status.error ?? String(localized: "API key refused")
-    case .unreachable:
-      return provider.status.error ?? String(localized: "Unreachable")
-    case .error:
-      return provider.status.error ?? String(localized: "Connection error")
-    case .unknown:
-      return String(localized: "Not tested yet")
-    }
-  }
-
-  private var apiKeyText: String {
-    guard provider.key.set else { return String(localized: "Not set") }
-    if let last4 = provider.key.last4, !last4.isEmpty {
-      return String(localized: "Set · ends in \(last4)")
-    }
-    return String(localized: "Set")
-  }
-
-  private func endpointRow(title: String, url: String?, absentNote: String?) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(verbatim: title).font(Typography.scaled(15, relativeTo: .callout))
-      if let url {
-        Text(verbatim: url)
-          .font(Typography.mono(12.5, relativeTo: .caption))
-          .foregroundStyle(Palette.ink2)
-          .textSelection(.enabled)
-          .lineLimit(2)
-      } else {
-        Text(verbatim: absentNote ?? String(localized: "Not supported"))
-          .font(Typography.facts)
-          .foregroundStyle(absentNote != nil ? Palette.warning : Palette.faint)
+      SetHead(title: Text("Models"), count: provider.models.count) {
+        SetHeadButton(title: Text("Fetch again"), busy: sync.isSyncing) { Task { await fetchModels() } }
+          .disabled(!sync.canStartSync)
       }
     }
-    .padding(.vertical, 1)
   }
 
-  private func modelMetaLine(_ model: ProviderModel, contextText: String?) -> String {
-    var parts: [String] = []
-    if let contextText { parts.append(contextText) }
-    if let price = model.price {
-      let input = ProviderFormat.compactPriceAmount(price.input, currency: price.currency)
-      let output = ProviderFormat.compactPriceAmount(price.output, currency: price.currency)
-      parts.append(String(localized: "\(input) in, \(output) out / 1M"))
-    } else {
-      parts.append(String(localized: "No pricing"))
-    }
-    parts.append(model.source.label)
-    return parts.joined(separator: " · ")
+  private func facts(_ model: ProviderModel) -> Text {
+    if model.missingUpstream == true { return Text("The provider no longer lists it") }
+    guard let context = model.contextWindow, context > 0 else { return Text("Context not known") }
+    return Text("\(ProviderFormat.contextTokens(context)) context")
   }
 
-  @ViewBuilder
-  private func testResultBanner(_ result: ProviderTestResult) -> some View {
-    let ok = result.outcome == .ok || result.outcome == .noModelsEndpoint
-    Banner(tone: ok ? .ok : .bad, icon: ok ? .checkCircle : .alertCircle) {
-      VStack(alignment: .leading, spacing: 2) {
-        if result.outcome == .ok {
-          Text(
-            "Connected · Read ^[\(result.models.count) model](inflect: true)\(result.latencyMs.map { " (\($0) ms)" } ?? "")."
-          )
-          .fontWeight(.medium)
-        } else if result.outcome == .noModelsEndpoint {
-          Text("Reachable (no /models list endpoint).").fontWeight(.medium)
-        } else {
-          Text(result.message ?? String(localized: "Connection test failed.")).fontWeight(.medium)
-        }
+  // MARK: Connection
+
+  private var connection: some View {
+    Section {
+      SetAction {
+        settingKey = true
+      } row: {
+        SetRow(Text("API key"), value: Text(verbatim: keyText), monoValue: provider.key.set)
       }
+      SetAction {
+        editing = true
+      } row: {
+        SetRow(
+          Text("Address"), value: Text(verbatim: provider.endpoints.primaryHost ?? String(localized: "None")),
+          monoValue: true)
+      }
+      SetAction {
+        editing = true
+      } row: {
+        SetRow(
+          Text("Formats"),
+          value: Text(verbatim: provider.endpoints.availableProtocols.map(\.shortLabel).joined(separator: ", ")))
+      }
+      if provider.presetId != nil {
+        SetSwitch(
+          Text("Keep it up to date"), note: Text("New addresses and prices from Tutti's list"),
+          on: Binding(get: { provider.followPresetUpdates }, set: { follow($0) }))
+      }
+    } header: {
+      Text("Connection")
+    }
+  }
+
+  private var keyText: String {
+    guard provider.key.set else { return String(localized: "None") }
+    return provider.key.last4.map { "…\($0)" } ?? "••••"
+  }
+
+  private func balance(_ parts: [ProviderBalancePart]) -> some View {
+    Section {
+      ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+        SetRow(
+          Text(verbatim: part.label ?? part.kind),
+          value: Text(verbatim: ProviderFormat.money(part.amount, currency: part.currency)))
+      }
+    } header: {
+      Text("Balance")
     }
   }
 
@@ -763,65 +583,57 @@ struct ModelProviderDetailPage: View {
     onChanged(updated)
   }
 
-  private func testConnection() async {
+  private func follow(_ on: Bool) {
+    Task {
+      do {
+        apply(try await host.client.updateProvider(provider.id, patch: ProviderUpdatePatch(followPresetUpdates: on)))
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+  }
+
+  private func test() async {
     testing = true
     defer { testing = false }
     do {
-      let result = try await host.client.testProvider(ProviderTestInput(providerId: provider.id))
-      lastTest = result
-      if let refreshed = try? await host.client.getProvider(provider.id) {
-        apply(refreshed)
-      }
+      result = try await host.client.testProvider(ProviderTestInput(providerId: provider.id))
+      if let refreshed = try? await host.client.getProvider(provider.id) { apply(refreshed) }
     } catch {
       failure = error.localizedDescription
     }
   }
 
-  private func refreshBalance() async {
-    refreshingBalance = true
-    defer { refreshingBalance = false }
+  private func readBalance() async {
     do {
-      let bal = try await host.client.refreshProviderBalance(provider.id)
+      let balance = try await host.client.refreshProviderBalance(provider.id)
       var updated = provider
-      updated.balance = bal
+      updated.balance = balance
       apply(updated)
     } catch {
       failure = error.localizedDescription
     }
   }
 
-  private func syncModels() async {
-    syncingModels = true
-    defer { syncingModels = false }
+  private func fetchModels() async {
+    guard sync.beginSync() else { return }
     do {
-      syncPreview = try await host.client.syncProviderModels(provider.id)
+      sync.finishSync(with: try await host.client.syncProviderModels(provider.id))
     } catch {
-      failure = error.localizedDescription
+      sync.failSync()
+      if !(error is CancellationError) { failure = error.localizedDescription }
     }
   }
 
-  private func toggleModel(_ modelId: String, enabled: Bool) async {
-    var nextModels = provider.models
-    guard let idx = nextModels.firstIndex(where: { $0.id == modelId }) else { return }
-    nextModels[idx].enabled = enabled
-    nextModels[idx].userModified = true
+  private func setModels(_ change: (inout [ProviderModel]) -> Void) async {
+    var next = provider.models
+    change(&next)
+    let before = provider
+    provider.models = next
     do {
-      let updated = try await host.client.updateProvider(provider.id, patch: ProviderUpdatePatch(models: nextModels))
-      apply(updated)
+      apply(try await host.client.updateProvider(provider.id, patch: ProviderUpdatePatch(models: next)))
     } catch {
-      failure = error.localizedDescription
-    }
-  }
-
-  private func updateModelContext(modelId: String, contextWindow: Int) async {
-    var nextModels = provider.models
-    guard let idx = nextModels.firstIndex(where: { $0.id == modelId }) else { return }
-    nextModels[idx].contextWindow = contextWindow
-    nextModels[idx].userModified = true
-    do {
-      let updated = try await host.client.updateProvider(provider.id, patch: ProviderUpdatePatch(models: nextModels))
-      apply(updated)
-    } catch {
+      provider = before
       failure = error.localizedDescription
     }
   }
@@ -830,9 +642,7 @@ struct ModelProviderDetailPage: View {
     confirm = Confirmation(
       title: String(localized: "Remove \(provider.name)?"),
       message: String(
-        localized:
-          "This removes \(provider.name) and its saved API key from \(host.displayName). Agents assigned to it will stop using it."
-      ),
+        localized: "Its key is deleted from \(host.displayName), and the agents that use it lose its models."),
       action: String(localized: "Remove")
     ) {
       Task {
@@ -848,160 +658,468 @@ struct ModelProviderDetailPage: View {
   }
 }
 
-private struct SyncPreviewBox: Identifiable {
-  let id = UUID()
-  let result: ProviderSyncModelsResult
+// MARK: Drawers
+
+/// A model's own page in a drawer: its id, its context, which can be corrected, and its price.
+private struct ProviderModelDrawer: View {
+  let provider: HostModelProvider
+  let model: ProviderModel
+  let change: (@escaping (inout [ProviderModel]) -> Void) -> Void
+  @Environment(\.putAway) private var putAway
+  @State private var context: Int?
+
+  var body: some View {
+    let shown = context ?? model.contextWindow
+    VStack(spacing: 0) {
+      DrawerBar(title: Text(verbatim: model.displayName))
+      SetFieldCard {
+        SetRow(Text("ID"), value: Text(verbatim: model.id), monoValue: true)
+        SetMenu(
+          Text("Context"),
+          value: shown.map { Text(verbatim: ProviderFormat.contextTokens($0)) } ?? Text("Not known")
+        ) {
+          ProviderFormat.contextWindowPresets.map { size in
+            PopItem.row(ProviderFormat.contextTokens(size), on: size == shown) { set(size) }
+          }
+        }
+        if let price = model.price {
+          SetRow(
+            Text("Price for a million tokens"),
+            value: Text(
+              "\(ProviderFormat.compactPriceAmount(price.input, currency: price.currency)) in, \(ProviderFormat.compactPriceAmount(price.output, currency: price.currency)) out"
+            ))
+        }
+        SetRow(Text("From"), value: Text(verbatim: model.source.label))
+      }
+      Button("Remove this model", role: .destructive) {
+        change { $0.removeAll { $0.id == model.id } }
+        putAway()
+      }
+      .buttonStyle(.danger(.large, fill: true))
+      .padding(16)
+    }
+    .buttonStyle(.plain)
+    .drawerHeight(.fit)
+  }
+
+  private func set(_ size: Int) {
+    context = size
+    change { models in
+      guard let index = models.firstIndex(where: { $0.id == model.id }) else { return }
+      models[index].contextWindow = size
+      models[index].userModified = true
+    }
+  }
 }
 
-// MARK: 3-Step Add Model Provider Sheet
-
-private struct AddModelProviderSheet: View {
-  enum Step { case pickPreset, configureKey, pickModels }
-
+/// A provider's key, typed here and kept in the computer's keychain.
+private struct ProviderSecretDrawer: View {
   let host: HostModel
-  let existingPresetIds: Set<String>
-  let onCreated: (HostModelProvider) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @State private var step: Step = .pickPreset
-  @State private var presets: [ProviderPreset] = []
-  @State private var loadingPresets = true
-  @State private var query = ""
-
-  // Selected preset (nil == Custom)
-  @State private var selectedPreset: ProviderPreset?
-  @State private var name = ""
-  @State private var anthropicUrl = ""
-  @State private var chatUrl = ""
-  @State private var responsesUrl = ""
-  @State private var authKind: ProviderAuthKind = .bearer
-  @State private var apiKey = ""
-  @State private var showKey = false
-  @State private var testing = false
-  @State private var testResult: ProviderTestResult?
-
-  // Step 3 models
-  @State private var candidateModels: [ProviderModel] = []
+  let provider: HostModelProvider
+  let onUpdated: (HostModelProvider) -> Void
+  @Environment(\.putAway) private var putAway
+  @State private var key = ""
+  @State private var shown = false
   @State private var saving = false
   @State private var failure: String?
 
-  private var filteredPresets: [ProviderPreset] {
-    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return presets }
-    return presets.filter {
-      $0.name.localizedCaseInsensitiveContains(trimmed) || $0.id.localizedCaseInsensitiveContains(trimmed)
+  var body: some View {
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("API key for \(provider.name)"))
+      SetFieldCard {
+        SetField(
+          name: Text("API key"), prompt: Text(verbatim: "sk-…"), text: $key, secret: !shown, mono: true,
+          keyboard: .asciiCapable
+        ) { SecretEye(shown: $shown) }
+      }
+      .privacySensitive()
+      SetNote(Text("Kept in \(host.displayName)'s keychain. This \(UIDevice.current.model) keeps no copy."))
+      HStack(spacing: 10) {
+        if provider.key.set {
+          Button("Clear the key") { run { try await host.client.clearProviderApiKey(provider.id) } }
+            .buttonStyle(.danger(.large, fill: true))
+        }
+        Button(provider.key.set ? "Replace" : "Save key") {
+          guard let key = key.trimmedOrNil else { return }
+          run { try await host.client.setProviderApiKey(provider.id, apiKey: key) }
+        }
+        .buttonStyle(.primary(.large, fill: true))
+        .disabled(key.trimmedOrNil == nil)
+      }
+      .disabled(saving)
+      .padding(16)
+    }
+    .drawerHeight(.fit)
+    .failureAlert($failure)
+    .onDisappear { key = "" }
+  }
+
+  private func run(_ action: @escaping () async throws -> HostModelProvider) {
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        onUpdated(try await action())
+        putAway()
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+  }
+}
+
+/// A provider's addresses by format and how it takes the key, shared by adding and editing one.
+private struct ProviderAddresses: View {
+  @Binding var endpoints: ProviderEndpoints
+  @Binding var auth: ProviderAuthKind
+
+  var body: some View {
+    SetGroupTitle(Text("Address by format"))
+    SetFieldCard {
+      field(Text("Anthropic"), \.anthropic, "https://api.example.com")
+      field(Text("Chat"), \.chat, "https://api.example.com/v1")
+      field(Text("Responses"), \.responses, "https://api.example.com/v1")
+      field(Text("Gemini"), \.gemini, "https://api.example.com")
+    }
+    SetNote(Text("Fill in the formats it speaks."))
+    SetFieldCard {
+      SetMenu(Text("Sends the key as"), value: Text(verbatim: Self.name(auth))) {
+        [ProviderAuthKind.bearer, .xApiKey, .none].map { kind in
+          .row(Self.name(kind), on: kind == auth) { auth = kind }
+        }
+      }
+      .buttonStyle(.plain)
+    }
+    .padding(.top, 14)
+  }
+
+  private func field(_ name: Text, _ path: WritableKeyPath<ProviderEndpoints, String?>, _ prompt: String) -> some View {
+    SetField(
+      name, prompt: Text(verbatim: prompt),
+      text: Binding(get: { endpoints[keyPath: path] ?? "" }, set: { endpoints[keyPath: path] = $0.trimmedOrNil }),
+      mono: true, keyboard: .URL)
+  }
+
+  static func name(_ kind: ProviderAuthKind) -> String {
+    switch kind {
+    case .bearer: String(localized: "Bearer token")
+    case .xApiKey: String(localized: "x-api-key header")
+    case .none: String(localized: "No key")
+    }
+  }
+}
+
+private struct EditProviderDrawer: View {
+  let host: HostModel
+  let provider: HostModelProvider
+  let onUpdated: (HostModelProvider) -> Void
+  @Environment(\.putAway) private var putAway
+  @State private var name = ""
+  @State private var endpoints = ProviderEndpoints()
+  @State private var auth = ProviderAuthKind.bearer
+  @State private var saving = false
+  @State private var failure: String?
+
+  var body: some View {
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("Edit \(provider.name)"))
+      ScrollView {
+        VStack(spacing: 0) {
+          SetFieldCard { SetField(Text("Name"), prompt: Text(verbatim: provider.name), text: $name) }
+          ProviderAddresses(endpoints: $endpoints, auth: $auth)
+          Button("Save", action: save)
+            .buttonStyle(.primary(.large, fill: true))
+            .disabled(name.trimmedOrNil == nil || endpoints.availableProtocols.isEmpty || saving)
+            .padding(16)
+        }
+      }
+      .scrollDismissesKeyboard(.interactively)
+    }
+    .drawerHeight(.full)
+    .failureAlert($failure)
+    .onAppear {
+      name = provider.name
+      endpoints = provider.endpoints
+      auth = provider.authKind
     }
   }
 
-  private var builtEndpoints: ProviderEndpoints {
-    ProviderEndpoints(
-      anthropic: anthropicUrl.trimmedOrNil,
-      chat: chatUrl.trimmedOrNil,
-      responses: responsesUrl.trimmedOrNil)
+  private func save() {
+    guard let name = name.trimmedOrNil else { return }
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        onUpdated(
+          try await host.client.updateProvider(
+            provider.id, patch: ProviderUpdatePatch(name: name, endpoints: endpoints, authKind: auth)))
+        putAway()
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
   }
+}
+
+private struct AddCustomModelDrawer: View {
+  let host: HostModel
+  let provider: HostModelProvider
+  let onUpdated: (HostModelProvider) -> Void
+  @Environment(\.putAway) private var putAway
+  @State private var modelId = ""
+  @State private var name = ""
+  @State private var context = 128_000
+  @State private var saving = false
+  @State private var failure: String?
 
   var body: some View {
-    NavigationStack {
-      Group {
-        switch step {
-        case .pickPreset: step1Presets
-        case .configureKey: step2Key
-        case .pickModels: step3Models
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("Add a model"))
+      SetFieldCard {
+        SetField(Text("Model ID"), prompt: Text(verbatim: "vendor/model-name"), text: $modelId, mono: true)
+        SetField(Text("Name"), text: $name)
+        SetMenu(Text("Context"), value: Text(verbatim: ProviderFormat.contextTokens(context))) {
+          ProviderFormat.contextWindowPresets.map { size in
+            .row(ProviderFormat.contextTokens(size), on: size == context) { context = size }
+          }
         }
+        .buttonStyle(.plain)
       }
-      .formPage(Text(stepTitle))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          if step == .pickPreset {
-            Button("Cancel") { dismiss() }
-          } else {
-            Button("Back") {
-              step = step == .pickModels ? .configureKey : .pickPreset
+      Button("Add", action: save)
+        .buttonStyle(.primary(.large, fill: true))
+        .disabled(modelId.trimmedOrNil == nil || saving)
+        .padding(16)
+    }
+    .drawerHeight(.fit)
+    .failureAlert($failure)
+  }
+
+  private func save() {
+    guard let id = modelId.trimmedOrNil else { return }
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        let model = ProviderModel(
+          id: id, name: name.trimmedOrNil, contextWindow: context, enabled: true, source: .custom)
+        onUpdated(
+          try await host.client.updateProvider(
+            provider.id, patch: ProviderUpdatePatch(models: provider.models.filter { $0.id != id } + [model])))
+        putAway()
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+  }
+}
+
+/// What the provider lists now that differs from the models kept: the new ones to add, and the gone
+/// ones to drop.
+private struct ProviderModelSyncDrawer: View {
+  let host: HostModel
+  let provider: HostModelProvider
+  let found: ProviderSyncModelsResult
+  let onUpdated: (HostModelProvider) -> Void
+  @Environment(\.putAway) private var putAway
+  @State private var add: Set<String> = []
+  @State private var drop: Set<String> = []
+  @State private var applying = false
+  @State private var failure: String?
+
+  private var same: Bool { found.added.isEmpty && found.missing.isEmpty }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("Models from \(provider.name)"))
+      if same {
+        SetNote(Text("Nothing new. All ^[\(found.unchanged.count) model](inflect: true) are up to date."))
+        Button("Done", action: putAway).buttonStyle(.primary(.large, fill: true)).padding(16)
+      } else {
+        Form {
+          if !found.added.isEmpty {
+            Section {
+              ForEach(found.added) { model in
+                pick(model.name ?? model.id, note: model.name == nil ? nil : model.id, in: $add, id: model.id)
+              }
+            } header: {
+              SetHead(Text("New"), count: found.added.count)
+            }
+          }
+          if !found.missing.isEmpty {
+            Section {
+              ForEach(found.missing, id: \.self) { pick($0, note: nil, in: $drop, id: $0) }
+            } header: {
+              SetHead(Text("No longer listed"), count: found.missing.count)
+            } footer: {
+              FormFootnoteMark { Text("Pick the ones to remove.") }
             }
           }
         }
-      }
-      .task { await loadPresets() }
-      .failureAlert($failure)
-    }
-  }
-
-  private var stepTitle: String {
-    switch step {
-    case .pickPreset: String(localized: "Add model provider")
-    case .configureKey: selectedPreset?.name ?? String(localized: "Custom provider")
-    case .pickModels: String(localized: "Choose models")
-    }
-  }
-
-  // Step 1: Presets by category
-  private var step1Presets: some View {
-    Form {
-      Section {
-        SearchField(prompt: Text("Search presets"), text: $query)
-      }
-      .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-
-      if loadingPresets && presets.isEmpty {
-        Section {
-          HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text("Loading presets…").foregroundStyle(Palette.ink3)
-          }
+        .deskForm()
+        .contentMargins(.bottom, 80, for: .scrollContent)
+        .overlay(alignment: .bottom) {
+          SetPickBar(
+            chosen: Text("\(add.count) to add, \(drop.count) to remove"), action: Text("Apply"), busy: applying,
+            off: add.isEmpty && drop.isEmpty, run: apply)
         }
-      } else {
-        presetCategorySection(.partner, title: Text("Partners"))
-        presetCategorySection(.official, title: Text("Official vendor APIs"))
-        presetCategorySection(.codingPlan, title: Text("Coding plans"))
-        presetCategorySection(.aggregator, title: Text("Aggregators"))
-        presetCategorySection(.local, title: Text("Run locally"))
+        .ignoresSafeArea(.keyboard, edges: .bottom)
       }
+    }
+    .drawerHeight(same ? .fit : .full)
+    .failureAlert($failure)
+    .onAppear { add = Set(found.added.map(\.id)) }
+  }
 
-      Section {
-        Button {
-          chooseCustom()
-        } label: {
-          ChevronRow {
-            ProviderMarkTile(name: "Custom", kind: .custom)
-            VStack(alignment: .leading, spacing: 2) {
-              Text("Custom provider").fontWeight(.medium).foregroundStyle(Palette.ink)
-              Text("OpenAI-compatible, Anthropic-compatible or local endpoint")
-                .font(Typography.facts)
-                .foregroundStyle(Palette.ink3)
+  private func pick(_ title: String, note: String?, in set: Binding<Set<String>>, id: String) -> some View {
+    let on = set.wrappedValue.contains(id)
+    return Button {
+      if on { set.wrappedValue.remove(id) } else { set.wrappedValue.insert(id) }
+    } label: {
+      SetRow(Text(verbatim: title), note: note.map { Text(verbatim: $0) }) { SetPick(on: on) }
+    }
+    .accessibilityAddTraits(on ? .isSelected : [])
+  }
+
+  private func apply() {
+    guard !applying else { return }
+    applying = true
+    Task {
+      defer { applying = false }
+      do {
+        let models = found.added.filter { add.contains($0.id) }.map { $0.toSyncedModel(enabled: true) }
+        onUpdated(
+          try await host.client.applyProviderModelSync(
+            ProviderSyncApplyInput(
+              providerId: provider.id, add: models.isEmpty ? nil : models, remove: drop.isEmpty ? nil : Array(drop))))
+        putAway()
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+  }
+}
+
+// MARK: Adding one
+
+/// Adding a provider in three steps in one drawer: which one, its key, and its models. A vendor
+/// already added can be added again, for a second key.
+private struct AddModelProviderDrawer: View {
+  let host: HostModel
+  let known: Set<String>
+  /// The new provider and the agents it was picked for.
+  let onCreated: (HostModelProvider, [String]) -> Void
+
+  private enum Step { case pick, key, models }
+
+  @Environment(\.putAway) private var putAway
+  @State private var step = Step.pick
+  @State private var presets: [ProviderPreset] = []
+  @State private var loading = true
+  @State private var query = ""
+  /// Nil for one typed in by hand.
+  @State private var preset: ProviderPreset?
+  @State private var name = ""
+  @State private var endpoints = ProviderEndpoints()
+  @State private var auth = ProviderAuthKind.bearer
+  @State private var addresses = false
+  @State private var key = ""
+  @State private var shown = false
+  @State private var testing = false
+  @State private var result: ProviderTestResult?
+  @State private var models: [ProviderModel] = []
+  /// The agents to turn it on for; none until the user picks them.
+  @State private var picked: Set<String> = []
+  @State private var saving = false
+  @State private var failure: String?
+
+  var body: some View {
+    VStack(spacing: 0) {
+      ZStack {
+        DrawerBar(title: title)
+        if step != .pick {
+          // Over the bar's close button: a step back, then away.
+          HStack {
+            GlassButton(.chevronLeft, label: "Back") {
+              withAnimation(.snappy) { step = step == .models ? .key : .pick }
             }
             Spacer()
           }
+          .padding(.horizontal, 16)
+          .padding(.top, 18)
+          .padding(.bottom, 10)
+          .background(alignment: .leading) { Palette.desk.frame(width: 80) }
         }
-      } header: {
-        Text("Other")
       }
+      switch step {
+      case .pick: picking
+      case .key: keying
+      case .models: choosing
+      }
+    }
+    .drawerHeight(.full)
+    .task {
+      presets = (try? await host.client.providerPresets())?.presets ?? []
+      loading = false
+    }
+    .failureAlert($failure)
+    .onDisappear { key = "" }
+  }
+
+  private var title: Text {
+    switch step {
+    case .pick: Text("Add a provider")
+    case .key: preset.map { Text(verbatim: $0.name) } ?? Text("Another provider")
+    case .models: able.isEmpty ? Text("Its models") : Text("Agents and models")
     }
   }
 
-  @ViewBuilder
-  private func presetCategorySection(_ category: ProviderPresetCategory, title: Text) -> some View {
-    let items = filteredPresets.filter { $0.category == category }
+  // MARK: Which one
+
+  private var picking: some View {
+    VStack(spacing: 0) {
+      SearchField(prompt: Text("Search providers"), text: $query, desk: true).padding(.horizontal, 16)
+      Form {
+        if loading {
+          Section { FormLoadingRow() }
+        }
+        group(.partner, Text("Partners"))
+        group(.official, Text("Vendors"))
+        group(.codingPlan, Text("Coding plans"))
+        group(.aggregator, Text("Many vendors at once"))
+        group(.local, Text("On the computer"))
+        Section {
+          SetAction {
+            choose(nil)
+          } row: {
+            SetRow(
+              Text("Another provider"), note: Text("Any address that speaks Anthropic's or OpenAI's format"),
+              lead: .icon(.plug)
+            ) {}
+          }
+        }
+      }
+      .deskForm()
+    }
+  }
+
+  @ViewBuilder private func group(_ category: ProviderPresetCategory, _ title: Text) -> some View {
+    let wanted = query.trimmedOrNil
+    let items = presets.filter { preset in
+      preset.category == category
+        && (wanted.map {
+          preset.name.localizedCaseInsensitiveContains($0) || preset.id.localizedCaseInsensitiveContains($0)
+        } ?? true)
+    }
     if !items.isEmpty {
       Section {
         ForEach(items) { preset in
-          Button {
-            choosePreset(preset)
-          } label: {
-            ChevronRow {
-              ProviderMarkTile(name: preset.name, kind: .preset)
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                  Text(verbatim: preset.name).fontWeight(.medium).foregroundStyle(Palette.ink)
-                  if existingPresetIds.contains(preset.id) {
-                    Pill("Added", tone: .neutral)
-                  }
-                }
-                Text(verbatim: preset.endpoints.availableProtocols.map(\.shortLabel).joined(separator: " · "))
-                  .font(Typography.facts)
-                  .foregroundStyle(Palette.ink3)
-              }
-              Spacer()
-            }
+          SetAction {
+            choose(preset)
+          } row: {
+            SetRow(
+              Text(verbatim: preset.name),
+              lead: .view(ProviderMark(name: preset.name, icon: preset.icon, local: preset.category == .local)),
+              value: known.contains(preset.id) ? Text("Added") : nil)
           }
         }
       } header: {
@@ -1010,718 +1128,168 @@ private struct AddModelProviderSheet: View {
     }
   }
 
-  // Step 2: Key & Test
-  private var step2Key: some View {
-    Form {
-      Section {
-        TextField("Provider name", text: $name)
-        if selectedPreset == nil || selectedPreset?.category == .local {
-          endpointAndAuthFields
-        } else {
-          DisclosureGroup("Endpoints & authentication") {
-            endpointAndAuthFields
+  private func choose(_ next: ProviderPreset?) {
+    preset = next
+    name = next?.name ?? ""
+    endpoints = next?.endpoints ?? ProviderEndpoints()
+    auth = next?.authKind ?? .bearer
+    addresses = next == nil || next?.category == .local
+    result = nil
+    picked = []
+    withAnimation(.snappy) { step = .key }
+  }
+
+  // MARK: Its key
+
+  private var keying: some View {
+    ScrollView {
+      VStack(spacing: 0) {
+        SetFieldCard {
+          SetField(Text("Name"), prompt: preset.map { Text(verbatim: $0.name) } ?? Text("My provider"), text: $name)
+          if auth != .none {
+            SetField(
+              name: Text("API key"), prompt: Text(verbatim: "sk-…"), text: $key, secret: !shown, mono: true,
+              keyboard: .asciiCapable
+            ) { SecretEye(shown: $shown) }
           }
         }
-      } header: {
-        Text("Provider")
-      }
-
-      if authKind != .none {
-        Section {
-          HStack(spacing: 8) {
-            Group {
-              if showKey {
-                TextField("sk-…", text: $apiKey)
-              } else {
-                SecureField("sk-…", text: $apiKey)
-              }
-            }
-            .font(Typography.mono(14.5))
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-
-            Button {
-              showKey.toggle()
-            } label: {
-              Image(icon: showKey ? .eyeOff : .eye).foregroundStyle(Palette.ink3)
+        .privacySensitive()
+        if auth != .none {
+          SetNote(Text("Kept in \(host.displayName)'s keychain. This \(UIDevice.current.model) keeps no copy."))
+        }
+        if let page = preset?.keyUrl.flatMap(URL.init(string:)) {
+          SetFieldCard { OutLink(title: Text("Get an API key"), icon: .key, url: page) }
+            .labelStyle(FormRowLabelStyle())
+            .padding(.top, 14)
+        }
+        if addresses {
+          ProviderAddresses(endpoints: $endpoints, auth: $auth)
+        } else {
+          SetFieldCard {
+            SetAction {
+              withAnimation(.snappy) { addresses = true }
+            } row: {
+              SetRow(
+                Text("Address and formats"), value: Text(verbatim: endpoints.primaryHost ?? ""), monoValue: true)
             }
             .buttonStyle(.plain)
-
-            Button("Paste") {
-              if let text = UIPasteboard.general.string {
-                apiKey = text.trimmingCharacters(in: .whitespacesAndNewlines)
-              }
-            }
-            .buttonStyle(.secondary(.small))
           }
-
-          if let keyUrlStr = selectedPreset?.keyUrl, let url = URL(string: keyUrlStr) {
-            Link(destination: url) {
-              HStack {
-                Text("Get an API key")
-                Spacer()
-                Image(icon: .external).font(Typography.icon(14)).foregroundStyle(Palette.ink3)
-              }
-            }
-          }
-        } header: {
-          Text("API key")
-        } footer: {
-          FormFootnoteMark {
-            Text("Sent directly to \(host.displayName) over the encrypted channel and stored in its keychain.")
-          }
+          .padding(.top, 14)
         }
-      }
-
-      Section {
+        if let result { outcome(result).padding(.horizontal, 16).padding(.top, 14) }
         Button {
-          Task { await runTest() }
+          Task { await next() }
         } label: {
-          HStack(spacing: 8) {
-            if testing {
-              ProgressView().controlSize(.small)
-              Text("Testing connection…")
-            } else {
-              Image(icon: .bolt).font(Typography.icon(15))
-              Text("Test connection")
-            }
-          }
-          .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.secondary(fill: true))
-        .disabled(testing || builtEndpoints.availableProtocols.isEmpty)
-
-        if let testResult {
-          let ok = testResult.outcome == .ok || testResult.outcome == .noModelsEndpoint
-          Banner(tone: ok ? .ok : .bad, icon: ok ? .checkCircle : .alertCircle) {
-            VStack(alignment: .leading, spacing: 2) {
-              if testResult.outcome == .ok {
-                Text("Connected · Read ^[\(testResult.models.count) model](inflect: true); the key works.")
-                  .fontWeight(.medium)
-                Text("Uses the models list endpoint at no cost.")
-              } else if testResult.outcome == .noModelsEndpoint {
-                Text("Reachable (this endpoint doesn't expose a models list).").fontWeight(.medium)
-              } else {
-                Text(testResult.message ?? String(localized: "Couldn't verify this key or endpoint.")).fontWeight(
-                  .medium)
-              }
-            }
-          }
-        }
-      }
-
-      Section {
-        Button("Continue to models") {
-          prepareStep3Models()
-          step = .pickModels
+          if testing { ProgressView().controlSize(.small) } else { Text("Connect") }
         }
         .buttonStyle(.primary(.large, fill: true))
-        .disabled(
-          name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || builtEndpoints.availableProtocols.isEmpty
-        )
-        .formBareRow()
-      }
-    }
-  }
-
-  @ViewBuilder
-  private var endpointAndAuthFields: some View {
-    TextField("Anthropic base URL (optional)", text: $anthropicUrl)
-      .font(Typography.mono(14))
-      .keyboardType(.URL)
-      .textInputAutocapitalization(.never)
-      .autocorrectionDisabled()
-      .onChange(of: anthropicUrl) { testResult = nil }
-    TextField("OpenAI Chat base URL (optional)", text: $chatUrl)
-      .font(Typography.mono(14))
-      .keyboardType(.URL)
-      .textInputAutocapitalization(.never)
-      .autocorrectionDisabled()
-      .onChange(of: chatUrl) { testResult = nil }
-    TextField("OpenAI Responses base URL (optional)", text: $responsesUrl)
-      .font(Typography.mono(14))
-      .keyboardType(.URL)
-      .textInputAutocapitalization(.never)
-      .autocorrectionDisabled()
-      .onChange(of: responsesUrl) { testResult = nil }
-    Picker("Authentication", selection: $authKind) {
-      Text("Bearer token").tag(ProviderAuthKind.bearer)
-      Text("x-api-key header").tag(ProviderAuthKind.xApiKey)
-      Text("None (local)").tag(ProviderAuthKind.none)
-    }
-    .onChange(of: authKind) { testResult = nil }
-  }
-
-  // Step 3: Pick models & Create
-  private var step3Models: some View {
-    let selectedCount = candidateModels.count { $0.enabled }
-    return Form {
-      Section {
-        if candidateModels.isEmpty {
-          Text("No models were listed automatically. You can add model IDs after creating the provider.")
-            .font(Typography.facts)
-            .foregroundStyle(Palette.ink3)
-        } else {
-          ForEach($candidateModels) { $model in
-            Toggle(isOn: $model.enabled) {
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                  Text(verbatim: model.displayName)
-                    .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
-                    .lineLimit(1)
-                  if model.recommended == true {
-                    Pill("Recommended", tone: .blue)
-                  }
-                }
-                if let ctx = model.contextWindow, ctx > 0 {
-                  Text(verbatim: "\(ProviderFormat.contextTokens(ctx)) context")
-                    .font(Typography.facts)
-                    .foregroundStyle(Palette.ink3)
-                }
-              }
-            }
-          }
+        .disabled(testing || name.trimmedOrNil == nil || endpoints.availableProtocols.isEmpty)
+        .padding(16)
+        if result != nil {
+          Button("Add it anyway") { toModels() }.buttonStyle(.ghost(.regular))
         }
-      } header: {
-        CountedHeader(title: Text("Enabled models"), count: selectedCount)
       }
+      .padding(.bottom, 20)
+    }
+    .scrollDismissesKeyboard(.interactively)
+  }
 
-      Section {
-        Button {
-          Task { await createProvider() }
-        } label: {
-          if saving {
-            ProgressView().controlSize(.small)
-          } else {
-            Text("Add provider")
-          }
-        }
-        .buttonStyle(.primary(.large, fill: true))
-        .disabled(saving)
-        .formBareRow()
-      }
+  private func outcome(_ result: ProviderTestResult) -> some View {
+    Banner(tone: .bad, icon: .alertCircle) {
+      Text(verbatim: result.message ?? String(localized: "It did not answer with this key and address."))
     }
   }
 
-  // MARK: Actions
-
-  private func loadPresets() async {
-    loadingPresets = true
-    defer { loadingPresets = false }
-    if let state = try? await host.client.providerPresets() {
-      presets = state.presets
-    }
-  }
-
-  private func choosePreset(_ preset: ProviderPreset) {
-    selectedPreset = preset
-    name = preset.name
-    anthropicUrl = preset.endpoints.anthropic ?? ""
-    chatUrl = preset.endpoints.chat ?? ""
-    responsesUrl = preset.endpoints.responses ?? ""
-    authKind = preset.authKind
-    testResult = nil
-    step = .configureKey
-  }
-
-  private func chooseCustom() {
-    selectedPreset = nil
-    name = ""
-    anthropicUrl = ""
-    chatUrl = ""
-    responsesUrl = ""
-    authKind = .bearer
-    testResult = nil
-    step = .configureKey
-  }
-
-  private func runTest() async {
+  /// Tries the key, and goes on to the models when it works.
+  private func next() async {
     testing = true
     defer { testing = false }
     do {
-      testResult = try await host.client.testProvider(
+      let tried = try await host.client.testProvider(
         ProviderTestInput(
-          endpoints: builtEndpoints,
-          authKind: authKind,
-          headers: selectedPreset?.headers,
-          apiKey: apiKey.trimmedOrNil,
-          probeMode: .models))
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-
-  private func prepareStep3Models() {
-    var byId: [String: ProviderModel] = [:]
-    var ordered: [ProviderModel] = []
-    if let preset = selectedPreset {
-      let hasRecommended = preset.models.contains { $0.recommended == true }
-      for pm in preset.models {
-        let model = pm.toProviderModel(enabled: hasRecommended ? (pm.recommended == true) : true)
-        byId[model.id] = model
-        ordered.append(model)
-      }
-    }
-    if let discovered = testResult?.models {
-      for dm in discovered where byId[dm.id] == nil {
-        let model = dm.toSyncedModel(enabled: ordered.isEmpty)
-        byId[model.id] = model
-        ordered.append(model)
-      }
-    }
-    candidateModels = ordered
-  }
-
-  private func createProvider() async {
-    saving = true
-    defer { saving = false }
-    do {
-      let input = ProviderCreateInput(
-        name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-        icon: selectedPreset?.icon,
-        presetId: selectedPreset?.id,
-        followPresetUpdates: selectedPreset != nil ? true : nil,
-        endpoints: builtEndpoints,
-        authKind: authKind,
-        headers: selectedPreset?.headers,
-        apiKey: apiKey.trimmedOrNil,
-        currency: selectedPreset?.currency,
-        balanceSpec: selectedPreset?.balance,
-        models: candidateModels)
-      let created = try await host.client.createProvider(input)
-      onCreated(created)
-      dismiss()
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-}
-
-// MARK: Supporting Provider Sheets
-
-private struct ProviderApiKeySheet: View {
-  let host: HostModel
-  let provider: HostModelProvider
-  let onUpdated: (HostModelProvider) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @State private var apiKey = ""
-  @State private var showKey = false
-  @State private var saving = false
-  @State private var failure: String?
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          HStack(spacing: 8) {
-            Group {
-              if showKey {
-                TextField("sk-…", text: $apiKey)
-              } else {
-                SecureField("sk-…", text: $apiKey)
-              }
-            }
-            .font(Typography.mono(14.5))
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-
-            Button {
-              showKey.toggle()
-            } label: {
-              Image(icon: showKey ? .eyeOff : .eye).foregroundStyle(Palette.ink3)
-            }
-            .buttonStyle(.plain)
-          }
-        } header: {
-          Text("New API key")
-        } footer: {
-          FormFootnoteMark {
-            Text("Encrypted in \(host.displayName)'s keychain.")
-          }
-        }
-
-        if provider.key.set {
-          Section {
-            DestructiveRow(title: Text("Clear saved key")) {
-              Task { await clearKey() }
-            }
-          }
-        }
-      }
-      .formPage(Text("API key"))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel") { dismiss() }
-        }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Save") {
-            Task { await saveKey() }
-          }
-          .disabled(apiKey.trimmedOrNil == nil || saving)
-        }
-      }
-      .failureAlert($failure)
-    }
-  }
-
-  private func saveKey() async {
-    guard let key = apiKey.trimmedOrNil else { return }
-    saving = true
-    defer { saving = false }
-    do {
-      let updated = try await host.client.setProviderApiKey(provider.id, apiKey: key)
-      onUpdated(updated)
-      dismiss()
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-
-  private func clearKey() async {
-    saving = true
-    defer { saving = false }
-    do {
-      let updated = try await host.client.clearProviderApiKey(provider.id)
-      onUpdated(updated)
-      dismiss()
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-}
-
-private struct EditProviderSheet: View {
-  let host: HostModel
-  let provider: HostModelProvider
-  let onUpdated: (HostModelProvider) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @State private var name: String
-  @State private var anthropicUrl: String
-  @State private var chatUrl: String
-  @State private var responsesUrl: String
-  @State private var authKind: ProviderAuthKind
-  @State private var saving = false
-  @State private var failure: String?
-
-  init(host: HostModel, provider: HostModelProvider, onUpdated: @escaping (HostModelProvider) -> Void) {
-    self.host = host
-    self.provider = provider
-    self.onUpdated = onUpdated
-    _name = State(initialValue: provider.name)
-    _anthropicUrl = State(initialValue: provider.endpoints.anthropic ?? "")
-    _chatUrl = State(initialValue: provider.endpoints.chat ?? "")
-    _responsesUrl = State(initialValue: provider.endpoints.responses ?? "")
-    _authKind = State(initialValue: provider.authKind)
-  }
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TextField("Name", text: $name)
-          Picker("Authentication", selection: $authKind) {
-            Text("Bearer token").tag(ProviderAuthKind.bearer)
-            Text("x-api-key header").tag(ProviderAuthKind.xApiKey)
-            Text("None").tag(ProviderAuthKind.none)
-          }
-        }
-        Section {
-          TextField("Anthropic base URL", text: $anthropicUrl)
-            .font(Typography.mono(14))
-            .keyboardType(.URL)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-          TextField("OpenAI Chat base URL", text: $chatUrl)
-            .font(Typography.mono(14))
-            .keyboardType(.URL)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-          TextField("OpenAI Responses base URL", text: $responsesUrl)
-            .font(Typography.mono(14))
-            .keyboardType(.URL)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-        } header: {
-          Text("Endpoints")
-        }
-      }
-      .formPage(Text("Edit provider"))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Save") { Task { await save() } }
-            .disabled(name.trimmedOrNil == nil || saving)
-        }
-      }
-      .failureAlert($failure)
-    }
-  }
-
-  private func save() async {
-    guard let trimmedName = name.trimmedOrNil else { return }
-    saving = true
-    defer { saving = false }
-    do {
-      let endpoints = ProviderEndpoints(
-        anthropic: anthropicUrl.trimmedOrNil,
-        chat: chatUrl.trimmedOrNil,
-        responses: responsesUrl.trimmedOrNil)
-      let updated = try await host.client.updateProvider(
-        provider.id,
-        patch: ProviderUpdatePatch(name: trimmedName, endpoints: endpoints, authKind: authKind))
-      onUpdated(updated)
-      dismiss()
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-}
-
-private struct SetModelContextSheet: View {
-  let model: ProviderModel
-  let onSave: (Int) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @State private var customText = ""
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          ForEach(ProviderFormat.contextWindowPresets, id: \.self) { value in
-            Button {
-              onSave(value)
-              dismiss()
-            } label: {
-              HStack {
-                Text(verbatim: "\(ProviderFormat.contextTokens(value)) tokens").foregroundStyle(Palette.ink)
-                Spacer()
-                if model.contextWindow == value {
-                  Image(icon: .check).foregroundStyle(Palette.control)
-                }
-              }
-            }
-          }
-        } header: {
-          Text("Common context lengths")
-        }
-
-        Section {
-          HStack {
-            TextField("e.g. 131072", text: $customText).keyboardType(.numberPad)
-            Button("Apply") {
-              if let parsed = Int(customText.trimmingCharacters(in: .whitespacesAndNewlines)), parsed >= 1024 {
-                onSave(parsed)
-                dismiss()
-              }
-            }
-            .buttonStyle(.primary(.small))
-            .disabled((Int(customText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) < 1024)
-          }
-        } header: {
-          Text("Custom token count")
-        }
-      }
-      .formPage(Text("Context length"))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-      }
-    }
-    .presentationDetents([.medium, .large])
-  }
-}
-
-private struct AddCustomModelSheet: View {
-  let host: HostModel
-  let provider: HostModelProvider
-  let onUpdated: (HostModelProvider) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @State private var modelId = ""
-  @State private var displayName = ""
-  @State private var contextWindow = 128_000
-  @State private var saving = false
-  @State private var failure: String?
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TextField("Model ID (required)", text: $modelId)
-            .font(Typography.mono(14))
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-          TextField("Display name (optional)", text: $displayName)
-          Picker("Context length", selection: $contextWindow) {
-            ForEach(ProviderFormat.contextWindowPresets, id: \.self) { size in
-              Text(verbatim: ProviderFormat.contextTokens(size)).tag(size)
-            }
-          }
-        }
-      }
-      .formPage(Text("Add model"))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Add") { Task { await save() } }
-            .disabled(modelId.trimmedOrNil == nil || saving)
-        }
-      }
-      .failureAlert($failure)
-    }
-  }
-
-  private func save() async {
-    guard let id = modelId.trimmedOrNil else { return }
-    saving = true
-    defer { saving = false }
-    do {
-      var next = provider.models
-      next.append(
-        ProviderModel(
-          id: id,
-          name: displayName.trimmedOrNil,
-          contextWindow: contextWindow,
-          enabled: true,
-          source: .custom))
-      let updated = try await host.client.updateProvider(provider.id, patch: ProviderUpdatePatch(models: next))
-      onUpdated(updated)
-      dismiss()
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-}
-
-private struct ProviderModelSyncSheet: View {
-  let host: HostModel
-  let provider: HostModelProvider
-  let syncResult: ProviderSyncModelsResult
-  let onUpdated: (HostModelProvider) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @State private var toAdd: Set<String>
-  @State private var toRemove: Set<String>
-  @State private var applying = false
-  @State private var failure: String?
-
-  init(
-    host: HostModel, provider: HostModelProvider, syncResult: ProviderSyncModelsResult,
-    onUpdated: @escaping (HostModelProvider) -> Void
-  ) {
-    self.host = host
-    self.provider = provider
-    self.syncResult = syncResult
-    self.onUpdated = onUpdated
-    _toAdd = State(initialValue: Set(syncResult.added.map(\.id)))
-    _toRemove = State(initialValue: [])
-  }
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        if syncResult.added.isEmpty && syncResult.missing.isEmpty {
-          Section {
-            Text("Already up to date (^[\(syncResult.unchanged.count) model](inflect: true)).")
-              .foregroundStyle(Palette.ink2)
-          }
-        }
-        if !syncResult.added.isEmpty {
-          Section {
-            ForEach(syncResult.added) { model in
-              Toggle(
-                isOn: Binding(
-                  get: { toAdd.contains(model.id) },
-                  set: { if $0 { toAdd.insert(model.id) } else { toAdd.remove(model.id) } })
-              ) {
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(verbatim: model.name ?? model.id).lineLimit(1)
-                  Text(verbatim: model.id).font(Typography.mono(12)).foregroundStyle(Palette.ink3).lineLimit(1)
-                }
-              }
-            }
-          } header: {
-            CountedHeader(title: Text("New upstream models"), count: syncResult.added.count)
-          }
-        }
-        if !syncResult.missing.isEmpty {
-          Section {
-            ForEach(syncResult.missing, id: \.self) { id in
-              Toggle(
-                isOn: Binding(
-                  get: { toRemove.contains(id) },
-                  set: { if $0 { toRemove.insert(id) } else { toRemove.remove(id) } })
-              ) {
-                Text(verbatim: id).font(Typography.mono(13.5))
-              }
-            }
-          } header: {
-            CountedHeader(title: Text("No longer returned upstream"), count: syncResult.missing.count)
-          } footer: {
-            FormFootnoteMark {
-              Text("Select models to remove from this provider.")
-            }
-          }
-        }
-      }
-      .formPage(Text("Sync models"))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Apply") { Task { await applySync() } }
-            .disabled((toAdd.isEmpty && toRemove.isEmpty) || applying)
-        }
-      }
-      .failureAlert($failure)
-    }
-  }
-
-  private func applySync() async {
-    applying = true
-    defer { applying = false }
-    do {
-      let addedModels = syncResult.added.filter { toAdd.contains($0.id) }.map { $0.toSyncedModel(enabled: true) }
-      let updated = try await host.client.applyProviderModelSync(
-        ProviderSyncApplyInput(
-          providerId: provider.id,
-          add: addedModels.isEmpty ? nil : addedModels,
-          remove: toRemove.isEmpty ? nil : Array(toRemove)))
-      onUpdated(updated)
-      dismiss()
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-}
-
-// MARK: Shared Visual Helpers
-
-private struct ProviderMarkTile: View {
-  let name: String
-  let kind: ProviderKind
-  var large = false
-
-  var body: some View {
-    let size: CGFloat = large ? 44 : 32
-    let letter = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)).uppercased()
-    ZStack {
-      RoundedRectangle(cornerRadius: large ? 12 : 9, style: .continuous)
-        .fill(Palette.subtle)
-        .overlay(
-          RoundedRectangle(cornerRadius: large ? 12 : 9, style: .continuous)
-            .strokeBorder(Palette.line, lineWidth: 0.5)
-        )
-      if letter.isEmpty {
-        Image(icon: .plug).font(Typography.icon(large ? 20 : 16)).foregroundStyle(Palette.ink2)
+          endpoints: endpoints, authKind: auth, headers: preset?.headers, apiKey: key.trimmedOrNil, probeMode: .models))
+      if tried.outcome == .ok || tried.outcome == .noModelsEndpoint {
+        result = nil
+        toModels(tried)
       } else {
-        Text(verbatim: letter)
-          .font(Typography.scaled(large ? 18 : 14, .semibold, relativeTo: .headline))
-          .foregroundStyle(Palette.ink)
+        withAnimation(.snappy) { result = tried }
+      }
+    } catch {
+      failure = error.localizedDescription
+    }
+  }
+
+  private func toModels(_ tried: ProviderTestResult? = nil) {
+    var seen: Set<String> = []
+    var list: [ProviderModel] = []
+    if let preset {
+      let picked = preset.models.contains { $0.recommended == true }
+      for model in preset.models where seen.insert(model.id).inserted {
+        list.append(model.toProviderModel(enabled: picked ? model.recommended == true : true))
       }
     }
-    .frame(width: size, height: size)
+    let first = list.isEmpty
+    for model in tried?.models ?? [] where seen.insert(model.id).inserted {
+      list.append(model.toSyncedModel(enabled: first))
+    }
+    models = list
+    withAnimation(.snappy) { step = .models }
+  }
+
+  // MARK: Its models
+
+  /// The agents that can reach a provider at these addresses.
+  private var able: [AgentStatus] {
+    let draft = HostModelProvider(id: "", name: name, endpoints: endpoints)
+    return host.agentsTakingProviders.filter {
+      AgentProviderRouting.resolveRoute(agentId: $0.id, provider: draft).upstreamProtocol != nil
+    }
+  }
+
+  private var choosing: some View {
+    Form {
+      if !able.isEmpty { ProviderAgentPicks(host: host, agents: able, picked: $picked) }
+      Section {
+        if models.isEmpty {
+          SetRow(Text("It lists no models"), note: Text("Add their IDs on its page once it is here."))
+        }
+        ForEach($models) { $model in
+          SetSwitch(
+            Text(verbatim: model.displayName),
+            note: model.contextWindow.map { Text("\(ProviderFormat.contextTokens($0)) context") }, on: $model.enabled)
+        }
+      } header: {
+        SetHead(Text("Shown in model menus"), count: models.count { $0.enabled })
+      }
+    }
+    .deskForm()
+    .contentMargins(.bottom, 80, for: .scrollContent)
+    .overlay(alignment: .bottom) {
+      SetPickBar(
+        chosen: Text("^[\(models.count { $0.enabled }) model](inflect: true)"), action: Text("Add provider"),
+        busy: saving,
+        run: create)
+    }
+    .ignoresSafeArea(.keyboard, edges: .bottom)
+  }
+
+  private func create() {
+    saving = true
+    Task {
+      defer { saving = false }
+      do {
+        let created = try await host.client.createProvider(
+          ProviderCreateInput(
+            name: name.trimmedOrNil ?? preset?.name ?? "", icon: preset?.icon, presetId: preset?.id,
+            followPresetUpdates: preset != nil ? true : nil, endpoints: endpoints, authKind: auth,
+            headers: preset?.headers, apiKey: key.trimmedOrNil, currency: preset?.currency,
+            balanceSpec: preset?.balance, models: models))
+        onCreated(created, able.map(\.id).filter(picked.contains))
+        putAway()
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
   }
 }
 
@@ -1746,9 +1314,9 @@ extension ProviderModelSource {
   }
 }
 
-private extension String {
-  var trimmedOrNil: String? {
-    let t = trimmingCharacters(in: .whitespacesAndNewlines)
-    return t.isEmpty ? nil : t
+extension String {
+  fileprivate var trimmedOrNil: String? {
+    let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
   }
 }

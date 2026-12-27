@@ -174,7 +174,8 @@ public struct WorkflowSuggestion: Decodable, Hashable, Sendable, Identifiable {
   public var approves: Bool
   public var task: String
   public var title: String?
-  public var pace: Pace
+  /// Only hosts that still pick a pace send one, and its reason with it.
+  public var pace: Pace?
   public var paceReason: String?
   /// The agent that suggested or wrote it.
   public var agentId: String

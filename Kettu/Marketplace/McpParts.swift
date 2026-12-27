@@ -5,40 +5,6 @@ import SwiftUI
 // with a dot (`.st`), the small tags (`.htag`), the gray line at a group's end (`.gline`) and a
 // file's path.
 
-/// A check's state with its dot (`.st`): green when connected, amber for a sign-in, red with the
-/// reason when it failed, a hollow dot when idle, a spinner while it checks.
-struct McpStateLabel: View {
-  let check: McpCheck?
-  let spec: McpSpec
-  var dot = true
-
-  private var tone: Color? {
-    switch check {
-    case .connected?: Palette.success
-    case .needsSignIn?: Palette.warning
-    case .error?: Palette.danger
-    default: nil
-    }
-  }
-
-  var body: some View {
-    HStack(spacing: 5) {
-      if dot {
-        if check == .checking {
-          DotMatrix(phase: .chase, size: 12, tint: Palette.ink3)
-        } else if let tone {
-          Circle().fill(tone).frame(width: 7, height: 7)
-        } else {
-          Circle().strokeBorder(Palette.faint, lineWidth: 1.4).frame(width: 7, height: 7)
-        }
-      }
-      Text(verbatim: McpWords.state(check, spec: spec)).lineLimit(1)
-    }
-    .foregroundStyle(tone ?? Palette.ink3)
-    .layoutPriority(1)
-  }
-}
-
 /// A small tag on its tint (`.htag`): amber for what needs the user, blue, red, green or gray.
 struct McpTag: View {
   let text: Text
@@ -70,26 +36,6 @@ struct McpToolTag: View {
     case "deletes": Text("Deletes")
     default: Text("Changes things")
     }
-  }
-}
-
-/// One line of a row's facts (`.srv-l`), its parts between faint dots.
-struct McpFacts: View {
-  let parts: [AnyView]
-
-  init(_ parts: [AnyView]) { self.parts = parts }
-
-  var body: some View {
-    HStack(spacing: 5) {
-      ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
-        if index > 0 { Text(verbatim: "·").foregroundStyle(Palette.faint) }
-        // The first part, a state with its reason, keeps its words before the rest.
-        part.layoutPriority(index == 0 ? 1 : 0)
-      }
-    }
-    .font(Typography.scaled(12.5, relativeTo: .caption))
-    .foregroundStyle(Palette.ink3)
-    .lineLimit(1)
   }
 }
 
@@ -285,7 +231,7 @@ enum McpTiles {
       } else if let url = spec.url.flatMap(URL.init(string:)), let icon = SiteIcons.shared.icon(for: url) {
         .site(icon)
       } else {
-        .tinted(MarketTileArt.server, MarketHue.of(name))
+        .glyph(MarketTileArt.server)
       }
     return AnyView(MarketTile(art: art, size: size))
   }
@@ -297,9 +243,9 @@ enum McpTiles {
     case nil: return AnyView(MarketTile(art: .agent(target), size: size))
     case "claude-desktop": return AnyView(MarketTile(art: .agent("claude-code"), size: size))
     case "cursor": return AnyView(MarketTile(art: .agent("cursor"), size: size))
-    case "vscode": return AnyView(MarketTile(art: .tinted(.code, .blue), size: size))
-    case "windsurf", "devin": return AnyView(MarketTile(art: .tinted(.apps, .teal), size: size))
-    default: return AnyView(MarketTile(art: .tinted(.computer, .slate), size: size))
+    case "vscode": return AnyView(MarketTile(art: .glyph(.code), size: size))
+    case "windsurf", "devin": return AnyView(MarketTile(art: .glyph(.apps), size: size))
+    default: return AnyView(MarketTile(art: .glyph(.computer), size: size))
     }
   }
 }

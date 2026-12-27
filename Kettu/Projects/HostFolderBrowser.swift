@@ -160,6 +160,8 @@ private struct HostFolderPage: View {
   @State private var creatingFolder = false
   @State private var newFolderName = ""
   @State private var creatingBusy = false
+  @State private var load = LatestLoad()
+  @Environment(\.dismiss) private var dismiss
 
   private enum Read {
     case listed(PathCompletion)
@@ -303,6 +305,11 @@ private struct HostFolderPage: View {
       }
     }
     .task(id: "\(folder)#\(attempt)") { await list() }
+    .onDisappear { load.cancel() }
+    .stillWaitingAlert(
+      load.asks && host.state.isConnected && !creatingFolder, host: host, keepWaiting: { load.keepWaiting() },
+      cancel: stopWaiting
+    )
     .alert("New folder", isPresented: $creatingFolder) {
       TextField("Folder name", text: $newFolderName)
         .autocorrectionDisabled()
@@ -716,15 +723,22 @@ private struct HostFolderPage: View {
   }
 
   private func list() async {
+    guard let ticket = load.begin(folder, again: true) else { return }
+    // A page that shows its folders already reads them again quietly.
+    let notice = Task {
+      try await Task.sleep(for: LatestLoad.noticeAfter)
+      if read == nil { load.overdue(ticket) }
+    }
+    defer { notice.cancel() }
     if atDrives {
       do {
         let roots = try await host.client.listDrives()
+        guard load.finish(ticket) else { return }
         drives = roots
         read = .drives(roots)
-      } catch let error as HostRequestError where error.code == "unknown_method" {
-        onDrivesUnsupported()
-        read = .failed(error.localizedDescription)
       } catch {
+        guard load.finish(ticket) else { return }
+        if (error as? HostRequestError)?.code == "unknown_method" { onDrivesUnsupported() }
         read = .failed(error.localizedDescription)
       }
       return
@@ -733,11 +747,24 @@ private struct HostFolderPage: View {
     let listing = HostFolderPath.listing(folder, platform: platform)
     do {
       let completion = try await host.client.completePath(listing)
+      guard load.finish(ticket) else { return }
       if folder.hasPrefix("~") { home = completion.folder }
       read = .listed(completion)
       await readMarks()
     } catch {
+      guard load.finish(ticket) else { return }
       read = .failed(error.localizedDescription)
+    }
+  }
+
+  /// Back to the folder this page was opened from; the first page, which has none, offers another try.
+  private func stopWaiting() {
+    load.cancel()
+    guard read == nil else { return }
+    if isRoot {
+      read = .failed(String(localized: "Stopped waiting for this folder."))
+    } else {
+      dismiss()
     }
   }
 

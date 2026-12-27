@@ -7,14 +7,6 @@ extension HostClient {
     try await call("themes.get")
   }
 
-  public func themeCatalog(refresh: Bool = false) async throws -> ThemeCatalogState {
-    try await call("themes.catalog", ["refresh": .bool(refresh)])
-  }
-
-  public func installCatalogTheme(id: String) async throws -> ThemeInstallResponse {
-    try await call("themes.installCatalog", ["id": .string(id)])
-  }
-
   /// Installs or updates a theme from the Kettu Marketplace on the host.
   public func installMarketplaceTheme(
     listingId: String,

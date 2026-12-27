@@ -18,7 +18,10 @@
   /// with Ultracode on; `code` streams a reply that prints a long module in one code block and counts
   /// its parses; `open` opens sessions this device saved, timing the tap, the push and the Open
   /// session and First frame intervals; `home` keeps Home with a few hundred sessions still, then
-  /// scrolls it, while some of them send summaries.
+  /// scrolls it, while some of them send summaries; `usage` does the same with Usage's statistics
+  /// while a computer reads its agents' logs; `hand` times the open thread for 20 s while a finger,
+  /// or a UI test, scrolls it, and `live` does while the turn is written; `busy` scrolls it while the
+  /// home bench's sessions work.
   @Observable
   final class SessionBench {
     static let shared = SessionBench()
@@ -29,8 +32,13 @@
     static var isCode: Bool { which == "code" }
     static var isOpen: Bool { which == "open" }
     static var isHome: Bool { which == "home" }
+    static var isUsage: Bool { which == "usage" }
+    /// The scroll bench's thread on a computer with the home bench's sessions at work.
+    static var isBusy: Bool { which == "busy" }
+    /// The thread moved by hand, sent in pages.
+    static var isHand: Bool { which == "hand" || which == "live" }
     /// The scroll and stream benches, which run on `BenchThread`'s session.
-    static var opensThread: Bool { isOn && !isMemory && !isIdle && !isCode && !isOpen && !isHome }
+    static var opensThread: Bool { isOn && !isMemory && !isIdle && !isCode && !isOpen && !isHome && !isUsage }
     private static var which: String? { UserDefaults.standard.string(forKey: "KettuBench") }
     /// The latest draw of a saved thread, and the latest Open session and First frame intervals as
     /// their signposts time them, in ms.
@@ -48,7 +56,7 @@
     /// The gallery computer's device cache in the scroll, stream, open and home benches, in a folder
     /// of its own each launch, as a paired computer has one.
     static let cache: DeviceCache? =
-      isOn && !isMemory && !isIdle && !isCode
+      isOn && !isMemory && !isIdle && !isCode && !isUsage
       ? DeviceCache(
         folder: URL.temporaryDirectory.appending(path: "bench-cache-\(UUID().uuidString)", directoryHint: .isDirectory))
       : nil
@@ -82,6 +90,10 @@
         Task { await home(app, host) }
         return
       }
+      if Self.isUsage {
+        Task { await usage() }
+        return
+      }
       Task {
         app.open(SessionRef(hostId: host.id, sessionId: BenchThread.sessionId), regular: false)
         let model = host.session(BenchThread.sessionId)
@@ -108,6 +120,29 @@
           entries: model.entries.count, rows: model.items.count)
         let which = Self.which ?? "all"
         let others = others(host)
+        if Self.isBusy {
+          others.cancel()
+          let sent = Sent()
+          let sending = keepBusy(host, sent)
+          result.busy = await scroll(list, by: 15_000, wide: &result.wideViews)
+          sending.cancel()
+          Self.write(result)
+          return
+        }
+        if Self.isHand {
+          let writing = which == "live" ? Task { _ = await stream(host) } : nil
+          defer { writing?.cancel() }
+          let until = ContinuousClock.now + .seconds(20)
+          let hand = HandWatch(list)
+          result.hand = await Self.measure {
+            hand.look()
+            return ContinuousClock.now < until
+          }
+          result.handMoves = hand.moves
+          others.cancel()
+          Self.write(result)
+          return
+        }
         if which != "stream" { result.scroll = await scroll(list, wide: &result.wideViews) }
         if which != "scroll" {
           try? await Task.sleep(for: .seconds(1))
@@ -399,26 +434,8 @@
         device: Self.deviceModel, system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
         maximumFramesPerSecond: list.window?.windowScene?.screen.maximumFramesPerSecond ?? 60,
         entries: host.summaries.count, rows: host.homeTree.count)
-      let summaries = BenchThread.homeRunning.compactMap { id in
-        host.summaries[id].flatMap { try? JSONValue(encoding: $0).objectValue }
-      }
-      // Every tenth is one of a session that waits for a permission, whose request Home shows.
-      let waiting = BenchThread.homeWaiting.compactMap { id in
-        host.summaries[id].flatMap { try? JSONValue(encoding: $0).objectValue }
-      }
-      final class Sent { var count = 0 }
       let sent = Sent()
-      let sending = Task {
-        guard let channel = PanelGallery.channel, !summaries.isEmpty, !waiting.isEmpty else { return }
-        for index in 0... {
-          try? await Task.sleep(for: .milliseconds(100))
-          if Task.isCancelled { return }
-          var changed = index % 10 == 9 ? waiting[index / 10 % waiting.count] : summaries[index % summaries.count]
-          changed["updatedAt"] = .double(Date.now.timeIntervalSince1970 * 1000)
-          channel.emit(["type": "session.summary", "summary": .object(changed)])
-          sent.count += 1
-        }
-      }
+      let sending = keepBusy(host, sent)
       let before = PanelGallery.channel?.answered ?? [:]
       let cpu = Self.mainThreadTime()
       try? await Task.sleep(for: .seconds(10))
@@ -429,21 +446,89 @@
       result.homeStill = BenchHomeStill(
         seconds: 10, mainThreadSeconds: Self.rounded(Self.mainThreadTime() - cpu), summaries: sent.count,
         calls: calls)
-      let top = -list.adjustedContentInset.top
-      var down = true
-      result.scroll = await Self.measure {
-        let end = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
-        if down {
-          list.contentOffset.y = min(end, list.contentOffset.y + Self.step)
-          if list.contentOffset.y >= end { down = false }
-          return true
-        }
-        list.contentOffset.y = max(top, list.contentOffset.y - Self.step)
-        return list.contentOffset.y > top
-      }
+      result.scroll = await Self.downAndUp(list)
       sending.cancel()
       result.contentHeight = Double(list.contentSize.height.rounded())
       Self.write(result)
+    }
+
+    /// Usage's statistics of the gallery's computers: 10 s left still, then scrolled to the end and
+    /// back three times, while a computer that reads its agents' logs says how far it is every
+    /// 100 ms and that its usage changed every 2 s.
+    private func usage() async {
+      try? await Task.sleep(for: .seconds(6))
+      guard let list = Self.tallest(UIScrollView.self), list.contentSize.height > list.bounds.height,
+        let channel = UsageGallery.channel, var status = try? await channel.request("usage.status", [:]).objectValue
+      else {
+        Logger.bench.error("Usage's statistics were not drawn")
+        return
+      }
+      var result = BenchResult(
+        device: Self.deviceModel, system: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
+        maximumFramesPerSecond: list.window?.windowScene?.screen.maximumFramesPerSecond ?? 60, entries: 0, rows: 0)
+      let sending = Task {
+        for index in 1... {
+          try? await Task.sleep(for: .milliseconds(100))
+          if Task.isCancelled { return }
+          status["scanning"] = [
+            "files": 5000, "bytes": 5_000_000, "doneFiles": .int(index), "doneBytes": .int(index * 900),
+          ]
+          channel.emit(["type": "usage.status", "status": .object(status)])
+          if index % 20 == 0 { channel.emit(["type": "usage.changed"]) }
+        }
+      }
+      let cpu = Self.mainThreadTime()
+      try? await Task.sleep(for: .seconds(10))
+      result.usageStill = BenchStill(seconds: 10, mainThreadSeconds: Self.rounded(Self.mainThreadTime() - cpu))
+      result.scroll = await Self.downAndUp(list, times: 3)
+      sending.cancel()
+      result.contentHeight = Double(list.contentSize.height.rounded())
+      Self.write(result)
+    }
+
+    /// Scrolls a list from its top to its end and back, a fixed step each frame.
+    private static func downAndUp(_ list: UIScrollView, times: Int = 1) async -> BenchPass {
+      let top = -list.adjustedContentInset.top
+      var down = true
+      var left = times
+      return await measure {
+        let end = list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
+        if down {
+          list.contentOffset.y = min(end, list.contentOffset.y + step)
+          if list.contentOffset.y >= end { down = false }
+          return true
+        }
+        list.contentOffset.y = max(top, list.contentOffset.y - step)
+        guard list.contentOffset.y <= top else { return true }
+        down = true
+        left -= 1
+        return left > 0
+      }
+    }
+
+    private final class Sent { var count = 0 }
+
+    /// The home bench's sessions at work send their summaries in turn, one every 100 ms, until
+    /// cancelled.
+    private func keepBusy(_ host: HostModel, _ sent: Sent) -> Task<Void, Never> {
+      let summaries = BenchThread.homeRunning.compactMap { id in
+        host.summaries[id].flatMap { try? JSONValue(encoding: $0).objectValue }
+      }
+      // Every tenth is one of a session that waits for a permission, whose request Home shows.
+      let waiting = BenchThread.homeWaiting.compactMap { id in
+        host.summaries[id].flatMap { try? JSONValue(encoding: $0).objectValue }
+      }
+      return Task {
+        guard let channel = PanelGallery.channel, !summaries.isEmpty, !waiting.isEmpty else { return }
+        for index in 0... {
+          try? await Task.sleep(for: .milliseconds(100))
+          if Task.isCancelled { return }
+          var changed = index % 10 == 9 ? waiting[index / 10 % waiting.count] : summaries[index % summaries.count]
+          changed["updatedAt"] = .double(Date.now.timeIntervalSince1970 * 1000)
+          channel.emit(["type": "session.summary", "summary": .object(changed)])
+          sent.count += 1
+        }
+      }
     }
 
     /// Opens a session from Home, as a tap does, and waits for its live thread.
@@ -482,8 +567,10 @@
       return rounded(Double(info.phys_footprint) / 1_048_576)
     }
 
-    /// Up the thread from its end, then back down to it, a fixed step each frame.
-    private func scroll(_ list: UIScrollView, wide: inout [String: Int]) async -> BenchPass {
+    /// Up the thread from its end by `distance`, then back down to it, a fixed step each frame.
+    private func scroll(
+      _ list: UIScrollView, by distance: CGFloat = SessionBench.distance, wide: inout [String: Int]
+    ) async -> BenchPass {
       driving = true
       defer { driving = false }
       var travelled: CGFloat = 0
@@ -509,7 +596,7 @@
           let next = max(top, list.contentOffset.y - Self.step)
           travelled += list.contentOffset.y - next
           list.contentOffset.y = next
-          if travelled >= Self.distance { up = false }
+          if travelled >= distance { up = false }
           return true
         }
         let next = min(end, list.contentOffset.y + Self.step)
@@ -592,13 +679,15 @@
         seconds: rounded(seconds), frames: lengths.count, mainThreadSeconds: rounded(mainThreadTime() - cpu),
         hitchMsPerSecond: rounded(seconds > 0 ? late / seconds : 0), framesOver33ms: lengths.count(where: { $0 > 33 }),
         framesOver50ms: lengths.count(where: { $0 > 50 }),
-        p95FrameMs: rounded(sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]))
+        p95FrameMs: rounded(sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]),
+        workOver8ms: clock.work.count(where: { $0 > 0.0083 }), workOver16ms: clock.work.count(where: { $0 > 0.0167 }),
+        longestWorkMs: rounded((clock.work.max() ?? 0) * 1000))
     }
 
     private static func rounded(_ value: Double) -> Double { (value * 10).rounded() / 10 }
 
     /// The main thread's CPU time so far, in seconds; asked on the main thread.
-    private static func mainThreadTime() -> Double {
+    fileprivate static func mainThreadTime() -> Double {
       var info = thread_basic_info()
       var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
       let read = withUnsafeMutablePointer(to: &info) {
@@ -620,10 +709,12 @@
     }
 
     /// The tallest list on screen, which is the thread's.
-    private static func threadList() -> UIScrollView? {
-      var tallest: UICollectionView?
+    private static func threadList() -> UIScrollView? { tallest(UICollectionView.self) }
+
+    private static func tallest<List: UIScrollView>(_ kind: List.Type) -> List? {
+      var tallest: List?
       func look(_ view: UIView) {
-        if let list = view as? UICollectionView, !list.isHidden,
+        if let list = view as? List, !list.isHidden,
           list.contentSize.height > tallest?.contentSize.height ?? 0
         {
           tallest = list
@@ -687,6 +778,12 @@
     var rows: Int
     var contentHeight: Double = 0
     var scroll: BenchPass?
+    /// The thread moved by hand for 20 s.
+    var hand: BenchPass?
+    /// How the thread moved under the hand.
+    var handMoves: BenchMoves?
+    /// The thread scrolled while many other sessions work.
+    var busy: BenchPass?
     var stream: BenchPass?
     var memory: BenchMemory?
     var idle: BenchIdle?
@@ -699,6 +796,8 @@
     var reopenMs: [Double]?
     /// Home left still while summaries come.
     var homeStill: BenchHomeStill?
+    /// Usage's statistics left still while a computer reads its agents' logs.
+    var usageStill: BenchStill?
     /// The bytes the device cache wrote from the turn's start to 3 s after its end.
     var streamCacheBytes = 0
     /// The code blocks' parses started while the turn streamed.
@@ -744,6 +843,12 @@
     var summaries: Int
     /// The calls Home made of the computer meanwhile, by method.
     var calls: [String: Int]
+  }
+
+  /// A page left still while events come.
+  nonisolated struct BenchStill: Encodable {
+    var seconds: Double
+    var mainThreadSeconds: Double
   }
 
   /// The main thread's time in a session left idle with Ultracode on.
@@ -794,6 +899,53 @@
     var framesOver33ms = 0
     var framesOver50ms = 0
     var p95FrameMs: Double = 0
+    /// Frames the main thread worked longer for than a 120 Hz screen gives it, and than a 60 Hz one
+    /// does; unlike late frames, these do not count what else the computer was doing.
+    var workOver8ms = 0
+    var workOver16ms = 0
+    var longestWorkMs: Double = 0
+  }
+
+  /// How a thread moved under the hand: what the user sees when it is held up.
+  nonisolated struct BenchMoves: Encodable {
+    /// How far it went, up and down, in points.
+    var travelled: Double = 0
+    /// The time it stood at the top of what was drawn while the thread has more above.
+    var heldAtTopMs: Double = 0
+    /// The times it came to rest from one frame to the next with no finger on it.
+    var stops = 0
+    /// The times a row on screen moved another way than the thread did.
+    var jumps = 0
+    var rows = 0
+  }
+
+  /// Watches a list each frame for the moves a finger did not make.
+  private final class HandWatch {
+    private(set) var moves = BenchMoves()
+    private let list: UIScrollView
+    private var before: (at: CFTimeInterval, moved: CGFloat, row: UICollectionViewCell?, y: CGFloat)?
+
+    init(_ list: UIScrollView) { self.list = list }
+
+    func look() {
+      let now = CACurrentMediaTime()
+      let offset = list.contentOffset.y
+      // A row in the middle, which stays the same one while it is on screen.
+      let cells = (list as? UICollectionView)?.visibleCells.filter { !$0.isHidden } ?? []
+      let middle = offset + list.bounds.height / 2
+      var moved: CGFloat = 0
+      if let before, let row = before.row, row.window != nil, cells.contains(row) {
+        moved = row.frame.minY - offset - before.y
+        // Rows go down by what the thread goes up; one that leaps did not follow the finger.
+        if abs(moved - before.moved) > 120, !list.isTracking { moves.jumps += 1 }
+        if abs(before.moved) > 8, abs(moved) < 0.5, !list.isTracking { moves.stops += 1 }
+        moves.travelled += Double(abs(moved))
+      }
+      let row = cells.min { abs($0.frame.midY - middle) < abs($1.frame.midY - middle) }
+      if let before, offset <= -list.adjustedContentInset.top + 1 { moves.heldAtTopMs += (now - before.at) * 1000 }
+      moves.rows = (list as? UICollectionView)?.numberOfItems(inSection: 0) ?? 0
+      before = (now, moved, row, (row?.frame.minY ?? 0) - offset)
+    }
   }
 
   /// Calls a step on every frame until it returns false, keeping each frame's length and the
@@ -801,6 +953,9 @@
   private final class FrameClock: NSObject {
     private(set) var lengths: [Double] = []
     private(set) var expected: [Double] = []
+    /// The main thread's CPU time over each frame.
+    private(set) var work: [Double] = []
+    private var worked = 0.0
     private var last: (at: CFTimeInterval, due: CFTimeInterval)?
     private var step: (() -> Bool)?
     private var finished: CheckedContinuation<Void, Never>?
@@ -820,7 +975,9 @@
       if let last {
         lengths.append(link.timestamp - last.at)
         expected.append(last.due - last.at)
+        work.append(SessionBench.mainThreadTime() - worked)
       }
+      worked = SessionBench.mainThreadTime()
       last = (link.timestamp, link.targetTimestamp)
       guard step?() == true else {
         link.invalidate()

@@ -113,18 +113,20 @@ extension HostClient {
 
   // MARK: Export
 
-  /// A typed version printed by its viewer, as PDF bytes, as slides export to PDF. Only a desktop
-  /// app prints: a daemon throws `unavailable`.
+  /// A typed version printed by its viewer, as PDF bytes, as documents, slides, and sheets export
+  /// to PDF. Only a desktop app prints: a daemon throws `unavailable`.
   public func printArtifactPdf(_ id: String, version: Int) async throws -> Data {
     let result = try await channel.request("artifacts.printPdf", ["id": .string(id), "version": .int(version)])
+    if let pdf = result.bytesValue { return pdf }
     guard let pdf = result.stringValue.flatMap({ Data(base64Encoded: $0) }) else {
       throw HostRequestError(code: "internal", message: t("The host sent a malformed answer."))
     }
     return pdf
   }
 
-  /// A typed version converted on the host to one of its type's formats: "docx" or "md" for a
-  /// document, "pptx" for a deck. Its files, each with its path.
+  /// A typed version converted on the host to one of its non-PDF formats: "docx" or "md" for a
+  /// document, "pptx" for a deck, "xlsx" or "csv" for a sheet. PDF exports for typed artifacts
+  /// must use `printArtifactPdf`.
   public func exportArtifact(_ id: String, version: Int, format: String) async throws -> ArtifactExportFiles {
     let result = try await channel.request(
       "artifacts.export", ["id": .string(id), "version": .int(version), "format": .string(format)])
@@ -139,12 +141,109 @@ extension HostClient {
       }
     return ArtifactExportFiles(title: result["title"]?.stringValue ?? "", files: files)
   }
+
+  /// Exports a typed artifact (`document`, `slides`, or `sheet`) to `format` along the matching
+  /// host RPC: `.pdf` always calls `artifacts.printPdf`, while non-PDF formats call
+  /// `artifacts.export`. Never calls `artifacts.export` with `format: "pdf"`.
+  public func exportTypedArtifact(
+    _ id: String,
+    version: Int,
+    kind: ArtifactKind,
+    format: ArtifactExportFormat,
+    title: String
+  ) async throws -> ArtifactExportedFile {
+    guard let route = kind.exportRoute(for: format) else {
+      throw HostRequestError(
+        code: "invalid_params",
+        message: "A \(kind.rawValue) artifact does not export to \(format.rawValue) on the host.")
+    }
+    switch route {
+    case .hostPrintPdf:
+      let pdf = try await printArtifactPdf(id, version: version)
+      return ArtifactExportedFile(title: title, data: pdf, fileExtension: format.fileExtension)
+    case .hostExport:
+      let result = try await exportArtifact(id, version: version, format: format.rawValue)
+      let suffix = "." + format.fileExtension
+      // Markdown comes with its pictures beside it; the primary text file goes to the share sheet.
+      guard
+        let file = result.files.first(where: { $0.path.lowercased().hasSuffix(suffix) }) ?? result.files.first
+      else {
+        throw HostRequestError(code: "export_failed", message: "The artifact couldn't be exported.")
+      }
+      let resolvedTitle = result.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? title : result.title
+      return ArtifactExportedFile(title: resolvedTitle, data: file.data, fileExtension: format.fileExtension)
+    case .localWebViewPdf:
+      throw HostRequestError(
+        code: "invalid_params",
+        message: "A \(kind.rawValue) artifact prints to PDF locally on the device.")
+    }
+  }
+}
+
+/// Export formats supported across desktop and mobile artifact viewers.
+public enum ArtifactExportFormat: String, Hashable, Sendable, CaseIterable {
+  case word = "docx"
+  case markdown = "md"
+  case powerPoint = "pptx"
+  case excel = "xlsx"
+  case csv = "csv"
+  case pdf = "pdf"
+
+  /// File extension written for the exported file.
+  public var fileExtension: String { rawValue }
+}
+
+/// Execution route for exporting an artifact version in a requested format.
+public enum ArtifactExportRoute: Hashable, Sendable {
+  /// Render a web page or canvas locally on device and print to PDF.
+  case localWebViewPdf
+  /// Request a typed artifact's viewer-printed PDF via `artifacts.printPdf`.
+  case hostPrintPdf
+  /// Request a typed artifact's host-side format conversion via `artifacts.export`.
+  case hostExport
+}
+
+extension ArtifactKind {
+  /// Resolves how exporting this artifact kind to `format` must be executed.
+  ///
+  /// - `web` and `canvas` PDF exports stay local (never calling the typed-only `artifacts.printPdf`).
+  /// - Typed (`document`, `slides`, `sheet`) PDF exports route to `artifacts.printPdf` because the
+  ///   host's `artifacts.export` rejects `"pdf"`.
+  /// - Typed non-PDF formats route to `artifacts.export`.
+  public func exportRoute(for format: ArtifactExportFormat) -> ArtifactExportRoute? {
+    switch format {
+    case .pdf:
+      switch self {
+      case .web, .canvas: .localWebViewPdf
+      case .document, .slides, .sheet: .hostPrintPdf
+      }
+    case .word, .markdown:
+      self == .document ? .hostExport : nil
+    case .powerPoint:
+      self == .slides ? .hostExport : nil
+    case .excel, .csv:
+      self == .sheet ? .hostExport : nil
+    }
+  }
 }
 
 /// What an export gave: the artifact's title and its files.
 public struct ArtifactExportFiles: Sendable {
   public var title: String
   public var files: [(path: String, data: Data)]
+}
+
+/// One exported artifact file ready for the share sheet.
+public struct ArtifactExportedFile: Equatable, Sendable {
+  public var title: String
+  public var data: Data
+  public var fileExtension: String
+
+  public init(title: String, data: Data, fileExtension: String) {
+    self.title = title
+    self.data = data
+    self.fileExtension = fileExtension
+  }
 }
 
 // MARK: Page permissions

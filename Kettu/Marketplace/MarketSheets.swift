@@ -7,13 +7,12 @@ struct MarketSheetView: View {
   let sheet: MarketSheet
   /// Asks for a sheet to follow this one once it closes.
   var follow: (MarketSheet) -> Void = { _ in }
-  @State private var height: CGFloat = 400
 
   var body: some View {
-    if sheet.tall {
-      tall.modifier(McpSheetGround(on: sheet.mcp))
-    } else {
-      short
+    switch sheet {
+    case .terminalDrift(let row): McpTerminalDriftSheet(model: model, row: row)
+    case .terminalRestore(let row): McpTerminalRestoreSheet(model: model, row: row)
+    default: if sheet.tall { tall.modifier(McpSheetGround(on: sheet.mcp)) } else { short }
     }
   }
 
@@ -23,8 +22,6 @@ struct MarketSheetView: View {
     case .importMcp(let row): McpImportSheet(model: model, given: row)
     case .terminalOn(let target): McpTerminalOnSheet(model: model, target: target)
     case .terminalOff(let row): McpTerminalOffSheet(model: model, row: row)
-    case .terminalDrift(let row): McpTerminalDriftSheet(model: model, row: row)
-    case .terminalRestore(let row): McpTerminalRestoreSheet(model: model, row: row)
     case .toolReview(let id, let title):
       McpToolReviewSheet(
         host: model.host, serverId: id, title: title, changes: McpLibrary.of(model.host).toolChanges[id])
@@ -45,11 +42,8 @@ struct MarketSheetView: View {
   private var short: some View {
     Group {
       switch sheet {
-      case .connect(let server, let kept):
-        MarketInstallFlowSheet(model: model, server: server, kept: kept, startImmediately: kept != nil)
-      case .install(let server):
-        MarketInstallFlowSheet(model: model, server: server, kept: nil)
-      case .installSkill(let skill): InstallSkillSheet(model: model, skill: skill)
+      case .connect(let server, let kept): MarketSignInView(model: model, server: server, kept: kept)
+      case .install(let thing): MarketInstallSheet(lead: model, thing: thing)
       case .serverAgents(let server): AgentsSheet(model: model, kind: .server(server))
       case .skillAgents(let skill): AgentsSheet(model: model, kind: .skill(skill))
       case .keys(let server): KeysSheet(model: model, server: server)
@@ -58,47 +52,12 @@ struct MarketSheetView: View {
       case .addPlugin: AddPluginSheet(model: model, follow: follow)
       case .addWorkflow: AddWorkflowSheet(model: model)
       case .added(let added): AddedServerSheet(model: model, added: added)
-      case .communitySkill(let pick): CommunitySkillSheet(model: model, pick: pick)
       case .report(let id, let name): ReportSheet(model: model, listingId: id, name: name)
       case .profile(let handle): ProfileSheet(model: model, current: handle)
       default: EmptyView()
       }
     }
-    .marketSheet(height: $height)
-  }
-}
-
-/// The agents a server or skill can be given, each with a check; all by default.
-struct AgentChecks: View {
-  let model: MarketplaceModel
-  @Binding var chosen: Set<String>
-  var forSkills = false
-
-  var body: some View {
-    MarketSheetCard {
-      ForEach(model.agents, id: \.id) { agent in
-        let takes = !forSkills || MarketplaceModel.takesSkills(agent.id)
-        Button {
-          if chosen.contains(agent.id) { chosen.remove(agent.id) } else { chosen.insert(agent.id) }
-        } label: {
-          AgentLine(
-            agent: agent,
-            note: takes ? MarketAgentNote.of(agent, model: model) : String(localized: "Takes no Skills folder yet")
-          ) {
-            MarketCheck(on: takes && chosen.contains(agent.id))
-          }
-        }
-        .buttonStyle(.plain)
-        .disabled(!takes)
-        .opacity(takes ? 1 : 0.5)
-      }
-    }
-  }
-
-  /// The choice to store: every agent, agents added later too, or the ones checked.
-  static func choice(_ chosen: Set<String>, model: MarketplaceModel, forSkills: Bool = false) -> MarketAgents {
-    let all = model.agents.filter { !forSkills || MarketplaceModel.takesSkills($0.id) }.map(\.id)
-    return Set(all).isSubset(of: chosen) ? .all : .some(all.filter(chosen.contains))
+    .marketDrawer()
   }
 }
 
@@ -146,26 +105,6 @@ struct SheetButton: View {
   }
 }
 
-/// A sheet's row that names a choice and opens its menu.
-struct SheetMenuRow<Items: View>: View {
-  let title: Text
-  let value: Text
-  @ViewBuilder var items: Items
-
-  var body: some View {
-    HStack {
-      title
-      Spacer(minLength: 8)
-      Menu {
-        items
-      } label: {
-        MenuValue(text: value)
-      }
-    }
-    .frame(minHeight: 46)
-  }
-}
-
 /// A sheet's text field for a link or a name, in mono.
 struct SheetField: View {
   let prompt: String
@@ -177,190 +116,6 @@ struct SheetField: View {
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
       .frame(minHeight: 46)
-  }
-}
-
-// MARK: Connect
-
-/// Connect: which agents get it, then the sign-in. GitHub's device code is shown here, large, with
-/// where to enter it; a browser sign-in returns only to the computer, so the server is added and
-/// its sign-in finished there.
-private struct ConnectSheet: View {
-  let model: MarketplaceModel
-  let server: CatalogServer?
-  let kept: MarketServer?
-  @State private var copied = false
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.openURL) private var openURL
-
-  private var id: String { server?.id ?? kept?.id ?? "" }
-  private var title: String { server?.title ?? kept?.title ?? "" }
-  private var flow: String? { (server?.spec ?? kept?.spec)?.oauthFlow }
-  private var art: MarketTileArt {
-    if let server { return model.art(.server(server)) }
-    if let kept { return model.art(.kept(kept)) }
-    return .tinted(MarketTileArt.server, .slate)
-  }
-
-  var body: some View {
-    let state = model.connecting?.serverId == id ? model.connecting?.phase : nil
-    VStack(alignment: .leading, spacing: 0) {
-      head
-      switch state {
-      case .waiting(.device(_, let code, let uri, _))?:
-        device(code: code, uri: uri)
-      case .waiting?, .starting?:
-        VStack(spacing: 10) {
-          DotMatrix(phase: .chase, size: 22, tint: Palette.ink3)
-          Text(
-            state == .starting
-              ? "Starting the sign-in on \(model.host.displayName)…" : "Finish signing in on \(model.host.displayName)"
-          )
-          .font(Typography.scaled(15, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink2)
-          .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
-        cancel
-      case .failed(let why)?:
-        Banner(tone: .bad, icon: .alertCircle) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("It didn't connect").fontWeight(.medium)
-            Text(verbatim: why).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
-          }
-        }
-        SheetButton(title: flow == "device" ? Text("Get a new code") : Text("Try again")) { start() }
-        cancel
-      case .ready?:
-        EmptyView()
-      case nil:
-        choose
-      }
-    }
-    .onAppear {
-      // A code is asked for at once; the agents are chosen on the server's page.
-      if flow == "device", model.connecting?.serverId != id { start() }
-    }
-    .onChange(of: model.connecting) { _, now in
-      // Connected: the sheet closes and the page's toast says who can use it.
-      if now == nil, model.toast != nil { dismiss() }
-    }
-  }
-
-  /// The sheet's head (`.sheet-h`): the service's tile, Connect and how it signs in.
-  private var head: some View {
-    HStack(spacing: 10) {
-      MarketTile(art: art, size: .small)
-      VStack(alignment: .leading, spacing: 1) {
-        Text("Connect \(title)").font(Typography.navTitle).foregroundStyle(Palette.ink).lineLimit(1)
-        Group {
-          if flow == "device" {
-            Text("Connects with a code at \(title)")
-          } else {
-            Text("Signs in with a browser on \(model.host.displayName)")
-          }
-        }
-        .font(Typography.scaled(13, relativeTo: .footnote)).foregroundStyle(Palette.ink3).lineLimit(1)
-      }
-      Spacer(minLength: 0)
-      SheetCloseButton()
-    }
-    .padding(.leading, -4)
-    .padding(.trailing, -8)
-    .padding(.top, 16)
-    .padding(.bottom, 12)
-    .frame(minHeight: 52)
-  }
-
-  /// The code to enter, where to enter it, and the wait for the service.
-  private func device(code: String, uri: String) -> some View {
-    VStack(spacing: 0) {
-      Text(verbatim: code)
-        .font(Typography.mono(34, relativeTo: .largeTitle, weight: .semibold))
-        .tracking(2)
-        .foregroundStyle(Palette.ink)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 22)
-        .padding(.bottom, 20)
-        .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .padding(.top, 2)
-      Text("Enter it at \(Text(verbatim: Self.shown(uri)).fontWeight(.medium).foregroundStyle(Palette.ink))")
-        .font(Typography.scaled(15, relativeTo: .subheadline))
-        .foregroundStyle(Palette.ink2)
-        .multilineTextAlignment(.center)
-        .padding(.top, 12)
-      HStack(spacing: 8) {
-        DotMatrix(phase: .chase, size: 14, tint: Palette.ink3)
-        Text("Waiting for \(title)…")
-      }
-      .font(Typography.scaled(14.5, relativeTo: .subheadline))
-      .foregroundStyle(Palette.ink3)
-      .padding(.top, 16)
-      Text("Kettu on \(model.host.displayName) keeps the sign-in, and your agents reach \(title) through Kettu.")
-        .font(Typography.scaled(13, relativeTo: .footnote))
-        .foregroundStyle(Palette.ink3)
-        .lineSpacing(2)
-        .multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, 16)
-      HStack(spacing: 8) {
-        Button {
-          UIPasteboard.general.string = code
-          copied = true
-        } label: {
-          Label(copied ? String(localized: "Copied") : String(localized: "Copy code"), image: copied ? .check : .copy)
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.secondary(.large, fill: true))
-        Button {
-          if let url = URL(string: uri) { openURL(url) }
-        } label: {
-          HStack(spacing: 6) {
-            Text("Open \(title)")
-            Image(icon: .external).font(Typography.icon(17))
-          }
-          .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.primary(.large, fill: true))
-      }
-      .padding(.top, 18)
-    }
-    .sensoryFeedback(.success, trigger: copied)
-  }
-
-  /// "github.com/login/device" for the page's address.
-  private static func shown(_ uri: String) -> String {
-    guard let url = URL(string: uri), let host = url.host() else { return uri }
-    let path = url.path() == "/" ? "" : url.path()
-    return host + path
-  }
-
-  /// A sign-in that finishes in a browser, which only the computer can open.
-  @ViewBuilder private var choose: some View {
-    if flow == "device" {
-      DotMatrix(phase: .chase, size: 22, tint: Palette.ink3).frame(maxWidth: .infinity).padding(.vertical, 18)
-    } else {
-      Text("Signing in to \(title) opens a browser on \(model.host.displayName). Finish it in Kettu there.")
-        .font(Typography.scaled(15, relativeTo: .subheadline))
-        .foregroundStyle(Palette.ink2)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.bottom, 8)
-    }
-  }
-
-  private var cancel: some View {
-    Button("Cancel") {
-      Task { await model.cancelConnect() }
-      dismiss()
-    }
-    .buttonStyle(.secondary(.large, fill: true))
-    .padding(.top, 8)
-  }
-
-  private func start() {
-    Task { await model.connect(server, kept: kept, agents: kept?.agents ?? .all) }
   }
 }
 
@@ -389,55 +144,12 @@ struct CodeTiles: View {
   }
 }
 
-// MARK: Install
-
-/// Install a server: which agents, and the values it needs.
-private struct InstallServerSheet: View {
-  let model: MarketplaceModel
-  let server: CatalogServer
-  @State private var chosen: Set<String> = []
-  @State private var values: [String: String] = [:]
-  @Environment(\.dismiss) private var dismiss
-
-  var body: some View {
-    let missing = server.spec.inputs.contains { $0.required && (values[$0.name] ?? "").isEmpty }
-    VStack(alignment: .leading, spacing: 0) {
-      MarketSheetHead(
-        title: String(localized: "Install \(server.title)"),
-        note: String(
-          localized: "Kettu keeps it on \(model.host.displayName) and hands it to these agents when a session starts."))
-      AgentChecks(model: model, chosen: $chosen)
-      if !server.spec.inputs.isEmpty {
-        MarketSheetCard {
-          ForEach(server.spec.inputs, id: \.name) { input in
-            MarketField(
-              input: input, value: Binding(get: { values[input.name] ?? "" }, set: { values[input.name] = $0 })
-            )
-            .padding(.vertical, 8)
-          }
-        }
-        .padding(.top, 10)
-      }
-      SheetButton(title: Text("Install"), busy: model.busy.contains(server.id)) {
-        Task {
-          let trimmed = values.mapValues { $0.trimmingCharacters(in: .whitespaces) }
-          if await model.installServer(server, agents: AgentChecks.choice(chosen, model: model), values: trimmed) {
-            dismiss()
-          }
-        }
-      }
-      .disabled(chosen.isEmpty || missing)
-    }
-    .onAppear { chosen = Set(model.agents.map(\.id)) }
-  }
-}
-
 /// Change a kept server's keys: only what is typed is sent, and the host keeps it.
 private struct KeysSheet: View {
   let model: MarketplaceModel
   let server: MarketServer
   @State private var values: [String: String] = [:]
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
 
   var body: some View {
     let typed = values.mapValues { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.value.isEmpty }
@@ -458,36 +170,10 @@ private struct KeysSheet: View {
         }
       }
       SheetButton(title: Text("Save"), busy: model.busy.contains(server.id)) {
-        Task { if await model.changeKeys(server, values: typed) { dismiss() } }
+        Task { if await model.changeKeys(server, values: typed) { putAway() } }
       }
       .disabled(typed.isEmpty)
     }
-  }
-}
-
-/// Install a skill: which agents get it.
-private struct InstallSkillSheet: View {
-  let model: MarketplaceModel
-  let skill: CatalogSkill
-  @State private var chosen: Set<String> = []
-  @Environment(\.dismiss) private var dismiss
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      MarketSheetHead(
-        title: String(localized: "Install \(MarketText.title(skill.name))"),
-        note: String(
-          localized: "Kettu keeps it on \(model.host.displayName) and hands it to these agents when a session starts."))
-      AgentChecks(model: model, chosen: $chosen, forSkills: true)
-      SheetButton(title: Text("Install"), busy: model.busy.contains("skill:\(skill.id)")) {
-        Task {
-          let agents = AgentChecks.choice(chosen, model: model, forSkills: true)
-          if await model.installSkill(.catalog(id: skill.id), agents: agents, key: "skill:\(skill.id)") { dismiss() }
-        }
-      }
-      .disabled(chosen.isEmpty)
-    }
-    .onAppear { chosen = Set(model.agents.filter { MarketplaceModel.takesSkills($0.id) }.map(\.id)) }
   }
 }
 
@@ -559,17 +245,19 @@ private struct AgentsSheet: View {
 
   private func set(_ agentId: String, _ on: Bool, skills: Bool) {
     let all = model.agents.filter { !skills || MarketplaceModel.takesSkills($0.id) }.map(\.id)
-    var ids: [String] =
-      switch current {
-      case .all: all
-      case .some(let list): list
-      }
-    if on { ids.append(agentId) } else { ids.removeAll { $0 == agentId } }
-    let next: MarketAgents = Set(all).isSubset(of: Set(ids)) ? .all : .some(all.filter(ids.contains))
+    let next = { @MainActor (current: MarketAgents) -> MarketAgents in
+      var ids: [String] =
+        switch current {
+        case .all: all
+        case .some(let list): list
+        }
+      if on { ids.append(agentId) } else { ids.removeAll { $0 == agentId } }
+      return Set(all).isSubset(of: Set(ids)) ? .all : .some(all.filter(ids.contains))
+    }
     Task {
       switch kind {
-      case .server(let s): await model.changeServer(s.id) { $0.agents = next }
-      case .skill(let s): await model.changeSkill(s.id) { $0.agents = next }
+      case .server(let s): await model.changeServer(s.id) { $0.agents = next($0.agents) }
+      case .skill(let s): await model.changeSkill(s.id) { $0.agents = next($0.agents) }
       }
     }
   }
@@ -580,7 +268,7 @@ private struct AgentsSheet: View {
 private struct AddSkillSheet: View {
   let model: MarketplaceModel
   @State private var url = ""
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
 
   private var valid: Bool {
     URL(string: url.trimmingCharacters(in: .whitespaces)).map { $0.host() == "github.com" } ?? false
@@ -592,7 +280,7 @@ private struct AddSkillSheet: View {
         title: String(localized: "Add a skill from GitHub"),
         note: String(
           localized:
-            "Kettu copies the skill to \(model.host.displayName) and hands it to every agent that takes Skills."))
+            "Tutti copies the skill to \(model.host.displayName) and hands it to every agent that takes Skills."))
       MarketSheetCard {
         SheetField(prompt: "https://github.com/owner/repo", text: $url).keyboardType(.URL)
       }
@@ -601,7 +289,7 @@ private struct AddSkillSheet: View {
       SheetButton(title: Text("Add"), busy: model.busy.contains("github:\(url)")) {
         Task {
           let link = url.trimmingCharacters(in: .whitespaces)
-          if await model.installSkill(.github(url: link), agents: .all, key: "github:\(link)") { dismiss() }
+          if await model.installSkill(.github(url: link), agents: .all, key: "github:\(link)") { putAway() }
         }
       }
       .disabled(!valid)
@@ -617,7 +305,7 @@ private struct AddWorkflowSheet: View {
   @State private var busy = false
   @State private var failure: String?
   @State private var choosing = false
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
 
   private var link: String { url.trimmingCharacters(in: .whitespaces) }
 
@@ -654,7 +342,7 @@ private struct AddWorkflowSheet: View {
             WorkflowLibrary.of(model.host).keep(entry)
             model.toast = MarketToast(
               text: String(localized: "Added \(entry.shownName). Approve it to use it."), ok: true)
-            dismiss()
+            putAway()
           } catch {
             failure = error.localizedDescription
           }
@@ -671,7 +359,7 @@ private struct AddWorkflowSheet: View {
     }
     .workflowFileImporter(isPresented: $choosing, library: WorkflowLibrary.of(model.host)) { toast in
       model.toast = toast
-      if toast.ok { dismiss() } else { failure = toast.text }
+      if toast.ok { putAway() } else { failure = toast.text }
     }
   }
 }

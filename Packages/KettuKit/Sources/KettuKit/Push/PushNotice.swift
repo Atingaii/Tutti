@@ -15,6 +15,8 @@ public struct PushNotice: Codable, Hashable, Sendable {
   public static let questionReplyCategory = "question.reply"
   /// 常规会话事件分类（回合完成 / 报错 / Routine 完成）：打开 + 静音此会话。
   public static let sessionCategory = "session.mute"
+  /// What a Bot said or finished: write back, open, or keep it quiet for an hour.
+  public static let botCategory = "bot.message"
   /// 套餐额度告警分类：直达用量页。
   public static let planLimitCategory = "plan.limit"
 
@@ -25,6 +27,8 @@ public struct PushNotice: Codable, Hashable, Sendable {
   public static let muteAction = "mute"
   public static let questionOptionPrefix = "question."
   public static let questionReplyAction = "question.reply"
+  public static let botReplyAction = "bot.reply"
+  public static let quietAction = "bot.quiet"
 
   private static let key = "kettu"
 
@@ -50,11 +54,24 @@ public struct PushNotice: Codable, Hashable, Sendable {
   /// True when the notification represents a single non-multi-select question that supports inline
   /// custom text replies from the Lock Screen without unlocking.
   public var allowsTextReply: Bool?
+  /// Optional notification sound scenario override carried from the host (such as `bot` or `subtask`).
+  public var soundScenario: KettuNotificationSoundScenario?
+  /// Optional plan limit level (`"warning"`, `"reached"`, or `"reset"`) carried on `.planLimit` notices.
+  public var limitLevel: String?
+  /// The Bot whose chat or job it is, as `BotCard.key` names it.
+  public var botKey: String?
+  /// What was typed as an answer that wasn't used, on the notification that says so. Only the person
+  /// takes that one away: the text is nowhere else.
+  public var typed: String?
+  /// The answered request's own short text (nil when redacted or absent), used for Live Activity confirmation.
+  public var requestText: String?
 
   public init(
     host: String, hostName: String, tag: String, kind: Kind, sessionId: String? = nil, agentId: String? = nil,
     requestId: String? = nil, deviceId: String? = nil, allow: String? = nil, deny: String? = nil,
-    quickOptionIds: [String]? = nil, allowsTextReply: Bool? = nil
+    quickOptionIds: [String]? = nil, allowsTextReply: Bool? = nil,
+    soundScenario: KettuNotificationSoundScenario? = nil, limitLevel: String? = nil,
+    requestText: String? = nil
   ) {
     self.host = host
     self.hostName = hostName
@@ -68,6 +85,9 @@ public struct PushNotice: Codable, Hashable, Sendable {
     self.deny = deny
     self.quickOptionIds = quickOptionIds
     self.allowsTextReply = allowsTextReply
+    self.soundScenario = soundScenario
+    self.limitLevel = limitLevel
+    self.requestText = requestText
   }
 
   /// The notice of a notification's content; nil for content no notification shows.
@@ -79,12 +99,16 @@ public struct PushNotice: Codable, Hashable, Sendable {
     var actions: PushActions?
     var quickOptionIds: [String]?
     var allowsTextReply: Bool?
+    var requestText: String?
 
     switch content.kind {
     case .permission(_, let request, let answers):
       kind = .permission
       requestId = request
       actions = answers
+      let shown = content.shownText
+      requestText =
+        (shown.title != nil && !content.facts.redacted) ? LiveActivityFeedback.normalizeText(shown.body) : nil
       let isQuestion = content.facts.actionKind == "question" || content.facts.quickOptions?.target == .question
       // Allow Lock Screen quick choice and inline text reply only when details are visible and this
       // is a single non-multi-select question with a requestId, preventing blind answers.
@@ -131,7 +155,14 @@ public struct PushNotice: Codable, Hashable, Sendable {
     self.init(
       host: content.host, hostName: content.hostName, tag: content.tag, kind: kind, sessionId: content.sessionId,
       agentId: agentId, requestId: requestId, deviceId: deviceId, allow: allowId,
-      deny: denyId, quickOptionIds: quickOptionIds, allowsTextReply: allowsTextReply)
+      deny: denyId, quickOptionIds: quickOptionIds, allowsTextReply: allowsTextReply,
+      soundScenario: content.facts.soundScenario, limitLevel: content.facts.limitLevel,
+      requestText: requestText)
+  }
+
+  /// Agent and request text safe to show on the Lock Screen Live Activity confirmation card.
+  public func feedbackDetails(showDetails: Bool) -> (agentId: String?, requestText: String?) {
+    showDetails ? (agentId, requestText) : (nil, nil)
   }
 
   /// The category whose actions answer or manage the notification, nil when none apply.
@@ -151,7 +182,7 @@ public struct PushNotice: Codable, Hashable, Sendable {
       }
       return deny != nil ? Self.denyOnlyCategory : nil
     case .turnEnded, .error, .routineEnded:
-      return sessionId != nil ? Self.sessionCategory : nil
+      return sessionId == nil ? nil : botKey == nil ? Self.sessionCategory : Self.botCategory
     case .planLimit:
       return Self.planLimitCategory
     case .routinePaused, .deviceRequest, .deviceJoined:
@@ -166,6 +197,22 @@ public struct PushNotice: Codable, Hashable, Sendable {
     guard !trimmed.isEmpty else { return nil }
     return QuestionAnswer(question: 0, choices: [], text: trimmed)
   }
+
+  /// The notice of the notification that says an answer wasn't used: it opens the same session and
+  /// offers no answers itself. `typed` is what was written, kept until it is opened.
+  public func unanswered(typed: String? = nil) -> PushNotice {
+    var notice = self
+    notice.allow = nil
+    notice.deny = nil
+    notice.quickOptionIds = nil
+    notice.allowsTextReply = nil
+    notice.typed = typed
+    return notice
+  }
+
+  /// The identifier of the notification that says an answer wasn't used. One that keeps typed text
+  /// has its own, so nothing the computer sends for the request replaces or withdraws it.
+  public var unansweredId: String { typed == nil ? tag : "typed:\(tag):\(requestId ?? "")" }
 
   /// 解析通知动作标识符中的单选提问选项 ID（如 "question.1" → quickOptionIds[1]）。
   public func questionOptionId(for actionIdentifier: String) -> String? {
@@ -230,7 +277,7 @@ public struct PushPresentation: Hashable, Sendable {
     guard let notice = PushNotice(content) else { return nil }
     let isQuestion = content.facts.actionKind == "question" || content.facts.quickOptions?.target == .question
 
-    if let rawTitle = content.title, let rawBody = content.body {
+    if case (let rawTitle?, let rawBody?) = content.shownText {
       self.title = rawTitle
       self.subtitle = Self.buildSubtitle(content: content, notice: notice, isQuestion: isQuestion)
       self.body = Self.buildBody(rawBody: rawBody, content: content, notice: notice)
@@ -253,6 +300,25 @@ public struct PushPresentation: Hashable, Sendable {
     self.interruptionLevel = level
     self.relevanceScore = Self.relevance(for: level)
     self.notice = notice
+  }
+
+  /// Says whose session it is, by what the app last kept: a Bot's carries the Bot's name, and one
+  /// in a project carries the project, whose notifications stack together. Nothing is added to a
+  /// notification that keeps its details to itself.
+  public mutating func tellWhose(_ faces: BotFaces, content: PushContent) {
+    guard content.title != nil, content.body != nil, let sessionId = notice.sessionId else { return }
+    if let (key, face) = faces.face(forSession: sessionId) {
+      notice.botKey = key
+      category = notice.category ?? ""
+      let chat = title
+      title = face.name
+      subtitle = [notice.kind == .error ? t("Error") : "", chat == face.name ? "" : chat].filter { !$0.isEmpty }
+        .joined(separator: " · ")
+      threadIdentifier = "\(content.host):bot:\(key)"
+    } else if let project = faces.projects?[sessionId], !project.isEmpty {
+      subtitle = notice.kind == .error ? "\(t("Error")) · \(project)" : project
+      threadIdentifier = "\(content.host):project:\(project)"
+    }
   }
 
   /// 构建原生副标题：`[状态/关键指标, 电脑名, 智能体名]`，彻底避免长标题截断电脑名。

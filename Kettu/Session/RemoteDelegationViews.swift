@@ -211,6 +211,7 @@ private struct RemoteDelegationStartedRow: View {
 private struct RemoteDelegationReportCard: View {
   let entry: RemoteDelegationEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @Environment(AppModel.self) private var app
   @State private var expanded = false
 
@@ -324,7 +325,7 @@ private struct RemoteDelegationReportCard: View {
       if let summaryText {
         Button {
           guard summaryMayTruncate else { return }
-          withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+          openInPlace { expanded.toggle() }
         } label: {
           VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: summaryText)

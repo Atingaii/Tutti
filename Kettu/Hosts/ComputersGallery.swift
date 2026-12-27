@@ -11,7 +11,10 @@
 
     /// Each method's fixture answer, which other galleries build on.
     static func answers() -> [String: JSONValue] {
-      (try? JSONDecoder().decode([String: JSONValue].self, from: Data(fixture.utf8))) ?? [:]
+      // Its times move with the clock, so a plan's window never lies in the past.
+      let shift = Int(Date().timeIntervalSince1970 * 1000) - 1_795_362_000_000
+      let text = fixture.replacing(/179\d{10}/) { String((Int($0.output) ?? 0) + shift) }
+      return (try? JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8))) ?? [:]
     }
 
     static func hosts() -> [HostModel] {

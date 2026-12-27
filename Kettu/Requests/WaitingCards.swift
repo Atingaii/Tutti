@@ -19,7 +19,7 @@ struct SettingsChangeCard: View {
           Text("Change \(entry.items.count) settings")
             .threadFont(16, .semibold, relativeTo: .callout)
             .foregroundStyle(Palette.ink)
-          Text("\(agentName) wants to change Kettu's settings on \(computer)")
+          Text("\(agentName) wants to change Tutti's settings on \(computer)")
             .threadFont(14, relativeTo: .subheadline)
             .foregroundStyle(Palette.ink2)
             .fixedSize(horizontal: false, vertical: true)
@@ -133,7 +133,8 @@ struct SurfaceAccessCard: View {
             }
             .padding(10)
             .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.lineSubtle, lineWidth: 0.5))
+            .overlay(
+              RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.lineSubtle, lineWidth: 0.5))
           }
         }
       } else {

@@ -41,6 +41,7 @@ final class ThemeStore {
   private(set) var sourceHostName: String?
   private(set) var generation = 0
   private(set) var cachedAssets: [String: URL] = [:]
+  private(set) var optionValuesByTheme: [String: [String: KettuThemeOptionValue]] = [:]
 
   @ObservationIgnored private var assetSyncTask: Task<Void, Never>?
 
@@ -76,6 +77,7 @@ final class ThemeStore {
     failed = state.hostThemes.failed
     failedPlugins = state.hostThemes.failedPlugins
     activeSnapshot = state.activeSnapshot
+    optionValuesByTheme = state.optionValuesByTheme
 
     if let cacheError = state.cacheError, selectedId != KettuThemeConstants.builtinId {
       brokenActiveTheme = BrokenThemeNotice(
@@ -151,6 +153,71 @@ final class ThemeStore {
     installed.first(where: { $0.marketplace?.listingId == listingId })
   }
 
+  /// Returns stored option values for `themeId` (empty when using the theme's defaults).
+  func optionValues(for themeId: String) -> [String: KettuThemeOptionValue] {
+    optionValuesByTheme[themeId] ?? [:]
+  }
+
+  /// Returns resolved option values (stored values merged over theme defaults) for `installed`.
+  func resolvedOptionValues(for installed: InstalledTheme) -> [String: KettuThemeOptionValue] {
+    installed.theme.resolveOptionValues(stored: optionValuesByTheme[installed.id])
+  }
+
+  /// Returns the effective `KettuThemeDefinition` after applying this device's saved options.
+  func effectiveDefinition(for installed: InstalledTheme) -> KettuThemeDefinition {
+    installed.theme.applyingOptions(optionValuesByTheme[installed.id])
+  }
+
+  /// True when any option value for `installed` differs from the theme's declared defaults.
+  func hasCustomOptions(for installed: InstalledTheme) -> Bool {
+    guard !installed.theme.mobileVisibleOptions.isEmpty else { return false }
+    let resolved = installed.theme.resolveOptionValues(stored: optionValuesByTheme[installed.id])
+    let defaults = installed.theme.resolveOptionValues(stored: nil)
+    return resolved != defaults
+  }
+
+  /// Updates one declarative theme option for `installed`, persists per-theme values on disk,
+  /// and applies live immediately when `installed` is the active theme.
+  func setOptionValue(
+    _ value: KettuThemeOptionValue,
+    optionId: String,
+    for installed: InstalledTheme,
+    host: HostModel? = nil
+  ) {
+    var next = optionValuesByTheme[installed.id] ?? [:]
+    next[optionId] = value
+    let normalized = installed.theme.resolveOptionValues(stored: next)
+    let defaults = installed.theme.resolveOptionValues(stored: nil)
+    if normalized == defaults {
+      optionValuesByTheme.removeValue(forKey: installed.id)
+    } else {
+      optionValuesByTheme[installed.id] = normalized
+    }
+    try? cache.saveOptionValues(optionValuesByTheme)
+    if selectedId == installed.id {
+      applyCurrentSelection(crossFade: false)
+      if let host, host.state.isConnected {
+        syncActiveAssets(from: host)
+      }
+    } else {
+      generation &+= 1
+    }
+  }
+
+  /// Resets all customized options for `installed` back to the theme's declared defaults.
+  func resetOptions(for installed: InstalledTheme, host: HostModel? = nil) {
+    guard optionValuesByTheme.removeValue(forKey: installed.id) != nil else { return }
+    try? cache.saveOptionValues(optionValuesByTheme)
+    if selectedId == installed.id {
+      applyCurrentSelection(crossFade: false)
+      if let host, host.state.isConnected {
+        syncActiveAssets(from: host)
+      }
+    } else {
+      generation &+= 1
+    }
+  }
+
   /// Returns a cached local file URL for an active theme's package-relative asset path.
   func cachedAssetURL(for relativePath: String) -> URL? {
     guard let normalized = KettuThemePath.normalizeAssetPath(relativePath) else { return nil }
@@ -168,6 +235,7 @@ final class ThemeStore {
     let resolved = KettuThemeResolver.resolve(
       installed: active,
       mode: mode,
+      optionValues: optionValuesByTheme[active.id],
       reduceTransparency: reduceTransparency,
       reduceMotion: reduceMotion)
     return resolved.backgrounds[region]
@@ -302,6 +370,7 @@ final class ThemeStore {
   func remove(theme: InstalledTheme, on host: HostModel) async throws {
     try await host.client.removeTheme(id: theme.id)
     installed.removeAll { $0.id == theme.id }
+    optionValuesByTheme.removeValue(forKey: theme.id)
     cache.removePackage(themeId: theme.id)
     try? cache.saveHostThemes(HostThemes(installed: installed, failed: failed, failedPlugins: failedPlugins))
     if selectedId == theme.id {
@@ -414,6 +483,7 @@ final class ThemeStore {
 
     var keepIds = Set(installed.map(\.id))
     if selectedId != KettuThemeConstants.builtinId { keepIds.insert(selectedId) }
+    optionValuesByTheme = optionValuesByTheme.filter { keepIds.contains($0.key) }
     cache.prunePackages(keeping: keepIds)
     applyCurrentSelection(crossFade: false)
   }
@@ -471,8 +541,9 @@ final class ThemeStore {
     let apply = {
       ThemeBackgroundImageCache.shared.clear()
       if let active = self.activeInstalledTheme {
-        let lightResolved = KettuThemeResolver.resolve(installed: active, mode: .light)
-        let darkResolved = KettuThemeResolver.resolve(installed: active, mode: .dark)
+        let optionValues = self.optionValuesByTheme[active.id]
+        let lightResolved = KettuThemeResolver.resolve(installed: active, mode: .light, optionValues: optionValues)
+        let darkResolved = KettuThemeResolver.resolve(installed: active, mode: .dark, optionValues: optionValues)
         Palette.applyThemeOverrides(
           light: Self.paletteMap(from: lightResolved.colors),
           dark: Self.paletteMap(from: darkResolved.colors),
@@ -583,10 +654,15 @@ struct ThemePreviewColors: Hashable, Sendable {
       bg: bg, card: card, subtle: subtle, ink: ink, line: line, accent: accent, bar: bar, edge: edge)
   }
 
-  static func from(installed: InstalledTheme?, dark: Bool) -> ThemePreviewColors {
+  static func from(
+    installed: InstalledTheme?,
+    optionValues: [String: KettuThemeOptionValue]? = nil,
+    dark: Bool
+  ) -> ThemePreviewColors {
     guard let installed else { return kettu(dark: dark) }
-    let mode: KettuThemeMode = installed.theme.pinnedMode ?? (dark ? .dark : .light)
-    let resolved = installed.theme.resolvedColors(for: mode)
+    let effective = installed.theme.applyingOptions(optionValues)
+    let mode: KettuThemeMode = effective.pinnedMode ?? (dark ? .dark : .light)
+    let resolved = effective.resolvedColors(for: mode)
     return from(colors: resolved, dark: mode == .dark)
   }
 

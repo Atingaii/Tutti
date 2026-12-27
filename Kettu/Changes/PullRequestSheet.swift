@@ -37,7 +37,6 @@ struct PullRequestSheet: View {
   /// The pull request that closed the issue, once its line was tapped.
   @State private var shown: String?
   @State private var failure: Failure?
-  @State private var height: CGFloat = 320
   @State private var confirming = false
   @State private var copied = false
   /// GitHub pictures by login, as the host found them.
@@ -70,16 +69,7 @@ struct PullRequestSheet: View {
     .padding(.top, 24)
     .padding(.bottom, 12)
     .frame(maxWidth: .infinity, alignment: .top)
-    .onGeometryChange(for: CGFloat.self) {
-      GeometrySafety.nonNegativeFinite($0.size.height)
-    } action: { measured in
-      guard measured > 0, GeometrySafety.valueChangedMeaningfully(from: height, to: measured) else { return }
-      height = measured
-    }
-    .presentationDetents([.height(GeometrySafety.detentHeight(height, fallback: 320))])
-    .presentationDragIndicator(.visible)
-    .presentationBackground(Palette.card)
-    .presentationCornerRadius(26)
+    .drawerHeight(.fit, fill: Palette.card)
     .task { await load() }
     .task(id: authorLogin) {
       // An older host has no pictures; the initial stays.

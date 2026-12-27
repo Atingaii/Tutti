@@ -1,36 +1,48 @@
 import KettuKit
 import SwiftUI
 
-/// One agent: its switch, its account with each plan window, the mode its new sessions start in,
-/// when its harness compacts, its prompt cache, what it runs, and removing it.
+/// One agent: whether it is on, its accounts with how much of each plan is used, what its new
+/// sessions start with, when it compacts, where its models come from, and what it runs on. The
+/// settings under the accounts are the shown account's own.
 struct AgentPage: View {
   let host: HostModel
   let agentId: String
   @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
+  /// The account whose settings show; nil until another than the page's own is picked.
+  @State private var picked: String?
   @State private var confirm: Confirmation?
   @State private var failure: String?
   @State private var busy = false
   @State private var claude: ClaudeSettings?
   /// Nil until read, and on a host that cannot say.
   @State private var compact: AutoCompactSettings?
-  /// The host has no `agents.autoCompact`: the Claude Code window picker stands in.
+  /// The host has no `agents.autoCompact`: the Claude Code window menu stands in.
   @State private var compactOld = false
-  @State private var compactError: String?
-  @State private var compactEditing: CompactTarget?
-  @State private var settingKey = false
+  @State private var signingIn: SignInTarget?
+  @State private var settingKey: AgentStatus?
   @State private var addingProvider = false
   @State private var providerKey: AgentProvider?
-  @State private var choosingMode = false
-  @State private var renaming = false
-  @State private var readAt: Date?
-  // 页面轻提示状态与触发计数（覆盖复制邮箱、重命名完成等反馈，连续触发时自动重置停留时间）
-  @State private var toastMessage: String?
+  @State private var settingProxy = false
+  @State private var renaming: AgentStatus?
+  @State private var toast: String?
   @State private var toastTick = 0
 
-  private var agent: AgentStatus? { host.agents.first { $0.id == agentId } }
+  private struct SignInTarget: Identifiable {
+    let agent: AgentStatus
+    var adding = false
+    var id: String { agent.id }
+  }
+
   private var admin: HostAdminModel { host.admin }
   private var harness: String { AgentMark.harness(agentId) }
+  private var accounts: [AgentStatus] {
+    let own = host.orderedAgents.filter { AgentMark.harness($0.id) == harness }
+    return own.isEmpty ? host.agents.filter { $0.id == agentId } : own
+  }
+  private var agent: AgentStatus? {
+    accounts.first { $0.id == picked } ?? accounts.first { $0.id == agentId } ?? accounts.first
+  }
 
   var body: some View {
     Group {
@@ -40,147 +52,179 @@ struct AgentPage: View {
         ContentUnavailableView("This agent is gone", image: .help)
       }
     }
-    .heroPage(density: .compact)
+    .heroPage(Text(verbatim: agent.map(shownName) ?? "")) {
+      if let agent {
+        AgentMark(agent.id, size: 21).agentDot(accounts.count > 1 ? nil : host.agentColor(agent), size: 8)
+          .opacity(isOn ? 1 : 0.45)
+      }
+    }
+    .toolbar {
+      if let agent, agent.registered != false {
+        ToolbarItem(placement: .topBarTrailing) { SetMore { more(agent) } }
+      }
+    }
     .confirmation($confirm)
     .failureAlert($failure)
-    .sheet(isPresented: $settingKey) {
-      if let agent { AgentKeySheet(host: host, agent: agent) }
+    .drawer(item: $signingIn) { AgentSignInDrawer(host: host, agent: $0.agent, adding: $0.adding) }
+    .drawer(item: $settingKey) { AgentKeyDrawer(host: host, agent: $0) }
+    .drawer(isPresented: $addingProvider) {
+      if let agent { AddAgentProviderDrawer(host: host, agent: agent) }
     }
-    .sheet(isPresented: $addingProvider) {
-      if let agent { AddProviderSheet(host: host, agent: agent) }
+    .drawer(item: $providerKey) { provider in
+      if let agent { ProviderKeyDrawer(host: host, agent: agent, provider: provider) }
     }
-    .sheet(item: $providerKey) { provider in
-      if let agent {
-        NavigationStack { ProviderKeyPage(host: host, agent: agent, provider: provider) }
+    .drawer(isPresented: $settingProxy) {
+      if let agent { AgentProxyDrawer(host: host, agent: agent) }
+    }
+    .drawer(item: $renaming) { agent in
+      TextDrawer(
+        title: Text("Rename"), prompt: agent.harnessName ?? agent.name, initial: agent.name,
+        note: Text("The name its sessions and menus show, on every device."), limit: maxAgentName
+      ) { name in
+        try await host.client.renameAgent(agent.id, name: name)
+        await host.refreshAgents()
+        show(String(localized: "Renamed"))
       }
     }
-    .sheet(isPresented: $choosingMode) {
-      if let agent {
-        StartModeSheet(host: host, agent: agent, choices: modeChoices, stored: admin.settings?.startModes[agent.id]) {
-          value in run { try await admin.update(HostSettingsPatch().startMode(agent.id, value)) }
-        }
-        .presentationDetents([.medium, .large])
-        .kettuSheet()
-      }
+    .overlay(alignment: .bottom) { toastView }
+    .animation(.snappy, value: toast)
+    .ignoresSafeArea(.keyboard, edges: .bottom)
+    .task(id: agent?.id) {
+      guard let id = agent?.id else { return }
+      claude = nil
+      compact = nil
+      try? await host.client.refreshAccount(id)
     }
-    .sheet(item: $compactEditing) { target in
-      if let agent, let compact {
-        CompactValueSheet(agent: agent, settings: compact, target: target) { value in
-          run {
-            try await host.client.setAutoCompact(agentId, model: target.model, value: value)
-            await readCompact()
-          }
-        }
-        .presentationDetents([.height(440), .large])
-        .kettuSheet()
-      }
-    }
-    .sheet(isPresented: $renaming) {
-      NavigationStack {
-        NameEditPage(
-          title: String(localized: "Rename"), initial: agent?.name ?? "",
-          note: String(localized: "The name its sessions and menus show, on every device."),
-          maxLength: maxAgentName
-        ) { name in
-          try await host.client.renameAgent(agentId, name: name)
-          await host.refreshAgents()
-          showToast(String(localized: "Renamed"))
-        }
-      }
-    }
-    .task {
-      try? await host.client.refreshAccount(agentId)
-      readAt = .now
-    }
-    .task(id: host.state.isConnected) {
-      guard host.state.isConnected else { return }
-      await readCompact()
+    .task(id: "\(agent?.id ?? "")|\(host.state.isConnected)") {
+      guard host.state.isConnected, let id = agent?.id else { return }
+      await readCompact(id)
       guard harness == "claude-code" else { return }
-      claude = try? await host.client.claudeSettings(agentId)
+      claude = try? await host.client.claudeSettings(id)
     }
   }
 
+  private func shownName(_ agent: AgentStatus) -> String {
+    accounts.count > 1 ? agent.harnessName ?? agent.name : agent.name
+  }
+
   private func page(_ agent: AgentStatus) -> some View {
-    Form {
+    let installed = AgentGuide.installKind(agent) == nil && !agent.installsPackage
+    return Form {
       Section {
-        PageHero(
-          title: Text(verbatim: agent.name), tags: agent.tags.map { Text($0) },
-          // 默认智能体保持原名时仅展示主机名；用户改名后补充原 Harness 名称便于区分。
-          line: agent.isDefault == true && agent.name == (agent.harnessName ?? agent.name)
-            ? Text(verbatim: host.displayName)
-            : Text("on \(agent.harnessName ?? agent.name) · \(host.displayName)"),
-          dim: agent.isOff, dot: host.agentColor(agent)
+        SetHero(
+          title: Text(verbatim: shownName(agent)),
+          tag: host.isDefaultAgent(agent) ? Text("Default") : nil,
+          line: agent.programVersion.map { Text(verbatim: $0) }, host: host
         ) {
-          AgentMark(agentId, size: 32)
-        } trail: {
-          Button("Rename") { renaming = true }
-            .buttonStyle(.secondary(.small))
-            .disabled(!host.state.isConnected)
+          AgentMark(agent.id, size: 30).agentDot(accounts.count > 1 ? nil : host.agentColor(agent), size: 10)
+            .opacity(isOn ? 1 : 0.45)
+        } end: {
+          Toggle(isOn: Binding(get: { isOn }, set: { turn($0) })) { Text("On") }
+            .labelsHidden()
+            .disabled(admin.settings == nil || busy || !host.state.isConnected)
         }
       }
-      Section {
-        Toggle(isOn: Binding(get: { !agent.isOff }, set: { turn(agent, on: $0) })) {
-          VStack(alignment: .leading, spacing: 1) {
-            Text("Enabled")
-            Text("Available in New session and for routines.").font(Typography.facts).foregroundStyle(Palette.ink3)
-          }
-        }
-        .disabled(admin.settings == nil || busy)
-      }
-      if AgentGuide.installKind(agent) == nil && !agent.installsPackage {
+      if installed {
         if agent.providers != nil {
           ProvidersSection(
             host: host, agent: agent, adding: $addingProvider, keyFor: $providerKey, failure: $failure)
-          if hasWindows(agent) {
-            Section {
-              limitsHead
-              windows(agent)
-            }
-          }
         } else {
-          account(agent)
+          accountsSection(agent)
         }
-        if agent.color != nil { AgentColorSection(host: host, agent: agent, failure: $failure) }
         newSessions(agent)
-        autoCompact(agent)
-        if let claude { promptCache(claude) }
-        configuration(agent)
+        context(agent)
+        moreModels(agent)
+        runsOn(agent)
       } else {
         HarnessInstallSection(host: host, agent: agent, busy: busy) { askInstall(agent) }
       }
       if agent.registered != false {
         Section {
-          DestructiveRow(title: Text("Remove agent…")) { askRemove(agent) }
+          SetDanger(title: accounts.count > 1 ? Text("Remove this account…") : Text("Remove agent…")) {
+            askRemove(agent)
+          }
         } footer: {
-          FormFootnoteMark {
-            Text(removeNote(agent))
-          }
+          FormFootnoteMark { Text(verbatim: removeNote(agent)) }
         }
+        .disabled(!host.state.isConnected || busy)
       }
     }
-    .overlay(alignment: .bottom) {
-      if let toastMessage {
-        ToastPill(icon: .check, text: Text(verbatim: toastMessage))
-          .padding(.bottom, 24)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-          .task(id: toastTick) {
-            AccessibilityNotification.Announcement(toastMessage).post()
-            try? await Task.sleep(for: .seconds(1.8))
-            guard !Task.isCancelled else { return }
-            withAnimation(.snappy) { self.toastMessage = nil }
-          }
-      }
-    }
-    .animation(.snappy, value: toastMessage)
   }
 
-  /// 展示底部轻提示胶囊并在短时间后自动收起。
-  private func showToast(_ message: String) {
-    toastMessage = message
+  @ViewBuilder private var toastView: some View {
+    if let toast {
+      ToastPill(icon: .check, text: Text(verbatim: toast))
+        .padding(.bottom, 24)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+        .task(id: toastTick) {
+          AccessibilityNotification.Announcement(toast).post()
+          try? await Task.sleep(for: .seconds(1.8))
+          guard !Task.isCancelled else { return }
+          withAnimation(.snappy) { self.toast = nil }
+        }
+    }
+  }
+
+  private func show(_ message: String) {
+    toast = message
     toastTick += 1
   }
 
-  // MARK: Install
+  // MARK: What the bar's menu does
+
+  private func more(_ agent: AgentStatus) -> [PopItem] {
+    let online = host.state.isConnected
+    var items: [PopItem] = [
+      .row(String(localized: "Rename"), icon: .edit, disabled: !online) { renaming = agent },
+      .row(String(localized: "Read usage again"), icon: .refresh, disabled: !online) {
+        run {
+          try await host.client.refreshAccount(agent.id)
+          show(String(localized: "Read again"))
+        }
+      },
+    ]
+    if !host.isDefaultAgent(agent), !agent.isOff {
+      items.append(
+        .row(String(localized: "Make it the default agent"), icon: .star, disabled: !online) {
+          run { try await admin.update(HostSettingsPatch().defaultAgent(agent.id)) }
+        })
+    }
+    if let color = host.agentColor(agent) {
+      var row = PopItem.more(
+        String(localized: "Color"), icon: .paint,
+        AgentStatus.colors.map { name in
+          .row(
+            String(localized: AgentDot.name(name)),
+            art: Circle().fill(AgentDot.color(name)).frame(width: 16, height: 16),
+            on: name == color
+          ) {
+            run { try await host.client.setAgentColor(agent.id, color: name) }
+          }
+        })
+      row.disabled = !online
+      items.append(row)
+    }
+    if let key = agent.apiKey {
+      items.append(.line)
+      items.append(
+        .row(
+          key.set ? String(localized: "Replace the API key…") : String(localized: "Use an API key…"), icon: .key,
+          disabled: !online
+        ) { settingKey = agent })
+      if key.set {
+        items.append(
+          .row(String(localized: "Clear the API key"), icon: .unlink, danger: true, disabled: !online) {
+            run { try await host.client.clearApiKey(agent.id) }
+          })
+      }
+    }
+    if agent.canLogout == true, agent.signIn == "signed-in", !agent.isOff {
+      items.append(.line)
+      items.append(
+        .row(String(localized: "Sign out…"), icon: .logout, danger: true, disabled: !online) { askSignOut(agent) })
+    }
+    return items
+  }
 
   private func askInstall(_ agent: AgentStatus) {
     confirm = HarnessRow.confirmation(agent, host: host) {
@@ -188,139 +232,112 @@ struct AgentPage: View {
     }
   }
 
-  // MARK: Account
+  // MARK: Accounts
 
-  private func account(_ agent: AgentStatus) -> some View {
-    let isExpired = agent.signIn == "expired" || (agent.account != nil && agent.signIn == "required")
+  private func accountsSection(_ agent: AgentStatus) -> some View {
+    let inUse = host.accountInUse(accounts)
+    let several = accounts.count > 1
     return Section {
-      if isExpired {
-        Banner(tone: .fox, icon: .alert) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("Sign-in has expired").fontWeight(.semibold)
-            Text("Sign in again on \(host.displayName) to resume starting turns with \(agent.name).")
-          }
-        }
-        .formBareRow()
-      }
-      if let method = loginMethod(agent) {
-        LabeledContent("Login method") { Text(verbatim: method) }
-      }
-      if let email = agent.account?.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
-        CopyableEmailRow(email: email) {
-          withAnimation(.snappy) { showToast(String(localized: "Copied")) }
-        }
-      }
-      if let plan = agent.account?.plan {
-        LabeledContent {
-          Text(verbatim: plan).foregroundStyle(Palette.ink)
-        } label: {
-          Text(LocalizedStringResource("Subscription plan", defaultValue: "Plan"))
-        }
-      }
-      if agent.account == nil {
-        LabeledContent("Account") {
-          agent.signIn == "required" ? Text("Needs sign-in").foregroundStyle(Palette.att) : Text("Not reported")
-        }
-      }
-      if hasWindows(agent) {
-        limitsHead
-        windows(agent)
-      }
-      if let key = agent.apiKey {
-        Button {
-          settingKey = true
-        } label: {
-          ChevronRow {
-            VStack(alignment: .leading, spacing: 1) {
-              Text(key.set ? "Replace API key…" : "Set API key…").foregroundStyle(Palette.ink)
-              Text(keyNote(agent, set: key.set)).font(Typography.facts).foregroundStyle(Palette.ink3)
-            }
-          }
-        }
-        .disabled(busy)
-        if key.set {
-          Button("Clear API key", role: .destructive) { run { try await host.client.clearApiKey(agent.id) } }
-            .foregroundStyle(Palette.dangerStrong)
-            .disabled(busy)
-        }
-      }
-      if agent.canLogout == true && agent.signIn == "signed-in" && !agent.isOff {
-        Button("Sign out") { askSignOut(agent) }.foregroundStyle(Palette.dangerStrong)
+      ForEach(accounts) { account in
+        accountRow(account, inUse: account.id == inUse?.id, several: several)
+          .contextMenu { accountMenu(account) }
+        if account.id == agent.id { AgentLimits(host: host, agent: account) }
       }
     } header: {
-      Text("Account")
+      SetHead(title: several ? Text("Accounts") : Text("Account"), count: several ? accounts.count : nil) {
+        if ["claude-code", "codex", "deepseek"].contains(harness), let first = accounts.first {
+          SetHeadButton(title: Text("Add account")) { signingIn = SignInTarget(agent: first, adding: true) }
+            .disabled(!host.state.isConnected)
+        }
+      }
     } footer: {
-      FormFootnoteMark {
-        if agent.apiKey != nil {
-          Text(
-            "A key goes to \(host.displayName) over the encrypted connection; this \(UIDevice.current.model) keeps no copy. Signing in with an account is done on the computer."
-          )
-        } else if agent.signIn == "required" {
-          Text("Signing in opens a browser or a terminal, so it is done on \(host.displayName).")
-        }
+      if several { FormFootnoteMark { Text("Running sessions keep the account they started with.") } }
+    }
+  }
+
+  @ViewBuilder private func accountRow(_ account: AgentStatus, inUse: Bool, several: Bool) -> some View {
+    let expired = account.credentialExpired == true || (account.account != nil && account.signIn == "required")
+    let needsSignIn = account.signIn == "required" && !account.isOff && host.requiresOfficialSignIn(account)
+    let row = SetRow(
+      Text(verbatim: account.account?.email ?? (several ? account.name : account.account?.label ?? account.name)),
+      note: accountNote(account, inUse: inUse, several: several, expired: expired, needsSignIn: needsSignIn),
+      lead: .none, noteTone: expired ? Palette.att : nil
+    ) {
+      if needsSignIn || expired {
+        Button("Sign in") { signingIn = SignInTarget(agent: account) }.buttonStyle(.primary(.small))
+          .disabled(!host.state.isConnected)
+      } else if several {
+        SetRadio(on: inUse)
+      } else if account.account == nil, account.apiKey != nil {
+        Button("Sign in") { signingIn = SignInTarget(agent: account) }.buttonStyle(.secondary(.small))
+          .disabled(!host.state.isConnected)
       }
     }
-  }
-
-  /// "Claude subscription", "API key".
-  private func loginMethod(_ agent: AgentStatus) -> String? {
-    guard let account = agent.account else { return nil }
-    if account.kind == "account" {
-      let brand = account.label.split(separator: " ").first.map(String.init) ?? account.label
-      return String(localized: "\(brand) subscription")
-    }
-    return account.label
-  }
-
-  /// "Plan limits" with when they were read and a refresh.
-  private var limitsHead: some View {
-    HStack {
-      Text("Plan limits")
-      Spacer()
+    if several {
       Button {
-        Task {
-          try? await host.client.refreshAccount(agentId)
-          readAt = .now
-        }
+        withAnimation(.snappy) { picked = account.id }
+        if !inUse, !account.isOff, !needsSignIn { use(account) }
       } label: {
-        HStack(spacing: 3) {
-          if let readAt {
-            Text("Read \(readAt.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))")
-          }
-          Image(icon: .refresh).font(Typography.icon(14))
-        }
-        .font(Typography.facts)
-        .foregroundStyle(Palette.ink3)
+        row
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Read again")
+      .sensoryFeedback(.selection, trigger: inUse)
+      .accessibilityAddTraits(inUse ? .isSelected : [])
+      .disabled(busy)
+    } else {
+      row
     }
   }
 
-  /// Where the harness keeps a key it was handed, or what a key stands in for.
-  private func keyNote(_ agent: AgentStatus, set: Bool) -> LocalizedStringKey {
-    if set { return "Set. \(agent.harnessName ?? agent.name) keeps it in its own configuration folder." }
-    if agent.apiKey?.providers == true { return "Your own key and provider, in place of a sign-in." }
-    return agent.harnessKey == "deepseek"
-      ? "A DeepSeek API key, in place of a sign-in." : "An OpenAI API key, in place of a sign-in."
+  private func accountNote(
+    _ account: AgentStatus, inUse: Bool, several: Bool, expired: Bool, needsSignIn: Bool
+  ) -> Text? {
+    if expired { return Text("Its sign-in has expired") }
+    if needsSignIn { return Text("Not signed in") }
+    if account.isOff && several { return Text("Turned off") }
+    let plan = account.account.map { $0.plan ?? $0.label }
+    // The first row already says the kind of a sign-in without an email.
+    let shown = account.account?.email == nil && !several ? nil : plan
+    if several && inUse { return shown.map { Text("\(Text(verbatim: $0)) · in use") } ?? Text("In use") }
+    guard several, account.id != agent?.id,
+      let window = host.planLimits(of: account).tightest(now: Date.now.timeIntervalSince1970 * 1000)
+    else { return shown.map { Text(verbatim: $0) } ?? (account.account == nil ? Text("Account not reported") : nil) }
+    let used =
+      window.limit.window == "seven_day"
+      ? Text("\(window.percent)% of the week") : Text("\(window.percent)% of \(window.limit.windowName)")
+    return shown.map { Text("\(Text(verbatim: $0)) · \(used)") } ?? used
   }
 
-  private func hasWindows(_ agent: AgentStatus) -> Bool {
-    !agent.isOff && !host.planLimits(of: agent).cardWindows(now: Date.now.timeIntervalSince1970 * 1000).isEmpty
-  }
-
-  /// Each plan window, the used up and the fullest first.
-  private func windows(_ agent: AgentStatus) -> some View {
-    TimelineView(.periodic(from: .now, by: 30)) { context in
-      let now = context.date.timeIntervalSince1970 * 1000
-      let windows = host.planLimits(of: agent).cardWindows(now: now).sorted { a, b in
-        a.reached != b.reached ? a.reached : a.percent > b.percent
+  @ViewBuilder private func accountMenu(_ account: AgentStatus) -> some View {
+    if let email = account.account?.email {
+      Button("Copy email", image: .copy) {
+        UIPasteboard.general.string = email
+        show(String(localized: "Copied"))
       }
-      VStack(spacing: 11) {
-        ForEach(windows, id: \.limit.window) { window in AgentWindowRow(window: window, now: now) }
-      }
-      .padding(.bottom, 4)
     }
+    if accounts.count > 1 {
+      Button("Show its settings", image: .settings) { withAnimation(.snappy) { picked = account.id } }
+      Button("Rename", image: .edit) { renaming = account }
+      Button(account.isOff ? "Turn on" : "Turn off", image: .power) { setOff([account], off: !account.isOff) }
+    }
+    if account.canLogout == true && account.signIn == "signed-in" && !account.isOff {
+      Button("Sign out…", image: .logout, role: .destructive) { askSignOut(account) }
+    }
+  }
+
+  /// Has the agent's new sessions use this account: it goes first among its agent's, and takes the
+  /// default with it when another of them held it.
+  private func use(_ account: AgentStatus) {
+    let ids = host.orderedAgents.map(\.id)
+    var next = ids.filter { $0 != account.id }
+    let first = next.firstIndex { AgentMark.harness($0) == harness } ?? next.endIndex
+    next.insert(account.id, at: first)
+    var patch = HostSettingsPatch()
+    if admin.settings?.agentOrder != nil { patch = patch.agentOrder(next) }
+    if let chosen = admin.settings?.general.defaultAgent, AgentMark.harness(chosen) == harness {
+      patch = patch.defaultAgent(account.id)
+    }
+    guard !patch.json.isEmpty else { return }
+    run { try await admin.update(patch) }
   }
 
   private func askSignOut(_ agent: AgentStatus) {
@@ -328,7 +345,7 @@ struct AgentPage: View {
       title: String(localized: "Sign out of \(agent.name)?"),
       message: String(
         localized:
-          "\(host.displayName) runs \(agent.harnessName ?? agent.name)'s own logout. Signing in again happens on the computer."
+          "\(host.displayName) runs \(agent.harnessName ?? agent.name)'s own logout, so its terminal is signed out too."
       ),
       action: String(localized: "Sign out")
     ) { run { try await host.client.logOut(agent.id) } }
@@ -337,294 +354,288 @@ struct AgentPage: View {
   // MARK: New sessions
 
   @ViewBuilder private func newSessions(_ agent: AgentStatus) -> some View {
-    let modes = ["claude-code", "codex"].contains(harness)
+    let provider = host.defaultProviderView(for: agent.id)
+    let start = host.startOptions(of: agent.id, picks: [:], provider: provider)
+    let model = host.modelTitle(start, provider: provider, agentId: agent.id)?.words
+    let effort = start.first { $0.category == .thoughtLevel && !$0.isBoolean }.flatMap(\.chosenName)
+    let modes = ["claude-code", "codex"].contains(harness) && admin.settings != nil
     let kettuOff = admin.settings?.mcp.kettu.off
-    if modes || kettuOff != nil {
+    if model != nil || effort != nil || modes || kettuOff != nil {
       Section {
+        // Its source is cut before its name.
+        if let model {
+          SetRow(Text("Model"), lead: .icon(.cpu)) { SetValue(text: Text(verbatim: model), cut: .head) }
+        }
+        if let effort { SetRow(Text("Reasoning effort"), lead: .icon(.think), value: Text(verbatim: effort)) }
         if modes {
-          Button {
-            choosingMode = true
-          } label: {
-            ChevronRow {
-              Text("Mode for new sessions").foregroundStyle(Palette.ink)
-              Spacer()
-              Text(verbatim: modeName(agent)).foregroundStyle(Palette.ink2).lineLimit(1)
-            }
+          SetMenu(Text("Permission mode"), lead: .icon(.shield), value: Text(verbatim: modeName(agent))) {
+            modeItems(agent)
           }
-          .disabled(admin.settings == nil)
         }
         if let kettuOff {
-          Toggle(
-            isOn: Binding(
+          SetSwitch(
+            Text("Tutti tools"), note: Text("Plans, artifacts and sessions of its own"), lead: .icon(.wrench),
+            on: Binding(
               get: { !kettuOff.contains(agent.id) },
               set: { on in
                 let next = on ? kettuOff.filter { $0 != agent.id } : kettuOff + [agent.id]
                 run { try await admin.update(HostSettingsPatch().kettuServerOff(next)) }
-              })
-          ) {
-            VStack(alignment: .leading, spacing: 1) {
-              Text("Tutti tools")
-              Text("Plans, artifacts and sessions in its new sessions").font(Typography.facts)
-                .foregroundStyle(Palette.ink3)
-            }
-          }
+              }))
         }
       } header: {
         Text("New sessions")
       } footer: {
-        FormFootnoteMark {
-          if modes { Text("The permission mode a new session starts in, whatever a project's own settings say.") }
-        }
+        if model != nil { FormFootnoteMark { Text("The model and effort are the ones you used last.") } }
       }
+      .disabled(!host.state.isConnected)
     }
   }
+
+  private static let fullAccess: Set<String> = ["bypassPermissions", "agent-full-access", "danger-full-access"]
 
   private func modeName(_ agent: AgentStatus) -> String {
     guard let stored = admin.settings?.startModes[agent.id] else {
       return String(localized: "Follow \(agent.harnessName ?? agent.name)")
     }
-    return modeChoices.first { $0.value == stored }?.name ?? stored
+    return modeChoices(agent).first { $0.value == stored }?.name ?? stored
+  }
+
+  private func modeItems(_ agent: AgentStatus) -> [PopItem] {
+    let stored = admin.settings?.startModes[agent.id]
+    let choose: (String?) -> Void = { mode in
+      run { try await admin.update(HostSettingsPatch().startMode(agent.id, mode)) }
+    }
+    return modeChoices(agent).map { choice in
+      let full = Self.fullAccess.contains(choice.value)
+      return PopItem.row(choice.name, icon: Self.modeIcon(choice.value), on: choice.value == stored, danger: full) {
+        choose(choice.value)
+      }
+    } + [
+      .line,
+      .row(
+        String(localized: "Follow \(agent.harnessName ?? agent.name)"), art: AgentMark(agent.id, size: 19),
+        on: stored == nil
+      ) { choose(nil) },
+    ]
   }
 
   /// The agent's own modes from its cached options, Full access included.
-  private var modeChoices: [ConfigOption.Choice] {
-    host.agentOptions.first { $0.agentId == agentId }?.config.first {
+  private func modeChoices(_ agent: AgentStatus) -> [ConfigOption.Choice] {
+    host.agentOptions.first { $0.agentId == agent.id }?.config.first {
       $0.category == .mode && $0.type == "select" && !($0.choices ?? []).isEmpty
     }?.choices ?? []
   }
 
-  // MARK: Auto-compact
+  private static func modeIcon(_ value: String) -> ImageResource {
+    if fullAccess.contains(value) { return .lock }
+    let lower = value.lowercased()
+    if lower.contains("plan") || lower.contains("read") { return .plan }
+    if lower.contains("accept") || lower.contains("edit") { return .fileEdit }
+    if lower.contains("auto") { return .auto }
+    return .shield
+  }
 
-  @ViewBuilder private func autoCompact(_ agent: AgentStatus) -> some View {
-    let name = agent.harnessName ?? agent.name
-    if let compact {
+  // MARK: Context
+
+  @ViewBuilder private func context(_ agent: AgentStatus) -> some View {
+    if compact != nil || (compactOld && claude != nil) || claude != nil {
       Section {
-        Button {
-          compactEditing = CompactTarget(model: nil, name: String(localized: "All models"), value: compact.all)
-        } label: {
-          ChevronRow {
-            Text(compact.models == nil ? "Every model" : "All models").foregroundStyle(Palette.ink)
-            Spacer()
-            compactValue(compact.all, other: compact.allOther, settings: compact)
-          }
-        }
-        ForEach(compact.models?.filter { $0.value != nil || $0.other != nil } ?? [], id: \.model) { row in
-          Button {
-            compactEditing = CompactTarget(model: row.model, name: row.name ?? row.model, value: row.value)
+        if let compact {
+          SetPush {
+            AutoCompactPage(host: host, agent: agent, settings: $compact)
           } label: {
-            ChevronRow {
-              Text(verbatim: row.name ?? row.model).foregroundStyle(Palette.ink).lineLimit(1)
-              Spacer()
-              compactValue(row.value, other: row.other, settings: compact)
-            }
+            SetRow(
+              Text(CompactText.title(compact.unit)), lead: .icon(.compact), value: CompactText.shown(compact))
           }
-        }
-        let unset = compact.models?.filter { $0.value == nil && $0.other == nil } ?? []
-        if !unset.isEmpty {
-          Menu {
-            ForEach(unset, id: \.model) { row in
-              Button(row.name ?? row.model) {
-                compactEditing = CompactTarget(model: row.model, name: row.name ?? row.model, value: nil)
+        } else if compactOld, let claude {
+          SetMenu(
+            Text("Auto-compact window"), lead: .icon(.compact),
+            value: claude.defaultWindow.map { Text(verbatim: CompactText.value($0, unit: "window")) } ?? Text("Auto")
+          ) {
+            [
+              PopItem.row(String(localized: "Auto"), on: claude.defaultWindow == nil) {
+                setClaude(agent, .autoCompactWindow(model: nil, tokens: nil))
               }
-            }
-          } label: {
-            Text("Add a model").foregroundStyle(Palette.primaryInk).fontWeight(.medium)
+            ]
+              + ClaudeSettings.windowSteps.map { tokens in
+                .row(CompactText.value(tokens, unit: "window"), on: tokens == claude.defaultWindow) {
+                  setClaude(agent, .autoCompactWindow(model: nil, tokens: tokens))
+                }
+              }
+          }
+        }
+        if let claude {
+          SetMenu(Text("Prompt cache"), lead: .icon(.clock), value: cacheName(claude.promptCacheTtl)) {
+            [
+              PopItem.row(String(localized: "Auto"), on: claude.promptCacheTtl == nil) {
+                setClaude(agent, .promptCacheTtl(nil))
+              }
+            ]
+              + ClaudeSettings.cacheDurations.map { ttl in
+                .row(
+                  ttl == "1h" ? String(localized: "1 hour") : String(localized: "5 minutes"),
+                  on: ttl == claude.promptCacheTtl
+                ) { setClaude(agent, .promptCacheTtl(ttl)) }
+              }
           }
         }
       } header: {
-        Text(CompactText.title(compact.unit))
-      } footer: {
-        FormFootnoteMark {
-          Text(CompactText.footer(compact.unit, harness: name))
-        }
+        Text("Context")
       }
       .disabled(!host.state.isConnected)
-    } else if compactOld, let claude {
-      Section {
-        compactWindow(claude)
-      } header: {
-        Text("Auto-compact window")
-      } footer: {
-        FormFootnoteMark {
-          Text(CompactText.footer("window", harness: name))
-        }
-      }
-    } else if let compactError {
-      Section {
-        Text(compactError).font(Typography.facts).foregroundStyle(Palette.ink3)
-      } header: {
-        Text("Auto-compact")
-      }
     }
   }
 
-  private func compactValue(_ value: Int?, other: String?, settings: AutoCompactSettings) -> Text {
-    if let value { return Text(verbatim: CompactText.value(value, unit: settings.unit)).foregroundStyle(Palette.ink2) }
-    if let other { return Text(verbatim: other).foregroundStyle(Palette.ink2) }
-    return Text("Auto").foregroundStyle(Palette.ink3)
+  private func cacheName(_ ttl: String?) -> Text {
+    switch ttl {
+    case nil: Text("Auto")
+    case "1h": Text("1 hour")
+    default: Text("5 minutes")
+    }
   }
 
-  private func readCompact() async {
+  private func readCompact(_ id: String) async {
     do {
-      compact = try await host.client.autoCompact(agentId)
-      compactError = nil
+      compact = try await host.client.autoCompact(id)
     } catch let error as HostRequestError where error.unknownMethod {
       compactOld = true
     } catch {
-      // A harness Kettu cannot set says why; one with no setting says nothing.
+      // A harness with no such setting shows no row for it.
       compact = nil
-      compactError = harness == "claude-code" || harness == "codex" ? error.localizedDescription : nil
     }
   }
 
-  /// The window for every model on a host before `agents.autoCompact`.
-  private func compactWindow(_ settings: ClaudeSettings) -> some View {
-    let current = settings.defaultWindow
-    let steps = (ClaudeSettings.windowSteps + [current].compactMap { $0 }).reduce(into: [Int]()) {
-      if !$0.contains($1) { $0.append($1) }
-    }
-    .sorted()
-    return Picker(
-      selection: Binding(
-        get: { current },
-        set: { value in setClaude(.autoCompactWindow(model: nil, tokens: value)) })
-    ) {
-      Text("Auto").tag(Int?.none)
-      ForEach(steps, id: \.self) { tokens in
-        Text(verbatim: CompactText.value(tokens, unit: "window")).tag(Int?.some(tokens))
-      }
-    } label: {
-      Text("All models")
-    }
-    .tint(Palette.ink2)
-  }
-
-  // MARK: Prompt cache
-
-  private func promptCache(_ settings: ClaudeSettings) -> some View {
-    Section {
-      Segmented(
-        selection: Binding(
-          get: { settings.promptCacheTtl ?? "" }, set: { setClaude(.promptCacheTtl($0.isEmpty ? nil : $0)) }),
-        options: [""] + ClaudeSettings.cacheDurations, small: true
-      ) { ttl in
-        ttl.isEmpty ? Text("Auto") : ttl == "1h" ? Text("1 hour") : Text("5 minutes")
-      }
-      .formRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10))
-    } header: {
-      Text("Prompt cache")
-    } footer: {
-      FormFootnoteMark {
-        Text(
-          "How long Claude Code keeps a conversation's prompt cache warm. Auto is 1 hour on a subscription within its limits."
-        )
-      }
-    }
-  }
-
-  private func setClaude(_ change: ClaudeSettingChange) {
+  private func setClaude(_ agent: AgentStatus, _ change: ClaudeSettingChange) {
     run {
-      try await host.client.setClaudeSetting(agentId, change)
-      claude = try await host.client.claudeSettings(agentId)
+      try await host.client.setClaudeSetting(agent.id, change)
+      claude = try await host.client.claudeSettings(agent.id)
     }
   }
 
-  // MARK: Configuration
+  // MARK: Models
 
-  private func configuration(_ agent: AgentStatus) -> some View {
+  @ViewBuilder private func moreModels(_ agent: AgentStatus) -> some View {
+    let providers = AgentProviderRouting.supportsModelProviders(agent.id) && admin.providers != nil
+    let own = admin.settings?.workflow?.customModels
+    if providers || own != nil {
+      Section {
+        if providers {
+          SetLink(.manage(host.id, .providers)) {
+            SetRow(
+              Text("From model providers"), lead: .icon(.plug),
+              value: host.boundProviders(for: agent.id).map(\.provider.name).nonEmptyList.map { Text(verbatim: $0) }
+                ?? Text("None"))
+          }
+        }
+        if let own {
+          SetPush {
+            OwnModelsPage(host: host, agent: agent)
+          } label: {
+            SetRow(
+              Text("Your own model IDs"), lead: .icon(.tag), value: Text(own[agent.id]?.count ?? 0, format: .number))
+          }
+        }
+      } header: {
+        Text("More models")
+      }
+    }
+  }
+
+  // MARK: What it runs on
+
+  private func runsOn(_ agent: AgentStatus) -> some View {
     Section {
       if let harnessId = agent.harnessId ?? (agent.isDefault == true ? agent.id : nil) {
         let defaultId = host.harnessStatuses.first { $0.harnessKey == agent.harnessKey }?.id ?? harnessId
-        NavigationLink(value: AppRoute.manage(host.id, .harness(defaultId))) {
-          LabeledContent("Harness") {
-            HStack(spacing: 6) {
-              Text(
-                verbatim: [agent.harnessName ?? agent.name, agent.programVersion].compactMap { $0 }.joined(
-                  separator: " "))
+        SetLink(.manage(host.id, .harness(defaultId))) {
+          SetRow(Text("Harness"), lead: .icon(.command)) {
+            HStack(spacing: 7) {
               if agent.availableUpdate != nil { Pill("Update", tone: .blue) }
+              SetValue(text: Text(verbatim: agent.programVersion ?? agent.harnessName ?? agent.name))
             }
           }
         }
       }
-      if let path = agent.programPath, let harnessId = agent.harnessId {
-        NavigationLink {
-          HostPathPage(
-            host: host, title: String(localized: "Program"), kind: .program, initial: path,
-            note: String(localized: "Type a path on \(host.displayName); folders complete from it as you type."),
-            reset: agent.binaryOverride == nil
-              ? nil
-              : HostPathPage.ResetAction(
-                label: String(localized: "Use the one on PATH"),
-                run: { try await admin.update(HostSettingsPatch().foundProgram(harnessId)) }
-              )
-          ) { chosen in
-            try await admin.setAgentBinary(harnessId: harnessId, path: chosen)
-          }
-        } label: {
-          LabeledContent("Program") {
-            Text(verbatim: NewSessionView.shortPath(path)).font(Typography.mono(13.5, relativeTo: .subheadline))
-              .lineLimit(1)
-              .truncationMode(.middle)
-          }
-        }
-        .disabled(admin.settings == nil)
-      }
       if let folder = agent.configDir?.runs {
-        LabeledContent("Folder") {
-          Text(verbatim: NewSessionView.shortPath(folder)).font(Typography.mono(13.5, relativeTo: .subheadline))
-            .lineLimit(1)
-            .truncationMode(.middle)
+        let shown = NewSessionView.shortPath(folder)
+        Button {
+          UIPasteboard.general.string = folder
+          show(String(localized: "Path copied"))
+        } label: {
+          SetRow(Text("Config folder"), lead: .icon(.folder), value: Text(verbatim: shown), monoValue: true)
         }
+        .accessibilityHint(Text("Copies the path"))
       }
-      if let file = compact?.file {
-        LabeledContent("Settings file") {
-          Text(verbatim: (file as NSString).lastPathComponent).font(Typography.mono(13.5, relativeTo: .subheadline))
-        }
-      }
-      NavigationLink(value: AppRoute.marketplace(hostId: host.id, tab: .mcp)) {
-        LabeledContent("MCP servers") { Text("Open Marketplace") }
+      if admin.settings?.agentProxies != nil {
+        SetMenu(Text("Proxy"), lead: .icon(.globe), value: proxyName(agent)) { proxyItems(agent) }
+          .disabled(!host.state.isConnected)
       }
     } header: {
-      Text("Configuration")
+      Text("Runs on")
     } footer: {
-      FormFootnoteMark {
-        if let task = agent.task, task.state == "failed" {
-          Text(task.error ?? String(localized: "The update failed."))
+      if let task = agent.task, task.state == "failed" {
+        FormFootnoteMark {
+          Text(task.error ?? String(localized: "The update failed.")).foregroundStyle(Palette.danger)
         }
       }
     }
   }
 
-  // MARK: Changes
-
-  private func turn(_ agent: AgentStatus, on: Bool) {
-    guard let settings = admin.settings else { return }
-    var ids = settings.disabledAgents.filter { $0 != agent.id }
-    if !on { ids.append(agent.id) }
-    let patch = HostSettingsPatch().disabledAgents(ids)
-    let running = host.visibleSessions.filter { $0.agentId == agent.id && $0.status.isRunning }
-    if !on && !running.isEmpty {
-      confirm = Confirmation(
-        title: String(localized: "Turn off \(agent.name)?"),
-        message: Inflected.text(
-          "^[\(running.count) session](inflect: true) running on it will stop. Its sessions, sign-in and settings stay."
-        ),
-        action: String(localized: "Turn off")
-      ) { run { try await admin.update(patch) } }
-      return
+  private func proxyName(_ agent: AgentStatus) -> Text {
+    switch admin.settings?.agentProxies?[agent.id]?.mode {
+    case "direct": Text("None")
+    case "custom": Text("Its own")
+    default: Text("Follow computer")
     }
-    run { try await admin.update(patch) }
+  }
+
+  private func proxyItems(_ agent: AgentStatus) -> [PopItem] {
+    let mode = admin.settings?.agentProxies?[agent.id]?.mode ?? "follow"
+    return [
+      .row(String(localized: "Follow computer"), icon: .computer, on: mode == "follow") {
+        run { try await admin.update(HostSettingsPatch().agentProxy(agent.id, nil)) }
+      },
+      .row(String(localized: "None"), icon: .unavailable, on: mode == "direct") {
+        run { try await admin.update(HostSettingsPatch().agentProxy(agent.id, .init(mode: "direct"))) }
+      },
+      .row(String(localized: "Its own…"), icon: .edit, on: mode == "custom") { settingProxy = true },
+    ]
+  }
+
+  // MARK: On and off
+
+  /// On while any of its accounts is.
+  private var isOn: Bool { accounts.contains { !$0.isOff } }
+
+  private func turn(_ on: Bool) { setOff(accounts, off: !on) }
+
+  private func setOff(_ agents: [AgentStatus], off: Bool) {
+    guard let settings = admin.settings else { return }
+    let ids = Set(agents.map(\.id))
+    let patch = HostSettingsPatch().disabledAgents(
+      settings.disabledAgents.filter { !ids.contains($0) } + (off ? agents.map(\.id) : []))
+    let running = host.visibleSessions.count { ids.contains($0.agentId) && $0.status.isRunning }
+    guard off && running > 0, let name = agents.first?.name else {
+      return run { try await admin.update(patch) }
+    }
+    confirm = Confirmation(
+      title: String(localized: "Turn off \(name)?"),
+      message: Inflected.text(
+        "^[\(running) session](inflect: true) running on it will stop. Its sessions, sign-in and settings stay."),
+      action: String(localized: "Turn off")
+    ) { run { try await admin.update(patch) } }
   }
 
   private func askRemove(_ agent: AgentStatus) {
     confirm = Confirmation(
-      title: String(localized: "Remove \(agent.name)?"),
-      message: String(localized: "Its sessions stay, and so do its program and folder on \(host.displayName)."),
+      title: String(localized: "Remove \(agent.name)?"), message: removeNote(agent),
       action: String(localized: "Remove")
     ) {
+      let last = accounts.count <= 1
       run {
         try await host.client.removeAgent(agent.id, trash: false)
-        dismiss()
+        picked = nil
+        if last || agent.id == agentId { dismiss() }
       }
     }
   }
@@ -646,42 +657,99 @@ struct AgentPage: View {
   }
 }
 
-/// A home folder written as `~`.
-/// A plan window on an agent's page: its name, when it resets and how full it is, over its bar.
-private struct AgentWindowRow: View {
-  let window: CardWindow
-  let now: Double
-  @AppStorage(PlanLimitDisplayMode.storageKey) private var displayMode = PlanLimitDisplayMode.used
+extension ConfigOption {
+  /// The name of what is chosen, as the agent lists it.
+  var chosenName: String? {
+    guard case .string(let value) = value else { return nil }
+    return choices?.first { $0.value == value }?.name ?? (value.isEmpty ? nil : value)
+  }
+}
+
+/// Each window of an account's plan: how much is used, how far its time has gone, and when it runs
+/// out at this pace.
+private struct AgentLimits: View {
+  let host: HostModel
+  let agent: AgentStatus
+  @AppStorage(PlanLimitDisplayMode.storageKey) private var mode = PlanLimitDisplayMode.used
 
   var body: some View {
-    VStack(spacing: 6) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text(verbatim: name).font(Typography.scaled(14, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
-        if let reset {
-          Text(verbatim: reset).font(Typography.scaled(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3)
-            .monospacedDigit()
+    let now = Date.now.timeIntervalSince1970 * 1000
+    if !agent.isOff {
+      ForEach(host.planLimits(of: agent).cardWindows(now: now), id: \.limit.window) { window in
+        // Drawn again each minute, for the reset time and the pace.
+        TimelineView(.everyMinute) { context in
+          row(window, now: context.date.timeIntervalSince1970 * 1000)
+        }
+        .formRowInsets(EdgeInsets(top: 11, leading: 14, bottom: 13, trailing: 14))
+      }
+    }
+  }
+
+  private func row(_ window: CardWindow, now: Double) -> some View {
+    let pace = window.pace(now: now)
+    return VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .firstTextBaseline, spacing: 7) {
+        Text(verbatim: name(window)).font(Typography.scaled(15, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
+        if let reset = reset(window, now: now) {
+          Text(verbatim: reset).font(Typography.facts).foregroundStyle(Palette.ink3).monospacedDigit()
         }
         Spacer(minLength: 8)
-        Text(verbatim: window.formattedPercent(in: displayMode))
-          .font(Typography.scaled(14, .medium, relativeTo: .subheadline))
+        Text(verbatim: window.formattedPercent(in: mode))
+          .font(Typography.scaled(15, .semibold, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
           .monospacedDigit()
-          .accessibilityLabel(Text(verbatim: displayMode.spokenPercent(window.shownPercent(in: displayMode))))
+          .accessibilityLabel(Text(verbatim: mode.spokenPercent(window.shownPercent(in: mode))))
       }
-      LimitBar(share: window.shownShare(in: displayMode), level: window.level, height: 6)
+      SetPaceBar(
+        fraction: window.shownShare(in: mode), pace: pace.map { mode == .left ? 1 - $0 : $0 },
+        tone: Palette.limit(window.level)
+      )
+      .padding(.top, 9)
+      if let left = window.runsOut(now: now) {
+        Text("Est. runs out in \(left)").font(Typography.scaled(12.5, relativeTo: .caption))
+          .foregroundStyle(Palette.warning)
+          .padding(.top, 7)
+      }
     }
     .accessibilityElement(children: .combine)
   }
 
-  private var name: String {
+  private func name(_ window: CardWindow) -> String {
+    switch window.limit.window {
+    case "seven_day": return String(localized: "Week")
+    case "five_hour": return String(localized: "5 hours")
+    default: break
+    }
     let title = window.limit.title
     return title.model.map { "\(title.name) · \($0)" } ?? title.name
   }
 
   /// "resets Thu 9:00", or once used up, when it comes back.
-  private var reset: String? {
+  private func reset(_ window: CardWindow, now: Double) -> String? {
     guard let resetsAt = window.limit.resetsAt, !window.limit.isStale(now: now) else { return nil }
     if window.reached { return String(localized: "back at \(UsageFormat.reset(resetsAt))") }
     return String(localized: "resets \(UsageFormat.reset(resetsAt))")
+  }
+}
+
+extension CardWindow {
+  /// How much of the window's time has gone; nil without a known length and reset.
+  fileprivate func pace(now: Double) -> Double? {
+    guard let length = limit.length, length > 0, let resetsAt = limit.resetsAt, !limit.isStale(now: now) else {
+      return nil
+    }
+    let gone = 1 - (resetsAt - now) / length
+    return (0...1).contains(gone) ? gone : nil
+  }
+
+  /// How long until it is used up at the pace so far, when that is before it resets.
+  fileprivate func runsOut(now: Double) -> String? {
+    guard !reached, let gone = pace(now: now), gone > 0.05, percent > 5, let length = limit.length,
+      let resetsAt = limit.resetsAt
+    else { return nil }
+    let left = Double(100 - percent) / Double(percent) * gone * length
+    guard left < resetsAt - now, left > 0 else { return nil }
+    return Duration.milliseconds(left).formatted(
+      .units(allowed: [.days, .hours, .minutes], width: .narrow, maximumUnitCount: 2))
   }
 }
 
@@ -747,244 +815,253 @@ enum CompactText {
   }
 }
 
-/// The auto-compact value for every model or one: typed in the harness's unit, Auto for the
-/// harness's own choice, or one of the steps.
-private struct CompactValueSheet: View {
+extension CompactText {
+  /// The setting in a row: every model's value, or how many models have their own.
+  static func shown(_ settings: AutoCompactSettings) -> Text {
+    let own = settings.models?.count { $0.value != nil || $0.other != nil } ?? 0
+    if let all = settings.all { return Text(verbatim: value(all, unit: settings.unit)) }
+    if let other = settings.allOther { return Text(verbatim: other) }
+    return own > 0 ? Text("^[\(own) model](inflect: true) set") : Text("Auto")
+  }
+}
+
+/// When an agent compacts a conversation: for every model, and for the ones with their own value.
+struct AutoCompactPage: View {
+  let host: HostModel
   let agent: AgentStatus
+  @Binding var settings: AutoCompactSettings?
+  @State private var typing: CompactTarget?
+  @State private var failure: String?
+
+  private var name: String { agent.harnessName ?? agent.name }
+
+  var body: some View {
+    Form {
+      if let settings {
+        let models = settings.models ?? []
+        let own = models.filter { $0.value != nil || $0.other != nil }
+        Section {
+          row(
+            CompactTarget(model: nil, name: String(localized: "All models"), value: settings.all),
+            other: settings.allOther, settings)
+        } footer: {
+          FormFootnoteMark { Text(CompactText.footer(settings.unit, harness: name)) }
+        }
+        if !models.isEmpty {
+          Section {
+            ForEach(own, id: \.model) { model in
+              row(
+                CompactTarget(model: model.model, name: model.name ?? model.model, value: model.value),
+                other: model.other, settings)
+            }
+            let unset = models.filter { $0.value == nil && $0.other == nil }
+            if !unset.isEmpty {
+              PopButton {
+                unset.map { model in
+                  .row(model.name ?? model.model) {
+                    typing = CompactTarget(model: model.model, name: model.name ?? model.model, value: nil)
+                  }
+                }
+              } label: {
+                Label("Add a model", image: .plus).labelStyle(TintedLabelStyle())
+                  .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+              }
+            }
+          } header: {
+            Text("Models with their own")
+          } footer: {
+            if let file = settings.file {
+              FormFootnoteMark { Text("Kept in \(Text(verbatim: NewSessionView.shortPath(file)))") }
+            }
+          }
+        }
+      }
+    }
+    .formPage(Text(CompactText.title(settings?.unit ?? "window")), subtitle: Text(verbatim: name))
+    .disabled(!host.state.isConnected)
+    .drawer(item: $typing) { target in
+      if let settings { CompactValueDrawer(settings: settings, target: target) { set(target, $0) } }
+    }
+    .failureAlert($failure)
+  }
+
+  private func row(_ target: CompactTarget, other: String?, _ settings: AutoCompactSettings) -> some View {
+    let value =
+      target.value.map { Text(verbatim: CompactText.value($0, unit: settings.unit)) }
+      ?? other.map { Text(verbatim: $0) } ?? Text("Auto")
+    return SetMenu(Text(verbatim: target.name), value: value) {
+      let presets = CompactText.presets(settings)
+      return [PopItem.row(String(localized: "Auto"), on: target.value == nil && other == nil) { set(target, nil) }]
+        + presets.map { step in
+          .row(CompactText.value(step, unit: settings.unit), on: step == target.value) { set(target, step) }
+        } + [.line, .row(String(localized: "Another value…"), icon: .edit) { typing = target }]
+    }
+  }
+
+  private func set(_ target: CompactTarget, _ value: Int?) {
+    Task {
+      do {
+        try await host.client.setAutoCompact(agent.id, model: target.model, value: value)
+        settings = try await host.client.autoCompact(agent.id)
+      } catch {
+        failure = error.localizedDescription
+      }
+    }
+  }
+}
+
+/// A value typed for the auto-compact setting, in the harness's own unit.
+private struct CompactValueDrawer: View {
   let settings: AutoCompactSettings
   let target: CompactTarget
   let save: (Int?) -> Void
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
   @State private var text = ""
-  @FocusState private var focused: Bool
 
-  private var unitName: Text { settings.unit == "percent" ? Text(verbatim: "%") : Text("tokens") }
   private var typed: Int? { CompactText.parse(text, unit: settings.unit) }
   private var valid: Bool { typed.map(settings.takes) ?? false }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      SheetHeader(
-        title: Text(CompactText.title(settings.unit)), note: Text("\(target.name) · \(agent.harnessName ?? agent.name)")
-      )
-      VStack(alignment: .leading, spacing: 0) {
-        HStack {
-          TextField(
-            settings.unit == "percent" ? "Type a percent, such as 80" : "Type a value, such as 272K", text: $text
-          )
-          .focused($focused)
-          .keyboardType(.asciiCapable)
-          .autocorrectionDisabled()
-          .textInputAutocapitalization(.characters)
-          .submitLabel(.done)
-          .onSubmit(commit)
-          unitName.font(Typography.facts).foregroundStyle(Palette.ink3)
+    VStack(spacing: 0) {
+      DrawerBar(title: Text(verbatim: target.name))
+      SetFieldCard {
+        SetField(
+          name: settings.unit == "percent" ? Text("Percent") : Text("Tokens"),
+          prompt: Text(verbatim: settings.unit == "percent" ? "80" : "272K"), text: $text, mono: true,
+          keyboard: .asciiCapable
+        ) {
+          if settings.unit == "percent" { Text(verbatim: "%").foregroundStyle(Palette.ink3) }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 46)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(
-            focused ? Palette.control : Palette.lineStrong, lineWidth: focused ? 1.5 : 0.5))
-        Text(
-          "From \(CompactText.value(settings.min, unit: settings.unit)) to \(CompactText.value(settings.max, unit: settings.unit))"
-        )
-        .font(Typography.facts)
-        .foregroundStyle(!text.isEmpty && !valid ? Palette.danger : Palette.ink3)
-        .padding(.top, 6)
-        .padding(.leading, 4)
-        Button {
-          save(nil)
-          dismiss()
-        } label: {
-          HStack(spacing: 10) {
-            Image(icon: .auto).foregroundStyle(Palette.iconInk)
-            Text("Auto").foregroundStyle(Palette.ink)
-            Spacer()
-            Text("\(agent.harnessName ?? agent.name) decides").font(Typography.facts).foregroundStyle(Palette.ink3)
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 10)
-          .background(
-            target.value == nil ? Palette.controlTint : Palette.card,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(
-              target.value == nil ? Palette.control : Palette.lineStrong, lineWidth: target.value == nil ? 1.5 : 0.5))
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 12)
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5), spacing: 7) {
-          ForEach(CompactText.presets(settings), id: \.self) { value in
-            let on = value == target.value
-            Button {
-              save(value)
-              dismiss()
-            } label: {
-              Text(verbatim: CompactText.value(value, unit: settings.unit))
-                .font(Typography.scaled(14, .medium, relativeTo: .subheadline))
-                .monospacedDigit()
-                .foregroundStyle(on ? Palette.onFill : Palette.ink2)
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .background(
-                  on ? Palette.inkFill : Palette.subtle, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            }
-            .buttonStyle(.plain)
-          }
-        }
-        .padding(.top, 8)
-        Text(
-          "Other harnesses use a percent or the tokens kept free. Each shows here as its harness writes it."
-        )
-        .font(Typography.facts)
-        .foregroundStyle(Palette.ink3)
-        .padding(.top, 12)
-        .padding(.horizontal, 4)
       }
-      .padding(.horizontal, 16)
-      Spacer(minLength: 0)
+      SetNote(typed != nil && !valid ? Text("It does not take that value.") : Text(CompactText.title(settings.unit)))
+      Button("Save") {
+        guard let typed else { return }
+        save(typed)
+        putAway()
+      }
+      .buttonStyle(.primary(.large, fill: true))
+      .disabled(!valid)
+      .padding(16)
     }
+    .drawerHeight(.fit)
     .onAppear {
-      if let value = target.value { text = CompactText.value(value, unit: settings.unit) }
-      focused = true
+      if let value = target.value { text = CompactText.value(value, unit: settings.unit).replacing("%", with: "") }
     }
-  }
-
-  private func commit() {
-    guard let typed, settings.takes(typed) else { return }
-    save(typed)
-    dismiss()
   }
 }
 
-/// The mode an agent's new sessions start in: its own, or one of its modes, Full access in red.
-private struct StartModeSheet: View {
+/// The model ids typed in for an agent, beside the ones it lists itself.
+struct OwnModelsPage: View {
   let host: HostModel
   let agent: AgentStatus
-  let choices: [ConfigOption.Choice]
-  let stored: String?
-  let choose: (String?) -> Void
-  @Environment(\.dismiss) private var dismiss
+  @State private var adding = false
+  @State private var failure: String?
 
-  private static let fullAccess: Set<String> = ["bypassPermissions", "agent-full-access", "danger-full-access"]
+  private var all: [String: [String]] { host.admin.settings?.workflow?.customModels ?? [:] }
+  private var own: [String] { all[agent.id] ?? [] }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      SheetHeader(
-        title: Text("Mode for new sessions"),
-        note: Text("\(agent.harnessName ?? agent.name) on \(host.displayName)"))
-      ScrollView {
-        VStack(spacing: 2) {
-          row(
-            value: nil, title: Text("Follow \(agent.harnessName ?? agent.name)"),
-            note: Text("Starts where its own settings say"), full: false
-          ) {
-            AgentMark(agent.id, size: 20).grayscale(1).opacity(0.75)
-          }
-          ForEach(choices, id: \.value) { choice in
-            let full = Self.fullAccess.contains(choice.value)
-            row(
-              value: choice.value, title: Text(verbatim: choice.name),
-              note: choice.description.map { Text(verbatim: $0) }, full: full
-            ) {
-              Image(icon: Self.icon(choice.value))
-                .foregroundStyle(
-                  full ? Palette.dangerStrong : choice.value.contains("auto") ? Palette.violet : Palette.iconInk)
+    Form {
+      Section {
+        ForEach(own, id: \.self) { id in
+          SetRow(Text(verbatim: id), lead: .icon(.tag), mono: true) {
+            Button {
+              save(own.filter { $0 != id })
+            } label: {
+              Image(icon: .minusCircle).font(Typography.icon(19)).foregroundStyle(Palette.danger)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .padding(.vertical, -8)
+            .padding(.trailing, -10)
+            .accessibilityLabel(Text("Remove \(id)"))
           }
         }
-        .padding(.horizontal, 8)
-        Text("Sessions an agent starts never go wider than Auto.")
-          .font(Typography.facts)
-          .foregroundStyle(Palette.ink3)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 20)
-          .padding(.top, 10)
-      }
-    }
-  }
-
-  private func row<Mark: View>(
-    value: String?, title: Text, note: Text?, full: Bool, @ViewBuilder mark: () -> Mark
-  ) -> some View {
-    let on = value == stored
-    return Button {
-      choose(value)
-      dismiss()
-    } label: {
-      HStack(spacing: 12) {
-        mark().font(.system(size: 20)).frame(width: 24)
-        VStack(alignment: .leading, spacing: 1) {
-          title.font(Typography.scaled(16, .medium, relativeTo: .callout))
-            .foregroundStyle(full ? Palette.dangerStrong : Palette.ink)
-          if let note { note.font(Typography.facts).foregroundStyle(Palette.ink3).lineLimit(2) }
+        Button {
+          adding = true
+        } label: {
+          Label("Add a model ID", image: .plus).labelStyle(TintedLabelStyle())
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
-        Spacer(minLength: 8)
-        if on { Image(icon: .check).font(Typography.icon(18, .semibold)).foregroundStyle(Palette.control) }
+      } footer: {
+        FormFootnoteMark {
+          Text(
+            "For a model \(agent.harnessName ?? agent.name) takes but does not list. Written exactly as it names it.")
+        }
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 9)
-      .background(on ? Palette.hover : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(on ? .isSelected : [])
+    .formPage(Text("Your own model IDs"), subtitle: Text(verbatim: agent.name))
+    .disabled(!host.state.isConnected)
+    .drawer(isPresented: $adding) {
+      TextDrawer(
+        title: Text("Add a model ID"), prompt: "claude-sonnet-4-5", initial: "", note: nil, limit: 200, mono: true
+      ) { id in
+        guard !own.contains(id) else { return }
+        var next = all
+        next[agent.id] = own + [id]
+        try await host.admin.update(HostSettingsPatch().customModels(next))
+      }
+    }
+    .failureAlert($failure)
   }
 
-  private static func icon(_ value: String) -> ImageResource {
-    if fullAccess.contains(value) { return .lock }
-    let lower = value.lowercased()
-    if lower.contains("plan") || lower.contains("read") { return .plan }
-    if lower.contains("accept") || lower.contains("edit") { return .fileEdit }
-    if lower.contains("auto") { return .auto }
-    return .shield
+  private func save(_ ids: [String]) {
+    var next = all
+    next[agent.id] = ids.isEmpty ? nil : ids
+    Task {
+      do { try await host.admin.update(HostSettingsPatch().customModels(next)) } catch {
+        failure = error.localizedDescription
+      }
+    }
   }
 }
 
-/// 账号邮箱行：点击整行复制到剪贴板，并切换行尾对勾图标与触觉反馈。
-private struct CopyableEmailRow: View {
-  let email: String
-  let onCopied: () -> Void
-  @State private var copied = false
-  @State private var copyTick = 0
-  @State private var resetTask: Task<Void, Never>?
+/// The proxy one agent reaches the network by, when it is not the computer's.
+private struct AgentProxyDrawer: View {
+  let host: HostModel
+  let agent: AgentStatus
+  @Environment(\.putAway) private var putAway
+  @State private var url = ""
+  @State private var noProxy = ""
+  @State private var saving = false
+  @State private var failure: String?
 
   var body: some View {
-    Button(action: copy) {
-      LabeledContent {
-        HStack(spacing: 6) {
-          Text(verbatim: email)
-            .lineLimit(1)
-            .truncationMode(.middle)
-          Image(icon: copied ? .check : .copy)
-            .font(Typography.icon(14))
-            .foregroundStyle(copied ? Palette.ok : Palette.faint)
-        }
-      } label: {
-        Text("Email").foregroundStyle(Palette.ink)
+    VStack(spacing: 0) {
+      DrawerBar(title: Text("Proxy for \(agent.name)"))
+      SetFieldCard {
+        SetField(
+          Text("Address"), prompt: Text(verbatim: "http://127.0.0.1:7890"), text: $url, mono: true, keyboard: .URL)
+        SetField(Text("Not for"), prompt: Text(verbatim: "localhost, 10.0.0.0/8"), text: $noProxy, mono: true)
       }
-      .contentShape(Rectangle())
+      SetNote(Text("The next session uses it; running ones keep what they have."))
+      Button("Save", action: save)
+        .buttonStyle(.primary(.large, fill: true))
+        .disabled(saving || url.trimmingCharacters(in: .whitespaces).isEmpty)
+        .padding(16)
     }
-    .foregroundStyle(Palette.ink)
-    .sensoryFeedback(.success, trigger: copyTick)
-    .accessibilityHint(Text("Copy"))
-    .onDisappear {
-      resetTask?.cancel()
-      resetTask = nil
+    .drawerHeight(.fit)
+    .failureAlert($failure)
+    .onAppear {
+      guard let proxy = host.admin.settings?.agentProxies?[agent.id], proxy.mode == "custom" else { return }
+      url = proxy.url ?? ""
+      noProxy = proxy.noProxy ?? ""
     }
   }
 
-  private func copy() {
-    UIPasteboard.general.string = email
-    copyTick += 1
-    withAnimation(.snappy(duration: 0.2)) { copied = true }
-    resetTask?.cancel()
-    resetTask = Task {
-      try? await Task.sleep(for: .seconds(1.5))
-      guard !Task.isCancelled else { return }
-      withAnimation(.snappy(duration: 0.2)) { copied = false }
+  private func save() {
+    saving = true
+    let proxy = HostSettings.AgentProxy(
+      mode: "custom", url: url.trimmingCharacters(in: .whitespaces),
+      noProxy: noProxy.trimmingCharacters(in: .whitespaces))
+    Task {
+      defer { saving = false }
+      do {
+        try await host.admin.update(HostSettingsPatch().agentProxy(agent.id, proxy))
+        putAway()
+      } catch {
+        failure = error.localizedDescription
+      }
     }
-    onCopied()
   }
 }

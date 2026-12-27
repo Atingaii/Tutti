@@ -9,8 +9,9 @@ import SwiftUI
 struct AddedServerSheet: View {
   let model: MarketplaceModel
   let added: AddedServer
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
   @Environment(\.openURL) private var openURL
+  @State private var copiedCode = false
 
   private var host: HostModel { model.host }
   private var server: MarketServer { added.server }
@@ -45,7 +46,7 @@ struct AddedServerSheet: View {
             "Couldn't check whether \(server.name) needs a sign-in: \(unchecked). Agents get it as you entered it."))
         done
       } else if added.flow == "device" {
-        note(Text("It answered that it needs a sign-in with \(service), so Kettu connects it now."))
+        note(Text("It answered that it needs a sign-in with \(service), so Tutti connects it now."))
         device
       } else {
         note(Text("It answered that it needs a sign-in with \(service), which finishes in a browser."))
@@ -54,7 +55,7 @@ struct AddedServerSheet: View {
             Image(icon: .laptop).font(Typography.icon(22)).foregroundStyle(Palette.iconInk).frame(width: 30)
             VStack(alignment: .leading, spacing: 3) {
               Text("Finish connecting on \(host.displayName)").font(.headline)
-              Text("Signing in to \(server.name) opens a browser on \(host.displayName). Connect it from Kettu there.")
+              Text("Signing in to \(server.name) opens a browser on \(host.displayName). Connect it from Tutti there.")
                 .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
           }
@@ -67,7 +68,7 @@ struct AddedServerSheet: View {
     }
     .onChange(of: model.connecting) { _, now in
       // Connected: the sheet closes and the page's toast says who can use it.
-      if now == nil, added.flow == "device", model.toast != nil { dismiss() }
+      if now == nil, added.flow == "device", model.toast != nil { putAway() }
     }
   }
 
@@ -83,7 +84,7 @@ struct AddedServerSheet: View {
 
   private var done: some View {
     Button {
-      dismiss()
+      putAway()
     } label: {
       Text("Done")
     }
@@ -100,13 +101,21 @@ struct AddedServerSheet: View {
       MarketSheetCard {
         CodeTiles(code: code).padding(.vertical, 8)
         Button {
-          UIPasteboard.general.string = code
+          SensitiveClipboard.copy(code)
+          copiedCode = true
           if let url = URL(string: uri) { openURL(url) }
         } label: {
           Text("Copy code and open \(service)")
         }
         .buttonStyle(.primary(.large, fill: true))
         .padding(.vertical, 10)
+        if copiedCode {
+          Text("Copied on this device · clears in 60 seconds.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 4)
+        }
         HStack(spacing: 8) {
           DotMatrix(phase: .chase, size: 14, tint: Palette.ink3)
           Text("Waiting for \(service)…").foregroundStyle(.secondary)
@@ -116,7 +125,7 @@ struct AddedServerSheet: View {
       }
       note(
         Text(
-          "You enter a code at \(service). Kettu on \(host.displayName) keeps the sign-in, and its agents reach the server through Kettu."
+          "You enter a code at \(service). Tutti on \(host.displayName) keeps the sign-in, and its agents reach the server through Tutti."
         ))
     case .failed(let why)?:
       VStack(alignment: .leading, spacing: 2) {
@@ -214,7 +223,7 @@ private struct UnifiedFolderAddPage: View {
         Form {
           Section {
             HStack(spacing: 12) {
-              MarketTile(art: .tinted(MarketTileArt.plugin, .violet), size: .discover)
+              MarketTile(art: .glyph(MarketTileArt.plugin), size: .discover)
               VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: (path as NSString).lastPathComponent)
                   .font(Typography.scaled(16, .semibold, relativeTo: .callout))
@@ -245,7 +254,7 @@ private struct UnifiedFolderAddPage: View {
         Form {
           Section {
             HStack(spacing: 12) {
-              MarketTile(art: .tinted(.package, .blue), size: .discover)
+              MarketTile(art: .glyph(.package), size: .discover)
               VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: (filePath as NSString).lastPathComponent)
                   .font(Typography.scaled(16, .semibold, relativeTo: .callout))
@@ -348,7 +357,7 @@ struct MarketGitHubAddSheet: View {
   @State private var url = ""
   @State private var busy = false
   @State private var failure: String?
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
 
   private var trimmed: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -413,7 +422,7 @@ struct MarketGitHubAddSheet: View {
       let last = URL(string: link)?.lastPathComponent
       let title = (last?.isEmpty == false ? last : nil) ?? link
       follow(.pluginInstall(.github(url: link), title: title))
-      dismiss()
+      putAway()
     case .workflow:
       busy = true
       Task {
@@ -422,7 +431,7 @@ struct MarketGitHubAddSheet: View {
           let entry = try await model.host.client.addWorkflow(url: link)
           WorkflowLibrary.of(model.host).keep(entry)
           model.show(String(localized: "Added \(entry.shownName). Approve it in Installed to start tasks."))
-          dismiss()
+          putAway()
         } catch {
           failure = error.localizedDescription
         }
@@ -432,7 +441,7 @@ struct MarketGitHubAddSheet: View {
       Task {
         defer { busy = false }
         let ok = await model.installSkill(.github(url: link), agents: .all, key: "gh-skill:\(link)")
-        if ok { dismiss() } else { failure = model.toast?.text }
+        if ok { putAway() } else { failure = model.toast?.text }
       }
     }
   }
@@ -507,7 +516,7 @@ private struct FolderSkillPage: View {
         FormFootnoteMark {
           if let skill {
             Text(
-              "As kettu:\(skill.name). Kettu keeps a copy, so a change in the folder needs Update on the skill's page.")
+              "As kettu:\(skill.name). Tutti keeps a copy, so a change in the folder needs Update on the skill's page.")
           }
         }
       }

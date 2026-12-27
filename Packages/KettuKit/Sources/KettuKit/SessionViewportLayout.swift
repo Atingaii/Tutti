@@ -203,6 +203,21 @@ public enum SessionViewportLayout {
     return max(24, min(standardUserBubbleLeadingInset, (containerWidth * 0.14).rounded()))
   }
 
+  /// Available horizontal width for right-aligned user bubbles and sent-attachment grids inside a
+  /// conversation row after subtracting symmetric row margins and the bubble's leading inset.
+  /// Returns `0` while `containerWidth` is unmeasured or non-finite.
+  public static func userBubbleAvailableWidth(
+    containerWidth: Double,
+    horizontalInset: Double = 16
+  ) -> Double {
+    guard containerWidth.isFinite, containerWidth > 0 else {
+      return 0
+    }
+    let safeInset = horizontalInset.isFinite ? max(0, horizontalInset) : 0
+    let leading = userBubbleLeadingInset(containerWidth: containerWidth)
+    return max(0, containerWidth - safeInset * 2 - leading)
+  }
+
   /// Classifies a SwiftUI `ProposedViewSize.width` passed to `PlainTextView.sizeThatFits(_:uiView:context:)`.
   public static func plainTextWidth(
     proposedWidth: Double?,

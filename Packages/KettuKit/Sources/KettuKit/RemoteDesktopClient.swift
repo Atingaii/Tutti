@@ -9,7 +9,11 @@ public struct RemoteDesktopClient: Sendable {
   }
 
   private func send(_ method: String, _ params: JSONObject) async throws -> JSONValue {
-    try await channel.request(method, .object(params))
+    do {
+      return try await channel.request(method, .object(params))
+    } catch let error as HostRequestError {
+      throw error.markingRemoteDesktopRelayRestrictedIfNeeded()
+    }
   }
 
   /// Reads whether the host supports remote desktop, whether local authorization and OS permissions

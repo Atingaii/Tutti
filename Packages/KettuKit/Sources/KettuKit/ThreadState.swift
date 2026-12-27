@@ -69,6 +69,8 @@ public struct SessionSnapshot: Decodable, Sendable {
   public var older: Int?
   /// The latest plan when it lies before `entries`.
   public var plan: JSONObject?
+  /// The host's clock when it took this of a live session; hosts before it send none.
+  public var hostNow: Double?
 }
 
 public struct OlderPage: Decodable, Sendable {

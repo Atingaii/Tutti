@@ -179,9 +179,9 @@ struct ReportPage: View {
       FormFootnoteMark {
         let size = ByteCountFormatter.string(fromByteCount: Int64(report.size), countStyle: .file)
         if saveOnly {
-          Text("\(size) in all. Kettu cloud is off, so the report is only saved or shared locally.")
+          Text("\(size) in all. Tutti cloud is off, so the report is only saved or shared locally.")
         } else {
-          Text("\(size) in all. Sending uses \(host.displayName)'s Kettu account; sharing hands you the file.")
+          Text("\(size) in all. Sending uses \(host.displayName)'s Tutti account; sharing hands you the file.")
         }
       }
     }
@@ -300,7 +300,7 @@ struct ReportPage: View {
   }
 
   private func issueURL(_ sent: SubmittedReport) -> URL? {
-    var parts = URLComponents(string: "https://github.com/KettuAI/Tutti/issues/new")
+    var parts = URLComponents(string: "https://github.com/Atingaii/Tutti/issues/new")
     parts?.queryItems = [
       URLQueryItem(name: "template", value: "bug.yml"), URLQueryItem(name: "version", value: sent.version),
       URLQueryItem(name: "os", value: sent.system), URLQueryItem(name: "logs", value: "Problem report \(sent.id)"),
@@ -320,10 +320,10 @@ enum ReportWords {
     case let error as ReportNotSubmitted:
       switch error.reason {
       case "signed_out", "unauthorized":
-        String(localized: "\(host) isn't signed in to a Kettu account. Share the file instead.")
+        String(localized: "\(host) isn't signed in to a Tutti account. Share the file instead.")
       case "rate_limited": String(localized: "Too many reports for now. Try again later, or share the file.")
       case "too_large": String(localized: "The bundle is too large to send. Share the file instead.")
-      case "network": String(localized: "\(host) couldn't reach Kettu. Try again, or share the file.")
+      case "network": String(localized: "\(host) couldn't reach Tutti. Try again, or share the file.")
       default: String(localized: "The report wasn't sent. Try again, or share the file.")
       }
     default: error.localizedDescription

@@ -1,0 +1,146 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Message ${bot} in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Message ${bot} in ${applicationName}",
+              "Ask ${bot} in ${applicationName}",
+              "Message a Bot in ${applicationName}"
+            ]
+          }
+        },
+        "zh-Hans": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "用${applicationName}给${bot}发消息",
+              "用${applicationName}问${bot}",
+              "用${applicationName}给 Bot 发消息"
+            ]
+          }
+        }
+      }
+    },
+    "New session in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "New session in ${applicationName}",
+              "Start a new session in ${applicationName}",
+              "New ${applicationName} session in ${project}"
+            ]
+          }
+        },
+        "zh-Hans": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "在${applicationName}新建会话",
+              "用${applicationName}开一个新会话",
+              "用${applicationName}在${project}新建会话"
+            ]
+          }
+        }
+      }
+    },
+    "What needs me in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "What needs me in ${applicationName}",
+              "Check requests in ${applicationName}",
+              "Show waiting requests in ${applicationName}"
+            ]
+          }
+        },
+        "zh-Hans": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}里什么在等我",
+              "查看${applicationName}的请求",
+              "显示${applicationName}里等待的请求"
+            ]
+          }
+        }
+      }
+    },
+    "How is ${project} going in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "How is ${project} going in ${applicationName}",
+              "How is my project going in ${applicationName}"
+            ]
+          }
+        },
+        "zh-Hans": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}里${project}进展如何",
+              "我的项目在${applicationName}里进展如何"
+            ]
+          }
+        }
+      }
+    },
+    "Plan limits in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Plan limits in ${applicationName}",
+              "Check plan limits in ${applicationName}",
+              "Show plan limits in ${applicationName}"
+            ]
+          }
+        },
+        "zh-Hans": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "${applicationName}的套餐额度",
+              "查看${applicationName}的套餐额度",
+              "显示${applicationName}的套餐额度"
+            ]
+          }
+        }
+      }
+    },
+    "Pair a computer in ${applicationName}": {
+      "localizations": {
+        "en": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "Pair a computer in ${applicationName}",
+              "Scan a pairing code in ${applicationName}"
+            ]
+          }
+        },
+        "zh-Hans": {
+          "stringSet": {
+            "state": "translated",
+            "values": [
+              "用${applicationName}配对电脑",
+              "用${applicationName}扫描配对码"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

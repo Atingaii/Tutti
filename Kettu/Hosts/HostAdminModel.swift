@@ -64,6 +64,11 @@ final class HostAdminModel {
   private(set) var sshVault: SshVaultFullSnapshot?
   /// Active SSH session leases on this host (`ssh.listLeases`).
   private(set) var sshLeases: [SshAccessLease] = []
+  /// What Kettu's own files take on the host; nil until measured, and from hosts that cannot.
+  private(set) var storage: StorageScan?
+  /// How the host is reached can only be changed at the host itself: newer hosts turn a paired
+  /// device's change away, so its pages show those settings without switches.
+  var remoteIsLocal: Bool { FleetUpdateCoordinator.compareVersions(details?.version, "0.1.36") >= 0 }
   /// Why the last read failed, as when the host is older than these requests.
   private(set) var readError: String?
   /// The code this device opened under Add device.
@@ -333,6 +338,19 @@ final class HostAdminModel {
     if let nextIb = try? await ib { inbox = nextIb }
   }
 
+  /// Measures Kettu's files again, keeping the last answer when that fails.
+  func refreshStorage() async {
+    guard let client, host?.state.isConnected == true, details?.storage == true else { return }
+    if let scan = try? await client.scanStorage() { storage = scan }
+  }
+
+  func cleanStorage(_ categories: [String]) async throws -> StorageCleanup? {
+    guard let client else { return nil }
+    let done = try await client.cleanStorage(categories)
+    storage = done.scan
+    return done
+  }
+
   func disconnectAllForwards() async throws {
     guard let client else { return }
     forwards = try await client.disconnectAllForwards()
@@ -381,21 +399,6 @@ final class HostAdminModel {
   func requestSyncKeyHandoff(targetHostId: String? = nil) async throws {
     guard let client else { return }
     syncState = try await client.requestSyncKeyHandoff(targetHostId: targetHostId)
-  }
-
-  func resolveSyncGateItems(approveIds: [String], rejectIds: [String]) async throws {
-    guard let client else { return }
-    syncState = try await client.resolveSyncGateItems(approveIds: approveIds, rejectIds: rejectIds)
-  }
-
-  func approveSyncKeyHandoff(requestId: String) async throws {
-    guard let client else { return }
-    syncState = try await client.approveSyncKeyHandoff(requestId: requestId)
-  }
-
-  func rejectSyncKeyHandoff(requestId: String) async throws {
-    guard let client else { return }
-    syncState = try await client.rejectSyncKeyHandoff(requestId: requestId)
   }
 
   /// 主动检查 Kettu 新版本并同步最新状态。
@@ -484,14 +487,6 @@ final class HostAdminModel {
     updateTracker.dismissCompletedUpdate()
   }
 
-  /// 手动刷新一次主机更新状态。
-  func refreshUpdateStatus() async {
-    guard let client, host?.state.isConnected == true else { return }
-    if let latest = try? await client.updateStatus() {
-      updateTracker.apply(status: latest)
-    }
-  }
-
   private static func isExpectedRestartDisconnect(_ error: HostRequestError) -> Bool {
     ["offline", "host_restarted"].contains(error.code)
   }
@@ -548,55 +543,6 @@ final class HostAdminModel {
       await refreshRemoteAndSettings()
     }
     return check
-  }
-
-  /// Adds a new self-hosted relay entry on a multi-relay host and refreshes settings & status on pass.
-  func addOwnRelay(url: String, key: String?, pin: String?, name: String? = nil) async throws -> OwnRelayCheck {
-    guard let client else { return .failed(.other) }
-    let check = try await client.addOwnRelay(url: url, key: key, pin: pin, name: name)
-    if case .ok = check {
-      await refreshRemoteAndSettings()
-    }
-    return check
-  }
-
-  /// Updates an existing self-hosted relay entry by ID on a multi-relay host.
-  func updateOwnRelay(
-    id: String,
-    name: String?? = nil,
-    url: String? = nil,
-    key: String?? = nil,
-    pin: String?? = nil,
-    enabled: Bool? = nil
-  ) async throws -> OwnRelayCheck {
-    guard let client else { return .failed(.other) }
-    let check = try await client.updateOwnRelay(
-      id: id, name: name, url: url, key: key, pin: pin, enabled: enabled)
-    if case .ok = check {
-      await refreshRemoteAndSettings()
-    }
-    return check
-  }
-
-  /// Removes a saved self-hosted relay entry by ID on a multi-relay host.
-  func removeOwnRelay(id: String) async throws {
-    guard let client else { return }
-    try await client.removeOwnRelay(id: id)
-    await refreshRemoteAndSettings()
-  }
-
-  /// Persists the host's updated relay priority order (`"official"`, `"community"`, `"own:<id>"`).
-  func reorderRelays(order: [String]) async throws {
-    guard let client else { return }
-    try await client.reorderRelays(order: order)
-    await refreshRemoteAndSettings()
-  }
-
-  /// Switches the host's routing mode between `.priority` and `.auto`.
-  func setRelayMode(_ mode: RelayRoutingMode) async throws {
-    guard let client else { return }
-    try await client.setRelayMode(mode)
-    await refreshRemoteAndSettings()
   }
 
   private func refreshRemoteAndSettings() async {

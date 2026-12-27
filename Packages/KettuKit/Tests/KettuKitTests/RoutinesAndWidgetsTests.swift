@@ -230,8 +230,8 @@ import Testing
       botKnown: true)
 
     let action = ExternalNavigationPlanner.planSession(
-      currentTab: .usage,
-      currentStacks: [.usage: []],
+      currentTab: .computers,
+      currentStacks: [.computers: []],
       hostId: "h1",
       sessionId: "s-main-2",
       context: context)
@@ -239,7 +239,7 @@ import Testing
     #expect(
       action
         == .replace(
-          tab: .sessions,
+          tab: .home,
           stack: [
             .bot(hostId: "h1", botId: "bot-1"),
             .botChat(hostId: "h1", botId: "bot-1", chatId: "chat-2"),
@@ -259,15 +259,15 @@ import Testing
 
     // Viewing BotPage pushes BotChat on top of the preserved BotPage.
     let fromBotPage = ExternalNavigationPlanner.planSession(
-      currentTab: .sessions,
-      currentStacks: [.sessions: [.bot(hostId: "h1", botId: "bot-1")]],
+      currentTab: .home,
+      currentStacks: [.home: [.bot(hostId: "h1", botId: "bot-1")]],
       hostId: "h1",
       sessionId: "s-main-2",
       context: context)
     #expect(
       fromBotPage
         == .replace(
-          tab: .sessions,
+          tab: .home,
           stack: [
             .bot(hostId: "h1", botId: "bot-1"),
             .botChat(hostId: "h1", botId: "bot-1", chatId: "chat-2"),
@@ -276,9 +276,9 @@ import Testing
 
     // Already viewing the target BotChat keeps the existing stack unchanged.
     let fromSameChat = ExternalNavigationPlanner.planSession(
-      currentTab: .sessions,
+      currentTab: .home,
       currentStacks: [
-        .sessions: [
+        .home: [
           .bot(hostId: "h1", botId: "bot-1"),
           .botChat(hostId: "h1", botId: "bot-1", chatId: "chat-2"),
         ]
@@ -300,13 +300,13 @@ import Testing
       botKnown: true)
 
     let mainAction = ExternalNavigationPlanner.planSession(
-      currentTab: .sessions,
+      currentTab: .home,
       currentStacks: [:],
       hostId: "h1",
       sessionId: "s-main",
       context: mainWithoutChat)
     #expect(
-      mainAction == .replace(tab: .sessions, stack: [.bot(hostId: "h1", botId: "bot-1")], needsBackfill: false))
+      mainAction == .replace(tab: .home, stack: [.bot(hostId: "h1", botId: "bot-1")], needsBackfill: false))
 
     let workContext = ExternalSessionContext(
       hostId: "h2",
@@ -316,7 +316,7 @@ import Testing
       botHomeHostId: "h1",
       botKnown: true)
     let workAction = ExternalNavigationPlanner.planSession(
-      currentTab: .sessions,
+      currentTab: .home,
       currentStacks: [:],
       hostId: "h2",
       sessionId: "s-work",
@@ -324,13 +324,13 @@ import Testing
     #expect(
       workAction
         == .replace(
-          tab: .sessions,
+          tab: .home,
           stack: [.bot(hostId: "h1", botId: "bot-1"), .session(hostId: "h2", sessionId: "s-work")],
           needsBackfill: false))
 
     // Cold-launch backfill prepends BotPage beneath a single-layer session.
     let backfilled = ExternalNavigationPlanner.backfillSession(
-      tab: .sessions,
+      tab: .home,
       currentStack: [.session(hostId: "h1", sessionId: "s-main-2")],
       context: ExternalSessionContext(
         hostId: "h1",

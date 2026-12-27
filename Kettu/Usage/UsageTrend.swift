@@ -1,567 +1,410 @@
-import Charts
 import KettuKit
 import SwiftUI
 
-/// The trend, stacked by agent in the host's agent order, over a scale of three lines. Tapping or
-/// dragging picks a bar; the header then shows that period's numbers and each agent's share, which
-/// on a phone stand in for the desktop's tooltip. Each agent in the legend shows or hides it.
-struct TrendCard: View {
-  @Bindable var model: UsagePageModel
-  let page: UsagePage
-  let days: [DayTotal]
-  let names: UsageNames
-  var scopeId = ""
-  private var order: [String] { names.order }
+/// The metric over the range as stacked bars, an agent a color. A finger that slides over it
+/// writes the bar's values into the title and the legend; a legend row hides its agent.
+struct UsageTrendCard: View {
+  let board: UsageBoard
+  let rangeText: String
   @State private var hidden: Set<String> = []
+  @State private var picked: Int?
+  @Environment(\.dynamicTypeSize) private var typeSize
 
-  private var kind: UsageMetric.Kind { model.metric.kind(model.scope) }
-
-  /// The bars, by hour for a one-day range, with each bar's own days or hours.
-  private var trend: (unit: TrendUnit, bars: [TrendBar], totals: [DayTotal]) {
-    if let hours = page.hours, let totals = page.hourTotals(agent: model.agent) {
-      return (
-        .hour, page.calendar.hourBars(totals, starts: hours.starts, metric: model.metric, scope: model.scope), totals
-      )
-    }
-    let trend = page.calendar.trend(days, range: page.range, metric: model.metric, scope: model.scope)
-    return (trend.unit, trend.bars, days)
-  }
+  private var trend: UsageBoard.Trend { board.trend }
 
   var body: some View {
-    let (unit, bars, totals) = trend
-    let all = UsageCalendar.series(bars, order: order)
-    let shown = all.filter { !hidden.contains($0) }.isEmpty ? all : all.filter { !hidden.contains($0) }
-    let now = Date.now.timeIntervalSince1970 * 1000
-    let picked = bars.firstIndex { $0.from == model.selected }
-    VStack(alignment: .leading, spacing: 0) {
-      UsageCardHeader(
-        title: Text("Trend"), note: Text("\(unitName(unit)) · \(UsageNaming.long(model.range, page: page))"))
-      if let picked, bars.indices.contains(picked) {
-        pickedLine(bars[picked], unit: unit, series: shown, totals: totals)
-          .padding(.top, 8)
-      }
-      chart(bars: bars, unit: unit, series: shown, picked: picked, now: now)
-        .padding(.top, 10)
-      legend(all, bars: bars)
-        .padding(.top, 10)
-    }
-    .kitCard()
-  }
-
-  private func unitName(_ unit: TrendUnit) -> String {
-    switch unit {
-    case .hour: String(localized: "By hour")
-    case .day: String(localized: "By day")
-    case .week: String(localized: "By week")
-    case .month: String(localized: "By month")
-    }
-  }
-
-  /// The agents with what each used in the range, each a switch for the trend alone; at least one
-  /// stays on.
-  private func legend(_ series: [String], bars: [TrendBar]) -> some View {
-    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-      ForEach(Array(stride(from: 0, to: series.count, by: 2)), id: \.self) { start in
-        GridRow {
-          ForEach(series[start..<min(start + 2, series.count)], id: \.self) { id in
-            let off = hidden.contains(id)
-            Button {
-              if off {
-                hidden.remove(id)
-              } else if hidden.count + 1 < series.count {
-                hidden.insert(id)
-              }
-            } label: {
-              UsageLegendRow(
-                color: Palette.series(id, order: order), name: names.agentName(id),
-                value: UsageFormat.value(bars.reduce(0) { $0 + ($1.byAgent[id] ?? 0) }, kind)
-              )
-              .opacity(off ? 0.4 : 1)
-              .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(off ? Text("Hidden") : Text("Shown"))
-            .accessibilityHint(Text("Shows or hides it in the chart"))
-          }
-          if start + 1 == series.count { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
-        }
-      }
-    }
-  }
-
-  /// The picked bar's period, its tokens, cost and requests, and each agent's share, in place of
-  /// the desktop's tooltip; a tap clears it.
-  private func pickedLine(_ bar: TrendBar, unit: TrendUnit, series: [String], totals: [DayTotal]) -> some View {
-    var parts = TokenParts()
-    for total in totals where total.day >= bar.from && total.day < bar.to { parts.add(total.parts) }
-    let sum = series.reduce(0) { $0 + GeometrySafety.nonNegativeFinite(bar.byAgent[$1] ?? 0) }
-    let used = series.filter { GeometrySafety.nonNegativeFinite(bar.byAgent[$0] ?? 0) > 0 }.sorted {
-      GeometrySafety.nonNegativeFinite(bar.byAgent[$0] ?? 0) > GeometrySafety.nonNegativeFinite(bar.byAgent[$1] ?? 0)
-    }
-    let turns = model.scope == .kettu
-    let count = Double(turns ? parts.turns : parts.requests)
-    let tokens = Text(UsageFormat.figure(Double(parts.total))).fontWeight(.semibold).foregroundStyle(Palette.ink)
-    let requests = Text(UsageFormat.whole(count))
-    return Button {
-      model.selected = nil
-    } label: {
-      HStack(alignment: .top, spacing: 8) {
-        UsageFlow(spacing: 10, lineSpacing: 4) {
-          Text(label(bar, unit)).fontWeight(.semibold).foregroundStyle(Palette.ink)
-          Text("\(tokens) tokens")
-          if let cost = parts.cost { Text(UsageFormat.usd(cost)) }
-          Text(turns ? "\(requests) turns" : "\(requests) requests")
-          ForEach(used, id: \.self) { id in
-            HStack(spacing: 4) {
-              RoundedRectangle(cornerRadius: 2).fill(Palette.series(id, order: order)).frame(width: 7, height: 7)
-              Text(sum > 0 ? UsageFormat.share((bar.byAgent[id] ?? 0) / sum) : "—")
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(
-              Text(verbatim: "\(names.agentName(id)) \(sum > 0 ? UsageFormat.share((bar.byAgent[id] ?? 0) / sum) : "")")
-            )
-          }
-        }
-        Spacer(minLength: 4)
-        Image(icon: .close)
-          .font(Typography.icon(11.5, .semibold))
-          .foregroundStyle(Palette.ink3)
-          .padding(.top, 2)
-      }
-      .font(Typography.scaled(12.5, relativeTo: .footnote).monospacedDigit())
-      .foregroundStyle(Palette.ink2)
-      .lineLimit(1)
-      .padding(.horizontal, 10)
-      .padding(.vertical, 8)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-      .overlay {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .strokeBorder(Palette.lineSubtle, lineWidth: 0.5)
-      }
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityHint(Text("Clears the chosen bar"))
-  }
-
-  private func label(_ bar: TrendBar, _ unit: TrendUnit) -> String {
-    switch unit {
-    case .hour:
-      UsageFormat.hourSpan(Calendar.current.component(.hour, from: UsageFormat.date(bar.from)))
-    case .day: UsageFormat.weekdayDay(bar.from)
-    case .week, .month: UsageFormat.range(DayRange(from: bar.from, to: bar.to), calendar: page.calendar)
-    }
-  }
-
-  // MARK: Chart
-
-  private func chart(bars: [TrendBar], unit: TrendUnit, series: [String], picked: Int?, now: Double) -> some View {
-    let dim = 0.35
-    let layout = UsageChartSafety.trendLayout(bars: bars, series: series, now: now)
-    let points = layout.segments.map { segment in
-      let color = Palette.series(segment.agent, order: order)
-      return TrendPoint(
-        index: segment.index, agent: segment.agent, from: segment.from, to: segment.to,
-        color: picked == nil || picked == segment.index ? color : color.opacity(dim))
-    }
-    let top = layout.top
-    let labels = axisLabels(bars, unit)
-    let stubColor = Palette.subtle
-    let lineColor = Palette.line
-    let inkColor = Palette.ink3
-    let chartIdentity = "\(scopeId)-\(unit)-\(bars.count)-\(layout.hasSelectableBars)-\(layout.stubs.isEmpty)"
-    return Chart {
-      TrendMarks(points: points, stubs: layout.stubs, stub: top * 0.015, gap: top * 0.008, stubColor: stubColor)
-    }
-    .chartXScale(domain: layout.xDomain)
-    .chartYScale(domain: layout.yDomain)
-    .chartYAxis { UsageScale.axis(top: top, kind: kind, line: lineColor, ink: inkColor) }
-    .modifier(TrendXAxisModifier(labels: labels, ink: inkColor))
-    .chartLegend(.hidden)
-    .modifier(
-      TrendChartInteraction(
-        enabled: layout.hasSelectableBars, bars: bars, picked: picked, skip: layout.stubs + layout.empty,
-        onPick: { index, bars, skip, toggles in
-          pick(index, bars: bars, skip: skip, toggles: toggles)
-        })
-    )
-    .id(chartIdentity)
-    .transaction { $0.animation = nil }
-    .frame(height: 146)
-    .accessibilityLabel(Text("Trend"))
-    .accessibilityHint(Text("Tap or drag to pick a bar"))
-  }
-
-  private static let selectionFeedback = UISelectionFeedbackGenerator()
-
-  private func pick(_ index: Int, bars: [TrendBar], skip: [Int], toggles: Bool) {
-    guard bars.indices.contains(index), !skip.contains(index) else {
-      if toggles { model.selected = nil }
-      return
-    }
-    let from = bars[index].from
-    if from == model.selected {
-      if toggles { model.selected = nil }
-      return
-    }
-    model.selected = from
-    Self.selectionFeedback.selectionChanged()
-  }
-
-  /// Every few bars, named by date: the hours 0:00, 6:00, 12:00 and 18:00 for a day, the month
-  /// where it changes or the day otherwise.
-  private func axisLabels(_ bars: [TrendBar], _ unit: TrendUnit) -> [Int: String] {
-    guard !bars.isEmpty else { return [:] }
-    let calendar = Calendar.current
-    if unit == .hour {
-      return Dictionary(
-        uniqueKeysWithValues: bars.enumerated().compactMap { index, bar in
-          let date = UsageFormat.date(bar.from)
-          let hour = calendar.component(.hour, from: date)
-          return calendar.component(.minute, from: date) == 0 && hour % 6 == 0
-            ? (index, UsageFormat.axisHour(hour)) : nil
-        })
-    }
-    let step = [1, 2, 3, 7, 14, 28, 56, 91].first { bars.count <= $0 * 5 } ?? max(1, bars.count / 5)
-    var labels: [Int: String] = [:]
-    for index in stride(from: 0, to: bars.count, by: step) where index == 0 || index < bars.count - 1 {
-      let date = UsageFormat.date(bars[index].from)
-      labels[index] =
-        unit == .month
-        ? date.formatted(.dateTime.month(.abbreviated)) : date.formatted(.dateTime.month(.abbreviated).day())
-    }
-    return labels
-  }
-}
-
-/// The range by the hour of the day it was used in, the busiest hour in the fox orange and a
-/// faint band under the busiest nine. A one-day range's trend is by hour already, so then it
-/// covers the last 30 days.
-struct TimeOfDayCard: View {
-  let model: UsagePageModel
-  let page: UsagePage
-  var scopeId = ""
-
-  var body: some View {
-    let kind = model.metric.kind(model.scope)
-    let values = UsageCalendar.hourValues(
-      page.summary.clock, agent: model.agent, metric: model.metric, scope: model.scope)
-    let most = values.max() ?? 0
-    let peak = most.isFinite && most > 0 ? values.firstIndex(of: most) : nil
-    let span =
-      page.hours != nil ? String(localized: "Last 30 days") : UsageFormat.range(page.clock, calendar: page.calendar)
-    VStack(alignment: .leading, spacing: 0) {
-      UsageCardHeader(
-        title: Text("Time of day"),
-        note: peak.map { Text("\(span) · busiest \(UsageFormat.hourSpan($0))") } ?? Text(verbatim: span))
-      if let peak {
-        chart(values, peak: peak, kind: kind)
-          .padding(.top, 10)
-        if let busiest = UsageCalendar.busiestHours(values) {
-          caption(busiest, total: values.reduce(0, +), kind: kind)
-            .padding(.top, 8)
-        }
+    let plot = UsagePlot(trend, hidden: hidden)
+    let bar = picked.flatMap { trend.bars.indices.contains($0) ? trend.bars[$0] : nil }
+    UsageCard(title: Text(verbatim: title)) {
+      if let picked, let bar {
+        UsageRead(name: name(bar), value: UsageWords.value(plot.totals[picked], trend.kind))
       } else {
-        UsageNothing(cost: kind == .cost)
+        UsageMeta(text: Text(verbatim: rangeText))
       }
+    } content: {
+      UsagePlotView(plot: plot, picked: picked, labels: labels) { index, tapped in
+        guard trend.bars.indices.contains(index), !trend.bars[index].later else { return }
+        picked = tapped && picked == index ? nil : index
+      }
+      .padding(.top, 10)
+      .accessibilityElement()
+      .accessibilityLabel(Text(verbatim: title))
+      .accessibilityValue(Text(verbatim: spoken(plot, bar)))
+      .accessibilityAdjustableAction { step($0) }
+      legend(plot, bar)
+      foot(plot)
     }
-    .kitCard()
+    .sensoryFeedback(.selection, trigger: picked)
+    .onChange(of: trend.bars) { picked = nil }
+    .onChange(of: trend.series.map(\.id)) { hidden = [] }
   }
 
-  private func chart(_ values: [Double], peak: Int, kind: UsageMetric.Kind) -> some View {
-    let top = UsageScale.top(values.max() ?? 0)
-    let busiest = UsageCalendar.busiestHours(values)
-    let lineColor = Palette.line
-    let inkColor = Palette.ink3
-    let peakColor = Palette.todPeak
-    let barColor = Palette.todBar
-    let hourLabels = Dictionary(uniqueKeysWithValues: [0, 6, 12, 18].map { ($0, UsageFormat.axisHour($0)) })
-    return Chart {
-      TimeOfDayMarks(
-        values: values, peak: peak, floorHeight: top * 0.018, peakColor: peakColor, barColor: barColor)
-    }
-    .chartXScale(domain: -0.5...23.5)
-    .chartYScale(domain: 0...top)
-    .chartYAxis { UsageScale.axis(top: top, kind: kind, line: lineColor, ink: inkColor) }
-    .chartXAxis { TrendAxes.x(hourLabels, ink: inkColor) }
-    .chartOverlay { proxy in
-      // The busiest nine hours, as a faint band under the baseline.
-      GeometryReader { geometry in
-        if let busiest, let plot = proxy.plotFrame.map({ geometry[$0] }) {
-          ForEach(UsageChartSafety.hourBands(from: busiest.from), id: \.from) { band in
-            if let frame = UsageChartSafety.overlayBandFrame(
-              startX: proxy.position(forX: Double(band.from) - 0.5),
-              endX: proxy.position(forX: Double(band.to) - 0.5),
-              plotFrame: plot
-            ) {
-              Capsule().fill(Palette.faint)
-                .frame(width: frame.width, height: 2)
-                .position(x: frame.centerX, y: frame.y)
-            }
+  // MARK: Legend
+
+  private func legend(_ plot: UsagePlot, _ bar: UsageBoard.Trend.Bar?) -> some View {
+    let columns = Array(
+      repeating: GridItem(.flexible(), spacing: 22), count: typeSize >= .xxxLarge ? 1 : 2)
+    return LazyVGrid(columns: columns, spacing: 0) {
+      ForEach(Array(trend.series.enumerated()), id: \.element.id) { index, series in
+        let off = hidden.contains(series.id)
+        let value = bar?.values[index] ?? trend.bars.reduce(0) { $0 + $1.values[index] }
+        Button {
+          toggle(series.id)
+        } label: {
+          HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 3).fill(Palette.usageAgent(series.color)).frame(width: 9, height: 9)
+              .padding(.trailing, 7)
+            Text(verbatim: series.name).lineLimit(1)
+            Spacer(minLength: 6)
+            Text(verbatim: UsageWords.value(value, trend.kind)).fontWeight(.medium).strikethrough(off)
+              .foregroundStyle(Palette.ink).lineLimit(1).layoutPriority(1)
+          }
+          .frame(minHeight: 32)
+          .opacity(off ? 0.4 : 1)
+          .contentShape(Rectangle().inset(by: -3))
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(Text(verbatim: UsageWords.value(value, trend.kind)))
+        .accessibilityAddTraits(off ? [] : .isSelected)
+        .accessibilityHint(off ? Text("Shows it in the chart") : Text("Hides it in the chart"))
+      }
+      if let average = plot.average {
+        HStack(spacing: 7) {
+          DashMark().stroke(Palette.ink.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [2.6, 2]))
+            .frame(width: 11, height: 2).padding(.trailing, -2)
+          Text(verbatim: averageName).lineLimit(1).minimumScaleFactor(0.8)
+          Spacer(minLength: 4)
+          if case .line(let value) = average {
+            Text(verbatim: UsageWords.value(value, trend.kind)).fontWeight(.medium).foregroundStyle(Palette.ink)
           }
         }
+        .frame(minHeight: 32)
+        .accessibilityElement(children: .combine)
       }
-      .allowsHitTesting(false)
     }
-    .id(scopeId)
-    .transaction { $0.animation = nil }
-    .frame(height: 124)
-    .accessibilityElement()
-    .accessibilityLabel(Text("By hour of the day; the busiest is \(UsageFormat.hourSpan(peak))"))
+    .font(Typography.scaled(13.5, relativeTo: .footnote)).tracking(-0.14).monospacedDigit()
+    .foregroundStyle(Palette.ink2)
+    .padding(.top, 6)
   }
 
-  private func caption(_ busiest: (from: Int, share: Double), total: Double, kind: UsageMetric.Kind) -> some View {
-    let hours = Text("\(UsageFormat.axisHour(busiest.from)) to \(UsageFormat.axisHour(busiest.from + 9))")
-      .fontWeight(.medium).foregroundStyle(Palette.ink)
-    let share = Text(UsageFormat.share(busiest.share)).fontWeight(.medium).foregroundStyle(Palette.ink)
-    let whole = UsageFormat.value(total, kind)
-    let text: Text =
-      switch kind {
-      case .tokens: Text("The busiest 9 hours run from \(hours), \(share) of \(whole) tokens.")
-      case .requests: Text("The busiest 9 hours run from \(hours), \(share) of \(whole) requests.")
-      case .turns: Text("The busiest 9 hours run from \(hours), \(share) of \(whole) turns.")
-      case .cost: Text("The busiest 9 hours run from \(hours), \(share) of \(whole).")
-      }
-    return
-      text
-      .font(Typography.scaled(13, relativeTo: .footnote))
-      .foregroundStyle(Palette.ink2)
-      .monospacedDigit()
-      .lineSpacing(2)
-      .fixedSize(horizontal: false, vertical: true)
-  }
-}
-
-/// The scale of a usage chart: a round top over the largest bar, and lines at nothing, half and
-/// the top, each named at the left.
-nonisolated enum UsageScale {
-  /// The largest bar rounded up to a figure that halves cleanly: 1.95M to 2M, 6.2M to 7M.
-  static func top(_ most: Double) -> Double {
-    UsageChartSafety.scaleTop(most)
-  }
-
-  static func axis(top: Double, kind: UsageMetric.Kind, line: Color, ink: Color) -> some AxisContent {
-    AxisMarks(position: .leading, values: UsageChartSafety.yTicks(top: top)) { value in
-      AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(line)
-      AxisValueLabel(horizontalSpacing: 6) {
-        if let amount = value.as(Double.self) {
-          Text(tickLabel(amount, kind: kind))
-            .font(.system(size: 11))
-            .foregroundStyle(ink)
-        }
-      }
+  private func toggle(_ id: String) {
+    picked = nil
+    if hidden.contains(id) {
+      hidden.remove(id)
+    } else if hidden.count < trend.series.count - 1 {
+      hidden.insert(id)
     }
   }
 
-  private static func tickLabel(_ amount: Double, kind: UsageMetric.Kind) -> String {
-    if amount == 0 { return "0" }
-    if kind == .cost {
-      let safe = GeometrySafety.finite(amount)
-      if safe >= 1, safe.rounded(.towardZero) == safe {
-        return safe.formatted(.currency(code: "USD").precision(.fractionLength(0)))
+  // MARK: Words
+
+  private var title: String {
+    let metric = UsageWords.metric(trend.kind)
+    return switch trend.unit {
+    case .hour: String(localized: "\(metric) per hour")
+    case .day: String(localized: "\(metric) per day")
+    case .week: String(localized: "\(metric) per week")
+    case .month: String(localized: "\(metric) per month")
+    }
+  }
+
+  private var averageName: String {
+    switch trend.unit {
+    case .hour: String(localized: "30-day average")
+    case .day: String(localized: "Daily average")
+    case .week: String(localized: "Weekly average")
+    case .month: String(localized: "Monthly average")
+    }
+  }
+
+  /// "Thu, Dec 17", "Dec 7 – Dec 13", "14:00 – 15:00".
+  private func name(_ bar: UsageBoard.Trend.Bar) -> String {
+    switch trend.unit {
+    case .hour: "\(UsageFormat.clock(bar.from)) – \(UsageFormat.clock(bar.to))"
+    case .day: UsageFormat.weekdayDay(bar.from)
+    case .week: UsageWords.span(DayRange(from: bar.from, to: bar.to), board.calendar)
+    case .month: UsageFormat.date(bar.from).formatted(.dateTime.month(.wide).year())
+    }
+  }
+
+  /// "9:00", or "9 AM" where the clock counts to 12; a plan window's hours keep their minutes.
+  private func hour(_ at: Double) -> String {
+    let parts = board.calendar.calendar.dateComponents([.hour, .minute], from: UsageFormat.date(at))
+    guard parts.minute == 0, let hour = parts.hour else { return UsageFormat.clock(at) }
+    return UsageFormat.axisHour(hour)
+  }
+
+  private func foot(_ plot: UsagePlot) -> some View {
+    UsageFoot {
+      if let best = plot.best {
+        let bar = trend.bars[best]
+        let when =
+          switch trend.unit {
+          case .hour: hour(bar.from)
+          case .month: UsageFormat.date(bar.from).formatted(.dateTime.month(.abbreviated).year())
+          default: UsageFormat.day(bar.from)
+          }
+        Text("Busiest \(Text.figure(when)) · \(UsageWords.value(plot.totals[best], trend.kind))")
       }
-      return UsageFormat.usd(safe)
-    }
-    return UsageFormat.value(amount, kind)
-  }
-}
-
-/// Attaches chart X-axis labels only when at least one tick label exists, avoiding empty axis
-/// value arrays in Swift Charts.
-private struct TrendXAxisModifier: ViewModifier {
-  let labels: [Int: String]
-  let ink: Color
-
-  func body(content: Content) -> some View {
-    if labels.isEmpty {
-      content.chartXAxis(.hidden)
-    } else {
-      content.chartXAxis { TrendAxes.x(labels, ink: ink) }
+      let begun = trend.bars.count { !$0.later }
+      let days = Text.figure(String(localized: "\("\(plot.used)") of \("\(begun)")"))
+      switch trend.unit {
+      case .hour: Text("Used in \(days) hours")
+      case .day: Text("Used on \(days) days")
+      case .week: Text("Used in \(days) weeks")
+      case .month: Text("Used in \(days) months")
+      }
     }
   }
-}
 
-/// Attaches interactive selection and tap/drag gestures only when selectable bars are present,
-/// preventing selection graph updates on empty or cached-offline charts.
-private struct TrendChartInteraction: ViewModifier {
-  let enabled: Bool
-  let bars: [TrendBar]
-  let picked: Int?
-  let skip: [Int]
-  let onPick: (Int, [TrendBar], [Int], Bool) -> Void
+  private func spoken(_ plot: UsagePlot, _ bar: UsageBoard.Trend.Bar?) -> String {
+    if let picked, let bar { return "\(name(bar)), \(UsageWords.value(plot.totals[picked], trend.kind))" }
+    guard let best = plot.best else { return "" }
+    return String(
+      localized: "Busiest \(name(trend.bars[best])), \(UsageWords.value(plot.totals[best], trend.kind))")
+  }
 
-  func body(content: Content) -> some View {
-    if enabled, !bars.isEmpty {
-      content
-        .chartXSelection(
-          value: Binding<Double?>(
-            get: { picked.map(Double.init) },
-            set: { value in
-              guard let value, value.isFinite, !bars.isEmpty else { return }
-              let index = GeometrySafety.safeInt(value, in: 0...(bars.count - 1))
-              onPick(index, bars, skip, false)
-            })
-        )
-        // A tap picks a bar, or clears the pick on it or off the bars; a press and drag moves along
-        // them without taking the page's scroll.
-        .chartGesture { proxy in
-          SpatialTapGesture()
-            .onEnded { tap in
-              guard tap.location.x.isFinite, !bars.isEmpty else { return }
-              guard let value: Double = proxy.value(atX: tap.location.x), value.isFinite else { return }
-              let index = GeometrySafety.safeInt(value, in: 0...(bars.count - 1))
-              onPick(index, bars, skip, true)
+  private func step(_ direction: AccessibilityAdjustmentDirection) {
+    let last = trend.bars.lastIndex { !$0.later } ?? 0
+    switch direction {
+    case .increment: picked = min(last, (picked ?? last - 1) + 1)
+    case .decrement: picked = max(0, (picked ?? last + 1) - 1)
+    @unknown default: break
+    }
+  }
+
+  // MARK: Labels
+
+  /// The words under the bars: the weekdays of a week, every seventh day of a month, and so on,
+  /// counted back from the last bar.
+  private var labels: [UsagePlotView.Label] {
+    let bars = trend.bars
+    guard let last = bars.last else { return [] }
+    let calendar = board.calendar.calendar
+    switch trend.unit {
+    case .hour:
+      if bars.count <= 8 { return bars.indices.map { .init(index: $0, text: UsageFormat.clock(bars[$0].from)) } }
+      return bars.indices.compactMap { index in
+        let parts = calendar.dateComponents([.hour, .minute], from: UsageFormat.date(bars[index].from))
+        guard parts.minute == 0, let hour = parts.hour, hour % 6 == 0 else { return nil }
+        return .init(index: index, text: UsageFormat.axisHour(hour), leading: index == 0)
+      }
+    case .day where bars.count <= 8:
+      return bars.indices.map { index in
+        bars[index].now
+          ? .init(index: index, text: String(localized: "Today"), strong: true)
+          : .init(
+            index: index, text: UsageFormat.date(bars[index].from).formatted(.dateTime.weekday(.abbreviated)))
+      }
+    default:
+      let step = trend.unit == .week ? 13 : trend.unit == .month ? max(1, bars.count / 4) : bars.count > 40 ? 28 : 7
+      return stride(from: bars.count - 1, to: 0, by: -step).map { index in
+        if index == bars.count - 1, last.now {
+          let text =
+            switch trend.unit {
+            case .week: String(localized: "This week")
+            case .month: String(localized: "This month")
+            default: String(localized: "Today")
             }
-            .exclusively(
-              before: LongPressGesture(minimumDuration: 0.25)
-                .sequenced(before: DragGesture(minimumDistance: 0))
-                .onChanged { value in
-                  if case .second(true, let drag?) = value, drag.location.x.isFinite {
-                    proxy.selectXValue(at: drag.location.x)
-                  }
-                })
+          return .init(index: index, text: text, strong: true, trailing: true)
         }
+        let date = UsageFormat.date(bars[index].from)
+        let text =
+          trend.unit == .month
+          ? date.formatted(.dateTime.month(.abbreviated).year(.twoDigits))
+          : date.formatted(.dateTime.month(.abbreviated).day())
+        return .init(index: index, text: text, trailing: index == bars.count - 1)
+      }
+    }
+  }
+}
+
+private nonisolated struct DashMark: Shape {
+  func path(in rect: CGRect) -> Path {
+    Path {
+      $0.move(to: CGPoint(x: rect.minX, y: rect.midY))
+      $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+    }
+  }
+}
+
+/// The trend's bars with the hidden agents left out, and the scale they stand on.
+struct UsagePlot {
+  enum Average {
+    case line(Double)
+    /// One for each bar, an hour's own.
+    case steps([Double])
+  }
+
+  let trend: UsageBoard.Trend
+  /// The places in the series that show.
+  let shown: [Int]
+  let totals: [Double]
+  let used: Int
+  let best: Int?
+  let average: Average?
+  let top: Double
+  let parts: Int
+
+  init(_ trend: UsageBoard.Trend, hidden: Set<String>) {
+    self.trend = trend
+    shown = trend.series.indices.filter { !hidden.contains(trend.series[$0].id) }
+    let shown = shown
+    let totals = trend.bars.map { bar in shown.reduce(0) { $0 + bar.values[$1] } }
+    self.totals = totals
+    used = totals.count { $0 > 0 }
+    best = totals.indices.max { totals[$0] < totals[$1] }.flatMap { totals[$0] > 0 ? $0 : nil }
+    var most = totals.max() ?? 0
+    if let usual = trend.usual {
+      let steps = trend.bars.indices.map { index in shown.reduce(0) { $0 + usual[$1][index] } }
+      average = steps.contains { $0 > 0 } ? .steps(steps) : nil
+      most = max(most, steps.max() ?? 0)
+    } else if used > 1 {
+      average = .line(totals.reduce(0, +) / Double(used))
     } else {
-      content
+      average = nil
     }
+    (top, parts) = Self.scale(most)
+  }
+
+  /// A round top for the axis and the parts it is cut into.
+  static func scale(_ most: Double) -> (top: Double, parts: Int) {
+    guard most.isFinite, most > 0 else { return (1, 2) }
+    let unit = pow(10, floor(log10(most)))
+    let steps: [(Double, Int)] = [(1, 2), (1.5, 3), (2, 2), (3, 3), (4, 2), (5, 2), (6, 3), (8, 2), (10, 2)]
+    let step = steps.first { $0.0 * unit >= most * 0.999 } ?? (10, 2)
+    return (step.0 * unit, step.1)
   }
 }
 
-// Charts lays out its marks and axes off the main thread, so none of this is main-actor isolated.
-
-nonisolated struct TrendPoint: Identifiable, Sendable {
-  let index: Int
-  let agent: String
-  /// Where its part of the stack starts and ends.
-  let from: Double
-  let to: Double
-  let color: Color
-
-  var id: String { "\(index)-\(agent)" }
-  var start: Double { Double(index) - 0.33 }
-  var end: Double { Double(index) + 0.33 }
-}
-
-nonisolated struct TrendMarks: ChartContent {
-  let points: [TrendPoint]
-  let stubs: [Int]
-  /// A stub's height in the chart's amounts, about two points.
-  let stub: Double
-  /// The gap between an agent's part and the next, in the chart's amounts.
-  let gap: Double
-  let stubColor: Color
-
-  var body: some ChartContent {
-    let safeGap = GeometrySafety.nonNegativeFinite(gap)
-    let safeStub = GeometrySafety.nonNegativeFinite(stub)
-    ForEach(points) { point in
-      let from = GeometrySafety.nonNegativeFinite(point.from)
-      let to = max(from, GeometrySafety.nonNegativeFinite(point.to, fallback: from) - safeGap)
-      RectangleMark(
-        xStart: .value("Bar", point.start), xEnd: .value("Bar", point.end),
-        yStart: .value("Amount", from), yEnd: .value("Amount", to)
-      )
-      .foregroundStyle(point.color)
-      .cornerRadius(1.5)
-    }
-    ForEach(stubs, id: \.self) { index in
-      RectangleMark(
-        xStart: .value("Bar", Double(index) - 0.33), xEnd: .value("Bar", Double(index) + 0.33),
-        yStart: .value("Amount", 0), yEnd: .value("Amount", safeStub)
-      )
-      .foregroundStyle(stubColor)
-      .cornerRadius(1)
-    }
+/// The bars, drawn in one canvas.
+struct UsagePlotView: View {
+  struct Label: Hashable {
+    var index: Int
+    var text: String
+    var strong = false
+    var leading = false
+    var trailing = false
   }
-}
 
-nonisolated struct TimeOfDayMarks: ChartContent {
-  let values: [Double]
-  let peak: Int
-  let floorHeight: Double
-  let peakColor: Color
-  let barColor: Color
+  let plot: UsagePlot
+  let picked: Int?
+  let labels: [Label]
+  let at: (Int, Bool) -> Void
+  @ScaledMetric(relativeTo: .caption2) private var scaledText: CGFloat = 11
+  @State private var width: CGFloat = 0
 
-  var body: some ChartContent {
-    let safeFloor = GeometrySafety.nonNegativeFinite(floorHeight)
-    ForEach(Array(values.enumerated()), id: \.offset) { hour, value in
-      let height = max(GeometrySafety.nonNegativeFinite(value), safeFloor)
-      RectangleMark(
-        xStart: .value("Hour", Double(hour) - 0.33), xEnd: .value("Hour", Double(hour) + 0.33),
-        yStart: .value("Amount", 0), yEnd: .value("Amount", height)
-      )
-      .foregroundStyle(hour == peak ? peakColor : barColor)
-      .cornerRadius(1.5)
-    }
+  private let tall: CGFloat = 150
+  private let head: CGFloat = 8
+  private var text: CGFloat { min(scaledText, 17) }
+  private var gutter: CGFloat { 36 * max(1, text / 11) }
+
+  var body: some View {
+    // Read here rather than while drawing, so a change of unit redraws the axis.
+    let unit = TokenUnitStore.shared.unit
+    Canvas { context, size in draw(context, size, unit) }
+      .frame(height: tall + text + 13)
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.width
+      } action: {
+        width = $0
+      }
+      .usageScrub { point, tapped in
+        let count = plot.trend.bars.count
+        guard count > 0, width > gutter else { return }
+        let index = Int((point.x - gutter) / ((width - gutter) / CGFloat(count)))
+        at(min(count - 1, max(0, index)), tapped)
+      }
   }
-}
 
-nonisolated enum TrendAxes {
-  /// Labels centered under their bars, as the drafts set them.
-  static func x(_ labels: [Int: String], ink: Color) -> some AxisContent {
-    AxisMarks(values: labels.keys.sorted().map(Double.init)) { value in
-      let raw = value.as(Double.self) ?? 0
-      let index = GeometrySafety.quantizedBucket(raw, step: 1)
-      AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
-        if let index, let label = labels[index] { Text(label).font(.system(size: 11)).foregroundStyle(ink).fixedSize() }
+  private func draw(_ context: GraphicsContext, _ size: CGSize, _ unit: TokenUnit) {
+    let trend = plot.trend
+    let bars = trend.bars
+    guard !bars.isEmpty, size.width > gutter else { return }
+    let step = (size.width - gutter) / CGFloat(bars.count)
+    let wide = max(1.6, step * (bars.count > 60 ? 0.78 : 0.7))
+    func y(_ value: Double) -> CGFloat { tall - CGFloat(value / plot.top) * (tall - head) }
+    func label(_ text: String, _ color: Color = Palette.ink3) -> GraphicsContext.ResolvedText {
+      context.resolve(Text(verbatim: text).font(.system(size: self.text)).foregroundStyle(color))
+    }
+
+    if trend.unit == .day, bars.count <= 31 {
+      for (index, bar) in bars.enumerated() where bar.weekend {
+        context.fill(
+          Path(CGRect(x: gutter + CGFloat(index) * step, y: head, width: step, height: tall - head)),
+          with: .color(Palette.ink.opacity(0.035)))
       }
     }
-  }
-}
-
-/// Lays its children out in rows, wrapping to the next row when one is full, as no system
-/// layout does.
-struct UsageFlow: Layout {
-  var spacing: CGFloat = 8
-  var lineSpacing: CGFloat = 8
-
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let proposedWidth = GeometrySafety.proposalWidth(proposal.width)
-    let limit = proposedWidth ?? .infinity
-    let gap = GeometrySafety.nonNegativeFinite(spacing)
-    let rowGap = GeometrySafety.nonNegativeFinite(lineSpacing)
-    var x: CGFloat = 0
-    var y: CGFloat = 0
-    var line: CGFloat = 0
-    var widest: CGFloat = 0
-    for subview in subviews {
-      let raw = subview.sizeThatFits(.unspecified)
-      let width = GeometrySafety.nonNegativeFinite(raw.width)
-      let height = GeometrySafety.nonNegativeFinite(raw.height)
-      if x > 0, x + width > limit {
-        y += line + rowGap
-        x = 0
-        line = 0
-      }
-      x += width + gap
-      widest = max(widest, x - gap)
-      line = max(line, height)
+    for part in 0...plot.parts {
+      let value = plot.top * Double(part) / Double(plot.parts)
+      var line = Path()
+      line.move(to: CGPoint(x: gutter, y: y(value)))
+      line.addLine(to: CGPoint(x: size.width, y: y(value)))
+      context.stroke(line, with: .color(part == 0 ? Palette.line : Palette.lineSubtle), lineWidth: 1)
+      let name =
+        part == 0
+        ? "0"
+        : trend.kind == .cost
+          ? UsageFormat.usdShort(value)
+          : trend.kind == .tokens
+            ? unit.text(value, followingLanguage: UsageFormat.figure) : UsageFormat.figure(value)
+      context.draw(label(name), at: CGPoint(x: gutter - 7, y: y(value)), anchor: .trailing)
     }
-    let resolvedWidth = proposedWidth.map { min(widest, $0) } ?? widest
-    return CGSize(width: resolvedWidth, height: y + line)
-  }
 
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    let gap = GeometrySafety.nonNegativeFinite(spacing)
-    let rowGap = GeometrySafety.nonNegativeFinite(lineSpacing)
-    var x = bounds.minX
-    var y = bounds.minY
-    var line: CGFloat = 0
-    for subview in subviews {
-      let raw = subview.sizeThatFits(.unspecified)
-      let size = CGSize(
-        width: GeometrySafety.nonNegativeFinite(raw.width),
-        height: GeometrySafety.nonNegativeFinite(raw.height)
-      )
-      if x > bounds.minX, x + size.width > bounds.maxX {
-        y += line + rowGap
-        x = bounds.minX
-        line = 0
+    for (index, bar) in bars.enumerated() where plot.totals[index] > 0 {
+      let x = gutter + CGFloat(index) * step + (step - wide) / 2
+      let on = picked == index
+      var its = context
+      if picked == nil, bar.now { its.opacity = 0.55 }
+      let segments = plot.shown.filter { bar.values[$0] > 0 }
+      var sum = 0.0
+      for (order, place) in segments.enumerated() {
+        let low = y(sum)
+        sum += bar.values[place]
+        let last = order == segments.count - 1
+        let height = max(0.6, low - y(sum) - (last ? 0 : 0.8))
+        let rect = CGRect(x: x, y: last ? y(sum) : low - height, width: wide, height: height)
+        let round = last ? min(2.2, height, wide / 2) : 0
+        its.fill(
+          Path(
+            roundedRect: rect,
+            cornerRadii: RectangleCornerRadii(topLeading: round, topTrailing: round)),
+          with: .color(
+            picked == nil || on ? Palette.usageAgent(trend.series[place].color) : Palette.ink.opacity(0.17)))
       }
-      subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-      x += size.width + gap
-      line = max(line, size.height)
+    }
+
+    switch plot.average {
+    case .line(let value)?:
+      var line = Path()
+      line.move(to: CGPoint(x: gutter, y: y(value)))
+      line.addLine(to: CGPoint(x: size.width, y: y(value)))
+      context.stroke(
+        line, with: .color(Palette.ink.opacity(0.45)), style: StrokeStyle(lineWidth: 1.3, dash: [4, 3]))
+    case .steps(let values)?:
+      var line = Path()
+      for (index, value) in values.enumerated() {
+        let x = gutter + CGFloat(index) * step
+        line.move(to: CGPoint(x: x + 1.5, y: y(value)))
+        line.addLine(to: CGPoint(x: x + step - 1.5, y: y(value)))
+      }
+      context.stroke(
+        line, with: .color(Palette.ink.opacity(0.45)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+    case nil: break
+    }
+
+    // The words under the bars, from the last one back while they do not touch.
+    var room = CGFloat.infinity
+    for each in labels.sorted(by: { $0.index > $1.index }) {
+      let words = label(each.text, each.strong ? Palette.ink : Palette.ink3)
+      let wide = words.measure(in: size).width
+      let middle = gutter + (CGFloat(each.index) + 0.5) * step
+      let x =
+        each.trailing
+        ? size.width - wide : each.leading ? gutter : min(size.width - wide, max(gutter - 7, middle - wide / 2))
+      guard x + wide + 6 <= room else { continue }
+      context.draw(words, at: CGPoint(x: x, y: tall + 7), anchor: .topLeading)
+      room = x
     }
   }
 }

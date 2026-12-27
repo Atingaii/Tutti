@@ -7,7 +7,7 @@ import SwiftUI
 struct SessionRow: View {
   let host: HostModel
   let summary: SessionSummary
-  /// Direct unarchived sub-agents of this session, rendered as a tappable `SubagentBadge`.
+  /// Every unarchived sub-agent under this session, at any depth, rendered as a tappable `SubagentBadge`.
   var subagents: [SessionSummary] = []
   /// Number of folded child sub-sessions under this row when collapsed in a sidebar.
   var foldedChildren: Int? = nil
@@ -38,7 +38,7 @@ struct SessionRow: View {
             .accessibilityLabel("In a worktree")
         }
         if !subagents.isEmpty {
-          SubagentBadge(host: host, subagents: subagents)
+          SubagentBadge(host: host, session: summary, subagents: subagents)
         }
       }
     )
@@ -117,147 +117,7 @@ enum RelativeTime {
   }
 }
 
-/// The same session menu as the desktop's, for a row's long press and a session's title: each
-/// item's icon first, Delete last.
-struct SessionMenuItems: View {
-  let host: HostModel
-  let summary: SessionSummary
-  var rename: (() -> Void)?
-  var opened: ((String) -> Void)?
-  /// Called after archiving, so a session open on screen can close itself.
-  var archived: (() -> Void)?
-  /// Asks before deleting; without it the menu has no Delete.
-  var delete: (() -> Void)?
-  @Environment(AppModel.self) private var app
-
-  var body: some View {
-    Section {
-      if let rename {
-        Button(action: rename) {
-          Label {
-            Text("Rename…")
-          } icon: {
-            Image(icon: .edit)
-          }
-        }
-      }
-      // The computer pins and archives only top-level sessions; a sub-session goes with its parent.
-      if summary.parentId == nil {
-        Button {
-          host.pin(summary.id, summary.pinnedAt == nil)
-        } label: {
-          Label {
-            summary.pinnedAt == nil ? Text("Pin") : Text("Unpin")
-          } icon: {
-            Image(icon: summary.pinnedAt == nil ? .pin : .unpin)
-          }
-        }
-      }
-      Button {
-        host.markUnread(summary.id, summary.attention != .unread)
-      } label: {
-        Label {
-          summary.attention == .unread ? Text("Mark as read") : Text("Mark as unread")
-        } icon: {
-          Image(icon: summary.attention == .unread ? .circle : .dot)
-        }
-      }
-      if let muted = NotificationsModel.shared.states[host.id]?.choices.muted.contains(summary.id) {
-        Button {
-          Task { try? await NotificationsModel.shared.setMuted(!muted, session: summary.id, on: host) }
-        } label: {
-          Label {
-            muted ? Text("Unmute notifications") : Text("Mute notifications")
-          } icon: {
-            Image(icon: muted ? .bell : .bellOff)
-          }
-        }
-      }
-    }
-    if summary.origin != .subagent {
-      Section {
-        Button {
-          Task {
-            if let id = await host.fork(summary.id) { opened?(id) }
-          }
-        } label: {
-          Label {
-            Text("Fork")
-          } icon: {
-            Image(icon: .branch)
-          }
-        }
-        if summary.parentId == nil {
-          Button {
-            app.archive(host, summary)
-            archived?()
-          } label: {
-            Label {
-              Text("Archive")
-            } icon: {
-              Image(icon: .archive)
-            }
-          }
-        }
-      }
-    }
-    if let delete {
-      Section {
-        Button(role: .destructive, action: delete) {
-          Label {
-            Text("Delete")
-          } icon: {
-            Image(icon: .trash)
-          }
-        }
-        .destructiveMenuIcon()
-      }
-    }
-  }
-}
-
 extension View {
-  /// A session row's swipes: Archive on the right; Pin and read or unread on the left.
-  func sessionSwipeActions(app: AppModel, host: HostModel, summary: SessionSummary) -> some View {
-    swipeActions(edge: .trailing) {
-      if summary.parentId == nil {
-        Button {
-          app.archive(host, summary)
-        } label: {
-          Label {
-            Text("Archive")
-          } icon: {
-            Image(icon: .archive)
-          }
-        }
-        .tint(Palette.violet)
-      }
-    }
-    .swipeActions(edge: .leading) {
-      if summary.parentId == nil {
-        Button {
-          host.pin(summary.id, summary.pinnedAt == nil)
-        } label: {
-          Label {
-            summary.pinnedAt == nil ? Text("Pin") : Text("Unpin")
-          } icon: {
-            Image(icon: summary.pinnedAt == nil ? .pin : .unpin)
-          }
-        }
-        .tint(Palette.attDot)
-      }
-      Button {
-        host.markUnread(summary.id, summary.attention != .unread)
-      } label: {
-        Label {
-          summary.attention == .unread ? Text("Mark as read") : Text("Mark as unread")
-        } icon: {
-          Image(icon: summary.attention == .unread ? .circle : .dot)
-        }
-      }
-      .tint(Palette.control)
-    }
-  }
 }
 
 /// A session row that opens the session.
@@ -267,7 +127,7 @@ struct SessionLinkRow: View {
 
   var body: some View {
     HomeSessionRow(host: host, summary: summary) {
-      SessionRow(host: host, summary: summary, subagents: host.subagents(of: summary.id))
+      SessionRow(host: host, summary: summary, subagents: host.allSubagents(of: summary.id))
     }
     .dustAnchor(key: DustKey.session(hostId: host.id, sessionId: summary.id), background: Palette.app)
   }

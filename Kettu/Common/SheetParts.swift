@@ -91,7 +91,8 @@ extension View {
   /// The kit's sheet look: its own ground, the white card or the gray desk for a grouped one,
   /// with the system's grabber.
   func kettuSheet(desk: Bool = false) -> some View {
-    presentationBackground(desk ? Palette.desk : Palette.card)
+    popHost()
+      .presentationBackground(desk ? Palette.desk : Palette.card)
       .presentationDragIndicator(.visible)
       // iOS 26 适配大圆角浮动卡片风格，iOS 18 贴边面板采用更协调的 24pt 圆角。
       .presentationCornerRadius(kettuSheetCornerRadius)

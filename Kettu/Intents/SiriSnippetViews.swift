@@ -2,147 +2,154 @@ import AppIntents
 import KettuKit
 import SwiftUI
 
-/// Siri / Spotlight snippet showing up to 3 waiting requests and an "Open in Tutti" action,
-/// matching the g13-system Siri hi-fi card.
-struct WhatNeedsMeSnippetView: View {
-  let snapshot: SessionsSnapshot
-  let now: Date
+/// What a snippet has at its foot: a tap opens Kettu there.
+private struct OpenButton: View {
+  let intent: OpenKettuFromSnippetIntent
 
-  private var waitingRows: [SessionsSnapshot.Row] {
-    Array(snapshot.rows.filter(\.waits).prefix(3))
-  }
-
-  private var heading: LocalizedStringKey {
-    switch snapshot.needs {
-    case 0: "All clear"
-    case 1: "1 needs you"
-    default: "\(snapshot.needs) need you"
+  var body: some View {
+    Button(intent: intent) {
+      CardButtonLabel("Open in Tutti", role: .open)
     }
+    .buttonStyle(.plain)
+    .padding(.top, 4)
   }
+}
 
-  private var primaryOpenIntent: OpenKettuFromSnippetIntent {
-    if let first = waitingRows.first, !first.hostId.isEmpty {
-      return OpenKettuFromSnippetIntent(
-        destination: first.isTask ? "task" : "session",
-        hostId: first.hostId,
-        itemId: first.itemId
-      )
-    }
-    return OpenKettuFromSnippetIntent(destination: "home")
+extension View {
+  fileprivate func snippet() -> some View {
+    padding(16)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .environment(\.faces, .open())
+      .dynamicTypeSize(.large)
+  }
+}
+
+/// A Bot with what it said, and the way to say more.
+struct BotSnippetView: View {
+  let key: String
+  let name: String
+  let sent: String
+  let answer: String?
+
+  private var open: OpenKettuFromSnippetIntent {
+    let place = key.split(separator: "/", maxSplits: 1).map(String.init)
+    return OpenKettuFromSnippetIntent(
+      destination: "bot", hostId: place.first ?? "", itemId: place.count == 2 ? place[1] : "")
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text(heading)
-        .font(.system(size: 20, weight: .bold))
-        .tracking(-0.3)
-        .foregroundStyle(Palette.ink)
-
-      if waitingRows.isEmpty {
-        HStack(spacing: 10) {
-          Image(icon: .checkCircle)
-            .font(.system(size: 20))
-            .foregroundStyle(Palette.ok)
-          VStack(alignment: .leading, spacing: 2) {
-            Text("Nothing needs you right now.")
-              .font(.system(size: 14, weight: .medium))
-              .foregroundStyle(Palette.ink)
-            if snapshot.running > 0 {
-              Text("\(snapshot.running) running")
-                .font(.system(size: 12.5))
-                .foregroundStyle(Palette.ink3)
-            }
-          }
-          Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-      } else {
-        VStack(spacing: 7) {
-          ForEach(waitingRows) { row in
-            Button(
-              intent: OpenKettuFromSnippetIntent(
-                destination: row.isTask ? "task" : "session",
-                hostId: row.hostId,
-                itemId: row.itemId
-              )
-            ) {
-              SiriRequestRow(row: row, now: now)
-            }
-            .buttonStyle(.plain)
-          }
+      HStack(spacing: 8) {
+        FaceView(key: key, mood: answer == nil ? .working : .done, size: 66)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(verbatim: name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.ink)
+          Text(answer == nil ? "Working on it" : "Main chat").font(.system(size: 14)).foregroundStyle(Palette.ink3)
         }
       }
-
-      Button(intent: primaryOpenIntent) {
-        Text("Open in Tutti")
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(Palette.primaryInk)
-          .frame(maxWidth: .infinity)
-          .frame(height: 40)
-          .background(Palette.primaryBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      Text(verbatim: answer ?? sent)
+        .font(.system(size: 17))
+        .lineSpacing(2)
+        .foregroundStyle(answer == nil ? Palette.ink2 : Palette.ink)
+        .lineLimit(8)
+      Button(intent: open) {
+        Text("Message \(name)…")
+          .font(.system(size: 15))
+          .foregroundStyle(Palette.ink3)
+          .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+          .padding(.horizontal, 14)
+          .background(Palette.subtle, in: Capsule())
       }
       .buttonStyle(.plain)
-      .padding(.top, 2)
     }
-    .padding(16)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .snippet()
   }
 }
 
-private struct SiriRequestRow: View {
-  let row: SessionsSnapshot.Row
-  let now: Date
+/// A project's sessions, what waits first.
+struct ProjectSnippetView: View {
+  let project: ProjectCard
 
   var body: some View {
-    HStack(spacing: 10) {
-      if let steps = row.steps {
-        TaskRing(states: steps, size: 24, line: 2.6)
-          .frame(width: 28, height: 28)
-      } else {
-        AgentMark(row.agentId ?? "", size: 16)
-          .frame(width: 28, height: 28)
-          .background(Palette.card, in: Circle())
-          .overlay(Circle().strokeBorder(Palette.line, lineWidth: 0.5))
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 8) {
+        CardFolder(size: 24, repo: project.isRepo == true)
+        Text(verbatim: project.name).font(.system(size: 19, weight: .semibold)).foregroundStyle(Palette.ink)
       }
-
-      VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: row.title)
-          .font(.system(size: 14, weight: .semibold))
-          .foregroundStyle(Palette.ink)
-          .lineLimit(1)
-
-        subtitleView
-          .lineLimit(1)
+      if project.rows.isEmpty {
+        Text("No sessions yet").font(.system(size: 15)).foregroundStyle(Palette.ink3)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-
-      Text(verbatim: SiriSnippetFormat.relativeAge(row.since, now: now))
-        .font(.system(size: 12).monospacedDigit())
-        .foregroundStyle(Palette.ink3)
-        .fixedSize(horizontal: true, vertical: false)
+      ForEach(project.rows.prefix(4)) { SnippetRow(row: $0, namesProject: false) }
+      OpenButton(
+        intent: OpenKettuFromSnippetIntent(destination: "project", hostId: project.hostId, itemId: project.path))
     }
-    .padding(.horizontal, 11)
-    .padding(.vertical, 9)
-    .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .snippet()
   }
+}
 
-  @ViewBuilder private var subtitleView: some View {
-    let rawLine = row.line ?? String(localized: "Waiting for you")
-    let hostSuffix = row.hostName.map { " · \($0)" } ?? ""
-    if row.isCommand == true {
-      let command = rawLine.hasPrefix("Run ") ? String(rawLine.dropFirst(4)) : rawLine
-      Text(
-        "Wants to run \(Text(verbatim: command).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.ink))\(Text(verbatim: hostSuffix))"
-      )
-      .font(.system(size: 12.5))
-      .foregroundStyle(Palette.ink2)
-    } else {
-      Text(verbatim: "\(rawLine)\(hostSuffix)")
-        .font(.system(size: 12.5))
-        .foregroundStyle(Palette.ink2)
+/// The requests that wait, the first ones by name.
+struct NeedsSnippetView: View {
+  let snapshot: SessionsSnapshot
+
+  var body: some View {
+    let waiting = Array(snapshot.rows.filter(\.waits).prefix(4))
+    VStack(alignment: .leading, spacing: 8) {
+      Group {
+        if snapshot.needs == 0 { Text("All clear") } else { Text("\(snapshot.needs) need you") }
+      }
+      .font(.system(size: 19, weight: .semibold))
+      .foregroundStyle(snapshot.needs == 0 ? Palette.ink : Palette.att)
+      if waiting.isEmpty {
+        HStack(spacing: 8) {
+          Image(icon: .checkCircle).font(.system(size: 20)).foregroundStyle(Palette.ok)
+          Text(snapshot.running > 0 ? "\(snapshot.running) working" : "Nothing running")
+            .font(.system(size: 15))
+            .foregroundStyle(Palette.ink2)
+        }
+      }
+      ForEach(waiting) { SnippetRow(row: $0) }
+      if let first = waiting.first {
+        OpenButton(intent: first.openIntent)
+      } else {
+        OpenButton(intent: OpenKettuFromSnippetIntent(destination: "home"))
+      }
     }
+    .snippet()
+  }
+}
+
+private struct SnippetRow: View {
+  let row: SessionsSnapshot.Row
+  /// Leaves the project out where the snippet's title already says it.
+  var namesProject = true
+
+  var body: some View {
+    Button(intent: row.openIntent) {
+      HStack(spacing: 10) {
+        RowLead(row: row, size: 21).frame(width: 24)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(verbatim: row.waits ? row.heading : row.title)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(Palette.ink)
+          if let detail = row.waits && row.heading != row.title
+            ? row.title : namesProject ? row.projectName : row.hostName
+          {
+            Text(verbatim: detail).font(.system(size: 13)).foregroundStyle(Palette.ink3)
+          }
+        }
+        .lineLimit(1)
+        Spacer(minLength: 0)
+        RowEnd(row: row)
+      }
+      .frame(minHeight: 40)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+extension SessionsSnapshot.Row {
+  fileprivate var openIntent: OpenKettuFromSnippetIntent {
+    OpenKettuFromSnippetIntent(destination: isTask ? "task" : "session", hostId: hostId, itemId: itemId)
   }
 }
 
@@ -191,21 +198,7 @@ struct PlanLimitsSnippetView: View {
         }
       }
 
-      Button(
-        intent: OpenKettuFromSnippetIntent(
-          destination: "usage",
-          hostId: accounts.first?.hostId ?? ""
-        )
-      ) {
-        Text("Open in Tutti")
-          .font(.system(size: 15, weight: .semibold))
-          .foregroundStyle(Palette.primaryInk)
-          .frame(maxWidth: .infinity)
-          .frame(height: 40)
-          .background(Palette.primaryBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      }
-      .buttonStyle(.plain)
-      .padding(.top, 2)
+      OpenButton(intent: OpenKettuFromSnippetIntent(destination: "usage", hostId: accounts.first?.hostId ?? ""))
     }
     .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -252,7 +245,7 @@ private struct SiriLimitRow: View {
           .font(.system(size: 14, weight: .semibold))
           .foregroundStyle(Palette.ink)
           .lineLimit(1)
-        if let tier = account.tier, !tier.isEmpty {
+        if let tier = account.badge, !tier.isEmpty {
           Text(verbatim: tier)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(Palette.ink2)
@@ -305,19 +298,15 @@ enum SiriSnippetFormat {
     return account.agentName
   }
 
+  /// The title with what tells its workspace, where no badge shows beside it.
+  static func spokenTitle(_ account: UsageSnapshot.Account) -> String {
+    [accountTitle(account), account.workspace].compactMap(\.self).joined(separator: " · ")
+  }
+
   static func windowLabel(_ limit: PlanLimit) -> String {
     if limit.isFiveHourWindow { return String(localized: "5-hour") }
     if limit.isWeeklyWindow { return String(localized: "7-day") }
     return limit.label
-  }
-
-  static func relativeAge(_ ms: Double, now: Date) -> String {
-    let date = Date(timeIntervalSince1970: ms / 1000)
-    let seconds = now.timeIntervalSince(date)
-    if seconds < 60 { return String(localized: "Now") }
-    if seconds < 3600 { return String(localized: "\(Int(seconds / 60)) min") }
-    if Calendar.current.isDate(date, inSameDayAs: now) { return String(localized: "\(Int(seconds / 3600)) h") }
-    return date.formatted(.dateTime.month(.abbreviated).day())
   }
 
   static func resetText(_ limit: PlanLimit, now: Date) -> String? {
@@ -327,7 +316,7 @@ enum SiriSnippetFormat {
     if apart <= 0 { return String(localized: "Reset") }
     let when: String
     if apart < 86_400 {
-      when = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+      when = date.formatted(date: .omitted, time: .shortened)
     } else if apart < 7 * 86_400 {
       when = date.formatted(.dateTime.weekday(.abbreviated))
     } else {

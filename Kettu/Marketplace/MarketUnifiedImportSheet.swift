@@ -32,7 +32,7 @@ struct MarketUnifiedImportSheet: View {
         }
       }
       .deskForm()
-      .navigationTitle(Text("Import from your agents"))
+      .kettuNavigationTitle(Text("Import from your agents"), ground: Palette.desk)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -58,7 +58,7 @@ struct MarketUnifiedImportSheet: View {
       Button("Skip", role: .cancel) { conflictSkill = nil }
     } message: {
       if let conflict = conflictSkill {
-        Text("Kettu already keeps a skill named \(conflict.existing.name). Replace it or import under a new name?")
+        Text("Tutti already keeps a skill named \(conflict.existing.name). Replace it or import under a new name?")
       }
     }
     .task {
@@ -69,7 +69,7 @@ struct MarketUnifiedImportSheet: View {
   private var introSection: some View {
     Section {
       Text(
-        "Kettu copies these into its own library on \(host.displayName) so all your agents can share them. Original agent files stay untouched."
+        "Tutti copies these into its own library on \(host.displayName) so all your agents can share them. Original agent files stay untouched."
       )
       .font(Typography.scaled(13.5, relativeTo: .footnote))
       .foregroundStyle(Palette.ink2)
@@ -264,10 +264,10 @@ struct MarketUnifiedImportSheet: View {
     }
 
     if importedCount > 0 && !failed {
-      model.show(String(localized: "Imported ^[\(importedCount) item](inflect: true) into Kettu."))
+      model.show(String(counted: "Imported ^[\(importedCount) item](inflect: true) into Tutti."))
       dismiss()
     } else if importedCount > 0 {
-      model.show(String(localized: "Imported ^[\(importedCount) item](inflect: true)."))
+      model.show(String(counted: "Imported ^[\(importedCount) item](inflect: true)."))
     }
   }
 

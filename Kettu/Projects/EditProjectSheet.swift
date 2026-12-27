@@ -95,6 +95,7 @@ struct EditProjectSheet: View {
         .padding(.bottom, 28)
       }
       .background(Palette.desk.ignoresSafeArea())
+      .kettuScrollEdgeSoftTop()
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
@@ -119,6 +120,7 @@ struct EditProjectSheet: View {
             .font(.caption)
             .foregroundStyle(Palette.ink3)
           }
+          .modifier(TitleGround(color: Palette.desk))
         }
         ToolbarItem(placement: .confirmationAction) {
           Button(action: save) {
@@ -532,7 +534,7 @@ struct EditProjectSheet: View {
     let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
     let namePatch: FieldPatch<String?> = .set(trimmed.isEmpty ? nil : trimmed)
     let foldersPatch: FieldPatch<[String]> = .set(draftFolders)
-    let iconPatch: FieldPatch<ProjectIcon?> = .set(draftIcon)
+    let iconPatch = ProjectIcon.iconPatch(initial: project.icon, draft: draftIcon)
     let ignoredChanged = draftIgnored != initialIgnored
     let ignoredPatch: FieldPatch<[String]> =
       (ignoredChanged || !draftIgnored.isEmpty) ? .set(draftIgnored) : .unchanged

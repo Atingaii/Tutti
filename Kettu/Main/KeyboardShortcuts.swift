@@ -5,8 +5,6 @@ extension Notification.Name {
   static let kettuFocusComposer = Notification.Name("ai.kettu.shortcut.focusComposer")
   /// Toggles Find in session (`⌘F`).
   static let kettuToggleFind = Notification.Name("ai.kettu.shortcut.toggleFind")
-  /// Stops the active running session (`esc`).
-  static let kettuStopSession = Notification.Name("ai.kettu.shortcut.stopSession")
   /// Toggles Side chat (`⌘J`).
   static let kettuToggleSideChat = Notification.Name("ai.kettu.shortcut.toggleSideChat")
   /// Toggles the Terminal panel (`⌃\``).
@@ -36,7 +34,6 @@ struct KeyboardShortcutHandlers {
   var nextSession: () -> Void
   var toggleTerminal: () -> Void
   var newTerminal: () -> Void
-  var answerRequest: (Int) -> Void
 }
 
 /// Registers iPadOS/iOS hardware keyboard shortcuts matching Kettu desktop's subset (`g14-tablet-keys`).
@@ -142,7 +139,6 @@ struct KeyboardShortcutsOverlay: View {
   private let sessions: [Entry] = [
     Entry(keys: ["⇧", "⌘", "["], label: "Previous session"),
     Entry(keys: ["⇧", "⌘", "]"], label: "Next session"),
-    Entry(keys: ["1–9"], label: "Answer a request"),
     Entry(keys: ["esc"], label: "Stop active session"),
     Entry(keys: ["⌘", "F"], label: "Find in session"),
     Entry(keys: ["⇧", "⌘", "J"], label: "Jump to message"),
@@ -191,7 +187,7 @@ struct KeyboardShortcutsOverlay: View {
         }
       }
       .background(Palette.desk)
-      .navigationTitle("Keyboard shortcuts")
+      .kettuNavigationTitle(Text("Keyboard shortcuts"), ground: Palette.desk)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

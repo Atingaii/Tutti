@@ -29,7 +29,7 @@ struct Breathing: ViewModifier {
   }
 }
 
-/// 导航栏下方居中贴合内容的原生液态玻璃计划胶囊（P1）：按步骤文字自然撑宽避免通栏大空白，
+/// Bot 对话头像下方居中贴合内容的原生液态玻璃计划胶囊（会话的计划在标题第二行，见 `PlanTitleLine`）：按步骤文字自然撑宽避免通栏大空白，
 /// 轻点在胶囊正下方以系统原生 Popover 展开完整步骤清单，保持胶囊原位可见。
 struct PlanStrip: View {
   let plan: PlanEntry
@@ -37,6 +37,20 @@ struct PlanStrip: View {
   var popoverWidth: CGFloat = 326
   @Binding var open: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorScheme) private var colorScheme
+
+  /// Restrained frosted surface backing integrated with the glass capsule so scrolled thread prose
+  /// underneath never ghosts through the plan title in either Light or Dark appearance.
+  private var capsuleSurface: Color {
+    colorScheme == .dark
+      ? Color(red: 0x1E / 255, green: 0x1E / 255, blue: 0x22 / 255).opacity(0.80)
+      : Color.white.opacity(0.82)
+  }
+
+  /// Crisp 0.5pt hairline border separating the floating pill cleanly from underlying text.
+  private var capsuleBorder: Color {
+    colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.09)
+  }
 
   var body: some View {
     let current = plan.currentIndex.map { plan.items[$0] } ?? plan.items.last
@@ -70,6 +84,8 @@ struct PlanStrip: View {
       .padding(.leading, 10)
       .padding(.trailing, 11)
       .frame(height: 34)
+      .background(capsuleSurface, in: Capsule())
+      .overlay(Capsule().strokeBorder(capsuleBorder, lineWidth: 0.5))
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
@@ -81,6 +97,54 @@ struct PlanStrip: View {
     }
     .padding(.horizontal, 16)
     .animation(.easeOut(duration: 0.2), value: plan.currentIndex)
+    .accessibilityLabel(
+      Text("Plan, step \(plan.stepNumber) of \(plan.items.count), \(current?.content ?? "")")
+    )
+    .accessibilityHint(open ? Text("Hides the plan") : Text("Shows the whole plan"))
+  }
+}
+
+/// The plan as the line under a session's title, in place of its branch: the ring, how far it is and
+/// the current step. A tap shows the whole list below it.
+struct PlanTitleLine: View {
+  let plan: PlanEntry
+  let phase: PlanPhase
+  var popoverWidth: CGFloat = 326
+  @Binding var open: Bool
+  @ScaledMetric(relativeTo: .caption) private var ring: CGFloat = 12
+
+  /// How far above the title, and below this line, a tap still counts: both are low.
+  static let reach: CGFloat = 5
+  /// Holds this line's place under a title.
+  static var room: some View { Text(verbatim: " ").font(.caption).accessibilityHidden(true) }
+
+  var body: some View {
+    let current = plan.currentIndex.map { plan.items[$0] } ?? plan.items.last
+    Button {
+      open.toggle()
+    } label: {
+      HStack(spacing: 5) {
+        PlanProgressRing(items: plan.items, phase: phase, size: ring)
+        Text(verbatim: "\(plan.stepNumber)/\(plan.items.count)").monospacedDigit().fixedSize()
+        if let current {
+          Text(verbatim: "·").opacity(0.5)
+          Text(current.content).lineLimit(1).contentTransition(.opacity)
+        }
+      }
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, 8)
+      .padding(.bottom, Self.reach)
+      .contentShape(Rectangle())
+      .padding(.horizontal, -8)
+    }
+    .buttonStyle(.plain)
+    .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+      PlanListPopover(plan: plan, phase: phase, width: popoverWidth)
+        .presentationCompactAdaptation(.popover)
+    }
+    .animation(.easeOut(duration: 0.2), value: plan.currentIndex)
+    .onDisappear { open = false }
     .accessibilityLabel(
       Text("Plan, step \(plan.stepNumber) of \(plan.items.count), \(current?.content ?? "")")
     )

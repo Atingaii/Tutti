@@ -312,6 +312,7 @@ private struct GenUiTabsView: View {
 private struct GenUiSectionView: View {
   let node: GenUiSectionNode
   let ctx: GenUiRenderContext
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open: Bool
 
   init(node: GenUiSectionNode, ctx: GenUiRenderContext) {
@@ -324,7 +325,7 @@ private struct GenUiSectionView: View {
     VStack(alignment: .leading, spacing: 8) {
       if node.collapsible == true {
         Button {
-          withAnimation(.snappy(duration: 0.22)) { open.toggle() }
+          openInPlace { open.toggle() }
         } label: {
           HStack(spacing: 8) {
             heading

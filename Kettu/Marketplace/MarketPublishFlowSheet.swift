@@ -72,7 +72,7 @@ struct MarketPublishFlowSheet: View {
           SheetCloseButton()
         }
         ToolbarItem(placement: .principal) {
-          stepHeader
+          stepHeader.modifier(TitleGround(color: Palette.desk))
         }
       }
       .sheet(isPresented: $showingFolderBrowser) {
@@ -587,7 +587,7 @@ struct MarketPublishFlowSheet: View {
     let details = problems.map { p in p.path.map { "\($0): \(p.message)" } ?? p.message }.joined(separator: "; ")
     let prompt =
       details.isEmpty
-      ? String(localized: "Fix the publishing issues in \(name) so it passes Kettu Marketplace checks.")
+      ? String(localized: "Fix the publishing issues in \(name) so it passes Tutti Marketplace checks.")
       : String(localized: "Fix these publishing check issues in \(name): \(details)")
     dismiss()
     model.askToPublish(app, prompt: prompt, folder: selectedPath)

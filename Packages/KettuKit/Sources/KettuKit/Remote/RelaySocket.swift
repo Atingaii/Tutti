@@ -498,9 +498,11 @@ private final class SocketEvents: Sendable {
 }
 
 private final class SocketDelegate: NSObject, URLSessionWebSocketDelegate, Sendable {
-  func urlSession(_ session: URLSession, task: URLSessionTask,
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+    completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
     completionHandler(nil)
   }
 

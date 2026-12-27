@@ -515,6 +515,8 @@ struct BotOrigamiFigureView: View {
   var unread: Bool = false
   /// 安静模式（如多宫格选择器或纯静态徽章），仅渲染准确姿态与表情而不持续循环动画。
   var quiet: Bool = false
+  /// Fills the square behind a working figure; off for a figure cut out to stand on another ground.
+  var glows = true
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// 任务刚完成时触发一次短暂庆祝动效的起始时间；为 nil 表示未处于 done 庆祝期。
@@ -584,7 +586,8 @@ struct BotOrigamiFigureView: View {
         small: small,
         showSleepMarks: showSleepMarks,
         elapsed: elapsed,
-        animate: active
+        animate: active,
+        glows: glows
       )
     }
     .allowsHitTesting(false)
@@ -724,6 +727,7 @@ private struct BotOrigamiCanvas: View {
   let showSleepMarks: Bool
   let elapsed: TimeInterval
   let animate: Bool
+  var glows = true
 
   var body: some View {
     let figure = BotOrigamiFigure.figure(for: preset)
@@ -741,7 +745,7 @@ private struct BotOrigamiCanvas: View {
       guard tile > 0 else { return }
 
       // 1. 工作状态背景暖晕（对齐 .kbf__glow）
-      if frame.glowOpacity > 0.001 {
+      if glows, frame.glowOpacity > 0.001 {
         var glowCtx = context
         glowCtx.opacity = frame.glowOpacity
         glowCtx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(colors.paper)))

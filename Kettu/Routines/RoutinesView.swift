@@ -1,270 +1,153 @@
 import KettuKit
 import SwiftUI
 
-/// Where the Routines tab goes: a host's routine, or New routine, filled in from an example.
-enum RoutineRoute: Hashable, Identifiable {
-  case routine(hostId: String, routineId: String)
-  case new(RoutineExample?)
-
-  var id: String {
-    switch self {
-    case .routine(let hostId, let routineId): "\(hostId)/\(routineId)"
-    case .new(let example): "new/\(example?.id ?? "")"
-    }
-  }
-}
-
-/// The tabs' own top bar on the tab's root, with New routine (`+`) and Search on the right; a
-/// pushed page has its title and New routine in the navigation bar.
-private struct RoutinesBars: ViewModifier {
-  let tabRoot: Bool
-  /// The tab's root on iPad, which puts the account in its bar.
-  let regularRoot: Bool
-  let canAdd: Bool
-  let add: () -> Void
-  @Environment(AppModel.self) private var app
-  @Environment(\.splitSidebarDocked) private var splitSidebarDocked
-
-  func body(content: Content) -> some View {
-    if tabRoot {
-      content.tabTopBar(search: .app) {
-        if canAdd {
-          GlassButton(.plus, label: "New routine", action: add)
-        }
-      }
-    } else {
-      content
-        .navigationTitle(Text("Routines"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          if regularRoot { AccountToolbarItem() }
-          ToolbarItem(placement: .topBarTrailing) {
-            Button(action: add) {
-              Image(icon: .plus)
-            }
-            .accessibilityLabel("New routine")
-            .disabled(!canAdd)
-          }
-          if regularRoot && !splitSidebarDocked {
-            ToolbarItem(placement: .topBarTrailing) {
-              Button {
-                app.open(.search)
-              } label: {
-                Image(icon: .search)
-              }
-              .accessibilityLabel("Search")
-            }
-          }
-        }
-    }
-  }
-}
-
-/// Every computer's routines: how many are on and which runs next, Home's card for the runs that
-/// wait for the user, then On and Off, each by computer; with none yet, what a routine is and
-/// examples to start from. An offline computer's routines are read-only.
+/// The Routines tab: every routine on every computer as a card with its past runs, what waits or
+/// failed first and those that are off last. Pushed from a computer's page it shows that one's.
 struct RoutinesView: View {
-  /// One host's routines, from its page; nil for every host.
+  /// One computer's routines, from its page; nil for every computer.
   var hostId: String?
-  /// The Routines tab's root, which follows the tabs' computer filter.
+  /// The tab's root, under the tabs' own top bar.
   var root = false
-  @Environment(\.inSplitLayout) private var inSplitLayout
-  @Environment(\.splitSidebarDocked) private var splitSidebarDocked
   @Environment(AppModel.self) private var app
-  @State private var store = RoutinesStore()
-  @State private var asks = PendingAsks()
-  @State private var views = TaskViews()
-  /// The waiting run open on the card; the newest when nil.
-  @State private var openNeed: String?
-  @State private var route: RoutineRoute?
-  @State private var openSession: RoutineRunRef?
+  /// The computer the chips narrow the tab to.
+  @State private var only: String?
   @State private var deleting: (host: HostModel, routine: Routine)?
 
+  private struct Entry: Identifiable {
+    let host: HostModel
+    let routine: Routine
+    var id: String { "\(host.id)/\(routine.id)" }
+  }
+
+  private var store: RoutinesStore { app.requests.routines }
+
   private var hosts: [HostModel] {
-    let only = root ? app.hostFilter : hostId
-    return app.hosts.filter { host in only.map { host.id == $0 } ?? true }
+    guard let id = hostId ?? only, app.host(id) != nil else { return app.hosts }
+    return app.hosts.filter { $0.id == id }
   }
 
-  /// On compact screens the tab's root wears the tabs' own top bar, New routine in the search's place.
-  private var tabRoot: Bool { root && !inSplitLayout }
+  private var canAdd: Bool { hosts.contains { $0.state.isConnected } }
 
-  /// Which hosts are online, so the lists are read again as one connects.
-  private var states: String { app.hosts.map { "\($0.id)=\($0.state.isConnected)" }.joined(separator: ",") }
-
-  private var all: [(host: HostModel, routines: [Routine])] {
-    hosts.compactMap { host in store.lists[host.id]?.routines.map { (host, $0) } }
+  private func entries(on hosts: [HostModel]) -> [Entry] {
+    hosts.flatMap { host in (store.lists[host.id]?.routines ?? []).map { Entry(host: host, routine: $0) } }
+      .sorted { a, b in
+        let (x, y) = (rank(a), rank(b))
+        if x != y { return x < y }
+        let (s, t) = (a.routine.nextRunAt ?? .infinity, b.routine.nextRunAt ?? .infinity)
+        return s != t ? s < t : a.routine.name.localizedStandardCompare(b.routine.name) == .orderedAscending
+      }
   }
 
-  /// Every connected host's list is read and holds nothing.
-  private var empty: Bool {
-    let connected = hosts.filter { $0.state.isConnected }
-    return !connected.isEmpty && connected.allSatisfy { store.lists[$0.id]?.routines?.isEmpty == true }
-      && all.allSatisfy(\.routines.isEmpty)
-  }
-
-  private var canAdd: Bool { app.hosts.contains { $0.state.isConnected } }
-
-  private var waiting: [RoutineNeeds.Waiting] {
-    RoutineNeeds.waiting(all.flatMap { host, routines in routines.map { (host, $0) } })
+  /// What waits, what failed, what is at work, the rest by their next run, then those that are off.
+  private func rank(_ entry: Entry) -> Int {
+    switch entry.routine.activity {
+    case .waiting: return 0
+    case .off, .done: return 4
+    case .running, .starting, .queued: return 2
+    default: return entry.routine.lastRun?.status.isFailed == true ? 1 : 3
+    }
   }
 
   var body: some View {
-    let waiting = waiting
-    let needs = RoutineNeeds.items(waiting, asks: asks) { openSession = $0 }
+    let list = entries(on: hosts)
     ScrollView {
-      VStack(alignment: .leading, spacing: 0) {
-        if root && inSplitLayout && !splitSidebarDocked {
-          HostFilterChips().padding(.horizontal, 20).padding(.top, 8)
-        }
-        if empty {
-          RoutinesEmpty { route = .new($0) }
-        } else {
-          hello
-          if !needs.isEmpty {
-            NeedsYouCard(items: needs, openId: $openNeed, asks: asks, views: views)
+      LazyVStack(spacing: 0) {
+        if root {
+          TabTitle(Text("Routines")) {
+            if canAdd {
+              Button(action: { add(nil) }) {
+                TitlePill(Text(LocalizedStringResource("New routine button", defaultValue: "New")), icon: .plus)
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel("New routine")
+            }
           }
-          sections
+          chips
         }
+        if app.hosts.isEmpty {
+          DeskBlank(
+            icon: .routines, title: Text("Add a computer"),
+            text: Text("A routine runs on a computer: a prompt sent to an agent on a schedule.")
+          ) {
+            Button("Add a computer") { app.open(.addComputer) }.buttonStyle(.primary)
+          }
+        } else if list.isEmpty, hosts.contains(where: { store.lists[$0.id]?.routines != nil }) {
+          RoutinesEmpty(start: add)
+        } else {
+          ForEach(list) { card($0) }
+        }
+        notes(list)
       }
-      .padding(.bottom, 28)
+      .padding(.top, root ? 0 : 8)
+      .padding(.bottom, 24)
+      .frame(maxWidth: 760)
+      .frame(maxWidth: .infinity)
     }
-    .listGround()
-    .modifier(
-      RoutinesBars(
-        tabRoot: tabRoot, regularRoot: root && inSplitLayout, canAdd: canAdd
-      ) { route = .new(nil) }
-    )
-    .navigationDestination(item: $route) { route in
-      switch route {
-      case .routine(let hostId, let routineId):
-        if let host = app.host(hostId) {
-          RoutinePage(store: store, host: host, routineId: routineId) { self.route = nil }
-        }
-      case .new(let example):
-        NewRoutinePage(store: store, example: example, hostId: root ? app.hostFilter : hostId) { hostId, routineId in
-          self.route = .routine(hostId: hostId, routineId: routineId)
-        }
-      }
-    }
-    .navigationDestination(item: $openSession) { ref in
-      if let host = app.host(ref.hostId) { RoutineRunScreen(ref: ref, host: host) }
-    }
-    .task(id: states) {
-      await withTaskGroup(of: Void.self) { group in
-        for host in hosts where host.state.isConnected {
-          group.addTask { await store.load(host) }
-          group.addTask { await store.follow(host) }
-        }
-      }
-    }
-    .task(id: asks.key(RoutineNeeds.sources(waiting))) {
-      await asks.refresh(RoutineNeeds.sources(waiting))
+    .deskGround()
+    .modifier(RoutinesBar(root: root, host: hostId.flatMap(app.host), add: canAdd ? { add(nil) } : nil))
+    .refreshable {
+      for host in hosts where host.state.isConnected { await store.load(host) }
     }
     .deleteRoutineAlert($deleting, store: store)
-    .alert(
-      "Something went wrong",
-      isPresented: Binding(get: { store.actionError != nil }, set: { _ in store.actionError = nil })
-    ) {
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text(store.actionError ?? "")
-    }
+    .routineFailure(store)
   }
 
-  // MARK: How things stand
+  private func add(_ example: RoutineExample?) {
+    app.open(.newRoutine(hostId: hostId ?? only, example: example))
+  }
 
-  /// How many routines are on, and which one runs next and when.
-  private var hello: some View {
-    let routines = all.flatMap(\.routines)
-    let on = Routine.on(routines)
-    let reading = all.isEmpty && hosts.contains { $0.state.isConnected }
-    return TabHello(
-      title: reading ? Text("Routines") : on.isEmpty ? Text("No routines on") : Text("\(on.count) routines on")
-    ) {
-      if reading {
-        HStack(spacing: 7) {
-          ProgressView().controlSize(.small)
-          Text("Reading the routines…")
-        }
-      } else if let next = Routine.next(on), let at = next.nextRunAt {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-          HStack(spacing: 5) {
-            Text("Next:").layoutPriority(1)
-            Text(verbatim: next.name).fontWeight(.medium).foregroundStyle(Palette.ink)
-            Text(verbatim: RoutineFormat.at(at, now: context.date)).layoutPriority(1)
+  // MARK: The computers
+
+  /// All, then each computer that has routines, where there is more than one.
+  @ViewBuilder private var chips: some View {
+    let having = app.hosts.filter { store.lists[$0.id]?.routines?.isEmpty == false }
+    if having.count > 1 {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          let all = having.reduce(0) { $0 + (store.lists[$1.id]?.routines?.count ?? 0) }
+          FilterChip(title: Text("All \(all)"), on: only == nil) { only = nil }
+          ForEach(having) { host in
+            RoutineHostChip(host: host, on: only == host.id) { only = only == host.id ? nil : host.id }
           }
-          .accessibilityElement(children: .combine)
         }
+        .padding(.horizontal, 16)
       }
-    }
-    .padding(.top, 6)
-  }
-
-  // MARK: On and Off
-
-  @ViewBuilder private var sections: some View {
-    let on = all.map { ($0.host, Routine.on($0.routines)) }.filter { !$0.1.isEmpty }
-    let off = all.map { ($0.host, Routine.off($0.routines)) }.filter { !$0.1.isEmpty }
-    ForEach(on, id: \.0.id) { host, routines in
-      SectionTitle(text: Text("On"), count: routines.count) { ComputerTitle(host: host) }
-      rows(host, routines)
-    }
-    ForEach(off, id: \.0.id) { host, routines in
-      SectionTitle(text: Text("Off"), count: routines.count) { ComputerTitle(host: host) }
-      rows(host, routines)
-    }
-    let unread = hosts.filter { store.lists[$0.id]?.routines == nil }
-    if !unread.isEmpty {
-      VStack(alignment: .leading, spacing: 8) {
-        ForEach(unread) { host in unreadLine(host) }
-      }
-      .padding(.horizontal, 20)
-      .padding(.top, 18)
-    }
-    Text(
-      "Routines run on your computers while Tutti is open there. A routine pauses when its agent is within 10% of a plan limit."
-    )
-    .font(Typography.scaled(13, relativeTo: .footnote))
-    .foregroundStyle(Palette.ink3)
-    .lineSpacing(2)
-    .fixedSize(horizontal: false, vertical: true)
-    .padding(.horizontal, 20)
-    .padding(.top, 10)
-  }
-
-  private func rows(_ host: HostModel, _ routines: [Routine]) -> some View {
-    let readOnly = !host.state.isConnected
-    return ForEach(routines) { routine in
-      Button {
-        route = .routine(hostId: host.id, routineId: routine.id)
-      } label: {
-        RoutineRow(
-          routine: routine, readOnly: readOnly,
-          toggle: { store.update(host, routine.id, [.enabled($0)]) },
-          openRun: openRun(host, routine)
-        )
-      }
-      .buttonStyle(RowPressStyle())
-      .contextMenu { menu(host, routine, readOnly: readOnly) }
-      .accessibilityHint(Text("Opens the routine"))
+      .padding(.top, 4)
+      .padding(.bottom, 12)
+      .sensoryFeedback(.selection, trigger: only)
     }
   }
 
-  /// Opens a waiting run's session, from its row.
-  private func openRun(_ host: HostModel, _ routine: Routine) -> (() -> Void)? {
-    guard case .waiting = routine.rowStatus, let run = routine.activeRun, let sessionId = run.sessionId else {
-      return nil
+  // MARK: A routine
+
+  private func card(_ entry: Entry) -> some View {
+    let (host, routine) = (entry.host, entry.routine)
+    let live = host.state.isConnected
+    return Button {
+      app.open(.routine(hostId: host.id, routineId: routine.id))
+    } label: {
+      RoutineCard(
+        host: host, routine: routine, runs: store.history(host.id, routine),
+        ask: routine.activeRun?.status == .waiting
+          ? routine.activeRun?.sessionId.flatMap { app.requests.asks.ask(host, $0) } : nil)
     }
-    return { openSession = RoutineRunRef(host: host, routine: routine, run: run, sessionId: sessionId) }
+    .buttonStyle(CardPressStyle())
+    .opacity(live ? 1 : 0.55)
+    .padding(.horizontal, 16)
+    .padding(.bottom, 12)
+    .contextMenu { menu(host, routine, live: live) }
+    .task(id: live) {
+      if live { await store.loadRuns(host, routine.id) }
+    }
   }
 
-  @ViewBuilder private func menu(_ host: HostModel, _ routine: Routine, readOnly: Bool) -> some View {
+  @ViewBuilder private func menu(_ host: HostModel, _ routine: Routine, live: Bool) -> some View {
     Button {
       store.runNow(host, routine)
     } label: {
       Label("Run now", image: .play)
     }
-    .disabled(readOnly || routine.activeRun != nil)
+    .disabled(!live || routine.activeRun != nil)
     Button {
       store.update(host, routine.id, [.enabled(!routine.enabled)])
     } label: {
@@ -274,13 +157,13 @@ struct RoutinesView: View {
         Image(icon: .power)
       }
     }
-    .disabled(readOnly)
+    .disabled(!live)
     Button {
       store.duplicate(host, routine)
     } label: {
       Label("Duplicate", image: .copy)
     }
-    .disabled(readOnly)
+    .disabled(!live)
     Divider()
     Button(role: .destructive) {
       deleting = (host, routine)
@@ -288,44 +171,89 @@ struct RoutinesView: View {
       Label("Delete…", image: .trash)
     }
     .destructiveMenuIcon()
-    .disabled(readOnly)
+    .disabled(!live)
   }
 
-  /// A host whose routines have not been read: reading, failed, or offline with nothing kept.
-  private func unreadLine(_ host: HostModel) -> some View {
-    HStack(spacing: 6) {
-      HostIcon(host.info, size: 13, relativeTo: .footnote).foregroundStyle(Palette.ink3)
-      Group {
-        if let error = store.lists[host.id]?.error {
-          Text("\(host.displayName): the routines could not be read: \(error)")
-        } else if host.state.isConnected {
-          Text("Reading the routines on \(host.displayName)…")
-        } else {
-          Text("\(host.displayName) is offline; its routines show when it is back.")
-        }
-      }
-      .fixedSize(horizontal: false, vertical: true)
-      if host.state.isConnected && store.lists[host.id]?.error == nil {
-        ProgressView().controlSize(.mini)
+  // MARK: Under the cards
+
+  @ViewBuilder private func notes(_ list: [Entry]) -> some View {
+    if !list.isEmpty {
+      DeskNote(Text("Green finished, red failed, gray skipped, orange waits for you. The empty one is next."))
+        .padding(.top, -6)
+    }
+    ForEach(hosts.filter { store.lists[$0.id]?.routines == nil }) { host in
+      if !host.state.isConnected {
+        DeskNote(Text("\(host.displayName) is offline. Its routines show once it is back."))
+      } else if let error = store.lists[host.id]?.error {
+        DeskNote(Text("Couldn’t read the routines on \(host.displayName): \(error)"))
+      } else {
+        DeskCard { DeskLoadingRow() }.padding(.top, 8)
       }
     }
-    .font(Typography.scaled(14, relativeTo: .subheadline))
-    .foregroundStyle(Palette.ink3)
   }
 }
 
-/// A computer at the end of a section's title (`.sec .end`): its system's logo and name.
-private struct ComputerTitle: View {
+/// The tab's own top bar, or a pushed page's title with New routine at the right.
+private struct RoutinesBar: ViewModifier {
+  let root: Bool
+  let host: HostModel?
+  let add: (() -> Void)?
+
+  func body(content: Content) -> some View {
+    if root {
+      content.tabTopBar(ground: Palette.desk)
+    } else {
+      content
+        .kettuNavigationTitle(
+          Text("Routines"), subtitle: host.map { Text(verbatim: $0.displayName) }, ground: Palette.desk
+        )
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          if let add {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button(action: add) { Image(icon: .plus) }.accessibilityLabel("New routine")
+            }
+          }
+        }
+    }
+  }
+}
+
+/// A computer's chip, with its system's mark.
+private struct RoutineHostChip: View {
   let host: HostModel
+  let on: Bool
+  let action: () -> Void
 
   var body: some View {
-    HStack(spacing: 4) {
-      HostIcon(host.info, size: 12, relativeTo: .footnote)
-      Text(verbatim: host.displayName).lineLimit(1)
+    Button(action: action) {
+      HStack(spacing: 6) {
+        HostIcon(host.info, size: 14, relativeTo: .subheadline)
+        Text(verbatim: host.displayName).lineLimit(1)
+      }
+      .font(Typography.scaled(14, .medium, relativeTo: .subheadline))
+      .foregroundStyle(on ? Palette.onFill : Palette.ink2)
+      .padding(.horizontal, 12)
+      .frame(minHeight: 32)
+      .background(on ? Palette.inkFill : Palette.subtle, in: Capsule())
+      .contentShape(Capsule())
     }
-    .fontWeight(.regular)
-    .opacity(host.state.isConnected ? 1 : 0.6)
-    .accessibilityElement(children: .combine)
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(on ? .isSelected : [])
+  }
+}
+
+extension View {
+  /// Says why a change to a routine did not go through.
+  func routineFailure(_ store: RoutinesStore) -> some View {
+    alert(
+      "Something went wrong",
+      isPresented: Binding(get: { store.actionError != nil }, set: { _ in store.actionError = nil })
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(store.actionError ?? "")
+    }
   }
 }
 
@@ -415,6 +343,38 @@ final class RoutinesStore {
 
   var lists: [String: HostRoutines] = [:]
   var actionError: String?
+  /// Each routine's latest runs as read, newest first, by host and routine.
+  private(set) var runs: [String: RunPage] = [:]
+
+  /// A routine's runs, newest first: what its list says until they are read.
+  func history(_ hostId: String, _ routine: Routine) -> [RoutineRun] {
+    runs["\(hostId)/\(routine.id)"]?.runs ?? [routine.activeRun, routine.lastRun].compactMap(\.self)
+  }
+
+  func older(_ hostId: String, _ routineId: String) -> Double? { runs["\(hostId)/\(routineId)"]?.older }
+
+  /// Reads a routine's latest runs, keeping the earlier ones already read.
+  func loadRuns(_ host: HostModel, _ routineId: String) async {
+    guard let page = try? await host.client.runs(routineId) else { return }
+    let key = "\(host.id)/\(routineId)"
+    let fresh = Set(page.runs.map(\.id))
+    let tail = runs[key]?.runs.filter { !fresh.contains($0.id) } ?? []
+    let reaches = tail.isEmpty || page.older == nil
+    runs[key] = RunPage(runs: page.runs + (reaches ? [] : tail), older: reaches ? page.older : runs[key]?.older)
+  }
+
+  func loadEarlierRuns(_ host: HostModel, _ routineId: String) async {
+    let key = "\(host.id)/\(routineId)"
+    guard let known = runs[key], let cursor = known.older else { return }
+    do {
+      let page = try await host.client.runs(routineId, before: cursor)
+      let seen = Set(known.runs.map(\.id))
+      let more = page.runs.filter { !seen.contains($0.id) }
+      runs[key] = RunPage(runs: known.runs + more, older: more.isEmpty ? nil : page.older)
+    } catch {
+      actionError = host.words(for: error)
+    }
+  }
 
   func routine(_ hostId: String, _ id: String) -> Routine? {
     lists[hostId]?.routines?.first { $0.id == id }
@@ -458,6 +418,15 @@ final class RoutinesStore {
 
   /// A run's change, into its routine's active and last run.
   private func record(_ hostId: String, _ run: RoutineRun) {
+    let key = "\(hostId)/\(run.routineId)"
+    if var known = runs[key] {
+      if let at = known.runs.firstIndex(where: { $0.id == run.id }) {
+        known.runs[at] = run
+      } else {
+        known.runs.insert(run, at: 0)
+      }
+      runs[key] = known
+    }
     guard var routine = routine(hostId, run.routineId) else { return }
     if run.status.isActive {
       routine.activeRun = run

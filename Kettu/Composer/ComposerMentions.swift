@@ -6,22 +6,30 @@ struct MentionQuery: Equatable {
   let start: Int
   let query: String
 
-  // A full-width at sign is what some input methods type for `@`.
-  private static let signs: Set<Character> = ["@", "\u{FF20}"]
+  /// Maximum backward scan distance when checking for an active `@` mention so huge single-line
+  /// pastes without whitespace never scan tens of thousands of characters per keystroke.
+  private static let maxScanUnits = 512
 
   /// The mention at the caret, when its word starts with `@`.
   static func at(_ text: String, caret: Int) -> MentionQuery? {
     let string = text as NSString
-    guard caret <= string.length else { return nil }
+    guard caret > 0, caret <= string.length else { return nil }
+    let whitespace = CharacterSet.whitespacesAndNewlines
+    let floorIndex = max(0, caret - maxScanUnits)
     var start = caret
-    while start > 0 {
-      let previous = string.substring(with: NSRange(location: start - 1, length: 1))
-      if previous.rangeOfCharacter(from: .whitespacesAndNewlines) != nil { break }
+    while start > floorIndex {
+      let codeUnit = string.character(at: start - 1)
+      if let scalar = UnicodeScalar(codeUnit), whitespace.contains(scalar) { break }
       start -= 1
     }
-    guard start < caret, let first = string.substring(with: NSRange(location: start, length: 1)).first,
-      signs.contains(first)
-    else { return nil }
+    guard start < caret else { return nil }
+    let firstUnit = string.character(at: start)
+    guard firstUnit == 0x40 || firstUnit == 0xFF20 else { return nil }
+    // Ensure the `@` stands at start of text or after whitespace (not mid-token past `floorIndex`).
+    if start > 0 {
+      let prevUnit = string.character(at: start - 1)
+      guard let prevScalar = UnicodeScalar(prevUnit), whitespace.contains(prevScalar) else { return nil }
+    }
     return MentionQuery(
       start: start, query: string.substring(with: NSRange(location: start + 1, length: caret - start - 1)))
   }
@@ -46,10 +54,13 @@ struct MentionQuery: Equatable {
   }
 }
 
-/// The mention list over the composer while an `@` word is typed: the files the session used
-/// first, then the project's files and folders, the session's browser tabs, terminals and devices,
-/// and any plugin offers.
+/// The mention list over the composer while an `@` word is typed: other sessions and Bots, the files
+/// the session used and the project's, its browser tabs, terminals and devices, and what plugins
+/// offer.
 struct MentionList: View {
+  /// The session being written to, whose computer has the sessions and Bots; none while starting one.
+  var model: SessionModel?
+  var query = ""
   let rows: [MentionRow]
   let loading: Bool
   /// The session's open desktop browser tabs that match, under the files.
@@ -59,26 +70,75 @@ struct MentionList: View {
   /// What the plugins' `@` sources found, a group each, under the rest.
   var plugins: [PluginMentionGroup] = []
   let pick: (MentionRow) -> Void
+  /// Puts a word that says it all in the text, such as a session's or a Bot's.
+  var write: (String) -> Void = { _ in }
   var pickBrowserTab: (SessionBrowserTab) -> Void = { _ in }
   var pickResource: (SessionResource) -> Void = { _ in }
   var pickPlugin: (PluginMentionGroup, PluginMentionItem) -> Void = { _, _ in }
 
   var body: some View {
+    let sessions = model?.sessionsToMention(query) ?? []
+    let bots = model?.botsToMention(query) ?? []
     let hasMatches =
-      !rows.isEmpty || !browserTabs.isEmpty || !resources.isEmpty
+      !sessions.isEmpty || !bots.isEmpty || !rows.isEmpty || !browserTabs.isEmpty || !resources.isEmpty
       || plugins.contains { !$0.items.isEmpty }
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        if !hasMatches || (rows.isEmpty && loading) {
+        if !hasMatches {
           Group {
             if loading {
               ProgressView().frame(maxWidth: .infinity)
             } else {
-              Text("No file matches").foregroundStyle(.secondary)
+              Text("Nothing matches").foregroundStyle(Palette.ink3)
             }
           }
           .font(.subheadline)
           .padding(12)
+        }
+        if !sessions.isEmpty { heading(Text("Sessions")) }
+        ForEach(sessions) { summary in
+          Button {
+            write(String(SessionMentionDraft.token(summary.id).dropFirst()))
+          } label: {
+            HStack(spacing: 10) {
+              AgentMark(summary.agentId, size: 18).frame(width: 20)
+              VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: summary.shownTitle).font(Typography.scaled(16, relativeTo: .callout))
+                  .foregroundStyle(Palette.ink)
+                Text(verbatim: model?.mentionNote(summary) ?? "").font(Typography.scaled(12.5, relativeTo: .caption))
+                  .foregroundStyle(Palette.ink3)
+              }
+              .lineLimit(1)
+              Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(MenuCardRowStyle())
+        }
+        if !bots.isEmpty { heading(Text("Bots")) }
+        ForEach(bots) { bot in
+          Button {
+            write(bot.handle)
+          } label: {
+            HStack(spacing: 10) {
+              BotAvatarView(
+                avatar: bot.avatar, size: 22, status: nil, host: model?.host, botId: bot.id, fallbackName: bot.name,
+                ground: Palette.card
+              )
+              .frame(width: 22)
+              Text(verbatim: bot.name).font(Typography.scaled(16, relativeTo: .callout)).foregroundStyle(Palette.ink)
+              Spacer(minLength: 8)
+              Text(verbatim: "@\(bot.handle)").font(Typography.scaled(14, relativeTo: .subheadline))
+                .foregroundStyle(Palette.ink3)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(MenuCardRowStyle())
         }
         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
           if index == 0, row.used { heading(Text("Used in this session")) }
@@ -86,7 +146,7 @@ struct MentionList: View {
           Button {
             pick(row)
           } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: 10) {
               Group {
                 if row.folder {
                   Image(icon: .folder).font(Typography.icon(15.5)).foregroundStyle(Palette.folder)
@@ -94,18 +154,20 @@ struct MentionList: View {
                   FileMark(name: FilePath.name(row.path))
                 }
               }
-              .frame(width: 18)
-              Text(verbatim: FilePath.name(row.path)).font(.system(size: 15)).foregroundStyle(Palette.ink)
-                .lineLimit(1).layoutPriority(1)
+              .frame(width: 20)
+              Text(verbatim: FilePath.name(row.path)).font(Typography.scaled(16, relativeTo: .callout)).foregroundStyle(
+                Palette.ink
+              )
+              .lineLimit(1).layoutPriority(1)
               Spacer(minLength: 6)
               let folder = FilePath.folder(row.path)
               if !folder.isEmpty {
-                Text(verbatim: folder + "/").font(.system(size: 12.5)).foregroundStyle(.tertiary)
+                Text(verbatim: folder).font(Typography.mono(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3)
                   .lineLimit(1).truncationMode(.head)
               }
             }
             .padding(.horizontal, 10)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
           }
           .buttonStyle(MenuCardRowStyle())
@@ -133,7 +195,7 @@ struct MentionList: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, tab.subtitle == nil ? 0 : 4)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
           }
           .buttonStyle(MenuCardRowStyle())
@@ -163,30 +225,27 @@ struct MentionList: View {
               .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.horizontal, 10)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
           }
           .buttonStyle(MenuCardRowStyle())
         }
         PluginMentionSection(groups: plugins, pick: pickPlugin)
       }
-      .padding(4)
+      .padding(6)
     }
     .scrollBounceBehavior(.basedOnSize)
-    .frame(maxHeight: 280)
+    .frame(maxHeight: 300)
     .fixedSize(horizontal: false, vertical: true)
-    .background {
-      // 将阴影绑定到纯色圆角背景 Shape，避免对动态滚动列表计算 alpha 离屏阴影。
-      RoundedRectangle(cornerRadius: 18, style: .continuous)
-        .fill(Palette.card)
-        .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
-    }
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    .background(Palette.raised.opacity(0.72), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    .kettuGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    .shadow(color: .black.opacity(0.12), radius: 20, y: 6)
   }
 
   private func heading(_ text: Text) -> some View {
-    text.font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
-      .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 2)
+    text.font(Typography.facts).foregroundStyle(Palette.ink3)
+      .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
   }
 
   private func resourceIcon(_ kind: SessionResource.Kind) -> ImageResource {
@@ -202,6 +261,65 @@ struct MentionList: View {
     if let subtitle = tab.subtitle { parts.append(subtitle) }
     if tab.active { parts.append(String(localized: "Active")) }
     return Text(verbatim: parts.joined(separator: ", "))
+  }
+}
+
+extension SessionModel {
+  /// The computer's other sessions a message here can name, those of this project first and the
+  /// latest before older ones. A Bot's chat names none: what it may read is its grants' to say.
+  func sessionsToMention(_ query: String) -> [SessionSummary] {
+    guard session?.origin != .botMain else { return [] }
+    let words = query.lowercased()
+    let project = projectPath
+    return host.summaries.values
+      .filter { other in
+        other.origin == .user && other.parentId == nil && other.archivedAt == nil && other.id != id
+          && (words.isEmpty || other.shownTitle.lowercased().contains(words))
+      }
+      .sorted { a, b in
+        let (mine, theirs) = (a.projectPath == project, b.projectPath == project)
+        return mine != theirs ? mine : a.updatedAt > b.updatedAt
+      }
+      .prefix(words.isEmpty ? 3 : 5).map(\.self)
+  }
+
+  /// The computer's Bots a message here can hand work to by their handle.
+  func botsToMention(_ query: String) -> [BotView] {
+    let words = query.lowercased()
+    return host.bots
+      .filter { bot in
+        !bot.paused && !bot.handle.isEmpty
+          && (words.isEmpty || bot.name.lowercased().contains(words) || bot.handle.lowercased().contains(words))
+      }
+      .prefix(words.isEmpty ? 2 : 4).map(\.self)
+  }
+
+  /// Where a session is and how it stands, under its title in the list.
+  func mentionNote(_ summary: SessionSummary) -> String {
+    let place = summary.scratch ? String(localized: "No project") : host.projectName(summary.projectPath)
+    if summary.status.isRunning { return "\(place) \u{00B7} \(String(localized: "Running"))" }
+    let at = Date(timeIntervalSince1970: summary.updatedAt / 1000)
+    let time =
+      Calendar.current.isDateInToday(at)
+      ? at.formatted(date: .omitted, time: .shortened)
+      : at.addingTimeInterval(host.clock.offset / 1000).formatted(.relative(presentation: .named))
+    return "\(place) \u{00B7} \(time)"
+  }
+}
+
+extension HostModel {
+  /// A draft as it goes, its session words written out for the agent.
+  func namingSessions(in text: String) -> String {
+    SessionMentionDraft.write(text) { id in
+      summary(id).map { found in
+        let project = found.scratch ? "" : found.projectPath
+        return (
+          SessionMention(
+            sessionId: id, projectPath: project, projectName: found.scratch ? "" : projectName(project),
+            title: found.shownTitle), found.status.rawValue
+        )
+      }
+    }
   }
 }
 
@@ -287,7 +405,7 @@ struct InputHistory: Equatable {
   /// What a message can bring back: its words, when the user sent it and it has some.
   static func text(of user: UserEntry) -> String? {
     guard user.from == nil, user.kettu != true, user.approval != true else { return nil }
-    let text = user.content.plainText
+    let text = SessionMentions.visibleText(user.content.plainText)
     return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
   }
 }

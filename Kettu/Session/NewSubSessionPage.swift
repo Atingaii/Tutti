@@ -9,7 +9,6 @@ struct NewSubSessionPage: View {
   let host: HostModel
   let parentId: String
   @Environment(AppModel.self) private var app
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage(ComposerPreferences.returnToSendKey) private var returnToSend = false
   @State private var prompt = ""
   @State private var agentId: String?
@@ -18,18 +17,14 @@ struct NewSubSessionPage: View {
   @State private var starting = false
   @State private var failure: String?
   @State private var focused = false
-  /// The mode or model menu open right at its button.
-  @State private var card: ComposerCard?
-  @State private var area: CGRect = .zero
-  @State private var controlTop: CGFloat = 0
-  @State private var safeTop: CGFloat?
+  @State private var choosingModel = false
   @State private var keyboard = KeyboardInsetObserver()
   @State private var drafts: DraftAttachments?
   @State private var choosingPhotos = false
   @State private var takingPhoto = false
   @State private var choosingFiles = false
-  @State private var details = SubSessionDetails()
 
+  private var details: SubSessionDetails { host.subSessionDetails }
   private var parent: SessionSummary? { host.summary(parentId) }
   private var agents: [AgentStatus] { host.agents.menuAgents }
   /// The agent picked, else the parent's, else the menu's first.
@@ -39,7 +34,7 @@ struct NewSubSessionPage: View {
     return agents.first?.id
   }
   private var options: [ConfigOption] {
-    host.agentOptions.first { $0.agentId == agent }?.startConfig(picks: values) ?? []
+    agent.map { host.startOptions(of: $0, picks: values, provider: effectiveProviderArg(for: $0)?.view) } ?? []
   }
   private var mode: ConfigOption? { options.first { $0.category == .mode } }
   private var connected: Bool { host.state.isConnected }
@@ -92,7 +87,6 @@ struct NewSubSessionPage: View {
     .background { KeyboardInsetAnchor(observer: keyboard).ignoresSafeArea() }
     .kettuNavigationTitle(Text("New sub-session"), subtitle: parent.map { Text("of \($0.shownTitle) (parent)") })
     .navigationBarTitleDisplayMode(.inline)
-    .measureMenuSafeTop($safeTop)
     .toolbarVisibility(.hidden, for: .tabBar)
     .alert(
       "Couldn't start the session", isPresented: Binding(get: { failure != nil }, set: { _ in failure = nil })
@@ -115,10 +109,6 @@ struct NewSubSessionPage: View {
     .onAppear {
       if drafts == nil { drafts = DraftAttachments(host: host) }
     }
-    .onChange(of: agent) {
-      values = [:]
-      draftProvider = nil
-    }
     .task(id: SubSessionDetails.key(host, all)) { await details.refresh(host, all) }
   }
 
@@ -136,7 +126,7 @@ struct NewSubSessionPage: View {
     .accessibilityElement(children: .combine)
   }
 
-  private func kind(_ summary: SessionSummary) -> Text? {
+  private func kind(_ summary: SessionSummary) -> [String] {
     host.subSessionKind(
       summary, detail: details[summary.id], parentEntries: host.session(parentId).thread?.entries, mode: false)
   }
@@ -151,17 +141,13 @@ struct NewSubSessionPage: View {
         }
         PlainTextEditor(
           placeholder: "What should it do?", text: $prompt, lines: 2...6, isFocused: $focused, style: .callout,
+          onPaste: { text in
+            (text as NSString).length > 10_000 && (drafts?.attachPastedText(text) ?? false)
+          },
           returnToSend: returnToSend, canSubmit: canStart, onSubmit: start
         )
         .padding(.horizontal, 8)
         controls
-          .onGeometryChange(for: CGFloat?.self) {
-            let frame = $0.frame(in: .named(ComposerCard.space))
-            return GeometrySafety.isValidRect(frame) ? frame.minY : nil
-          } action: { top in
-            guard let top, GeometrySafety.valueChangedMeaningfully(from: controlTop, to: top) else { return }
-            controlTop = top
-          }
       }
     } row: {
       HostIcon(host.info, size: 14, relativeTo: .footnote)
@@ -189,16 +175,8 @@ struct NewSubSessionPage: View {
         Text(verbatim: branch).lineLimit(1).truncationMode(.middle)
       }
     }
-    .coordinateSpace(.named(ComposerCard.space))
-    .onGeometryChange(for: CGRect.self) {
-      $0.frame(in: .global)
-    } action: { frame in
-      if GeometrySafety.rectChangedMeaningfully(from: area, to: frame) {
-        area = frame
-      }
-    }
-    .overlay(alignment: .bottom) { cardLayer }
-    .keyboardAway(while: card == .model, focused: $focused)
+    .typing($focused)
+    .keyboardAway(while: choosingModel, focused: $focused)
   }
 
   private var controls: some View {
@@ -207,52 +185,34 @@ struct NewSubSessionPage: View {
         attachments: drafts, commands: [], addCommand: { _ in }, choosePhotos: { choosingPhotos = true },
         takePhoto: { takingPhoto = true }, chooseFiles: { choosingFiles = true })
       if let mode {
-        Button {
-          toggle(.mode)
-        } label: {
-          ViewThatFits(in: .horizontal) {
-            ModeChipLabel(mode: mode)
-            ModeChipLabel(mode: mode, compact: true)
-          }
-        }
-        .buttonStyle(ComposerChipStyle(filled: true, open: card == .mode))
-        .layoutPriority(1)
-        .accessibilityLabel(Text("Mode, \(mode.valueName)"))
+        ModeButton(mode: mode) { ModeMenu.items(mode) { values[mode.id] = .string($0) } }
+          .layoutPriority(1)
       }
       Spacer(minLength: 0)
       if let agent {
         let activeProv = effectiveProviderArg(for: agent)?.view
-        let provName = activeProv.map { host.provider(id: $0.providerId)?.name ?? $0.providerId }
-        let provModel = activeProv.map { view in
-          AgentProviderRouting.displayModelName(
-            modelId: view.model,
-            modelName: host.provider(id: view.providerId)?.models.first { $0.id == view.model }?.name
-          )
-        }
-        let hideOfficial = activeProv == nil && host.isOfficialDisabled(for: agent)
+        let chip = ModelChipLabel(
+          host: host, agentId: agent, options: options, provider: activeProv, online: connected,
+          hideOfficialModel: activeProv == nil && host.isOfficialDisabled(for: agent))
         Button {
-          toggle(.model)
+          choosingModel = true
         } label: {
-          ModelChipLabel(
-            agentId: agent,
-            options: options,
-            fallback: host.agentName(agent),
-            online: connected,
-            providerName: provName,
-            modelOverride: provModel,
-            hideOfficialModel: hideOfficial
-          )
+          chip
         }
-        .buttonStyle(ComposerChipStyle(open: card == .model))
+        .buttonStyle(ComposerChipStyle(open: choosingModel))
+        .drawer(isPresented: $choosingModel) {
+          AgentPanel(
+            host: host, agentId: agent, options: options, activeProvider: activeProv,
+            set: { values[$0] = $1 }, pickProvider: { pickProvider($0, for: agent) },
+            choose: { picked, chosen, selection in
+              agentId = picked
+              values = chosen
+              draftProvider = nil
+              if let selection { pickProvider(selection, for: picked) }
+            })
+        }
         .layoutPriority(2)
-        .accessibilityLabel(
-          ComposerOptions.modelLabel(
-            options,
-            fallback: host.agentName(agent),
-            providerName: provName,
-            modelOverride: provModel,
-            hideOfficialModel: hideOfficial
-          ))
+        .accessibilityLabel(chip.words)
       }
       Button(action: start) {
         if starting {
@@ -267,95 +227,16 @@ struct NewSubSessionPage: View {
     }
   }
 
-  private func toggle(_ next: ComposerCard) {
-    withAnimation(cardAnimation(opening: card != next)) { card = card == next ? nil : next }
-  }
-
-  private func closeCard() {
-    withAnimation(cardAnimation(opening: false)) { card = nil }
-  }
-
-  private func cardAnimation(opening: Bool) -> Animation {
-    if reduceMotion { return .easeOut(duration: 0.15) }
-    return opening ? .spring(response: 0.3, dampingFraction: 0.82) : .easeOut(duration: 0.15)
-  }
-
-  /// The open menu over the page, right above its button, over a layer that closes it on a tap.
-  private var cardLayer: some View {
-    let bounds = GeometrySafety.overlayVerticalBounds(area: area, controlTop: controlTop)
-    let above = bounds.above
-    let bottom = bounds.bottom
-    let room = FloatingMenuLayout.maxHeightAbove(
-      anchorY: bounds.anchorY,
-      containerTop: safeTop
-    )
-    return ZStack(alignment: card == .mode ? .bottomLeading : .bottomTrailing) {
-      if card == .model {
-        ModelMenuScrim()
-          .frame(height: above)
-          .frame(maxHeight: .infinity, alignment: .top)
-          .transition(.opacity)
-      }
-      if card != nil {
-        Color.clear
-          .contentShape(Rectangle())
-          .onTapGesture(perform: closeCard)
-          .accessibilityHidden(true)
-      }
-      if card == .model, let agent {
-        let activeProv = effectiveProviderArg(for: agent)?.view
-        ModelMenu(
-          agentId: agent,
-          host: host,
-          options: options,
-          running: false,
-          set: { values[$0] = $1 },
-          activeProvider: activeProv,
-          baseProvider: activeProv,
-          hasTurns: false,
-          onPickProvider: { selection in
-            if let provider = selection.provider {
-              draftProvider = .provider(
-                SessionProviderView(
-                  providerId: provider.id, model: selection.modelId, protocol: selection.protocol))
-            } else if !host.isOfficialDisabled(for: agent) {
-              draftProvider = .official
-              if let modelOpt = options.first(where: { $0.category == .model }) {
-                values[modelOpt.id] = .string(selection.modelId)
-              }
-            }
-          },
-          switchTo: { picked in
-            agentId = picked
-            draftProvider = nil
-            closeCard()
-          },
-          agentTitle: "Agent",
-          agentNote: nil,
-          close: closeCard,
-          maxHeight: room
-        )
-        .frame(maxWidth: ModelMenuScrim.cardWidth)
-        .padding(.horizontal, 12)
-        .padding(.bottom, bottom)
-        .transition(cardTransition(anchor: .bottomTrailing))
-      } else if card == .mode, let mode {
-        ModeMenu(option: mode, maxHeight: room) { value in
-          values[mode.id] = .string(value)
-          closeCard()
-        }
-        .padding(.leading, 44)
-        .padding(.trailing, 12)
-        .padding(.bottom, bottom)
-        .transition(cardTransition(anchor: .bottomLeading))
+  private func pickProvider(_ selection: ModelMenuProviderSelection, for agent: String) {
+    if let provider = selection.provider {
+      draftProvider = .provider(
+        SessionProviderView(providerId: provider.id, model: selection.modelId, protocol: selection.protocol))
+    } else if !host.isOfficialDisabled(for: agent) {
+      draftProvider = .official
+      if let option = options.first(where: { $0.category == .model }) {
+        values[option.id] = .string(selection.modelId)
       }
     }
-    .frame(height: bounds.totalHeight, alignment: .bottom)
-    .frame(maxWidth: .infinity)
-  }
-
-  private func cardTransition(anchor: UnitPoint) -> AnyTransition {
-    reduceMotion ? .opacity : .scale(scale: 0.9, anchor: anchor).combined(with: .opacity)
   }
 
   // MARK: Start
@@ -385,13 +266,16 @@ struct NewSubSessionPage: View {
     let content: [UserContent] = (text.isEmpty ? [] : [.text(text)]) + (attachments?.content ?? [])
     let config = options
     let start = options.startValues(picks: values)
+    let picked = SessionStart.Picks(options: values, provider: draftProvider)
     Task {
       defer { starting = false }
       do {
         let providerArg = effectiveProviderArg(for: agent)
-        let summary = try await host.client.createSession(
-          agentId: agent, projectPath: parent.projectPath, options: start, prompt: content, parentId: parent.id,
-          provider: providerArg)
+        let summary = try await SendOnce.shared.startSession(
+          SessionStart(
+            agentId: agent, projectPath: parent.projectPath, prompt: content, options: start, parentId: parent.id,
+            provider: providerArg, picks: picked),
+          on: host.id, client: host.client)
         attachments?.sent()
         // The message shows at once, while the session's thread is read.
         host.session(summary.id).started(summary, config: config, prompt: content)

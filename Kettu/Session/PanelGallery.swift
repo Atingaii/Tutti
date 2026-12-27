@@ -10,13 +10,39 @@
   /// `-KettuPanelState you` or `asks` puts the agent's terminal in that state, `device` has the agent
   /// use the device instead, and `-KettuPanelSeed <picture file>` shows that picture on the device's
   /// screen. `-KettuPanelThread <count>` gives the main session that many turns, for the message
-  /// outline, and `-KettuPanelThread bench` the session benches' thread. None of it is in a Release
+  /// outline, `-KettuPanelThread done`, `running`, `queue`, `stopped`, `failed`, `mentions`, `asks` or `steps` that
+  /// thread of `SessionGallery`'s, and `-KettuPanelThread bench` the session benches' thread. None of it is in a Release
   /// build.
   enum PanelGallery {
-    static var isOn: Bool { UserDefaults.standard.string(forKey: "KettuGallery") == "panel" || SessionBench.isOn }
+    static var isOn: Bool {
+      UserDefaults.standard.string(forKey: "KettuGallery") == "panel" || SessionBench.isOn && !SessionBench.isUsage
+    }
     /// The channel the gallery's computer answers on, which the streaming bench sends batches down.
     private(set) static weak var channel: PanelChannel?
     private static var state: String { UserDefaults.standard.string(forKey: "KettuPanelState") ?? "agent" }
+
+    /// The answer to the main session's opening, for galleries that open others like it.
+    static func snapshot() -> JSONValue? { channel?.answers["sessions.open#g-panel-main"] }
+
+    /// Sixty branches, the last used first, for a pull request's base.
+    private static func branches(_ now: Double) -> JSONValue {
+      let names =
+        ["feat/report-json", "fix/streak-reset", "main", "release/0.4", "release/0.3"]
+        + (1...55).map {
+          "\(["feat", "fix", "chore"][$0 % 3])/issue-\(300 - $0)-\(["week-view", "csv-export-for-every-habit-with-notes", "reminders"][$0 % 3])"
+        }
+      return [
+        "current": "feat/report-json",
+        "branches": .array(
+          names.enumerated().map { index, name in
+            [
+              "name": .string(name), "oid": "3f2a9c1a9b8f7e6d5c4b3a291807f6e5d4c3b2a1",
+              "committedAt": .double(now - Double(index) * 7_200_000), "current": .bool(index == 0),
+            ]
+          }),
+        "remoteBranches": [], "remotes": [],
+      ]
+    }
 
     static func hosts() -> [HostModel] {
       var answers = ComputersGallery.answers()
@@ -32,8 +58,32 @@
       let turns = UserDefaults.standard.integer(forKey: "KettuPanelThread")
       let bench =
         SessionBench.opensThread || UserDefaults.standard.string(forKey: "KettuPanelThread") == "bench"
+      if let kind = UserDefaults.standard.string(forKey: "KettuPanelThread").flatMap(SessionGallery.Kind.init),
+        let snapshot = answers["sessions.open#g-panel-main"]
+      {
+        answers["sessions.open#g-panel-main"] = SessionGallery.open(snapshot, kind: kind, now: now)
+        if case .object(var status)? = answers["git.status"], case .object(var changes)? = status["changes"] {
+          changes.merge(["unstaged": 2, "untracked": 1, "insertions": 41, "deletions": 9]) { _, new in new }
+          status["changes"] = .object(changes)
+          answers["git.status"] = .object(status)
+        }
+        answers["git.changes"] = SessionGallery.changes
+        answers["git.fileDiff"] = SessionGallery.diff
+      }
+      if UserDefaults.standard.bool(forKey: "KettuGalleryMany") {
+        answers["git.currentPullRequest"] = .null
+        answers["git.branches"] = branches(now)
+      }
+      var paged: [JSONValue] = []
       if turns > 0 || bench, case .object(var open) = answers["sessions.open#g-panel-main"] {
         open["entries"] = bench ? BenchThread.entries(now) : longThread(turns, now)
+        if SessionBench.isHand, case .array(let all)? = open["entries"] {
+          // As a computer sends a long thread: its latest page, and the earlier ones when asked.
+          paged = all
+          let latest = BenchThread.page(of: all, before: all.count)
+          open["entries"] = latest["entries"]
+          open["older"] = latest["older"]
+        }
         answers["sessions.open#g-panel-main"] = .object(open)
       }
       answers["terminals.list"] = terminals(now)
@@ -60,12 +110,18 @@
           return id.hasPrefix("bench-open-") ? .milliseconds(150) : nil
         }
       }
+      if SessionBench.isHand { delay = { method, _ in method == "sessions.page" ? .milliseconds(250) : nil } }
+      if SessionBench.isBusy, case .array(let sessions)? = answers["sessions.list"],
+        case .array(let more) = BenchThread.homeSessions(now)
+      {
+        answers["sessions.list"] = .array(sessions + more)
+      }
       if SessionBench.isHome {
         answers["sessions.list"] = BenchThread.homeSessions(now)
         answers["projects.list"] = BenchThread.homeProjects()
         answers["sessions.requests"] = ["entries": [], "askedAt": [:], "suggestions": []]
       }
-      let channel = PanelChannel(answers: answers, seed: seed, made: made, delay: delay)
+      let channel = PanelChannel(answers: answers, seed: seed, paged: paged, made: made, delay: delay)
       self.channel = channel
       return [
         HostModel(
@@ -281,6 +337,8 @@
   final class PanelChannel: HostChannel {
     let answers: [String: JSONValue]
     let seed: Data?
+    /// The whole thread the main session's pages are cut from, when it is sent in pages.
+    let paged: [JSONValue]
     /// Answers made when asked, by method and the id the call names, ahead of the fixtures.
     let made: (@MainActor @Sendable (_ method: String, _ id: String) -> JSONValue?)?
     /// How long a call waits for its answer, by method and the id the call names, as a computer
@@ -294,12 +352,13 @@
     private static let idKeys = ["taskId", "id", "deviceId", "sessionId"]
 
     init(
-      answers: [String: JSONValue], seed: Data?,
+      answers: [String: JSONValue], seed: Data?, paged: [JSONValue] = [],
       made: (@MainActor @Sendable (_ method: String, _ id: String) -> JSONValue?)? = nil,
       delay: (@Sendable (_ method: String, _ id: String) -> Duration?)? = nil
     ) {
       self.answers = answers
       self.seed = seed
+      self.paged = paged
       self.made = made
       self.delay = delay
       (stream, events) = AsyncStream.makeStream(of: ChannelMessage.self)
@@ -330,6 +389,9 @@
 
     private func answer(_ method: String, _ params: JSONValue) async throws -> JSONValue {
       calls.withLock { $0[method, default: 0] += 1 }
+      if method == "sessions.page", !paged.isEmpty, let before = params["before"]?.intValue {
+        return BenchThread.page(of: paged, before: before, from: params["from"]?.intValue)
+      }
       if method == "devices.watch", let seed, let deviceId = params["deviceId"]?.stringValue {
         events.yield(
           .event([

@@ -15,23 +15,23 @@ struct GeneralSettingsPage: View {
       if let settings = admin.settings {
         Section {
           if !host.setUpAgents.isEmpty {
-            Picker(
-              selection: Binding(
-                get: { settings.general.defaultAgent ?? "" },
-                set: { next in setDefaultAgent(next.isEmpty ? nil : next) })
-            ) {
-              Text("Ask each time").tag("")
-              ForEach(host.setUpAgents) { agent in
-                Text(verbatim: agent.name).tag(agent.id)
+            PopButton(items: { agentItems(settings.general.defaultAgent) }) {
+              HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                  Text("Default agent").foregroundStyle(Palette.ink)
+                  Text("Pre-selected when starting a new session on \(host.displayName).")
+                    .font(Typography.facts)
+                    .foregroundStyle(Palette.ink3)
+                    .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+                MenuValue(
+                  text: settings.general.defaultAgent.map { Text(verbatim: host.agentName($0)) }
+                    ?? Text("Ask each time"))
               }
-            } label: {
-              VStack(alignment: .leading, spacing: 1) {
-                Text("Default agent")
-                Text("Pre-selected when starting a new session on \(host.displayName).")
-                  .font(Typography.facts)
-                  .foregroundStyle(Palette.ink3)
-              }
+              .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
           }
           HostSettingSwitch(
             host: host, title: String(localized: "Write titles for new sessions"),
@@ -55,7 +55,7 @@ struct GeneralSettingsPage: View {
         Section { LoadingRow(host: host) }
       }
     }
-    .formPage(Text("General"), computer: host)
+    .formPage(Text("New sessions"), computer: host)
     .failureAlert($failure)
     .task(id: host.state.isConnected) {
       guard host.state.isConnected else { return }
@@ -111,14 +111,14 @@ struct GeneralSettingsPage: View {
       HStack {
         Text("Agent").foregroundStyle(Palette.ink)
         Spacer()
-        Menu {
-          ForEach(agents) { agent in
-            Button(agent.name) {
+        PopButton(items: {
+          agents.map { agent in
+            .row(agent.name, art: AgentMark(agent.agentId, size: 19), on: agent.agentId == pinned.agentId) {
               guard let first = models(agent.agentId).first else { return }
               set(.pinned(agentId: agent.agentId, model: first.value))
             }
           }
-        } label: {
+        }) {
           HStack(spacing: 5) {
             AgentMark(pinned.agentId, size: 16)
             MenuValue(text: Text(verbatim: agents.first { $0.agentId == pinned.agentId }?.name ?? pinned.agentId))
@@ -130,13 +130,13 @@ struct GeneralSettingsPage: View {
       HStack {
         Text("Model").foregroundStyle(Palette.ink)
         Spacer()
-        Menu {
-          ForEach(models(pinned.agentId), id: \.value) { choice in
-            Button(choice.name) { set(.pinned(agentId: pinned.agentId, model: choice.value)) }
+        PopButton(items: {
+          host.modelItems(of: pinned.agentId, on: pinned.model) {
+            set(.pinned(agentId: pinned.agentId, model: $0))
           }
-        } label: {
-          MenuValue(
-            text: Text(verbatim: models(pinned.agentId).first { $0.value == pinned.model }?.name ?? pinned.model))
+        }) {
+          MenuValue(text: Text(verbatim: host.modelTitle(pinned.model, agentId: pinned.agentId).words))
+            .truncationMode(.head)
         }
       }
       .frame(minHeight: 42)
@@ -145,6 +145,13 @@ struct GeneralSettingsPage: View {
     .padding(.horizontal, 12)
     .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     .padding(.top, 9)
+  }
+
+  private func agentItems(_ chosen: String?) -> [PopItem] {
+    [.row(String(localized: "Ask each time"), on: chosen == nil) { setDefaultAgent(nil) }]
+      + host.setUpAgents.map { agent in
+        .row(agent.name, art: AgentMark(agent.id, size: 19), on: agent.id == chosen) { setDefaultAgent(agent.id) }
+      }
   }
 
   /// The models the agent lists, from its cached options.

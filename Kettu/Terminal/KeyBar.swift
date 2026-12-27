@@ -19,6 +19,9 @@ final class KeyBarHost: UIInputView, UIInputViewAudioFeedback {
     super.init(frame: CGRect(x: 0, y: 0, width: 0, height: KeyBar.height), inputViewStyle: .default)
     allowsSelfSizing = true
     hosting.view.backgroundColor = .clear
+    // Its content would make room for the Home indicator, which the keyboard covers, and then stand
+    // out above the bar over the terminal's last line.
+    hosting.safeAreaRegions = []
     hosting.view.translatesAutoresizingMaskIntoConstraints = false
     addSubview(hosting.view)
     NSLayoutConstraint.activate([
@@ -80,11 +83,11 @@ struct KeyBar: View {
 
   private var terminal: TerminalView? { terminalRef.terminal }
 
-  private static let symbols = ["|", "~", "/", "-", "_", ":", "{", "}", "[", "]", "<", ">", "$", "*", "&"]
+  private static let symbols = ["-", "_", ":", "{", "}", "[", "]", "<", ">", "$", "*", "&"]
 
   var body: some View {
     ScrollView(.horizontal) {
-      HStack(spacing: 6) {
+      HStack(spacing: 5) {
         key("esc", label: Text("Escape")) { send([0x1b]) }
         key("tab", label: Text("Tab")) { send([0x09]) }
         toggle("ctrl", label: "Control", on: state.ctrl) {
@@ -110,9 +113,12 @@ struct KeyBar: View {
           terminal.metaModifier.toggle()
           state.alt = terminal.metaModifier
         }
+        ForEach(["~", "|", "/"], id: \.self) { symbol in
+          key(symbol, label: Text(verbatim: symbol)) { type(symbol) }
+        }
         arrow(.arrowLeft, label: "Left", final: "D")
-        arrow(.arrowDown, label: "Down", final: "B")
         arrow(.arrowUp, label: "Up", final: "A")
+        arrow(.arrowDown, label: "Down", final: "B")
         arrow(.arrowRight, label: "Right", final: "C")
         ForEach(Self.symbols, id: \.self) { symbol in
           key(symbol, label: Text(verbatim: symbol)) { type(symbol) }
@@ -148,7 +154,7 @@ struct KeyBar: View {
     } label: {
       Image(icon: icon).font(Typography.icon(15))
     }
-    .buttonStyle(KeyStyle(on: false, width: 40))
+    .buttonStyle(KeyStyle(on: false, width: 31))
     .buttonRepeatBehavior(.enabled)
     .accessibilityLabel(label)
   }
@@ -157,7 +163,7 @@ struct KeyBar: View {
     Button(action: action) {
       Text(verbatim: text)
     }
-    .buttonStyle(KeyStyle(on: false, width: 40))
+    .buttonStyle(KeyStyle(on: false, width: 31))
     .accessibilityLabel(label)
   }
 
@@ -165,7 +171,7 @@ struct KeyBar: View {
     Button(action: action) {
       Text(verbatim: text)
     }
-    .buttonStyle(KeyStyle(on: on, width: 40))
+    .buttonStyle(KeyStyle(on: on, width: 31))
     .accessibilityLabel(label)
     .accessibilityAddTraits(on ? .isSelected : [])
     .accessibilityHint("Applies to the next key")
@@ -180,9 +186,9 @@ private struct KeyStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     configuration.label
-      .font(.system(size: 13, design: .monospaced))
+      .font(.system(size: 13))
       .foregroundStyle(on ? Palette.primaryInk : Palette.ink)
-      .padding(.horizontal, 9)
+      .padding(.horizontal, 5)
       .frame(minWidth: width, minHeight: 34)
       .background {
         if on {

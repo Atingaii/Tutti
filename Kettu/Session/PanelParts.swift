@@ -15,50 +15,6 @@ extension View {
   }
 }
 
-/// A flat tab: the chosen one in ink over a short rule, the others gray.
-struct PanelTab: View {
-  let name: String
-  var note: String?
-  /// A dot before the name, such as green while a command runs.
-  var dot: Color?
-  var on = false
-
-  var body: some View {
-    HStack(spacing: 6) {
-      if let dot { Circle().fill(dot).frame(width: 6, height: 6) }
-      Text(verbatim: name).font(.system(size: 15, weight: on ? .medium : .regular)).fixedSize()
-      if let note { Text(verbatim: note).font(.footnote).foregroundStyle(.tertiary).fixedSize() }
-    }
-    .foregroundStyle(on ? AnyShapeStyle(Palette.ink) : AnyShapeStyle(.secondary))
-    .frame(height: 36)
-    .overlay(alignment: .bottom) {
-      if on { Capsule().fill(Palette.ink).frame(height: 2) }
-    }
-    .contentShape(Rectangle())
-  }
-}
-
-/// The row of flat tabs under a page's bar, on a hairline, with what stays at its end.
-struct PanelTabBar<Tabs: View, Trail: View>: View {
-  @ViewBuilder var tabs: Tabs
-  @ViewBuilder var trail: Trail
-
-  var body: some View {
-    HStack(spacing: 0) {
-      ScrollView(.horizontal) {
-        HStack(spacing: 22) { tabs }
-          .padding(.leading, 20)
-          .padding(.trailing, 12)
-      }
-      .scrollIndicators(.hidden)
-      trail
-    }
-    .frame(height: 36)
-    .padding(.trailing, 10)
-    .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 0.5) }
-  }
-}
-
 /// A file's type as a small mark.
 struct FileMark: View {
   let name: String

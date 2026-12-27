@@ -22,16 +22,12 @@ private var lastShown: [String: SessionSurface] = [:]
 /// on its tab, over the shown one, which fills the page. Plus opens a terminal or one of the
 /// computer's devices. A terminal asks for Face ID after five minutes away, as the project's does.
 struct SurfacesPage: View {
-  enum InitialFocus: Hashable {
-    case terminal
-    case device
-  }
-
   let session: SessionModel
-  var initialFocus: InitialFocus?
+  var initialFocus: SurfacesFocus?
 
   @Environment(AppModel.self) private var app: AppModel?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.openBotPage) private var openBotPage
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openURL) private var openURL
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -39,6 +35,8 @@ struct SurfacesPage: View {
   @State private var devices: MobileDevicesModel
   @State private var choice: SessionSurface?
   @State private var lock = TerminalLock()
+  /// This page among those that show the computer's terminals.
+  @State private var pageId = UUID()
   @State private var adding = false
   @State private var renaming: TerminalInfo?
   @State private var newName = ""
@@ -61,7 +59,7 @@ struct SurfacesPage: View {
   @State private var deviceListWatchToken = UUID()
   @State private var isOnScreen = false
 
-  init(session: SessionModel, initialFocus: InitialFocus? = nil) {
+  init(session: SessionModel, initialFocus: SurfacesFocus? = nil) {
     self.session = session
     self.initialFocus = initialFocus
     _devices = State(initialValue: MobileDevicesModel.of(session.host))
@@ -99,11 +97,18 @@ struct SurfacesPage: View {
     if let initialFocus {
       switch initialFocus {
       case .device:
-        if let firstDevice = deviceList.first { return .device(firstDevice.id) }
+        // The one tapped or shown last, so a page built again as an iPad turns stays on it.
+        if let device = devices.selected(in: sessionId) { return .device(device.id) }
         if let opening { return opening }
         if devicesOffered { return nil }
       case .terminal:
-        if let firstTerminal = terminalList.first { return .terminal(firstTerminal.id) }
+        // The one shown last, so a page built again as an iPad turns stays on it with its keyboard.
+        if let terminal = terminals?.selected(of: sessionId) { return .terminal(terminal.id) }
+      case .chatTerminals:
+        // No device or browser in a terminal's place: those are a tap away in the row of tabs.
+        var last: String?
+        if case .terminal(let id) = lastShown[sessionId] { last = id }
+        return SurfacesFocus.chatTerminal(among: terminalList.map(\.id), last: last).map(SessionSurface.terminal)
       }
     }
     if let last = lastShown[sessionId], surfaces.contains(last) { return last }
@@ -212,7 +217,7 @@ struct SurfacesPage: View {
         ToolbarItem(placement: .topBarTrailing) { deviceMenu(device) }
       }
     }
-    .sheet(isPresented: $keysOpen) {
+    .drawer(isPresented: $keysOpen) {
       if let device = streaming {
         DeviceKeysPanel(device: device) { devices.stream?.send(.button($0)) }
       }
@@ -234,14 +239,19 @@ struct SurfacesPage: View {
         await lock.unlock(automatic: true)
       }
     }
+    .onChange(of: terminals?.turnTo[sessionId], initial: true) { _, id in
+      guard let id else { return }
+      choose(.terminal(id))
+      terminals?.turned(of: sessionId)
+    }
     .onChange(of: shown, initial: true) { _, surface in
       if let surface { lastShown[sessionId] = surface }
       switch surface {
-      case .terminal(let id): terminals?.show(id, in: sessionId)
+      case .terminal(let id): terminals?.show(id, in: sessionId, by: pageId)
       case .device(let id):
-        terminals?.show(nil, in: sessionId)
+        terminals?.show(nil, in: sessionId, by: pageId)
         devices.select(id, in: sessionId)
-      case .browser, nil: terminals?.show(nil, in: sessionId)
+      case .browser, nil: terminals?.show(nil, in: sessionId, by: pageId)
       }
     }
     .onChange(of: streaming?.id, initial: true) { _, id in
@@ -291,7 +301,7 @@ struct SurfacesPage: View {
       isOnScreen = false
       devices.listWatcher.release(deviceListWatchToken)
       lock.leave()
-      terminals?.show(nil, in: sessionId)
+      terminals?.show(nil, in: sessionId, by: pageId)
       if recordingSince != nil { stopRecording() }
       devices.endStream()
     }
@@ -341,7 +351,7 @@ struct SurfacesPage: View {
           .padding(.horizontal, 12)
         }
         .scrollIndicators(.hidden)
-        .onChange(of: shown) { _, surface in
+        .onChange(of: shown, initial: true) { _, surface in
           if let surface { withAnimation { proxy.scrollTo(surface) } }
         }
       }
@@ -502,13 +512,13 @@ struct SurfacesPage: View {
   }
 
   /// Mentions the terminal or device in the session's draft, which lets the agent use it, then
-  /// goes back to the session.
+  /// goes back to the session, past the overview of a Bot whose chat it is.
   private func reference(_ resource: SessionResource) {
     session.attachments.attachSurface(resource.ref, token: resource.token)
     let draft = session.draft
     let space = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
     session.draft = draft + space + resource.token + " "
-    dismiss()
+    if initialFocus == .chatTerminals, openBotPage == nil, let app { app.goBackToBotChat() } else { dismiss() }
   }
 
   // MARK: Plus
@@ -642,7 +652,18 @@ struct SurfacesPage: View {
 
   private var empty: some View {
     VStack(spacing: 12) {
-      Text("Nothing is open in this session.").font(.subheadline).foregroundStyle(.secondary)
+      Group {
+        if initialFocus == .chatTerminals {
+          Text(
+            "A command you run or put in the terminal from a reply opens here. You can also open a terminal yourself."
+          )
+          .multilineTextAlignment(.center)
+        } else {
+          Text("Nothing is open in this session.")
+        }
+      }
+      .font(.subheadline)
+      .foregroundStyle(.secondary)
       if terminals != nil {
         Button {
           Task { await newTerminal() }
@@ -653,6 +674,7 @@ struct SurfacesPage: View {
         .disabled(!canType)
       }
     }
+    .padding(.horizontal, 32)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
@@ -666,7 +688,8 @@ struct SurfacesPage: View {
       // takes no typing until they unlock.
       TerminalScreen(
         session: model.session(for: info.id),
-        focus: !lock.locked && canType && info.exitCode == nil && !model.stale.contains(info.id) && !agentHolds
+        focus: !lock.locked && canType && info.exitCode == nil && !model.stale.contains(info.id) && !agentHolds,
+        locked: lock.locked
       )
       .padding(.horizontal, 12)
       .padding(.top, 10)
@@ -817,20 +840,6 @@ struct SurfacesPage: View {
       )
     default: EmptyView()
     }
-  }
-
-  private func switchButton<L: View>(
-    kind: KettuButtonStyle.Kind, @ViewBuilder label: () -> L, action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      if switching {
-        ProgressView().controlSize(.mini)
-      } else {
-        label()
-      }
-    }
-    .buttonStyle(KettuButtonStyle(kind: kind, size: .regular, pill: true))
-    .disabled(switching || !canType)
   }
 
   private func control(_ model: TerminalsModel, _ info: TerminalInfo, take: Bool) {
@@ -992,75 +1001,54 @@ struct SurfacesPage: View {
   /// Screenshot and Record, which save to Photos, typing, the hardware keys, the appearance and
   /// disconnecting.
   private func deviceMenu(_ device: MobileDevice) -> some View {
-    Menu {
-      if let device = streaming {
-        Section {
-          Button {
-            takeScreenshot(device)
-          } label: {
-            Label("Screenshot", image: .screenshot)
-          }
-          if let since = recordingSince {
-            Button {
-              stopRecording()
-            } label: {
-              Label("Stop recording", image: .stopCircle)
-              Text(Duration.seconds(max(0, Date.now.timeIntervalSince(since))).formatted(.time(pattern: .minuteSecond)))
-            }
-          } else {
-            Button {
-              startRecording()
-            } label: {
-              Label("Record", image: .record)
-            }
-          }
-          if device.input {
-            Button {
-              keyboard.toggle()
-            } label: {
-              Label {
-                keyboard ? Text("Hide the keyboard") : Text("Type on the device")
-              } icon: {
-                Image(icon: .keyboard)
-              }
-            }
-          }
-          Button {
-            keysOpen = true
-          } label: {
-            Label("Hardware keys", image: .keyboard)
-          }
-        }
-        if let appearance {
-          Section("Appearance") {
-            Button {
-              setAppearance(device, dark: false)
-            } label: {
-              Label("Light", image: appearance == "light" ? .check : .sun)
-            }
-            Button {
-              setAppearance(device, dark: true)
-            } label: {
-              Label("Dark", image: appearance == "dark" ? .check : .moon)
-            }
-          }
-        }
-      }
-      Section {
-        disconnect(device)
-        if device.isVirtual && device.state != .shutdown {
-          Button(role: .destructive) {
-            Task { await devices.close(device, in: sessionId, shutdown: true) }
-          } label: {
-            Label("Shut down", image: .power)
-          }
-          .destructiveMenuIcon()
-        }
-      }
-    } label: {
-      Label("More", image: .more)
+    PopButton(items: { deviceItems(device) }) {
+      Image(icon: .more)
     }
-    .menuOrder(.fixed)
+    .accessibilityLabel("More")
+  }
+
+  private func deviceItems(_ device: MobileDevice) -> [PopItem] {
+    var items: [PopItem] = []
+    if let device = streaming {
+      items.append(.row(String(localized: "Screenshot"), icon: .screenshot) { takeScreenshot(device) })
+      if let since = recordingSince {
+        let length = Duration.seconds(max(0, Date.now.timeIntervalSince(since)))
+        items.append(
+          .row(
+            String(localized: "Stop recording"), icon: .stopCircle,
+            value: length.formatted(.time(pattern: .minuteSecond))
+          ) { stopRecording() })
+      } else {
+        items.append(.row(String(localized: "Record"), icon: .record) { startRecording() })
+      }
+      if device.input {
+        items.append(
+          .row(
+            keyboard ? String(localized: "Hide the keyboard") : String(localized: "Type on the device"), icon: .keyboard
+          ) { keyboard.toggle() })
+      }
+      items.append(.row(String(localized: "Hardware keys"), icon: .phone) { keysOpen = true })
+      if let appearance {
+        items.append(.head(String(localized: "Appearance")))
+        items.append(
+          .row(String(localized: "Light"), icon: .sun, on: appearance == "light") { setAppearance(device, dark: false) }
+        )
+        items.append(
+          .row(String(localized: "Dark"), icon: .moon, on: appearance == "dark") { setAppearance(device, dark: true) })
+      }
+      items.append(.line)
+    }
+    items.append(
+      .row(String(localized: "Disconnect"), icon: .unlink) {
+        Task { await devices.close(device, in: sessionId, shutdown: false) }
+      })
+    if device.isVirtual && device.state != .shutdown {
+      items.append(
+        .row(String(localized: "Shut down"), icon: .power, danger: true) {
+          Task { await devices.close(device, in: sessionId, shutdown: true) }
+        })
+    }
+    return items
   }
 
   /// Takes the screen as the host captures it and adds it to Photos.
@@ -1114,9 +1102,9 @@ struct SurfacesPage: View {
   // MARK: Actions
 
   /// A session with nothing open starts a terminal, as the desktop's panel does, unless opened
-  /// specifically for Devices.
+  /// specifically for Devices or for the terminals a Bot's chat has.
   private func startFirst() {
-    guard initialFocus != .device else { return }
+    guard SurfacesFocus.startsTerminal(initialFocus) else { return }
     guard !startedFirst, terminalList.isEmpty, deviceList.isEmpty, browserTabList.isEmpty,
       terminals != nil, canType
     else { return }
@@ -1293,7 +1281,7 @@ private struct BrowserTabsSurface: View {
         .overlay(
           RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5)
         )
-        Text("Pages the agent opens are in Kettu's browser on \(hostName).")
+        Text("Pages the agent opens are in Tutti's browser on \(hostName).")
           .font(Typography.scaled(12.5, relativeTo: .footnote))
           .foregroundStyle(Palette.ink3)
           .padding(.horizontal, 6)

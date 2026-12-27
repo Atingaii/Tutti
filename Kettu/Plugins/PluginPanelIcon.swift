@@ -151,8 +151,13 @@ enum OpenedPluginPanels {
   }
 
   static func openedEntries(on host: HostModel) -> [PluginPanelEntry] {
-    let ids = openedIDs(on: host)
-    return available(on: host).filter { ids.contains($0.id) }
+    let all = available(on: host)
+    guard !all.isEmpty else { return [] }
+    if let stored = UserDefaults.standard.stringArray(forKey: key(for: host.id)) {
+      let ids = Set(stored)
+      return all.filter { ids.contains($0.id) }
+    }
+    return all.filter { !$0.needsSetup }
   }
 
   static func markOpened(_ panelId: String, on host: HostModel) {

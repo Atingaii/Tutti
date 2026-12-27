@@ -50,7 +50,7 @@ struct PairingRequestSheet: View {
         HStack(spacing: 6) {
           Text(verbatim: about).lineLimit(1)
           Text(verbatim: "·")
-          RequestCountdown(expiresAt: card.expiresAt)
+          RequestCountdown(endsAt: card.endsAt)
         }
         .font(Typography.scaled(13.5, relativeTo: .footnote))
         .foregroundStyle(Palette.ink3)
@@ -108,8 +108,8 @@ struct PairingRequestSheet: View {
     .onChange(of: name) {
       if error != nil { error = nil }
     }
-    .task(id: card.expiresAt) {
-      let left = card.expiresAt / 1000 - Date.now.timeIntervalSince1970
+    .task(id: card.endsAt) {
+      let left = card.endsAt / 1000 - Date.now.timeIntervalSince1970
       if left > 0 { try? await Task.sleep(for: .seconds(left)) }
       app.pairingRequests.expire()
     }
@@ -220,7 +220,7 @@ struct PairingRequestSheet: View {
         } label: {
           HStack(spacing: 6) {
             if submitting && !submittingAdd {
-              DotMatrix(phase: .chase, size: 14, tint: Palette.danger)
+              DotMatrix(phase: .chase, size: 14, tint: Palette.denyInk)
             } else {
               Image(icon: .close).font(Typography.icon(16))
             }
@@ -228,7 +228,7 @@ struct PairingRequestSheet: View {
               .minimumScaleFactor(0.85)
           }
         }
-        .buttonStyle(.danger(.large, fill: true))
+        .buttonStyle(KettuButtonStyle(kind: .deny, size: .large, fill: true))
         .frame(minWidth: 108)
         .disabled(submitting)
 
@@ -237,7 +237,7 @@ struct PairingRequestSheet: View {
         } label: {
           HStack(spacing: 6) {
             if submitting && submittingAdd {
-              DotMatrix(phase: .chase, size: 14, tint: Palette.primaryInk)
+              DotMatrix(phase: .chase, size: 14, tint: Palette.allowInk)
             } else {
               Image(icon: biometricIcon).font(Typography.icon(17))
             }
@@ -245,7 +245,7 @@ struct PairingRequestSheet: View {
               .minimumScaleFactor(0.85)
           }
         }
-        .buttonStyle(.primary(.large, fill: true))
+        .buttonStyle(KettuButtonStyle(kind: .allow, size: .large, fill: true))
         .disabled(!canAllow)
       }
 
@@ -258,7 +258,7 @@ struct PairingRequestSheet: View {
       .disabled(submitting)
 
       HStack(spacing: 5) {
-        RequestCountdown(expiresAt: card.expiresAt, verbose: true)
+        RequestCountdown(endsAt: card.endsAt, verbose: true)
         Text(verbatim: "·")
         Text(biometricFootnote)
       }
@@ -366,12 +366,13 @@ struct PairCodeDigits: View {
 
 /// How long a request has left, as "1:42" or "Expires in 1:42".
 struct RequestCountdown: View {
-  let expiresAt: Double
+  /// This iPhone's milliseconds since 1970.
+  let endsAt: Double
   var verbose = false
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
-      let left = max(0, expiresAt / 1000 - context.date.timeIntervalSince1970)
+      let left = max(0, endsAt / 1000 - context.date.timeIntervalSince1970)
       let formatted = Duration.seconds(left).formatted(.time(pattern: .minuteSecond))
       Group {
         if verbose {

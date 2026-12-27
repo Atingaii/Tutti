@@ -87,12 +87,13 @@ extension HostClient {
   /// Asks a side question; the answer arrives in the session's `sideChat`. `quote` is a passage of
   /// a reply it is about; `agentId` picks the agent that answers for a session whose route is
   /// `none`, and is kept. Hosts before 0.1.5 throw `unknown_method`.
-  public func sideAsk(_ sessionId: String, question: String, quote: String? = nil, agentId: String? = nil)
-    async throws
-  {
+  public func sideAsk(
+    _ sessionId: String, question: String, quote: String? = nil, agentId: String? = nil, requestId: String? = nil
+  ) async throws {
     var params: JSONObject = ["sessionId": .string(sessionId), "question": .string(question)]
     if let quote { params["quote"] = .string(quote) }
     if let agentId { params["agentId"] = .string(agentId) }
+    if let requestId { params["requestId"] = .string(requestId) }
     try await send("sessions.sideAsk", .object(params))
   }
 

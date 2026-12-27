@@ -37,9 +37,15 @@ struct QuickLookPreview: UIViewControllerRepresentable {
 /// Presents the native iOS share/export sheet (`UIActivityViewController`) for a downloaded local file URL.
 struct ActivityShareSheet: UIViewControllerRepresentable {
   let url: URL
+  /// Held until the share sheet goes, for a file that has to last as long as the share does.
+  var keeping: AnyObject?
 
   func makeUIViewController(context: Context) -> UIActivityViewController {
-    UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    if let keeping {
+      sheet.completionWithItemsHandler = { _, _, _, _ in withExtendedLifetime(keeping) {} }
+    }
+    return sheet
   }
 
   func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}

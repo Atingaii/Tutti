@@ -3,8 +3,9 @@ import Observation
 import SwiftUI
 
 /// Sends the answers to one session's requests, wherever they are answered: the session's dock or
-/// a card on Home. An answer that allows waits for Face ID first when the user asked for it; one
-/// another device gave first needs no word, since the entry's update shows it.
+/// a card on Home. An answer that allows waits for Face ID first when the user asked for it. One to
+/// a request that is gone has the session's requests read again; a list, where the row just goes,
+/// says so too, while on the session's page the entry's update shows it.
 struct RequestAnswerer {
   let host: HostModel
   let sessionId: String
@@ -18,11 +19,14 @@ struct RequestAnswerer {
   var failed: @MainActor (String?) -> Void
   /// Right after an answer is sent, so a card can hide the request at once.
   var sent: @MainActor () -> Void = {}
+  /// The request was answered on another device or withdrawn before this answer came.
+  var gone: @MainActor () -> Void = {}
 
   init(
     host: HostModel, sessionId: String, fallbackHost: HostModel? = nil, fallbackSessionId: String? = nil,
     failed: (@MainActor (String?) -> Void)? = nil,
     sent: @escaping @MainActor () -> Void = {},
+    gone: @escaping @MainActor () -> Void = {},
     onRestricted: (@MainActor () -> Void)? = nil
   ) {
     self.host = host
@@ -32,6 +36,7 @@ struct RequestAnswerer {
     self.onRestricted = onRestricted
     self.failed = failed ?? { [host] in host.actionError = $0 }
     self.sent = sent
+    self.gone = gone
   }
 
   private func send(allows: Bool, _ call: @escaping (HostClient, String) async throws -> Void) {
@@ -41,12 +46,16 @@ struct RequestAnswerer {
       do {
         try await call(host.client, sessionId)
       } catch let error as HostRequestError where error.answeredAlready || error.code == "not_found" {
+        host.requestsMayDiffer(sessionId)
+        gone()
       } catch let error as HostRequestError where BotWorkApprovalRouting.shouldFallback(from: error) {
         if let fallbackHost, let fallbackSessionId {
           do {
             try await call(fallbackHost.client, fallbackSessionId)
             return
           } catch let fbError as HostRequestError where fbError.answeredAlready || fbError.code == "not_found" {
+            fallbackHost.requestsMayDiffer(fallbackSessionId)
+            gone()
             return
           } catch {
             if let onRestricted {
@@ -102,6 +111,10 @@ struct RequestAnswerer {
 
   func mcpChange(_ entryId: String, _ decision: McpChangeEntry.Decision) {
     send(allows: decision == .confirm) { try await $0.answerMcpChange($1, entryId: entryId, decision: decision) }
+  }
+
+  func extensionChange(_ entryId: String, _ decision: ExtensionChangeEntry.Decision) {
+    send(allows: decision == .confirm) { try await $0.answerExtensionChange($1, entryId: entryId, decision: decision) }
   }
 
   func botChange(_ entryId: String, decision: BotChangeEntry.Decision, keepSessions: Bool? = nil) {

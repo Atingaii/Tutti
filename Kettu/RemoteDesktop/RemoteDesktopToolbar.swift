@@ -2,123 +2,115 @@ import KettuKit
 import SwiftUI
 import UIKit
 
-/// Collapsible floating dark-glass toolbar & system IME direct-input bar for Remote Desktop:
-/// - Expands between a compact edge capsule and a two-row translucent dark glass control bar.
-/// - Sticky modifiers (`⌘`, `⌥`, `⌃`, `⇧`): single-tap arms in Kettu Blue (`Palette.switchOn`) and
-///   auto-releases after the next key/click; double-tap locks until tapped again.
-/// - Direct IME text bar: composes multi-character CJK Pinyin or dictation sentences and sends them
-///   atomically via `remoteDesktop.input(.text)` with live Backspace / Enter forwarding.
-/// - Quick macros (`Copy`, `Paste`, `Undo`, `Switch App`), quality selector, read-only touch lock,
-///   and danger-tinted `Disconnect` button.
+/// What the fingers do on a computer's screen: move the pointer like on a trackpad or tap in place,
+/// type, copy and paste, and which display they are on. The keyboard brings a row of the computer's
+/// own keys and a field for text over the bar. A modifier tapped once goes with the next key or
+/// click, and tapped twice stays down until tapped again.
 struct RemoteDesktopToolbar: View {
   let stream: RemoteDesktopStream
   @Binding var touchMode: RemoteDesktopTouchMode
-  @Binding var collapsed: Bool
+  /// Everything but the picture is put away.
+  let bare: Bool
   @Binding var imeBarVisible: Bool
-  @Binding var viewport: RemoteDesktopViewport
-  let onDisconnect: () -> Void
 
   @State private var imeDraft = ""
   @State private var imeFocused = false
 
-  private var isReadOnly: Bool { !stream.canControl }
-
   var body: some View {
     VStack(spacing: 8) {
       if imeBarVisible && stream.canControl {
-        imeInputBar
-          .transition(.move(edge: .bottom).combined(with: .opacity))
+        VStack(spacing: 8) {
+          keysStrip
+          imeInputBar
+        }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
       }
-
-      if collapsed {
-        collapsedCapsule
-          .frame(maxWidth: .infinity, alignment: .trailing)
-          .transition(.scale(scale: 0.9, anchor: .trailing).combined(with: .opacity))
-      } else {
-        expandedBar
-          .transition(.move(edge: .bottom).combined(with: .opacity))
+      if !bare && !imeFocused {
+        bar.transition(.move(edge: .bottom).combined(with: .opacity))
       }
     }
-    .padding(.horizontal, 12)
+    .padding(.horizontal, 14)
     .padding(.bottom, 8)
-    .animation(.snappy(duration: 0.24), value: collapsed)
     .animation(.snappy(duration: 0.24), value: imeBarVisible)
+    .animation(.snappy(duration: 0.24), value: imeFocused)
     .onChange(of: stream.canControl) { _, canControl in
-      if !canControl {
-        imeFocused = false
-        imeBarVisible = false
-      }
+      if !canControl { hideKeyboard() }
+    }
+    .onChange(of: imeBarVisible) { _, shown in
+      if !shown { imeFocused = false }
     }
   }
 
-  // MARK: - Collapsed Edge Capsule
+  // MARK: - The bar
 
-  private var collapsedCapsule: some View {
-    HStack(spacing: 4) {
-      if stream.stickyModifiers.hasActiveModifiers {
-        HStack(spacing: 2) {
-          ForEach(stream.stickyModifiers.activeModifiers, id: \.self) { mod in
-            Text(verbatim: Self.modifierGlyph(mod, macOS: stream.hostIsMacOS))
-              .font(.system(size: 11.5, weight: .semibold))
-              .foregroundStyle(.white)
-              .padding(.horizontal, 5)
-              .padding(.vertical, 3)
-              .background(Palette.switchOn, in: Capsule())
-          }
-        }
-        .padding(.leading, 4)
+  private var bar: some View {
+    HStack(spacing: 0) {
+      item(.cursor, Text("Trackpad"), on: touchMode == .trackpad) { touchMode = .trackpad }
+      item(.hand, Text("Touch"), on: touchMode == .direct) { touchMode = .direct }
+      item(.keyboard, Text("Keyboard"), on: imeBarVisible) {
+        imeBarVisible.toggle()
+        imeFocused = imeBarVisible
       }
-
-      if stream.canControl {
-        Button {
-          imeBarVisible.toggle()
-          imeFocused = imeBarVisible
-        } label: {
-          Image(icon: .keyboard)
-            .font(Typography.icon(15, .medium))
-            .foregroundStyle(imeBarVisible ? Palette.switchOn : .white.opacity(0.92))
-            .frame(width: 34, height: 34)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Keyboard")
-      }
-
-      Button {
-        collapsed = false
-      } label: {
-        HStack(spacing: 5) {
-          Image(icon: .sliders)
-            .font(Typography.icon(14, .medium))
-          Text("Controls")
-            .font(Typography.scaled(12.5, .medium, relativeTo: .caption))
-        }
-        .foregroundStyle(.white.opacity(0.95))
-        .padding(.horizontal, 10)
-        .frame(height: 34)
+      .disabled(!stream.canControl)
+      .opacity(stream.canControl ? 1 : 0.4)
+      PopButton(items: {
+        [
+          .row(String(localized: "Copy there"), icon: .copy) { stream.sendMacro(.copy) },
+          .row(String(localized: "Paste there"), icon: .doc) { stream.sendMacro(.paste) },
+          .row(String(localized: "Undo there"), icon: .undo) { stream.sendMacro(.undo) },
+        ]
+      }) {
+        face(.copy, Text("Clipboard"), on: false)
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("Expand toolbar")
-    }
-    .padding(.horizontal, 4)
-    .frame(height: 40)
-    .kettuGlass(in: Capsule(), interactive: true, fallback: .darkOverlay)
-  }
-
-  // MARK: - Expanded Glass Bar
-
-  private var expandedBar: some View {
-    VStack(spacing: 8) {
-      if !isReadOnly {
-        keysStrip
+      .disabled(!stream.canControl)
+      .opacity(stream.canControl ? 1 : 0.4)
+      if stream.displays.count > 1 {
+        PopButton(items: {
+          stream.displays.map { display in
+            .row(
+              display.name.isEmpty ? String(localized: "Display \(display.index + 1)") : display.name, icon: .computer,
+              on: display.index == stream.activeDisplayIndex
+            ) { stream.selectDisplay(display.index) }
+          }
+        }) {
+          face(.computer, Text("Displays"), on: false, busy: stream.isSwitchingDisplay)
+        }
+        .buttonStyle(.plain)
       }
-      actionsStrip
     }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 9)
-    .kettuGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true, fallback: .darkOverlay)
+    .padding(5)
+    .frame(maxWidth: 480)
+    .kettuGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true, fallback: .darkOverlay)
   }
 
-  // MARK: - Row 1: Sticky Modifiers & Special Keys
+  private func item(_ icon: ImageResource, _ title: Text, on: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) { face(icon, title, on: on) }
+      .buttonStyle(.plain)
+      .accessibilityAddTraits(on ? .isSelected : [])
+  }
+
+  private func face(_ icon: ImageResource, _ title: Text, on: Bool, busy: Bool = false) -> some View {
+    VStack(spacing: 4) {
+      if busy {
+        ProgressView().controlSize(.small).tint(.white).frame(height: 21)
+      } else {
+        Image(icon: icon).font(Typography.icon(20)).frame(height: 21)
+      }
+      title.font(Typography.scaled(11, relativeTo: .caption2)).lineLimit(1).minimumScaleFactor(0.8)
+    }
+    .foregroundStyle(.white.opacity(on ? 1 : 0.74))
+    .frame(maxWidth: .infinity, minHeight: 52)
+    .background(Color.white.opacity(on ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+    .contentShape(Rectangle())
+  }
+
+  private func hideKeyboard() {
+    imeFocused = false
+    imeBarVisible = false
+  }
+
+  // MARK: - Keys
 
   private var keysStrip: some View {
     ScrollView(.horizontal) {
@@ -161,7 +153,7 @@ struct RemoteDesktopToolbar: View {
         Text(verbatim: glyph)
           .font(.system(size: 14, weight: .semibold))
           .foregroundStyle(.white)
-          .frame(minWidth: 36, minHeight: 32)
+          .frame(minWidth: 38, minHeight: 40)
           .padding(.horizontal, 5)
           .background {
             if isLocked {
@@ -209,7 +201,7 @@ struct RemoteDesktopToolbar: View {
         .font(.system(size: 12.5, weight: .medium, design: .monospaced))
         .foregroundStyle(.white.opacity(0.95))
         .padding(.horizontal, 9)
-        .frame(minWidth: 36, minHeight: 32)
+        .frame(minWidth: 38, minHeight: 40)
         .background(shape.fill(Color.white.opacity(0.11)))
         .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
     }
@@ -231,7 +223,7 @@ struct RemoteDesktopToolbar: View {
       Image(icon: icon)
         .font(Typography.icon(13.5, .semibold))
         .foregroundStyle(.white.opacity(0.95))
-        .frame(width: 34, height: 32)
+        .frame(width: 38, height: 40)
         .background(shape.fill(Color.white.opacity(0.11)))
         .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
     }
@@ -247,178 +239,7 @@ struct RemoteDesktopToolbar: View {
       .padding(.horizontal, 2)
   }
 
-  // MARK: - Row 2: Actions, Macros, Quality, Read-Only & Disconnect
-
-  private var actionsStrip: some View {
-    ScrollView(.horizontal) {
-      HStack(spacing: 6) {
-        if !isReadOnly {
-          toolbarPillButton(
-            icon: .keyboard,
-            title: Text("Keyboard"),
-            active: imeBarVisible
-          ) {
-            imeBarVisible.toggle()
-            imeFocused = imeBarVisible
-          }
-
-          Menu {
-            Button {
-              stream.sendMacro(.copy)
-            } label: {
-              Label(stream.hostIsMacOS ? "Copy (⌘C)" : "Copy (Ctrl+C)", image: .copy)
-            }
-            Button {
-              stream.sendMacro(.paste)
-            } label: {
-              Label(stream.hostIsMacOS ? "Paste (⌘V)" : "Paste (Ctrl+V)", image: .doc)
-            }
-            Button {
-              stream.sendMacro(.undo)
-            } label: {
-              Label(stream.hostIsMacOS ? "Undo (⌘Z)" : "Undo (Ctrl+Z)", image: .undo)
-            }
-            Divider()
-            Button {
-              stream.sendMacro(.switchApp)
-            } label: {
-              Label(stream.hostIsMacOS ? "Switch App (⌘Tab)" : "Switch App (Alt+Tab)", image: .apps)
-            }
-          } label: {
-            toolbarPillLabel(icon: .command, title: Text("Shortcuts"), active: false)
-          }
-          .menuOrder(.fixed)
-        }
-
-        toolbarPillButton(
-          icon: touchMode == .trackpad ? .cursor : .hand,
-          title: touchMode == .trackpad ? Text("Trackpad") : Text("Direct"),
-          active: false
-        ) {
-          touchMode = touchMode == .trackpad ? .direct : .trackpad
-        }
-
-        if viewport.scale > 1.01 {
-          toolbarPillButton(
-            icon: .fit,
-            title: Text(verbatim: String(format: "%.1f×", viewport.scale)),
-            active: true
-          ) {
-            viewport.reset()
-          }
-        }
-
-        Menu {
-          Picker(
-            "Quality",
-            selection: Binding(
-              get: { stream.quality },
-              set: { stream.setQuality($0) }
-            )
-          ) {
-            Text("Smooth").tag(RemoteDesktopQuality.smooth)
-            Text("Auto").tag(RemoteDesktopQuality.auto)
-            Text("Crisp").tag(RemoteDesktopQuality.crisp)
-            Text("Native").tag(RemoteDesktopQuality.native)
-          }
-        } label: {
-          toolbarPillLabel(icon: .sliders, title: qualityLabel(stream.quality), active: false)
-        }
-        .menuOrder(.fixed)
-
-        toolbarPillButton(
-          icon: stream.touchLocked || stream.mode == .view ? .lock : .eye,
-          title: stream.touchLocked || stream.mode == .view ? Text("Read-only") : Text("Lock"),
-          active: stream.touchLocked || stream.mode == .view,
-          tint: Palette.paneYou
-        ) {
-          if stream.controlledByAnotherDevice {
-            stream.takeOver()
-          } else {
-            stream.setTouchLocked(!stream.touchLocked)
-          }
-        }
-
-        if !OrientationLock.supportsFreeRotation() {
-          toolbarPillButton(
-            icon: .screenRotate,
-            title: nil,
-            active: false
-          ) {
-            OrientationLock.toggleOrientation()
-          }
-          .accessibilityLabel("Rotate screen")
-        }
-
-        toolbarPillButton(
-          icon: .chevronDown,
-          title: nil,
-          active: false
-        ) {
-          imeFocused = false
-          imeBarVisible = false
-          collapsed = true
-        }
-        .accessibilityLabel("Collapse toolbar")
-
-        Button(action: onDisconnect) {
-          HStack(spacing: 4) {
-            Image(icon: .power)
-              .font(Typography.icon(13.5, .semibold))
-            Text("Disconnect")
-              .font(Typography.scaled(12.5, .semibold, relativeTo: .caption))
-          }
-          .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.70))
-          .padding(.horizontal, 11)
-          .frame(height: 32)
-          .background(Palette.dangerStrong.opacity(0.28), in: Capsule())
-          .overlay(Capsule().strokeBorder(Palette.dangerStrong.opacity(0.55), lineWidth: 0.75))
-        }
-        .buttonStyle(.plain)
-      }
-      .padding(.horizontal, 2)
-    }
-    .scrollIndicators(.hidden)
-  }
-
-  private func toolbarPillButton(
-    icon: ImageResource,
-    title: Text?,
-    active: Bool,
-    tint: Color = Palette.switchOn,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      toolbarPillLabel(icon: icon, title: title, active: active, tint: tint)
-    }
-    .buttonStyle(.plain)
-  }
-
-  private func toolbarPillLabel(
-    icon: ImageResource,
-    title: Text?,
-    active: Bool,
-    tint: Color = Palette.switchOn
-  ) -> some View {
-    HStack(spacing: 5) {
-      Image(icon: icon)
-        .font(Typography.icon(13.5, .medium))
-      if let title {
-        title
-          .font(Typography.scaled(12.5, .medium, relativeTo: .caption))
-          .lineLimit(1)
-      }
-    }
-    .foregroundStyle(.white.opacity(active ? 1.0 : 0.92))
-    .padding(.horizontal, title == nil ? 9 : 11)
-    .frame(height: 32)
-    .background(active ? tint.opacity(0.75) : Color.white.opacity(0.11), in: Capsule())
-    .overlay(
-      Capsule().strokeBorder(active ? Color.white.opacity(0.45) : Color.white.opacity(0.15), lineWidth: 0.65)
-    )
-  }
-
-  // MARK: - Direct IME Input Bar
+  // MARK: - Text
 
   private var imeInputBar: some View {
     HStack(spacing: 8) {
@@ -461,14 +282,11 @@ struct RemoteDesktopToolbar: View {
         .buttonStyle(.plain)
       }
 
-      Button {
-        imeFocused = false
-        imeBarVisible = false
-      } label: {
+      Button(action: hideKeyboard) {
         Image(icon: .close)
           .font(Typography.icon(13, .semibold))
           .foregroundStyle(.white.opacity(0.78))
-          .frame(width: 28, height: 28)
+          .frame(width: 32, height: 32)
           .background(Color.white.opacity(0.12), in: Circle())
       }
       .buttonStyle(.plain)
@@ -479,16 +297,7 @@ struct RemoteDesktopToolbar: View {
     .kettuGlass(in: Capsule(), interactive: true, fallback: .darkOverlay)
   }
 
-  // MARK: - Labels & Glyphs
-
-  private func qualityLabel(_ quality: RemoteDesktopQuality) -> Text {
-    switch quality {
-    case .smooth: Text("Smooth")
-    case .auto: Text("Auto")
-    case .crisp: Text("Crisp")
-    case .native: Text("Native")
-    }
-  }
+  // MARK: - Glyphs
 
   private static func orderedModifiers(macOS: Bool) -> [RemoteDesktopModifier] {
     macOS ? [.meta, .alt, .ctrl, .shift] : [.ctrl, .alt, .shift, .meta]

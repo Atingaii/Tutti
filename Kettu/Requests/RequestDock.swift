@@ -2,8 +2,8 @@ import KettuKit
 import SwiftUI
 
 /// One waiting request in the dock at the bottom of a session: what is asked on one line, the
-/// question's choices or the plan's modes when it has them, and its answers, the main one a bar
-/// across and the others under it. It knows nothing of the session's screen, so Home's cards can
+/// question's choices or the plan's modes when it has them, and its answers as every request has
+/// them: what stops it on the left, what lets it happen on the right, wider ones under them. It knows nothing of the session's screen, so Home's cards can
 /// show the same request with the same answers.
 struct RequestDock: View {
   let request: OpenRequest
@@ -19,13 +19,29 @@ struct RequestDock: View {
   var page: (index: Int, count: Int)?
   /// Moves to the request before or after.
   var turnPage: ((Int) -> Void)?
+  /// Right as the request is answered here.
+  var onAnswered: (() -> Void)?
   /// Swaps the dock for the composer, so the answer is a message instead.
   var replyInstead: (() -> Void)?
   /// A saved copy shown offline can't answer; the request may be gone by now.
   var connected = true
+  /// The thread keeps the request to one line, so the dock says all of it.
+  var whole = false
   /// The dock of a request that brings its own, such as an MCP server's form; the screen draws it.
   var own: ((OpenRequest) -> AnyView?)?
   @State private var answered = 0
+  @State private var shown: Shown?
+
+  /// All of a request, opened over the dock. Whether it is answered there goes with it, since the
+  /// drawer would draw a state of its own as it was before.
+  private struct Shown: Identifiable {
+    let subject: AskedSubject
+    var answered = false
+    var id: AskedSubject { subject }
+  }
+  /// The room for the line, and what it takes uncut.
+  @State private var lineRoom: CGFloat = 0
+  @State private var lineWidth: CGFloat = 0
 
   var body: some View {
     Group {
@@ -50,8 +66,25 @@ struct RequestDock: View {
         own?(request) ?? AnyView(EmptyView())
       default:
         AnswerDock(waiting: !request.calm) {
-          DockHead(icon: icon) {
-            headline
+          DockHead(icon: icon, service: request.service) {
+            if case .permission(let tool) = request {
+              Button {
+                shown = Shown(subject: AskedSubject(tool, folder: folder))
+              } label: {
+                headline.frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
+                  .onGeometryChange(for: CGFloat.self, of: \.size.width) { lineRoom = $0 }
+                  .background {
+                    headline.lineLimit(1).fixedSize()
+                      .onGeometryChange(for: CGFloat.self, of: \.size.width) { lineWidth = $0 }
+                      .hidden()
+                      .accessibilityHidden(true)
+                  }
+              }
+              .buttonStyle(.plain)
+              .accessibilityHint(Text("Shows all of it"))
+            } else {
+              headline
+            }
           } trail: {
             trail
           }
@@ -63,7 +96,17 @@ struct RequestDock: View {
       }
     }
     .disabled(!connected)
+    .drawer(item: $shown) { shown in
+      SubjectDrawer(
+        subject: shown.subject,
+        answers: shown.subject.isMissing || shown.answered ? request.answers(answerer, drafts: drafts) : []
+      ) {
+        self.shown = nil
+        answered += 1
+      }
+    }
     .sensoryFeedback(.success, trigger: answered)
+    .onChange(of: answered) { onAnswered?() }
     .gesture(swipe, including: (page?.count ?? 0) > 1 ? .all : .subviews)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(Text("Request"))
@@ -83,20 +126,12 @@ struct RequestDock: View {
     }
   }
 
-  private var isDestructivePermission: Bool {
-    if case .permission(let tool) = request { return tool.effectivePermissionRisk == .destructive }
-    return false
-  }
-
   @ViewBuilder private var trail: some View {
     HStack(spacing: 8) {
-      if isDestructivePermission {
-        Pill("Destructive", tone: .bad)
-      }
       if let page, page.count > 1 {
         pager
       } else if let expiresAt = request.expiresAt {
-        DockCountdown(expiresAt: expiresAt, closes: isSettings)
+        DockCountdown(expiresAt: expiresAt, clock: answerer.host.clock, closes: isSettings)
       } else if let replyInstead {
         Button(action: replyInstead) {
           HStack(spacing: 6) {
@@ -115,7 +150,7 @@ struct RequestDock: View {
   /// A card that closes on its own when nobody answers, rather than denying.
   private var isSettings: Bool {
     switch request {
-    case .settings, .mcpChange, .botChange, .botTargetAccess, .botSshAccess, .routineChange: true
+    case .settings, .mcpChange, .extensionChange, .botChange, .botTargetAccess, .botSshAccess, .routineChange: true
     default: false
     }
   }
@@ -127,87 +162,22 @@ struct RequestDock: View {
       DockScroll { ProjectSettingsDock(entry: entry, agentName: agentName) }
     case .mcpChange(let entry):
       DockScroll { McpChangeDock(entry: entry, host: answerer.host) }
+    case .extensionChange(let entry):
+      DockScroll { ExtensionChangeDock(entry: entry, host: answerer.host) }
     case .botChange(let entry):
       DockScroll { BotChangeDock(entry: entry, host: answerer.host) }
+    case .botTargetAccess(let entry) where entry.handoff != nil:
+      DockScroll {
+        RequestAsk(request: request, host: answerer.host, computer: computer, folder: folder, drafts: drafts)
+      }
     case .botTargetAccess(let entry):
-      DockScroll {
-        let allowedLevels = BotGrantLevel.upTo(entry.requestedLevel)
-        let chosenLevel = drafts.botTargetLevel(for: entry)
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text(verbatim: entry.requestedProjectName ?? entry.hostName)
-              .font(Typography.scaled(14, .semibold, relativeTo: .callout))
-            Spacer()
-            if entry.registerProjectOnly {
-              BotMiniTag("Register project")
-            } else if allowedLevels.count > 1 {
-              Menu {
-                ForEach(allowedLevels, id: \.self) { lvl in
-                  Button {
-                    drafts.botTargetLevels[entry.id] = lvl
-                  } label: {
-                    if chosenLevel == lvl {
-                      Label(BotV2Labels.grantLevelTitle(lvl), image: .check)
-                    } else {
-                      Text(verbatim: BotV2Labels.grantLevelTitle(lvl))
-                    }
-                  }
-                }
-              } label: {
-                HStack(spacing: 4) {
-                  Text(verbatim: BotV2Labels.grantLevelTitle(chosenLevel))
-                    .font(Typography.scaled(12, .medium, relativeTo: .caption))
-                    .foregroundStyle(Palette.ink)
-                  Image(icon: .chevronDown).font(Typography.icon(10, .semibold)).foregroundStyle(Palette.ink3)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Palette.subtle, in: Capsule())
-              }
-              .menuOrder(.fixed)
-            } else {
-              BotGrantLevelPill(level: entry.requestedLevel, compact: true)
-            }
-          }
-          if !entry.reason.isEmpty {
-            Text(verbatim: entry.reason)
-              .font(Typography.scaled(13, relativeTo: .footnote))
-              .foregroundStyle(Palette.ink2)
-          }
-        }
-        .padding(.vertical, 4)
-      }
-    case .botSshAccess(let entry):
-      DockScroll {
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text(verbatim: entry.alias.isEmpty ? entry.endpoint : entry.alias)
-              .font(Typography.scaled(14, .semibold, relativeTo: .callout))
-            if entry.production {
-              Text("Production")
-                .font(Typography.scaled(10.5, .bold, relativeTo: .caption2))
-                .foregroundStyle(Palette.danger)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Palette.dangerTint, in: Capsule())
-            }
-            Spacer()
-            BotSshLevelPill(level: entry.level)
-          }
-          Text(verbatim: entry.endpoint)
-            .font(Typography.mono(12, relativeTo: .caption))
-            .foregroundStyle(Palette.ink3)
-          if !entry.reason.isEmpty {
-            Text(verbatim: entry.reason)
-              .font(Typography.scaled(13, relativeTo: .footnote))
-              .foregroundStyle(Palette.ink2)
-          }
-        }
-        .padding(.vertical, 4)
-      }
+      RequestAsk(
+        request: .botTargetAccess(entry), host: answerer.host, computer: computer, folder: folder, drafts: drafts)
+    case .botSshAccess:
+      RequestAsk(request: request, host: answerer.host, computer: computer, folder: folder, drafts: drafts)
     case .routineChange(let entry):
       DockScroll { RoutineChangeDock(entry: entry, host: answerer.host) }
-    case .memory(let entry) where entry.layer == .global:
+    case .memory(let entry) where entry.layer == .global && !whole:
       HStack {
         Text("Global memory always asks")
           .font(Typography.scaled(11, .medium, relativeTo: .caption2))
@@ -219,110 +189,50 @@ struct RequestDock: View {
       }
       .padding(.top, 2)
     default:
-      EmptyView()
+      if whole {
+        DockScroll {
+          RequestAsk(request: request, host: answerer.host, computer: computer, folder: folder, drafts: drafts)
+        }
+      }
     }
   }
 
   private var icon: ImageResource { request.icon }
 
   /// What is asked, short enough for one line.
-  private var headline: Text { request.headline(computer: computer, folder: folder, mono: 14.5) }
+  private var headline: Text { request.short ?? request.headline(computer: computer, folder: folder, mono: 14.5) }
 
-  /// The main answer across, the others under it, and any option of another kind on a row of its
-  /// own, so no name is cut.
-  @ViewBuilder private var actions: some View {
-    let answers = resolvedAnswers
-    let main = answers.first { $0.role == .main }
-    let others = answers.filter { $0.role == .decline || $0.role == .more }
-    let extras = answers.filter { $0.role == .extra }
-    VStack(spacing: 8) {
-      DockActions {
-        if let main { answer(main, kind: .primary) }
-      } others: {
-        ForEach(others) { answer($0) }
-      }
-      if !extras.isEmpty {
-        HStack(spacing: 8) {
-          ForEach(extras) { answer($0) }
-        }
-      }
-    }
+  /// Shows all of a request that is not allowed on the line itself.
+  private var openMissing: (() -> Void)? {
+    guard request.isMissing, case .permission(let tool) = request else { return nil }
+    return { shown = Shown(subject: AskedSubject(tool, folder: folder)) }
   }
 
-  /// Resolves dock answers, honoring any downgraded Bot target access level picked in `drafts`.
-  private var resolvedAnswers: [RequestAnswer] {
-    if case .botTargetAccess(let e) = request, !e.registerProjectOnly {
-      let chosenLevel = drafts.botTargetLevel(for: e)
-      let mode: BotHostProjectMode = e.requestedProjectPath == nil ? .allProjects : .selectedProjects
-      let paths: [String]? = e.requestedProjectPath.map { [$0] }
-      var items: [RequestAnswer] = [
-        RequestAnswer(id: "once", title: Text("Just this once"), icon: .check, role: .main) {
-          answerer.botTargetAccess(
-            e.id, decision: .allowOnce, projectMode: mode, projectPaths: paths, level: chosenLevel)
-        },
-        RequestAnswer(id: "decline", title: Text("Deny"), icon: .close, role: .decline, tint: Palette.dangerStrong) {
-          answerer.botTargetAccess(e.id, decision: .decline)
-        },
-        RequestAnswer(
-          id: "perm",
-          title: e.requestedFolder == true ? Text("Add folder to grants") : Text("Add to grants"),
-          icon: .checkDouble, role: .more, tint: Palette.ok
-        ) {
-          answerer.botTargetAccess(
-            e.id, decision: .allowPermanent, projectMode: mode, projectPaths: paths, level: chosenLevel)
-        },
-      ]
-      if e.canPromoteLocalFolderToProject {
-        items.append(
-          RequestAnswer(
-            id: "promote", title: Text("Add as project & allow"), icon: .folderAdd, role: .extra,
-            tint: Palette.primaryInk
-          ) {
-            answerer.botTargetAccess(
-              e.id, decision: .allowPermanent, projectMode: mode, projectPaths: paths, level: chosenLevel,
-              registerProject: true)
-          })
-      }
-      return items
+  /// Opens all of a request in place of allowing it, when neither the line nor its card shows it.
+  private func showsFirst() -> Bool {
+    guard case .permission(let tool) = request else { return false }
+    let subject = AskedSubject(tool, folder: folder)
+    let fits = lineWidth > 0 && lineWidth <= lineRoom + 0.5
+    if subject.allowsInOneStep(lineFits: fits, cardShown: AskedSpot.isShown(tool.permission?.requestId)) {
+      return false
     }
-    return request.answers(answerer)
+    shown = Shown(subject: subject, answered: true)
+    return true
   }
 
-  private func answer(_ item: RequestAnswer, kind: KettuButtonStyle.Kind = .secondary) -> some View {
-    let resolvedKind: KettuButtonStyle.Kind =
-      item.outlineDanger ? .destructiveOutline : item.destructive ? .danger : kind
-    return Button {
-      answered += 1
-      item.action()
-    } label: {
-      Label {
-        item.title
-      } icon: {
-        Image(icon: item.icon).foregroundStyle(item.tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
-      }
-    }
-    .buttonStyle(.dock(resolvedKind))
-    .tint(
-      resolvedKind == .primary
-        ? Palette.primaryInk
-        : (resolvedKind == .danger || resolvedKind == .destructiveOutline) ? Palette.danger : Palette.ink)
+  private var actions: some View {
+    RequestAnswers(
+      answers: request.answers(answerer, drafts: drafts), askedEveryTime: request.asksEveryTime,
+      given: { answered += 1 }, open: openMissing, showsFirst: showsFirst)
   }
 }
 
-/// What a permission asks about: the command as typed, or the file named within the project.
-enum PermissionSubject {
-  static func of(_ tool: ToolEntry, folder: String?) -> String {
-    switch tool.toolKind {
-    case .read, .edit, .delete, .move:
-      guard let path = tool.locations.first?.path else { return tool.title }
-      // macOS reports /tmp as /private/tmp on one side or the other.
-      let unprivate = { (p: String) in p.hasPrefix("/private/") ? String(p.dropFirst(8)) : p }
-      let root = unprivate(folder ?? "")
-      let file = unprivate(path)
-      return !root.isEmpty && file.hasPrefix(root + "/") ? String(file.dropFirst(root.count + 1)) : path
-    default:
-      return tool.rawInput ?? tool.title
-    }
+extension OpenRequest {
+  /// A command by its name alone, `git push …` or `rm -rf …`; a tap on it shows all of it.
+  fileprivate var short: Text? {
+    guard case .permission(let tool) = self, let name = AskedSubject(tool).name else { return nil }
+    return Text(
+      "Run \(Text(verbatim: name).font(Typography.mono(14.5, relativeTo: .subheadline)).foregroundStyle(Palette.ink))")
   }
 }
 
@@ -330,12 +240,13 @@ enum PermissionSubject {
 /// instead.
 struct DockHead<Lead: View, Trail: View>: View {
   var icon: ImageResource?
+  var service: ExternalProvider?
   @ViewBuilder var lead: Lead
   @ViewBuilder var trail: Trail
 
   var body: some View {
     HStack(spacing: 8) {
-      if let icon { Image(icon: icon).font(Typography.icon(16)).foregroundStyle(Palette.ink2) }
+      if let icon { AskIcon(icon: icon, service: service).foregroundStyle(Palette.ink2) }
       // The lead takes the whole width up to the trail, 8 points from it, before it truncates.
       lead.lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
       trail.fixedSize()
@@ -418,11 +329,12 @@ struct AnswerField: View {
 struct DockCountdown: View {
   /// The host's milliseconds since 1970.
   let expiresAt: Double
+  let clock: HostClock
   var closes = false
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
-      let left = max(0, Int((expiresAt / 1000 - context.date.timeIntervalSince1970).rounded(.up)))
+      let left = Int(clock.secondsLeft(until: expiresAt, at: context.date).rounded(.up))
       let time = Text(verbatim: String(format: "%d:%02d", left / 60, left % 60)).monospacedDigit()
       Group {
         if closes { Text("Closes in \(time)") } else { Text("Auto-deny in \(time)") }
@@ -507,46 +419,30 @@ private struct QuestionDock<Pager: View>: View {
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
       }
     } actions: {
-      DockActions(steps: true) {
+      AnswerRow {
+        if draft.isLast && draft.current > 0 {
+          Button("Back") { go(draft.current - 1) }
+            .buttonStyle(AnswerCapsule(tone: .plain))
+        } else {
+          Button("Skip") {
+            draft.skip()
+            if draft.isLast { submit() } else { next() }
+          }
+          .buttonStyle(AnswerCapsule(tone: .plain))
+        }
         Button {
           if draft.isLast { submit() } else { next() }
         } label: {
-          if draft.isLast {
-            let count = draft.givenCount
-            if count == 0 {
-              Text("Submit")
-            } else {
-              Text("Submit \(count) answers")
-            }
+          if !draft.isLast {
+            Text("Next")
+          } else if draft.givenCount > 1 {
+            Text("Submit \(draft.givenCount) answers")
           } else {
-            HStack(spacing: 6) {
-              Text("Next")
-              Image(icon: .arrowRight)
-            }
+            Text("Answer")
           }
         }
-        .buttonStyle(.dock(.primary))
+        .buttonStyle(AnswerCapsule(tone: .blue))
         .disabled(draft.isLast && draft.givenCount == 0)
-      } others: {
-        if draft.isLast && draft.current > 0 {
-          Button {
-            go(draft.current - 1)
-          } label: {
-            HStack(spacing: 6) {
-              Image(icon: .arrowLeft)
-              Text("Back")
-            }
-          }
-          .buttonStyle(.dock(.ghost))
-        } else {
-          Button {
-            draft.skip()
-            if draft.isLast { submit() } else { next() }
-          } label: {
-            Text("Skip")
-          }
-          .buttonStyle(.dock(.ghost))
-        }
       }
     }
     .sensoryFeedback(.selection, trigger: picked)
@@ -704,7 +600,7 @@ private struct PlanDock<Pager: View>: View {
             options: modes.map(\.id)
           ) { id in
             let option = modes.first { $0.id == id }
-            return Text("\(Image(icon: PlanDock.icon(option))) \(option?.name ?? "")")
+            return Text("\(Image(icon: PlanDock.icon(option))) \(VisibleText.marked(option?.name ?? ""))")
           }
           if let description = chosen?.description {
             Text(description).font(Typography.scaled(14, relativeTo: .footnote)).foregroundStyle(Palette.ink2)
@@ -714,39 +610,20 @@ private struct PlanDock<Pager: View>: View {
       }
     } actions: {
       if writing {
-        Button(action: sendFeedback) {
-          Label {
-            Text("Send feedback")
-          } icon: {
-            Image(icon: .send)
-          }
-        }
-        .buttonStyle(.dock(.primary))
-        .disabled(note.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Button(action: sendFeedback) { AnswerTitle(title: Text("Send feedback"), icon: .send) }
+          .buttonStyle(AnswerCapsule(tone: .blue))
+          .disabled(note.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       } else {
-        DockActions {
-          Button(action: approve) {
-            Label {
-              Text("Start building")
-            } icon: {
-              Image(icon: .check)
-            }
-          }
-          .buttonStyle(.dock(.primary))
-          .disabled(chosen == nil)
-        } others: {
+        AnswerRow {
           if noteOption != nil {
-            Button {
+            Button("Keep planning…") {
               withAnimation(.easeOut(duration: 0.2)) { writing = true }
-            } label: {
-              Label {
-                Text("Keep planning…")
-              } icon: {
-                Image(icon: .edit)
-              }
             }
-            .buttonStyle(.dock(.secondary))
+            .buttonStyle(AnswerCapsule(tone: .plain))
           }
+          Button(action: approve) { AnswerTitle(title: Text("Start building"), icon: .check) }
+            .buttonStyle(AnswerCapsule(tone: .allow))
+            .disabled(chosen == nil)
         }
       }
     }

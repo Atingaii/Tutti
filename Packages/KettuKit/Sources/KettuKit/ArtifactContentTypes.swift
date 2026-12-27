@@ -51,7 +51,7 @@ public struct SlideDeck: Decodable, Hashable, Sendable {
     slides = try c.decode([Slide].self, forKey: .slides)
   }
 
-  public static func parse(_ data: Data) throws -> SlideDeck { try JSONDecoder().decode(SlideDeck.self, from: data) }
+  public static func parse(_ data: Data) throws -> SlideDeck { try JSONValue(parsing: data).decode() }
 
   /// A slide's size in CSS pixels, which it is laid out at and scaled from.
   public var size: (width: Double, height: Double) { aspect == "4:3" ? (960, 720) : (1280, 720) }
@@ -197,6 +197,30 @@ public struct SlideElement: Decodable, Hashable, Sendable {
     default:
       kind = .unknown(type: type)
     }
+  }
+}
+
+/// Font sizing rules for slide tables, matching desktop (`ELEMENT_TABLE_SIZE = 20` for freeform
+/// table elements; `25` or dense `20` above 10 rows for layout tables) and Android.
+public enum SlideTableSizing {
+  public static let defaultFreeElementFontSize: Double = 20
+  public static let defaultLayoutFontSize: Double = 25
+  public static let denseLayoutFontSize: Double = 20
+  public static let denseLayoutRowThreshold: Int = 10
+
+  /// Resolves the cell font size (in slide logical CSS pixels) for a layout or freeform table.
+  public static func fontSize(
+    explicitSize: Double? = nil,
+    bodyRowCount: Int,
+    isFreeElement: Bool
+  ) -> Double {
+    if let explicitSize, explicitSize.isFinite, explicitSize > 0 {
+      return explicitSize
+    }
+    if isFreeElement {
+      return defaultFreeElementFontSize
+    }
+    return bodyRowCount > denseLayoutRowThreshold ? denseLayoutFontSize : defaultLayoutFontSize
   }
 }
 

@@ -11,21 +11,6 @@ enum WorkflowInk {
   static let tile = Palette.violet
 }
 
-/// A workflow's mark: the flowchart on its kind's tile.
-struct WorkflowTile: View {
-  var size: CGFloat = 32
-
-  var body: some View {
-    let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-    Image(icon: .flowchart)
-      .font(.system(size: size * 0.5))
-      .foregroundStyle(WorkflowInk.tile)
-      .frame(width: size, height: size)
-      .background(Palette.violetTint, in: shape)
-      .accessibilityHidden(true)
-  }
-}
-
 /// A step's pick as option values, and back.
 enum StepPicks {
   /// The option values that start the agent with the pick's model and effort.
@@ -70,13 +55,11 @@ struct StepPickLabel: View {
       case .agent(let pick):
         let names = host.pickNames(pick)
         AgentMark(pick.agentId, size: 14)
-        let model = Text(verbatim: names.model ?? host.agentName(pick.agentId)).fontWeight(.medium).foregroundStyle(
-          Palette.ink)
-        if let effort = names.effort {
-          Text("\(model) \(Text(verbatim: effort))").lineLimit(1)
-        } else {
-          model.lineLimit(1)
-        }
+        ModelName(
+          model: names.model ?? ModelTitle(name: host.agentName(pick.agentId)), effort: names.effort, ink: Palette.ink,
+          quiet: Palette.ink2
+        )
+        .lineLimit(1)
       }
       if chevron {
         Image(icon: .upDown).font(Typography.icon(11)).foregroundStyle(

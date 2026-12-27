@@ -6,8 +6,9 @@ import UIKit
 enum ReplyType {
   static let leading: CGFloat = 1.65
 
-  static func font(_ size: CGFloat = 16, weight: UIFont.Weight = .regular) -> UIFont {
-    Typography.system(size, weight, like: .callout)
+  static func font(_ size: CGFloat = 16, weight: UIFont.Weight = .regular, sizeChoice: Int? = nil) -> UIFont {
+    let traits = sizeChoice.flatMap { TextSizeChoice.effectiveTraits($0) }
+    return Typography.system(size, weight, like: .callout, for: .reply, traitsOverride: traits)
   }
 
   /// The space between lines that brings `font` to `leading` times its size.
@@ -15,6 +16,25 @@ enum ReplyType {
 
   static func mono(_ size: CGFloat) -> UIFont {
     .monospacedSystemFont(ofSize: size, weight: .regular)
+  }
+
+  /// Inline code scaled with Code size when explicitly chosen, otherwise proportional to the
+  /// surrounding reply font so defaults match existing rendering.
+  static func inlineCode(
+    for font: UIFont, baseSize: CGFloat = 16, style: UIFont.TextStyle = .callout, codeChoice: Int? = nil
+  ) -> UIFont {
+    if let codeChoice {
+      if TextSizeChoice.sizes.indices.contains(codeChoice) {
+        let pt = (baseSize * 0.9 * 2).rounded() / 2
+        return Typography.codeMonoUI(pt, like: style, traits: TextSizeChoice.traits(codeChoice))
+      }
+      return mono((font.pointSize * 0.9 * 2).rounded() / 2)
+    }
+    if let codeTraits = Typography.codeSizeTraits {
+      let pt = (baseSize * 0.9 * 2).rounded() / 2
+      return Typography.codeMonoUI(pt, like: style, traits: codeTraits)
+    }
+    return mono((font.pointSize * 0.9 * 2).rounded() / 2)
   }
 }
 
@@ -106,10 +126,43 @@ nonisolated final class CodeGroundFragment: NSTextLayoutFragment {
 /// A file reference's icon, in the thread's ink as the kit's references draw it.
 enum FileReference {
   static let color = Palette.threadInk
-  /// "report.js:42" as its name and its line, which reads quieter.
+  /// "report.js:42" as its name and its line, which reads quieter, in O(1) amortized backward scan.
   static func split(_ text: String) -> (String, String) {
-    guard let range = text.range(of: #":\d+(-\d+)?$"#, options: .regularExpression) else { return (text, "") }
-    return (String(text[..<range.lowerBound]), String(text[range]))
+    guard !text.isEmpty else { return (text, "") }
+    let cursor = text.endIndex
+    // Read trailing ASCII digits.
+    var digits2Start = cursor
+    while digits2Start > text.startIndex {
+      let prev = text.index(before: digits2Start)
+      if text[prev].isASCII && text[prev].isNumber {
+        digits2Start = prev
+      } else {
+        break
+      }
+    }
+    guard digits2Start < cursor, digits2Start > text.startIndex else { return (text, "") }
+    let sep = text.index(before: digits2Start)
+    if text[sep] == ":" {
+      return (String(text[..<sep]), String(text[sep...]))
+    }
+    if text[sep] == "-" {
+      var digits1Start = sep
+      while digits1Start > text.startIndex {
+        let prev = text.index(before: digits1Start)
+        if text[prev].isASCII && text[prev].isNumber {
+          digits1Start = prev
+        } else {
+          break
+        }
+      }
+      if digits1Start < sep, digits1Start > text.startIndex {
+        let colon = text.index(before: digits1Start)
+        if text[colon] == ":" {
+          return (String(text[..<colon]), String(text[colon...]))
+        }
+      }
+    }
+    return (text, "")
   }
 }
 
@@ -160,6 +213,11 @@ struct ReplyAttributes {
   let pr: PullRequestRef?
   var references = ReferenceContext()
   let traits: UITraitCollection
+  /// Base point size and text style of `font`, used to scale inline code when Code size is set.
+  var baseSize: CGFloat = 16
+  var baseStyle: UIFont.TextStyle = .callout
+  /// Explicit or stored Code size choice, or nil to read `Typography.codeSizeTraits`.
+  var codeChoice: Int?
   /// Notes what the text read that is drawn or read later, for a text kept for reuse.
   var lookups: ReplyLookups?
 
@@ -174,17 +232,27 @@ struct ReplyAttributes {
       let string = String(text[run.range].characters)
       var attributes = base
       let intent = run.inlinePresentationIntent ?? []
+      if let part = run[ThreadRefAttribute.self] {
+        attributes[.font] = styled(intent)
+        if strike || intent.contains(.strikethrough) {
+          attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+        }
+        out.append(threadRef(part, string, link: run.link, attributes: attributes))
+        continue
+      }
       if strike || intent.contains(.strikethrough) {
         attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
       }
       if intent.contains(.code), let tex = MathMarkup.tex(string) {
         out.append(
           InlineMath.attributed(
-            tex, font: font, base: attributes, dark: traits.userInterfaceStyle == .dark, lookups: lookups))
+            tex, font: font, base: attributes, dark: traits.userInterfaceStyle == .dark, lookups: lookups,
+            baseSize: baseSize, style: baseStyle, codeChoice: codeChoice))
         continue
       }
       if intent.contains(.code) {
-        attributes[.font] = ReplyType.mono((font.pointSize * 0.9 * 2).rounded() / 2)
+        attributes[.font] = ReplyType.inlineCode(
+          for: font, baseSize: baseSize, style: baseStyle, codeChoice: codeChoice)
         attributes[.foregroundColor] = UIColor(Palette.codeInline)
         attributes[.codeGround] = UIColor(Palette.codeInlineBg).resolvedColor(with: traits)
         out.append(NSAttributedString(string: string, attributes: attributes))
@@ -278,26 +346,62 @@ struct ReplyAttributes {
   /// by identity, so a text built again with the same icons reads as unchanged to its text view.
   nonisolated final class KeyedTextAttachment: NSTextAttachment, @unchecked Sendable {
     let cacheKey: String
+    /// When true (inline math), scales down proportionally only if wider than the available line
+    /// width so large-font or narrow-column inline formulas never clip off the trailing edge.
+    let fitsLineWidth: Bool
 
-    init(image: UIImage, cacheKey: String) {
+    init(image: UIImage, cacheKey: String, fitsLineWidth: Bool = false) {
       self.cacheKey = cacheKey
+      self.fitsLineWidth = fitsLineWidth
       super.init(data: nil, ofType: nil)
       self.image = image
     }
 
     override init(data contentData: Data?, ofType uti: String?) {
       cacheKey = ""
+      fitsLineWidth = false
       super.init(data: contentData, ofType: uti)
     }
 
     required init?(coder: NSCoder) {
       cacheKey = ""
+      fitsLineWidth = false
       super.init(coder: coder)
+    }
+
+    override func attachmentBounds(
+      for attributes: [NSAttributedString.Key: Any],
+      location: any NSTextLocation,
+      textContainer: NSTextContainer?,
+      proposedLineFragment: CGRect,
+      position: CGPoint
+    ) -> CGRect {
+      let base = super.attachmentBounds(
+        for: attributes,
+        location: location,
+        textContainer: textContainer,
+        proposedLineFragment: proposedLineFragment,
+        position: position
+      )
+      guard fitsLineWidth, base.width > 0 else { return base }
+      let containerWidth = textContainer?.size.width ?? 0
+      guard containerWidth.isFinite, containerWidth > 0, containerWidth < 100_000 else { return base }
+      let style = attributes[.paragraphStyle] as? NSParagraphStyle
+      let indent = max(style?.firstLineHeadIndent ?? 0, style?.headIndent ?? 0)
+      let available = max(24, containerWidth - indent)
+      guard base.width > available else { return base }
+      let scale = available / base.width
+      return CGRect(
+        x: base.origin.x,
+        y: base.origin.y * scale,
+        width: available,
+        height: base.height * scale
+      )
     }
 
     override func isEqual(_ object: Any?) -> Bool {
       guard let other = object as? KeyedTextAttachment else { return false }
-      return cacheKey == other.cacheKey && bounds == other.bounds
+      return cacheKey == other.cacheKey && bounds == other.bounds && fitsLineWidth == other.fitsLineWidth
     }
 
     override var hash: Int {
@@ -305,6 +409,7 @@ struct ReplyAttributes {
       hasher.combine(cacheKey)
       hasher.combine(bounds.width)
       hasher.combine(bounds.height)
+      hasher.combine(fitsLineWidth)
       return hasher.finalize()
     }
   }
@@ -332,7 +437,7 @@ struct ReplyAttributes {
     return symbol(.doc, FileReference.color, tag: "doc")
   }
 
-  private func symbol(_ icon: ImageResource, _ color: Color, tag: String) -> NSAttributedString {
+  func symbol(_ icon: ImageResource, _ color: Color, tag: String) -> NSAttributedString {
     let pt = (font.pointSize * 0.92).rounded()
     let dark = traits.userInterfaceStyle == .dark
     let key = "sym:\(tag):\(pt):\(dark ? 1 : 0)"
@@ -389,6 +494,7 @@ private struct ReplyTextBridge: UIViewRepresentable {
 
   func makeUIView(context: Context) -> ReplyTextView {
     let view = ReplyTextView(coordinator: context.coordinator)
+    context.coordinator.threadRefs = context.environment.threadRefs
     view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     view.setContentHuggingPriority(.defaultLow, for: .horizontal)
     view.setText(text, invalidateSize: false)
@@ -400,6 +506,7 @@ private struct ReplyTextBridge: UIViewRepresentable {
     context.coordinator.onReply = onReply
     context.coordinator.sideChat = context.environment.sideChatPassage
     context.coordinator.openURL = context.environment.openURL
+    context.coordinator.threadRefs = context.environment.threadRefs
     view.setText(text, invalidateSize: true)
     drawn.view = view
   }
@@ -425,6 +532,9 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
   var onReply: ((String) -> Void)?
   var sideChat: SideChatPassage?
   var openURL: OpenURLAction?
+  var threadRefs: ThreadRefDirectory?
+  /// When a link was last opened, and by what, so one tap never opens it twice.
+  fileprivate var opened: (at: CFTimeInterval, byTextView: Bool) = (0, true)
 
   init(onReply: ((String) -> Void)?) { self.onReply = onReply }
 
@@ -459,17 +569,23 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
 
   func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
     guard case .link(let url) = textItem.content else { return defaultAction }
-    guard ReplyTextView.opens(url) else { return nil }
+    guard opens(url) else { return nil }
     // Through the reply's own action, which opens a pull request in its sheet.
     guard let openURL else { return defaultAction }
-    return UIAction { _ in openURL(url) }
+    return UIAction { [weak self] _ in
+      guard let self, opened.byTextView || CACurrentMediaTime() - opened.at > 0.8 else { return }
+      opened = (CACurrentMediaTime(), true)
+      openURL(url)
+    }
   }
 
   func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu)
     -> UITextItem.MenuConfiguration?
   {
     guard case .link(let url) = textItem.content else { return .init(menu: defaultMenu) }
-    guard ReplyTextView.opens(url) else { return nil }
+    if let card = threadRefs?.card(url) { return referenceMenu(card, url, in: textView.window) }
+    // An artifact link has no menu: the default one would hand its address to the system.
+    guard opens(url), Artifacts.id(link: url.absoluteString) == nil else { return nil }
     if LocalFileLink.isLocalURL(url) {
       var actions: [UIMenuElement] = []
       if let openURL {
@@ -488,6 +604,41 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
     }
     return .init(menu: defaultMenu)
   }
+
+  /// A link this reply opens: a web, mail or file link, a session or request the device lists, or
+  /// an artifact.
+  func opens(_ url: URL) -> Bool {
+    ReplyTextView.opens(url)
+      || threadRefs != nil
+        && (ThreadRefs.parse(link: url.absoluteString) != nil || Artifacts.id(link: url.absoluteString) != nil)
+  }
+
+  private func referenceMenu(_ card: ThreadRefCard, _ url: URL, in window: UIWindow?) -> UITextItem.MenuConfiguration {
+    let copy = { (title: String, icon: ImageResource, text: String) in
+      UIAction(title: title, image: UIImage(resource: icon)) { _ in UIPasteboard.general.string = text }
+    }
+    var actions = [
+      copy(String(localized: "Copy ID"), .copy, card.id), copy(String(localized: "Copy link"), .link, card.link),
+    ]
+    if let openURL {
+      actions.insert(
+        UIAction(title: String(localized: "Open"), image: UIImage(resource: .external)) { _ in openURL(url) }, at: 0)
+    }
+    return .init(
+      preview: .view(card.preview(width: min((window?.bounds.width ?? 375) - 48, 340))), menu: UIMenu(children: actions)
+    )
+  }
+}
+
+extension ReplyTextView: UIGestureRecognizerDelegate {
+  /// Only the touch the text view was laid over for, and only on a link.
+  func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    abs(touch.timestamp - laidOverAt) < 0.001 && link(at: touch.location(in: self)) != nil
+  }
+
+  func gestureRecognizer(
+    _ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+  ) -> Bool { true }
 }
 
 /// A reply's text drawn straight from TextKit 2, one layer per paragraph, which costs a fraction of
@@ -496,12 +647,20 @@ final class ReplyTextCoordinator: NSObject, UITextViewDelegate, NSTextLayoutMana
 /// text view; only one such text view is kept in the app at a time.
 final class ReplyTextView: UIView {
   private let content = NSTextContentStorage()
+  private let storage = NSTextStorage()
   private let layout = PlainLinkLayout()
   private let ink = PlainLayer()
   private let coordinator: ReplyTextCoordinator
   private var sizes: [CGFloat: CGSize] = [:]
   private var lines: [CGFloat: (first: CGFloat, last: CGFloat)] = [:]
   private var laidWidth: CGFloat = -1
+  /// The width that leaves every line whole, for the text's natural size.
+  private static let unbounded: CGFloat = 1_000_000
+  /// Every paragraph starts at the left, so a line lies in the same place at any width it fits in;
+  /// nil until asked of the text.
+  private var startsLeft: Bool?
+  /// The text changed since it was laid out at `laidWidth`.
+  private var stale = false
   /// The width and text the paragraph layers were placed for.
   private var placedWidth: CGFloat = -1
   private var placedText: NSAttributedString?
@@ -509,16 +668,26 @@ final class ReplyTextView: UIView {
   private var redrawsAll = false
   private var overlay: UITextView?
   private static weak var overlaid: ReplyTextView?
+  /// The touch that laid the text view over this one.
+  private var laidOverAt: TimeInterval = -1
 
   private(set) var text = NSAttributedString()
 
   func setText(_ newValue: NSAttributedString, invalidateSize: Bool) {
     guard !newValue.isEqual(to: text) else { return }
+    // Only what changed is put in again, with all that follows it. A reply that streams in grows at
+    // its end, and laying out the whole of it for every few words made it come in jumps.
+    let same = Self.sameParagraphs(text, newValue)
+    content.performEditingTransaction {
+      storage.replaceCharacters(
+        in: NSRange(location: same, length: storage.length - same),
+        with: newValue.attributedSubstring(from: NSRange(location: same, length: newValue.length - same)))
+    }
     text = newValue
-    content.attributedString = newValue
     sizes = [:]
     lines = [:]
-    laidWidth = -1
+    startsLeft = nil
+    stale = true
     placedText = nil
     setNeedsLayout()
     if invalidateSize {
@@ -536,9 +705,26 @@ final class ReplyTextView: UIView {
     }
   }
 
+  /// How far two texts are the same, back to the start of the paragraph where they part.
+  private static func sameParagraphs(_ old: NSAttributedString, _ new: NSAttributedString) -> Int {
+    let shared = (old.string as NSString).commonPrefix(with: new.string, options: .literal) as NSString
+    var same = 0
+    while same < shared.length {
+      var (inOld, inNew) = (NSRange(), NSRange())
+      let had = old.attributes(at: same, effectiveRange: &inOld) as NSDictionary
+      guard had.isEqual(to: new.attributes(at: same, effectiveRange: &inNew)) else { break }
+      same = min(NSMaxRange(inOld), NSMaxRange(inNew), shared.length)
+    }
+    guard same < new.length else {
+      return (new.string as NSString).paragraphRange(for: NSRange(location: max(same - 1, 0), length: 0)).location
+    }
+    return (new.string as NSString).paragraphRange(for: NSRange(location: same, length: 0)).location
+  }
+
   init(coordinator: ReplyTextCoordinator) {
     self.coordinator = coordinator
     super.init(frame: .zero)
+    content.textStorage = storage
     let container = NSTextContainer(size: .zero)
     container.lineFragmentPadding = 0
     layout.textContainer = container
@@ -549,6 +735,10 @@ final class ReplyTextView: UIView {
     // Inline code's box reaches past the text at the start of a line.
     clipsToBounds = false
     layer.addSublayer(ink)
+    let tap = UITapGestureRecognizer(target: self, action: #selector(firstTap))
+    tap.cancelsTouchesInView = false
+    tap.delegate = self
+    addGestureRecognizer(tap)
     isAccessibilityElement = true
     accessibilityTraits = .staticText
     registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) {
@@ -577,7 +767,11 @@ final class ReplyTextView: UIView {
       if let width, width.isFinite { max(1, width) } else { nil }
     let key = finiteWidth ?? -1
     if let known = sizes[key] { return known }
-    lay(finiteWidth ?? 1_000_000)
+    if let finiteWidth, let natural = sizes[-1], natural.width <= finiteWidth {
+      sizes[key] = natural
+      return natural
+    }
+    lay(finiteWidth ?? Self.unbounded)
     let used = layout.usageBoundsForTextContainer
     var maxWidth: CGFloat = finiteWidth != nil && used.width.isFinite ? max(0, used.width) : 0
     var maxHeight: CGFloat = used.maxY.isFinite ? max(0, used.maxY) : 0
@@ -595,7 +789,7 @@ final class ReplyTextView: UIView {
           }
         } else {
           // Measure actual glyph widths so centered or right-aligned paragraphs inside the
-          // unconstrained 1_000_000pt probe container report their natural content width.
+          // unconstrained probe container report their natural content width.
           for line in fragment.textLineFragments {
             let lineWidth = line.typographicBounds.width
             if lineWidth.isFinite, lineWidth >= 0 {
@@ -643,11 +837,32 @@ final class ReplyTextView: UIView {
     return found
   }
 
+  private var isLeftAligned: Bool {
+    if let startsLeft { return startsLeft }
+    // A paragraph in Hebrew or Arabic starts at the right on its own.
+    var left = !text.string.utf16.contains { (0x0590...0x08FF).contains($0) || (0xFB1D...0xFEFC).contains($0) }
+    text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+      let style = value as? NSParagraphStyle ?? .default
+      guard style.alignment != .left, style.alignment != .natural || style.baseWritingDirection == .rightToLeft else {
+        return
+      }
+      left = false
+      stop.pointee = true
+    }
+    startsLeft = left
+    return left
+  }
+
   private func lay(_ width: CGFloat) {
-    guard width.isFinite, width > 0, width != laidWidth, let container = layout.textContainer else { return }
+    guard width.isFinite, width > 0, width != laidWidth || stale, let container = layout.textContainer else { return }
+    // A short text, most of a table's, is as it was laid out for its natural size.
+    if !stale, laidWidth == Self.unbounded, let natural = sizes[-1], natural.width <= width, isLeftAligned { return }
+    if width != laidWidth {
+      container.size = CGSize(width: width, height: 0)
+      layout.invalidateLayout(for: layout.documentRange)
+    }
     laidWidth = width
-    container.size = CGSize(width: width, height: 0)
-    layout.invalidateLayout(for: layout.documentRange)
+    stale = false
     layout.ensureLayout(for: layout.documentRange)
   }
 
@@ -726,8 +941,39 @@ final class ReplyTextView: UIView {
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
     guard event?.type == .touches || overlay != nil else { return self }
+    if overlay == nil { laidOverAt = event?.timestamp ?? -1 }
     let view = overlay ?? layOver()
     return view.hitTest(convert(point, to: view), with: event) ?? self
+  }
+
+  /// The link drawn at `point`.
+  private func link(at point: CGPoint) -> URL? {
+    lay(bounds.width)
+    guard let fragment = layout.textLayoutFragment(for: point) else { return nil }
+    let frame = fragment.layoutFragmentFrame
+    let inside = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+    guard let line = fragment.textLineFragments.first(where: { $0.typographicBounds.contains(inside) }) else {
+      return nil
+    }
+    let bounds = line.typographicBounds
+    let index = line.characterIndex(for: CGPoint(x: inside.x - bounds.minX, y: inside.y - bounds.minY))
+    guard index >= 0, index < line.attributedString.length else { return nil }
+    let value = line.attributedString.attribute(.link, at: index, effectiveRange: nil)
+    return (value as? URL) ?? (value as? String).flatMap(URL.init(string:))
+  }
+
+  /// The text view laid over for a touch does not see that touch as a tap on its link, so the first
+  /// tap is opened from here, unless the text view did see it.
+  @objc private func firstTap(_ tap: UITapGestureRecognizer) {
+    guard let url = link(at: tap.location(in: self)), coordinator.opens(url), let openURL = coordinator.openURL else {
+      return
+    }
+    let now = CACurrentMediaTime()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [coordinator] in
+      guard coordinator.opened.at < now - 0.3 else { return }
+      coordinator.opened = (CACurrentMediaTime(), false)
+      openURL(url)
+    }
   }
 
   override func didMoveToWindow() {
@@ -779,7 +1025,9 @@ final class ReplyTextView: UIView {
   private func linkActions() -> [UIAccessibilityCustomAction]? {
     var actions: [UIAccessibilityCustomAction] = []
     text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-      guard let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:)), Self.opens(url) else { return }
+      guard let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:)), coordinator.opens(url) else {
+        return
+      }
       let name = Self.spokenText(in: text, range: range)
       actions.append(
         UIAccessibilityCustomAction(name: name.isEmpty ? url.absoluteString : name) { [weak self] _ in
@@ -876,9 +1124,21 @@ struct OpenFileLinkAction: Equatable {
   static func == (_: Self, _: Self) -> Bool { true }
 }
 
+/// Opens a sent or carried file attachment from a session thread. Equatable as a constant so
+/// setting it in the environment never invalidates thread rows.
+struct OpenAttachmentAction: Equatable {
+  let handler: (Attachment) -> Void
+
+  func callAsFunction(_ attachment: Attachment) { handler(attachment) }
+
+  static func == (_: Self, _: Self) -> Bool { true }
+}
+
 extension EnvironmentValues {
   /// Opens the side chat about a selected passage; nil where there is none.
   @Entry var sideChatPassage: SideChatPassage? = nil
   /// Opens a local file-path link in the media viewer or file preview; nil where none is wired.
   @Entry var openFileLink: OpenFileLinkAction? = nil
+  /// Opens a sent or carried attachment in the appropriate viewer; nil where none is wired.
+  @Entry var openAttachment: OpenAttachmentAction? = nil
 }

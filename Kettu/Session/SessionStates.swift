@@ -65,9 +65,8 @@ private struct PreparingCard: View {
   @State private var showingOutput = false
 
   private var since: Date {
-    Date(
-      timeIntervalSince1970: (model.host.summary(model.id)?.createdAt ?? Date.now.timeIntervalSince1970 * 1000) / 1000
-    )
+    guard let created = model.host.summary(model.id)?.createdAt else { return .now }
+    return Date(timeIntervalSince1970: model.host.clock.local(created) / 1000)
   }
 
   var body: some View {
@@ -226,7 +225,9 @@ private struct SetupFailedCard: View {
       Text(verbatim: (index > 0 ? "\n" : "") + line)
         .foregroundStyle(line.hasPrefix("$ ") ? Palette.threadInk : Palette.dangerStrong)
     }
-    return lines.reduce(Text(verbatim: "")) { Text("\($0)\($1)") }
+    let combined = BalancedReduce.reduce(lines) { Text("\($0)\($1)") } ?? Text(verbatim: "")
+    return
+      combined
       .font(.system(size: 12, design: .monospaced))
       .frame(maxWidth: .infinity, alignment: .leading)
       .textSelection(.enabled)
@@ -263,7 +264,7 @@ private struct MissingNote: View {
         .accessibilityHidden(true)
       Group {
         if missing {
-          Text("The worktree folder was deleted outside Kettu. Your next message recreates it from branch \(name).")
+          Text("The worktree folder was deleted outside Tutti. Your next message recreates it from branch \(name).")
         } else {
           Text("The worktree folder was removed. Your next message recreates it from branch \(name).")
         }
@@ -305,7 +306,7 @@ private struct SetupOutputSheet: View {
       .defaultScrollAnchor(.top, for: .alignment)
       .defaultScrollAnchor(.bottom, for: .initialOffset)
       .defaultScrollAnchor(.bottom, for: .sizeChanges)
-      .navigationTitle("Worktree setup output")
+      .kettuNavigationTitle(Text("Worktree setup output"), ground: Color(.systemBackground))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
@@ -366,7 +367,7 @@ struct SignInNeededCard: View {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         HostIcon(model.host.info, size: 14, relativeTo: .subheadline).foregroundStyle(.secondary)
         Text(
-          "Sign in on \(Text(model.host.displayName).fontWeight(.semibold)): open Kettu there and go to Settings › Agents › \(agent)."
+          "Sign in on \(Text(model.host.displayName).fontWeight(.semibold)): open Tutti there and go to Settings › Agents › \(agent)."
         )
         .foregroundStyle(Palette.ink)
         .fixedSize(horizontal: false, vertical: true)

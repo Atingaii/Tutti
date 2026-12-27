@@ -1274,9 +1274,17 @@ private final class FakeRegionRelays: Sendable {
     var access = RemoteChannel.RelayAccess(
       main: main, token: { await service.token(refused: $0) }, regions: service, open: relays.open)
     access.stagger = .milliseconds(50)
+    // On a busy machine every step of a round waits its turn. A round cut short starts over from
+    // the first relay, so with little time for each the channel comes back only once the machine is
+    // free again. Nothing here waits for a round to run out.
+    var timing = fastTiming
+    timing.attempt = patience
+    timing.probe = patience
     let channel = RemoteChannel(
       host: known, client: ClientInfo(version: "1.2.3", platform: "ios"), deviceKey: { [setup] in setup.device },
-      store: setup.store, relay: access, timing: fastTiming)
+      store: setup.store, relay: access, timing: timing,
+      // The welcome names an address on the local network, which a test must not dial.
+      connect: { _ in throw TransportError.closed })
     let recorder = Recorder(channel.messages())
     try await recorder.until { $0.states.last == .connected }
     #expect(recorder.reaches == [.relay(origin: main, region: nil, own: false)])
@@ -1295,19 +1303,202 @@ private final class FakeRegionRelays: Sendable {
     relays.set(.down, for: regions.origin("hk-1"))
     relays.set(.down, for: main)
     await setup.host.drop()
+    // Step by step, so each has its own time and a failure says how far the channel came.
+    try await waitFor { relays.opened.contains { $0.host() == "203.0.113.7" } }
+    try await waitFor { await setup.host.hellos.count >= 2 }
     try await recorder.until { $0.reaches.count == 2 && $0.states.last == .connected }
     #expect(recorder.reaches.last == .relay(origin: regions.origin("sh-1"), region: "Shanghai", own: false))
-    let pinned = try #require(relays.opened.last)
+    let pinned = try #require(relays.opened.last { $0.host() == "203.0.113.7" })
     #expect(pinned.absoluteString.hasPrefix("wss://203.0.113.7:7443/"))
     #expect(relays.pins[pinned] == file.regions.list.regions.first { $0.id == "sh-1" }?.pin)
 
     // A region that drains is left, and tried last for a while.
     relays.set(.up, for: main)
-    relays.sockets.last?.drain()
+    relays.sockets.last { $0.url.host() == "203.0.113.7" }?.drain()
     try await recorder.until { $0.reaches.count == 3 && $0.states.last == .connected }
     #expect(recorder.reaches.last == .relay(origin: main, region: nil, own: false))
     #expect(try await channel.request("echo", 7) == 7)
     await channel.stop()
+  }
+
+  @Test func connectsThroughThirdRegionWhenLeadingRegionsAreSilentAndAttemptTimesOut() async throws {
+    let file = try #require(RegionVectors.file)
+    let regions = FakeRegionRelays(file)
+    regions.state.withLock { state in
+      state.pings = [
+        regions.origin("main"): 20, regions.origin("hk-1"): 30, regions.origin("sh-1"): 10,
+      ]
+    }
+    let service = regions.service()
+    await service.setActive(true)
+    await service.setForeground(true)
+    try await waitFor { await service.snapshot.roundTrips.count == 3 }
+
+    let main = file.regions.main
+    let hkOrigin = regions.origin("hk-1")
+    let shOrigin = regions.origin("sh-1")
+    let setup = await Setup(addresses: [])
+    let hostRelay = HostRelay(id: Relay.hostId(publicKey: Data(repeating: 4, count: 32)), urls: [main])
+    let relays = FakeRelays()
+    relays.online(hostRelay.id, host: setup.host)
+    relays.accept("kr1.1")
+    await setup.host.useRelay(hostRelay)
+    await setup.host.speak(3)
+    await setup.host.offer(features: [RelayRegions.channelFeature])
+    var known = setup.known
+    known.relay = hostRelay
+    var access = RemoteChannel.RelayAccess(
+      main: main, token: { await service.token(refused: $0) }, regions: service, open: relays.open)
+    // Deterministic regime: stagger exceeds attempt timeout (equivalent to production stagger=2s,
+    // attempt=10s when 5+ leading relays are silent before a healthy region).
+    access.stagger = .seconds(5)
+    var timing = fastTiming
+    timing.attempt = .milliseconds(150)
+    timing.probe = patience
+    timing.backoff = .milliseconds(20)
+    timing.maxBackoff = .milliseconds(40)
+    let channel = RemoteChannel(
+      host: known, client: ClientInfo(version: "1.2.3", platform: "ios"), deviceKey: { [setup] in setup.device },
+      store: setup.store, relay: access, timing: timing,
+      connect: { _ in throw TransportError.closed })
+    let recorder = Recorder(channel.messages())
+    try await recorder.until { $0.states.last == .connected }
+    #expect(recorder.reaches == [.relay(origin: main, region: nil, own: false)])
+
+    try await setup.host.send(file.channel.regions.valid[0])
+    try await waitFor { await service.ranked(setup.known.id)?.map(\.id) == ["hk-1", "main", "sh-1"] }
+
+    // Both main and hk-1 accept sockets and stay silent forever; only sh-1 answers.
+    relays.set(.silent, for: hkOrigin)
+    relays.set(.silent, for: main)
+    await setup.host.drop()
+
+    // Round 1 starts hk-1 (silent) and times out before stagger reaches sh-1. hk-1 must cool down
+    // so Round 2 starts sh-1 first instead of retrying hk-1 forever.
+    try await recorder.until {
+      $0.reaches.last == .relay(origin: shOrigin, region: "Shanghai", own: false) && $0.states.last == .connected
+    }
+    #expect(recorder.reaches.last == .relay(origin: shOrigin, region: "Shanghai", own: false))
+    #expect(await service.isCoolingDown(hkOrigin))
+    let pinned = try #require(relays.opened.last { $0.host() == "203.0.113.7" })
+    #expect(relays.pins[pinned] == file.regions.list.regions.first { $0.id == "sh-1" }?.pin)
+    #expect(try await channel.request("echo", 9) == 9)
+    await channel.stop()
+  }
+
+  @Test func relayDialReportsUnsettledStartedEndpointsOnTimeoutButNotOnExternalCancel() async throws {
+    let hk = "https://hk-1.relay.kettu.test"
+    let main = "https://relay.kettu.test"
+    let sh = "https://203.0.113.7:7443"
+    let endpoints = [RelayEndpoint(origin: hk), RelayEndpoint(origin: main), RelayEndpoint(origin: sh)]
+    let relays = FakeRelays()
+    relays.set(.silent, for: hk)
+    relays.set(.silent, for: main)
+    relays.set(.silent, for: sh)
+
+    // Timeout after first relay started (before stagger opens the second or third).
+    let timedOutAttempts = Mutex<[(String, RelayAttempt)]>([])
+    let result = try await Relay.dial(
+      relays: endpoints, id: Relay.hostId(publicKey: Data(repeating: 5, count: 32)), token: "kr1.1",
+      timeout: .milliseconds(80), stagger: .seconds(5),
+      open: relays.open,
+      attempted: { origin, outcome in timedOutAttempts.withLock { $0.append((origin, outcome)) } })
+    if case .unreachable = result {} else { Issue.record("Expected .unreachable, got \(result)") }
+    let recorded = timedOutAttempts.withLock { $0 }
+    #expect(recorded.count == 1)
+    #expect(recorded.first?.0 == hk)
+    #expect(recorded.first?.1 == .unreachable)
+
+    // External cancellation before timeout must not mark the in-flight relay unreachable.
+    let cancelAttempts = Mutex<[(String, RelayAttempt)]>([])
+    let opened = Mutex(false)
+    let task = Task {
+      try await Relay.dial(
+        relays: endpoints, id: Relay.hostId(publicKey: Data(repeating: 5, count: 32)), token: "kr1.1",
+        timeout: .seconds(5), stagger: .seconds(5),
+        open: { url, pin in
+          opened.withLock { $0 = true }
+          return try relays.open(url, pin)
+        },
+        attempted: { origin, outcome in cancelAttempts.withLock { $0.append((origin, outcome)) } })
+    }
+    try await waitFor { opened.withLock { $0 } }
+    task.cancel()
+    _ = try? await task.value
+    #expect(cancelAttempts.withLock { $0 }.isEmpty)
+  }
+
+  @Test func relayDialNeverDoubleReportsUnreachableWhenFailureRacesTimeout() async throws {
+    final class FailingOnDelaySocket: RelaySocket {
+      let delay: Duration
+      init(delay: Duration) { self.delay = delay }
+      func open() async throws {
+        try? await Task.sleep(for: delay)
+        throw URLError(.cannotConnectToHost)
+      }
+      func send(_ message: RelaySocketMessage) {}
+      func receive() async throws -> RelaySocketMessage { throw URLError(.cancelled) }
+      func drained(below limit: Int) async {}
+      func close() {}
+    }
+
+    let hk = "https://hk-1.relay.kettu.test"
+    let endpoints = [RelayEndpoint(origin: hk)]
+    let hostId = Relay.hostId(publicKey: Data(repeating: 9, count: 32))
+
+    // Run repeated tight timeout races where open() throws right around the dial deadline; each
+    // attempt must be reported at most once so a single timeout cannot trigger repeat cooldown.
+    for _ in 0..<20 {
+      let recorded = Mutex<[(String, RelayAttempt)]>([])
+      let result = try await Relay.dial(
+        relays: endpoints, id: hostId, token: "kr1.1",
+        timeout: .milliseconds(10), stagger: .seconds(5),
+        open: { _, _ in FailingOnDelaySocket(delay: .milliseconds(10)) },
+        attempted: { origin, outcome in recorded.withLock { $0.append((origin, outcome)) } })
+      if case .unreachable = result {} else { Issue.record("Expected .unreachable, got \(result)") }
+      let attempts = recorded.withLock { $0 }
+      #expect(attempts.count == 1)
+      #expect(attempts.first?.0 == hk)
+      #expect(attempts.first?.1 == .unreachable)
+    }
+  }
+
+  @Test func rotatesCoolingDownRegionsIncludingUnknownHostLegWhenAllCoolDown() async throws {
+    let file = try #require(RegionVectors.file)
+    let regions = FakeRegionRelays(file)
+    regions.state.withLock { state in
+      state.pings = [
+        regions.origin("main"): 20, regions.origin("hk-1"): 30, regions.origin("sh-1"): 10,
+      ]
+    }
+    let service = regions.service()
+    await service.setActive(true)
+    await service.setForeground(true)
+    try await waitFor { await service.snapshot.roundTrips.count == 3 }
+    _ = await service.token(refused: nil)
+
+    let main = file.regions.main
+    let hk = regions.origin("hk-1")
+    let sh = regions.origin("sh-1")
+    let hostId = Relay.hostId(publicKey: Data(repeating: 6, count: 32))
+    let hostRelay = HostRelay(id: hostId, urls: [main])
+    await service.hostRegions(hostId, message: file.channel.regions.valid[0])
+    #expect(await service.ranked(hostId)?.map(\.id) == ["hk-1", "main", "sh-1"])
+
+    // Once all three enter cooldown (frozen clock), the least recently failed must go first even
+    // though sh-1 has no host-leg RTT (fullScore == nil).
+    await service.failed(origin: main)
+    await service.failed(origin: hk)
+    await service.failed(origin: sh)
+    #expect(
+      await service.rankedEndpoints(for: hostId, hostRelay: hostRelay, includeOfficial: true).map(\.origin)
+        == [main, hk, sh])
+    await service.failed(origin: main)
+    await service.failed(origin: hk)
+    #expect(
+      await service.rankedEndpoints(for: hostId, hostRelay: hostRelay, includeOfficial: true).map(\.origin)
+        == [sh, main, hk])
+    #expect(await service.ranked(hostId)?.map(\.id) == ["sh-1", "main", "hk-1"])
   }
 
   @Test func ranksOwnRelaysRespectsPreferenceAndProbesOwnRelaysWhileOfficialIsOff() async throws {
@@ -1470,7 +1661,7 @@ private final class FakeRegionRelays: Sendable {
     let relays = FakeRelays()
     // Give the initial main relay connection higher RTT so hk-1 is clearly faster once compared
     // under the 150ms sweet-spot compression and 25ms composite gain hysteresis.
-    relays.latency.withLock { $0 = .milliseconds(220) }
+    relays.latency.withLock { $0 = .milliseconds(400) }
     relays.online(hostRelay.id, host: setup.host)
     relays.accept("kr1.1")
     await setup.host.useRelay(hostRelay)
@@ -1507,16 +1698,15 @@ private final class FakeRegionRelays: Sendable {
     try await waitFor { await service.ranked(setup.known.id)?.first?.id == "hk-1" }
     await service.setPreference(.own(origin: "https://unrelated-host-own.example.com"))
 
-    // Lower relay latency to 100ms so hk-1 beats main (220ms) by >25 composite score while still
-    // leaving >=25 composite gain for direct LAN (~1ms) to take over next.
-    relays.latency.withLock { $0 = .milliseconds(100) }
-    await channel.comparePaths()
-    try await recorder.until { $0.reaches.last == .relay(origin: hkOrigin, region: "Hong Kong", own: false) }
+    // Lower relay latency to 200ms so hk-1 beats main (400ms) by >25 composite score while still
+    // leaving >=25 composite gain for direct LAN (~1ms) to take over next, each with over 100ms to
+    // spare for a machine that stalls.
+    relays.latency.withLock { $0 = .milliseconds(200) }
+    try await channel.comparePaths(until: .relay(origin: hkOrigin, region: "Hong Kong", own: false), recorder)
 
     // Move to direct LAN so hk-1 becomes standby.
     directUp.withLock { $0 = true }
-    await channel.comparePaths()
-    try await recorder.until { $0.reaches.last == .direct(loopback) }
+    try await channel.comparePaths(until: .direct(loopback), recorder)
     try await waitFor { await channel.hasStandby }
     let socketsBefore = relays.sockets.count
 
@@ -1828,7 +2018,7 @@ private final class FakeRegionRelays: Sendable {
       message: ["type": "relay.regions", "list": list10, "regions": [["id": "sh-1", "rtt": 5]]])
 
     let relays = FakeRelays()
-    relays.latency.withLock { $0 = .milliseconds(100) }
+    relays.latency.withLock { $0 = .milliseconds(200) }
     relays.online(relayId, host: setup.host)
     relays.accept("kr1.1")
     relays.set(.down, for: main)
@@ -1868,8 +2058,7 @@ private final class FakeRegionRelays: Sendable {
 
     // Move to direct LAN so sh-1 becomes the standby, then update to list12 and drop direct.
     directUp.withLock { $0 = true }
-    await channel.comparePaths()
-    try await recorder.until { $0.reaches.last == .direct(loopback) }
+    try await channel.comparePaths(until: .direct(loopback), recorder)
     try await waitFor { await channel.hasStandby }
 
     servedList.withLock { $0 = list12 }

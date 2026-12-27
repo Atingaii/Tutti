@@ -9,7 +9,13 @@ import Observation
 @MainActor
 @Observable
 final class FleetUpdateModel {
-  var strategy: FleetUpdateStrategy = .whenIdle
+  /// What a computer with running sessions does, kept across launches.
+  var strategy: FleetUpdateStrategy =
+    UserDefaults.standard.string(forKey: "updates.whileRunning")
+    .flatMap(FleetUpdateStrategy.init(rawValue:)) ?? .whenIdle
+  {
+    didSet { UserDefaults.standard.set(strategy.rawValue, forKey: "updates.whileRunning") }
+  }
   private(set) var checkingAll = false
   private(set) var batchActive = false
   private(set) var batchHostIds: Set<String> = []
@@ -167,21 +173,6 @@ final class FleetUpdateModel {
       _ = try? await host.admin.cancelUpdate()
     }
     batchActive = false
-  }
-
-  /// Retries all failed computers without touching those that already succeeded.
-  func retryFailed(hosts: [HostModel]) async {
-    let snap = summary(for: hosts)
-    let failedIds = Set(snap.primaryHosts.filter { $0.phase == .failed }.map(\.id))
-    let targets = hosts.filter { failedIds.contains($0.id) }
-    let tasks = targets.map { host in
-      Task { [weak self] in
-        await self?.updateOne(host: host, joinBatch: true)
-      }
-    }
-    for task in tasks {
-      await task.value
-    }
   }
 
   /// Clears completed banners and resets batch tracking.

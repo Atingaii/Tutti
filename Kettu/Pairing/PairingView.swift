@@ -15,12 +15,18 @@ struct PairingView: View {
   private let link: String?
   /// The onboarding's way, which draws the added page as its step.
   private let onboarding: OnboardingWay?
+  /// Right as the page that says the computer was added is done with, before `close`.
+  private let added: () -> Void
   let close: () -> Void
 
-  init(app: AppModel, link: String? = nil, onboarding: OnboardingWay? = nil, close: @escaping () -> Void) {
+  init(
+    app: AppModel, link: String? = nil, onboarding: OnboardingWay? = nil, added: @escaping () -> Void = {},
+    close: @escaping () -> Void
+  ) {
     _model = State(initialValue: PairingModel(app: app))
     self.link = link
     self.onboarding = onboarding
+    self.added = added
     self.close = close
   }
 
@@ -40,7 +46,10 @@ struct PairingView: View {
       case .failed(let error):
         PairingFailureView(model: model, error: error, close: close)
       case .added(let host):
-        AddedHostView(host: host, onboarding: onboarding, done: close)
+        AddedHostView(host: host, onboarding: onboarding) {
+          added()
+          close()
+        }
       }
     }
     .kettuProtectedSurface()

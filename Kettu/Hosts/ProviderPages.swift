@@ -23,8 +23,8 @@ enum ProviderText {
   }
 }
 
-/// The providers OpenCode has a credential for, Add provider last. The page presents the sheets
-/// and the alert, which a section's rows would lose as they scroll away.
+/// The providers OpenCode has a credential for, Add provider in the head. The page presents the
+/// drawers and the alert, which a section's rows would lose as they scroll away.
 struct ProvidersSection: View {
   let host: HostModel
   let agent: AgentStatus
@@ -37,34 +37,23 @@ struct ProvidersSection: View {
     let connected = (agent.providers ?? []).filter { !($0.accounts ?? []).isEmpty }
     Section {
       if let error = agent.providersError {
-        VStack(alignment: .leading, spacing: 4) {
-          Text("Couldn’t read providers.").foregroundStyle(Palette.dangerStrong)
-          Text(verbatim: error).font(Typography.facts).foregroundStyle(Palette.ink3)
+        SetRow(Text("Couldn't read its providers"), note: Text(verbatim: error), noteTone: Palette.danger) {
+          Button("Try again") { act("refresh") { try await host.client.refreshAccount(agent.id) } }
+            .buttonStyle(.secondary(.small))
         }
-        Button("Try again") { act("refresh") { try await host.client.refreshAccount(agent.id) } }
       } else if connected.isEmpty {
-        Text((agent.providers ?? []).isEmpty ? "OpenCode reported no providers." : "No provider is connected yet.")
-          .font(Typography.facts).foregroundStyle(Palette.ink3)
+        SetRow(
+          (agent.providers ?? []).isEmpty ? Text("OpenCode reported no providers") : Text("No provider signed in yet"),
+          lead: .icon(.plug))
       }
       ForEach(connected) { provider in row(provider) }
-      Button {
-        adding = true
-      } label: {
-        Label("Add provider", image: .plus)
-      }
-      .disabled((agent.providers ?? []).isEmpty)
     } header: {
-      if connected.isEmpty {
-        Text("Providers")
-      } else {
-        CountedHeader(title: Text("Providers"), count: connected.count)
+      SetHead(title: Text("Signed in to"), count: connected.isEmpty ? nil : connected.count) {
+        SetHeadButton(title: Text("Add provider")) { adding = true }
+          .disabled((agent.providers ?? []).isEmpty || !host.state.isConnected)
       }
     } footer: {
-      FormFootnoteMark {
-        Text(
-          "Hold a provider for Use and Log out. An API key goes to \(host.displayName), where OpenCode stores it. Signing in with a plan opens a browser, so it is done on the computer."
-        )
-      }
+      FormFootnoteMark { Text("OpenCode keeps the keys on \(host.displayName).") }
     }
   }
 
@@ -72,75 +61,74 @@ struct ProvidersSection: View {
     let accounts = provider.accounts ?? []
     let active = provider.activeAccount
     let shown = active ?? accounts.first
-    let pickable = accounts.filter { $0.id != nil && $0.id != active?.id }
-    // Only a plan's sign-in can bring back a credential that needs one, which is the computer's.
-    let signInOnly = shown?.needsAuth == true && !provider.takesKey
-    return HStack(spacing: 12) {
-      Text(verbatim: String(provider.name.prefix(1)).uppercased())
-        .font(.system(size: 14, weight: .semibold))
-        .foregroundStyle(.secondary)
-        .frame(width: 30, height: 30)
-        .background(Palette.subtle, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-      VStack(alignment: .leading, spacing: 1) {
-        Text(verbatim: provider.name)
-        line(provider, shown: shown, signInOnly: signInOnly).font(.subheadline).lineLimit(2)
-      }
-      Spacer(minLength: 8)
-      if pending?.hasPrefix(provider.id + ":") == true {
-        ProgressView().controlSize(.small)
-      } else if active != nil && active?.needsAuth != true {
-        Text("Active").font(.subheadline.weight(.medium)).foregroundStyle(Palette.ok)
-      } else if shown?.needsAuth == true {
-        if provider.takesKey { Button("Add key…") { keyFor = provider }.rowCapsule() }
-      } else if let account = pickable.first, let id = account.id {
-        Button("Use") { act("\(provider.id):use") { try await activate(provider, id) } }.rowCapsule()
-      }
-    }
-    .opacity(signInOnly ? 0.55 : 1)
-    .contextMenu {
-      ForEach(accounts.filter { $0.id != nil }, id: \.id) { account in
-        let id = account.id ?? ""
-        let label = accounts.count > 1 ? account.label : nil
-        if account.id != active?.id {
-          Button {
-            act("\(provider.id):use") { try await activate(provider, id) }
-          } label: {
-            if let label { Text("Use \(label)") } else { Text("Use") }
-          }
+    let expired = shown?.needsAuth == true
+    return SetRow(
+      Text(verbatim: provider.name), note: line(provider, shown: shown),
+      lead: .view(ProviderInitial(name: provider.name)),
+      noteTone: expired ? Palette.att : nil
+    ) {
+      HStack(spacing: 4) {
+        if pending?.hasPrefix(provider.id + ":") == true { ProgressView().controlSize(.small) }
+        if expired && provider.takesKey {
+          Button("Add key") { keyFor = provider }.buttonStyle(.primary(.small))
+        } else if let balance = provider.usage?.balances.first {
+          Text(balance.amount, format: .currency(code: balance.currency))
         }
-        Button(role: .destructive) {
-          act("\(provider.id):logout") {
-            try await host.client.logOutProvider(agent.id, providerId: provider.id, credentialId: id)
-          }
+        PopButton {
+          menu(provider, accounts: accounts, active: active)
         } label: {
-          if let label { Text("Log out of \(label)") } else { Text("Log out") }
+          Image(icon: .more).font(Typography.icon(18)).foregroundStyle(Palette.ink3)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -8)
+        .padding(.trailing, -10)
+        .accessibilityLabel(Text("More for \(provider.name)"))
+      }
+    }
+  }
+
+  private func menu(_ provider: AgentProvider, accounts: [AgentProvider.Account], active: AgentProvider.Account?)
+    -> [PopItem]
+  {
+    let known = accounts.filter { $0.id != nil }
+    let several = known.count > 1
+    var items = known.map { account in
+      PopItem.row(
+        several || !account.label.isEmpty ? account.label : String(localized: "Use it"), icon: .user,
+        on: account.id == active?.id
+      ) {
+        guard let id = account.id, id != active?.id else { return }
+        act("\(provider.id):use") {
+          try await host.client.activateProvider(agent.id, providerId: provider.id, credentialId: id)
         }
       }
-      if provider.takesKey {
-        Button("Add key…") { keyFor = provider }
+    }
+    if provider.takesKey {
+      items.append(.row(String(localized: "Add a key…"), icon: .key) { keyFor = provider })
+    }
+    if !known.isEmpty { items.append(.line) }
+    items += known.map { account in
+      .row(
+        several ? String(localized: "Sign out of \(account.label)") : String(localized: "Sign out"), icon: .logout,
+        danger: true
+      ) {
+        act("\(provider.id):logout") {
+          try await host.client.logOutProvider(agent.id, providerId: provider.id, credentialId: account.id ?? "")
+        }
       }
     }
+    return items
   }
 
-  /// How it is connected and what is left with it, or what it needs and where.
-  private func line(_ provider: AgentProvider, shown: AgentProvider.Account?, signInOnly: Bool) -> Text {
+  /// How it is signed in, or what it needs and where.
+  private func line(_ provider: AgentProvider, shown: AgentProvider.Account?) -> Text? {
     if shown?.needsAuth == true {
-      return signInOnly
-        ? Text("Not connected · sign in on \(host.displayName)").foregroundStyle(.secondary)
-        : Text("Needs sign-in").foregroundStyle(Palette.att)
+      return provider.takesKey
+        ? Text("Needs a new key") : Text("Signed out. Sign in on \(host.displayName)")
     }
-    var parts: [String] = []
-    if let shown { parts.append(shown.label.isEmpty ? ProviderText.method(shown.method) : shown.label) }
-    parts.append(String(localized: "Connected"))
-    if let balance = provider.usage?.balances.first {
-      let money = balance.amount.formatted(.currency(code: balance.currency))
-      parts.append(String(localized: "\(money) left"))
-    }
-    return Text(verbatim: parts.joined(separator: " · ")).foregroundStyle(.secondary)
-  }
-
-  private func activate(_ provider: AgentProvider, _ credentialId: String) async throws {
-    try await host.client.activateProvider(agent.id, providerId: provider.id, credentialId: credentialId)
+    guard let shown else { return nil }
+    return Text(verbatim: shown.label.isEmpty ? ProviderText.method(shown.method) : shown.label)
   }
 
   private func act(_ key: String, _ action: @escaping () async throws -> Void) {
@@ -152,13 +140,29 @@ struct ProvidersSection: View {
   }
 }
 
-/// Every provider OpenCode knows, searched: one that takes an API key opens the key page, one
-/// that signs in only with a plan is done on the computer.
-struct AddProviderSheet: View {
+/// A provider without a mark of its own: its initial on a small tile.
+struct ProviderInitial: View {
+  let name: String
+  var size: CGFloat = 21
+
+  var body: some View {
+    Text(verbatim: String(name.prefix(1)).uppercased())
+      .font(.system(size: size * 0.6, weight: .semibold))
+      .foregroundStyle(Palette.ink2)
+      .frame(width: size, height: size)
+      .background(Palette.subtle, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+      .accessibilityHidden(true)
+  }
+}
+
+/// Every provider OpenCode knows, searched: one that takes an API key asks for it in place, one that
+/// signs in only with a plan is done on the computer.
+struct AddAgentProviderDrawer: View {
   let host: HostModel
   let agent: AgentStatus
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
   @State private var query = ""
+  @State private var chosen: AgentProvider?
 
   private var shown: [AgentProvider] {
     let providers = agent.providers ?? []
@@ -172,104 +176,87 @@ struct AddProviderSheet: View {
   }
 
   var body: some View {
-    NavigationStack {
-      List {
-        Section {
-          if shown.isEmpty {
-            Text("No provider matches.").foregroundStyle(.secondary)
-          }
-          ForEach(shown) { provider in
-            if provider.takesKey {
-              NavigationLink {
-                ProviderKeyPage(host: host, agent: agent, provider: provider) { dismiss() }
-              } label: {
-                label(provider)
+    VStack(spacing: 0) {
+      if let chosen {
+        ProviderKeyForm(host: host, agent: agent, provider: chosen)
+        Spacer(minLength: 0)
+      } else {
+        DrawerBar(title: Text("Add a provider"))
+        SearchField(prompt: Text("Search providers"), text: $query, desk: true).padding(.horizontal, 16)
+        Form {
+          Section {
+            if shown.isEmpty { Text("No provider matches.").foregroundStyle(Palette.ink3) }
+            ForEach(shown) { provider in
+              let connected = !(provider.accounts ?? []).isEmpty
+              if provider.takesKey {
+                SetAction {
+                  withAnimation(.snappy) { chosen = provider }
+                } row: {
+                  SetRow(
+                    Text(verbatim: provider.name), note: Text(verbatim: ProviderText.methods(provider)),
+                    lead: .view(ProviderInitial(name: provider.name)), value: connected ? Text("Signed in") : nil)
+                }
+              } else {
+                SetRow(
+                  Text(verbatim: provider.name), note: Text("Sign in on \(host.displayName)"),
+                  lead: .view(ProviderInitial(name: provider.name)), value: connected ? Text("Signed in") : nil
+                )
+                .opacity(0.6)
               }
-            } else {
-              label(provider).opacity(0.55)
             }
           }
-        } footer: {
-          FormFootnoteMark {
-            Text(
-              "Search the providers OpenCode knows, then add an API key. OpenCode stores it on \(host.displayName); Kettu uses it only to read usage from that provider."
-            )
-          }
         }
-      }
-      .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search providers"))
-      .formPage(Text("Add a provider"))
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", image: .close) { dismiss() }
-        }
+        .deskForm()
       }
     }
+    .drawerHeight(.full)
   }
+}
 
-  private func label(_ provider: AgentProvider) -> some View {
-    VStack(alignment: .leading, spacing: 1) {
-      Text(verbatim: provider.name)
-      Group {
-        if !provider.takesKey {
-          Text("Sign in on \(host.displayName)")
-        } else if !(provider.accounts ?? []).isEmpty {
-          Text(verbatim: "\(ProviderText.methods(provider)) · \(String(localized: "Connected"))")
-        } else {
-          Text(verbatim: ProviderText.methods(provider))
-        }
-      }
-      .font(.subheadline)
-      .foregroundStyle(.secondary)
-    }
+/// A provider's API key in a drawer of its own.
+struct ProviderKeyDrawer: View {
+  let host: HostModel
+  let agent: AgentStatus
+  let provider: AgentProvider
+
+  var body: some View {
+    ProviderKeyForm(host: host, agent: agent, provider: provider).drawerHeight(.fit)
   }
 }
 
 /// A provider's API key, typed here and stored by OpenCode on the computer; this device keeps no
-/// copy, and the field is emptied as the page closes.
-struct ProviderKeyPage: View {
+/// copy, and the field is emptied as the form goes.
+private struct ProviderKeyForm: View {
   let host: HostModel
   let agent: AgentStatus
   let provider: AgentProvider
-  /// Closes what opened it once the key is saved; nil closes this page.
-  var saved: (() -> Void)?
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
   @State private var key = ""
+  @State private var shown = false
   @State private var saving = false
   @State private var failure: String?
 
   private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
-    Form {
-      Section {
-        SecureField("API key", text: $key)
-          .font(Typography.mono(15, relativeTo: .body))
-          .textInputAutocapitalization(.never)
-          .autocorrectionDisabled()
-          .privacySensitive()
-      } footer: {
-        FormFootnoteMark {
-          Text(
-            "OpenCode stores the key on \(host.displayName). Kettu uses it only to read usage from this provider, and this \(UIDevice.current.model) keeps no copy."
-          )
-        }
+    VStack(spacing: 0) {
+      DrawerBar(title: Text(verbatim: provider.name))
+      SetFieldCard {
+        SetField(
+          name: Text("API key"), prompt: Text(verbatim: "sk-…"), text: $key, secret: !shown, mono: true,
+          keyboard: .asciiCapable
+        ) { SecretEye(shown: $shown) }
       }
-    }
-    .formPage(Text("API key for \(provider.name)"))
-    .toolbar {
-      if saved == nil {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", image: .close) { dismiss() }
-        }
+      .privacySensitive()
+      SetNote(Text("OpenCode keeps it on \(host.displayName). This \(UIDevice.current.model) keeps no copy."))
+      Button(action: save) {
+        if saving { ProgressView().controlSize(.small) } else { Text("Save key") }
       }
-      ToolbarItem(placement: .confirmationAction) {
-        Button("Save", image: .check, action: save)
-          .disabled(trimmed.isEmpty || saving)
-      }
+      .buttonStyle(.primary(.large, fill: true))
+      .disabled(trimmed.isEmpty || saving)
+      .padding(16)
     }
     .failureAlert($failure)
-    .interactiveDismissDisabled(saving)
     .onDisappear { key = "" }
   }
 
@@ -281,7 +268,7 @@ struct ProviderKeyPage: View {
       do {
         try await host.client.setProviderKey(agent.id, providerId: provider.id, key: sent)
         key = ""
-        if let saved { saved() } else { dismiss() }
+        putAway()
       } catch {
         failure = error.localizedDescription
       }

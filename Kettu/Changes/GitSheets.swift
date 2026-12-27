@@ -4,6 +4,22 @@ import SwiftUI
 // The Changes page's Git writes that need more than a tap: committing chosen files, opening a pull
 // request and switching or making a branch.
 
+/// A commit message, or a pull request's title and description.
+struct GitMessage: Equatable {
+  var title: String
+  var body: String
+}
+
+extension ChangesModel {
+  /// Where a sheet's text is kept in `gitDrafts`: by project and branch.
+  fileprivate func draftKey(_ sheet: String) -> String { "\(sheet)\n\(projectPath)\n\(status?.head.branch ?? "")" }
+
+  /// Keeps what was typed, and forgets text that is still what the sheet filled in.
+  fileprivate func keep(_ text: GitMessage, filled: GitMessage, at key: String) {
+    host.gitDrafts[key] = text == filled || text == GitMessage(title: "", body: "") ? nil : text
+  }
+}
+
 /// Commit to the branch: a message the host's lightweight model drafts from the ticked files, which
 /// can be changed or drafted again, the files with their ticks, then Commit, and Commit and push
 /// where the branch can be pushed. Nothing is staged apart: the ticked files are the commit.
@@ -13,11 +29,25 @@ struct CommitSheet: View {
   let andPush: Bool
   @State private var subject = ""
   @State private var details = ""
+  private struct PushFailure {
+    let publish: Bool
+    let message: String
+  }
+
   /// The message as last drafted, so the note goes once it is changed.
   @State private var drafted: (subject: String, details: String)?
   @State private var drafting = false
+  @State private var pushFailure: PushFailure?
   @FocusState private var focused: Bool
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
+
+  init(model: ChangesModel, andPush: Bool) {
+    self.model = model
+    self.andPush = andPush
+    let kept = model.host.gitDrafts[model.draftKey("commit")]
+    _subject = State(initialValue: kept?.title ?? "")
+    _details = State(initialValue: kept?.body ?? "")
+  }
 
   private var status: GitStatus? { model.status }
   private var canPush: Bool { status?.pushTarget != nil }
@@ -32,9 +62,8 @@ struct CommitSheet: View {
   }
 
   var body: some View {
-    FittedSheet {
-      SheetHeader(title: Text("Commit to \(status?.head.branch ?? "")"))
-    } content: {
+    VStack(alignment: .leading, spacing: 0) {
+      DrawerHead(title: Text("Commit"), note: Text(verbatim: status?.head.branch ?? ""))
       VStack(alignment: .leading, spacing: 0) {
         field.padding(.horizontal, 16)
         draftNote.padding(.leading, 18).padding(.top, 8)
@@ -90,8 +119,19 @@ struct CommitSheet: View {
         .padding(.bottom, 8)
       }
     }
-    .interactiveDismissDisabled(model.moving != nil)
+    .drawerHeight(.fit, fill: Palette.card)
     .task { await draft() }
+    .onChange(of: subject) { keep() }
+    .onChange(of: details) { keep() }
+    .alert(
+      pushFailure?.publish == true
+        ? String(localized: "Committed, but couldn't publish") : String(localized: "Committed, but couldn't push"),
+      isPresented: Binding(get: { pushFailure != nil }, set: { if !$0 { pushFailure = nil } })
+    ) {
+      Button("OK", role: .cancel) { putAway() }
+    } message: {
+      Text(pushFailure?.message ?? "")
+    }
   }
 
   /// The message in one field: the summary line over the description, and Draft again at its corner.
@@ -146,12 +186,21 @@ struct CommitSheet: View {
     }
   }
 
+  private func keep() {
+    model.keep(
+      GitMessage(title: subject, body: details),
+      filled: GitMessage(title: drafted?.subject ?? "", body: drafted?.details ?? ""), at: model.draftKey("commit"))
+  }
+
   /// Asks the host's lightweight model for a message; a host that cannot leaves the field to the user.
   private func draft(again: Bool = false) async {
-    guard again || subject.isEmpty, !model.ticked.isEmpty else { return }
+    guard again || (subject.isEmpty && details.isEmpty), !model.ticked.isEmpty else { return }
     drafting = true
     defer { drafting = false }
+    let before = (subject: subject, details: details)
     guard let text = try? await model.draftMessage() else { return }
+    // What was typed while the model was writing stays.
+    guard subject == before.subject, details == before.details else { return }
     let parts = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
     let head = String(parts.first ?? "").trimmingCharacters(in: .whitespaces)
     let body = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
@@ -163,12 +212,25 @@ struct CommitSheet: View {
   private func commit(push: Bool) {
     let paths = model.ticked.map(\.path)
     let publish = model.status?.upstream == nil
+    let key = model.draftKey("commit")
     Task {
       guard await model.commit(message: message, paths: paths) else { return }
+      model.host.gitDrafts[key] = nil
       if push {
-        if publish { _ = await model.publish() } else { _ = await model.pushNow() }
+        let pushed = publish ? await model.publish() : await model.pushNow()
+        guard pushed else {
+          // Consume `actionError` so only this alert says the commit succeeded before the push failed.
+          let fallback =
+            publish
+            ? String(localized: "The commit is saved on this computer. Try publishing again from Changes.")
+            : String(localized: "The commit is saved on this computer. Try pushing again from Changes.")
+          let reason = model.actionError
+          model.actionError = nil
+          pushFailure = PushFailure(publish: publish, message: reason ?? fallback)
+          return
+        }
       }
-      dismiss()
+      putAway()
     }
   }
 }
@@ -179,6 +241,8 @@ struct CreatePullRequestSheet: View {
   let model: ChangesModel
   @State private var title: String
   @State private var details = ""
+  /// The title and description the fields opened with.
+  @State private var suggested: (title: String, body: String)
   @State private var base: String
   @State private var draft = false
   @State private var branches: [String] = []
@@ -186,14 +250,16 @@ struct CreatePullRequestSheet: View {
   /// The title and description as the host's lightweight model drafted them.
   @State private var drafted: PullRequestDraft?
   @State private var drafting = false
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.putAway) private var putAway
 
   init(model: ChangesModel) {
     self.model = model
     let status = model.status
     let suggested = Self.suggest(branch: status?.head.branch ?? "", subjects: status?.commits.map(\.subject) ?? [])
-    _title = State(initialValue: suggested.title)
-    _details = State(initialValue: suggested.body)
+    _suggested = State(initialValue: suggested)
+    let kept = model.host.gitDrafts[model.draftKey("pullRequest")]
+    _title = State(initialValue: kept?.title ?? suggested.title)
+    _details = State(initialValue: kept?.body ?? suggested.body)
     _base = State(initialValue: status?.defaultBranch ?? "")
   }
 
@@ -211,71 +277,108 @@ struct CreatePullRequestSheet: View {
 
   private var unpushed: Int { model.status?.upstream?.ahead ?? 0 }
 
+  /// The branches to choose the base from: the default one, then the others as the computer lists
+  /// them, the latest commit first.
+  private var bases: [String] {
+    let first = model.status?.defaultBranch ?? base
+    let others = branches.filter { $0 != first }
+    let chosen = base == first || others.contains(base) ? [] : [base]
+    return ([first] + chosen + others).filter { !$0.isEmpty }
+  }
+
   var body: some View {
-    NavigationStack {
-      Form {
-        Section {
-          TextField("Title", text: $title)
-          TextField("Description", text: $details, axis: .vertical).lineLimit(3...8)
-        } footer: {
-          if drafting || drafted.map({ $0.title == title && $0.body == details }) == true {
-            HStack(spacing: 5) {
-              Image(icon: .sparkles).font(Typography.icon(13))
-              Text(drafting ? "Drafting…" : "Drafted from the branch's commits")
-            }
-          }
+    VStack(alignment: .leading, spacing: 14) {
+      DrawerHead(title: Text("Create pull request"), note: footer).padding(.bottom, -14)
+      VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
+          TextField("Title", text: $title, axis: .vertical)
+            .font(Typography.scaled(16, .medium, relativeTo: .callout))
+            .foregroundStyle(Palette.ink)
+            .lineLimit(1...3)
+          TextField("Description", text: $details, axis: .vertical)
+            .font(Typography.scaled(15, relativeTo: .subheadline))
+            .foregroundStyle(Palette.ink2)
+            .lineSpacing(3)
+            .lineLimit(3...8)
         }
-        Section {
-          Picker("Base", selection: $base) {
-            ForEach(Array(Set(branches + [base])).filter { !$0.isEmpty }.sorted(), id: \.self) {
-              Text(verbatim: $0).tag($0)
-            }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hairlineCard()
+        if drafting || drafted.map({ $0.title == title && $0.body == details }) == true {
+          HStack(spacing: 5) {
+            Image(icon: .sparkles).font(Typography.icon(13))
+            Text(drafting ? "Drafting…" : "Drafted from the branch's commits")
           }
-          .pickerStyle(.menu)
-          Toggle("Open as a draft", isOn: $draft).toggleStyle(SoftToggleStyle())
-        } footer: {
-          FormFootnoteMark {
-            footer
-          }
-        }
-      }
-      .deskForm()
-      .navigationTitle("Create pull request")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Cancel", image: .close) { dismiss() }
+          .font(Typography.scaled(12.5, relativeTo: .caption))
+          .foregroundStyle(Palette.ink3)
+          .padding(.leading, 4)
         }
       }
-      .safeAreaInset(edge: .bottom) {
-        ActionPill(title: Text("Create pull request"), ink: true, height: 50, wide: true, busy: busy, action: create)
-          .disabled(
-            busy || title.trimmingCharacters(in: .whitespaces).isEmpty || base.isEmpty
-              || base == model.status?.head.branch
-          )
-          .padding(.horizontal, 20)
-          .padding(.bottom, 4)
+      .padding(.horizontal, 16)
+      DrawerCard {
+        PickButton(
+          title: Text("Base"), prompt: Text("Find a branch"),
+          items: bases.map { name in .row(name, icon: .branch, on: name == base) { base = name } }
+        ) {
+          HStack(spacing: 8) {
+            Text("Base").foregroundStyle(Palette.ink)
+            Spacer(minLength: 8)
+            Text(verbatim: base).foregroundStyle(Palette.ink3).lineLimit(1).truncationMode(.middle)
+            Image(icon: .upDown).font(Typography.icon(12)).foregroundStyle(Palette.faint)
+          }
+          .font(Typography.body)
+          .padding(.horizontal, 14)
+          .frame(minHeight: 48)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        DrawerLine(inset: 14)
+        Toggle(isOn: $draft) { Text("Open as a draft").font(Typography.body).foregroundStyle(Palette.ink) }
+          .toggleStyle(.soft)
+          .padding(.horizontal, 14)
+          .frame(minHeight: 48)
       }
-      .task {
-        let list = try? await model.host.client.gitBranches(model.projectPath)
-        branches = (list?.branches.map(\.name) ?? []).filter { $0 != model.status?.head.branch }
+      Button(action: create) {
+        if busy { ProgressView().controlSize(.small) } else { Text("Create pull request") }
       }
-      .task(id: base) { await draft() }
+      .buttonStyle(.primary(.large, fill: true))
+      .disabled(
+        busy || title.trimmingCharacters(in: .whitespaces).isEmpty || base.isEmpty || base == model.status?.head.branch
+      )
+      .padding(.horizontal, 16)
+      .padding(.bottom, 12)
     }
-    .presentationDetents([.large])
-    .interactiveDismissDisabled(busy)
+    .drawerHeight(.fit)
+    .task {
+      let list = try? await model.host.client.gitBranches(model.projectPath)
+      branches = (list?.branches.map(\.name) ?? []).filter { $0 != model.status?.head.branch }
+    }
+    .task(id: base) { await draft() }
+    .onChange(of: title) { keep() }
+    .onChange(of: details) { keep() }
+  }
+
+  private func keep() {
+    let filled = drafted.map { GitMessage(title: $0.title, body: $0.body) }
+    model.keep(
+      GitMessage(title: title, body: details),
+      filled: filled ?? GitMessage(title: suggested.title, body: suggested.body), at: model.draftKey("pullRequest"))
   }
 
   /// Asks the host's lightweight model for the title and description against the base, replacing
   /// the suggestion only while the user has not changed it; a host that cannot keeps the suggestion.
   private func draft() async {
+    // Picking another base cancels the draft on its way and starts this again.
+    drafting = false
     guard !base.isEmpty, base != model.status?.head.branch else { return }
-    let untouched = drafted.map { $0.title == title && $0.body == details } ?? true
-    guard untouched else { return }
+    let filled = drafted.map { (title: $0.title, body: $0.body) } ?? suggested
+    guard title == filled.title, details == filled.body else { return }
     drafting = true
-    defer { drafting = false }
+    defer { if !Task.isCancelled { drafting = false } }
     guard let draft = try? await model.host.client.gitPullRequestDraft(model.projectPath, base: base) else { return }
-    guard drafted.map({ $0.title == title && $0.body == details }) ?? true else { return }
+    // A cancelled request can still answer, with the draft for the base before.
+    guard !Task.isCancelled, title == filled.title, details == filled.body else { return }
     title = draft.title
     details = draft.body
     drafted = draft
@@ -285,17 +388,20 @@ struct CreatePullRequestSheet: View {
     let commits = model.status?.commits.count ?? 0
     let counts = commits == 1 ? Text("1 commit") : Text("\(commits) commits")
     guard unpushed > 0 else { return counts }
-    return Text("\(counts). Pushes first, since the branch has commits that aren't on GitHub.")
+    return Text("\(counts), pushed first")
   }
 
   private func create() {
     busy = true
+    let key = model.draftKey("pullRequest")
     Task {
       defer { busy = false }
       if unpushed > 0 {
         guard await model.pushNow() else { return }
       }
-      if await model.createPullRequest(title: title, body: details, base: base, draft: draft) { dismiss() }
+      guard await model.createPullRequest(title: title, body: details, base: base, draft: draft) else { return }
+      model.host.gitDrafts[key] = nil
+      putAway()
     }
   }
 }
@@ -308,115 +414,80 @@ struct BranchSheet: View {
   let sessionBranch: String?
   @State private var list: BranchList?
   @State private var query = ""
-  @State private var naming = false
-  @State private var newName = ""
-  @Environment(\.dismiss) private var dismiss
-
-  private var current: String? { model.status?.head.branch }
+  @Environment(\.putAway) private var putAway
 
   var body: some View {
-    NavigationStack {
-      Form {
-        let branches = (list?.branches ?? []).filter {
-          query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-        }
-        let typed = query.trimmingCharacters(in: .whitespaces)
-        if !typed.isEmpty, !(list?.branches ?? []).contains(where: { $0.name == typed }) {
-          Section {
-            Button {
-              switchTo(typed, create: true)
-            } label: {
-              Label {
-                Text("Create \(Text(verbatim: typed).fontWeight(.semibold)) from here")
-              } icon: {
-                Image(icon: .plus)
+    let known = list?.branches ?? []
+    let typed = query.trimmingCharacters(in: .whitespaces)
+    let found = known.filter { typed.isEmpty || $0.name.localizedCaseInsensitiveContains(typed) }
+    let ordered = found.filter { $0.name == sessionBranch } + found.filter { $0.name != sessionBranch }
+    VStack(spacing: 12) {
+      DrawerHead(title: Text("Switch branch")).padding(.bottom, -12)
+      HStack(spacing: 8) {
+        Image(icon: .search).font(Typography.icon(16)).foregroundStyle(Palette.ink3)
+        TextField("Find or create a branch", text: $query)
+          .font(Typography.scaled(15.5, relativeTo: .callout))
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .submitLabel(.done)
+      }
+      .padding(.horizontal, 12)
+      .frame(minHeight: 40)
+      .background(Palette.selected, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .padding(.horizontal, 16)
+      if list == nil {
+        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        ScrollView {
+          DrawerCard {
+            if !typed.isEmpty, !known.contains(where: { $0.name == typed }) {
+              DrawerRow(
+                icon: .plus, title: Text("Create \(Text(verbatim: typed).fontWeight(.semibold))"), chevron: false
+              ) {
+                switchTo(typed, create: true)
+              } trail: {
+                Text("from here")
               }
+              if !ordered.isEmpty { DrawerLine() }
+            }
+            ForEach(Array(ordered.enumerated()), id: \.element.name) { index, branch in
+              if index > 0 { DrawerLine() }
+              row(branch)
             }
           }
+          .padding(.bottom, 20)
         }
-        if let sessionBranch, let own = branches.first(where: { $0.name == sessionBranch }) {
-          Section("This session") { row(own) }
-        }
-        let recent = branches.filter { $0.name != sessionBranch }
-        if !recent.isEmpty {
-          Section {
-            ForEach(recent, id: \.name) { row($0) }
-          } header: {
-            Text("Recent")
-          } footer: {
-            FormFootnoteMark {
-              if let held = recent.first(where: { $0.worktree != nil && !$0.current }), let folder = held.worktree {
-                Text("\(held.name) is checked out in \(folder)")
-              }
-            }
-          }
-        }
-        Section {
-          Button {
-            newName = ""
-            naming = true
-          } label: {
-            Label("New branch from here…", image: .plus)
-          }
-        }
+        .scrollDismissesKeyboard(.interactively)
       }
-      .deskForm()
-      .overlay {
-        if list == nil { ProgressView() }
-      }
-      .searchable(
-        text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find or create a branch"
-      )
-      .navigationTitle("Switch branch")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Close", image: .close) { dismiss() }
-        }
-      }
-      .alert("New branch", isPresented: $naming) {
-        TextField("Name", text: $newName).textInputAutocapitalization(.never).autocorrectionDisabled()
-        Button("Create branch") { switchTo(newName.trimmingCharacters(in: .whitespaces), create: true) }
-          .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("Starts from \(current ?? "") and switches to it; uncommitted changes come along.")
-      }
-      .task { list = try? await model.host.client.gitBranches(model.projectPath) }
     }
-    .presentationDetents([.large])
+    .drawerHeight(.full)
+    .task { list = try? await model.host.client.gitBranches(model.projectPath) }
   }
 
   private func row(_ branch: BranchInfo) -> some View {
     let elsewhere = branch.worktree != nil && !branch.current
-    return Button {
+    return DrawerRow(icon: .branch, title: Text(verbatim: branch.name), chevron: false) {
       switchTo(branch.name, create: false)
-    } label: {
-      HStack(spacing: 10) {
-        Image(icon: .branch).font(Typography.icon(17)).foregroundStyle(.secondary).frame(
-          width: Typography.iconSpace(20))
-        Text(verbatim: branch.name).foregroundStyle(Palette.ink).lineLimit(1)
-        if branch.name == model.status?.defaultBranch {
-          Text("default").font(.subheadline).foregroundStyle(.secondary)
-        } else if elsewhere {
-          Text("in a worktree").font(.subheadline).foregroundStyle(.secondary)
-        }
-        Spacer(minLength: 0)
-        if branch.current {
-          Image(icon: .check).font(Typography.icon(17)).foregroundStyle(Palette.control)
-        }
+    } trail: {
+      if branch.current {
+        Image(icon: .check).font(Typography.icon(17)).foregroundStyle(Palette.control)
+          .accessibilityLabel("Current")
+      } else if branch.name == model.status?.defaultBranch {
+        Text("default")
+      } else if elsewhere {
+        Text("in a worktree")
+      } else if branch.name == sessionBranch {
+        Text("this session")
       }
-      // A List row's button tints its label; branches read as text.
-      .foregroundStyle(Palette.ink)
-      .opacity(elsewhere ? 0.45 : 1)
     }
+    .opacity(elsewhere ? 0.45 : 1)
     .disabled(elsewhere || branch.current || model.moving != nil)
   }
 
   private func switchTo(_ name: String, create: Bool) {
     guard !name.isEmpty else { return }
     Task {
-      if await model.switchBranch(name, create: create) { dismiss() }
+      if await model.switchBranch(name, create: create) { putAway() }
     }
   }
 }

@@ -32,7 +32,7 @@ public struct CanvasDocument: Hashable, Sendable {
   /// The document as a version stores it, read without the checks the host made on writing it: a
   /// page or note it cannot read is left out rather than failing the whole.
   public static func parse(_ data: Data) throws -> CanvasDocument {
-    let value = try JSONDecoder().decode(JSONValue.self, from: data)
+    let value = try JSONValue(parsing: data)
     guard value.objectValue != nil else { throw CanvasDocumentError() }
     var canvases = array(value["canvases"]).compactMap { sheet -> Sheet? in
       guard let id = sheet["id"]?.stringValue else { return nil }

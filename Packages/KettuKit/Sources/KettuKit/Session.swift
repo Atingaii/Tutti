@@ -292,10 +292,13 @@ public struct FromHandoff: Codable, Hashable, Sendable, Identifiable {
   public var result: String?
   public var tookMs: Double
   public var files: [FromHandoffFile]?
+  /// Sent by the Bot on its own after the job's answer had gone back.
+  public var later: Bool?
 
   public init(
     id: String, botId: String, name: String, avatar: BotAvatar? = nil, title: String,
-    status: Status, result: String? = nil, tookMs: Double = 0, files: [FromHandoffFile]? = nil
+    status: Status, result: String? = nil, tookMs: Double = 0, files: [FromHandoffFile]? = nil,
+    later: Bool? = nil
   ) {
     self.id = id
     self.botId = botId
@@ -306,10 +309,11 @@ public struct FromHandoff: Codable, Hashable, Sendable, Identifiable {
     self.result = result
     self.tookMs = tookMs
     self.files = files
+    self.later = later
   }
 
   private enum CodingKeys: String, CodingKey {
-    case id, botId, name, avatar, title, status, result, tookMs, files
+    case id, botId, name, avatar, title, status, result, tookMs, files, later
   }
 
   public init(from decoder: any Decoder) throws {
@@ -323,6 +327,7 @@ public struct FromHandoff: Codable, Hashable, Sendable, Identifiable {
     result = try c.decodeIfPresent(String.self, forKey: .result)
     tookMs = try c.decodeIfPresent(Double.self, forKey: .tookMs) ?? 0
     files = try c.decodeIfPresent([FromHandoffFile].self, forKey: .files)
+    later = try? c.decodeIfPresent(Bool.self, forKey: .later)
   }
 }
 
@@ -381,6 +386,8 @@ public struct FromSession: Codable, Hashable, Sendable {
   public var bot: FromBot?
   /// Set on Kettu's report of a job handed to a Bot: drawn as a structured handoff result card.
   public var handoff: FromHandoff?
+  /// Set on a job handed to an external Bot, whose account got these words as they are.
+  public var job: FromExternalJob?
 
   /// The agent's name and how its turn ended; a nil reason for a failure.
   public struct Ended: Codable, Hashable, Sendable {
@@ -406,7 +413,8 @@ public struct FromSession: Codable, Hashable, Sendable {
 
   public init(
     sessionId: String, title: String?, report: Bool? = nil, ended: Ended? = nil,
-    hostId: String? = nil, hostName: String? = nil, bot: FromBot? = nil, handoff: FromHandoff? = nil
+    hostId: String? = nil, hostName: String? = nil, bot: FromBot? = nil, handoff: FromHandoff? = nil,
+    job: FromExternalJob? = nil
   ) {
     self.sessionId = sessionId
     self.title = title
@@ -416,6 +424,7 @@ public struct FromSession: Codable, Hashable, Sendable {
     self.hostName = hostName
     self.bot = bot
     self.handoff = handoff
+    self.job = job
   }
 }
 
@@ -541,6 +550,17 @@ public struct SubagentInfo: Codable, Hashable, Sendable {
   public var canCancel: Bool
   public var stateKnown: Bool
   public var stopReason: String?
+  /// The model it runs on, as its agent names it; nil from hosts before it and until it is known.
+  public var model: String?
+  /// How hard that model thinks; nil from hosts before it and when the agent tells none.
+  public var effort: String?
+  /// What its Swarm says of it; nil for a sub-agent of no Swarm.
+  public var swarmMember: SwarmMember?
+
+  public struct SwarmMember: Codable, Hashable, Sendable {
+    /// Its model, which can end with the effort.
+    public var model: String?
+  }
 }
 
 public enum ConfigValue: Codable, Hashable, Sendable {
@@ -615,19 +635,23 @@ public struct ConfigOption: Codable, Hashable, Sendable, Identifiable {
     public var group: String?
     /// The canonical model identifier this choice represents, when reported by the host.
     public var modelId: String?
+    /// The choice of the same model that menus show in place of this one.
+    public var shownAs: String?
 
     public init(
       value: String,
       name: String,
       description: String? = nil,
       group: String? = nil,
-      modelId: String? = nil
+      modelId: String? = nil,
+      shownAs: String? = nil
     ) {
       self.value = value
       self.name = name
       self.description = description
       self.group = group
       self.modelId = modelId
+      self.shownAs = shownAs
     }
   }
 
@@ -766,25 +790,28 @@ extension [ConfigOption] {
     return first(where: \.isFast)?.activeSpeed
   }
 
-  /// The options with what was picked and the agent has not answered yet. While a model is picked,
-  /// the level is the one that model offered when last seen, since levels differ by model.
+  /// The options with what was picked and the agent has not answered yet. While another model is
+  /// picked, the level is the one that model offered when last seen, since levels differ by model;
+  /// for the model in use the options hold the agent's own answer, which what was last seen, and
+  /// may be long out of date, never replaces.
   public func showing(
     picks: [String: ConfigValue], levels: [String: ConfigOption], noLevels: [String] = []
   ) -> [ConfigOption] {
     let model = first { $0.category == .model && !$0.isBoolean }
     var picked: String?
-    if let model, case .string(let value)? = picks[model.id], model.takes(.string(value)) { picked = value }
-    let activeModel = picked ?? model?.stringValue
-    let hidesLevel = activeModel.map { noLevels.contains($0) } == true
+    if let model, case .string(let value)? = picks[model.id], value != model.stringValue, model.takes(.string(value)) {
+      picked = value
+    }
+    let hidesLevel = picked.map { noLevels.contains($0) } == true
     let hasLevel = contains { $0.category == .thoughtLevel }
-    let addedLevel = !hasLevel && !hidesLevel ? activeModel.flatMap { levels[$0] } : nil
+    let addedLevel = !hasLevel && !hidesLevel ? picked.flatMap { levels[$0] } : nil
 
     var resolved: [ConfigOption] = compactMap { option in
       var option = option
       if option.category == .thoughtLevel {
         // 目标模型已知不提供思考等级时隐藏该选项，避免回退显示默认模型的思考等级。
         if hidesLevel { return nil }
-        if let activeModel, let level = levels[activeModel] { option = level }
+        if let picked, let level = levels[picked] { option = level }
       }
       if let pick = picks[option.id], option.takes(pick) { option.value = pick }
       return option
@@ -816,18 +843,49 @@ extension [ConfigOption] {
   }
 }
 
+/// Whether a slash entry is an exclusive leading command or a stackable skill.
+public enum SlashCommandKind: String, Codable, Hashable, Sendable {
+  case command
+  case skill
+}
+
 public struct SlashCommand: Codable, Hashable, Sendable {
   public var name: String
   public var description: String
   public var inputHint: String?
+  /// Defaults to `.command` when omitted by older hosts or unannotated agents.
+  public var kind: SlashCommandKind?
   /// Set on Kettu's own commands; an agent's carry none. Hosts before them send none.
   public var source: CommandSource?
 
-  public init(name: String, description: String, inputHint: String? = nil, source: CommandSource? = nil) {
+  /// Whether this entry is explicitly marked as a stackable skill.
+  public var isSkill: Bool { kind == .skill }
+
+  public init(
+    name: String,
+    description: String,
+    inputHint: String? = nil,
+    kind: SlashCommandKind? = nil,
+    source: CommandSource? = nil
+  ) {
     self.name = name
     self.description = description
     self.inputHint = inputHint
+    self.kind = kind
     self.source = source
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case name, description, inputHint, kind, source
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    name = try container.decode(String.self, forKey: .name)
+    description = try container.decode(String.self, forKey: .description)
+    inputHint = try container.decodeIfPresent(String.self, forKey: .inputHint)
+    kind = try? container.decodeIfPresent(SlashCommandKind.self, forKey: .kind)
+    source = try container.decodeIfPresent(CommandSource.self, forKey: .source)
   }
 }
 
@@ -1093,6 +1151,21 @@ public struct Attachment: Codable, Hashable, Sendable, Identifiable {
   public var sent: String?
   public var thumb: String?
   public var blob: String?
+
+  public init(
+    id: String, type: String, name: String, uri: String? = nil, mimeType: String? = nil, size: Int? = nil,
+    sent: String? = nil, thumb: String? = nil, blob: String? = nil
+  ) {
+    self.id = id
+    self.type = type
+    self.name = name
+    self.uri = uri
+    self.mimeType = mimeType
+    self.size = size
+    self.sent = sent
+    self.thumb = thumb
+    self.blob = blob
+  }
 }
 
 public struct PlanItem: Codable, Hashable, Sendable {

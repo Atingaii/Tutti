@@ -11,6 +11,10 @@ struct AgentMark: View {
   @ScaledMetric private var scaled: CGFloat
   private var size: CGFloat { min(scaled, base * IconGrowth.largest) }
 
+  init(_ provider: ExternalProvider, size: CGFloat = 20) {
+    self.init(provider.markKey, size: size)
+  }
+
   init(_ agentId: String, size: CGFloat = 20, mono: Bool = false) {
     self.agentId = agentId
     self.mono = mono
@@ -19,13 +23,14 @@ struct AgentMark: View {
   }
 
   /// The harness an agent id names: `claude-code~work` is Claude Code signed in to another account.
+  /// An external Bot's id names its service.
   static func harness(_ agentId: String) -> String {
-    String(agentId.prefix { $0 != "~" })
+    ExternalProvider(agentId: agentId)?.markKey ?? String(agentId.prefix { $0 != "~" })
   }
 
   /// Whether the harness has a mark of its own; the others show their initial on a tile.
   static func hasMark(_ agentId: String) -> Bool {
-    MarkArt.of(harness(agentId)) != nil
+    MarkArt.named(harness(agentId)) != nil
   }
 
   var body: some View {
@@ -186,7 +191,7 @@ extension MarkArt {
   static func drawn(_ harness: String, mono: Bool) -> DrawnMark? {
     let key = mono ? harness + "#mono" : harness
     if let mark = drawn[key] { return mark }
-    guard let art = of(harness) else { return nil }
+    guard let art = named(harness) else { return nil }
     let mark = DrawnMark(viewBox: art.viewBox, layers: (mono ? art.mono : art.color).map(resolve))
     drawn[key] = mark
     return mark
@@ -274,9 +279,14 @@ private struct MarkLayerView: View {
     let style = FillStyle(eoFill: layer.evenOdd)
     Group {
       if let clip = layer.clip {
-        painted(shape, style)
-          .blur(radius: layer.blur * scale)
-          .mask(VectorShape(path: clip, viewBox: box).fill(.black))
+        if layer.blur > 0 {
+          painted(shape, style)
+            .blur(radius: layer.blur * scale)
+            .mask(VectorShape(path: clip, viewBox: box).fill(.black))
+        } else {
+          painted(shape, style)
+            .mask(VectorShape(path: clip, viewBox: box).fill(.black))
+        }
       } else if layer.blur > 0 {
         painted(shape, style).blur(radius: layer.blur * scale)
       } else {

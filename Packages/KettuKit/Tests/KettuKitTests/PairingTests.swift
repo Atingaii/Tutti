@@ -65,6 +65,21 @@ struct PairingCodeFixtures: Decodable {
     #expect(PairingCode(link: fixture.text) == nil)
   }
 
+  @Test func unwrapsTerminalLineBreaksInPairingLinks() throws {
+    let fixture = try #require(PairingCodeFixtures.file?.codes.first)
+    let expected = try #require(PairingCode(link: fixture.link))
+    let split = fixture.text.index(fixture.text.startIndex, offsetBy: 24)
+    let partA = fixture.text[..<split]
+    let partB = fixture.text[split...]
+
+    #expect(PairingCode(link: "\(PairingCode.page)#\(partA)\n\(partB)") == expected)
+    #expect(PairingCode(link: "\(PairingCode.page)#\(partA)\r\n  \(partB)\n") == expected)
+    #expect(PairingCode(link: "https://kettu.sh/\npair#\(partA)\n\(partB)") == expected)
+    #expect(PairingCode(link: "\(partA)\r\n\(partB)") == expected)
+    #expect(PairingCode(link: "\(PairingCode.page) extra#\(fixture.text)") == nil)
+    #expect(PairingCode(fragment: "\(partA)\n\(partB)") == nil)
+  }
+
   @Test func derivesLinkPairingVerificationCodeFromHostTestVectors() {
     #expect(PairingCode.verificationCodeContext == Data("kettu-link-pair-code/1".utf8))
     #expect(PairingCode.verificationCodeContext.count == 22)

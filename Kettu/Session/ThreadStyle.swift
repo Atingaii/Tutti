@@ -1,3 +1,4 @@
+import KettuKit
 import SwiftUI
 
 // What the thread's entries share: the drafts' point sizes kept scaled with Dynamic Type, the
@@ -106,6 +107,7 @@ enum Elapsed {
 /// "8.2k tokens".
 enum TokenCount {
   static func text(_ count: Int) -> String {
-    String(localized: "\(count.formatted(.number.notation(.compactName))) tokens")
+    let number = TokenUnitStore.shared.unit.text(Double(count)) { _ in count.formatted(.number.notation(.compactName)) }
+    return String(localized: "\(number) tokens")
   }
 }

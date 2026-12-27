@@ -2,31 +2,6 @@ import KettuKit
 import SwiftUI
 
 extension HostModel {
-  /// How the computer is connected, as Home's menus say it: "Local network", "Official relay · Tokyo",
-  /// "Own relay · relay.example", or "Offline since yesterday, 18:02".
-  var homeConnection: String {
-    switch signal {
-    case .online:
-      switch reach {
-      case .direct?: return String(localized: "Local network")
-      case .relay(let origin, _, _, true)?:
-        return String(localized: "Own relay · \(OwnRelay.name(origin))")
-      case .relay(let origin, let region, let regionNames, false)?:
-        if let label = officialRelayRegionLabel(for: origin, region: region, regionNames: regionNames) {
-          return String(localized: "Official relay · \(label)")
-        }
-        return String(localized: "Official relay")
-      default: return String(localized: "Official relay")
-      }
-    case .connecting: return String(localized: "Connecting…")
-    case .reconnecting: return String(localized: "Reconnecting")
-    case .failed: return String(localized: "Can't connect")
-    case .offline:
-      let since: Date? = if case .hostOffline(let date?) = state { date } else { cachedAt }
-      guard let since else { return String(localized: "Offline") }
-      return String(localized: "Offline since \(Self.seen(since))")
-    }
-  }
 
   /// What runs and how many requests wait on this computer, as Home counts them: running is what
   /// Running lists, so a session that waits for the user counts only under need you.
@@ -34,14 +9,6 @@ extension HostModel {
     let nodes = homeTree
     return (nodes.count { HomeGroup($0) == .running }, nodes.reduce(0) { $0 + $1.requests })
   }
-}
-
-/// "2 running · 1 needs you", or nil when nothing runs or waits.
-func homeCountsLine(running: Int, needs: Int) -> String? {
-  var parts: [String] = []
-  if running > 0 { parts.append(String(localized: "\(running) running")) }
-  if needs > 0 { parts.append(String(localized: "\(needs) need you")) }
-  return parts.isEmpty ? nil : parts.joined(separator: " · ")
 }
 
 /// How a session's last turn ended, when a Home row says so: one mark and one line per state.

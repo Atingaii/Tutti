@@ -177,7 +177,8 @@ private struct FailingChannel: HostChannel {
   @Test func choosesTheOneRemovalTheDesktopOffers() {
     func inspect(uncommitted: Int = 0, unpushed: Int = 0, merged: Bool, branch: Bool = true) -> WorktreeInspection {
       WorktreeInspection(
-        exists: true, branchExists: branch, head: "a", uncommitted: uncommitted, unpushed: unpushed, merged: merged)
+        state: WorktreeState(
+          exists: true, branchExists: branch, head: "a", uncommitted: uncommitted, unpushed: unpushed, merged: merged))
     }
     #expect(inspect(uncommitted: 1, merged: true).choice == .atStake)
     #expect(inspect(unpushed: 2, merged: false).choice == .atStake)

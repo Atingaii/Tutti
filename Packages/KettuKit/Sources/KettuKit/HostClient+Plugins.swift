@@ -188,7 +188,7 @@ extension HostClient {
 /// What a plugin call says when the host does not know the method.
 public enum PluginsUnavailable {
   public static var message: String {
-    t("Plugins need a newer Kettu on this computer. Update Kettu there, then try again.")
+    t("Plugins need a newer Tutti on this computer. Update Tutti there, then try again.")
   }
 }
 

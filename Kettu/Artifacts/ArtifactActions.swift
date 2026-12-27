@@ -76,7 +76,7 @@ struct ArtifactMenuItems: View {
           }
         }
       }
-      exports
+      if !ArtifactThumbnails.shared.isUnknown(hostId: host.id, artifact) { exports }
     }
     Section {
       if let select {
@@ -121,7 +121,8 @@ struct ArtifactMenuItems: View {
     }
   }
 
-  /// PDF for a page or a canvas, Word or Markdown for a document, PowerPoint for a deck.
+  /// PDF for a page, canvas, or sheet, Word or Markdown for a document, PowerPoint for a deck,
+  /// and Excel or CSV for a sheet.
   @ViewBuilder private var exports: some View {
     let version = version ?? artifact.version
     switch artifact.kind {
@@ -133,7 +134,7 @@ struct ArtifactMenuItems: View {
     case .sheet:
       exportLink(.excel, version: version, text: Text("Export as Excel…"))
       exportLink(.csv, version: version, text: Text("Export as CSV…"))
-      exportLink(.pdf, version: version, text: Text("Export as PDF…"))
+      typedPdfLink(version: version)
     case .web, .canvas:
       ShareLink(
         item: ArtifactPDF(client: host.client, id: artifact.id, version: version, title: artifact.title),
@@ -148,9 +149,25 @@ struct ArtifactMenuItems: View {
     }
   }
 
-  private func exportLink(_ format: ArtifactConversion.Format, version: Int, text: Text) -> some View {
+  private func typedPdfLink(version: Int) -> some View {
     ShareLink(
-      item: ArtifactConversion(client: host.client, id: artifact.id, version: version, format: format),
+      item: ArtifactTypedPDF(
+        client: host.client, id: artifact.id, version: version, kind: artifact.kind, title: artifact.title),
+      preview: SharePreview(artifact.title)
+    ) {
+      Label {
+        Text("Export as PDF…")
+      } icon: {
+        Image(icon: .pdf)
+      }
+    }
+  }
+
+  private func exportLink(_ format: ArtifactExportFormat, version: Int, text: Text) -> some View {
+    ShareLink(
+      item: ArtifactConversion(
+        client: host.client, id: artifact.id, version: version, kind: artifact.kind, format: format,
+        title: artifact.title),
       preview: SharePreview(artifact.title)
     ) {
       Label {
@@ -203,7 +220,9 @@ struct ArtifactPDF: Transferable {
   /// The page in a locked-down web view inside the window, under the app's views, then printed.
   @MainActor private func render() async throws -> Data {
     let handler = ArtifactSchemeHandler(client: client, artifactId: id)
-    guard let configuration = await ArtifactWeb.configuration(handler),
+    // One with no page to print would come out as an empty sheet.
+    guard try await !handler.content(version).isUnknown,
+      let configuration = await ArtifactWeb.configuration(handler),
       let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first
     else { throw ArtifactFiles.failure }
     let guardian = ArtifactWebGuard(origin: handler.origin)
@@ -288,31 +307,40 @@ struct ArtifactPNG: Transferable {
   }
 }
 
-/// A typed version converted on the host to one of its type's formats, when the share sheet asks.
-struct ArtifactConversion: Transferable {
-  enum Format: String {
-    case word = "docx"
-    case markdown = "md"
-    case powerPoint = "pptx"
-    case excel = "xlsx"
-    case csv = "csv"
-    case pdf = "pdf"
-  }
-
+/// A typed version printed to PDF on the host via `artifacts.printPdf`, when the share sheet asks.
+struct ArtifactTypedPDF: Transferable {
   let client: HostClient
   let id: String
   let version: Int
-  let format: Format
+  let kind: ArtifactKind
+  let title: String
+
+  static var transferRepresentation: some TransferRepresentation {
+    FileRepresentation(exportedContentType: .pdf) { export in
+      let exported = try await export.client.exportTypedArtifact(
+        export.id, version: export.version, kind: export.kind, format: .pdf, title: export.title)
+      return SentTransferredFile(
+        try ArtifactFiles.write(exported.data, title: exported.title, ext: exported.fileExtension))
+    }
+  }
+}
+
+/// A typed version exported on the host to one of its type's formats, when the share sheet asks.
+/// Non-PDF formats use `artifacts.export`; PDF routes to `artifacts.printPdf`.
+struct ArtifactConversion: Transferable {
+  let client: HostClient
+  let id: String
+  let version: Int
+  let kind: ArtifactKind
+  let format: ArtifactExportFormat
+  let title: String
 
   static var transferRepresentation: some TransferRepresentation {
     FileRepresentation(exportedContentType: .data) { export in
-      let result = try await export.client.exportArtifact(
-        export.id, version: export.version, format: export.format.rawValue)
-      // Markdown comes with its pictures beside it; the text alone goes to the share sheet.
-      guard
-        let file = result.files.first(where: { $0.path.hasSuffix("." + export.format.rawValue) }) ?? result.files.first
-      else { throw ArtifactFiles.failure }
-      return SentTransferredFile(try ArtifactFiles.write(file.data, title: result.title, ext: export.format.rawValue))
+      let exported = try await export.client.exportTypedArtifact(
+        export.id, version: export.version, kind: export.kind, format: export.format, title: export.title)
+      return SentTransferredFile(
+        try ArtifactFiles.write(exported.data, title: exported.title, ext: exported.fileExtension))
     }
   }
 }

@@ -17,7 +17,7 @@ struct McpServerRoute: View {
   init(host: HostModel, serverId: String) {
     self.host = host
     self.serverId = serverId
-    _model = State(initialValue: MarketplaceModel(host: host))
+    _model = State(initialValue: MarketplaceModel.of(host))
   }
 
   var body: some View {
@@ -69,24 +69,16 @@ struct McpServerPage: View {
       }
     }
     .deskForm()
-    .navigationTitle(Text(verbatim: ""))
+    .kettuNavigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
-    .sheet(item: $sheet) { MarketSheetView(model: model, sheet: $0) }
+    .marketSheets(model, $sheet)
     .navigationDestination(item: $openSession) { ref in
       if let host = app.host(ref.hostId) { SessionScreen(model: host.session(ref.sessionId)) }
     }
     .navigationDestination(isPresented: $openTerminalPage) {
       McpTerminalPage(model: model)
     }
-    .overlay(alignment: .bottom) {
-      if let toast = model.toast, sheet == nil {
-        MarketToastView(toast: toast) { model.toast = nil }
-          .padding(.bottom, 16)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-          .id(toast.id)
-      }
-    }
-    .animation(.snappy, value: model.toast)
+    .marketToasts(quiet: sheet != nil, bottom: 16)
     .task(id: serverId) {
       await loadLastCall()
       while !Task.isCancelled {
@@ -205,8 +197,9 @@ struct McpServerPage: View {
             isOn: Binding(
               get: { server.agents.includes(cost.agentId) },
               set: { on in
-                let next = server.agents.setting(cost.agentId, on, in: model)
-                Task { await model.changeServer(server.id) { $0.agents = next } }
+                Task {
+                  await model.changeServer(server.id) { $0.agents = $0.agents.setting(cost.agentId, on, in: model) }
+                }
               })
           ) {
             HStack(spacing: 8) {
@@ -294,7 +287,7 @@ struct McpServerPage: View {
   private var terminalSubtitle: String {
     if hasTerminalTakeover {
       let names = activeTerminalNames.formatted(.list(type: .and))
-      return String(localized: "\(names) use Kettu's copy when you run them yourself")
+      return String(localized: "\(names) use Tutti's copy when you run them yourself")
     }
     return String(localized: "Turn on to choose which terminal apps use Tutti's copy")
   }
@@ -391,10 +384,13 @@ struct McpServerPage: View {
   }
 
   private func toggleTool(server: MarketServer, name: String, on: Bool) {
-    var off = Set(server.toolsOff)
-    if on { off.remove(name) } else { off.insert(name) }
-    let next = off.sorted()
-    Task { await model.changeServer(server.id) { $0.toolsOff = next } }
+    Task {
+      await model.changeServer(server.id) { server in
+        var off = Set(server.toolsOff)
+        if on { off.remove(name) } else { off.insert(name) }
+        server.toolsOff = off.sorted()
+      }
+    }
   }
 
   // MARK: Account / Keys
@@ -527,58 +523,32 @@ struct McpServerPage: View {
   }
 
   private func more(_ server: MarketServer) -> some View {
-    Menu {
-      Toggle(
-        isOn: Binding(get: { server.on }, set: { on in Task { await model.changeServer(server.id) { $0.on = on } } })
-      ) {
-        Label("Turned on", image: .power)
-      }
-      .toggleStyle(.automatic)
-      Button {
-        Task { await recheck(server) }
-      } label: {
-        Label("Check connection", image: .refresh)
-      }
+    PopButton {
+      var items: [PopItem] = [
+        .row(String(localized: "Turned on"), icon: .power, on: server.on, stays: true) {
+          Task { await model.changeServer(server.id) { $0.on = !server.on } }
+        },
+        .row(String(localized: "Check connection"), icon: .refresh) { Task { await recheck(server) } },
+        .row(String(localized: "Check for updates"), icon: .download) {
+          Task { await model.checkSingleServerUpdate(server) }
+        },
+      ]
       if !server.spec.inputs.isEmpty {
-        Button {
-          sheet = .keys(server)
-        } label: {
-          Label("Change keys…", image: .key)
-        }
+        items.append(.row(String(localized: "Change keys…"), icon: .key) { sheet = .keys(server) })
       }
-      Button {
-        sheet = .serverAgents(server)
-      } label: {
-        Label("Choose agents…", image: .users)
-      }
-      Button {
-        openTerminalPage = true
-      } label: {
-        Label("Manage terminals", image: .terminal)
-      }
+      items.append(.row(String(localized: "Choose agents…"), icon: .users) { sheet = .serverAgents(server) })
+      items.append(.row(String(localized: "Manage terminals"), icon: .terminal) { openTerminalPage = true })
       if server.spec.oauthFlow != nil {
-        Button {
-          sheet = .connect(nil, server)
-        } label: {
-          Label("Sign in again…", image: .refresh)
-        }
+        items.append(.row(String(localized: "Sign in again…"), icon: .refresh) { sheet = .connect(nil, server) })
         if case .connected? = model.connections[server.id] {
-          Button {
-            Task { await model.disconnect(server) }
-          } label: {
-            Label("Sign out", image: .unlink)
-          }
+          items.append(
+            .row(String(localized: "Sign out"), icon: .unlink) { Task { await model.disconnect(server) } })
         }
       }
       if fromPlugin == nil {
-        Divider()
-        Button(role: .destructive) {
-          removing = true
-        } label: {
-          Label("Uninstall", image: .trash)
-        }
-        .destructiveMenuIcon()
+        items += [.line, .row(String(localized: "Uninstall"), icon: .trash, danger: true) { removing = true }]
       }
+      return items
     } label: {
       Image(icon: .more)
     }
@@ -641,7 +611,7 @@ private struct McpInstalledHero: View {
 
   private var lastUsedText: String? {
     guard let lastCall else { return nil }
-    let when = McpTime.ago(lastCall.at)
+    let when = McpTime.ago(host.clock.local(lastCall.at))
     if let agentId = lastCall.agentId {
       return String(localized: "Last used \(when) by \(host.agentName(agentId))")
     }
@@ -735,9 +705,9 @@ private struct McpServerToolsPage: View {
         McpToolsTab(model: model, server: server, insight: insight, changes: changes, sheet: $sheet)
       }
       .deskForm()
-      .navigationTitle(Text("Tools"))
+      .kettuNavigationTitle(Text("Tools"), ground: Palette.desk)
       .navigationBarTitleDisplayMode(.inline)
-      .sheet(item: $sheet) { MarketSheetView(model: model, sheet: $0) }
+      .marketSheets(model, $sheet)
     }
   }
 }
@@ -791,9 +761,9 @@ private struct McpServerActivityPage: View {
         }
       }
       .deskForm()
-      .navigationTitle(Text("Activity & settings"))
+      .kettuNavigationTitle(Text("Activity & settings"), ground: Palette.desk)
       .navigationBarTitleDisplayMode(.inline)
-      .sheet(item: $sheet) { MarketSheetView(model: model, sheet: $0) }
+      .marketSheets(model, $sheet)
     }
   }
 }
@@ -925,8 +895,9 @@ struct McpOverviewTab: View {
           isOn: Binding(
             get: { server.agents.includes(cost.agentId) },
             set: { on in
-              let next = server.agents.setting(cost.agentId, on, in: model)
-              Task { await model.changeServer(server.id) { $0.agents = next } }
+              Task {
+                await model.changeServer(server.id) { $0.agents = $0.agents.setting(cost.agentId, on, in: model) }
+              }
             })
         ) {
           HStack(spacing: 8) {
@@ -1060,7 +1031,7 @@ private struct McpRunningGroup: View {
     if instance.sharing == "session" || instance.sharing == "link" { first.append(McpWords.short(instance.folder)) }
     if let at = instance.startedAt { first.append(String(localized: "started \(McpTime.clock(at))")) }
     let second =
-      instance.lastCallAt.map { String(localized: "last call \(McpTime.ago($0))") }
+      instance.lastCallAt.map { String(localized: "last call \(McpTime.ago(host.clock.local($0)))") }
       ?? String(localized: "no call yet")
     let stops = instance.stopsAt.map { String(localized: "stops at \(McpTime.clock($0)) if idle") }
     let tile: AnyView? = summary.map { AnyView(MarketTile(art: .agent($0.agentId), size: .small)) }

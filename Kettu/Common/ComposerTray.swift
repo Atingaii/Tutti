@@ -3,26 +3,38 @@ import SwiftUI
 
 /// The composer: the field's card inset in a Liquid Glass tray, and under it the tray's row, which
 /// names where the session runs or holds New session's pickers, with an optional quiet line under
-/// the row. Dimmed, the row fades while its host is away.
-struct ComposerTray<Field: View, Row: View, Note: View>: View {
+/// the row. A state of the message being written has a row of its own over the card. Dimmed, the row
+/// fades while its host is away.
+struct ComposerTray<Field: View, Row: View, Note: View, StateRow: View>: View {
   var dimmed = false
   /// The row folds away while the keyboard is up, so the box sits on the keyboard.
   var folded = false
   @ViewBuilder let field: () -> Field
   @ViewBuilder let row: () -> Row
   @ViewBuilder let note: () -> Note
+  @ViewBuilder let state: () -> StateRow
+  private var focus: Binding<Bool>?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.kettuProtectedSurface) private var protectedSurface
 
   init(
     dimmed: Bool = false, folded: Bool = false, @ViewBuilder field: @escaping () -> Field,
-    @ViewBuilder row: @escaping () -> Row, @ViewBuilder note: @escaping () -> Note
+    @ViewBuilder row: @escaping () -> Row, @ViewBuilder note: @escaping () -> Note,
+    @ViewBuilder state: @escaping () -> StateRow
   ) {
     self.dimmed = dimmed
     self.folded = folded
     self.field = field
     self.row = row
     self.note = note
+    self.state = state
+  }
+
+  /// Lets a tap on an empty part of the box focus its field. Pass nil while nothing can be typed.
+  func typing(_ focus: Binding<Bool>?) -> Self {
+    var tray = self
+    tray.focus = focus
+    return tray
   }
 
   var body: some View {
@@ -31,10 +43,23 @@ struct ComposerTray<Field: View, Row: View, Note: View>: View {
     let outerRadius: CGFloat = radii.hasCustomRadius ? radii.composerTray : 30
     let inner = RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
     VStack(spacing: 0) {
+      state()
+        .clipShape(
+          UnevenRoundedRectangle(
+            topLeadingRadius: innerRadius, bottomLeadingRadius: min(innerRadius, 12),
+            bottomTrailingRadius: min(innerRadius, 12), topTrailingRadius: innerRadius, style: .continuous)
+        )
+        .padding([.horizontal, .top], 5)
       field()
         .padding(.horizontal, 7)
         .padding(.top, 13)
         .padding(.bottom, 7)
+        // Behind the field, so its text and buttons keep their own taps.
+        .background {
+          if let focus {
+            Color.clear.contentShape(inner).onTapGesture { focus.wrappedValue = true }
+          }
+        }
         // The shadow is cast by the card's shape, not the field typed into over it.
         .background {
           inner.fill(Palette.composerCard).shadow(color: .black.opacity(0.07), radius: 6, y: 2)
@@ -71,12 +96,30 @@ struct ComposerTray<Field: View, Row: View, Note: View>: View {
   }
 }
 
-extension ComposerTray where Note == EmptyView {
+extension ComposerTray where Note == EmptyView, StateRow == EmptyView {
   init(
     dimmed: Bool = false, folded: Bool = false, @ViewBuilder field: @escaping () -> Field,
     @ViewBuilder row: @escaping () -> Row
   ) {
-    self.init(dimmed: dimmed, folded: folded, field: field, row: row) { EmptyView() }
+    self.init(dimmed: dimmed, folded: folded, field: field, row: row, note: { EmptyView() }, state: { EmptyView() })
+  }
+}
+
+extension ComposerTray where Note == EmptyView {
+  init(
+    dimmed: Bool = false, folded: Bool = false, @ViewBuilder field: @escaping () -> Field,
+    @ViewBuilder row: @escaping () -> Row, @ViewBuilder state: @escaping () -> StateRow
+  ) {
+    self.init(dimmed: dimmed, folded: folded, field: field, row: row, note: { EmptyView() }, state: state)
+  }
+}
+
+extension ComposerTray where StateRow == EmptyView {
+  init(
+    dimmed: Bool = false, folded: Bool = false, @ViewBuilder field: @escaping () -> Field,
+    @ViewBuilder row: @escaping () -> Row, @ViewBuilder note: @escaping () -> Note
+  ) {
+    self.init(dimmed: dimmed, folded: folded, field: field, row: row, note: note, state: { EmptyView() })
   }
 }
 

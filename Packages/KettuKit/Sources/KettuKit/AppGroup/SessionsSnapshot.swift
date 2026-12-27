@@ -26,6 +26,8 @@ public struct SessionsSnapshot: Codable, Hashable, Sendable {
     public var platform: String?
     /// 摘要行是否为终端命令，决定是否使用等宽字体与终端图标。
     public var isCommand: Bool?
+    /// True when `line` names a file path or address rather than free-form agent copy.
+    public var isFile: Bool?
     /// 运行中会话的计划已完成步数与总步数。
     public var planDone: Int?
     public var planTotal: Int?
@@ -45,13 +47,99 @@ public struct SessionsSnapshot: Codable, Hashable, Sendable {
     public var isBot: Bool?
     /// Display name of the owning Bot when `isBot == true`; nil in older snapshots.
     public var botName: String?
+    /// The owning Bot as `BotFaces` keys it, for its face.
+    public var faceKey: String?
+    /// The folder's project; nil for a session without one.
+    public var projectName: String?
+    public var projectPath: String?
+    /// The folder is a Git repository; nil when it is not.
+    public var projectIsRepo: Bool?
+    /// What a request is about in the agent's words, above the command in `line`.
+    public var ask: String?
+    /// What allowing the request leads to, when it is more than a change in the folder.
+    public var caution: String?
+    /// A request that cannot be undone, which opens the app instead of being answered here.
+    public var destructive: Bool?
+    /// The first question's options, at most `mostOptions` of them, for a request a tap can answer.
+    public var options: [Option]?
+    /// A turn that ended and was not read yet, that failed, and when it ended.
+    public var unread: Bool?
+    public var failed: Bool?
+    public var endedAt: Double?
+    public var pullRequest: Int?
+    /// What the last turn changed.
+    public var files: Int?
+    public var added: Int?
+    public var removed: Int?
+
+    /// One answer to a question, as the notice's reply names it.
+    public struct Option: Codable, Hashable, Sendable, Identifiable {
+      public var id: String
+      public var name: String
+
+      public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+      }
+    }
+
+    public static let mostOptions = 4
 
     public var id: String { "\(hostId)/\(isTask ? "task/" : "")\(itemId)" }
 
-    /// 构造供桌面小组件内联审批使用的 `PushNotice`，缺少安全审批字段时返回 nil。
+    /// Whether `line` names a command, file path, or address that must be shown whole before Allow
+    /// is offered on a Home Screen widget.
+    public var isCodeRequest: Bool { isCommand == true || isFile == true }
+
+    /// What a request is about: the agent's words, the question, else what it does.
+    public func requestHeading(
+      runCommand: String = "Run a command",
+      waitingForYou: String = "Waiting for you"
+    ) -> String {
+      if let ask, !ask.isEmpty { return ask }
+      if isTask { return line ?? title }
+      return line.map { isQuestion == true || isCommand != true ? $0 : runCommand } ?? waitingForYou
+    }
+
+    /// The command or file under `heading`; nil when there is no line or `heading` repeats it.
+    public func requestCommand(heading: String) -> String? {
+      guard waits, !isTask, isQuestion != true, let line, !line.isEmpty, line != heading else { return nil }
+      return line
+    }
+
+    /// Layout fit for a Home Screen widget slot. Non-code requests have no command to clip and
+    /// count as whole; code requests without a displayable line never count as whole.
+    public func commandFit(
+      heading: String, maxLines: Int, availableWidth: Double
+    ) -> AskedSubject.CardCommandFit {
+      guard isCodeRequest else {
+        return AskedSubject.CardCommandFit(fitsWhole: true, lines: 1)
+      }
+      guard let command = requestCommand(heading: heading) else {
+        return AskedSubject.CardCommandFit(fitsWhole: false, lines: 1)
+      }
+      return AskedSubject.cardCommandFit(
+        command,
+        maxLines: maxLines,
+        availableWidth: availableWidth,
+        isCommand: isCommand == true,
+        fontSize: AskedSubject.CardCommandFit.widgetFontSize)
+    }
+
+    /// 构造供桌面小组件内联审批使用的 `PushNotice`，缺少安全审批字段或命令未完整展示时返回 nil。
     public var inlineNotice: PushNotice? {
-      guard waits, !isTask, let signingHostId, !signingHostId.isEmpty,
-        let requestId, !requestId.isEmpty, let allowOptionId, !allowOptionId.isEmpty
+      inlineNotice(
+        heading: requestHeading(),
+        maxLines: 3,
+        availableWidth: AskedSubject.CardCommandFit.widgetMediumWidth)
+    }
+
+    /// Returns an inline approval `PushNotice` only when this widget slot can show the entire
+    /// command or file path at a readable size.
+    public func inlineNotice(heading: String, maxLines: Int, availableWidth: Double) -> PushNotice? {
+      guard waits, !isTask, destructive != true, let signingHostId, !signingHostId.isEmpty,
+        let requestId, !requestId.isEmpty, let allowOptionId, !allowOptionId.isEmpty,
+        commandFit(heading: heading, maxLines: maxLines, availableWidth: availableWidth).fitsWhole
       else { return nil }
       return PushNotice(
         host: signingHostId,
@@ -62,7 +150,19 @@ public struct SessionsSnapshot: Codable, Hashable, Sendable {
         agentId: agentId,
         requestId: requestId,
         allow: allowOptionId,
-        deny: denyOptionId)
+        deny: denyOptionId,
+        requestText: LiveActivityFeedback.normalizeText(line))
+    }
+
+    /// The question a tap on one of `options` answers, by the option's place in the list.
+    public var questionNotice: PushNotice? {
+      guard waits, !isTask, isQuestion == true, options?.isEmpty == false, let signingHostId, !signingHostId.isEmpty,
+        let requestId, !requestId.isEmpty
+      else { return nil }
+      return PushNotice(
+        host: signingHostId, hostName: hostName ?? "", tag: "widget:\(itemId):\(requestId)", kind: .permission,
+        sessionId: itemId, agentId: agentId, requestId: requestId,
+        requestText: LiveActivityFeedback.normalizeText(line))
     }
 
     public init(
@@ -114,6 +214,17 @@ public struct SessionsSnapshot: Codable, Hashable, Sendable {
   public var syncedAt: Double?
   /// 已知主机 ID 到显示名称的映射，供桌面小组件按电脑筛选使用。
   public var hostNames: [String: String]?
+  /// The system each computer runs, for its mark.
+  public var hostSystems: [String: String]?
+  /// The computers that cannot be reached, with when each was last heard from (milliseconds, 0
+  /// when unknown).
+  public var offline: [String: Double]?
+  /// Turns that ended, the latest first: what a quiet widget shows.
+  public var recent: [Row]?
+  public var bots: [BotCard]?
+  public var projects: [ProjectCard]?
+  /// The user keeps request details off the Lock Screen.
+  public var hidesDetails: Bool?
 
   /// 快照最多保留的条目数（满足 Large 工作台同时展示待处理与运行中两区，并兼顾单机筛选）。
   public static let shown = 10
@@ -135,17 +246,30 @@ public struct SessionsSnapshot: Codable, Hashable, Sendable {
   /// 按指定主机 ID 过滤会话快照；为空时返回全部电脑的汇总视图。
   public func filtered(hostId: String?) -> SessionsSnapshot {
     guard let hostId, !hostId.isEmpty else { return self }
-    let matched = rows.filter { $0.hostId == hostId }
-    let waitingCount = matched.count(where: \.waits)
-    let runningCount = matched.count { !$0.waits }
-    return SessionsSnapshot(
-      needs: waitingCount,
-      running: runningCount,
-      rows: matched,
-      onlineHosts: onlineHosts,
-      finishedToday: finishedToday,
-      syncedAt: syncedAt,
-      hostNames: hostNames)
+    var shown = narrowed { $0.hostId == hostId }
+    shown.bots = bots?.filter { $0.hostId == hostId }
+    shown.projects = projects?.filter { $0.hostId == hostId }
+    return shown
+  }
+
+  /// What one Bot has out, with its own requests.
+  public func filtered(bot key: String) -> SessionsSnapshot { narrowed { $0.faceKey == key } }
+
+  /// One project's sessions.
+  public func filtered(project key: String) -> SessionsSnapshot {
+    narrowed { row in row.projectPath.map { ProjectCard.key(hostId: row.hostId, path: $0) } == key }
+  }
+
+  private func narrowed(_ keep: (Row) -> Bool) -> SessionsSnapshot {
+    let matched = rows.filter(keep)
+    var shown = SessionsSnapshot(
+      needs: matched.count(where: \.waits), running: matched.count { !$0.waits }, rows: matched,
+      onlineHosts: onlineHosts, syncedAt: syncedAt, hostNames: hostNames)
+    shown.hostSystems = hostSystems
+    shown.offline = offline
+    shown.recent = recent?.filter(keep)
+    shown.hidesDetails = hidesDetails
+    return shown
   }
 
   /// 返回可用于小组件配置下拉的主机选项列表（按名称排序）。

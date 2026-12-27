@@ -33,6 +33,9 @@ function loadFonts() {
 const TEX = { throwOnError: true, trust: false, strict: 'ignore', output: 'html', maxSize: 20, maxExpand: 1000 }
 
 window.kettuMath = async function (tex, display, color, fontSize) {
+  if (typeof tex !== 'string' || !tex.trim()) {
+    return { ok: false, message: '', start: 0 }
+  }
   await loadFonts()
   const element = stage(display ? 'display' : 'math')
   element.style.color = color

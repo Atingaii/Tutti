@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreMedia
+import CoreVideo
 import KettuKit
 import Synchronization
 import VideoToolbox
@@ -144,9 +145,17 @@ nonisolated final class DeviceDecoder: @unchecked Sendable {
     // When newer frames are already queued behind this one, keep H.264 DPB references intact
     // by finishing VT decode while skipping intermediate display enqueue so only the latest renders.
     if skipDisplay {
-      return .shown(CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image)))
+      return .shown(Self.presentationSize(of: image))
     }
     return show(image).map(Outcome.shown) ?? .failed
+  }
+
+  private static func presentationSize(of image: CVImageBuffer) -> CGSize {
+    let display = CVImageBufferGetDisplaySize(image)
+    if display.width.isFinite, display.height.isFinite, display.width > 0, display.height > 0 {
+      return display
+    }
+    return CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
   }
 
   private func show(_ image: CVImageBuffer) -> CGSize? {
@@ -173,6 +182,6 @@ nonisolated final class DeviceDecoder: @unchecked Sendable {
     // 异步将帧交给低优录屏队列，不拖慢解码主链路。
     let frame = FrameBox(image: image)
     recordQueue.async { [self] in recorder?.append(frame.image) }
-    return CGSize(width: CVPixelBufferGetWidth(image), height: CVPixelBufferGetHeight(image))
+    return Self.presentationSize(of: image)
   }
 }

@@ -12,6 +12,7 @@ struct GenUiHtmlView: View {
   let html: String
   let state: GenUiState
   let readOnly: Bool
+  let isSettled: Bool
   let initialHeight: Int?
   let onStatePatch: (GenUiState) -> Void
   let onSubmit: (String, String?, String?, GenUiState?, GenUiState?) -> Void
@@ -24,7 +25,7 @@ struct GenUiHtmlView: View {
   private static let maxHeight: CGFloat = 600
 
   init(
-    entryId: String, html: String, state: GenUiState, readOnly: Bool, initialHeight: Int?,
+    entryId: String, html: String, state: GenUiState, readOnly: Bool, isSettled: Bool = false, initialHeight: Int?,
     onStatePatch: @escaping (GenUiState) -> Void,
     onSubmit: @escaping (String, String?, String?, GenUiState?, GenUiState?) -> Void,
     onDismiss: @escaping () -> Void
@@ -33,6 +34,7 @@ struct GenUiHtmlView: View {
     self.html = html
     self.state = state
     self.readOnly = readOnly
+    self.isSettled = isSettled
     self.initialHeight = initialHeight
     self.onStatePatch = onStatePatch
     self.onSubmit = onSubmit
@@ -47,6 +49,7 @@ struct GenUiHtmlView: View {
       html: html,
       state: state,
       readOnly: readOnly,
+      isSettled: isSettled,
       isDark: colorScheme == .dark,
       onResize: { next in
         let clamped = min(Self.maxHeight, max(Self.minHeight, next))
@@ -79,11 +82,40 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
   }
 }
 
+private final class GenUiSchemeHandler: NSObject, WKURLSchemeHandler {
+  let origin = UUID().uuidString.lowercased()
+  var document = ""
+
+  func url(revision: Int) -> URL {
+    URL(string: "\(GenUiHtmlSandbox.scheme)://\(origin)/?v=\(revision)")!
+  }
+
+  func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+    guard let url = task.request.url else { return }
+    let isDocument =
+      url.scheme == GenUiHtmlSandbox.scheme && url.host == origin && (url.path == "/" || url.path.isEmpty)
+    let status = isDocument ? 200 : 404
+    let body = isDocument ? Data(document.utf8) : Data()
+    var headers = GenUiHtmlSandbox.responseHeaders
+    headers["Content-Type"] = isDocument ? "text/html; charset=utf-8" : "text/plain; charset=utf-8"
+    guard
+      let response = HTTPURLResponse(
+        url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)
+    else { return }
+    task.didReceive(response)
+    task.didReceive(body)
+    task.didFinish()
+  }
+
+  func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+}
+
 private struct GenUiWebViewRepresentable: UIViewRepresentable {
   let entryId: String
   let html: String
   let state: GenUiState
   let readOnly: Bool
+  let isSettled: Bool
   let isDark: Bool
   let onResize: (CGFloat) -> Void
   let onStatePatch: (GenUiState) -> Void
@@ -91,66 +123,104 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
   let onDismiss: () -> Void
 
   static let bridgeName = "kettuGenUi"
+  private static var rulesTask: Task<WKContentRuleList?, Never>?
+
+  private static func ruleList() async -> WKContentRuleList? {
+    if let rulesTask { return await rulesTask.value }
+    let task = Task { () -> WKContentRuleList? in
+      let json = GenUiHtmlSandbox.contentRuleListJSON()
+      return try? await WKContentRuleListStore.default()?.compileContentRuleList(
+        forIdentifier: "genui-strict", encodedContentRuleList: json)
+    }
+    rulesTask = task
+    let compiled = await task.value
+    if compiled == nil { rulesTask = nil }
+    return compiled
+  }
 
   func makeCoordinator() -> Coordinator {
     Coordinator(parent: self)
   }
 
-  func makeUIView(context: Context) -> WKWebView {
-    let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .nonPersistent()
-    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-    configuration.preferences.isElementFullscreenEnabled = false
-    configuration.preferences.isFraudulentWebsiteWarningEnabled = false
-    configuration.mediaTypesRequiringUserActionForPlayback = .all
-    configuration.allowsInlineMediaPlayback = true
-    configuration.allowsAirPlayForMediaPlayback = false
-    configuration.allowsPictureInPictureMediaPlayback = false
-    configuration.dataDetectorTypes = []
+  func makeUIView(context: Context) -> UIView {
+    let holder = UIView()
+    holder.backgroundColor = .clear
+    let coordinator = context.coordinator
+    coordinator.setupTask = Task { @MainActor in
+      // Without the compiled rule list the card stays blank rather than loading unguarded.
+      guard let rules = await Self.ruleList(), !Task.isCancelled, !coordinator.dismantled else { return }
+      let configuration = WKWebViewConfiguration()
+      configuration.websiteDataStore = .nonPersistent()
+      configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+      configuration.preferences.isElementFullscreenEnabled = false
+      configuration.preferences.isFraudulentWebsiteWarningEnabled = false
+      configuration.mediaTypesRequiringUserActionForPlayback = .all
+      configuration.allowsInlineMediaPlayback = true
+      configuration.allowsAirPlayForMediaPlayback = false
+      configuration.allowsPictureInPictureMediaPlayback = false
+      configuration.dataDetectorTypes = []
+      configuration.setURLSchemeHandler(coordinator.schemeHandler, forURLScheme: GenUiHtmlSandbox.scheme)
 
-    let controller = configuration.userContentController
-    controller.add(WeakScriptMessageHandler(context.coordinator), name: Self.bridgeName)
-    controller.addUserScript(
-      WKUserScript(source: Self.disablePeerConnectionsScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-    )
+      let controller = configuration.userContentController
+      controller.add(rules)
+      controller.add(WeakScriptMessageHandler(coordinator), name: Self.bridgeName)
+      controller.addUserScript(
+        WKUserScript(
+          source: Self.disablePeerConnectionsScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+      )
 
-    let webView = WKWebView(frame: .zero, configuration: configuration)
-    webView.navigationDelegate = context.coordinator
-    webView.uiDelegate = context.coordinator
-    webView.isOpaque = false
-    webView.backgroundColor = .clear
-    webView.scrollView.backgroundColor = .clear
-    webView.scrollView.bounces = false
-    webView.scrollView.isScrollEnabled = true
-    webView.allowsLinkPreview = false
-    webView.allowsBackForwardNavigationGestures = false
-    webView.isInspectable = false
-    webView.isFindInteractionEnabled = false
+      let webView = WKWebView(frame: holder.bounds, configuration: configuration)
+      webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      webView.navigationDelegate = coordinator
+      webView.uiDelegate = coordinator
+      webView.isOpaque = false
+      webView.backgroundColor = .clear
+      webView.scrollView.backgroundColor = .clear
+      webView.scrollView.bounces = false
+      webView.scrollView.isScrollEnabled = true
+      webView.allowsLinkPreview = false
+      webView.allowsBackForwardNavigationGestures = false
+      webView.isInspectable = false
+      webView.isFindInteractionEnabled = false
 
-    context.coordinator.load(html: html, state: state, readOnly: readOnly, isDark: isDark, into: webView)
-    return webView
+      holder.addSubview(webView)
+      coordinator.webView = webView
+      let current = coordinator.parent
+      coordinator.load(
+        html: current.html, state: current.state, readOnly: current.readOnly || current.isSettled,
+        isDark: current.isDark, into: webView)
+    }
+    return holder
   }
 
-  func updateUIView(_ webView: WKWebView, context: Context) {
+  func updateUIView(_ holder: UIView, context: Context) {
     let coordinator = context.coordinator
     coordinator.parent = self
+    guard let webView = coordinator.webView else { return }
+    let effectiveReadOnly = readOnly || isSettled
 
     if coordinator.loadedHtml != html {
-      coordinator.load(html: html, state: state, readOnly: readOnly, isDark: isDark, into: webView)
+      coordinator.load(html: html, state: state, readOnly: effectiveReadOnly, isDark: isDark, into: webView)
       return
     }
 
-    if coordinator.lastIsDark != isDark || coordinator.lastReadOnly != readOnly
+    if coordinator.lastIsDark != isDark || coordinator.lastReadOnly != effectiveReadOnly
       || coordinator.lastState != state
     {
-      coordinator.pushHostUpdate(state: state, readOnly: readOnly, isDark: isDark, to: webView)
+      coordinator.pushHostUpdate(state: state, readOnly: effectiveReadOnly, isDark: isDark, to: webView)
     }
   }
 
-  static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
-    webView.configuration.userContentController.removeScriptMessageHandler(forName: bridgeName)
-    webView.navigationDelegate = nil
-    webView.uiDelegate = nil
+  static func dismantleUIView(_ holder: UIView, coordinator: Coordinator) {
+    coordinator.dismantled = true
+    coordinator.setupTask?.cancel()
+    coordinator.setupTask = nil
+    if let webView = coordinator.webView {
+      webView.configuration.userContentController.removeScriptMessageHandler(forName: bridgeName)
+      webView.navigationDelegate = nil
+      webView.uiDelegate = nil
+      coordinator.webView = nil
+    }
   }
 
   // MARK: - Sandbox Security & Document Assembly
@@ -163,9 +233,7 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
     });
     """
 
-  private static let strictCSP =
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    + "img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'"
+  private static let strictCSP = GenUiHtmlSandbox.strictCSP
 
   private static func themeCSS(isDark: Bool) -> String {
     if isDark {
@@ -413,32 +481,22 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
       <script>\(bridgeScript(state: state, readOnly: readOnly, isDark: isDark))</script>
       """
 
-    if html.range(of: "<html", options: .caseInsensitive) != nil {
-      if let headRange = html.range(of: #"<head[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
-        var copy = html
-        copy.insert(contentsOf: headInject, at: headRange.upperBound)
-        return copy
-      }
-      return "\(headInject)\n\(html)"
-    }
-
-    return """
-      <!doctype html>
-      <html data-theme="\(isDark ? "dark" : "light")">
-      <head>\(headInject)</head>
-      <body>\(html)</body>
-      </html>
-      """
+    return GenUiHtmlSandbox.assembleDocument(html: html, headMarkup: headInject, isDark: isDark)
   }
 
   // MARK: - Coordinator
 
   final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     var parent: GenUiWebViewRepresentable
+    let schemeHandler = GenUiSchemeHandler()
+    weak var webView: WKWebView?
+    var setupTask: Task<Void, Never>?
+    var dismantled = false
     var loadedHtml: String?
     var lastState: GenUiState = [:]
     var lastReadOnly = false
     var lastIsDark = false
+    private var loadRevision = 0
     private var initialLoadCompleted = false
 
     init(parent: GenUiWebViewRepresentable) {
@@ -451,9 +509,10 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
       lastReadOnly = readOnly
       lastIsDark = isDark
       initialLoadCompleted = false
-      let document = GenUiWebViewRepresentable.buildDocument(
+      loadRevision += 1
+      schemeHandler.document = GenUiWebViewRepresentable.buildDocument(
         html: html, state: state, readOnly: readOnly, isDark: isDark)
-      webView.loadHTMLString(document, baseURL: nil)
+      webView.load(URLRequest(url: schemeHandler.url(revision: loadRevision)))
     }
 
     func pushHostUpdate(state: GenUiState, readOnly: Bool, isDark: Bool, to webView: WKWebView) {
@@ -483,14 +542,25 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
       _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
       decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-      // Allow only the initial `loadHTMLString` about:blank document load; block all other navigation.
+      // Allow only the initial main-frame document load on this card's own origin.
       if !initialLoadCompleted, navigationAction.navigationType == .other,
-        let url = navigationAction.request.url, url.absoluteString == "about:blank"
+        navigationAction.targetFrame?.isMainFrame == true,
+        let url = navigationAction.request.url,
+        url.scheme == GenUiHtmlSandbox.scheme,
+        url.host == schemeHandler.origin,
+        url.path == "/" || url.path.isEmpty
       {
         decisionHandler(.allow)
         return
       }
       decisionHandler(.cancel)
+    }
+
+    func webView(
+      _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+      decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
+    ) {
+      decisionHandler(navigationResponse.canShowMIMEType ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -529,7 +599,10 @@ private struct GenUiWebViewRepresentable: UIViewRepresentable {
     ) {
       guard message.name == GenUiWebViewRepresentable.bridgeName,
         let body = message.body as? [String: Any],
-        let type = body["type"] as? String
+        let type = body["type"] as? String,
+        GenUiHtmlSandbox.allowsBridgeMessage(
+          type: type, readOnly: parent.readOnly, isSettled: parent.isSettled,
+          isMainFrame: message.frameInfo.isMainFrame)
       else { return }
 
       switch type {

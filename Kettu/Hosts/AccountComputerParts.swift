@@ -53,42 +53,32 @@ struct AccountComputerRow: View {
 
   var body: some View {
     let away = computer.signal == .offline
-    HStack(alignment: computer.state == .remoteOff ? .top : .center, spacing: 12) {
-      MarkTile { HostIcon(computer.info, size: 20) }.opacity(away ? 0.45 : 1)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(verbatim: computer.name)
-          .font(Typography.scaled(16.5, .medium, relativeTo: .callout))
-          .foregroundStyle(away ? Palette.ink2 : Palette.ink)
-          .lineLimit(1)
-        HStack(spacing: 6) {
-          if case .added = computer.state, !waiting {
-            Image(icon: .check).font(Typography.icon(14)).foregroundStyle(Palette.success)
-          } else {
-            ConnectionMark(signal: computer.signal, size: 8)
-          }
-          computer.status(waiting: waiting).lineLimit(1)
-        }
-        .font(Typography.scaled(14, relativeTo: .footnote))
-        .foregroundStyle(away ? Palette.ink3 : Palette.ink2)
+    HStack(spacing: 12) {
+      HostIcon(computer.info, size: 22).frame(width: 22).foregroundStyle(Palette.iconInk).opacity(away ? 0.45 : 1)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(verbatim: computer.name).foregroundStyle(away ? Palette.ink2 : Palette.ink).lineLimit(1)
+        computer.status(waiting: waiting).lineLimit(1)
+          .font(Typography.facts)
+          .foregroundStyle(Palette.ink3)
         if computer.state == .remoteOff {
           AccountComputer.remoteOffNote
-            .font(Typography.scaled(13.5, relativeTo: .footnote))
+            .font(Typography.facts)
             .foregroundStyle(Palette.ink3)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 2)
         }
       }
+      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] - 2 }
       Spacer(minLength: 4)
       switch computer.state {
       case .connect:
-        Button("Connect", action: connect).buttonStyle(.primary(.regular))
+        Button("Connect", action: connect).buttonStyle(.primary(.small))
       case .added where waiting:
-        Button("Answer", action: answer).buttonStyle(.secondary(.regular))
+        Button("Answer", action: answer).buttonStyle(.secondary(.small))
       default:
         EmptyView()
       }
     }
-    .padding(.vertical, 2)
   }
 }
 

@@ -206,7 +206,7 @@ private struct AddedHostPage: View {
   private var detail: String {
     var parts: [String] = []
     if let system = host.info.system { parts.append(system) }
-    if let version = host.info.version { parts.append("Kettu \(version)") }
+    if let version = host.info.version { parts.append("Tutti \(version)") }
     let main = app.account.services.relay
     switch host.reach {
     case .relay(let origin, _, _, true):
@@ -272,7 +272,7 @@ private struct NotificationsAskView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
       VStack(alignment: .leading, spacing: 1) {
         HStack {
-          Text(verbatim: "Kettu · \(host.info.name)").font(.system(size: size + 0.5, weight: .semibold))
+          Text(verbatim: "Tutti · \(host.info.name)").font(.system(size: size + 0.5, weight: .semibold))
           Spacer()
           Text("now").font(.system(size: size - 1)).foregroundStyle(.secondary)
         }

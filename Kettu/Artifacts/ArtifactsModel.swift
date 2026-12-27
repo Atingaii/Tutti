@@ -12,6 +12,9 @@ struct ArtifactRef: Hashable {
 /// read again whenever a host says its list changed, and what each host published.
 @Observable
 final class ArtifactsModel {
+  @ObservationIgnored private static var cachedLive: [String: [ArtifactSummary]] = [:]
+  @ObservationIgnored private static var cachedSharing: [String: SharingStatus] = [:]
+
   private(set) var live: [String: [ArtifactSummary]] = [:]
   private(set) var deleted: [String: [ArtifactSummary]] = [:]
   /// Hosts whose lists have been read at least once.
@@ -23,44 +26,75 @@ final class ArtifactsModel {
   private(set) var copies: [String: ArtifactListCopy] = [:]
   var actionError: String?
 
-  func load(_ host: HostModel) async {
-    do {
-      async let list = host.client.artifacts()
-      async let gone = host.client.artifacts(deleted: true)
-      let artifacts = try await list
-      live[host.id] = artifacts
-      deleted[host.id] = try await gone
-      failures[host.id] = nil
-      ArtifactListCopy(readAt: .now, artifacts: artifacts).save(hostId: host.id)
-    } catch {
-      // The footnote names the computer.
-      if let words = FailureWords.of(error) { failures[host.id] = words }
-    }
-    loaded.insert(host.id)
+  /// Updates the lightweight in-memory host snapshot so opening `SessionArtifactsPane` or
+  /// `ArtifactsView` renders immediately on Frame 0 before the live refresh completes.
+  static func seedLiveCache(hostId: String, artifacts: [ArtifactSummary]) {
+    cachedLive[hostId] = artifacts
   }
 
-  /// Reads each host and follows its `artifacts.changed` while the page shows.
-  func follow(_ hosts: [HostModel]) async {
-    await withTaskGroup(of: Void.self) { group in
-      for host in hosts {
-        group.addTask { await self.follow(host) }
+  /// Pre-populates this model from warm in-memory snapshots for `hosts` without disk or network I/O.
+  func seedFromCache(for hosts: [HostModel]) {
+    for host in hosts where host.state.isConnected {
+      if live[host.id] == nil, let cached = Self.cachedLive[host.id] {
+        live[host.id] = cached
+        loaded.insert(host.id)
+      }
+      if sharing[host.id] == nil, let cachedShare = Self.cachedSharing[host.id] {
+        sharing[host.id] = cachedShare
       }
     }
   }
 
-  private func follow(_ host: HostModel) async {
+  func load(_ host: HostModel, includeDeleted: Bool = true) async {
+    do {
+      if includeDeleted {
+        async let list = host.client.artifacts()
+        async let gone = host.client.artifacts(deleted: true)
+        let artifacts = try await list
+        let deletedArtifacts = try await gone
+        if live[host.id] != artifacts { live[host.id] = artifacts }
+        if deleted[host.id] != deletedArtifacts { deleted[host.id] = deletedArtifacts }
+        Self.cachedLive[host.id] = artifacts
+        if failures[host.id] != nil { failures[host.id] = nil }
+        ArtifactListCopy(readAt: .now, artifacts: artifacts).saveInBackground(hostId: host.id)
+      } else {
+        let artifacts = try await host.client.artifacts()
+        if live[host.id] != artifacts { live[host.id] = artifacts }
+        Self.cachedLive[host.id] = artifacts
+        if failures[host.id] != nil { failures[host.id] = nil }
+        ArtifactListCopy(readAt: .now, artifacts: artifacts).saveInBackground(hostId: host.id)
+      }
+    } catch {
+      // The footnote names the computer.
+      if let words = FailureWords.of(error) { failures[host.id] = words }
+    }
+    if !loaded.contains(host.id) { loaded.insert(host.id) }
+  }
+
+  /// Reads each host and follows its `artifacts.changed` while the page shows.
+  func follow(_ hosts: [HostModel], includeDeleted: Bool = true) async {
+    await withTaskGroup(of: Void.self) { group in
+      for host in hosts {
+        group.addTask { await self.follow(host, includeDeleted: includeDeleted) }
+      }
+    }
+  }
+
+  private func follow(_ host: HostModel, includeDeleted: Bool) async {
     let events = host.events()
-    await load(host)
+    await load(host, includeDeleted: includeDeleted)
     if await Self.publishes(host), let status = try? await host.client.sharingStatus() {
-      sharing[host.id] = status
+      if sharing[host.id] != status { sharing[host.id] = status }
+      Self.cachedSharing[host.id] = status
     }
     for await event in events {
       if ArtifactEvent(json: event) == .changed {
-        await load(host)
+        await load(host, includeDeleted: includeDeleted)
       } else if event["type"]?.stringValue == "sharing.changed",
         let status = try? (event["status"] ?? .null).decode(as: SharingStatus.self)
       {
-        sharing[host.id] = status
+        if sharing[host.id] != status { sharing[host.id] = status }
+        Self.cachedSharing[host.id] = status
       }
     }
   }
@@ -79,7 +113,25 @@ final class ArtifactsModel {
     return answer
   }
 
-  /// Reads this iPhone's copy of each offline host's list.
+  /// Reads this iPhone's copy of each offline host's list off the main thread.
+  func readCopiesAsync(_ hosts: [HostModel]) async {
+    let missing = hosts.map(\.id).filter { copies[$0] == nil }
+    guard !missing.isEmpty else { return }
+    let loadedCopies = await Task.detached(priority: .userInitiated) {
+      var result: [String: ArtifactListCopy] = [:]
+      for id in missing {
+        if let copy = ArtifactListCopy.load(hostId: id) {
+          result[id] = copy
+        }
+      }
+      return result
+    }.value
+    for (id, copy) in loadedCopies where copies[id] == nil {
+      copies[id] = copy
+    }
+  }
+
+  /// Synchronous fallback kept for tests/callers outside async contexts.
   func readCopies(_ hosts: [HostModel]) {
     for host in hosts where copies[host.id] == nil {
       copies[host.id] = ArtifactListCopy.load(hostId: host.id)
@@ -129,7 +181,7 @@ final class ArtifactsModel {
       if failedCount == 1, let firstError {
         actionError = firstError
       } else {
-        actionError = String(localized: "Couldn't delete ^[\(failedCount) artifact](inflect: true).")
+        actionError = String(counted: "Couldn't delete ^[\(failedCount) artifact](inflect: true).")
       }
     }
     return deleted
@@ -166,6 +218,15 @@ nonisolated struct ArtifactListCopy: Codable {
     try? data.write(to: Self.file(hostId), options: .atomic)
   }
 
+  /// Encodes and writes the cache file on a utility background task so artifact refreshes never
+  /// stall the main thread during panel mount or scrolling.
+  func saveInBackground(hostId: String) {
+    let copy = self
+    Task.detached(priority: .utility) {
+      copy.save(hostId: hostId)
+    }
+  }
+
   static func load(hostId: String) -> ArtifactListCopy? {
     guard let data = try? Data(contentsOf: file(hostId)) else { return nil }
     return try? JSONDecoder().decode(ArtifactListCopy.self, from: data)
@@ -183,9 +244,14 @@ enum ArtifactOpens {
     UserDefaults.standard.set(all, forKey: key)
   }
 
+  /// Snapshot of all locally recorded artifact open timestamps (`"\(hostId)/\(id)" -> ms`).
+  static func snapshot() -> [String: Double] {
+    UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+  }
+
   /// Each artifact's latest of its opening here and its newest version.
   static func recency(_ hostId: String) -> (ArtifactSummary) -> Double {
-    let all = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+    let all = snapshot()
     return { max(all["\(hostId)/\($0.id)"] ?? 0, $0.updatedAt) }
   }
 }

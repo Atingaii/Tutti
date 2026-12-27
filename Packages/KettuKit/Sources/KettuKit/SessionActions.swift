@@ -88,61 +88,6 @@ public struct SessionViewer: Codable, Hashable, Sendable {
   }
 }
 
-/// What removing a session's worktree would lose, as the host read it when asked.
-public struct WorktreeInspection: Codable, Hashable, Sendable {
-  /// The folder is there and git lists it as a worktree of the project.
-  public var exists: Bool
-  public var branchExists: Bool
-  /// The branch's tip, or nil without a branch.
-  public var head: String?
-  /// Changed, staged and untracked files in it.
-  public var uncommitted: Int
-  /// Commits on the branch that no remote branch has.
-  public var unpushed: Int
-  /// Every change of the branch is in its base already.
-  public var merged: Bool
-  /// The other sessions still working in it.
-  public var others: [String]
-
-  public init(
-    exists: Bool, branchExists: Bool, head: String?, uncommitted: Int, unpushed: Int, merged: Bool,
-    others: [String] = []
-  ) {
-    self.exists = exists
-    self.branchExists = branchExists
-    self.head = head
-    self.uncommitted = uncommitted
-    self.unpushed = unpushed
-    self.merged = merged
-    self.others = others
-  }
-
-  public enum Choice: Sendable {
-    /// Remove the worktree and its merged branch; nothing is lost.
-    case branch
-    /// Remove only the folder; nothing is lost and the branch stays.
-    case worktree
-    /// Remove the folder, which loses what the warning says.
-    case atStake
-  }
-
-  /// The one removal the question offers, as the desktop decides it. Unpushed commits count as
-  /// safe once the branch is merged, since its changes are in the base then.
-  public var choice: Choice {
-    let clean = uncommitted == 0 && (unpushed == 0 || merged)
-    if !clean { return .atStake }
-    return merged && branchExists ? .branch : .worktree
-  }
-
-  /// What `worktrees.remove` checks has not changed since: everything but the other sessions.
-  var expected: JSONValue {
-    [
-      "exists": .bool(exists), "branchExists": .bool(branchExists), "head": head.map(JSONValue.string) ?? .null,
-      "uncommitted": .int(uncommitted), "unpushed": .int(unpushed), "merged": .bool(merged),
-    ]
-  }
-}
-
 /// A user message as the host lists it for the outline, which reaches pages not read yet.
 public struct OutlineEntry: Codable, Hashable, Sendable {
   public var pos: Int
@@ -173,7 +118,7 @@ extension HostClient {
   }
 
   /// Removes the session's worktree, and its branch when `deleteBranch` and safe; refused with
-  /// `conflict` when it changed since `inspected` was read.
+  /// `conflict` when it changed since `inspected` was read, or holds what that did not say.
   public func removeWorktree(_ sessionId: String, deleteBranch: Bool, inspected: WorktreeInspection) async throws
     -> SessionSummary
   {

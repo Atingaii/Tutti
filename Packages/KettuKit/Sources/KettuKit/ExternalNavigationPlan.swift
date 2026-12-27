@@ -2,10 +2,10 @@ import Foundation
 
 /// 外部入口（通知、灵动岛、小组件）可路由到的顶级 Tab。
 public enum ExternalNavTab: Hashable, Sendable {
-  case sessions
-  case artifacts
+  case home
+  case library
   case routines
-  case usage
+  case computers
 }
 
 /// 用于纯逻辑导航规划的抽象路由节点，不依赖 SwiftUI 视图层。
@@ -150,13 +150,13 @@ public enum ExternalNavigationPlanner {
         nil
       }
 
-    if currentTab == .sessions, let parent, let parentIndex = currentStack.lastIndex(of: parent) {
+    if currentTab == .home, let parent, let parentIndex = currentStack.lastIndex(of: parent) {
       let preserved = Array(currentStack.prefix(through: parentIndex))
-      return .replace(tab: .sessions, stack: preserved + [leaf], needsBackfill: false)
+      return .replace(tab: .home, stack: preserved + [leaf], needsBackfill: false)
     }
 
     let stack = parent.map { [$0, leaf] } ?? [leaf]
-    return .replace(tab: .sessions, stack: stack, needsBackfill: false)
+    return .replace(tab: .home, stack: stack, needsBackfill: false)
   }
 
   /// 冷启动因缺少缓存先直接打开单层会话后，拿到归属上下文时计算需静默补入的导航栈。
@@ -205,7 +205,7 @@ public enum ExternalNavigationPlanner {
     }
   }
 
-  /// 外部入口跳转 Usage / Routines 等按电脑筛选的 Tab 时，判断是否需要压入单主机子页。
+  /// 外部入口跳转用量、定时任务等按电脑筛选的页面时，判断是否需要压入单主机子页。
   /// 当用户当前未筛选电脑（All）或已筛选到同一台电脑时，直接落回该 Tab 根页即可。
   public static func needsHostScopedPush(targetHostId: String?, currentHostFilter: String?) -> Bool {
     guard let targetHostId, !targetHostId.isEmpty else { return false }
@@ -243,7 +243,7 @@ public enum ExternalNavigationPlanner {
           needsBackfill: true)
       }
       return DesiredTarget(
-        tab: .sessions,
+        tab: .home,
         parents: [],
         leaf: .session(hostId: hostId, sessionId: sessionId),
         needsBackfill: true)
@@ -255,19 +255,19 @@ public enum ExternalNavigationPlanner {
         let homeHostId = context.botHomeHostId ?? hostId
         if let chatId = context.botChatId, !chatId.isEmpty {
           return DesiredTarget(
-            tab: .sessions,
+            tab: .home,
             parents: [.bot(hostId: homeHostId, botId: botId)],
             leaf: .botChat(hostId: homeHostId, botId: botId, chatId: chatId),
             needsBackfill: false)
         }
         return DesiredTarget(
-          tab: .sessions,
+          tab: .home,
           parents: [],
           leaf: .bot(hostId: homeHostId, botId: botId),
           needsBackfill: false)
       }
       return DesiredTarget(
-        tab: .sessions,
+        tab: .home,
         parents: [],
         leaf: .session(hostId: hostId, sessionId: sessionId),
         needsBackfill: false)
@@ -277,12 +277,12 @@ public enum ExternalNavigationPlanner {
       if let botId = context.botId, !botId.isEmpty, context.botKnown {
         let homeHostId = context.botHomeHostId ?? hostId
         return DesiredTarget(
-          tab: .sessions,
+          tab: .home,
           parents: [.bot(hostId: homeHostId, botId: botId)],
           leaf: leaf,
           needsBackfill: false)
       }
-      return DesiredTarget(tab: .sessions, parents: [], leaf: leaf, needsBackfill: false)
+      return DesiredTarget(tab: .home, parents: [], leaf: leaf, needsBackfill: false)
 
     case .routine:
       let leaf = ExternalNavRoute.routineRun(hostId: hostId, sessionId: sessionId)
@@ -304,29 +304,29 @@ public enum ExternalNavigationPlanner {
       if let taskId = context.taskId, !taskId.isEmpty {
         parents.append(.task(hostId: hostId, taskId: taskId))
       }
-      return DesiredTarget(tab: .sessions, parents: parents, leaf: leaf, needsBackfill: false)
+      return DesiredTarget(tab: .home, parents: parents, leaf: leaf, needsBackfill: false)
 
     case .user, .subagent, .unknown:
       let leaf = ExternalNavRoute.session(hostId: hostId, sessionId: sessionId)
       // 展开树模式下普通项目会话直接落在首页下，不额外插入项目会话页，返回时由首页自动展开所属项目。
       if projectStyle == .tree {
-        return DesiredTarget(tab: .sessions, parents: [], leaf: leaf, needsBackfill: false)
+        return DesiredTarget(tab: .home, parents: [], leaf: leaf, needsBackfill: false)
       }
       if context.scratch {
         return DesiredTarget(
-          tab: .sessions,
+          tab: .home,
           parents: [.noProject(hostId: hostId)],
           leaf: leaf,
           needsBackfill: false)
       }
       if !context.projectPath.isEmpty, context.projectKnown {
         return DesiredTarget(
-          tab: .sessions,
+          tab: .home,
           parents: [.project(hostId: hostId, path: context.projectPath)],
           leaf: leaf,
           needsBackfill: false)
       }
-      return DesiredTarget(tab: .sessions, parents: [], leaf: leaf, needsBackfill: false)
+      return DesiredTarget(tab: .home, parents: [], leaf: leaf, needsBackfill: false)
     }
   }
 

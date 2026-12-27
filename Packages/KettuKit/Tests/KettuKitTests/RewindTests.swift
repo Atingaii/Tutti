@@ -376,4 +376,372 @@ import Testing
     #expect(Rewind.prependMessage("Hello", to: "Existing draft") == "Hello\n\nExisting draft")
     #expect(Rewind.prependMessage("", to: "Existing draft") == "Existing draft")
   }
+
+  @Test func reconcilesPutBackDraftWhenUserDoesNotEditWhileWaiting() {
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt\n\nSaved draft",
+        currentDraft: "Rewound prompt\n\nSaved draft"
+      ) == "Saved draft"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "Rewound prompt"
+      ) == ""
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "",
+        currentDraft: ""
+      ) == "Saved draft"
+    )
+  }
+
+  @Test func preservesAndMergesTextTypedWhilePutBackIsInFlight() {
+    // Empty composer at tap: newly typed text survives empty and non-empty restored responses.
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "",
+        draftAtStart: "",
+        currentDraft: "New message while waiting"
+      ) == "New message while waiting"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "",
+        currentDraft: "New message while waiting"
+      ) == "Saved draft\n\nNew message while waiting"
+    )
+
+    // User appends after the rewound text while waiting: strips abandoned rewound prefix and
+    // preserves only the newly typed text (merged below any restored pre-rewind draft).
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "Rewound prompt\nFollow up"
+      ) == "Follow up"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "Rewound prompt follow up "
+      ) == "follow up "
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt\n\nSaved draft",
+        currentDraft: "Rewound prompt\n\nSaved draft\nNew note"
+      ) == "Saved draft\n\nNew note"
+    )
+
+    // User prepends before the rewound text while waiting.
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "Before rewound\nRewound prompt"
+      ) == "Before rewound"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "Before rewound Rewound prompt"
+      ) == "Saved draft\n\nBefore rewound"
+    )
+
+    // User replaces the rewound text completely or edits in the middle while waiting.
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "Completely new draft"
+      ) == "Completely new draft"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "Completely new draft"
+      ) == "Saved draft\n\nCompletely new draft"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Hello world",
+        currentDraft: "Hello Kettu world"
+      ) == "Saved draft\n\nHello Kettu world"
+    )
+
+    // Whitespace-only additions or clearing the rewound text still restore the pre-rewind draft.
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt",
+        currentDraft: ""
+      ) == "Saved draft"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "Rewound prompt   \n"
+      ) == "Saved draft"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "   \nRewound prompt"
+      ) == "Saved draft"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "",
+        draftAtStart: "",
+        currentDraft: "  "
+      ) == "  "
+    )
+  }
+
+  @Test func avoidsDuplicatingRestoredDraftWhilePreservingEditsAroundIt() {
+    // User manually deleted the rewound header and left the saved draft intact.
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt\n\nSaved draft",
+        currentDraft: "Saved draft"
+      ) == "Saved draft"
+    )
+    // User manually deleted the rewound header and extended the saved draft at a whitespace boundary.
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt\n\nSaved draft",
+        currentDraft: "Saved draft\nExtra line"
+      ) == "Saved draft\nExtra line"
+    )
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "Saved draft",
+        draftAtStart: "Rewound prompt\n\nSaved draft",
+        currentDraft: "Prefix note\nSaved draft"
+      ) == "Prefix note\nSaved draft"
+    )
+    // Unrelated word sharing a single-letter prefix with the saved draft is NOT mistaken for it.
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "a",
+        draftAtStart: "Rewound prompt\n\na",
+        currentDraft: "apple"
+      ) == "a\n\napple"
+    )
+    // Whitespace-only restored payload never injects blank lines before newly typed text.
+    #expect(
+      Rewind.reconcilePutBackDraft(
+        restored: "   \n",
+        draftAtStart: "Rewound prompt",
+        currentDraft: "New text"
+      ) == "New text"
+    )
+  }
+
+  @Test func preservesCommentsAttachmentsAndSurfacesAddedWhilePutBackIsInFlight() throws {
+    struct StubComment: Equatable {
+      let id: UUID
+      let note: String
+    }
+    struct StubAttachmentItem: Equatable {
+      let id: UUID
+      let record: KettuKit.Attachment?
+      let label: String
+    }
+
+    let oldCommentId = UUID()
+    let newCommentId = UUID()
+    let keptComments = Rewind.reconcilePutBackComments(
+      current: [
+        StubComment(id: oldCommentId, note: "Before put back"),
+        StubComment(id: newCommentId, note: "Added while waiting"),
+      ],
+      commentIdsAtStart: [oldCommentId],
+      id: \.id
+    )
+    #expect(keptComments == [StubComment(id: newCommentId, note: "Added while waiting")])
+
+    let savedRecord: KettuKit.Attachment = try JSONValue.object([
+      "id": "att-saved",
+      "type": "file",
+      "name": "saved.txt",
+    ]).decode()
+    let rewoundSentRecord: KettuKit.Attachment = try JSONValue.object([
+      "id": "att-sent",
+      "type": "image",
+      "name": "sent.png",
+      "sent": "att-sent",
+    ]).decode()
+    let droppedUnsentRecord: KettuKit.Attachment = try JSONValue.object([
+      "id": "att-old-unsent",
+      "type": "file",
+      "name": "abandoned.txt",
+    ]).decode()
+    let addedDuringWaitRecord: KettuKit.Attachment = try JSONValue.object([
+      "id": "att-new-unsent",
+      "type": "image",
+      "name": "new.png",
+    ]).decode()
+
+    let savedTile = StubAttachmentItem(id: UUID(), record: savedRecord, label: "reused-saved")
+    let sentTile = StubAttachmentItem(id: UUID(), record: rewoundSentRecord, label: "rewound-sent")
+    let droppedUnsentTile = StubAttachmentItem(id: UUID(), record: droppedUnsentRecord, label: "old-unsent")
+    let newReadyTile = StubAttachmentItem(id: UUID(), record: addedDuringWaitRecord, label: "new-ready")
+    let newUploadingTile = StubAttachmentItem(id: UUID(), record: nil, label: "new-uploading")
+
+    let merged = Rewind.reconcilePutBackAttachments(
+      restored: [savedRecord],
+      current: [sentTile, savedTile, droppedUnsentTile, newReadyTile, newUploadingTile],
+      attachmentIdsAtStart: [sentTile.id, savedTile.id, droppedUnsentTile.id],
+      limit: AttachmentLimits.count,
+      itemId: \.id,
+      recordOf: \.record,
+      makeItem: { StubAttachmentItem(id: UUID(), record: $0, label: "fresh-\($0.id)") }
+    )
+    #expect(merged.items == [savedTile, newReadyTile, newUploadingTile])
+    // Drops only the abandoned unsent upload from before Put back; never deletes sent or in-flight uploads.
+    #expect(merged.droppedUnsentRecordIds == ["att-old-unsent"])
+
+    let restoredRef = ContentRef.terminal(id: "term-saved123", name: "zsh")
+    let abandonedRef = ContentRef.terminal(id: "term-old12345", name: "bash")
+    let inFlightRef = ContentRef.page(tabId: "tab-new12345", name: "Docs")
+    let mergedSurfaces = Rewind.reconcilePutBackSurfaces(
+      restored: [restoredRef],
+      current: [
+        ("@terminal:term-old", abandonedRef),
+        ("@terminal:term-sav", restoredRef),
+        ("@page:tab-new1", inFlightRef),
+      ],
+      surfaceTokensAtStart: ["@terminal:term-old", "@terminal:term-sav"],
+      tokenForRef: { ref in
+        switch ref {
+        case .terminal(let id, _): "@terminal:\(String(id.prefix(8)))"
+        case .page(let id, _): "@page:\(String(id.prefix(8)))"
+        default: nil
+        }
+      }
+    )
+    #expect(mergedSurfaces.map(\.token) == ["@terminal:term-sav", "@page:tab-new1"])
+    #expect(mergedSurfaces.map(\.ref) == [restoredRef, inFlightRef])
+
+    // Enforces attachment count limit and deduplicates matching restored/in-flight records.
+    let overflowTile = StubAttachmentItem(id: UUID(), record: addedDuringWaitRecord, label: "overflow-unsent")
+    let capped = Rewind.reconcilePutBackAttachments(
+      restored: [savedRecord],
+      current: [savedTile, overflowTile],
+      attachmentIdsAtStart: [savedTile.id],
+      limit: 1,
+      itemId: \.id,
+      recordOf: \.record,
+      makeItem: { StubAttachmentItem(id: UUID(), record: $0, label: "fresh-\($0.id)") }
+    )
+    #expect(capped.items == [savedTile])
+    #expect(capped.droppedUnsentRecordIds == ["att-new-unsent"])
+
+    let duplicateNewTile = StubAttachmentItem(id: UUID(), record: savedRecord, label: "duplicate-saved")
+    let deduped = Rewind.reconcilePutBackAttachments(
+      restored: [savedRecord],
+      current: [duplicateNewTile],
+      attachmentIdsAtStart: [],
+      limit: AttachmentLimits.count,
+      itemId: \.id,
+      recordOf: \.record,
+      makeItem: { StubAttachmentItem(id: UUID(), record: $0, label: "fresh-\($0.id)") }
+    )
+    #expect(deduped.items == [duplicateNewTile])
+    #expect(deduped.droppedUnsentRecordIds.isEmpty)
+  }
+
+  @Test func preservesInFlightDraftAcrossSuspendedPutBackRPC() async throws {
+    final class SuspendedPutBackChannel: HostChannel, @unchecked Sendable {
+      private let lock = NSLock()
+      private var requestStarted: CheckedContinuation<Void, Never>?
+      private var pendingReply: CheckedContinuation<JSONValue, any Error>?
+      private var started = false
+
+      func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+        #expect(method == "sessions.putBack")
+        #expect(params == ["sessionId": "sess-1"])
+        return try await withCheckedThrowingContinuation { continuation in
+          let notify: CheckedContinuation<Void, Never>?
+          lock.lock()
+          started = true
+          pendingReply = continuation
+          notify = requestStarted
+          requestStarted = nil
+          lock.unlock()
+          notify?.resume()
+        }
+      }
+
+      func messages() -> AsyncStream<ChannelMessage> {
+        AsyncStream { $0.finish() }
+      }
+
+      func waitUntilStarted() async {
+        await withCheckedContinuation { continuation in
+          let alreadyStarted: Bool
+          lock.lock()
+          alreadyStarted = started
+          if !alreadyStarted { requestStarted = continuation }
+          lock.unlock()
+          if alreadyStarted { continuation.resume() }
+        }
+      }
+
+      func complete(with value: JSONValue) {
+        let reply: CheckedContinuation<JSONValue, any Error>?
+        lock.lock()
+        reply = pendingReply
+        pendingReply = nil
+        lock.unlock()
+        reply?.resume(returning: value)
+      }
+    }
+
+    let channel = SuspendedPutBackChannel()
+    let client = HostClient(channel: channel)
+
+    var draft = "Rewound prompt\n\nSaved draft"
+    let snapshot = PutBackDraftSnapshot(text: draft)
+
+    let putBackTask = Task {
+      let returned = try await client.putBack("sess-1")
+      return Rewind.extractDraftPayload(from: returned)
+    }
+
+    await channel.waitUntilStarted()
+    // User types new CJK text while sessions.putBack is still waiting for the host response.
+    draft += "\n继续补充测试说明"
+
+    channel.complete(with: [
+      "draft": [
+        ["type": "text", "text": "Saved draft"]
+      ]
+    ])
+
+    let payload = try await putBackTask.value
+    draft = Rewind.reconcilePutBackDraft(
+      restored: payload.text,
+      draftAtStart: snapshot.text,
+      currentDraft: draft
+    )
+    #expect(draft == "Saved draft\n\n继续补充测试说明")
+  }
 }

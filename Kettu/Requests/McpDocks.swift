@@ -119,7 +119,7 @@ struct ProjectSettingsDock: View {
     if let selfRun = entry.selfRun, !selfRun.isEmpty {
       let names = selfRun.formatted(.list(type: .and))
       text = Text(
-        "\(text) \(Text("\(selfRun.count) \(agentName) runs \(names) itself once used, so Kettu shows no calls or tool changes for them."))"
+        "\(text) \(Text("\(selfRun.count) \(agentName) runs \(names) itself once used, so Tutti shows no calls or tool changes for them."))"
       )
     }
     return text
@@ -191,7 +191,9 @@ struct McpChangeDock: View {
         DockFacts {
           DockFact(label: Text("Name")) { mono(server.name, size: 13.5) }
           DockFact(label: server.remote ? Text("Address") : Text("Command")) { mono(server.target, size: 13.5) }
-          DockFact(label: Text("Runs")) { runs(server).lineLimit(2) }
+          DockFact(label: Text(LocalizedStringResource("What it runs", defaultValue: "Runs"))) {
+            runs(server).lineLimit(2)
+          }
           if server.remote {
             DockFact(label: Text("Sign-in")) { signIn(server) }
           }
@@ -293,6 +295,7 @@ struct McpTargetWords: View {
 /// What the dock shows above its answers, scrolling past 300 points so the answers stay at the
 /// thumb with the keyboard down.
 struct DockScroll<Content: View>: View {
+  var limit: CGFloat = 300
   @ViewBuilder var content: Content
   @State private var height: CGFloat = 0
 
@@ -301,6 +304,6 @@ struct DockScroll<Content: View>: View {
       content.onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
     }
     .scrollBounceBehavior(.basedOnSize)
-    .frame(height: height > 0 ? min(height, 300) : nil)
+    .frame(height: height > 0 ? min(height, limit) : nil)
   }
 }

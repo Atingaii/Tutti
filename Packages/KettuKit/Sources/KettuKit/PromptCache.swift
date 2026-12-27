@@ -56,6 +56,9 @@ public struct CacheExpiry: Hashable, Sendable {
     self.init(agentId: agentId, cache: cache, model: model, account: account)
   }
 
+  /// Below this many tokens read again, an expired cache costs too little to warn about.
+  public static let noticeMinTokens = 20_000
+
   /// True when the cache has a known or provider-estimated TTL and expiry timestamp.
   public var hasKnownExpiry: Bool {
     ttl != nil && expiresAt != nil
@@ -118,11 +121,15 @@ public struct CacheExpiry: Hashable, Sendable {
   /// The shortest time a provider documents keeping a prompt cache after its last use, or nil.
   /// Checked on 2026-10-24: OpenAI keeps it at least 30 minutes for GPT-5.5 and later, and 5 to
   /// 10 minutes of inactivity for earlier models; Anthropic 5 minutes unless a request asks for
-  /// an hour.
+  /// an hour. Google manages Gemini's implicit cache with no fixed lifetime, so an hour stands in
+  /// as a careful ceiling.
   static func documentedTtl(_ provider: String?, _ model: String?) -> Double? {
-    if provider == "anthropic" { return 5 * minute }
-    guard provider == "openai" else { return nil }
-    return model.map(isGpt55OrLater) == true ? 30 * minute : 5 * minute
+    switch provider {
+    case "anthropic": 5 * minute
+    case "google": hour
+    case "openai": model.map(isGpt55OrLater) == true ? 30 * minute : 5 * minute
+    default: nil
+    }
   }
 
   /// From the version in the model's name, after OpenCode's provider if any: "gpt-5.6-sol/high",
@@ -145,28 +152,60 @@ public struct CacheExpiry: Hashable, Sendable {
   }
 
   /// Matches `claude-...` or `provider/claude-...` case-insensitively.
-  static func isClaudeModel(_ model: String) -> Bool {
-    var name = Substring(model)
-    if let slash = name.firstIndex(of: "/"), name[..<slash].isEmpty == false {
-      name = name[name.index(after: slash)...]
-    }
-    return name.lowercased().hasPrefix("claude-")
+  static func isClaudeModel(_ model: String) -> Bool { modelName(model).hasPrefix("claude-") }
+
+  /// Matches `gemini-...` or `provider/gemini-...` case-insensitively.
+  static func isGeminiModel(_ model: String) -> Bool { modelName(model).hasPrefix("gemini-") }
+
+  /// The model's own name in lower case, after the provider if any.
+  private static func modelName(_ model: String) -> String {
+    guard let slash = model.firstIndex(of: "/"), slash > model.startIndex else { return model.lowercased() }
+    return model[model.index(after: slash)...].lowercased()
   }
 
-  /// The provider whose retention applies. codex-acp reports a model provider other than OpenAI
-  /// as a gateway account, and Bedrock as an external one, so Codex is OpenAI only on a ChatGPT
-  /// account or an OpenAI API key. Antigravity runs Claude models on Anthropic's prompt cache;
-  /// Gemini uses implicit server-managed caching with no fixed TTL. OpenCode names the provider
-  /// in the model.
+  /// Claude Code's own model aliases, such as "default", "opus" and "sonnet[1m]".
+  static func isClaudeCodeAlias(_ model: String) -> Bool {
+    var name = Substring(model.lowercased())
+    if name.hasSuffix("]"), let bracket = name.firstIndex(of: "[") { name = name[..<bracket] }
+    return ["default", "opus", "sonnet", "haiku", "fable", "opusplan"].contains(name)
+  }
+
+  /// Gemini CLI's own model aliases, such as "auto", "auto-gemini-3", "pro" and "flash-lite".
+  static func isGeminiCliAlias(_ model: String) -> Bool {
+    let name = model.lowercased()
+    if ["auto", "pro", "flash", "flash-lite"].contains(name) { return true }
+    guard name.hasPrefix("auto-gemini-") else { return false }
+    let version = name.dropFirst("auto-gemini-".count)
+    return !version.isEmpty && version.allSatisfy { $0 == "." || ("0"..."9").contains($0) }
+  }
+
+  /// The provider whose retention applies. Claude Code runs on Anthropic's prompt cache unless a
+  /// gateway points it at another model. codex-acp reports a model provider other than OpenAI as a
+  /// gateway account, and Bedrock as an external one, so Codex is OpenAI only on a ChatGPT account
+  /// or an OpenAI API key. Antigravity runs Claude models on Anthropic's prompt cache and Gemini
+  /// models on Google's, as Gemini CLI does without a gateway. OpenCode and Pi name the provider in
+  /// the model, where Google's also serve models that are not Gemini.
   static func provider(_ agentId: String, _ model: String?, _ account: AgentAccount?) -> String? {
     switch harness(of: agentId) {
+    case "claude-code":
+      guard account?.kind != "gateway" else { return nil }
+      return model.map { isClaudeModel($0) || isClaudeCodeAlias($0) } ?? true ? "anthropic" : nil
     case "codex":
       return account?.kind == "account" || account?.kind == "api_key" ? "openai" : nil
     case "antigravity":
-      return model.map(isClaudeModel) == true ? "anthropic" : nil
-    case "opencode":
+      guard let model else { return nil }
+      return isClaudeModel(model) ? "anthropic" : isGeminiModel(model) ? "google" : nil
+    case "gemini":
+      guard account?.kind != "gateway" else { return nil }
+      return model.map { isGeminiModel($0) || isGeminiCliAlias($0) } ?? true ? "google" : nil
+    case "opencode", "pi":
       guard let model, let slash = model.firstIndex(of: "/"), slash > model.startIndex else { return nil }
-      return model[..<slash].lowercased()
+      let provider = model[..<slash].lowercased()
+      switch provider {
+      case "openai-codex": return "openai"
+      case "google", "google-vertex", "google-gemini-cli", "gemini": return isGeminiModel(model) ? "google" : nil
+      default: return provider
+      }
     default:
       return nil
     }
@@ -279,6 +318,9 @@ public struct PromptCacheSnapshot: Hashable, Sendable {
   /// Known prompt cache expiry (always has non-nil `ttl` and `expiresAt`), or nil for
   /// server-managed dynamic-lifetime models.
   public var expiry: CacheExpiry?
+  /// `expiry` when the agent itself reports the lifetime. An estimated one would put a misleading
+  /// clock on the composer's tray.
+  public var reportedExpiry: CacheExpiry? { expiry?.estimate == false ? expiry : nil }
   public var hit: PromptCacheHit?
   public var drop: PromptCacheDrop?
   /// Context tokens that would be re-read at full price once a timed cache expires.

@@ -42,6 +42,10 @@ struct ChangesPage: View {
     _model = State(initialValue: ChangesModel(host: session.host, projectPath: projectPath))
   }
 
+  private var gitDrawerOpen: Bool {
+    committing != nil || creatingPullRequest || switchingBranch
+  }
+
   private var host: HostModel { session.host }
 
   var body: some View {
@@ -66,10 +70,11 @@ struct ChangesPage: View {
       }
     }
     .ignoresSafeArea(.keyboard, edges: .bottom)
-    .sheet(item: $committing) { CommitSheet(model: model, andPush: $0.andPush) }
-    .sheet(isPresented: $creatingPullRequest) { CreatePullRequestSheet(model: model) }
-    .sheet(isPresented: $switchingBranch) {
+    .drawer(item: $committing) { CommitSheet(model: model, andPush: $0.andPush).gitActionErrorAlert(model) }
+    .drawer(isPresented: $creatingPullRequest) { CreatePullRequestSheet(model: model).gitActionErrorAlert(model) }
+    .drawer(isPresented: $switchingBranch) {
       BranchSheet(model: model, sessionBranch: host.summaries[session.id]?.worktree?.branch)
+        .gitActionErrorAlert(model)
     }
     .panelPage(Text("Changes"), subtitle: host.projectName(model.projectPath))
     .kettuSafeAreaBar(edge: .top) {
@@ -86,7 +91,7 @@ struct ChangesPage: View {
         CommitDiffPage(host: host, projectPath: model.projectPath, commit: commit, path: path)
       }
     }
-    .sheet(item: $pullRequestSheet) { target in
+    .drawer(item: $pullRequestSheet) { target in
       PullRequestSheet(host: host, target: target, known: model.pullRequest)
     }
     .task { await model.load() }
@@ -94,7 +99,8 @@ struct ChangesPage: View {
     .onDisappear { model.stopWatching() }
     .alert(
       "Couldn't do that",
-      isPresented: Binding(get: { model.actionError != nil }, set: { _ in model.actionError = nil })
+      isPresented: Binding(
+        get: { !gitDrawerOpen && model.actionError != nil }, set: { if !$0 { model.actionError = nil } })
     ) {
       Button("OK", role: .cancel) {}
     } message: {
@@ -110,7 +116,7 @@ struct ChangesPage: View {
       Button("Publish") { Task { await model.publish() } }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This branch isn’t on a remote yet. Kettu will push it to \(model.status?.push?.remote ?? "") and track it.")
+      Text("This branch isn’t on a remote yet. Tutti will push it to \(model.status?.push?.remote ?? "") and track it.")
     }
     .alert("Publish to GitHub", isPresented: $publishingRepo) {
       TextField("Repository name", text: $repoName).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -186,7 +192,7 @@ struct ChangesPage: View {
   @ViewBuilder private func repository(_ status: GitStatus) -> some View {
     BranchCard(
       status: status, pullRequest: model.pullRequest, gh: model.gh, fetching: model.moving == .fetch,
-      offline: model.offline, readAt: model.readAt, switchBranch: { switchingBranch = true },
+      offline: model.offline, readAt: model.readAt, clock: host.clock, switchBranch: { switchingBranch = true },
       fetch: { model.move(.fetch) }
     )
     .padding(.horizontal, 16)
@@ -342,8 +348,10 @@ private struct BranchCard: View {
   let fetching: Bool
   let offline: Bool
   let readAt: Date?
+  let clock: HostClock
   let switchBranch: () -> Void
   let fetch: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -372,10 +380,11 @@ private struct BranchCard: View {
             } else {
               Image(icon: .refresh).font(Typography.icon(15))
             }
-            Text("Fetch")
+            if !typeSize.isAccessibilitySize { Text("Fetch") }
           }
         }
         .buttonStyle(.secondary(.small))
+        .accessibilityLabel("Fetch")
         .disabled(fetching || status.remote == nil || offline)
       }
       ProgressLine(steps: status.journey(pullRequest: pullRequest, gh: gh))
@@ -401,7 +410,7 @@ private struct BranchCard: View {
       if offline, let readAt {
         String(localized: "read \(PickUpList.ago(readAt.timeIntervalSince1970 * 1000))")
       } else if let at = status.lastFetchedAt {
-        String(localized: "fetched \(PickUpList.ago(at))")
+        String(localized: "fetched \(PickUpList.ago(clock.local(at)))")
       } else if status.remote == nil {
         String(localized: "No remote")
       } else {
@@ -412,11 +421,36 @@ private struct BranchCard: View {
   }
 }
 
-/// The five steps from changes to merge, each a dot on a line in the desktop's colors.
+/// The five steps from changes to merge, each a dot on a line in the desktop's colors, or one under
+/// the other when the text is too large for five across.
 private struct ProgressLine: View {
   let steps: [GitJourneyStep]
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
+    Group {
+      if typeSize.isAccessibilitySize { list } else { line }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(Text("Progress from changes to merge"))
+  }
+
+  private var list: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      ForEach(steps) { step in
+        HStack(spacing: 12) {
+          dot(step).frame(width: 32)
+          label(step)
+          Spacer(minLength: 8)
+          note(step)
+        }
+        .accessibilityElement(children: .combine)
+      }
+    }
+    .padding(.horizontal, 6)
+  }
+
+  private var line: some View {
     HStack(alignment: .top, spacing: 0) {
       ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
         VStack(spacing: 0) {
@@ -429,24 +463,28 @@ private struct ProgressLine: View {
             dot(step)
           }
           .frame(height: 24)
-          Text(verbatim: GitWords.label(step.label))
-            .font(Typography.scaled(12.5, step.tone == .todo ? .regular : .medium, relativeTo: .caption))
-            .foregroundStyle(step.tone == .todo ? Palette.ink3 : Palette.ink)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.top, 8)
-          Text(verbatim: GitWords.note(step.note))
-            .font(Typography.scaled(11.5, relativeTo: .caption2))
-            .foregroundStyle(step.tone == .fail ? Palette.danger : step.tone == .todo ? Palette.faint : Palette.ink3)
-            .lineLimit(1)
-            .padding(.top, 1)
+          label(step).padding(.top, 8)
+          note(step).padding(.top, 1)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
       }
     }
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel(Text("Progress from changes to merge"))
+  }
+
+  private func label(_ step: GitJourneyStep) -> some View {
+    Text(verbatim: GitWords.label(step.label))
+      .font(Typography.scaled(12.5, step.tone == .todo ? .regular : .medium, relativeTo: .caption))
+      .foregroundStyle(step.tone == .todo ? Palette.ink3 : Palette.ink)
+      .lineLimit(1)
+      .minimumScaleFactor(0.7)
+  }
+
+  private func note(_ step: GitJourneyStep) -> some View {
+    Text(verbatim: GitWords.note(step.note))
+      .font(Typography.scaled(11.5, relativeTo: .caption2))
+      .foregroundStyle(step.tone == .fail ? Palette.danger : step.tone == .todo ? Palette.faint : Palette.ink3)
+      .lineLimit(1)
   }
 
   private func rule(lit: Bool, shown: Bool) -> some View {
@@ -1036,5 +1074,20 @@ struct DiffCounts: View {
     .fixedSize()
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text("\(insertions) added, \(deletions) removed"))
+  }
+}
+
+extension View {
+  /// Presents `ChangesModel.actionError` on an open Git drawer so SwiftUI does not dismiss the
+  /// drawer to show the Changes page's alert.
+  fileprivate func gitActionErrorAlert(_ model: ChangesModel) -> some View {
+    alert(
+      "Couldn't do that",
+      isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })
+    ) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(model.actionError ?? "")
+    }
   }
 }

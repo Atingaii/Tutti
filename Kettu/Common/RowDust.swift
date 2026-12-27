@@ -128,6 +128,15 @@ final class DustCoordinator {
 
   // MARK: - 消散编排核心
 
+  /// 在动画内修改主机数据并让首页列表同步取用，否则合并刷新会让行在动画之外才消失。
+  @discardableResult private static func shown<Result>(_ animation: Animation, _ change: () -> Result) -> Result {
+    withAnimation(animation) {
+      let result = change()
+      HomeBoard.refreshNow()
+      return result
+    }
+  }
+
   private func allocateToken() -> Double {
     let now = Date.now.timeIntervalSince1970 * 1000
     nextToken = max(nextToken + 1, now)
@@ -145,12 +154,12 @@ final class DustCoordinator {
   ) async {
     // 遵循系统“减弱动态效果”设置：跳过粒子直接轻柔移除。
     guard !UIAccessibility.isReduceMotionEnabled else {
-      let removed = withAnimation(.easeOut(duration: 0.18)) { deleteImmediate() }
+      let removed = Self.shown(.easeOut(duration: 0.18)) { deleteImmediate() }
       do {
         try await performRPC()
         settle(true, removed)
       } catch {
-        withAnimation(.easeOut(duration: 0.18)) { settle(false, removed) }
+        Self.shown(.easeOut(duration: 0.18)) { settle(false, removed) }
         onError(error)
       }
       return
@@ -166,12 +175,12 @@ final class DustCoordinator {
     // 弹窗完全收起后再捕获行像素并启动粒子；若行已不可见则退回直接乐观删除。
     guard let started = startDust(for: key) else {
       phases[key] = nil
-      let removed = withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.2)) { deleteImmediate() }
+      let removed = Self.shown(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.2)) { deleteImmediate() }
       do {
         try await performRPC()
         settle(true, removed)
       } catch {
-        withAnimation(.easeOut(duration: 0.18)) { settle(false, removed) }
+        Self.shown(.easeOut(duration: 0.18)) { settle(false, removed) }
         onError(error)
       }
       return
@@ -193,9 +202,7 @@ final class DustCoordinator {
     let collapseTask = Task { @MainActor in
       try? await Task.sleep(for: .milliseconds(max(0, collapseDelayMs)))
       guard !Task.isCancelled else { return }
-      withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.22)) {
-        _ = commit()
-      }
+      _ = Self.shown(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.22)) { commit() }
       // 等待 0.22s 收拢过渡完全结束、单元格离屏后再清理占位态。
       try? await Task.sleep(for: .milliseconds(280))
       guard !Task.isCancelled else { return }
@@ -213,7 +220,7 @@ final class DustCoordinator {
       collapseTask.cancel()
       started.overlay.stopAndRemove()
       if activeOverlays[key] === started.overlay { activeOverlays[key] = nil }
-      withAnimation(.easeOut(duration: 0.18)) {
+      Self.shown(.easeOut(duration: 0.18)) {
         phases[key] = nil
         settle(false, heldIds)
       }

@@ -3,9 +3,10 @@
   import KettuKit
 
   /// Tasks on fixtures for the task page's states a test host cannot make. `-KettuGallery flow`
-  /// with `-KettuFlowTask` set to `review` (Design waits for its review), `timeline` (the next step
-  /// is being picked), `yours` (a person's step), `stuck`, `blocked` or `done` lists that task on
-  /// Home; `step` and `refused` have Build's second round at work, its session reporting or picking;
+  /// with `-KettuFlowTask` set to `review` (Design waits for its review), `reviews` (two parallel
+  /// steps wait for theirs, each with only a note), `timeline` (the next step is being picked),
+  /// `yours` (a person's step), `stuck`, `blocked` or `done` lists that task on Home; `step` and
+  /// `refused` have Build's second round at work, its session reporting or picking;
   /// `pin` has Build's first round at work, with Codex's 5-hour window nearly full.
   /// None of it is in a Release build.
   enum FlowTaskGallery {
@@ -342,6 +343,15 @@
       Step(id: "ship", name: "Ship", outcomes: [end("Done")]),
     ]
 
+    private static let parallel: [Step] = [
+      Step(
+        id: "research", name: "Research",
+        outcomes: [["name": "Worth doing", "to": ["build", "guide"], "end": nil, "limit": nil]]),
+      Step(id: "build", name: "Build", outcomes: [to("Done", "ship")]),
+      Step(id: "guide", name: "Guide", outcomes: [to("Done", "ship")]),
+      Step(id: "ship", name: "Ship", outcomes: [end("Done")]),
+    ]
+
     private static let audit: [Step] = [
       Step(id: "scope", name: "Scope", outcomes: [to("Done", "hunt")]),
       Step(id: "hunt", name: "Hunt", outcomes: [to("Done", "verify")]),
@@ -439,6 +449,23 @@
         "comments": [], "by": "person", "count": 1, "limit": 3,
       ]
       switch state {
+      case "reviews":
+        steps = parallel
+        at = 3
+        rounds = [
+          research,
+          round(
+            "build", state: "reviewing", by: by("claude-code", "fable"), pickedBy: picked("research"),
+            start: start + 7 * 60_000, minutes: 14, note: "Export now works from text fields."),
+          round(
+            "guide", state: "reviewing", by: by("codex", "gpt-5.5"), pickedBy: picked("research"),
+            start: start + 7 * 60_000, minutes: 9, note: "The guide lists the new shortcut."),
+        ]
+        states = ["research": "done", "build": "needs_you", "guide": "needs_you"]
+        needs = [
+          ["kind": "review", "stepId": "build", "roundId": "r-build-1"],
+          ["kind": "review", "stepId": "guide", "roundId": "r-guide-1"],
+        ]
       case "yours":
         steps = audit
         title = "Audit the notes API"

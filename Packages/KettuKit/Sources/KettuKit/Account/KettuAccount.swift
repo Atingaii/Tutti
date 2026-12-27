@@ -46,9 +46,12 @@ public actor KettuAccount {
 
   private let service: AccountService
   private let store: AccountStore
-  private let client: AccountClientInfo
+  private var client: AccountClientInfo
   private let language: @Sendable () -> String
   private var stored: AccountStore.Stored?
+  /// The kept sign-in could not be read, as before the first unlock, so whether there is one is not
+  /// known yet; `readStored` asks again.
+  private var unread = false
   private var access: (token: String, expiresAt: Date)?
   private var refreshing: Task<String, any Error>?
   /// Changes whenever the sign-in is replaced or forgotten, so late answers are dropped.
@@ -78,10 +81,31 @@ public actor KettuAccount {
     } catch {
       Logger.account.error("Could not read the sign-in: \(error.localizedDescription)")
       stored = nil
+      unread = true
     }
     status = stored.map { .signedIn($0.account) } ?? .signedOut
     launchStatus = status
   }
+
+  /// Reads the sign-in again when it could not be read before; true when this call brought it back.
+  /// A sign-in made meanwhile is left as it is.
+  @discardableResult
+  public func readStored() -> Bool {
+    guard unread, case .signedOut = status else { return false }
+    do {
+      stored = try store.read()
+    } catch {
+      Logger.account.error("Could not read the sign-in: \(error.localizedDescription)")
+      return false
+    }
+    unread = false
+    guard let stored else { return false }
+    set(.signedIn(stored.account))
+    return true
+  }
+
+  /// Takes this device's description anew, since not all of it can be read before the first unlock.
+  public func describe(_ client: AccountClientInfo) { self.client = client }
 
   /// The status now, then each change.
   public nonisolated func statuses() -> AsyncStream<AccountStatus> {
@@ -105,6 +129,8 @@ public actor KettuAccount {
   /// Signs in through the website, opened with `web`, and returns how it ended. Cancelling the
   /// task, or the user closing the page, leaves the app signed out without a failure.
   public func signIn(with web: WebSignIn) async -> AccountStatus {
+    // A kept sign-in that can be read by now is taken up rather than replaced.
+    readStored()
     guard case .signedOut = status else { return status }
     let pkce = PKCE()
     let state = randomToken(bytes: 24)
@@ -359,6 +385,7 @@ public actor KettuAccount {
   private func keep(_ tokens: TokenSet, _ account: SignedInAccount) throws {
     let kept = AccountStore.Stored(refreshToken: tokens.refreshToken, account: account)
     try store.write(kept)
+    unread = false
     generation += 1
     syncedMetadataGeneration = nil
     metadataSyncUnsupportedGeneration = nil

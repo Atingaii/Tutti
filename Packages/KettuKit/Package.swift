@@ -15,7 +15,8 @@ let package = Package(
   dependencies: [
     // 1.19 and later run a build plugin on the library, which Xcode and CI would have to trust.
     .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.18.0"),
-    .package(url: "https://github.com/tree-sitter/swift-tree-sitter", revision: "08ef81eb8620617b55b08868126707ad72bf754f"),
+    .package(
+      url: "https://github.com/tree-sitter/swift-tree-sitter", revision: "08ef81eb8620617b55b08868126707ad72bf754f"),
     .package(url: "https://github.com/HaishinKit/libdatachannel-xcframework", exact: "0.25.0"),
     // Later releases of the JavaScript, Python, YAML and CSS grammars add their scanner only when
     // the manifest runs in the package's folder, which SwiftPM does not do, and fail to link.

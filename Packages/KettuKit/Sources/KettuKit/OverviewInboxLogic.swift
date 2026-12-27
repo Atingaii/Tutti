@@ -79,15 +79,6 @@ public enum InboxRequestRowKind: Equatable, Sendable {
 
 /// Pure formatting helpers for single-line Inbox request titles.
 public enum InboxRequestFormatter {
-  /// Returns the first non-empty line of a shell command for single-line mono display.
-  public static func commandTitle(_ raw: String) -> String {
-    for line in raw.split(whereSeparator: \.isNewline) {
-      let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty { return trimmed }
-    }
-    return raw.trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
   /// Extracts a plan's heading from its Markdown, falling back to the first meaningful line.
   public static func planTitle(markdown: String?) -> String? {
     guard let markdown else { return nil }
@@ -215,10 +206,10 @@ public struct InboxRequestRow: Equatable, Sendable {
       let risk = tool.effectivePermissionRisk
       let command =
         tool.toolKind == .execute
-        ? InboxRequestFormatter.commandTitle(tool.rawInput ?? tool.title)
+        ? AskedSubject(tool).line
         : nil
       return InboxRequestRow(
-        entryId: tool.id, kind: .permission(risk), askedAt: at, isBatchEligible: tool.isBatchSafePermission,
+        entryId: tool.id, kind: .permission(risk), askedAt: at, isBatchEligible: tool.isBatchSafePermission(),
         commandTitle: command)
     }
 
@@ -244,6 +235,9 @@ public struct InboxRequestRow: Equatable, Sendable {
       return InboxRequestRow(
         entryId: e.id, kind: .other, askedAt: askedAt?[e.id] ?? fallbackAskedAt, isBatchEligible: false)
     case .mcpChange(let e) where e.outcome == nil:
+      return InboxRequestRow(
+        entryId: e.id, kind: .other, askedAt: askedAt?[e.id] ?? fallbackAskedAt, isBatchEligible: false)
+    case .extensionChange(let e) where e.outcome == nil:
       return InboxRequestRow(
         entryId: e.id, kind: .other, askedAt: askedAt?[e.id] ?? fallbackAskedAt, isBatchEligible: false)
     case .botChange(let e) where e.outcome == nil:
@@ -414,6 +408,54 @@ public struct AgentInboxReducerState: Equatable, Sendable {
   /// Unread count among open non-blocking messages (used for "Mark all read", never for the badge).
   public var unreadOpenCount: Int {
     items.values.count { $0.item.status == .open && $0.item.unread }
+  }
+}
+
+/// Dock action invoked on an open `.approval` non-blocking Agent Inbox item.
+public enum AgentInboxApprovalAction: Equatable, Hashable, Sendable {
+  /// Explicit Decline button. Always preserves `.decline` semantics even when a note is present,
+  /// matching desktop and Android (`agentInbox.answer` has no note-bearing decline payload).
+  case decline
+  /// Primary Approve / Send button: sends `.approve` when the note is empty, or `.reply(text:)` when non-empty.
+  case primary
+}
+
+/// Canonical answer label for a resolved `.approval` action (localized by the UI layer).
+public enum AgentInboxApprovalLabel: String, Equatable, Hashable, Sendable {
+  case approved = "Approved"
+  case declined = "Declined"
+}
+
+/// Resolved `agentInbox.answer` payload and optional default label for an `.approval` message action.
+public struct AgentInboxApprovalSubmission: Equatable, Hashable, Sendable {
+  public var answer: AgentInboxAnswer
+  public var label: AgentInboxApprovalLabel?
+
+  public init(answer: AgentInboxAnswer, label: AgentInboxApprovalLabel?) {
+    self.answer = answer
+    self.label = label
+  }
+
+  /// Resolves the protocol-accurate `agentInbox.answer` payload for an `.approval` message action.
+  ///
+  /// - `decline`: always resolves to `.decline` with `.declined` label regardless of draft note text,
+  ///   preventing Decline from degrading into a generic `.reply`.
+  /// - `primary`: resolves to `.approve` with `.approved` label when the trimmed note is empty,
+  ///   or `.reply(option: nil, text: trimmed)` with `nil` label when a non-empty note is entered.
+  public static func resolve(
+    action: AgentInboxApprovalAction,
+    note: String
+  ) -> AgentInboxApprovalSubmission {
+    switch action {
+    case .decline:
+      return AgentInboxApprovalSubmission(answer: .decline, label: .declined)
+    case .primary:
+      let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.isEmpty {
+        return AgentInboxApprovalSubmission(answer: .approve, label: .approved)
+      }
+      return AgentInboxApprovalSubmission(answer: .reply(option: nil, text: trimmed), label: nil)
+    }
   }
 }
 

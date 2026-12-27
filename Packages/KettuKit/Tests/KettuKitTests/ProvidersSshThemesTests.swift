@@ -268,6 +268,18 @@ private final class StubChannel: HostChannel {
     }
   }
 
+  @Test func leavesOutALengthCodexDoesNotGoBy() throws {
+    func length(_ marks: [String: JSONValue], for agentId: String) throws -> Int? {
+      var json: [String: JSONValue] = ["id": "gpt", "enabled": true, "source": "synced", "contextWindow": 1_050_000]
+      json.merge(marks) { $1 }
+      let model = try JSONDecoder().decode(ProviderModel.self, from: JSONEncoder().encode(JSONValue.object(json)))
+      return model.contextWindow(for: agentId)
+    }
+    #expect(try length(["codexKeepsWindow": true], for: "codex~work") == nil)
+    #expect(try length(["codexKeepsWindow": true], for: "claude-code") == 1_050_000)
+    #expect(try length([:], for: "codex") == 1_050_000)
+  }
+
   @Test func resolvesRoutingSwitchPolicyAndEffortLevels() throws {
     let magpie = HostModelProvider(
       id: "prov_magpie",
@@ -442,7 +454,7 @@ private final class StubChannel: HostChannel {
     )
     #expect(
       AgentProviderRouting.hasUsableBoundProvider(
-        agentId: "antigravity",
+        agentId: "cursor",
         config: AgentProvidersConfig(bindings: [AgentProviderBinding(providerId: "prov_anth")]),
         providers: [anthropicProvider]
       ) == false
@@ -511,6 +523,212 @@ private final class StubChannel: HostChannel {
         providers: [anthropicProvider]
       ) == nil
     )
+  }
+
+  @Test func resolvesPiCustomProviderEffortLevels() throws {
+    let defaultPiLevels = ["off", "minimal", "low", "medium", "high"]
+
+    let unspecifiedModel = ProviderModel(id: "relay-unspecified", reasoning: nil, enabled: true, source: .synced)
+    let reasoningTrueModel = ProviderModel(id: "relay-thinking", reasoning: true, enabled: true, source: .synced)
+    let reasoningFalseModel = ProviderModel(id: "relay-fast", reasoning: false, enabled: true, source: .synced)
+    let maxOnlyModel = ProviderModel(
+      id: "relay-max", reasoningLevels: ["low", "high", "max"], enabled: true, source: .custom)
+    let fullMaxModel = ProviderModel(
+      id: "relay-full-max", reasoningLevels: ["none", "low", "xhigh", "max"], enabled: true, source: .custom)
+
+    // effortLevels for Pi across reasoning states and explicit reasoningLevels.
+    #expect(AgentProviderRouting.effortLevels(for: "pi", model: nil) == defaultPiLevels)
+    #expect(AgentProviderRouting.effortLevels(for: "pi", model: unspecifiedModel) == defaultPiLevels)
+    #expect(AgentProviderRouting.effortLevels(for: "pi~work", model: reasoningTrueModel) == defaultPiLevels)
+    #expect(AgentProviderRouting.effortLevels(for: "pi", model: reasoningFalseModel) == [])
+    #expect(AgentProviderRouting.effortLevels(for: "pi", model: maxOnlyModel) == ["low", "high", "max"])
+    #expect(AgentProviderRouting.effortLevels(for: "pi", model: fullMaxModel) == ["off", "low", "xhigh", "max"])
+
+    let provider = HostModelProvider(
+      id: "prov_relay",
+      name: "Relay",
+      endpoints: ProviderEndpoints(anthropic: "https://relay.example.com/anthropic"),
+      models: [unspecifiedModel, reasoningTrueModel, reasoningFalseModel, maxOnlyModel, fullMaxModel]
+    )
+
+    let unspecifiedOption = try #require(
+      AgentProviderRouting.resolveEffortOption(
+        agentId: "pi",
+        providerView: SessionProviderView(providerId: "prov_relay", model: "relay-unspecified", protocol: .anthropic),
+        providerRecord: provider
+      )
+    )
+    #expect(unspecifiedOption.id == "thought_level")
+    #expect(unspecifiedOption.name == "Thinking")
+    #expect(unspecifiedOption.choices?.map(\.value) == defaultPiLevels)
+    #expect(unspecifiedOption.stringValue == "medium")
+
+    let reasoningTrueOption = try #require(
+      AgentProviderRouting.resolveEffortOption(
+        agentId: "pi",
+        providerView: SessionProviderView(providerId: "prov_relay", model: "relay-thinking", protocol: .anthropic),
+        providerRecord: provider
+      )
+    )
+    #expect(reasoningTrueOption.choices?.map(\.value) == defaultPiLevels)
+    #expect(reasoningTrueOption.stringValue == "medium")
+
+    let reasoningFalseOption = AgentProviderRouting.resolveEffortOption(
+      agentId: "pi",
+      providerView: SessionProviderView(providerId: "prov_relay", model: "relay-fast", protocol: .anthropic),
+      providerRecord: provider
+    )
+    #expect(reasoningFalseOption == nil)
+
+    let maxOption = try #require(
+      AgentProviderRouting.resolveEffortOption(
+        agentId: "pi",
+        providerView: SessionProviderView(providerId: "prov_relay", model: "relay-full-max", protocol: .anthropic),
+        providerRecord: provider,
+        pickedValue: "max"
+      )
+    )
+    #expect(maxOption.choices?.map(\.value) == ["off", "low", "xhigh", "max"])
+    #expect(maxOption.stringValue == "max")
+  }
+
+  @Test func keepsCodexModesAboveTheLevelsAProviderLists() throws {
+    func levels(_ marks: [String: JSONValue], listed: [String], own: [String]) throws -> [String]? {
+      var json: [String: JSONValue] = [
+        "id": "gpt", "enabled": true, "source": "synced", "reasoning": true,
+        "reasoningLevels": .array(listed.map { .string($0) }),
+      ]
+      json.merge(marks) { $1 }
+      let model = try JSONDecoder().decode(ProviderModel.self, from: JSONEncoder().encode(JSONValue.object(json)))
+      let known = ConfigOption(
+        id: "reasoning_effort", name: "Reasoning effort", description: nil, category: .thoughtLevel, type: "select",
+        value: .string("medium"), choices: own.map { ConfigOption.Choice(value: $0, name: $0) }, idleOnly: nil)
+      return AgentProviderRouting.resolveEffortOption(
+        agentId: "codex",
+        providerView: SessionProviderView(providerId: "relay", model: "gpt", protocol: .responses),
+        providerRecord: HostModelProvider(
+          id: "relay", name: "Relay", endpoints: ProviderEndpoints(responses: "https://relay.example.com/v1"),
+          models: [model]),
+        knownLevels: own.isEmpty ? [:] : ["gpt": known]
+      )?.choices?.map(\.value)
+    }
+    let listed = ["low", "medium", "high", "xhigh", "max"]
+    let own = listed + ["ultra", "persistent"]
+
+    #expect(try levels([:], listed: listed, own: own) == own)
+    #expect(try levels(["userModified": true, "onlyTicked": true], listed: listed, own: own) == own)
+    #expect(try levels(["userModified": true, "edits": ["name": true]], listed: listed, own: own) == own)
+    // Levels the user set, a list that ends below them, and a model Codex does not know.
+    #expect(try levels(["userModified": true, "edits": ["reasoning": true]], listed: listed, own: own) == listed)
+    #expect(try levels(["userModified": true, "edits": ["reasoning": "maybe"]], listed: listed, own: own) == listed)
+    #expect(try levels(["userModified": true], listed: listed, own: own) == listed)
+    #expect(try levels([:], listed: ["low", "high"], own: own) == ["low", "high"])
+    #expect(try levels([:], listed: listed, own: []) == listed)
+  }
+
+  @Test func resolveEffortOptionGuardsDegenerateKnownLevelsAndFallback() throws {
+    let defaultPiLevels = ["off", "minimal", "low", "medium", "high"]
+
+    func selectOption(_ values: [String], current: String, type: String = "select") -> ConfigOption {
+      ConfigOption(
+        id: "thought_level",
+        name: "Thinking",
+        description: nil,
+        category: .thoughtLevel,
+        type: type,
+        value: .string(current),
+        choices: values.map { ConfigOption.Choice(value: $0, name: "Thinking: \($0)") },
+        idleOnly: nil
+      )
+    }
+
+    let degenerateOff = selectOption(["off"], current: "off")
+    let degenerateNone = selectOption(["none"], current: "none")
+    let degenerateMixed = selectOption(["", "  OFF  ", "None", "default"], current: "default")
+    let nonSelect = selectOption(["low", "high"], current: "low", type: "boolean")
+    let usableKnown = selectOption(["off", "low", "high"], current: "low")
+
+    #expect(AgentProviderRouting.hasUsableEffortChoices(nil) == false)
+    #expect(AgentProviderRouting.hasUsableEffortChoices(selectOption([], current: "")) == false)
+    #expect(AgentProviderRouting.hasUsableEffortChoices(degenerateOff) == false)
+    #expect(AgentProviderRouting.hasUsableEffortChoices(degenerateNone) == false)
+    #expect(AgentProviderRouting.hasUsableEffortChoices(degenerateMixed) == false)
+    #expect(AgentProviderRouting.hasUsableEffortChoices(nonSelect) == false)
+    #expect(AgentProviderRouting.hasUsableEffortChoices(usableKnown) == true)
+
+    let provider = HostModelProvider(
+      id: "prov_relay",
+      name: "Relay",
+      endpoints: ProviderEndpoints(anthropic: "https://relay.example.com/anthropic"),
+      models: [
+        ProviderModel(id: "relay-model", reasoning: nil, enabled: true, source: .synced)
+      ]
+    )
+    let view = SessionProviderView(providerId: "prov_relay", model: "relay-model", protocol: .anthropic)
+
+    // Degenerate cached knownLevels (["off"], ["none"], placeholder-only) fall through to synthesized Pi levels.
+    for degenerate in [degenerateOff, degenerateNone, degenerateMixed] {
+      let resolved = try #require(
+        AgentProviderRouting.resolveEffortOption(
+          agentId: "pi",
+          providerView: view,
+          providerRecord: provider,
+          knownLevels: ["relay-model": degenerate]
+        )
+      )
+      #expect(resolved.choices?.map(\.value) == defaultPiLevels)
+      #expect(resolved.stringValue == "medium")
+    }
+
+    // Usable cached knownLevels are preserved and carry pickedValue.
+    let fromKnown = try #require(
+      AgentProviderRouting.resolveEffortOption(
+        agentId: "pi",
+        providerView: view,
+        providerRecord: provider,
+        knownLevels: ["relay-model": usableKnown],
+        pickedValue: "high"
+      )
+    )
+    #expect(fromKnown.choices?.map(\.value) == ["off", "low", "high"])
+    #expect(fromKnown.stringValue == "high")
+
+    // Degenerate fallbackOption does not override default synthesized value when pickedValue is nil.
+    let withDegenerateFallback = try #require(
+      AgentProviderRouting.resolveEffortOption(
+        agentId: "pi",
+        providerView: view,
+        providerRecord: provider,
+        fallbackOption: degenerateOff
+      )
+    )
+    #expect(withDegenerateFallback.choices?.map(\.value) == defaultPiLevels)
+    #expect(withDegenerateFallback.stringValue == "medium")
+
+    // Usable fallbackOption value carries over when pickedValue is nil.
+    let usableFallback = selectOption(["off", "low", "medium", "high"], current: "high")
+    let withUsableFallback = try #require(
+      AgentProviderRouting.resolveEffortOption(
+        agentId: "pi",
+        providerView: view,
+        providerRecord: provider,
+        fallbackOption: usableFallback
+      )
+    )
+    #expect(withUsableFallback.choices?.map(\.value) == defaultPiLevels)
+    #expect(withUsableFallback.stringValue == "high")
+
+    // Explicit pickedValue takes precedence even when fallbackOption is degenerate.
+    let withPickedAndDegenerateFallback = try #require(
+      AgentProviderRouting.resolveEffortOption(
+        agentId: "pi",
+        providerView: view,
+        providerRecord: provider,
+        fallbackOption: degenerateOff,
+        pickedValue: "high"
+      )
+    )
+    #expect(withPickedAndDegenerateFallback.stringValue == "high")
   }
 }
 
@@ -678,29 +896,7 @@ private final class StubChannel: HostChannel {
           ]
         ],
         "failed": [],
-      ],
-      "themes.catalog": [
-        "status": "ok",
-        "themes": [
-          [
-            "id": "catppuccin",
-            "name": "Catppuccin",
-            "author": "Catppuccin",
-            "version": "2.0.0",
-            "license": "MIT",
-            "preview": [
-              "light": ["bg-app": "#eff1f5", "attention": "#fe640b"],
-              "dark": ["bg-app": "#1e1e2e", "attention": "#fab387"],
-            ],
-            "action": "install",
-          ]
-        ],
-      ],
-      "themes.installCatalog": [
-        "status": "installed",
-        "id": "catppuccin",
-        "ignored": [],
-      ],
+      ]
     ])
     let client = HostClient(channel: channel)
 
@@ -713,15 +909,6 @@ private final class StubChannel: HostChannel {
     #expect(resolvedLight["control-on"] == "#5e81ac")
     #expect(resolvedLight["switch-on"] == "#5e81ac")
     #expect(resolvedLight["code-inline"] == "#2e3440")
-
-    let catalog = try await client.themeCatalog(refresh: true)
-    #expect(catalog.isOK)
-    #expect(catalog.themes.count == 1)
-    #expect(catalog.themes[0].id == "catppuccin")
-
-    let install = try await client.installCatalogTheme(id: "catppuccin")
-    #expect(install.status == "installed")
-    #expect(install.id == "catppuccin")
   }
 
   @Test func parsesCssColorsAcrossFormats() throws {

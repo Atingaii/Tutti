@@ -147,20 +147,26 @@ struct HostFolderArchiveExport: Transferable {
   let archiveName: String?
 
   static var transferRepresentation: some TransferRepresentation {
-    FileRepresentation(exportedContentType: .zip) { archive in
-      let result = try await archive.client.archiveFiles(
-        paths: archive.paths, projectPath: archive.projectPath, name: archive.archiveName)
-      guard case .granted(let name, _, _, let bytes) = result else {
-        throw HostRequestError(
-          code: "unavailable", message: String(localized: "Couldn't archive this folder on the host."))
-      }
-      let folder = FileManager.default.temporaryDirectory.appending(
-        path: "kettu-zip-\(UUID().uuidString)", directoryHint: .isDirectory)
-      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      let safeName = name.hasSuffix(".zip") ? name : "\(name).zip"
-      let url = folder.appending(path: safeName)
-      try bytes.write(to: url)
-      return SentTransferredFile(url)
+    FileRepresentation(exportedContentType: .zip) { archive in SentTransferredFile(try await archive.file()) }
+  }
+
+  /// Packs the folder on the host and saves the archive in a temporary folder of its own.
+  func file() async throws -> URL {
+    let result = try await client.archiveFiles(paths: paths, projectPath: projectPath, archiveName: archiveName)
+    guard case .granted(let archiveName, _, _, let bytes) = result else {
+      throw HostRequestError(
+        code: "unavailable", message: String(localized: "Couldn't archive this folder on the host."))
     }
+    let folder = FileManager.default.temporaryDirectory.appending(
+      path: "kettu-zip-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let leaf = (archiveName as NSString).lastPathComponent
+    let baseName =
+      (!leaf.isEmpty && leaf != "." && leaf != ".." && leaf != "/" && leaf.lowercased() != ".zip")
+      ? leaf : "archive.zip"
+    let safeName = baseName.lowercased().hasSuffix(".zip") ? baseName : "\(baseName).zip"
+    let url = folder.appending(path: safeName)
+    try bytes.write(to: url)
+    return url
   }
 }

@@ -125,9 +125,7 @@ enum DiscoverEntry: Identifiable, Hashable {
 struct DiscoverGroup: Identifiable {
   let id: String
   let title: String
-  var subtitle: String? = nil
-  let entries: [DiscoverEntry]
-  var isFeatured = false
+  var entries: [DiscoverEntry]
 }
 
 /// Builds Discover use-case groups, type-filtered groups and search counts from real host data.
@@ -338,16 +336,13 @@ enum DiscoverCatalog {
         DiscoverGroup(
           id: "featured",
           title: String(localized: "Featured"),
-          subtitle: String(localized: "Picked by the Tutti team this week"),
-          entries: featured,
-          isFeatured: true))
+          entries: featured))
     }
     if !development.isEmpty {
       groups.append(
         DiscoverGroup(
           id: "development",
           title: String(localized: "Development"),
-          subtitle: String(localized: "Code, pull requests, issues, and testing"),
           entries: development))
     }
     if !design.isEmpty {
@@ -355,7 +350,6 @@ enum DiscoverCatalog {
         DiscoverGroup(
           id: "design",
           title: String(localized: "Design"),
-          subtitle: String(localized: "Interfaces, prototypes, and visual assets"),
           entries: design))
     }
     if !docsAndData.isEmpty {
@@ -363,7 +357,6 @@ enum DiscoverCatalog {
         DiscoverGroup(
           id: "docs-data",
           title: String(localized: "Documents and data"),
-          subtitle: String(localized: "Docs, spreadsheets, databases, and notes"),
           entries: docsAndData))
     }
     if !botsAndAlerts.isEmpty {
@@ -371,7 +364,6 @@ enum DiscoverCatalog {
         DiscoverGroup(
           id: "bots-alerts",
           title: String(localized: "Bots and alerts"),
-          subtitle: String(localized: "Reach your Bots from the chat apps you already use"),
           entries: botsAndAlerts))
     }
     if !community.isEmpty {
@@ -379,7 +371,6 @@ enum DiscoverCatalog {
         DiscoverGroup(
           id: "community",
           title: String(localized: "From the community"),
-          subtitle: String(localized: "Published by people who use Tutti"),
           entries: community))
     }
     return groups
@@ -470,7 +461,6 @@ enum DiscoverCatalog {
         DiscoverGroup(
           id: "community",
           title: communityTitle,
-          subtitle: String(localized: "Published by people who use Tutti"),
           entries: community))
     }
     return groups
@@ -502,7 +492,6 @@ enum DiscoverCatalog {
         DiscoverGroup(
           id: "skills-community",
           title: String(localized: "From the community"),
-          subtitle: String(localized: "Published by people who use Tutti"),
           entries: community))
     }
     return groups
@@ -517,23 +506,17 @@ enum DiscoverCatalog {
         case "development": String(localized: "Development")
         case "design": String(localized: "Design")
         case "data", "productivity": String(localized: "Documents and data")
+        case "cloud": String(localized: "Cloud and monitoring")
+        case "search": String(localized: "Search and web")
         default: String(localized: "More servers")
         }
-      let subtitle: String? =
-        switch section.id {
-        case "featured": String(localized: "Picked by the Tutti team this week")
-        case "development": String(localized: "Code, pull requests, issues, and testing")
-        case "design": String(localized: "Interfaces, prototypes, and visual assets")
-        case "data", "productivity": String(localized: "Docs, spreadsheets, databases, and notes")
-        default: nil
-        }
-      groups.append(
-        DiscoverGroup(
-          id: "mcp-\(section.id)",
-          title: title,
-          subtitle: subtitle,
-          entries: section.items.map(DiscoverEntry.server),
-          isFeatured: section.id == "featured"))
+      let entries = section.items.map(DiscoverEntry.server)
+      // Sections that go by one title here, such as those this version has no name for, are one group.
+      if let same = groups.firstIndex(where: { $0.title == title }) {
+        groups[same].entries += entries
+      } else {
+        groups.append(DiscoverGroup(id: "mcp-\(section.id)", title: title, entries: entries))
+      }
     }
     let communityServers = combinedCommunityItems(model: model)
       .filter { $0.kind == "mcp-server" }
@@ -543,7 +526,6 @@ enum DiscoverCatalog {
         DiscoverGroup(
           id: "mcp-community",
           title: String(localized: "From the community"),
-          subtitle: String(localized: "Published by people who use Tutti"),
           entries: communityServers))
     }
     return groups
@@ -552,116 +534,134 @@ enum DiscoverCatalog {
 
 // MARK: Discover views
 
-/// Main Discover body: use-case groups while browsing, or filtered matches with manual fallback while searching.
+/// Discover: groups by use while browsing, or what matches with a way to add by hand while searching.
 struct MarketDiscoverBody: View {
   let model: MarketplaceModel
   let library: WorkflowLibrary
-  @Binding var sheet: MarketSheet?
+  @Binding var open: MarketOpen?
 
-  private static let previewLimit = 4
-
-  private var trimmedQuery: String {
-    model.query.trimmingCharacters(in: .whitespaces)
-  }
+  private var query: String { model.query.trimmingCharacters(in: .whitespaces) }
 
   var body: some View {
     if model.discoverFilter == .plugins, !model.kettuPlugins.supported {
-      Section {
-        MarketNote(text: Text(verbatim: PluginsUnavailable.message)).padding(.top, 4)
-      }
-    } else if !trimmedQuery.isEmpty {
-      searchBody
+      Section { MarketNote(text: Text(verbatim: PluginsUnavailable.message)).padding(.top, 4) }
+    } else if !query.isEmpty {
+      results
     } else {
-      browseBody
+      browse
     }
   }
 
-  @ViewBuilder private var browseBody: some View {
+  @ViewBuilder private var browse: some View {
     let groups = DiscoverCatalog.groups(model: model, library: library, filter: model.discoverFilter)
     let scope = model.communityScope()
     let community = model.communityPages[scope]
-
+    let communityError = community?.loading == true ? nil : community?.error
     if let note = sourceNote {
-      Section {
-        MarketNote(text: Text(note)).padding(.top, 4)
-      }
+      Section { MarketNote(text: Text(note)).padding(.top, 4) }
     }
-
-    if model.discoverFilter == .workflows {
-      Section {
-        Text("Multi-step tasks that run across your agents and stop for you at the steps you choose.")
-          .font(Typography.scaled(13.5, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink3)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal, 16)
-          .formBareRow()
-      }
+    if let error = communityError, !error.isEmpty {
+      communityErrorSection(error, scope: scope)
     }
-
     if groups.isEmpty {
-      Section {
-        if isLoading || community?.read != true {
-          FormLoadingRow().padding(.vertical, 40).formBareRow()
-        } else {
-          ContentUnavailableView(
-            "Nothing here yet", image: .search,
-            description: Text(emptyDescription)
-          )
-          .formBareRow()
+      if communityError?.isEmpty != false {
+        Section {
+          if loading || community?.loading == true || community?.read != true {
+            FormLoadingRow().padding(.vertical, 40).formBareRow()
+          } else {
+            ContentUnavailableView("Nothing here yet", image: .search, description: Text(nothing)).formBareRow()
+          }
         }
       }
     } else {
-      ForEach(groups) { group in
-        DiscoverGroupSection(
-          model: model, group: group, hideKind: model.discoverFilter != .all,
-          previewLimit: Self.previewLimit, sheet: $sheet)
+      ForEach(groups) {
+        DiscoverGroupSection(model: model, group: $0, hideKind: model.discoverFilter != .all, open: $open)
       }
+      if model.discoverFilter != .all { DiscoverMore(model: model) }
     }
   }
 
-  @ViewBuilder private var searchBody: some View {
-    let allHits = DiscoverCatalog.searchMatches(model: model, library: library)
-    let hits =
-      model.discoverFilter == .all ? allHits : allHits.filter { $0.filterKind == model.discoverFilter }
-
+  @ViewBuilder private var results: some View {
+    let all = DiscoverCatalog.searchMatches(model: model, library: library)
+    let hits = model.discoverFilter == .all ? all : all.filter { $0.filterKind == model.discoverFilter }
+    let scope = model.communityScope()
+    let community = model.communityPages[scope]
+    let communityError = community?.loading == true ? nil : community?.error
+    if let error = communityError, !error.isEmpty {
+      communityErrorSection(error, scope: scope)
+    }
     if hits.isEmpty {
-      Section {
-        if model.searching {
-          FormLoadingRow().padding(.vertical, 28).formBareRow()
-        } else {
+      if model.searching || community?.loading == true {
+        Section { FormLoadingRow().padding(.vertical, 28).formBareRow() }
+      } else if communityError?.isEmpty != false {
+        Section {
           ContentUnavailableView(
-            "Nothing found", image: .search,
-            description: Text("Nothing matches “\(trimmedQuery)”.")
+            "Nothing found", image: .search, description: Text("Nothing matches “\(query)”.")
           )
           .formBareRow()
         }
       }
     } else {
       Section {
-        ForEach(hits) { entry in
-          DiscoverEntryLink(model: model, entry: entry, hideKind: model.discoverFilter != .all, sheet: $sheet)
+        ForEach(hits) {
+          DiscoverEntryLink(model: model, entry: $0, hideKind: model.discoverFilter != .all, open: $open)
         }
       } header: {
-        MarketGroupHeader(title: Text("Results"), count: hits.count) { EmptyView() }
+        CountedHeader(title: Text("Results"), count: hits.count)
       }
+      DiscoverMore(model: model)
     }
-
-    DiscoverManualFallbackSection(host: model.host, sheet: $sheet)
+    Section {
+      byHand(Text("Add an MCP server by its address"), MarketTileArt.server, .addServer)
+      byHand(Text("Add from a GitHub repository"), .github, .addFromGitHub)
+      byHand(Text("Add from a folder"), .folder, .skillFolder)
+    } header: {
+      Text("Not what you were looking for?")
+    }
   }
 
-  private var isLoading: Bool {
+  private func communityErrorSection(_ error: String, scope: CommunityScope) -> some View {
+    Section {
+      Text("Couldn't read the Tutti Marketplace: \(error)")
+        .font(Typography.scaled(14, relativeTo: .subheadline))
+        .foregroundStyle(Palette.ink2)
+      Button("Try again") {
+        Task {
+          await model.loadCommunity(scope, refresh: true)
+          if scope.kind != nil {
+            let all = CommunityScope(kind: nil, query: scope.query, category: nil, publisher: nil, sort: .popular)
+            await model.loadCommunity(all, refresh: true)
+          }
+        }
+      }
+    }
+  }
+
+  private func byHand(_ title: Text, _ icon: ImageResource, _ sheet: MarketSheet) -> some View {
+    Button {
+      open = MarketOpen(model: model, sheet: sheet)
+    } label: {
+      Label {
+        title
+      } icon: {
+        Image(icon: icon)
+      }
+    }
+    .foregroundStyle(Palette.ink)
+  }
+
+  private var loading: Bool {
     (model.catalog == nil && model.catalogError == nil) || (model.skills == nil && model.skillsError == nil)
       || model.searching
   }
 
-  private var emptyDescription: String {
-    if model.discoverFilter == .plugins {
-      return String(localized: "A Tutti plugin works on every agent you run. Add one from GitHub or a folder with +.")
+  private var nothing: String {
+    switch model.discoverFilter {
+    case .plugins:
+      String(localized: "A Tutti plugin works on every agent you run. Add one from GitHub or a folder with +.")
+    case .themes: String(localized: "No themes are listed yet. You can import a theme file from Installed, Themes.")
+    default: String(localized: "Nothing is listed here yet.")
     }
-    if model.discoverFilter == .themes {
-      return String(localized: "No themes are listed yet. You can also import a theme file from Installed > Themes.")
-    }
-    return String(localized: "Nothing is listed here yet.")
   }
 
   private var sourceNote: String? {
@@ -677,170 +677,114 @@ struct MarketDiscoverBody: View {
   }
 }
 
-/// One Discover group section with optional `See all >` navigation to the full list.
+/// A group's first few, with the way to the rest.
 private struct DiscoverGroupSection: View {
   let model: MarketplaceModel
   let group: DiscoverGroup
   let hideKind: Bool
-  let previewLimit: Int
-  @Binding var sheet: MarketSheet?
+  @Binding var open: MarketOpen?
+
+  private static let shown = 3
 
   var body: some View {
-    let showSeeAll = group.entries.count > previewLimit + 1
-    let visible = showSeeAll ? Array(group.entries.prefix(previewLimit)) : group.entries
+    let more = group.entries.count > Self.shown + 1
     Section {
-      ForEach(visible) { entry in
-        DiscoverEntryLink(model: model, entry: entry, hideKind: hideKind, sheet: $sheet)
+      ForEach(more ? Array(group.entries.prefix(Self.shown)) : group.entries) {
+        DiscoverEntryLink(model: model, entry: $0, hideKind: hideKind, open: $open)
       }
     } header: {
-      MarketGroupHeader(
-        title: Text(verbatim: group.title),
-        count: group.isFeatured ? nil : group.entries.count,
-        subtitle: group.subtitle.map { Text(verbatim: $0) }
-      ) {
-        if showSeeAll {
+      HStack(spacing: 8) {
+        Text(verbatim: group.title)
+        Spacer(minLength: 8)
+        if more {
           NavigationLink {
             MarketDiscoverGroupPage(model: model, group: group, hideKind: hideKind)
           } label: {
-            HStack(spacing: 2) {
-              Text("See all")
-              Image(icon: .chevronRight).font(Typography.icon(13, .semibold))
-            }
-            .font(Typography.scaled(14, .medium, relativeTo: .subheadline))
-            .foregroundStyle(Palette.control)
-            .textCase(nil)
+            Text("See all \(group.entries.count)").foregroundStyle(Palette.primaryInk).contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .accessibilityLabel(Text("See all \(group.entries.count) in \(group.title)"))
         }
       }
     }
   }
 }
 
-/// Full list page reached via `See all >` on any Discover group.
+/// The directory's next page, read as the end of what was read comes into view.
+private struct DiscoverMore: View {
+  let model: MarketplaceModel
+
+  var body: some View {
+    let scope = model.communityScope()
+    if let pages = model.communityPages[scope], let next = pages.next {
+      Section {
+        if let error = pages.moreError {
+          Button {
+            Task { await model.loadMoreCommunity(scope) }
+          } label: {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("Try again").foregroundStyle(Palette.primaryInk)
+              Text("Couldn't read more: \(error)")
+                .font(Typography.scaled(13.5, relativeTo: .footnote)).foregroundStyle(Palette.ink3)
+            }
+          }
+        } else {
+          FormLoadingRow().padding(.vertical, 16).formBareRow()
+            .task(id: next) { await model.loadMoreCommunity(scope) }
+        }
+      }
+    }
+  }
+}
+
+/// A whole Discover group.
 struct MarketDiscoverGroupPage: View {
   let model: MarketplaceModel
   let group: DiscoverGroup
   let hideKind: Bool
-  @State private var sheet: MarketSheet?
-  @State private var nextSheet: MarketSheet?
+  @State private var open: MarketOpen?
 
   var body: some View {
+    // Its entries grow as more of the directory is read.
+    let now = DiscoverCatalog.groups(
+      model: model, library: WorkflowLibrary.of(model.host), filter: model.discoverFilter
+    ).first { $0.id == group.id }
     Form {
       Section {
-        ForEach(group.entries) { entry in
-          DiscoverEntryLink(model: model, entry: entry, hideKind: hideKind, sheet: $sheet)
+        ForEach((now ?? group).entries) {
+          DiscoverEntryLink(model: model, entry: $0, hideKind: hideKind, open: $open)
         }
       }
+      DiscoverMore(model: model)
     }
-    .deskForm()
-    .navigationTitle(Text(verbatim: group.title))
-    .navigationBarTitleDisplayMode(.inline)
-    .sheet(item: $sheet) {
-      if let next = nextSheet {
-        nextSheet = nil
-        sheet = next
-      }
-    } content: {
-      MarketSheetView(model: model, sheet: $0) { nextSheet = $0 }
-    }
-    .overlay(alignment: .bottom) {
-      if let toast = model.toast, sheet == nil {
-        MarketToastView(toast: toast) { model.toast = nil }
-          .padding(.bottom, 8)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-          .id(toast.id)
-      }
-    }
-    .animation(.snappy, value: model.toast)
+    .formPage(Text(verbatim: group.title))
+    .modifier(MarketSheetPresenter(open: $open))
+    .marketToasts(quiet: open != nil)
+    .marketPlacesFollowed()
   }
 }
 
-/// Bottom fallback card shown during search when the user wants to add an item manually.
-private struct DiscoverManualFallbackSection: View {
-  let host: HostModel
-  @Binding var sheet: MarketSheet?
-
-  var body: some View {
-    Section {
-      VStack(alignment: .leading, spacing: 8) {
-        Text("Not what you were looking for?")
-          .font(Typography.scaled(15, .semibold, relativeTo: .callout))
-          .foregroundStyle(Palette.ink)
-        Text("You can add any MCP server by its address or command, or a skill from a GitHub repository.")
-          .font(Typography.scaled(13.5, relativeTo: .footnote))
-          .foregroundStyle(Palette.ink2)
-          .fixedSize(horizontal: false, vertical: true)
-        Menu {
-          Button {
-            sheet = .addServer
-          } label: {
-            Label("An MCP server", image: MarketTileArt.server)
-          }
-          Button {
-            sheet = .addSkill
-          } label: {
-            Label("A skill from GitHub", image: .github)
-          }
-          Button {
-            sheet = .addPlugin
-          } label: {
-            Label("A plugin from GitHub", image: MarketTileArt.plugin)
-          }
-          Button {
-            sheet = .addWorkflow
-          } label: {
-            Label("A workflow from GitHub", image: MarketTileArt.workflow)
-          }
-          Divider()
-          Button {
-            sheet = .skillFolder
-          } label: {
-            Label("From a folder on \(host.displayName)", image: .folder)
-          }
-        } label: {
-          Text("Add manually…")
-            .font(Typography.scaled(14, .semibold, relativeTo: .subheadline))
-            .foregroundStyle(Palette.control)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 34)
-            .background(Palette.subtle, in: Capsule())
-        }
-        .menuOrder(.fixed)
-        .padding(.top, 2)
-      }
-      .padding(.vertical, 6)
-    }
-  }
-}
-
-/// Navigation row for a single `DiscoverEntry`, opening its unified item page.
+/// One Discover row, with its page behind it.
 struct DiscoverEntryLink: View {
   let model: MarketplaceModel
   let entry: DiscoverEntry
   let hideKind: Bool
-  @Binding var sheet: MarketSheet?
+  @Binding var open: MarketOpen?
 
   var body: some View {
     if case .community(let item) = entry, item.kind == "theme" {
       ThemeDiscoverRow(model: model, item: item, hideKind: hideKind)
     } else {
-      NavigationLink {
+      RowLink {
         destination
       } label: {
         MarketDiscoverRow(
-          art: tileArt,
-          title: entry.title,
-          verified: entry.isOfficial,
-          installsText: entry.communityInstallsText,
-          description: entry.summary,
-          publisher: entry.publisher,
-          kindLabel: hideKind ? nil : entry.kindDisplayName
+          art: art, title: entry.title, installsText: entry.communityInstallsText, description: entry.summary,
+          publisher: entry.publisher, kindLabel: hideKind ? nil : entry.kindDisplayName
         ) {
-          DiscoverEntryAction(model: model, entry: entry, sheet: $sheet)
+          DiscoverEntryAction(model: model, entry: entry, open: $open)
         }
       }
-      .navigationLinkIndicatorVisibility(.hidden)
       .marketRowInsets()
       .task {
         if case .server(let server) = entry, let url = model.siteURL(.server(server)) {
@@ -852,177 +796,92 @@ struct DiscoverEntryLink: View {
 
   @ViewBuilder private var destination: some View {
     switch entry {
-    case .server(let server):
-      MarketItemPage(model: model, item: .server(server))
-    case .skill(let skill):
-      MarketItemPage(model: model, item: .skill(skill))
-    case .community(let item):
-      CommunityItemPage(model: model, listingId: item.id, name: entry.title)
-    case .officialWorkflow(let workflow):
-      WorkflowPage(host: model.host, workflowId: workflow.id)
+    case .server(let server): MarketItemPage(model: model, item: .server(server))
+    case .skill(let skill): MarketItemPage(model: model, item: .skill(skill))
+    case .community(let item): CommunityItemPage(model: model, listingId: item.id, name: entry.title)
+    case .officialWorkflow(let workflow): WorkflowPage(host: model.host, workflowId: workflow.id)
     }
   }
 
-  private var tileArt: MarketTileArt {
+  private var art: MarketTileArt {
     switch entry {
     case .server(let server): model.art(.server(server))
     case .skill(let skill): model.art(.skill(skill))
-    case .community(let item):
-      .community(kind: item.kind, slug: item.slug, name: entry.title, icon: item.icon)
+    case .community(let item): .community(kind: item.kind, slug: item.slug, name: entry.title, icon: item.icon)
     case .officialWorkflow(let workflow):
-      .tinted(MarketTileArt.workflowIcon(workflow.name), MarketHue.of(workflow.id))
+      .glyph(MarketTileArt.workflowIcon(workflow.name))
     }
   }
 }
 
-/// Trailing button on a Discover row: one-tap install when no sign-in or input is needed,
-/// install sheet when sign-in or configuration is required, or quiet `✓ Installed`.
-struct DiscoverEntryAction: View {
+/// What ends a Discover row: Install, Update, or that some computer has it.
+private struct DiscoverEntryAction: View {
   let model: MarketplaceModel
   let entry: DiscoverEntry
-  @Binding var sheet: MarketSheet?
+  @Binding var open: MarketOpen?
+  @Environment(AppModel.self) private var app
+  @State private var reading = false
 
   var body: some View {
     switch entry {
-    case .server(let server):
-      serverAction(server)
-    case .skill(let skill):
-      skillAction(skill)
-    case .community(let item):
-      communityAction(item)
-    case .officialWorkflow:
-      MarketInstalledLabel()
+    case .server(let server): MarketThingAction(lead: model, thing: .server(server), open: $open)
+    case .skill(let skill): MarketThingAction(lead: model, thing: .skill(skill), open: $open)
+    case .community(let item): community(item)
+    case .officialWorkflow: MarketInstalledLabel()
     }
   }
 
-  @ViewBuilder private func serverAction(_ server: CatalogServer) -> some View {
-    if model.keptServer(matching: server) != nil {
-      MarketInstalledLabel()
-    } else {
-      MarketPillButton(title: "Install", busy: model.busy.contains(server.id)) {
-        if server.spec.oauthFlow != nil || !server.spec.inputs.isEmpty {
-          sheet = .install(server)
-        } else {
-          Task {
-            let ok = await model.installServer(server, agents: .all, values: [:]) {
-              if let kept = model.keptServer(matching: server) {
-                sheet = .serverAgents(kept)
-              }
-            }
-            if ok { await model.loadCommunityInstalled(refresh: true) }
-          }
-        }
+  @ViewBuilder private func community(_ item: CommunityItem) -> some View {
+    let models = app.hosts.map(MarketplaceModel.of)
+    let stale = models.filter {
+      $0.host.state.isConnected && item.kind != "mcp-server" && $0.communityUpdate(item.id, kind: item.kind) != nil
+    }
+    let busy = reading || models.contains { working($0, item) }
+    if !stale.isEmpty {
+      MarketPillButton(title: "Update", busy: busy) {
+        for model in stale { Task { await update(item, on: model) } }
       }
-    }
-  }
-
-  @ViewBuilder private func skillAction(_ skill: CatalogSkill) -> some View {
-    if model.keptSkill(skill.id) != nil {
+    } else if models.contains(where: { $0.installedHere(item.id, kind: item.kind) }) {
       MarketInstalledLabel()
     } else {
-      let key = "skill:\(skill.id)"
-      MarketPillButton(title: "Install", busy: model.busy.contains(key)) {
-        Task {
-          await model.installSkill(.catalog(id: skill.id), agents: .all, key: key) {
-            if let kept = model.keptSkill(skill.id) {
-              sheet = .skillAgents(kept)
-            }
-          }
-        }
-      }
+      MarketPillButton(title: "Install", busy: busy) { install(item, on: models) }
     }
   }
 
-  @ViewBuilder private func communityAction(_ item: CommunityItem) -> some View {
-    let isBusy =
-      model.busy.contains("community:\(item.id)") || model.busy.contains("skill:\(CommunityIds.kept(item.id))")
-      || model.busy.contains(CommunityIds.kept(item.id))
-    if model.installedHere(item.id, kind: item.kind) {
-      if item.kind != "mcp-server", model.communityUpdate(item.id, kind: item.kind) != nil {
-        MarketPillButton(title: "Update", busy: isBusy) {
-          Task { await updateCommunity(item) }
-        }
-      } else {
-        MarketInstalledLabel()
-      }
-    } else {
-      switch item.kind {
-      case "skill":
-        MarketPillButton(title: "Install", busy: isBusy) {
-          Task {
-            await model.installCommunitySkill(item.id, agents: .all) {
-              if let kept = model.keptCommunitySkill(item.id) {
-                sheet = .skillAgents(kept)
-              }
-            }
-          }
-        }
-      case "workflow":
-        MarketPillButton(title: "Install", busy: isBusy) {
-          Task {
-            _ = await model.addCommunityWorkflow(item.id, name: entry.title, approve: true)
-          }
-        }
-      case "agent-plugin":
-        MarketPillButton(title: "Install", busy: isBusy) {
-          sheet = .pluginInstall(.kettu(id: item.id), title: entry.title)
-        }
-      default:
-        DiscoverCommunityServerAction(model: model, item: item, sheet: $sheet)
-      }
-    }
+  private func working(_ model: MarketplaceModel, _ item: CommunityItem) -> Bool {
+    let kept = CommunityIds.kept(item.id)
+    return model.busy.contains("community:\(item.id)") || model.busy.contains("skill:\(kept)")
+      || model.busy.contains(kept)
   }
 
-  private func updateCommunity(_ item: CommunityItem) async {
+  private func install(_ item: CommunityItem, on models: [MarketplaceModel]) {
+    let show: (MarketSheet) -> Void = { open = MarketOpen(model: model, sheet: $0) }
     switch item.kind {
-    case "skill":
-      if let kept = model.keptCommunitySkill(item.id) { await model.updateCommunitySkill(kept) }
-    case "workflow":
-      _ = await model.addCommunityWorkflow(item.id, name: entry.title, update: true, approve: true)
+    case "skill": MarketThing.listedSkill(id: item.id, name: entry.title).start(lead: model, on: models, open: show)
+    case "workflow": MarketThing.workflow(id: item.id, name: entry.title).start(lead: model, on: models, open: show)
+    case "agent-plugin": show(.pluginInstall(.kettu(id: item.id), title: entry.title))
+    default:
+      // Its listing says how it runs and what it asks for.
+      reading = true
+      Task {
+        await model.loadListing(item.id)
+        reading = false
+        guard case .read(.listed(_, let server?, _))? = model.listings[item.id] else {
+          model.toast = MarketToast(text: String(localized: "Couldn't read \(entry.title). Try again."), ok: false)
+          return
+        }
+        MarketThing.server(server).start(lead: model, on: models, open: show)
+      }
+    }
+  }
+
+  private func update(_ item: CommunityItem, on model: MarketplaceModel) async {
+    switch item.kind {
+    case "skill": if let kept = model.keptCommunitySkill(item.id) { await model.updateCommunitySkill(kept) }
+    case "workflow": _ = await model.addCommunityWorkflow(item.id, name: entry.title, update: true, approve: true)
     case "agent-plugin":
       if let plugin = model.kettuPlugins.plugin(ofListing: item.id) { await model.checkPluginUpdate(plugin) }
-    default:
-      break
+    default: break
     }
-  }
-}
-
-/// Community MCP server trailing button: opens Install sheet if sign-in/inputs are needed,
-/// otherwise installs in one tap with Change toast.
-private struct DiscoverCommunityServerAction: View {
-  let model: MarketplaceModel
-  let item: CommunityItem
-  @Binding var sheet: MarketSheet?
-
-  var body: some View {
-    let isBusy = model.busy.contains("community:\(item.id)") || model.busy.contains(CommunityIds.kept(item.id))
-    Group {
-      switch model.listings[item.id] {
-      case .read(.listed(_, let server?, _))?:
-        MarketPillButton(title: "Install", busy: isBusy) {
-          if server.spec.oauthFlow != nil || !server.spec.inputs.isEmpty {
-            sheet = .install(server)
-          } else {
-            Task {
-              let ok = await model.installServer(server, agents: .all, values: [:]) {
-                if let kept = model.keptCommunityServer(item.id) {
-                  sheet = .serverAgents(kept)
-                }
-              }
-              if ok { await model.loadCommunityInstalled(refresh: true) }
-            }
-          }
-        }
-      default:
-        Text("Install")
-          .font(Typography.scaled(13.5, .semibold, relativeTo: .footnote))
-          .foregroundStyle(Palette.control)
-          .padding(.horizontal, 14)
-          .frame(minWidth: 68, minHeight: 30)
-          .background(Palette.subtle, in: Capsule())
-          .accessibilityHidden(true)
-      }
-    }
-    .task { await model.loadListing(item.id) }
   }
 }

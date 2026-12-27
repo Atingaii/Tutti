@@ -400,19 +400,3 @@ struct RoutineChangeLine: View {
     }
   }
 }
-
-/// Opens a single routine's page pushed directly from a session thread card or settled line.
-struct RoutineRouteView: View {
-  let host: HostModel
-  let routineId: String
-  @Environment(\.dismiss) private var dismiss
-  @State private var store = RoutinesStore()
-
-  var body: some View {
-    RoutinePage(store: store, host: host, routineId: routineId) { dismiss() }
-      .task(id: host.state.isConnected) {
-        guard host.state.isConnected else { return }
-        await store.follow(host)
-      }
-  }
-}

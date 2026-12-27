@@ -8,7 +8,7 @@ import SwiftUI
 final class StarPrompt {
   enum Phase { case idle, starring, starred }
 
-  static let repository = URL(string: "https://github.com/KettuAI/Tutti")!
+  static let repository = URL(string: "https://github.com/Atingaii/Tutti")!
   /// How long a prompt shows its thanks before it leaves.
   static let thanks: Duration = .milliseconds(2600)
   private static let minDays = 3

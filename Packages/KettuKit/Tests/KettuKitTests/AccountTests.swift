@@ -216,6 +216,141 @@ private struct AccountSetup {
   }
 }
 
+/// The keychain before the first unlock after a restart: nothing kept can be read, though it is there.
+private final class LockedSecrets: SecretStore {
+  let kept = MemorySecrets()
+  let locked = Mutex(true)
+
+  func read(account: String) throws -> Data? {
+    if locked.withLock({ $0 }) { throw KeychainError(status: errSecInteractionNotAllowed) }
+    return try kept.read(account: account)
+  }
+
+  func add(_ secret: Data, account: String) throws -> Data { try kept.add(secret, account: account) }
+  func write(_ secret: Data, account: String) throws { try kept.write(secret, account: account) }
+  func delete(account: String) throws { try kept.delete(account: account) }
+  func unlock() { locked.withLock { $0 = false } }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct AccountReadsAfterUnlock {
+  private let service = FakeAccountService()
+  private let secrets = LockedSecrets()
+
+  private func account() -> KettuAccount {
+    KettuAccount(service: service.service, store: AccountStore(store: secrets), client: client, language: { "en" })
+  }
+
+  /// Leaves a sign-in on the device, as an earlier launch did.
+  private func keepASignIn() async throws -> SignedInAccount {
+    let earlier = KettuAccount(
+      service: service.service, store: AccountStore(store: secrets.kept), client: client, language: { "en" })
+    let status = await earlier.signIn { [service] url in service.approve(url) }
+    return try #require(status.account)
+  }
+
+  @Test func workspaceDoesNotConfuseProtectedDataWithAnEmptyDirectory() async throws {
+    let saved = try await keepASignIn()
+    let workspace = TuttiWorkspace(store: AccountStore(store: secrets))
+    var statuses = workspace.statuses().makeAsyncIterator()
+    #expect(await statuses.next() == .signedOut)
+    #expect(await workspace.directory(for: nil) == nil)
+    #expect(await workspace.readStored() == nil)
+    secrets.unlock()
+    #expect(await workspace.readStored() == saved)
+    #expect(await statuses.next() == .signedIn(saved))
+    #expect(await workspace.readStored() == nil)
+    #expect(await workspace.directory(for: nil) == nil)
+    #expect(await workspace.directory(for: saved.profile.id) == nil)
+    #expect(await workspace.directory(for: "another-account") == nil)
+  }
+
+  @Test func workspaceSignOutBeforeUnlockPreventsReopeningThePreviousAccount() async throws {
+    _ = try await keepASignIn()
+    let workspace = TuttiWorkspace(store: AccountStore(store: secrets))
+    await workspace.signOut()
+    secrets.unlock()
+    #expect(await workspace.readStored() == nil)
+    #expect(await workspace.directory(for: nil)?.isEmpty == true)
+    #expect(try AccountStore(store: secrets).read() == nil)
+  }
+
+  @Test func workspaceRechecksAnEmptyKeychainAfterUnlock() async throws {
+    let workspace = TuttiWorkspace(store: AccountStore(store: secrets))
+    #expect(await workspace.directory(for: nil) == nil)
+    secrets.unlock()
+    #expect(await workspace.readStored() == nil)
+    #expect(await workspace.directory(for: nil)?.isEmpty == true)
+  }
+
+  @Test func bringsBackASignInThatCouldNotBeReadAtLaunchAndTellsItOnce() async throws {
+    let signedIn = try await keepASignIn()
+    let account = account()
+    var statuses = account.statuses().makeAsyncIterator()
+    #expect(await statuses.next() == .signedOut)
+    // Still locked: nothing changes.
+    #expect(await account.readStored() == false)
+
+    secrets.unlock()
+    // Required, or waiting for the status below would never end.
+    try #require(await account.readStored())
+    #expect(await account.readStored() == false)
+    #expect(await account.status == .signedIn(signedIn))
+    #expect(await statuses.next() == .signedIn(signedIn))
+    #expect(await account.accessToken() != nil)
+    // The next status is the sign-out, so the sign-in was told once.
+    await account.signOut()
+    #expect(await statuses.next() == .signedOut)
+  }
+
+  @Test func staysSignedOutWhenNoSignInWasKept() async throws {
+    let account = account()
+    secrets.unlock()
+    #expect(await account.readStored() == false)
+    #expect(await account.status == .signedOut)
+  }
+
+  @Test func keepsASignInMadeSinceTheLaunch() async throws {
+    _ = try await keepASignIn()
+    let account = account()
+    // The keychain refuses reading while the user signs in again.
+    service.state.withLock { $0.name = "Grace" }
+    let status = await account.signIn { [service] url in service.approve(url) }
+    #expect(status.account?.profile.displayName == "Grace")
+
+    secrets.unlock()
+    #expect(await account.readStored() == false)
+    #expect(await account.status == status)
+  }
+
+  @Test func describesTheDeviceAsItWasReadAfterTheUnlock() async throws {
+    let account = account()
+    secrets.unlock()
+    await account.describe(
+      AccountClientInfo(
+        name: "iPhone", os: "iOS 26.1", arch: "arm64", version: nil, deviceId: "kept-installation-id"))
+    let opened = Mutex<URL?>(nil)
+    _ = await account.signIn { [service] url in
+      opened.withLock { $0 = url }
+      return service.approve(url)
+    }
+    let query = FakeAccountService.query(opened.withLock { $0 }?.query ?? "")
+    #expect(query["client_info"]?.contains("kept-installation-id") == true)
+  }
+
+  @Test func restoresTheKeptSignInRatherThanSigningInOverIt() async throws {
+    let signedIn = try await keepASignIn()
+    let account = account()
+    secrets.unlock()
+    let opened = Mutex(false)
+    let status = await account.signIn { [service] url in
+      opened.withLock { $0 = true }
+      return service.approve(url)
+    }
+    #expect(status == .signedIn(signedIn))
+    #expect(opened.withLock { $0 } == false)
+  }
+}
+
 @Suite struct PKCEs {
   @Test func derivesTheChallengeOfRFC7636() {
     let pkce = PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
@@ -486,11 +621,11 @@ private struct AccountSetup {
 
   @Test func parsesUnlimitedDevicesPlanFromMe() throws {
     let payload = """
-    {"account":{"id":"u1","email":"ada@example.com","name":"Ada","avatarUrl":null},
-     "subscription":{"status":"none"},
-     "plan":{"id":"free","name":"Free","maxDevices":null,"storageBytes":104857600},
-     "usage":{"devices":9,"storageBytes":1024}}
-    """
+      {"account":{"id":"u1","email":"ada@example.com","name":"Ada","avatarUrl":null},
+       "subscription":{"status":"none"},
+       "plan":{"id":"free","name":"Free","maxDevices":null,"storageBytes":104857600},
+       "usage":{"devices":9,"storageBytes":1024}}
+      """
     let value = try JSONDecoder().decode(JSONValue.self, from: Data(payload.utf8))
     let reading = try #require(AccountReading(json: value, base: URL(string: "https://www.kettu.test")!))
     #expect(reading.account.plan == AccountPlan(id: "free", name: "Free", maxDevices: nil, storageBytes: 104_857_600))

@@ -648,9 +648,112 @@ public struct RemoteDesktopFrame: Hashable, Sendable {
 /// Non-blocking host notice codes emitted during a remote desktop session.
 public enum RemoteDesktopNoticeCode: String, Codable, Hashable, Sendable {
   case uipiBlocked = "uipi_blocked"
+  case uipiCleared = "uipi_cleared"
   case permissionLost = "permission_lost"
   case encoderFallback = "encoder_fallback"
+  case screenSaverViewOnly = "screen_saver_view_only"
+  case screenSaverProtected = "screen_saver_protected"
+  case screenSaverActive = "screen_saver_active"
+  case screenSaverCleared = "screen_saver_cleared"
+  case screenLocked = "screen_locked"
+  case screenUnlocked = "screen_unlocked"
+  case displayWaiting = "display_waiting"
+  case displayReady = "display_ready"
   case unknown
+
+  /// How long a notice this version does not know stays: it cannot tell which later one ends it.
+  public static let unknownStays: Duration = .seconds(10)
+
+  /// The earlier notices this one ends. Nil for a notice that says something itself.
+  private var ends: [RemoteDesktopNoticeCode]? {
+    switch self {
+    case .uipiCleared: [.uipiBlocked]
+    case .screenSaverCleared: [.screenSaverViewOnly, .screenSaverProtected, .screenSaverActive]
+    case .screenUnlocked: [.screenLocked]
+    case .displayReady: [.displayWaiting]
+    default: nil
+    }
+  }
+
+  /// Whether a picture shown after it ends it too, as the notice that ends it may never come.
+  public var endsWithPicture: Bool { self == .displayWaiting }
+
+  /// What a viewer does with the notice it shows once this one arrives.
+  public enum Effect: Hashable, Sendable {
+    case show
+    /// Shown in general words, and taken away after `unknownStays`.
+    case showBriefly
+    case clear, keep
+  }
+
+  public func effect(on shown: RemoteDesktopNoticeCode?, message: String) -> Effect {
+    if let ends { return shown.map(ends.contains) == true ? .clear : .keep }
+    guard self == .unknown else { return .show }
+    // Without a message it most likely ends another. With one it says something, but not more than a
+    // notice the user can read.
+    let isBlank = message.allSatisfy(\.isWhitespace)
+    return isBlank || (shown != nil && shown != .unknown) ? .keep : .showBriefly
+  }
+
+  /// Whether it still says something once the screen has ended: a permission taken away can be why
+  /// it did. The rest are about a picture that is gone.
+  public var staysAfterEnd: Bool { self == .permissionLost }
+}
+
+/// Whether the pointer is drawn on this device rather than in the picture, as the user chose here
+/// for every computer.
+public enum RemoteDesktopPointerPreference {
+  static let key = "remoteDesktopDrawsPointer"
+
+  public static func current(in defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: key) as? Bool ?? true
+  }
+
+  public static func store(_ drawsHere: Bool, in defaults: UserDefaults = .standard) {
+    defaults.set(drawsHere, forKey: key)
+  }
+}
+
+/// The line under the computer's name: how fast its screen comes.
+public enum RemoteDesktopMetricsLine {
+  /// Nil when there is nothing to say of the speed, as once the screen has ended. `connecting`
+  /// stands in for the frame rate until there is one.
+  public static func text(
+    ended: Bool, rttMs: Double?, decodeMs: Double?, fps: Double?, connecting: String? = nil, jpeg: Bool = false
+  ) -> String? {
+    guard !ended else { return nil }
+    var parts: [String] = []
+    if let ms = rttMs ?? decodeMs {
+      parts.append(String(format: "%.0f ms", max(1, ms.rounded())))
+    }
+    if let fps, fps > 0 {
+      parts.append(String(format: "%.0f fps", fps.rounded()))
+    } else if let connecting {
+      parts.append(connecting)
+    }
+    if jpeg { parts.append("JPEG") }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+}
+
+/// Decides whether a remote desktop stream should open again when the host connection recovers.
+public enum RemoteDesktopReconnectPolicy {
+  /// Returns `true` only for a started stream that has not ended (`closed`, `restricted`, or
+  /// `failed`), keeping ended screens stopped until the user reconnects explicitly.
+  public static func shouldOpenOnConnect(
+    started: Bool,
+    ended: Bool,
+    hasBinarySession: Bool,
+    hasViewerId: Bool,
+    hasRenderedFrame: Bool,
+    usingLegacyRpc: Bool
+  ) -> Bool {
+    guard started, !ended else { return false }
+    if !hasBinarySession && (!hasViewerId || !hasRenderedFrame) {
+      return true
+    }
+    return usingLegacyRpc
+  }
 }
 
 /// Reasons a host closed an active remote desktop viewer session.
@@ -1067,6 +1170,251 @@ public enum RemoteDesktopTrackpadMath {
   }
 }
 
+/// Pure state machine synchronizing the local virtual trackpad cursor with authoritative host
+/// `cursor.state` events across relative trackpad moves, clicks, RTT-delayed echoes, zoom changes,
+/// display switches, and reconnects.
+///
+/// Trackpad deltas advance the local normalized `[0, 1]` cursor (with zoom-aware scaling) and emit
+/// exact normalized target coordinates for absolute `mouseMove(x, y)` / `mouseButton(..., x, y)`
+/// injection, eliminating cumulative relative-delta drift caused by host async event races, integer
+/// rounding, logical-size mismatches, or edge clamping.
+public struct RemoteDesktopTrackpadCursorSync: Hashable, Sendable {
+  /// Outcome returned when processing an inbound host `cursor.state` update.
+  public enum HostCursorOutcome: Hashable, Sendable {
+    /// Local cursor state (including position) was updated immediately from the host.
+    case applied
+    /// Shape/visibility updated; position was intentionally held (active drag or converged echo).
+    case suppressed
+    /// Shape/visibility updated; a divergent host position arrived during the RTT settling window
+    /// and should be reconciled after `after` seconds if no confirming echo arrives first.
+    case deferredReconciliation(after: TimeInterval)
+  }
+
+  /// Minimum RTT settling window (seconds) after a local pointer command.
+  public static let minHoldOffSeconds: TimeInterval = 0.18
+  /// Maximum RTT settling window (seconds) so host-side clamps/warps still reconcile promptly.
+  public static let maxHoldOffSeconds: TimeInterval = 1.2
+  /// Normalized Euclidean tolerance within which a host echo is treated as converged with the
+  /// local pointer target (absorbs 1-pixel display normalization and cursor hotspot bitmap offsets
+  /// without visibly jittering the local overlay).
+  public static let convergenceTolerance: Double = 0.015
+
+  public private(set) var cursor: RemoteDesktopCursorState
+  public private(set) var isInteracting = false
+  public private(set) var hasLocalControl = false
+  public private(set) var lastLocalInputTime: TimeInterval?
+  public private(set) var lastHostPosition: RemoteDesktopViewport.Point?
+  public private(set) var pendingRemoteReconciliation: RemoteDesktopCursorState?
+
+  public init(
+    cursor: RemoteDesktopCursorState = RemoteDesktopCursorState(x: 0.5, y: 0.5, visible: true, shape: .arrow)
+  ) {
+    self.cursor = cursor
+  }
+
+  /// Computes the dynamic RTT-aware hold-off window (seconds) during which stale in-flight host
+  /// cursor echoes from prior moves are suppressed from snapping the local cursor backwards.
+  public static func holdOffDuration(rttMs: Double?) -> TimeInterval {
+    guard let rttMs, rttMs.isFinite, rttMs > 0 else {
+      return minHoldOffSeconds
+    }
+    let scaled = (rttMs / 1000.0) * 1.5 + 0.08
+    return min(maxHoldOffSeconds, max(minHoldOffSeconds, scaled))
+  }
+
+  /// Marks the start of an active continuous trackpad drag gesture.
+  public mutating func beginInteraction() {
+    isInteracting = true
+    pendingRemoteReconciliation = nil
+  }
+
+  /// Marks the end of an active continuous trackpad drag gesture and anchors the settling window.
+  public mutating func endInteraction(at now: TimeInterval) {
+    isInteracting = false
+    if hasLocalControl, now.isFinite {
+      lastLocalInputTime = now
+    }
+  }
+
+  /// Applies an incremental trackpad touch delta `(dx, dy)` in screen points over `dt` seconds,
+  /// scales sensitivity inversely with `zoomScale` (`>= 1.0`) for fine zoomed control, updates the
+  /// normalized `[0, 1]` virtual cursor, and returns the exact normalized coordinates to transmit
+  /// via `.mouseMove(x:y:)`.
+  public mutating func applyTrackpadDelta(
+    dx: Double,
+    dy: Double,
+    dt: Double,
+    logicalWidth: Double,
+    logicalHeight: Double,
+    zoomScale: Double = 1.0,
+    sensitivity: Double = 1.0,
+    at now: TimeInterval
+  ) -> RemoteDesktopViewport.Point? {
+    guard sensitivity.isFinite, sensitivity > 0 else { return nil }
+    let safeZoom = zoomScale.isFinite ? max(RemoteDesktopViewport.minScale, zoomScale) : RemoteDesktopViewport.minScale
+    let accelerated = RemoteDesktopTrackpadMath.acceleratedDelta(
+      dx: dx,
+      dy: dy,
+      dt: dt,
+      sensitivity: sensitivity / safeZoom
+    )
+    guard accelerated.dx != 0 || accelerated.dy != 0 else { return nil }
+    let projected = RemoteDesktopTrackpadMath.advanceCursor(
+      x: cursor.x,
+      y: cursor.y,
+      dx: accelerated.dx,
+      dy: accelerated.dy,
+      logicalWidth: logicalWidth,
+      logicalHeight: logicalHeight
+    )
+    cursor.x = projected.x
+    cursor.y = projected.y
+    cursor.visible = true
+    hasLocalControl = true
+    if now.isFinite { lastLocalInputTime = now }
+    pendingRemoteReconciliation = nil
+    return RemoteDesktopViewport.Point(x: projected.x, y: projected.y)
+  }
+
+  /// Sets the cursor directly to normalized `[0, 1]` coordinates (e.g. Direct Touch mode) and
+  /// returns the clamped target coordinates.
+  @discardableResult
+  public mutating func applyDirectPosition(
+    x: Double,
+    y: Double,
+    at now: TimeInterval
+  ) -> RemoteDesktopViewport.Point {
+    let nx = x.isFinite ? min(1.0, max(0.0, x)) : 0.5
+    let ny = y.isFinite ? min(1.0, max(0.0, y)) : 0.5
+    cursor.x = nx
+    cursor.y = ny
+    cursor.visible = true
+    hasLocalControl = true
+    if now.isFinite { lastLocalInputTime = now }
+    pendingRemoteReconciliation = nil
+    return RemoteDesktopViewport.Point(x: nx, y: ny)
+  }
+
+  /// Records a discrete trackpad button or wheel event dispatched at the current virtual cursor
+  /// coordinates so stale echoes do not overwrite the cursor position around the click.
+  public mutating func recordLocalAction(at now: TimeInterval) {
+    hasLocalControl = true
+    if now.isFinite { lastLocalInputTime = now }
+    pendingRemoteReconciliation = nil
+  }
+
+  /// Processes an authoritative host `cursor.state` update without fighting active local gestures
+  /// or high-RTT in-flight echoes while still converging on host clamps, warps, and physical mouse
+  /// movement.
+  public mutating func receiveHostCursor(
+    _ remote: RemoteDesktopCursorState,
+    at now: TimeInterval,
+    rttMs: Double?,
+    canControl: Bool
+  ) -> HostCursorOutcome {
+    let previousHostPos = lastHostPosition
+    let remotePos = RemoteDesktopViewport.Point(x: remote.x, y: remote.y)
+    lastHostPosition = remotePos
+
+    // In read-only mode or before any local pointer input on this display/session, immediately
+    // mirror the host cursor position.
+    guard canControl, hasLocalControl else {
+      cursor = remote
+      pendingRemoteReconciliation = nil
+      return .applied
+    }
+
+    // Never pull the cursor backwards while a finger is actively dragging on the trackpad.
+    if isInteracting {
+      cursor.shape = remote.shape
+      cursor.visible = remote.visible
+      pendingRemoteReconciliation = nil
+      return .suppressed
+    }
+
+    let holdOff = Self.holdOffDuration(rttMs: rttMs)
+    let distToLocal = hypot(remote.x - cursor.x, remote.y - cursor.y)
+
+    if let lastInput = lastLocalInputTime, now.isFinite {
+      let elapsed = now - lastInput
+      if elapsed >= 0 && elapsed < holdOff {
+        cursor.shape = remote.shape
+        cursor.visible = remote.visible
+        if distToLocal <= Self.convergenceTolerance {
+          // Host confirmed reaching our target coordinate: end settling immediately without jitter.
+          pendingRemoteReconciliation = nil
+          lastLocalInputTime = nil
+          return .suppressed
+        }
+        // Hold divergent position until the RTT settling window elapses in case a newer echo arrives.
+        pendingRemoteReconciliation = remote
+        return .deferredReconciliation(after: max(0.01, holdOff - elapsed))
+      }
+    }
+
+    // Settled outside the hold-off window.
+    pendingRemoteReconciliation = nil
+    lastLocalInputTime = nil
+
+    // Ignore shape-only or quantization echoes near the already-converged local cursor.
+    let hostMoved = previousHostPos.map { hypot(remote.x - $0.x, remote.y - $0.y) } ?? .infinity
+    if distToLocal <= Self.convergenceTolerance && hostMoved <= Self.convergenceTolerance {
+      cursor.shape = remote.shape
+      cursor.visible = remote.visible
+      return .suppressed
+    }
+
+    cursor = remote
+    return .applied
+  }
+
+  /// Applies a deferred divergent host cursor position once the RTT settling window has elapsed.
+  /// Returns `true` when `cursor` was updated.
+  @discardableResult
+  public mutating func reconcilePendingIfReady(at now: TimeInterval, rttMs: Double?) -> Bool {
+    guard !isInteracting, let pending = pendingRemoteReconciliation else { return false }
+    if let remaining = remainingHoldOff(at: now, rttMs: rttMs), remaining > 0 {
+      return false
+    }
+    cursor = pending
+    pendingRemoteReconciliation = nil
+    lastLocalInputTime = nil
+    return true
+  }
+
+  /// Remaining settling delay (seconds) for a pending host cursor reconciliation, or `nil` when
+  /// no reconciliation is waiting or the hold-off window has already elapsed.
+  public func remainingHoldOff(at now: TimeInterval, rttMs: Double?) -> TimeInterval? {
+    guard !isInteracting, pendingRemoteReconciliation != nil, let lastInput = lastLocalInputTime, now.isFinite else {
+      return nil
+    }
+    let elapsed = now - lastInput
+    guard elapsed >= 0 else { return nil }
+    let remaining = Self.holdOffDuration(rttMs: rttMs) - elapsed
+    return remaining > 0 ? remaining : nil
+  }
+
+  /// Resets cursor position and synchronization state for a new session, reconnect, or active
+  /// display/resolution topology change so the next host cursor update adopts immediately.
+  public mutating func resetForDisplayChange() {
+    cursor = RemoteDesktopCursorState(x: 0.5, y: 0.5, visible: true, shape: .arrow)
+    isInteracting = false
+    hasLocalControl = false
+    lastLocalInputTime = nil
+    lastHostPosition = nil
+    pendingRemoteReconciliation = nil
+  }
+
+  /// Releases local cursor suppression (e.g. when demoted to read-only or backgrounded) while
+  /// keeping the current cursor visible until the next host update arrives.
+  public mutating func releaseLocalControl() {
+    isInteracting = false
+    hasLocalControl = false
+    lastLocalInputTime = nil
+    pendingRemoteReconciliation = nil
+  }
+}
+
 /// Pure viewport model for pinch-to-zoom (`1.0x...4.0x`), pan clamping, direct-touch normalized
 /// mapping, and automatic edge-follow panning in trackpad mode.
 public struct RemoteDesktopViewport: Hashable, Sendable {
@@ -1271,7 +1619,7 @@ public struct RemoteDesktopViewport: Hashable, Sendable {
 }
 
 /// Buffers viewer-scoped `remoteDesktop.*` events that arrive while `remoteDesktop.open` is still
-/// in flight, then replays matching events synchronously once `open` resolves with its `viewerId`.
+/// in flight, then hands back the matching ones once `open` resolves with its `viewerId`.
 public struct RemoteDesktopOpenEventBuffer: Sendable {
   public static let defaultMaxBuffered = 64
 
@@ -1284,51 +1632,34 @@ public struct RemoteDesktopOpenEventBuffer: Sendable {
     self.maxBuffered = max(0, maxBuffered)
   }
 
-  /// Number of viewer-scoped events currently queued awaiting `resolve(viewerId:dispatch:)`.
+  /// Number of viewer-scoped events currently queued awaiting `resolve(viewerId:)`.
   public var pendingCount: Int {
     buffered.count
   }
 
-  /// Accepts an incoming event: forwards host-wide events immediately, queues viewer-scoped events
-  /// while opening, or forwards matching viewer events once resolved.
-  public mutating func push(
-    _ event: RemoteDesktopEvent,
-    dispatch: (RemoteDesktopEvent) -> Void
-  ) {
-    guard let eventViewerId = event.viewerId else {
-      dispatch(event)
-      return
-    }
+  /// Takes an incoming event and returns it when it is to be handled now: a host-wide event always,
+  /// a viewer-scoped one once resolved for that viewer. While opening, viewer-scoped events wait.
+  ///
+  /// Events are returned rather than passed to a closure because handling one may end the screen,
+  /// which clears this buffer; from inside a mutating call that is an exclusivity violation.
+  public mutating func push(_ event: RemoteDesktopEvent) -> RemoteDesktopEvent? {
+    guard let eventViewerId = event.viewerId else { return event }
     if !settled && viewerId == nil {
       if buffered.count < maxBuffered {
         buffered.append(event)
       }
-      return
+      return nil
     }
-    if let activeViewerId = viewerId, eventViewerId == activeViewerId {
-      dispatch(event)
-    }
+    return eventViewerId == viewerId ? event : nil
   }
 
-  /// Binds the buffer to `viewerId` and replays buffered events matching that viewer synchronously.
-  @discardableResult
-  public mutating func resolve(
-    viewerId: String,
-    dispatch: (RemoteDesktopEvent) -> Void
-  ) -> Int {
+  /// Binds the buffer to `viewerId` and returns the buffered events of that viewer, in order.
+  public mutating func resolve(viewerId: String) -> [RemoteDesktopEvent] {
     settled = true
     self.viewerId = viewerId
     let queued = buffered
     buffered.removeAll(keepingCapacity: false)
-    var replayed = 0
-    for event in queued {
-      guard self.viewerId == viewerId else { break }
-      if event.viewerId == viewerId {
-        dispatch(event)
-        replayed += 1
-      }
-    }
-    return replayed
+    return queued.filter { $0.viewerId == viewerId }
   }
 
   /// Drops any pending events and stops forwarding viewer-scoped events until `reset()`.

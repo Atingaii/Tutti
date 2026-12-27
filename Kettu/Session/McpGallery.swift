@@ -17,7 +17,7 @@
 
     private static let pages = [
       "session-servers", "session-servers-running", "review", "folder-card", "folder-card-states", "agent-card",
-      "agent-switch", "agent-card-states", "cards-off-dock",
+      "agent-switch", "agent-card-states", "cards-off-dock", "extension-card", "extension-switch", "extension-states",
     ]
 
     private var name: String { Self.pages[page % Self.pages.count] }
@@ -48,7 +48,7 @@
         }
       }
       .background(Palette.app.ignoresSafeArea())
-      .sheet(isPresented: sheetShown) {
+      .drawer(isPresented: sheetShown) {
         if name == "review" {
           McpToolReviewSheet(host: host, serverId: "github", title: "GitHub", changes: Self.githubChanges)
         } else {
@@ -73,6 +73,8 @@
       case "folder-card": OpenRequest(Self.folderCard).map { ($0, "folder", true) }
       case "agent-card": OpenRequest(Self.addCard).map { ($0, "agent", false) }
       case "agent-switch": OpenRequest(Self.switchCard).map { ($0, "agent", false) }
+      case "extension-card": OpenRequest(Self.installCard).map { ($0, "agent", false) }
+      case "extension-switch": OpenRequest(Self.extensionSwitch).map { ($0, "agent", false) }
       default: nil
       }
     }
@@ -112,6 +114,14 @@
           card(Self.folderCard, folder).environment(\.answersInDock, false)
           card(Self.addCard, agent).environment(\.answersInDock, false)
           card(Self.switchCard, agent).environment(\.answersInDock, false)
+        case "extension-card":
+          card(Self.installCard, agent).environment(\.answersInDock, true)
+        case "extension-switch":
+          card(Self.extensionSwitch, agent).environment(\.answersInDock, true)
+        case "extension-states":
+          ForEach(Self.extensionStates, id: \.id) { card($0, agent) }
+          caption("A sub-agent's card, answered on the card")
+          card(Self.skillCard, agent).environment(\.answersInDock, false)
         default:
           EmptyView()
         }
@@ -131,6 +141,12 @@
         }
       case .mcpChange(let e):
         if e.outcome == nil { McpChangeCard(entry: e, model: model) } else { McpChangeLine(entry: e, model: model) }
+      case .extensionChange(let e):
+        if e.outcome == nil {
+          ExtensionChangeCard(entry: e, model: model)
+        } else {
+          ExtensionChangeLine(entry: e, model: model)
+        }
       default:
         Text(verbatim: "Not decoded: \(entry.id)").foregroundStyle(Palette.danger)
       }
@@ -202,6 +218,57 @@
         #"{"kind":"mcp_change","id":"\#(id)","action":"\#(server == "null" ? "switch" : "add")","server":\#(server),"items":\#(items),"restore":\#(restore),"expiresAt":1,"outcome":\#(outcome),"after":null}"#
       )
     }
+
+    private static func install(_ id: String, _ install: String, restore: String = "null", outcome: String = "null")
+      -> ThreadEntry
+    {
+      entry(
+        #"{"kind":"extension_change","id":"\#(id)","action":"install","install":\#(install),"items":[],"restore":\#(restore),"expiresAt":\#(closes),"outcome":\#(outcome),"after":null}"#
+      )
+    }
+
+    private static func switches(_ id: String, _ items: String, restore: String = "null", outcome: String = "null")
+      -> ThreadEntry
+    {
+      entry(
+        #"{"kind":"extension_change","id":"\#(id)","action":"switch","install":null,"items":\#(items),"restore":\#(restore),"expiresAt":\#(closes),"outcome":\#(outcome),"after":null}"#
+      )
+    }
+
+    private static let plugin = """
+      {"kind":"plugin","installedId":null,"listingId":null,"name":"release-notes","title":"Release Notes",
+       "publisher":null,"trust":"external","sourceKind":"github","sourceLabel":"github.com/acme/release-notes",
+       "risk":"high","runtimeTier":3,"counts":{"skills":2,"servers":1,"commands":3},
+       "servers":[{"name":"changelog","type":"stdio","runs":"npx -y changelog-mcp"}],
+       "permissions":[{"permission":"sessions.summary","risk":"normal"},{"permission":"sessions.content","risk":"high"},
+         {"permission":"network:*.acme.dev","risk":"normal"}],"hasHooks":true}
+      """
+
+    private static let skill = """
+      {"kind":"skill","installedId":"s1","listingId":"l1","name":"pdf","title":"PDF","publisher":"kettu-labs",
+       "trust":"official","sourceKind":"kettu","sourceLabel":"@kettu-labs/pdf","risk":"low",
+       "agents":["claude-code","codex"],"allowedTools":["Read","Bash(pdftotext:*)"]}
+      """
+
+    private static let skillOff =
+      #"{"kind":"skill","id":"s1","title":"PDF","field":"enabled","from":true,"to":false}"#
+    private static let themeTo =
+      #"{"kind":"theme","id":"t1","title":"Dusk","field":"theme","from":"Kettu","to":"Dusk"}"#
+    private static let put = #"[{"kind":"skill_enabled","skillId":"s1","from":true,"to":false}]"#
+
+    private static var installCard: ThreadEntry { install("x1", plugin) }
+    private static var skillCard: ThreadEntry { install("x2", skill) }
+    private static var extensionSwitch: ThreadEntry { switches("x3", "[\(skillOff),\(themeTo)]") }
+    private static let extensionStates = [
+      install("x4", skill, restore: put, outcome: #"{"kind":"done"}"#),
+      install("x5", plugin, outcome: #"{"kind":"done","needsSetup":["TOKEN"]}"#),
+      install("x6", plugin, outcome: #"{"kind":"declined"}"#),
+      install("x7", skill, restore: put, outcome: #"{"kind":"done","undone":true}"#),
+      switches("x8", "[\(skillOff)]", restore: put, outcome: #"{"kind":"done"}"#),
+      switches("x9", "[\(themeTo)]", outcome: #"{"kind":"done","stale":true}"#),
+      switches("x10", "[\(skillOff),\(themeTo)]", restore: put, outcome: #"{"kind":"done"}"#),
+      switches("x11", "[\(skillOff)]", outcome: #"{"kind":"failed","message":"The skill is gone"}"#),
+    ]
 
     private static let switchDone = change(
       "c3", items: playwrightOff, restore: restore, outcome: #"{"kind":"done"}"#)

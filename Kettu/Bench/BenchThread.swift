@@ -33,6 +33,15 @@
       return .array(entries)
     }
 
+    /// The page of `all` that ends below `before`, as a computer cuts it: at least 60 entries, or
+    /// back to `from`, to the start of their turn and 500 at most.
+    nonisolated static func page(of all: [JSONValue], before: Int, from: Int? = nil) -> JSONValue {
+      var start = max(0, min(before, from ?? before - 60))
+      while start > 0, all[start]["kind"]?.stringValue != "user" { start -= 1 }
+      start = max(start, before - 500)
+      return ["entries": .array(Array(all[start..<before])), "older": start > 0 ? .int(start) : nil]
+    }
+
     /// The memory bench's sessions: 25 turns each, about the host's own page, numbered apart so no
     /// two share an entry.
     static let memorySessions = 20

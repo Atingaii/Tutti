@@ -2,8 +2,8 @@ import AuthenticationServices
 import KettuKit
 import Observation
 import SwiftUI
-import UIKit
 import Synchronization
+import UIKit
 import os
 
 /// The signed-in account's id, which every connection's hello names, readable off the main thread.
@@ -45,16 +45,13 @@ final class AccountModel {
 
   /// The account's page on the website, where the profile, sign-in methods, devices, subscription
   /// and deleting the account are managed.
-  var manageURL: URL { URL(string:"https://tutti.sparkon.cn/?manage=1")! }
+  var manageURL: URL { URL(string: "https://tutti.sparkon.cn/?manage=1")! }
   var devicesURL: URL { manageURL }
-  var privacyURL: URL { URL(string:"https://tutti.sparkon.cn/workspace/privacy.html")! }
+  var privacyURL: URL { URL(string: "https://tutti.sparkon.cn/workspace/privacy.html")! }
   var downloadURL: URL { changelogURL }
-  func submitReport(bundle: Data, description: String) async throws -> String {
-    throw URLError(.unsupportedURL)
-  }
   var websiteURL: URL { TuttiWorkspace.site }
-  var docsURL: URL { URL(string:"https://github.com/Atingaii/Tutti")! }
-  var changelogURL: URL { URL(string:"https://github.com/Atingaii/Tutti/releases/latest")! }
+  var docsURL: URL { URL(string: "https://github.com/Atingaii/Tutti")! }
+  var changelogURL: URL { URL(string: "https://github.com/Atingaii/Tutti/releases/latest")! }
 
   /// How hosts are reached through the Kettu relay with this account's relay token.
   let relayAccess: RemoteChannel.RelayAccess
@@ -85,7 +82,6 @@ final class AccountModel {
 
   @ObservationIgnored let services: CloudServices
   @ObservationIgnored let core: TuttiWorkspace
-  @ObservationIgnored private var watching: Task<Void, Never>?
 
   init(services: CloudServices = .current) {
     self.services = services
@@ -106,22 +102,22 @@ final class AccountModel {
     relayAccess = RemoteChannel.RelayAccess(
       main: services.relay, token: { await regions.token(refused: $0) }, regions: regions,
       allowed: { UserDefaults.standard.object(forKey: AccountModel.relayKey) as? Bool ?? true })
-    watching = Task { [weak self] in
-      for await status in core.statuses() {
-        #if DEBUG
-          if self?.gallery != nil { continue }
-        #endif
-        self?.signedInId.set(status.account?.profile.id)
-        self?.status = status
-      }
-    }
+  }
+
+  /// Update identity and the visible account in the same consumer that reconciles the directory.
+  func receive(_ next: AccountStatus) {
+    #if DEBUG
+      if gallery != nil { return }
+    #endif
+    signedInId.set(next.account?.profile.id)
+    status = next
   }
 
   /// The status now, then each change, for what follows the account beside the screens.
   func statuses() -> AsyncStream<AccountStatus> { core.statuses() }
 
   @ObservationIgnored private weak var loginController: UIViewController?
-  @ObservationIgnored private var pending: CheckedContinuation<AccountStatus,Never>?
+  @ObservationIgnored private var pending: CheckedContinuation<AccountStatus, Never>?
 
   @discardableResult
   func signIn(using session: WebAuthenticationSession) async -> AccountStatus {
@@ -129,29 +125,30 @@ final class AccountModel {
     let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
       .filter { $0.activationState == .foregroundActive }.flatMap { $0.windows }
     guard var presenter = windows.first(where: { $0.isKeyWindow })?.rootViewController else {
-      return .signedOut(reason:nil,failure:.local)
+      return .signedOut(reason: nil, failure: .local)
     }
     while let next = presenter.presentedViewController { presenter = next }
     return await withCheckedContinuation { continuation in
       pending = continuation
-      let controller = UIHostingController(rootView:TuttiSignIn(core:core) { [weak self] result in
-        self?.complete(result)
-      })
+      let controller = UIHostingController(
+        rootView: TuttiSignIn(core: core) { [weak self] result in
+          self?.complete(result)
+        })
       controller.isModalInPresentation = true
       loginController = controller
-      presenter.present(controller,animated:true)
+      presenter.present(controller, animated: true)
     }
   }
 
-  private func complete(_ result:AccountStatus) {
+  private func complete(_ result: AccountStatus) {
     guard let reply = pending else { return }
     pending = nil
     signedInId.set(result.account?.profile.id)
     status = result
     if let controller = loginController {
-      controller.dismiss(animated:true) { reply.resume(returning:result) }
+      controller.dismiss(animated: true) { reply.resume(returning: result) }
     } else {
-      reply.resume(returning:result)
+      reply.resume(returning: result)
     }
   }
 
@@ -164,6 +161,15 @@ final class AccountModel {
       if gallery != nil { return }
     #endif
     await core.check()
+  }
+
+  /// Reads the kept sign-in again when the launch could not, as before the first unlock; true when
+  /// that brought it back.
+  func readStored() async -> Bool {
+    guard let restored = await core.readStored() else { return false }
+    signedInId.set(restored.profile.id)
+    status = .signedIn(restored)
+    return true
   }
 
   /// The clients signed in to the account, this device's marked as `current`.
@@ -206,37 +212,13 @@ final class AccountModel {
 
   /// Signs out at the service and here; hosts added directly stay on this device.
   func signOut() async {
+    receive(.signedOut)
     await core.signOut()
   }
 
-  /// Stable installation identifier persisted in UserDefaults so re-sign-ins replace this device's entry.
-  nonisolated private static let deviceIdKey = "accountDeviceId"
-
-  private static var deviceId: String {
-    if let existing = AccountClientInfo.normalizedDeviceId(UserDefaults.standard.string(forKey: deviceIdKey)) {
-      return existing
-    }
-    let created = UUID().uuidString.lowercased()
-    UserDefaults.standard.set(created, forKey: deviceIdKey)
-    return created
-  }
-
-  /// How the account page lists this device.
-  private static var client: AccountClientInfo {
-    let device = UIDevice.current
-    #if arch(arm64)
-      let arch = "arm64"
-    #else
-      let arch = "x86_64"
-    #endif
-    return AccountClientInfo(
-      name: device.model, os: device.canonicalPlatform, arch: arch,
-      version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-      deviceId: deviceId)
-  }
-
-  /// The language the website's pages and the plan's name come in, as the app shows its own.
-  nonisolated private static var language: String {
+  /// The language the website's pages and the plan's name come in, as the app shows its own; a
+  /// computer is told it too.
+  nonisolated static var language: String {
     (ShownLanguage.code ?? Bundle.main.preferredLocalizations.first)?.hasPrefix("zh") == true ? "zh-CN" : "en"
   }
 }

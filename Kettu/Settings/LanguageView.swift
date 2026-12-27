@@ -20,7 +20,11 @@ struct LanguageView: View {
 
       if let settings = URL(string: UIApplication.openSettingsURLString) {
         Section {
-          OutLink(title: Text("Language in iOS Settings"), icon: .settings, url: settings)
+          Link(destination: settings) {
+            SetRow(Text("Language in iOS Settings"), lead: .icon(.settings)) {
+              Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
+            }
+          }
         } footer: {
           FormFootnoteMark {
             Text("iOS keeps a language for each app too. Changing it there changes it here.")
@@ -28,17 +32,21 @@ struct LanguageView: View {
         }
       }
     }
-    .formPage(Text("Language"))
+    .formPage(Text("Language"), subtitle: Text("On this \(UIDevice.current.model)"))
   }
 
   private func row(_ choice: AppLanguage) -> some View {
     // A language already named in the interface's language needs no second line.
     let named = choice != .system && choice.languageName == choice.ownName
-    return ChoiceRow(
-      title: choice.title, note: named ? nil : Text(verbatim: choice.languageName), on: choice == app.language
-    ) {
+    let on = choice == app.language
+    return SetAction(chevron: false) {
       app.language = choice
+    } row: {
+      SetRow(choice.title, note: named ? nil : Text(verbatim: choice.languageName)) {
+        if on { Image(icon: .check).font(Typography.icon(17, .semibold)).foregroundStyle(Palette.control) }
+      }
     }
+    .accessibilityAddTraits(on ? .isSelected : [])
   }
 }
 

@@ -39,6 +39,19 @@ extension HostClient {
     return try await call("tasks.retry", .object(params))
   }
 
+  /// Continues a task paused at its limit, with more rounds or minutes and a note for its agents.
+  public func extendCircuitBreaker(taskId: String, by recovery: TaskRecovery, note: String?) async throws -> TaskView {
+    var params: JSONObject = ["taskId": .string(taskId)]
+    if case .extendRounds(let rounds) = recovery { params["addRounds"] = .int(rounds) }
+    if case .extendMinutes(let minutes) = recovery { params["addDurationMinutes"] = .int(minutes) }
+    if let note { params["note"] = .string(note) }
+    return try await call("tasks.extendCircuitBreaker", .object(params))
+  }
+
+  public func extendSendBackLimit(taskId: String, stepId: String) async throws -> TaskView {
+    try await call("tasks.extendSendBackLimit", ["taskId": .string(taskId), "stepId": .string(stepId)])
+  }
+
   public func cancelTask(_ taskId: String) async throws -> TaskView {
     try await call("tasks.cancel", ["taskId": .string(taskId)])
   }
@@ -46,6 +59,21 @@ extension HostClient {
   /// A task that is not running, with its steps' sessions.
   public func deleteTask(_ taskId: String) async throws {
     try await send("tasks.delete", ["taskId": .string(taskId)])
+  }
+
+  /// What removing a worktree an ended task left on disk would lose.
+  public func inspectTaskWorktree(taskId: String, lane: String) async throws -> WorktreeInspection {
+    try await call("tasks.inspectWorktree", ["taskId": .string(taskId), "lane": .string(lane)])
+  }
+
+  /// Removes a worktree an ended task left on disk; refused with `conflict` when it changed since
+  /// `inspected` was read.
+  public func removeTaskWorktree(taskId: String, lane: String, inspected: WorktreeInspection) async throws
+    -> TaskWorktreeRemoved
+  {
+    try await call(
+      "tasks.removeWorktree",
+      ["taskId": .string(taskId), "lane": .string(lane), "expected": inspected.expected])
   }
 
   /// Adds to the task for the step that works and the ones after it; the flow does not move.
@@ -64,14 +92,19 @@ extension HostClient {
   }
 
   /// The changes given, applied together; the others stay as they are.
+  /// `pinScope` is sent only together with `pinned == true` and `sidebarPins == true`.
   public func updateTask(
-    _ taskId: String, title: String? = nil, pinned: Bool? = nil, archived: Bool? = nil, unread: Bool? = nil
+    _ taskId: String,
+    title: String? = nil,
+    pinned: Bool? = nil,
+    pinScope: PinScope? = nil,
+    archived: Bool? = nil,
+    unread: Bool? = nil,
+    sidebarPins: Bool = false
   ) async throws -> TaskView {
-    var params: JSONObject = ["taskId": .string(taskId)]
-    if let title { params["title"] = .string(title) }
-    if let pinned { params["pinned"] = .bool(pinned) }
-    if let archived { params["archived"] = .bool(archived) }
-    if let unread { params["unread"] = .bool(unread) }
+    let params = try PinWireParams.taskUpdatePin(
+      taskId: taskId, title: title, pinned: pinned, pinScope: pinScope, archived: archived, unread: unread,
+      sidebarPins: sidebarPins)
     return try await call("tasks.update", .object(params))
   }
 

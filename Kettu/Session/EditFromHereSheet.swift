@@ -1,14 +1,13 @@
 import KettuKit
 import SwiftUI
 
-/// Confirmation sheet for Edit from here showing the turns that leave the conversation, any
+/// Edit from here asks first, showing the turns that leave the conversation, any
 /// running work that will stop, whether disk file changes stay untouched or revert (for drivers
 /// advertising `rewindFiles`), and live prompt cache retention or expiry impact.
 struct EditFromHereSheet: View {
   let model: SessionModel
   let facts: EditFromFacts
-  @Environment(\.dismiss) private var dismiss
-  @State private var height: CGFloat = 0
+  @Environment(\.putAway) private var putAway
 
   private var cacheExpiry: CacheExpiry? {
     PromptCacheSnapshot.resolve(
@@ -19,7 +18,7 @@ struct EditFromHereSheet: View {
   }
 
   var body: some View {
-    PromptCacheClock(expiry: cacheExpiry) { nowMs in
+    PromptCacheClock(expiry: cacheExpiry, clock: model.host.clock) { nowMs in
       VStack(alignment: .leading, spacing: 14) {
         Text("Edit from here?")
           .font(.title3.weight(.semibold))
@@ -37,14 +36,14 @@ struct EditFromHereSheet: View {
         }
         VStack(spacing: 10) {
           Button {
-            dismiss()
+            putAway()
             model.editFromMessage(facts.entryId)
           } label: {
             Text(LocalizedStringResource("Edit from here: confirm", defaultValue: "Edit"))
           }
           .buttonStyle(.primary(.large, fill: true))
           Button {
-            dismiss()
+            putAway()
           } label: {
             Text("Cancel")
           }
@@ -53,17 +52,9 @@ struct EditFromHereSheet: View {
         .padding(.top, 4)
       }
       .padding(.horizontal, 24)
-      .padding(.bottom, 8)
-      .onGeometryChange(for: CGFloat.self) {
-        GeometrySafety.nonNegativeFinite($0.size.height)
-      } action: { measured in
-        guard measured > 0, GeometrySafety.valueChangedMeaningfully(from: height, to: measured) else { return }
-        height = measured
-      }
+      .padding(.bottom, 12)
     }
-    .presentationDetents([.height(GeometrySafety.detentHeight(height, minimum: 260, fallback: 260))])
-    .presentationDragIndicator(.visible)
-    .presentationBackground(Palette.card)
+    .drawerHeight(.fit, fill: Palette.card)
   }
 
   private var bodyText: Text {
@@ -126,7 +117,7 @@ struct EditFromHereSheet: View {
           fact(
             .timer,
             warn: true,
-            Text("Prompt cache expired · \(UsageFormat.count(kept)) tokens sent again")
+            Text("Prompt cache expired · \(UsageFormat.tokens(kept)) tokens sent again")
           )
         } else {
           fact(.timer, warn: true, Text("Prompt cache expired"))

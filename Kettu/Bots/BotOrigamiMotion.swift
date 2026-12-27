@@ -22,10 +22,6 @@ struct BotOrigamiTransform: Equatable, Sendable {
 
   static let identity = BotOrigamiTransform()
 
-  var isIdentity: Bool {
-    txPct == 0 && tyPct == 0 && rotDeg == 0 && sx == 1 && sy == 1 && opacity == 1
-  }
-
   /// 将两个变换按顺序组合（静态姿态 + 循环动效）。
   func combined(with other: BotOrigamiTransform) -> BotOrigamiTransform {
     BotOrigamiTransform(

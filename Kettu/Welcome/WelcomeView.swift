@@ -75,6 +75,7 @@ struct WelcomeView: View {
         StartCornerButton(icon: .back, label: "Back", action: back)
           .padding(.leading, 16)
           .padding(.top, 2)
+          .kettuClearsWindowControls()
           .transition(.opacity)
       }
     }

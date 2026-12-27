@@ -15,8 +15,7 @@ struct MarketPublicPublisherPage: View {
   @State private var loading = false
   @State private var loadError: String?
   @State private var filter: DiscoverFilter = .all
-  @State private var sheet: MarketSheet?
-  @State private var nextSheet: MarketSheet?
+  @State private var open: MarketOpen?
 
   private var catalogEntries: [DiscoverEntry] {
     let needle = displayName.lowercased()
@@ -83,7 +82,7 @@ struct MarketPublicPublisherPage: View {
       } else {
         Section {
           ForEach(visibleEntries) { entry in
-            DiscoverEntryLink(model: model, entry: entry, hideKind: filter != .all, sheet: $sheet)
+            DiscoverEntryLink(model: model, entry: entry, hideKind: filter != .all, open: $open)
           }
         } header: {
           MarketGroupHeader(title: Text("Listings"), count: visibleEntries.count) { EmptyView() }
@@ -92,7 +91,7 @@ struct MarketPublicPublisherPage: View {
     }
     .deskForm()
     .contentMargins(.top, -10, for: .scrollContent)
-    .navigationTitle(Text(verbatim: ""))
+    .kettuNavigationTitle(Text(verbatim: ""))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if let shareURL = publicURL {
@@ -102,23 +101,8 @@ struct MarketPublicPublisherPage: View {
         }
       }
     }
-    .sheet(item: $sheet) {
-      if let next = nextSheet {
-        nextSheet = nil
-        sheet = next
-      }
-    } content: {
-      MarketSheetView(model: model, sheet: $0) { nextSheet = $0 }
-    }
-    .overlay(alignment: .bottom) {
-      if let toast = model.toast, sheet == nil {
-        MarketToastView(toast: toast) { model.toast = nil }
-          .padding(.bottom, 8)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
-          .id(toast.id)
-      }
-    }
-    .animation(.snappy, value: model.toast)
+    .modifier(MarketSheetPresenter(open: $open))
+    .marketToasts(quiet: open != nil)
     .task(id: handle ?? displayName) {
       await loadCloudListings()
     }
@@ -194,7 +178,7 @@ struct MarketPublicPublisherPage: View {
       HStack(spacing: 8) {
         ForEach(available, id: \.self) { kind in
           let count = kind == .all ? allEntries.count : allEntries.count { $0.filterKind == kind }
-          FilterChip(title: Text(verbatim: "\(kind.name) \(count)"), on: filter == kind, desk: true) {
+          FilterChip(title: Text(verbatim: "\(kind.name) \(count)"), on: filter == kind) {
             filter = kind
           }
         }

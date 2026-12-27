@@ -254,6 +254,8 @@ struct ComposerQueue: View {
           let showActions = isSingle || isFocused
           let showFoldedCount = !isSingle && !effectiveOpen && index == 0
 
+          let isPendingConfirmation = item.isOptimisticPending
+
           QueueStackCard(
             number: index + 1,
             item: item,
@@ -264,8 +266,10 @@ struct ComposerQueue: View {
             isFocused: isFocused,
             showActions: showActions,
             showFoldedCount: showFoldedCount,
-            canSendNow: running && item.isSendable,
+            canSendNow: running && (item.isSendable || (isPendingConfirmation && !item.content.isEmpty)),
+            isPendingConfirmation: isPendingConfirmation,
             sendingNow: model.isSendingQueuedNow,
+            editingQueued: model.isEditingQueued || model.rewinding || model.puttingBack,
             onTap: {
               if !effectiveOpen && !isSingle {
                 expandStack()
@@ -408,7 +412,9 @@ private struct QueueStackCard: View {
   let showActions: Bool
   let showFoldedCount: Bool
   let canSendNow: Bool
+  let isPendingConfirmation: Bool
   let sendingNow: Bool
+  let editingQueued: Bool
   let onTap: () -> Void
   let sendNow: () -> Void
   let edit: () -> Void
@@ -517,10 +523,10 @@ private struct QueueStackCard: View {
       } else if showActions {
         HStack(spacing: 2) {
           if canSendNow {
-            action(.send, label: "Send now", primary: true, disabled: sendingNow, run: sendNow)
+            action(.send, label: "Send now", primary: true, disabled: sendingNow || isPendingConfirmation, run: sendNow)
           }
-          action(.edit, label: "Edit", run: edit)
-          action(.close, label: "Remove", run: remove)
+          action(.edit, label: "Edit", disabled: editingQueued || isPendingConfirmation, run: edit)
+          action(.close, label: "Remove", disabled: isPendingConfirmation, run: remove)
         }
       }
     }
@@ -546,13 +552,13 @@ private struct QueueStackCard: View {
     .simultaneousGesture(
       DragGesture(minimumDistance: 16)
         .onChanged { drag in
-          guard showActions || !showFoldedCount else { return }
+          guard !isPendingConfirmation, showActions || !showFoldedCount else { return }
           if abs(drag.translation.width) > abs(drag.translation.height) * 1.3 {
             dragX = min(0, drag.translation.width)
           }
         }
         .onEnded { drag in
-          guard showActions || !showFoldedCount else { return }
+          guard !isPendingConfirmation, showActions || !showFoldedCount else { return }
           let isHorizontal = abs(drag.translation.width) > abs(drag.translation.height) * 1.3
           if isHorizontal && drag.translation.width < -90 {
             withAnimation(.easeOut(duration: 0.18)) { dragX = -400 }
@@ -564,7 +570,10 @@ private struct QueueStackCard: View {
     )
     .accessibilityElement(children: showFoldedCount ? .combine : .contain)
     .accessibilityHint(showFoldedCount ? Text("Expands the queued messages") : Text(verbatim: ""))
-    .accessibilityAction(named: "Remove", remove)
+    .accessibilityAction(named: "Remove") {
+      guard !isPendingConfirmation else { return }
+      remove()
+    }
   }
 
   private func action(
@@ -590,20 +599,49 @@ private struct QueueStackCard: View {
 }
 
 /// Messages written while the computer is being reached again, each removable; they go in order
-/// once it is back.
+/// once it is back, one for another agent between turns.
 struct HeldMessages: View {
   let model: SessionModel
+
+  private func goes(_ message: HeldMessage) -> String {
+    guard let agent = message.switchTo.map({ model.host.agentName($0.agentId) }) else {
+      return String(localized: "Sends when it is back")
+    }
+    return model.host.state.isConnected
+      ? String(localized: "Goes to \(agent) after this turn")
+      : String(localized: "Goes to \(agent) when it is back")
+  }
 
   var body: some View {
     ComposerTab {
       VStack(alignment: .leading, spacing: 4) {
+        ForEach(model.unconfirmed, id: \.pending?.requestId) { message in
+          HStack(spacing: 8) {
+            Image(icon: .clock).font(Typography.icon(14)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+              Text(verbatim: message.text.isEmpty ? (message.comments.first?.note ?? "") : message.text)
+                .font(.system(size: 14.5)).foregroundStyle(Palette.ink).lineLimit(1)
+              (model.host.state.isConnected ? Text("Checking whether it arrived") : Text("Checks when it is back"))
+                .font(.caption).foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 4)
+            Button {
+              withAnimation(.easeOut(duration: 0.18)) { model.putBackUnconfirmed(message) }
+            } label: {
+              Image(icon: .undo).font(Typography.icon(14)).foregroundStyle(Palette.ink3)
+                .frame(width: 30, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Put back in the message box")
+          }
+        }
         ForEach(model.held) { message in
           HStack(spacing: 8) {
             Image(icon: .clock).font(Typography.icon(14)).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
               Text(verbatim: message.text.isEmpty ? (message.comments.first?.note ?? "") : message.text)
                 .font(.system(size: 14.5)).foregroundStyle(Palette.ink).lineLimit(1)
-              Text("Sends when it is back").font(.caption).foregroundStyle(.tertiary)
+              Text(goes(message)).font(.caption).foregroundStyle(.tertiary)
             }
             Spacer(minLength: 4)
             Button {

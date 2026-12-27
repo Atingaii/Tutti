@@ -9,115 +9,103 @@ enum RequestBarPlace {
   }
 }
 
-/// What the request bar says: one request's session and what it wants, or the sources' marks
-/// stacked with how many wait and their names. A request from another computer than the one the
-/// tabs show names it.
+/// What the request bar says: whose requests wait, how many and their names; in the tab bar's row,
+/// the count alone. With nothing waiting it says what agents posted to look at.
 struct RequestBarLabel: View {
   let items: [NeedItem]
   /// Squeezed into the tab bar's row once the tab bar is minimized.
   var inline = false
   @Environment(AppModel.self) private var app
+  @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
-    HStack(spacing: inline ? 9 : 12) {
-      marks
-      VStack(alignment: .leading, spacing: inline ? 0 : 1) {
-        title
-          .font(inline ? Typography.scaled(14.5, .medium, relativeTo: .subheadline) : Typography.rowTitle)
-          .foregroundStyle(Palette.ink)
-          .lineLimit(1)
-        second
-          .font(Typography.scaled(inline ? 12.5 : 14.5, relativeTo: .subheadline))
-          .lineLimit(1)
+    HStack(spacing: 10) {
+      if items.isEmpty {
+        Image(icon: .overview).font(Typography.icon(17)).foregroundStyle(Palette.ink2)
+      } else {
+        HStack(spacing: -7) {
+          ForEach(faces) { item in
+            NeedMark(item: item, bot: item.bot(in: app), size: 17, bare: true)
+              .frame(width: 25, height: 25)
+              .background(Palette.card, in: Circle())
+              .overlay(Circle().strokeBorder(Palette.line, lineWidth: 0.5))
+          }
+        }
       }
+      VStack(alignment: .leading, spacing: 0) {
+        Group {
+          if items.isEmpty {
+            Text("\(posted.count) to look at").foregroundStyle(Palette.ink)
+          } else {
+            Text("\(items.count) need you").foregroundStyle(Palette.att)
+          }
+        }
+        .font(Typography.scaled(15, .semibold, relativeTo: .subheadline))
+        // The bar's height is the system's, so the largest text sizes keep the count alone.
+        if !inline, !type.isAccessibilitySize {
+          second.font(Typography.scaled(12, relativeTo: .caption)).foregroundStyle(Palette.ink3)
+        }
+      }
+      .lineLimit(1)
       .frame(maxWidth: .infinity, alignment: .leading)
       if !inline {
-        Image(icon: .chevronUp).font(Typography.icon(15)).foregroundStyle(Palette.ink3)
+        Image(icon: items.isEmpty ? .chevronRight : .chevronUp).font(Typography.icon(13)).foregroundStyle(Palette.faint)
       }
     }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(label)
-    .accessibilityHint(Text("Shows the requests"))
+    .accessibilityElement(children: .combine)
+    .accessibilityHint(items.isEmpty ? Text("Shows what agents posted") : Text("Shows the requests"))
   }
 
-  private var markSize: CGFloat { inline ? 26 : 30 }
-
-  @ViewBuilder private var marks: some View {
-    if let item = items.first, items.count == 1 {
-      NeedMark(item: item, bot: item.bot(in: app), size: markSize)
-        .overlay(alignment: .topTrailing) { AskDot(size: inline ? 7 : 9).offset(x: 3, y: -3) }
-    } else {
-      HStack(spacing: -markSize / 3) {
-        ForEach(items.prefix(3)) { item in
-          NeedMark(item: item, bot: item.bot(in: app), size: markSize)
-        }
-      }
-    }
+  /// Up to three of those who ask, each once.
+  private var faces: [NeedItem] {
+    var seen: Set<String> = []
+    return Array(
+      items.filter { item in
+        seen.insert(item.bot(in: app)?.ref.botId ?? item.agentIds.first ?? item.id).inserted
+      }.prefix(3))
   }
 
-  private var title: Text {
-    if let item = items.first, items.count == 1 { return Text(verbatim: item.name(in: app)) }
-    return Text("\(items.count) need you")
-  }
+  private var posted: [ScopedAgentInboxItem] { app.agentInbox.openMessages().filter(\.item.unread) }
 
-  @ViewBuilder private var second: some View {
-    let asks = app.requests.asks
-    if let item = items.first, items.count == 1 {
-      let mono: CGFloat = inline ? 12 : 13
-      if let other = elsewhere(item) {
-        HStack(spacing: 4) {
-          HostIcon(other.info, size: inline ? 10 : 11.5, relativeTo: .subheadline).fixedSize()
-          Text("\(Text(verbatim: other.displayName)) · \(item.line(asks, view: app.requests.view(item), mono: mono))")
-        }
-        .foregroundStyle(Palette.ink2)
-      } else {
-        HStack(spacing: 6) {
-          Image(icon: item.icon(asks)).font(Typography.icon(inline ? 12.5 : 14.5)).foregroundStyle(Palette.attDot)
-          item.line(asks, view: app.requests.view(item), mono: mono).foregroundStyle(Palette.ink2)
-        }
-      }
-    } else {
-      Text(verbatim: items.map { $0.name(in: app) }.joined(separator: " · ")).foregroundStyle(Palette.ink2)
-    }
-  }
-
-  /// The computer a request comes from, while the tabs show only another one.
-  private func elsewhere(_ item: NeedItem) -> HostModel? {
-    guard let shown = app.hostFilter, shown != item.host.id else { return nil }
-    return item.host
-  }
-
-  private var label: Text {
+  private var second: Text {
+    if items.isEmpty { return Text(verbatim: posted.map(\.item.title).joined(separator: ", ")) }
     if let item = items.first, items.count == 1 {
       return Text(
-        "\(Text(verbatim: item.name(in: app))) · \(item.line(app.requests.asks, view: app.requests.view(item)))")
+        "\(Text(verbatim: item.name(in: app))) · \(item.line(app.requests.asks, view: app.requests.view(item), mono: 11.5))"
+      )
     }
-    return Text(
-      "\(Text("\(items.count) need you")) · \(Text(verbatim: items.map { $0.name(in: app) }.joined(separator: ", ")))"
-    )
+    return Text(verbatim: items.map { $0.name(in: app) }.joined(separator: ", "))
   }
 }
 
-/// The request bar on glass, ringed in the fox orange like the session's dock; a tap opens the
-/// sheet that answers them.
+extension AppModel {
+  /// Whether the bar shows: something waits, or agents posted what nobody looked at yet.
+  fileprivate var barShows: Bool {
+    requests.digest(in: self).any || agentInbox.unreadOpenMessagesCount > 0
+  }
+
+  fileprivate func openBar(_ items: [NeedItem]) {
+    if items.isEmpty { open(.overview) } else { openNeeds() }
+  }
+}
+
+/// The request bar on glass; a tap opens the drawer that answers them.
 struct RequestBarButton: View {
-  let items: [NeedItem]
   @Environment(AppModel.self) private var app
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+    let items = app.requests.standing(in: app)
+    let shape = Capsule()
     Button {
-      app.requests.openSheet()
+      app.openBar(items)
     } label: {
       RequestBarLabel(items: items)
-        .padding(.leading, 12)
-        .padding(.trailing, 18)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 50)
         .contentShape(shape)
     }
     .buttonStyle(.plain)
     .kettuGlass(in: shape, interactive: true, fallback: .tray)
-    .overlay { shape.strokeBorder(Palette.attRing, lineWidth: 1).allowsHitTesting(false) }
   }
 }
 
@@ -128,25 +116,20 @@ private struct RequestBarInset: ViewModifier {
   @Environment(AppModel.self) private var app
 
   func body(content: Content) -> some View {
-    let items = on ? app.requests.items(in: app) : []
+    let shown = on && app.barShows
     content
       .safeAreaInset(edge: .bottom, spacing: 0) {
         VStack(spacing: 0) {
-          if !items.isEmpty {
-            RequestBarButton(items: items)
+          if shown {
+            RequestBarButton()
               .frame(maxWidth: 560)
               .padding(.horizontal, 8)
               .padding(.bottom, 8)
               .frame(maxWidth: .infinity)
               .transition(.move(edge: .bottom).combined(with: .opacity))
-              .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-              } action: {
-                app.requests.room($0)
-              }
           }
         }
-        .animation(.snappy, value: items.isEmpty)
+        .animation(.snappy, value: shown)
       }
       .ignoresSafeArea(.keyboard, edges: .bottom)
   }
@@ -154,6 +137,7 @@ private struct RequestBarInset: ViewModifier {
 
 /// The request bar in the tab bar's accessory, on every tab root while something waits.
 private struct RequestBarAccessory: ViewModifier {
+  let on: Bool
   @Environment(AppModel.self) private var app
 
   func body(content: Content) -> some View {
@@ -161,7 +145,7 @@ private struct RequestBarAccessory: ViewModifier {
       // Because `NavigationStack` wraps `TabView`, pushed screens already cover the tab bar and
       // its accessory. Keeping the accessory enabled while requests wait lets it slide back with
       // the Tab Dock from frame 0 during interactive swipe-back instead of snapping in on release.
-      let shown = !app.requests.items(in: app).isEmpty
+      let shown = on && app.barShows
       content.tabViewBottomAccessory(isEnabled: shown) { AccessoryRequestBar() }
     } else {
       content
@@ -176,38 +160,17 @@ private struct AccessoryRequestBar: View {
   @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
   var body: some View {
-    let items = app.requests.items(in: app)
+    let items = app.requests.standing(in: app)
     let inline = placement == .inline
     Button {
-      app.requests.openSheet()
+      app.openBar(items)
     } label: {
-      Group {
-        if !items.isEmpty { RequestBarLabel(items: items, inline: inline) }
-      }
-      .padding(.leading, inline ? 8 : 12)
-      .padding(.trailing, inline ? 12 : 18)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-      .contentShape(Rectangle())
+      RequestBarLabel(items: items, inline: inline)
+        .padding(.horizontal, inline ? 10 : 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .overlay { Capsule(style: .continuous).strokeBorder(Palette.attRing, lineWidth: 1).allowsHitTesting(false) }
-    // Minimized, the bar sits in the tab bar's row and leaves nothing above it to make room for.
-    .onGeometryChange(for: CGFloat.self) {
-      $0.size.height
-    } action: {
-      app.requests.room(placement == .inline ? 0 : $0 + 8)
-    }
-  }
-}
-
-/// Lifts what sits at the bottom of the window, such as a toast, over the request bar while the
-/// bar shows.
-private struct AboveRequestBar: ViewModifier {
-  @Environment(AppModel.self) private var app
-
-  func body(content: Content) -> some View {
-    let shown = app.tabRootInFront && !app.requests.items(in: app).isEmpty
-    content.padding(.bottom, shown ? app.requests.barHeight : 0)
   }
 }
 
@@ -218,12 +181,7 @@ extension View {
   }
 
   /// The request bar in this tab view's bottom accessory, where the system has one that turns off.
-  func requestBarAccessory() -> some View {
-    modifier(RequestBarAccessory())
-  }
-
-  /// Keeps this, at the bottom of the window, above the request bar while the bar shows.
-  func aboveRequestBar() -> some View {
-    modifier(AboveRequestBar())
+  func requestBarAccessory(_ on: Bool = true) -> some View {
+    modifier(RequestBarAccessory(on: on))
   }
 }

@@ -7,6 +7,7 @@ import SwiftUI
 struct SettingsChangeLine: View {
   let entry: SettingsChangeEntry
   let model: SessionModel
+  @Environment(\.openInPlace) private var openInPlace
   @State private var open = false
   @State private var undoing = false
 
@@ -18,7 +19,7 @@ struct SettingsChangeLine: View {
           .accessibilityHidden(true)
         if entry.items.count > 1 {
           Button {
-            withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+            openInPlace { open.toggle() }
           } label: {
             HStack(spacing: 7) {
               words.lineLimit(1)

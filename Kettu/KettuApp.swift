@@ -8,14 +8,25 @@ struct KettuApp: App {
   @State private var themeStore = ThemeStore.shared
   @AppStorage("appearance") private var appearance = Appearance.system
   @AppStorage(TextSizeChoice.key) private var textSize = TextSizeChoice.followsIOS
+  @AppStorage(TextSizeChoice.replyKey) private var replyTextSize = TextSizeChoice.followsInterface
+  @AppStorage(TextSizeChoice.codeKey) private var codeTextSize = TextSizeChoice.followsInterface
   /// The text size the interface was last drawn at; a new one draws every page again, its stacks
   /// kept, since type is measured when a page is drawn.
   @State private var drawnTextSize: Int
 
   init() {
     Typography.registerFonts()
+    ProjectIconImageCache.registerSvgRasterizer { svg in
+      await BlockRenderer.shared.renderSvg(svg)?.image
+    }
     let textSize = UserDefaults.standard.object(forKey: TextSizeChoice.key) as? Int ?? TextSizeChoice.followsIOS
+    let replyTextSize =
+      UserDefaults.standard.object(forKey: TextSizeChoice.replyKey) as? Int ?? TextSizeChoice.followsInterface
+    let codeTextSize =
+      UserDefaults.standard.object(forKey: TextSizeChoice.codeKey) as? Int ?? TextSizeChoice.followsInterface
     Typography.sizeTraits = TextSizeChoice.traits(textSize)
+    Typography.replySizeTraits = TextSizeChoice.traits(replyTextSize)
+    Typography.codeSizeTraits = TextSizeChoice.traits(codeTextSize)
     _drawnTextSize = State(initialValue: textSize)
   }
 
@@ -38,6 +49,8 @@ struct KettuApp: App {
             .environment(themeStore)
             .preferredColorScheme(themeStore.effectiveColorScheme(for: appearance))
             .onAppear { themeStore.syncWindowScenes() }
+        } else if CardGallery.isOn {
+          CardGallery()
         } else if UserDefaults.standard.bool(forKey: "KettuGallery") {
           KitGallery()
             .environment(themeStore)
@@ -67,6 +80,8 @@ struct KettuApp: App {
       .id(drawnTextSize)
       .onAppear {
         TextSizeChoice.apply(textSize)
+        TextSizeChoice.applyReply(replyTextSize)
+        TextSizeChoice.applyCode(codeTextSize)
         themeStore.syncWindowScenes()
       }
       .onChange(of: themeStore.generation) { _, _ in
@@ -75,6 +90,12 @@ struct KettuApp: App {
       .onChange(of: textSize) { _, next in
         TextSizeChoice.apply(next)
         drawnTextSize = next
+      }
+      .onChange(of: replyTextSize) { _, next in
+        TextSizeChoice.applyReply(next)
+      }
+      .onChange(of: codeTextSize) { _, next in
+        TextSizeChoice.applyCode(next)
       }
       .task(id: onlineHostId) {
         if let host = themeStore.targetHost(in: app) {

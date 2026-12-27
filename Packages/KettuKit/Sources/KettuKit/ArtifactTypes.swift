@@ -48,14 +48,14 @@ public struct ArtifactSummary: Codable, Hashable, Sendable, Identifiable {
     id = try c.decode(String.self, forKey: .id)
     title = try c.decode(String.self, forKey: .title)
     project = try c.decode(String.self, forKey: .project)
-    scratch = try c.decode(Bool.self, forKey: .scratch)
-    sessionId = try c.decode(String.self, forKey: .sessionId)
+    scratch = try c.decodeIfPresent(Bool.self, forKey: .scratch) ?? false
+    sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
     version = try c.decode(Int.self, forKey: .version)
-    pages = try c.decode(Int.self, forKey: .pages)
-    size = try c.decode(Int.self, forKey: .size)
-    updatedAt = try c.decode(Double.self, forKey: .updatedAt)
+    pages = try c.decodeIfPresent(Int.self, forKey: .pages) ?? 1
+    size = try c.decodeIfPresent(Int.self, forKey: .size) ?? 0
+    updatedAt = try c.decodeIfPresent(Double.self, forKey: .updatedAt) ?? 0
     deletedAt = try c.decodeIfPresent(Double.self, forKey: .deletedAt)
-    editing = try c.decode([String].self, forKey: .editing)
+    editing = try c.decodeIfPresent([String].self, forKey: .editing) ?? []
     // Older hosts leave both out.
     canvas = try c.decodeIfPresent(Bool.self, forKey: .canvas) ?? false
     type = try c.decodeIfPresent(String.self, forKey: .type)
@@ -102,6 +102,18 @@ public struct ArtifactSession: Codable, Hashable, Sendable {
     self.doing = doing
     self.focus = focus
   }
+
+  private enum CodingKeys: String, CodingKey {
+    case sessionId, editing, doing, focus
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    sessionId = try c.decode(String.self, forKey: .sessionId)
+    editing = try c.decodeIfPresent(Bool.self, forKey: .editing) ?? false
+    doing = try c.decodeIfPresent(String.self, forKey: .doing)
+    focus = try c.decodeIfPresent(Focus.self, forKey: .focus)
+  }
 }
 
 public struct VersionSummary: Codable, Hashable, Sendable, Identifiable {
@@ -113,6 +125,27 @@ public struct VersionSummary: Codable, Hashable, Sendable, Identifiable {
   public var size: Int
 
   public var id: Int { version }
+
+  public init(version: Int, createdAt: Double = 0, author: String? = nil, note: String? = nil, size: Int = 0) {
+    self.version = version
+    self.createdAt = createdAt
+    self.author = author
+    self.note = note
+    self.size = size
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case version, createdAt, author, note, size
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    version = try c.decode(Int.self, forKey: .version)
+    createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
+    author = try c.decodeIfPresent(String.self, forKey: .author)
+    note = try c.decodeIfPresent(String.self, forKey: .note)
+    size = try c.decodeIfPresent(Int.self, forKey: .size) ?? 0
+  }
 }
 
 public struct ArtifactContent: Codable, Hashable, Sendable {
@@ -138,7 +171,7 @@ public struct ArtifactContent: Codable, Hashable, Sendable {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     title = try c.decode(String.self, forKey: .title)
     version = try c.decode(Int.self, forKey: .version)
-    html = try c.decode(String.self, forKey: .html)
+    html = try c.decodeIfPresent(String.self, forKey: .html) ?? ""
     files = try c.decodeIfPresent([ArtifactFileInfo].self, forKey: .files) ?? []
     type = try c.decodeIfPresent(ArtifactTypeInfo.self, forKey: .type)
   }
@@ -150,6 +183,14 @@ public struct ArtifactContent: Codable, Hashable, Sendable {
 
   /// A canvas document is its entry, whatever its page count.
   public var isCanvasDocument: Bool { files.contains { $0.path == ArtifactPaths.canvas } }
+
+  /// Whether this app has no way to show the version: it is of a type, or a format of one, the app
+  /// has no viewer for. A host names no type to an app older than the type, so a version without
+  /// one is a page only when it holds an entry page.
+  public var isUnknown: Bool {
+    if let type { return ArtifactTypeName(rawValue: type.name)?.format != type.format }
+    return !isCanvasDocument && !has(ArtifactPaths.entry)
+  }
 }
 
 /// A file of a version: its path, its size in bytes and the type it is served with.
@@ -270,6 +311,15 @@ public enum Artifacts {
       ?? html.range(of: #"^\s*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive])?.upperBound
       ?? html.startIndex
     return String(html[..<at]) + markup + String(html[at...])
+  }
+
+  /// `withHeadStart` for a page nothing else guards, such as a delivered file: the markup goes
+  /// before every tag the page brings, whatever it opens with, after a leading doctype so the page
+  /// keeps its mode.
+  public static func withLeadingHeadStart(_ html: String, _ markup: String) -> String {
+    let page = html.unicodeScalars.first == "\u{FEFF}" ? String(html.unicodeScalars.dropFirst()) : html
+    let at = SafeTextParsers.htmlDoctypeEndIndex(in: page)
+    return String(page[..<at]) + markup + String(page[at...])
   }
 
   /// The HTML with markup at the start of its head, before anything that loads, such as a policy.

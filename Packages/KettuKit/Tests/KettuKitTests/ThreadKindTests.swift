@@ -185,3 +185,58 @@ private let warned: JSONValue = [
     #expect(try JSONValue(encoding: content) == .array(refs))
   }
 }
+
+@Suite struct ExtensionChangeEntries {
+  private func read(_ fields: [String: JSONValue]) -> ExtensionChangeEntry? {
+    var json: JSONObject = [
+      "kind": "extension_change", "id": "e:9", "action": "install", "install": nil, "items": [], "restore": nil,
+      "expiresAt": 1_700_000_600_000, "outcome": nil, "after": nil,
+    ]
+    for (key, value) in fields { json[key] = value }
+    if case .extensionChange(let change) = ThreadEntry(json: json) { return change }
+    return nil
+  }
+
+  private let plugin: JSONValue = [
+    "kind": "plugin", "installedId": nil, "listingId": "l1", "name": "formatter", "title": "Formatter",
+    "publisher": "kettu-labs", "trust": "official", "sourceKind": "github", "sourceLabel": "github.com/a/b",
+    "risk": "high", "runtimeTier": 3, "counts": ["skills": 2],
+    "servers": [["name": "fmt", "type": "stdio", "runs": "npx fmt"]],
+    "permissions": [["permission": "sessions.content", "risk": "high"]], "hasHooks": true,
+  ]
+
+  @Test func readsAnInstallWaitingForTheUser() throws {
+    let change = try #require(read(["install": plugin]))
+    let install = try #require(change.install)
+    #expect(change.outcome == nil && !change.canUndo)
+    #expect(install.kind == .plugin && install.trust == .official && install.unreviewed)
+    #expect(install.runtimeTier == 3 && install.counts?.skills == 2 && install.hasHooks)
+    #expect(install.servers.first?.runs == "npx fmt")
+    #expect(install.permissions == ["sessions.content"])
+  }
+
+  @Test func readsSwitchesAndEachOutcome() throws {
+    let items: JSONValue = [
+      ["kind": "skill", "id": "s1", "title": "Notes", "field": "enabled", "from": true, "to": false],
+      ["kind": "theme", "id": "t1", "title": "Dusk", "field": "theme", "from": "Kettu", "to": "Dusk"],
+    ]
+    func done(_ outcome: JSONValue, restore: JSONValue = [["kind": "theme_active", "from": "a", "to": "b"]])
+      -> ExtensionChangeEntry?
+    {
+      read(["action": "switch", "items": items, "restore": restore, "outcome": outcome])
+    }
+    let change = try #require(done(["kind": "done"]))
+    #expect(change.items[0].to == .on(false) && change.items[1].to == .word("Dusk"))
+    #expect(change.canUndo)
+    #expect(done(["kind": "done", "undone": true])?.canUndo == false)
+    #expect(done(["kind": "done", "stale": true])?.canUndo == false)
+    #expect(done(["kind": "done"], restore: nil)?.canUndo == false)
+    #expect(done(["kind": "failed", "message": "No"])?.outcome == .failed(message: "No"))
+    #expect(done(["kind": "expired"])?.outcome == .expired)
+  }
+
+  @Test func leavesWhatItCannotReadToTheHostOnlyCard() {
+    #expect(read(["install": plugin, "outcome": ["kind": "later"]]) == nil)
+    #expect(read([:]) == nil)
+  }
+}

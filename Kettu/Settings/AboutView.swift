@@ -8,7 +8,7 @@ struct AboutView: View {
   @AppStorage("appearance") private var appearance = Appearance.system
   @State private var copiedDiagnostics = false
 
-  static let sourceURL = URL(string: "https://github.com/KettuAI/Tutti")!
+  static let sourceURL = URL(string: "https://github.com/Atingaii/Tutti")!
 
   static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
   static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "" }
@@ -19,49 +19,39 @@ struct AboutView: View {
   var body: some View {
     Form {
       Section {
-        VStack(spacing: 0) {
-          FoxMark(size: 112)
-          Text("Kettu for \(UIDevice.current.model)")
-            .font(Typography.scaled(21, .semibold, relativeTo: .title3))
-            .tracking(-0.4)
-            .padding(.top, 8)
-          Text("Version \(Self.versionAndBuild)")
-            .font(Typography.scaled(14.5, relativeTo: .subheadline))
-            .foregroundStyle(Palette.ink3)
-            .padding(.top, 1)
-        }
-        .padding(.top, 12)
-        .padding(.bottom, 14)
+        YouHead(
+          name: Text("Tutti for \(UIDevice.current.model)"), line: Text("Version \(Self.versionAndBuild)")
+        ) { FoxMark(size: 96) }
         .formBareRow()
-        .accessibilityElement(children: .combine)
       }
 
       Section {
-        OutLink(title: Text("Website"), icon: .globe, value: Text(verbatim: "tutti.sparkon.cn"), url: app.account.websiteURL)
-        HStack(spacing: 10) {
-          Link(destination: Self.sourceURL) {
-            HStack {
-              TwoLineLabel(title: Text(verbatim: "GitHub"), note: Text(verbatim: "KettuAI/Tutti"), icon: .github)
-              Spacer(minLength: 4)
-            }
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          StarButton(small: true)
-          Link(destination: Self.sourceURL) {
-            Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
-          }
-          .buttonStyle(.plain)
-          .accessibilityHidden(true)
+        Link(destination: app.account.websiteURL) {
+          SetRow(Text("Website"), lead: .icon(.globe)) { out(Text(verbatim: "tutti.sparkon.cn")) }
         }
-        .foregroundStyle(Palette.ink)
-        OutLink(title: Text("Privacy"), icon: .shield, url: app.account.privacyURL)
-        NavigationLink(value: AppRoute.you(.acknowledgements)) {
-          Label("Acknowledgements", image: .doc)
+        SetRow(
+          Text(verbatim: "GitHub"), note: Text(verbatim: "Atingaii/Tutti"), lead: .icon(.github)
+        ) {
+          HStack(spacing: 10) {
+            StarButton(small: true)
+            Link(destination: Self.sourceURL) {
+              Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(-10)
+            .accessibilityLabel("Open the repository")
+          }
+        }
+        Link(destination: app.account.privacyURL) {
+          SetRow(Text("Privacy"), lead: .icon(.shield)) { out(nil) }
+        }
+        SetLink(.you(.acknowledgements)) {
+          SetRow(Text("Acknowledgements"), lead: .icon(.doc)) {}
         }
       } footer: {
         FormFootnoteMark {
-          Text("\(app.star.viaText(app)) The row opens the repository.")
+          app.star.viaText(app)
         }
       }
 
@@ -99,8 +89,16 @@ struct AboutView: View {
         }
       }
     }
-    .formPage(Text("About"))
+    .formPage(Text("About Tutti"))
     .task(id: app.hosts.filter(\.state.isConnected).map(\.id)) { await app.star.refresh(app) }
+  }
+
+  /// Where a row leaves the app to.
+  private func out(_ place: Text?) -> some View {
+    HStack(spacing: 6) {
+      place
+      Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
+    }
   }
 
   private var diagnosticsText: String {
@@ -112,7 +110,7 @@ struct AboutView: View {
       } ?? appearance.name
     let themeLine = "\(ThemeStore.shared.activeThemeName), \(modeLabel)"
     let lines = [
-      "App         Kettu \(Self.versionAndBuild)",
+      "App         Tutti \(Self.versionAndBuild)",
       "System      \(UIDevice.current.canonicalPlatform)",
       "Device      \(UIDevice.current.model)",
       "Appearance  \(themeLine)",
@@ -139,18 +137,14 @@ struct AcknowledgementsView: View {
         license("JetBrains Mono", "OFL-1.1", "https://github.com/JetBrains/JetBrainsMono")
         license("Source Serif 4", "OFL-1.1", "https://github.com/adobe-fonts/source-serif")
         license("Simple Icons", "CC0-1.0", "https://simpleicons.org")
-        LabeledContent {
-          Text("Their owners'")
-        } label: {
-          Text("Agent marks")
-        }
+        SetRow(Text("Agent marks"), value: Text("Their owners'"))
       } header: {
         Text("Licenses")
       } footer: {
         FormFootnoteMark {
-          if let runs = hostVersions { Text("Your computers run Kettu \(runs).") }
+          if let runs = hostVersions { Text("Your computers run Tutti \(runs).") }
           Text("The agents' names and marks are trademarks of their owners.")
-          Text(verbatim: "© 2026 Tutti")
+          Text(verbatim: "© 2026 Kettu")
         }
       }
     }
@@ -167,7 +161,14 @@ struct AcknowledgementsView: View {
 
   @ViewBuilder private func license(_ name: String, _ kind: String, _ link: String) -> some View {
     if let url = URL(string: link) {
-      OutLink(title: Text(verbatim: name), value: Text(verbatim: kind), url: url)
+      Link(destination: url) {
+        SetRow(Text(verbatim: name)) {
+          HStack(spacing: 6) {
+            Text(verbatim: kind)
+            Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
+          }
+        }
+      }
     }
   }
 }

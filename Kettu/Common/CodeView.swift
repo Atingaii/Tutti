@@ -41,8 +41,18 @@ struct CodeView: View {
 
   @State private var flashing = true
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @AppStorage(TextSizeChoice.codeKey) private var codeTextSize = TextSizeChoice.followsInterface
+
+  private var codeTraits: UITraitCollection? { TextSizeChoice.effectiveTraits(codeTextSize) }
+  private var numFontUI: UIFont { Typography.codeMonoUI(11, like: .caption2, traits: codeTraits) }
+  private var codeFont: Font { Typography.codeMono(12.5, relativeTo: .footnote, traits: codeTraits) }
+
   /// A digit of the numbers' mono face is 0.6 of its size wide.
-  private var numbers: CGFloat { max(36, CGFloat(String(code.lines.count).count) * 11 * 0.6 + 14) }
+  private var numbers: CGFloat {
+    let _ = dynamicTypeSize
+    return max(36, CGFloat(String(code.lines.count).count) * numFontUI.pointSize * 0.6 + 14)
+  }
 
   var body: some View {
     ScrollViewReader { proxy in
@@ -55,8 +65,6 @@ struct CodeView: View {
         }
         .padding(.top, 6)
       }
-      // Lines scrolled under the bar would show through its title.
-      .kettuScrollEdgeHardTop()
       .task {
         guard let marked else { return }
         proxy.scrollTo(marked, anchor: .center)
@@ -79,17 +87,18 @@ struct CodeView: View {
   }
 
   private func row(_ index: Int) -> some View {
+    let _ = dynamicTypeSize
     let number = index + 1
     let isMarked = marked == number && flashing
     return HStack(alignment: .firstTextBaseline, spacing: 0) {
       Text(verbatim: "\(number)")
-        .font(.system(size: 11, design: .monospaced))
+        .font(Font(numFontUI))
         .foregroundStyle(isMarked ? AnyShapeStyle(Palette.control) : AnyShapeStyle(.tertiary))
         .fontWeight(isMarked ? .semibold : .regular)
         .frame(width: numbers, alignment: .trailing)
         .accessibilityHidden(true)
       Text(code.lines[index].characters.isEmpty ? AttributedString(" ") : code.lines[index])
-        .font(.system(size: 12.5, design: .monospaced))
+        .font(codeFont)
         .padding(.leading, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)

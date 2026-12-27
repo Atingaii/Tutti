@@ -10,6 +10,8 @@ import SwiftUI
 struct SwarmLanesView: View {
   let title: String
   let lanes: SwarmLanesResult
+  /// What each member runs, by its id.
+  let models: [String: RanModel]
   let spanMs: Double
   let availableWidth: CGFloat
   let focusMemberId: String?
@@ -37,6 +39,12 @@ struct SwarmLanesView: View {
       case .wide: 200
       }
     }
+  }
+
+  /// Room for the source before a model's name.
+  private var nameColumnWidth: CGFloat {
+    let named = layout != .compact && models.values.contains { $0.title.origin != nil }
+    return layout.nameColumnWidth + (named ? 58 : 0)
   }
 
   private var layout: ColumnLayout {
@@ -158,7 +166,7 @@ struct SwarmLanesView: View {
       VStack(spacing: 0) {
         ForEach(lanes.agents) { agent in
           agentLabelRow(agent)
-            .frame(width: layout.nameColumnWidth, height: Self.rowHeight)
+            .frame(width: nameColumnWidth, height: Self.rowHeight)
         }
       }
       .padding(.top, 26)
@@ -248,12 +256,15 @@ struct SwarmLanesView: View {
                 .fixedSize()
             }
           }
-          if let model = agent.model, !model.isEmpty {
-            Text(verbatim: model)
-              .font(Typography.scaled(12, relativeTo: .caption))
-              .foregroundStyle(Palette.ink3)
-              .lineLimit(1)
-              .truncationMode(.tail)
+          if let model = models[agent.id] {
+            OriginLead(origin: model.title.origin, quiet: Palette.ink3) { _ in
+              Text(verbatim: model.title.name).foregroundStyle(Palette.ink2)
+            }
+            .font(Typography.scaled(12, relativeTo: .caption))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: model.words))
           }
         }
         Spacer(minLength: 0)
@@ -323,8 +334,9 @@ struct SwarmLanesView: View {
   // MARK: - Handoff Curves
 
   private func handoffCurvesCanvas(trackWidth: CGFloat, totalHeight: CGFloat) -> some View {
-    let rowIndexByAgent = Dictionary(uniqueKeysWithValues: lanes.agents.enumerated().map { ($1.id, $0) })
-    let taskById = Dictionary(uniqueKeysWithValues: lanes.tasks.map { ($0.id, $0) })
+    let rowIndexByAgent = Dictionary(
+      lanes.agents.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let taskById = Dictionary(lanes.tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
 
     return Canvas { context, _ in
       for task in visibleTasks where !task.handoffTo.isEmpty {
@@ -468,55 +480,57 @@ struct SwarmLanesView: View {
 
   private func approvalPopover(_ task: SwarmLaneTask) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(verbatim: task.title)
-        .font(Typography.scaled(13.5, .medium, relativeTo: .subheadline))
-        .foregroundStyle(Palette.ink)
-        .fixedSize(horizontal: false, vertical: true)
-
-      if let ask = task.ask, !ask.isEmpty {
-        Text(verbatim: ask)
-          .font(Typography.scaled(12.5, relativeTo: .caption))
-          .foregroundStyle(Palette.ink2)
+      if let subject = task.approval?.subject {
+        subjectTitle(subject)
+          .font(Typography.scaled(13.5, .medium, relativeTo: .subheadline))
+          .foregroundStyle(Palette.ink)
+          .fixedSize(horizontal: false, vertical: true)
+        AskSubject(subject: subject, indent: 0)
+        if let reason = subject.reason { AskFact(icon: .shield, text: Text("Why it asks: \(reason)"), lines: 4) }
+        AgentWords(words: subject.agentWords)
+      } else {
+        Text(verbatim: task.title)
+          .font(Typography.scaled(13.5, .medium, relativeTo: .subheadline))
+          .foregroundStyle(Palette.ink)
           .fixedSize(horizontal: false, vertical: true)
       }
 
       HStack(spacing: 8) {
         Spacer(minLength: 0)
-        Button {
+        Button("Reject") {
           openedTaskId = nil
           onReject(task)
-        } label: {
-          Text("Reject")
-            .font(Typography.scaled(13, .medium, relativeTo: .footnote))
-            .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Palette.line, lineWidth: 0.75)
-            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KettuButtonStyle(kind: .deny, size: .small))
 
-        Button {
-          openedTaskId = nil
-          onApprove(task)
-        } label: {
-          Text("Approve")
-            .font(Typography.scaled(13, .medium, relativeTo: .footnote))
-            .foregroundStyle(Palette.onFill)
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(Palette.inkFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        // Without an answer that approves from here, approving opens the member's session instead.
+        if task.approval?.approveOptionId != nil {
+          Button("Approve") {
+            openedTaskId = nil
+            onApprove(task)
+          }
+          .buttonStyle(KettuButtonStyle(kind: .allow, size: .small))
+        } else {
+          Button("Open request") {
+            openedTaskId = nil
+            onApprove(task)
+          }
+          .buttonStyle(KettuButtonStyle(kind: .secondary, size: .small))
         }
-        .buttonStyle(.plain)
       }
       .padding(.top, 6)
     }
     .padding(14)
     .frame(width: 276, alignment: .leading)
     .background(Palette.card)
+  }
+
+  /// What kind of thing it asks for, in Kettu's words; a tool by its name.
+  private func subjectTitle(_ subject: AskedSubject) -> Text {
+    switch subject.kind {
+    case .command: Text("Run a command")
+    case .file, .address, .input: Text(verbatim: subject.agentTitle ?? String(localized: "Approval requested"))
+    }
   }
 
   private func detailsTooltip(_ task: SwarmLaneTask, agent: SwarmLaneAgent, endTs: Double) -> some View {

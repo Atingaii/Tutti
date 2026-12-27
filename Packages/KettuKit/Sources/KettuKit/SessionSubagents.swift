@@ -60,6 +60,12 @@ public enum SessionSubagents {
       subagentsByParent[sessionId] ?? []
     }
 
+    /// The unarchived sub-agents `sessionId` started and the ones those started in turn, each
+    /// followed by its own, siblings oldest first.
+    public func allSubagents(of sessionId: String) -> [SessionSummary] {
+      SessionSubagents.walk(under: sessionId) { subagentsByParent[$0] ?? [] }
+    }
+
     /// Unarchived user-originated child sub-sessions (`origin == .user`) hanging under `sessionId`
     /// at any depth (including ones spawned by intermediate sub-agents), in depth-first order.
     public func childSessions(of sessionId: String) -> [SessionSummary] {
@@ -142,6 +148,42 @@ public enum SessionSubagents {
     summaries.values
       .filter { $0.parentId == sessionId && $0.origin == .subagent && $0.archivedAt == nil && $0.id != sessionId }
       .sorted(by: oldestFirst)
+  }
+
+  /// The unarchived sub-agents `sessionId` started and the ones those started in turn, each
+  /// followed by its own, siblings oldest first.
+  public static func allSubagents(
+    of sessionId: String,
+    in summaries: [String: SessionSummary]
+  ) -> [SessionSummary] {
+    var agents: [String: [SessionSummary]] = [:]
+    for summary in summaries.values where summary.origin == .subagent && summary.archivedAt == nil {
+      if let parentId = summary.parentId { agents[parentId, default: []].append(summary) }
+    }
+    return walk(under: sessionId) { (agents[$0] ?? []).sorted(by: oldestFirst) }
+  }
+
+  /// How many of a session's sub-agents run now, the one number shown for them everywhere. The
+  /// host's own count can be ahead of the list, which then follows it.
+  public static func runningCount(_ subagents: [SessionSummary], of session: SessionSummary?) -> Int {
+    max(subagents.count(where: isRunningNow), session?.stillRunning?.subagents ?? 0)
+  }
+
+  /// It works, starts, or waits for an answer.
+  public static func isRunningNow(_ summary: SessionSummary) -> Bool { isWorking(summary) }
+
+  /// Everything `kids` hangs under `id`, depth first, each session once.
+  static func walk(under id: String, _ kids: (String) -> [SessionSummary]) -> [SessionSummary] {
+    var seen: Set<String> = [id]
+    var out: [SessionSummary] = []
+    func visit(_ id: String) {
+      for kid in kids(id) where seen.insert(kid.id).inserted {
+        out.append(kid)
+        visit(kid.id)
+      }
+    }
+    visit(id)
+    return out
   }
 
   /// Unarchived user-originated child sub-sessions (`origin == .user`) hanging under `sessionId`

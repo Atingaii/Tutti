@@ -8,8 +8,9 @@ public enum ApnsEnvironment: String, Codable, Hashable, Sendable {
 /// Where a host sends this device's notifications: its APNs token, and the Live Activity's tokens,
 /// each its bytes in lowercase hex.
 public struct PushTarget: Hashable, Sendable {
-  /// Highest multi-state Live Activity payload version supported by this client (2 = waiting/error/running/limit/turn-ended).
-  public static let liveActivityVersion = 2
+  /// The highest Live Activity payload version this client reads: 2 = waiting, error, running, limit
+  /// and turn-ended; 3 = a turn-ended that also says its background tasks still run.
+  public static let liveActivityVersion = 3
 
   public var token: String
   public var environment: ApnsEnvironment
@@ -17,7 +18,8 @@ public struct PushTarget: Hashable, Sendable {
   public var activityStart: String?
   /// Reaches the Live Activity this host started, once it runs.
   public var activityUpdate: String?
-  /// Highest Live Activity payload version advertised to the host (nil or 1 = waiting-only, 2 = multi-state).
+  /// Highest Live Activity payload version advertised to the host (nil or 1 = waiting-only, 2 = multi-state,
+  /// 3 = multi-state with background tasks).
   public var activityVersion: Int?
   /// Dedicated 32-byte X25519 public key (base64url) used solely for sealing Live Activity envelopes.
   public var activityKey: String?
@@ -73,6 +75,11 @@ public struct NotificationChoices: Codable, Hashable, Sendable {
   /// Opt-in for running/ended/limit progress updates on v2 Live Activities; false limits the island
   /// to waiting requests and errors.
   public var liveActivityProgress: Bool?
+  /// Whether key Live Activity state transitions (waiting, ended, error, limit) play an alert sound.
+  public var liveActivitySound: Bool?
+  /// Resolved per-scenario sound identifiers (`"kettu-sound-glass.caf"`, `"default"`, `"none"`, or
+  /// staged theme filename) synced to the host for remote Live Activity sound alerts.
+  public var liveActivitySounds: [String: String]?
   /// A workflow task waits for the user's step, or ended. Nil from a host that does not send it.
   public var tasks: Bool?
   /// A device of the account asks to join the host, or a device joined it. Nil from a host that
@@ -100,13 +107,16 @@ public struct NotificationsUpdate: Hashable, Sendable {
   public var updates: Bool?
   public var planLimits: Bool?
   public var liveActivityProgress: Bool?
+  public var liveActivitySound: Bool?
+  public var liveActivitySounds: [String: String]?
   public var tasks: Bool?
   public var device: Bool?
 
   public init(
     target: Target = .keep, permission: Bool? = nil, turnEnded: Bool? = nil, errors: Bool? = nil,
     routines: Bool? = nil, onlyAway: Bool? = nil, details: Bool? = nil, muted: [String]? = nil,
-    updates: Bool? = nil, planLimits: Bool? = nil, liveActivityProgress: Bool? = nil, tasks: Bool? = nil,
+    updates: Bool? = nil, planLimits: Bool? = nil, liveActivityProgress: Bool? = nil,
+    liveActivitySound: Bool? = nil, liveActivitySounds: [String: String]? = nil, tasks: Bool? = nil,
     device: Bool? = nil
   ) {
     self.target = target
@@ -120,6 +130,8 @@ public struct NotificationsUpdate: Hashable, Sendable {
     self.updates = updates
     self.planLimits = planLimits
     self.liveActivityProgress = liveActivityProgress
+    self.liveActivitySound = liveActivitySound
+    self.liveActivitySounds = liveActivitySounds
     self.tasks = tasks
     self.device = device
   }
@@ -135,10 +147,14 @@ public struct NotificationsUpdate: Hashable, Sendable {
     let switches: [(String, Bool?)] = [
       ("permission", permission), ("turnEnded", turnEnded), ("errors", errors), ("routines", routines),
       ("onlyAway", onlyAway), ("details", details), ("updates", updates), ("planLimits", planLimits),
-      ("liveActivityProgress", liveActivityProgress), ("tasks", tasks), ("device", device),
+      ("liveActivityProgress", liveActivityProgress), ("liveActivitySound", liveActivitySound),
+      ("tasks", tasks), ("device", device),
     ]
     for (key, value) in switches { if let value { choices[key] = .bool(value) } }
     if let muted { choices["muted"] = .array(muted.map(JSONValue.string)) }
+    if let liveActivitySounds {
+      choices["liveActivitySounds"] = .object(liveActivitySounds.mapValues(JSONValue.string))
+    }
     if !choices.isEmpty { params["choices"] = .object(choices) }
     return .object(params)
   }

@@ -395,3 +395,78 @@ import Testing
     #expect(promoted == GenUiPromoteResult(artifactId: "art_promoted", version: 1))
   }
 }
+
+@Suite struct GenUiHtmlSandboxTests {
+  private static let policyMarkup = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'\">"
+
+  @Test func placesHeadMarkupBeforeDocumentContent() {
+    let withDoctype = "<!doctype html><html><head><title>Card</title></head><body><p>Hi</p></body></html>"
+    let assembledDoctype = GenUiHtmlSandbox.assembleDocument(
+      html: withDoctype, headMarkup: Self.policyMarkup, isDark: false)
+    #expect(
+      assembledDoctype
+        == "<!doctype html>\(Self.policyMarkup)<html><head><title>Card</title></head><body><p>Hi</p></body></html>")
+
+    let withBom = "\u{FEFF}<!doctype html><html><body><p>Hi</p></body></html>"
+    let assembledBom = GenUiHtmlSandbox.assembleDocument(
+      html: withBom, headMarkup: Self.policyMarkup, isDark: true)
+    #expect(assembledBom == "<!doctype html>\(Self.policyMarkup)<html><body><p>Hi</p></body></html>")
+
+    let withLeadingComment = "<!-- <head> --><html><body><p>Hi</p></body></html>"
+    let assembledComment = GenUiHtmlSandbox.assembleDocument(
+      html: withLeadingComment, headMarkup: Self.policyMarkup, isDark: false)
+    #expect(assembledComment.hasPrefix(Self.policyMarkup))
+
+    let withLeadingTag = "<style>body{}</style><html><head></head><body><p>Hi</p></body></html>"
+    let assembledTag = GenUiHtmlSandbox.assembleDocument(
+      html: withLeadingTag, headMarkup: Self.policyMarkup, isDark: false)
+    #expect(assembledTag.hasPrefix(Self.policyMarkup))
+
+    let fragment = "<p>Hi</p>"
+    let assembledFragment = GenUiHtmlSandbox.assembleDocument(
+      html: fragment, headMarkup: Self.policyMarkup, isDark: true)
+    #expect(assembledFragment.contains("<head>\(Self.policyMarkup)</head>"))
+    #expect(assembledFragment.contains("<body><p>Hi</p></body>"))
+  }
+
+  @Test func enforcesReadOnlySettledAndMainFrameChecksOnBridgeMessages() {
+    // Active main-frame card accepts all four bridge actions.
+    for action in ["resize", "setState", "submit", "dismiss"] {
+      #expect(GenUiHtmlSandbox.allowsBridgeMessage(type: action, readOnly: false, isSettled: false, isMainFrame: true))
+    }
+
+    // Read-only or settled cards allow resize but reject state mutation, submission, and dismissal.
+    #expect(GenUiHtmlSandbox.allowsBridgeMessage(type: "resize", readOnly: true, isSettled: false, isMainFrame: true))
+    #expect(GenUiHtmlSandbox.allowsBridgeMessage(type: "resize", readOnly: false, isSettled: true, isMainFrame: true))
+    for action in ["setState", "submit", "dismiss"] {
+      #expect(!GenUiHtmlSandbox.allowsBridgeMessage(type: action, readOnly: true, isSettled: false, isMainFrame: true))
+      #expect(!GenUiHtmlSandbox.allowsBridgeMessage(type: action, readOnly: false, isSettled: true, isMainFrame: true))
+      #expect(!GenUiHtmlSandbox.allowsBridgeMessage(type: action, readOnly: true, isSettled: true, isMainFrame: true))
+    }
+
+    // Non-main frames and unknown message types are always rejected.
+    for action in ["resize", "setState", "submit", "dismiss"] {
+      #expect(
+        !GenUiHtmlSandbox.allowsBridgeMessage(type: action, readOnly: false, isSettled: false, isMainFrame: false))
+    }
+    #expect(
+      !GenUiHtmlSandbox.allowsBridgeMessage(type: "unknown", readOnly: false, isSettled: false, isMainFrame: true))
+  }
+
+  @Test func buildsStrictResponseHeadersAndContentRuleList() throws {
+    #expect(GenUiHtmlSandbox.responseHeaders["Content-Security-Policy"] == GenUiHtmlSandbox.strictCSP)
+    #expect(GenUiHtmlSandbox.responseHeaders["Referrer-Policy"] == "no-referrer")
+    #expect(GenUiHtmlSandbox.responseHeaders["X-Content-Type-Options"] == "nosniff")
+
+    let json = GenUiHtmlSandbox.contentRuleListJSON()
+    let parsed = try JSONValue(parsing: Data(json.utf8))
+    guard case .array(let rules) = parsed else {
+      Issue.record("Expected JSON array for content rule list")
+      return
+    }
+    #expect(rules.first?["action"]?["type"] == "block")
+    #expect(rules.first?["trigger"]?["url-filter"] == ".*")
+    let allowedFilters = rules.dropFirst().compactMap { $0["trigger"]?["url-filter"]?.stringValue }
+    #expect(allowedFilters == ["^kettu-genui:", "^data:", "^blob:", "^about:"])
+  }
+}

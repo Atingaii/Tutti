@@ -432,14 +432,24 @@ private struct SlideBullets: View {
   }
 }
 
-/// A slide's table: ruled cells, the header on the deck's surface; smaller when it is long.
+/// A slide's table: ruled cells, the header on the deck's surface; smaller when it is long,
+/// or drawn at the explicit size set on a freeform table element.
 private struct SlideTable: View {
   let columns: [String]
   let rows: [[String]]
   let palette: SlidePalette
+  /// Explicit cell font size in slide CSS pixels (used by freeform table elements); nil uses the
+  /// layout table's default sizing.
+  var fontSize: CGFloat? = nil
 
   var body: some View {
-    let size: CGFloat = rows.count > 10 ? 20 : 25
+    let size = CGFloat(
+      SlideTableSizing.fontSize(
+        explicitSize: fontSize.map(Double.init),
+        bodyRowCount: rows.count,
+        isFreeElement: false
+      )
+    )
     VStack(spacing: 0) {
       row(columns, size: size).fontWeight(.bold).background(palette.surface)
       ForEach(Array(rows.enumerated()), id: \.offset) { _, cells in row(cells, size: size) }
@@ -519,14 +529,22 @@ private struct SlideElementView: View {
         if let text, !text.isEmpty {
           styledText(text, style: style)
             .padding(8)
-            .frame(width: width, height: height, alignment: boxAlignment(style, defaultValign: .middle, defaultAlign: .center))
+            .frame(
+              width: width, height: height,
+              alignment: boxAlignment(style, defaultValign: .middle, defaultAlign: .center))
         }
       }
     case .table(let rows, let size):
-      let fontSize = CGFloat(size ?? 20)
+      let bodyRows = Array(rows.dropFirst())
+      let fontSize = CGFloat(
+        SlideTableSizing.fontSize(
+          explicitSize: size,
+          bodyRowCount: bodyRows.count,
+          isFreeElement: true
+        )
+      )
       if let header = rows.first {
-        SlideTable(columns: header, rows: Array(rows.dropFirst()), palette: palette)
-          .font(.system(size: fontSize))
+        SlideTable(columns: header, rows: bodyRows, palette: palette, fontSize: fontSize)
           .frame(width: width, height: height, alignment: .topLeading)
       }
     case .unknown:
@@ -547,7 +565,10 @@ private struct SlideElementView: View {
 
     if style.bullets == true {
       let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-      VStack(alignment: alignment == .center ? .center : (alignment == .trailing ? .trailing : .leading), spacing: fontSize * 0.35) {
+      VStack(
+        alignment: alignment == .center ? .center : (alignment == .trailing ? .trailing : .leading),
+        spacing: fontSize * 0.35
+      ) {
         ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
           if !line.trimmingCharacters(in: .whitespaces).isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: 0) {

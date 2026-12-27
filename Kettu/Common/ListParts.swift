@@ -5,9 +5,16 @@ import SwiftUI
 // with a count, and two-line rows led by a round mark, with no cards and no dividers.
 
 extension View {
-  /// A plain list's ground: the kit's neutral white page, `--bg-app`.
+  /// A plain list's ground: the kit's neutral white page (`--bg-app`) layered with any active
+  /// theme `window` image background.
   func listGround() -> some View {
-    background(Palette.app.ignoresSafeArea())
+    background {
+      ZStack {
+        Palette.app
+        ThemeBackgroundLayer(region: .window)
+      }
+      .ignoresSafeArea()
+    }
   }
 
   /// A white card with the kit's hairline ring (`.card`, radius 18).
@@ -253,19 +260,121 @@ struct Answers: View {
   }
 }
 
-/// The ground under a top bar once the page scrolls under it: solid up to the screen's top, then
-/// fading into the page, so no text or chart shows through the bar.
+/// The page's color behind a title and the line under it, with no edge: the page runs up to the
+/// screen's top, and only the words keep clear of what scrolls under them.
+struct TitleGround: ViewModifier {
+  var color = Palette.app
+
+  func body(content: Content) -> some View {
+    // Before iOS 26 a bar has a ground of its own.
+    if #available(iOS 26.0, *) {
+      content.background {
+        Capsule().fill(color.opacity(0.86))
+          .padding(.horizontal, -8)
+          .padding(.vertical, -3)
+          .blur(radius: 9)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+    } else {
+      content
+    }
+  }
+}
+
+/// The ground under a top bar once the page scrolls under it, where the system has no soft edge of its
+/// own: it covers the bar, whose buttons have no ground there, and fades out with no line under it.
 struct TopBarGround: View {
   let shown: Bool
 
   var body: some View {
-    VStack(spacing: 0) {
-      Palette.app.ignoresSafeArea(edges: .top).frame(height: 0)
-      LinearGradient(colors: [Palette.app, Palette.app.opacity(0)], startPoint: .top, endPoint: .bottom)
-        .frame(height: 18)
-    }
+    LinearGradient(
+      stops: [
+        .init(color: Palette.app, location: 0.6),
+        .init(color: Palette.app.opacity(0.92), location: 0.8),
+        .init(color: Palette.app.opacity(0), location: 1),
+      ],
+      startPoint: .top, endPoint: .bottom
+    )
+    .ignoresSafeArea(edges: .top)
+    .frame(height: 14)
     .opacity(shown ? 1 : 0)
     .animation(.easeOut(duration: 0.15), value: shown)
     .allowsHitTesting(false)
+  }
+}
+
+/// A row that leads to a route. In the list beside the page it is a button that opens the route there:
+/// a link would first push a page over the list, which has only You to show.
+struct RouteRow<Content: View>: View {
+  let route: AppRoute
+  /// Without its chevron, where a button stands at the row's end.
+  var chevron = true
+  @ViewBuilder var content: Content
+  @Environment(\.inSplitList) private var inSplitList
+  @Environment(AppModel.self) private var app
+
+  var body: some View {
+    if inSplitList {
+      Button {
+        app.openInPlace(route)
+      } label: {
+        Group {
+          if chevron { ChevronRow { content } } else { content.contentShape(Rectangle()) }
+        }
+        .foregroundStyle(Palette.ink)
+      }
+    } else if chevron {
+      NavigationLink(value: route) { content }
+    } else {
+      RowLink(value: route) { content }
+    }
+  }
+}
+
+/// A list row that opens a page and draws its own end: a chevron, a switch, a button or nothing. The
+/// system adds a chevron of its own to every link in a list; iOS 26 leaves it out when asked, iOS 18
+/// draws it all the same, next to the row's own. There the link stands unseen behind the row, where
+/// the list still opens it when the row is tapped.
+struct RowLink<Label: View, Page: View>: View {
+  private enum Target {
+    case route(AppRoute)
+    case page(() -> Page)
+  }
+
+  private let target: Target
+  private let label: Label
+
+  init(@ViewBuilder destination: @escaping () -> Page, @ViewBuilder label: () -> Label) {
+    target = .page(destination)
+    self.label = label()
+  }
+
+  var body: some View {
+    if #available(iOS 26.0, *) {
+      link { label }.navigationLinkIndicatorVisibility(.hidden)
+    } else {
+      label
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .background { link { EmptyView() }.opacity(0) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+  }
+
+  @ViewBuilder
+  private func link<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    switch target {
+    case .route(let route): NavigationLink(value: route, label: content)
+    case .page(let page): NavigationLink(destination: page, label: content)
+    }
+  }
+}
+
+extension RowLink where Page == Never {
+  init(value route: AppRoute, @ViewBuilder label: () -> Label) {
+    target = .route(route)
+    self.label = label()
   }
 }

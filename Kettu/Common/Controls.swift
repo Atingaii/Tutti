@@ -9,7 +9,9 @@ import SwiftUI
 /// `.danger` red on its tint for Stop and destructive confirms; `.ghost` and `.quiet` for the
 /// least; `.ink` only for the composer's Stop and the first run's Continue.
 struct KettuButtonStyle: ButtonStyle {
-  enum Kind { case primary, secondary, danger, destructiveOutline, ghost, quiet, ink }
+  /// `allow` and `deny` answer a request: green lets it happen and red stops it. `allowOutline`
+  /// allows something destructive.
+  enum Kind { case primary, secondary, danger, destructiveOutline, ghost, quiet, ink, allow, allowOutline, deny }
   /// `.sm` 30 points high, the default 36, `.lg` 48.
   enum Size { case small, regular, large }
 
@@ -54,6 +56,9 @@ struct KettuButtonStyle: ButtonStyle {
     case .ghost: Color.clear
     case .quiet: shape.fill(Palette.subtle)
     case .ink: shape.fill(Palette.inkFill)
+    case .allow: shape.fill(Palette.allowFill)
+    case .allowOutline: shape.strokeBorder(Palette.allowEdge, lineWidth: 1.2)
+    case .deny: shape.fill(Palette.denyFill)
     }
   }
 
@@ -64,6 +69,8 @@ struct KettuButtonStyle: ButtonStyle {
     case .danger, .destructiveOutline: Palette.danger
     case .ghost: Palette.ink2
     case .ink: Palette.onFill
+    case .allow, .allowOutline: Palette.allowInk
+    case .deny: Palette.denyInk
     }
   }
 

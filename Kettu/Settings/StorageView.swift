@@ -104,8 +104,8 @@ struct StorageView: View {
         VStack(alignment: .leading, spacing: 0) {
           HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: StoredPart.bytes(total))
-              .font(Typography.scaled(22, .semibold, relativeTo: .title2))
-              .tracking(-0.4)
+              .font(Typography.scaled(26, .bold, relativeTo: .title))
+              .tracking(-0.6)
               .monospacedDigit()
               .foregroundStyle(Palette.ink)
             Text("kept on this \(UIDevice.current.model)")
@@ -138,15 +138,9 @@ struct StorageView: View {
         }
       }
     }
-    .formPage(Text("Storage"))
+    .formPage(Text("Storage"), subtitle: Text("On this \(UIDevice.current.model)"))
     .task { await measure() }
-    .alert(
-      "Couldn't clear it", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
-    ) {
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text(failure ?? "")
-    }
+    .failureAlert($failure, title: "Couldn't clear it")
   }
 
   /// The parts side by side by size (`.st-bar`), each at least a sliver while it holds anything.
@@ -168,27 +162,22 @@ struct StorageView: View {
   }
 
   private func row(_ part: StoredPart) -> some View {
-    HStack(spacing: 12) {
-      Square(color: part.color).frame(width: 22)
-      VStack(alignment: .leading, spacing: 1) {
-        Text(part.title).foregroundStyle(Palette.ink)
-        Text(part.note).font(Typography.facts).foregroundStyle(Palette.ink3)
+    SetRow(Text(part.title), note: Text(part.note), lead: .view(Square(color: part.color).frame(width: 22))) {
+      HStack(spacing: 10) {
+        if let size = sizes[part] {
+          Text(verbatim: StoredPart.bytes(size)).monospacedDigit()
+        } else {
+          ProgressView().controlSize(.small)
+        }
+        Button {
+          Task { await clear(part) }
+        } label: {
+          if clearing == part { ProgressView().controlSize(.mini) } else { Text("Clear") }
+        }
+        .buttonStyle(.secondary(.small))
+        .disabled(clearing != nil || (sizes[part] ?? 0) == 0)
+        .accessibilityLabel(Text("Clear \(Text(part.title))"))
       }
-      .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-      Spacer(minLength: 8)
-      Group {
-        if let size = sizes[part] { Text(verbatim: StoredPart.bytes(size)) } else { ProgressView().controlSize(.small) }
-      }
-      .font(Typography.scaled(15, relativeTo: .subheadline))
-      .monospacedDigit()
-      .foregroundStyle(Palette.ink2)
-      Button {
-        Task { await clear(part) }
-      } label: {
-        if clearing == part { ProgressView().controlSize(.mini) } else { Text("Clear") }
-      }
-      .buttonStyle(.secondary(.small))
-      .disabled(clearing != nil || (sizes[part] ?? 0) == 0)
     }
     .accessibilityElement(children: .contain)
   }

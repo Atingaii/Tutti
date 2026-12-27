@@ -17,7 +17,7 @@ struct SharingSettingsPage: View {
         ContentUnavailableView {
           Label("Sharing needs the desktop app", image: .share)
         } description: {
-          Text("Kettu\u{2019}s desktop app publishes artifacts, and \(host.displayName) runs Kettu without it.")
+          Text("Tutti\u{2019}s desktop app publishes artifacts, and \(host.displayName) runs Tutti without it.")
         }
         .formBareRow()
       } else if let status = admin.sharing {
@@ -81,9 +81,9 @@ struct SharingSettingsPage: View {
     } footer: {
       FormFootnoteMark {
         if status.kettu.account == nil {
-          Text("Sign in to a Kettu account on \(host.displayName) to publish artifacts to Kettu.")
+          Text("Sign in to a Tutti account on \(host.displayName) to publish artifacts to Tutti.")
         } else {
-          Text("Artifacts publish to Kettu with the Kettu account \(host.displayName) is signed in to.")
+          Text("Artifacts publish to Tutti with the Tutti account \(host.displayName) is signed in to.")
         }
       }
     }
@@ -114,6 +114,7 @@ private struct PublishedPageRow: View {
   @State private var asking = false
   @State private var busy = false
   @State private var failure: String?
+  @Environment(AppModel.self) private var app
   @Environment(\.openURL) private var openURL
 
   private var title: String { artifact?.title ?? page.shortURL }
@@ -156,36 +157,45 @@ private struct PublishedPageRow: View {
   }
 
   private var menu: some View {
-    Menu {
-      Section {
-        Button("Copy link", image: .link) {
-          UIPasteboard.general.string =
-            page.code.map { String(localized: "\(page.url)\nAccess code: \($0)") } ?? page.url
-        }
-        Button("Open in Safari", image: .browser) {
+    PopButton(items: {
+      [
+        .row(String(localized: "Copy link"), icon: .link) {
+          if let code = page.code {
+            SensitiveClipboard.copy(String(localized: "\(page.url)\nAccess code: \(code)"))
+            app.toast = Toast(
+              message: String(localized: "Copied · clears in 60s"),
+              action: String(localized: "OK"),
+              seconds: 3.0
+            ) {}
+          } else {
+            UIPasteboard.general.string = page.url
+          }
+        },
+        .row(String(localized: "Open in Safari"), icon: .browser) {
           Task {
             let own = page.target == .kettu && changeable ? try? await host.client.openSharedLink(page.id) : nil
             if let url = own ?? URL(string: page.url) { openURL(url) }
           }
-        }
-      }
-      Section {
-        Button("Unpublish\u{2026}", image: .eyeOff, role: .destructive) { asking = true }
-          .disabled(!changeable || !host.state.isConnected)
-      } footer: {
-        FormFootnoteMark {
-          if !changeable { Text(verbatim: whyNot) }
-        }
-      }
-    } label: {
+        },
+        .line,
+        .row(String(localized: "Unpublish\u{2026}"), icon: .eyeOff, danger: true, disabled: !host.state.isConnected) {
+          // One that another account published says so instead of asking.
+          if changeable { asking = true } else { failure = whyNot }
+        },
+      ]
+    }) {
       RoundIcon(icon: .more, size: 30)
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
     }
+    .buttonStyle(.plain)
     .accessibilityLabel(Text("More"))
   }
 
-  /// "Version 4 · 2 hours ago · Tutti".
+  /// "Version 4 · 2 hours ago · Kettu".
   private var line: String {
-    let ago = Date(timeIntervalSince1970: page.publishedAt / 1000).formatted(.relative(presentation: .named))
+    let ago = Date(timeIntervalSince1970: host.clock.local(page.publishedAt) / 1000).formatted(
+      .relative(presentation: .named))
     let place = page.target == .cloudflare ? "Cloudflare" : "Tutti"
     return String(localized: "Version \(page.version) · \(ago) · \(place)")
   }
@@ -195,7 +205,7 @@ private struct PublishedPageRow: View {
       return String(localized: "Published with another Cloudflare account. Connect that account to change it.")
     }
     if !host.cloudEnabled {
-      return String(localized: "Kettu cloud is off on \(host.displayName), so pages on Kettu cannot be changed here.")
+      return String(localized: "Tutti cloud is off on \(host.displayName), so pages on Tutti cannot be changed here.")
     }
     if status.kettu.account == nil {
       return String(localized: "Sign in to Tutti with the account that published it to change it.")

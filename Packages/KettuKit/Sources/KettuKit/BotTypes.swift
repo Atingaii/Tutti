@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // Domain models for Kettu Bots: persistent cross-computer coordinators, origami/monogram/image
@@ -139,7 +140,59 @@ public enum BotAvatarPalette: String, Codable, Hashable, Sendable, CaseIterable 
   }
 }
 
-/// Bot avatar descriptor: bundled origami preset, monogram tile, or custom uploaded image.
+/// Expression states supported by Bot avatar packs (aligns with host `BOT_AVATAR_STATES`).
+public enum BotAvatarExpressionState: String, Codable, Hashable, Sendable, CaseIterable {
+  case idle
+  case working
+  case needs
+  case paused
+  case done
+
+  /// Maps a Bot's visual status and unread completion flag to its corresponding expression state.
+  public static func from(status: BotStatus?, unread: Bool = false) -> BotAvatarExpressionState {
+    switch status {
+    case .needsYou: .needs
+    case .running: .working
+    case .paused: .paused
+    case .idle, nil: unread ? .done : .idle
+    }
+  }
+}
+
+/// Rendering mode for a character inside an installed Bot avatar pack.
+public enum BotAvatarPackMode: Hashable, Sendable, Codable {
+  case tinted
+  case fullBleed
+  case other(String)
+
+  public var rawValue: String {
+    switch self {
+    case .tinted: "tinted"
+    case .fullBleed: "fullBleed"
+    case .other(let value): value
+    }
+  }
+
+  public init(rawValue: String) {
+    switch rawValue {
+    case "tinted": self = .tinted
+    case "fullBleed": self = .fullBleed
+    default: self = .other(rawValue)
+    }
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let value = try decoder.singleValueContainer().decode(String.self)
+    self.init(rawValue: value)
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(rawValue)
+  }
+}
+
+/// Bot avatar descriptor: bundled origami preset, monogram tile, uploaded image, or installed pack copy.
 public enum BotAvatar: Codable, Hashable, Sendable {
   public struct Crop: Codable, Hashable, Sendable {
     public var x: Double
@@ -153,22 +206,163 @@ public enum BotAvatar: Codable, Hashable, Sendable {
     }
   }
 
+  /// Installed Bot avatar pack copy stored inside the Bot's directory on the host (`kind: "pack"`).
+  public struct Pack: Hashable, Sendable {
+    public var packId: String
+    public var avatarId: String
+    public var mode: BotAvatarPackMode
+    public var palette: BotAvatarPalette?
+    /// Idle primary image file copied inside the Bot folder (fallback for pack removal).
+    public var file: String
+    /// Optional per-state image files copied inside the Bot folder, keyed by expression state.
+    public var stateFiles: [String: String]?
+    /// Optional self-contained declarative motion rig JSON copied inside the Bot folder.
+    public var rigFile: String?
+    /// Optional sprite image files copied inside the Bot folder for `rigFile` layers.
+    public var rigAssets: [String]?
+    /// Additional unrecognized keys from newer hosts preserved losslessly across decode/encode round-trips.
+    public var extraFields: JSONObject
+
+    static let knownKeys: Set<String> = [
+      "kind", "packId", "avatarId", "mode", "palette", "file", "stateFiles", "rigFile", "rigAssets",
+    ]
+
+    public init(
+      packId: String,
+      avatarId: String,
+      mode: BotAvatarPackMode = .fullBleed,
+      palette: BotAvatarPalette? = nil,
+      file: String,
+      stateFiles: [String: String]? = nil,
+      rigFile: String? = nil,
+      rigAssets: [String]? = nil,
+      extraFields: JSONObject = [:]
+    ) {
+      self.packId = packId
+      self.avatarId = avatarId
+      self.mode = mode
+      self.palette = palette
+      self.file = file
+      self.stateFiles = stateFiles
+      self.rigFile = rigFile
+      self.rigAssets = rigAssets
+      self.extraFields = extraFields
+    }
+
+    /// Background tile palette behind transparent artwork or loading fallback monograms.
+    public var tilePalette: BotAvatarPalette {
+      mode == .tinted ? (palette ?? .fox) : .slate
+    }
+
+    /// Primary/idle fallback filename, preferring `file` then `stateFiles["idle"]`.
+    public var primaryFile: String {
+      if !file.isEmpty { return file }
+      if let idle = stateFiles?[BotAvatarExpressionState.idle.rawValue], !idle.isEmpty {
+        return idle
+      }
+      return ""
+    }
+
+    /// Resolves the best available asset filename for an expression state, falling back to `primaryFile`.
+    public func assetFile(for state: BotAvatarExpressionState) -> String {
+      if let match = stateFiles?[state.rawValue], !match.isEmpty {
+        return match
+      }
+      return primaryFile
+    }
+
+    /// Resolves the best available asset filename for a Bot visual status, falling back to `primaryFile`.
+    public func assetFile(for status: BotStatus?, unread: Bool = false) -> String {
+      assetFile(for: BotAvatarExpressionState.from(status: status, unread: unread))
+    }
+  }
+
   case preset(preset: BotAvatarPreset, palette: BotAvatarPalette)
   case monogram(text: String, palette: BotAvatarPalette)
   case image(file: String, crop: Crop?)
+  case pack(Pack)
 
-  /// 面向旧版宿主机的头像兼容版本：将 12 只新折纸预设 ID 映射为旧 8 个预设 ID。
+  /// Legacy-compatible avatar representation that maps the 12 origami presets to the older 8 IDs.
   public var legacyCompat: BotAvatar {
     switch self {
     case .preset(let preset, let palette):
       .preset(preset: preset.legacyCompatPreset, palette: palette)
-    case .monogram, .image:
+    case .monogram, .image, .pack:
       self
     }
   }
 
+  /// Resolves the host avatar asset filename to fetch via `bots.readAvatar`, if this avatar is file-backed.
+  public func assetFile(for status: BotStatus? = nil, unread: Bool = false) -> String? {
+    switch self {
+    case .preset, .monogram:
+      return nil
+    case .image(let file, _):
+      return file.isEmpty ? nil : file
+    case .pack(let pack):
+      let resolved = pack.assetFile(for: status, unread: unread)
+      return resolved.isEmpty ? nil : resolved
+    }
+  }
+
+  /// Primary fallback asset filename for file-backed avatars (`image` or `pack`).
+  public var primaryAssetFile: String? {
+    switch self {
+    case .preset, .monogram:
+      return nil
+    case .image(let file, _):
+      return file.isEmpty ? nil : file
+    case .pack(let pack):
+      let primary = pack.primaryFile
+      return primary.isEmpty ? nil : primary
+    }
+  }
+
+  /// Every image file this avatar is drawn from.
+  public var assetFiles: Set<String> {
+    var files: Set<String> = []
+    if let primaryAssetFile { files.insert(primaryAssetFile) }
+    if case .pack(let pack) = self { files.formUnion(pack.stateFiles?.values.filter { !$0.isEmpty } ?? []) }
+    return files
+  }
+
+  /// Whether the host named `file` after its content (`avatar.<12 hex digits>.png`), so a copy under
+  /// that name is never out of date. An avatar set on an older host keeps a name such as `avatar.png`,
+  /// whatever picture is behind it.
+  public static func isNamedByContent(_ file: String) -> Bool { digest(in: file) != nil }
+
+  /// Whether `data` can be kept as `file`. The host answers with the avatar a Bot has now, whichever
+  /// file was asked for, so a read that crosses a change brings another picture than the name's.
+  public static func isContent(_ data: Data, of file: String) -> Bool {
+    guard let digest = digest(in: file) else { return true }
+    return SHA256.hash(data: data).prefix(6).map { String(format: "%02x", $0) }.joined() == digest
+  }
+
+  private static func digest(in file: String) -> Substring? {
+    let parts = file.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count >= 3 else { return nil }
+    let digest = parts[parts.count - 2]
+    return digest.count == 12 && digest.allSatisfy { $0.isASCII && $0.isHexDigit } ? digest : nil
+  }
+
   enum CodingKeys: String, CodingKey {
     case kind, preset, palette, text, file, crop
+    case packId, avatarId, mode, stateFiles, rigFile, rigAssets
+  }
+
+  private struct DynamicCodingKey: CodingKey {
+    var stringValue: String
+    var intValue: Int?
+
+    init?(stringValue: String) {
+      self.stringValue = stringValue
+      self.intValue = nil
+    }
+
+    init?(intValue: Int) {
+      self.stringValue = String(intValue)
+      self.intValue = intValue
+    }
   }
 
   public init(from decoder: any Decoder) throws {
@@ -183,6 +377,39 @@ public enum BotAvatar: Codable, Hashable, Sendable {
       let file = try c.decodeIfPresent(String.self, forKey: .file) ?? ""
       let crop = try c.decodeIfPresent(Crop.self, forKey: .crop)
       self = .image(file: file, crop: crop)
+    case "pack":
+      let packId = try c.decodeIfPresent(String.self, forKey: .packId) ?? ""
+      let avatarId = try c.decodeIfPresent(String.self, forKey: .avatarId) ?? ""
+      let palette = try c.decodeIfPresent(BotAvatarPalette.self, forKey: .palette)
+      let mode = try c.decodeIfPresent(BotAvatarPackMode.self, forKey: .mode) ?? (palette != nil ? .tinted : .fullBleed)
+      let rawStateFiles = try c.decodeIfPresent(JSONObject.self, forKey: .stateFiles)
+      let stateFiles = rawStateFiles?.compactMapValues(\.stringValue)
+      let file =
+        try c.decodeIfPresent(String.self, forKey: .file)
+        ?? stateFiles?[BotAvatarExpressionState.idle.rawValue]
+        ?? ""
+      let rigFile = try c.decodeIfPresent(String.self, forKey: .rigFile)
+      let rigAssets = try c.decodeIfPresent([String].self, forKey: .rigAssets)
+      var extraFields: JSONObject = [:]
+      let dynamic = try decoder.container(keyedBy: DynamicCodingKey.self)
+      for key in dynamic.allKeys where !Pack.knownKeys.contains(key.stringValue) {
+        if let value = try? dynamic.decode(JSONValue.self, forKey: key) {
+          extraFields[key.stringValue] = value
+        }
+      }
+      self = .pack(
+        Pack(
+          packId: packId,
+          avatarId: avatarId,
+          mode: mode,
+          palette: palette,
+          file: file,
+          stateFiles: stateFiles,
+          rigFile: rigFile,
+          rigAssets: rigAssets,
+          extraFields: extraFields
+        )
+      )
     default:
       let preset = try c.decodeIfPresent(BotAvatarPreset.self, forKey: .preset) ?? .architect
       let palette = try c.decodeIfPresent(BotAvatarPalette.self, forKey: .palette) ?? .fox
@@ -205,7 +432,72 @@ public enum BotAvatar: Codable, Hashable, Sendable {
       try c.encode("image", forKey: .kind)
       try c.encode(file, forKey: .file)
       try c.encodeIfPresent(crop, forKey: .crop)
+    case .pack(let pack):
+      if !pack.extraFields.isEmpty {
+        var extra = encoder.container(keyedBy: DynamicCodingKey.self)
+        for (key, value) in pack.extraFields where !Pack.knownKeys.contains(key) {
+          if let codingKey = DynamicCodingKey(stringValue: key) {
+            try extra.encode(value, forKey: codingKey)
+          }
+        }
+      }
+      try c.encode("pack", forKey: .kind)
+      try c.encode(pack.packId, forKey: .packId)
+      try c.encode(pack.avatarId, forKey: .avatarId)
+      try c.encode(pack.mode, forKey: .mode)
+      try c.encodeIfPresent(pack.palette, forKey: .palette)
+      try c.encode(pack.file, forKey: .file)
+      try c.encodeIfPresent(pack.stateFiles, forKey: .stateFiles)
+      try c.encodeIfPresent(pack.rigFile, forKey: .rigFile)
+      try c.encodeIfPresent(pack.rigAssets, forKey: .rigAssets)
     }
+  }
+}
+
+/// Decoded image or SVG payload parsed from a `bots.readAvatar` data URL.
+public struct BotAvatarAssetData: Equatable, Sendable {
+  public let mimeType: String
+  public let data: Data
+
+  public init(mimeType: String, data: Data) {
+    self.mimeType = mimeType
+    self.data = data
+  }
+
+  /// True when the payload is an SVG document (`image/svg+xml`).
+  public var isSVG: Bool {
+    mimeType == "image/svg+xml"
+  }
+
+  /// Decodes UTF-8 SVG markup when `isSVG` is true and the payload contains an `<svg` root element.
+  public var svgMarkup: String? {
+    guard isSVG,
+      let text = String(data: data, encoding: .utf8),
+      text.range(of: "<svg", options: .caseInsensitive) != nil
+    else { return nil }
+    return text
+  }
+
+  /// Parses a `data:<mime>[;charset=...][;base64],<payload>` URL returned by `bots.readAvatar`.
+  public static func parse(dataURL: String) -> BotAvatarAssetData? {
+    let trimmed = dataURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.lowercased().hasPrefix("data:"),
+      let comma = trimmed.firstIndex(of: ",")
+    else { return nil }
+    let meta = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 5)..<comma]
+    let parts = meta.split(separator: ";").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    let mimeType = (parts.first ?? "").lowercased()
+    guard !mimeType.isEmpty else { return nil }
+    let isBase64 = parts.dropFirst().contains { $0.caseInsensitiveCompare("base64") == .orderedSame }
+    let body = String(trimmed[trimmed.index(after: comma)...])
+    let data: Data?
+    if isBase64 {
+      data = Data(base64Encoded: body, options: [.ignoreUnknownCharacters])
+    } else {
+      data = body.removingPercentEncoding?.data(using: .utf8) ?? body.data(using: .utf8)
+    }
+    guard let data, !data.isEmpty else { return nil }
+    return BotAvatarAssetData(mimeType: mimeType, data: data)
   }
 }
 
@@ -896,7 +1188,7 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
   public var notify: BotNotify?
   /// Collaboration and privacy configuration.
   public var collab: BotCollab?
-  /// Whether project work sessions appear under their projects; defaults to true when nil.
+  /// Whether project work sessions appear under their projects; off when nil.
   public var showWorkInProjects: Bool?
   /// ROLE.md 最近一次修改时间。
   public var roleChangedAt: Double?
@@ -930,6 +1222,10 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
   public var grantAsks: [BotGrantAsk]?
   /// 暂停期间拦截的渠道或 Webhook 来电记录。
   public var pausedCalls: [BotPausedCall]?
+  /// The account at another service its assistant lives in; nil for a Bot Kettu runs itself.
+  public var external: ExternalBotAccount?
+  /// How that account does.
+  public var externalState: ExternalBotState?
 
   public init(
     id: String, name: String, handle: String, description: String = "",
@@ -951,7 +1247,8 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
     lastActivityAt: Double? = nil, webhookBaseUrl: String? = nil,
     webhookDeliveries: [BotWebhookDelivery]? = nil, channelReplies: [BotChannelReplyWait]? = nil,
     handoffs: [BotHandoffView]? = nil, grantAsks: [BotGrantAsk]? = nil,
-    pausedCalls: [BotPausedCall]? = nil
+    pausedCalls: [BotPausedCall]? = nil, external: ExternalBotAccount? = nil,
+    externalState: ExternalBotState? = nil
   ) {
     self.id = id
     self.name = name
@@ -1000,6 +1297,8 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
     self.handoffs = handoffs
     self.grantAsks = grantAsks
     self.pausedCalls = pausedCalls
+    self.external = external
+    self.externalState = externalState
   }
 
   public init(from decoder: any Decoder) throws {
@@ -1062,6 +1361,8 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
     handoffs = try? c.decodeIfPresent([BotHandoffView].self, forKey: .handoffs)
     grantAsks = try? c.decodeIfPresent([BotGrantAsk].self, forKey: .grantAsks)
     pausedCalls = try? c.decodeIfPresent([BotPausedCall].self, forKey: .pausedCalls)
+    external = try? c.decodeIfPresent(ExternalBotAccount.self, forKey: .external)
+    externalState = try? c.decodeIfPresent(ExternalBotState.self, forKey: .externalState)
   }
 
   /// Returns this Bot's binding for `channelKey`, if present.
@@ -1072,8 +1373,9 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
   /// Whether private mode is enabled.
   public var isPrivate: Bool { collab?.isPrivate == true }
 
-  /// Whether this Bot's project work sessions appear under their projects (defaults to true when nil).
-  public var showsWorkInProjects: Bool { showWorkInProjects != false }
+  /// Whether this Bot's project work sessions appear under their projects unless a session says
+  /// otherwise (defaults to false when nil, as on the computer).
+  public var showsWorkInProjects: Bool { showWorkInProjects == true }
 
   /// 生效中的统一授权列表（旧主机未下发 `grants` 时由 `authorizedHosts` 和 `scope` 推导）。
   public var effectiveGrants: [BotGrant] {
@@ -1127,8 +1429,8 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
     // 没有任何未归档对话时，由 `allChats` 补齐空白默认槽位；若只有外部渠道对话则无默认个人对话。
     if !raw.contains(where: { !$0.archived }) {
       return BotChat(
-        id: Self.unusedMainChatId(in: raw), kind: .main, sessionId: mainSessionId, title: "",
-        archived: false, createdAt: createdAt, updatedAt: lastActivityAt ?? updatedAt)
+        id: Self.unusedMainChatId(in: raw), kind: .main, sessionId: legacyUnassignedMainSessionId(in: raw),
+        title: "", archived: false, createdAt: createdAt, updatedAt: lastActivityAt ?? updatedAt)
     }
     return nil
   }
@@ -1137,6 +1439,14 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
   public func isDefaultChat(_ chat: BotChat?) -> Bool {
     guard let chat, let current = defaultChat else { return false }
     return current.id == chat.id
+  }
+
+  /// Returns `mainSessionId` only when non-empty and not already owned by any chat (open or archived)
+  /// in `list`, so a stale or archived `mainSessionId` never leaks onto a newly created blank chat.
+  internal func legacyUnassignedMainSessionId(in list: [BotChat]) -> String? {
+    guard let mainSessionId, !mainSessionId.isEmpty else { return nil }
+    guard !list.contains(where: { $0.sessionId == mainSessionId }) else { return nil }
+    return mainSessionId
   }
 
   private static func unusedMainChatId(in chats: [BotChat]) -> String {
@@ -1159,22 +1469,21 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
       ]
     }
     var list = raw
+    let legacyMainSession = legacyUnassignedMainSessionId(in: list)
     if !list.contains(where: { !$0.archived }) {
       let blank = BotChat(
-        id: Self.unusedMainChatId(in: list), kind: .main, sessionId: mainSessionId, title: "",
+        id: Self.unusedMainChatId(in: list), kind: .main, sessionId: legacyMainSession, title: "",
         archived: false, createdAt: createdAt, updatedAt: lastActivityAt ?? updatedAt)
       return [blank] + list
     }
-    // 兼容旧主机：若 `mainSessionId` 非空但未出现在任何未归档对话中，对齐到未归档 `main` 或补首项。
-    if let mainSessionId, !mainSessionId.isEmpty,
-      !list.contains(where: { !$0.archived && $0.sessionId == mainSessionId })
-    {
-      if let idx = list.firstIndex(where: { !$0.archived && $0.kind == .main }) {
-        list[idx].sessionId = mainSessionId
-      } else {
+    // 兼容旧主机：仅当 `mainSessionId` 尚未归属任何对话（含已归档）时，对齐到未归档空白 `main` 或补首项。
+    if let legacyMainSession {
+      if let idx = list.firstIndex(where: { !$0.archived && $0.kind == .main && ($0.sessionId?.isEmpty ?? true) }) {
+        list[idx].sessionId = legacyMainSession
+      } else if !list.contains(where: { !$0.archived && $0.kind == .main }) {
         list.insert(
           BotChat(
-            id: Self.unusedMainChatId(in: list), kind: .main, sessionId: mainSessionId, title: "",
+            id: Self.unusedMainChatId(in: list), kind: .main, sessionId: legacyMainSession, title: "",
             archived: false, createdAt: createdAt, updatedAt: lastActivityAt ?? updatedAt),
           at: 0)
       }
@@ -1189,6 +1498,18 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
   /// 按 `chatId` 查找对话。
   public func chat(id chatId: String) -> BotChat? {
     allChats.first { $0.id == chatId }
+  }
+
+  /// What can be done with one of its chats. `sessionId` is the chat's session, which a chat whose
+  /// first message is on its way has before the computer says so. The only open chat, with nothing
+  /// said in it, is the empty place every Bot has, so there is nothing to do with it.
+  public func choices(for chat: BotChat, sessionId: String?) -> BotChatChoices {
+    // Of an external Bot's chats the title and the main one are the account's.
+    if isExternal { return BotChatChoices(archive: !chat.archived && !isExternalMain(chat)) }
+    let open = allChats.count { !$0.archived }
+    if sessionId?.isEmpty ?? true, open <= 1 { return BotChatChoices() }
+    return BotChatChoices(
+      rename: true, makeMain: chat.isDefaultCandidate && !isDefaultChat(chat), archive: !chat.archived, delete: true)
   }
 
   /// 按 `sessionId` 查找所属对话。
@@ -1220,6 +1541,8 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
 
   /// 是否满足 30 天闲置清理提示条件（与桌面端 `isBotIdleEligible` 规则完全一致）。
   public func isIdleEligible(now: Double, hasRoutine: Bool, isChannelDefault: Bool = false) -> Bool {
+    // Its account lives on at the service, whether or not it is written to from here.
+    if isExternal { return false }
     if activeCount > 0 || pendingHostCount > 0 { return false }
     if status == .running || status == .needsYou { return false }
     if hasRoutine || isChannelDefault { return false }
@@ -1231,6 +1554,19 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
     }
     guard let ref = lastWork ?? (createdAt > 0 ? createdAt : nil) else { return false }
     return now - ref >= Self.idleThresholdMs
+  }
+
+  /// The Bots of one computer that may be offered for cleanup. None while its routines have not been
+  /// read (`routines` is nil), as a routine of any of them might be what still uses it.
+  public static func idle(
+    _ bots: [BotView], routines: [Routine]?, channels: [BotChannelView], now: Double
+  ) -> [BotView] {
+    guard let routines else { return [] }
+    let routined = Set(routines.compactMap(\.botId))
+    return bots.filter { bot in
+      let serves = channels.contains { $0.config.defaultBotId == bot.id || $0.connection(for: bot.id) != nil }
+      return bot.isIdleEligible(now: now, hasRoutine: routined.contains(bot.id), isChannelDefault: serves)
+    }
   }
 
   /// 是否存在待主人处理的事项（含工单、待审群回帖、就地放行卡）。
@@ -2096,6 +2432,14 @@ public struct BotRequest: Codable, Hashable, Sendable, Identifiable {
   }
 }
 
+/// Where a Bot's work session shows: with its Bot alone, or under its project too.
+public enum BotWorkVisibility: String, Codable, Hashable, Sendable {
+  case botPrivate = "bot_private"
+  case project
+
+  public init(from decoder: any Decoder) throws { try self.init(lenient: decoder, or: .botPrivate) }
+}
+
 /// Bot ownership metadata carried on `SessionSummary` and `SessionView`.
 public struct BotSessionRef: Codable, Hashable, Sendable {
   public enum Role: String, Codable, Hashable, Sendable {
@@ -2115,10 +2459,12 @@ public struct BotSessionRef: Codable, Hashable, Sendable {
   public var botName: String?
   public var botHandle: String?
   public var sourceKind: BotRequestSourceKind?
+  /// Where a work session shows; nil follows the Bot's own setting.
+  public var visibility: BotWorkVisibility?
 
   public init(
     botId: String, role: Role, requestId: String? = nil, homeHostId: String? = nil, botName: String? = nil,
-    botHandle: String? = nil, sourceKind: BotRequestSourceKind? = nil
+    botHandle: String? = nil, sourceKind: BotRequestSourceKind? = nil, visibility: BotWorkVisibility? = nil
   ) {
     self.botId = botId
     self.role = role
@@ -2127,6 +2473,7 @@ public struct BotSessionRef: Codable, Hashable, Sendable {
     self.botName = botName
     self.botHandle = botHandle
     self.sourceKind = sourceKind
+    self.visibility = visibility
   }
 }
 

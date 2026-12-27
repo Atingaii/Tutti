@@ -210,7 +210,8 @@ import Testing
     #expect(desktop.name == "slide.pptx")
     #expect(desktop.crumbs == ["sub"])
 
-    let volume = FileAccessPathClassifier.describeFileAccessPath("/Volumes/BackupDrive/Archives/2026.zip", homeDir: home)
+    let volume = FileAccessPathClassifier.describeFileAccessPath(
+      "/Volumes/BackupDrive/Archives/2026.zip", homeDir: home)
     #expect(volume.category == .volumes)
     #expect(volume.name == "2026.zip")
     #expect(volume.crumbs == ["BackupDrive", "Archives"])
@@ -556,6 +557,22 @@ import Testing
     #expect(deck.slides[0].images == ["images/diagram.png"])
     #expect(deck.slides[1].boxes?["title"] == SlideBox(x: 100, y: 120, w: 800, h: 160))
     #expect(deck.slides[2].layout == .blank)
+  }
+
+  @Test func resolvesFreeElementAndLayoutSlideTableFontSizes() {
+    // Freeform element tables honor explicit positive finite sizes regardless of row count.
+    #expect(SlideTableSizing.fontSize(explicitSize: 13, bodyRowCount: 3, isFreeElement: true) == 13)
+    #expect(SlideTableSizing.fontSize(explicitSize: 32, bodyRowCount: 15, isFreeElement: true) == 32)
+    // Freeform element tables default to desktop's ELEMENT_TABLE_SIZE (20) when size is absent or invalid.
+    #expect(SlideTableSizing.fontSize(explicitSize: nil, bodyRowCount: 3, isFreeElement: true) == 20)
+    #expect(SlideTableSizing.fontSize(explicitSize: 0, bodyRowCount: 3, isFreeElement: true) == 20)
+    #expect(SlideTableSizing.fontSize(explicitSize: -8, bodyRowCount: 3, isFreeElement: true) == 20)
+    #expect(SlideTableSizing.fontSize(explicitSize: .nan, bodyRowCount: 3, isFreeElement: true) == 20)
+    #expect(SlideTableSizing.fontSize(explicitSize: .infinity, bodyRowCount: 3, isFreeElement: true) == 20)
+    // Layout tables stay at 25 for <= 10 body rows and drop to 20 above 10 rows.
+    #expect(SlideTableSizing.fontSize(explicitSize: nil, bodyRowCount: 4, isFreeElement: false) == 25)
+    #expect(SlideTableSizing.fontSize(explicitSize: nil, bodyRowCount: 10, isFreeElement: false) == 25)
+    #expect(SlideTableSizing.fontSize(explicitSize: nil, bodyRowCount: 11, isFreeElement: false) == 20)
   }
 }
 

@@ -1,8 +1,8 @@
 import KettuKit
 import SwiftUI
 
-/// Help, under You's About: the documentation, what is new in this app, reporting a problem and
-/// starring Kettu. Keyboard shortcuts are left to the iPad, which takes a keyboard.
+/// Help and feedback: the questions asked most, the documentation, what is new in this app, reporting a
+/// problem and starring Kettu.
 struct HelpView: View {
   private struct FaqItem: Identifiable {
     let id: Int
@@ -27,7 +27,7 @@ struct HelpView: View {
       id: 2,
       question: "Do I need a Tutti account to use Tutti on iPhone?",
       answer:
-        "No. You can pair directly on your local network or through your own self-hosted relay without signing in. A Tutti account adds the official relay, push notifications and E2EE Cloud sync."
+        "You can pair on your local network. Sign in to access the computers linked to your Tutti account."
     ),
     FaqItem(
       id: 3,
@@ -39,7 +39,7 @@ struct HelpView: View {
       id: 4,
       question: "Can I add a headless Linux server or SSH host?",
       answer:
-        "Yes. Tap Add a computer under Computers and choose Over SSH or install the Tutti daemon on your server, then pair using its QR code or 8-character short code."
+        "Open Tutti Web, choose Add computer and run the command on your Linux server. Sign in here with the same account."
     ),
   ]
 
@@ -61,7 +61,7 @@ struct HelpView: View {
             VStack(alignment: .leading, spacing: 6) {
               HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(item.question)
-                  .font(Typography.scaled(15.5, .medium, relativeTo: .callout))
+                  .font(Typography.body)
                   .foregroundStyle(Palette.ink)
                   .multilineTextAlignment(.leading)
                   .frame(maxWidth: .infinity, alignment: .leading)
@@ -83,65 +83,57 @@ struct HelpView: View {
           .buttonStyle(.plain)
         }
       } header: {
-        Text("Frequently asked questions")
+        Text("Common questions")
       }
 
       Section {
-        OutLink(title: Text("Docs"), icon: .book, value: Text(verbatim: "tutti.sparkon.cn"), url: app.account.docsURL)
-        NavigationLink(value: AppRoute.you(.whatsNew)) {
-          LabeledContent {
-            Text(verbatim: AboutView.version)
-          } label: {
-            Label("What's new", image: .sparkles)
-          }
+        Link(destination: app.account.docsURL) {
+          SetRow(Text("Docs"), lead: .icon(.book)) { out(Text(verbatim: "GitHub")) }
         }
-      } header: {
-        Text("Documentation")
-      }
-
-      Section {
-        NavigationLink(value: AppRoute.phoneReport(crash: false)) {
-          TwoLineLabel(
-            title: Text("Report a problem"),
-            note: Text("Logs, crash reports or a computer's diagnostics"),
-            icon: .bug)
+        SetLink(.you(.whatsNew)) {
+          SetRow(Text("What's new"), lead: .icon(.sparkles), value: Text(verbatim: AboutView.version))
         }
-        Button {
+        SetLink(.phoneReport(crash: false)) {
+          SetRow(
+            Text("Report a problem"), note: Text("Logs, crash reports or a computer's diagnostics"),
+            lead: .icon(.bug)
+          ) {}
+        }
+        SetAction(chevron: false) {
           Task { await app.star.star(app) { openURL($0) } }
-        } label: {
-          LabeledContent {
-            HStack(spacing: 6) {
-              switch phase {
-              case .idle: Text(verbatim: "KettuAI/Tutti")
-              case .starring: ProgressView().controlSize(.small)
-              case .starred: Text("Starred")
+        } row: {
+          SetRow(Text("Star Tutti on GitHub"), lead: .view(StarGlyph(on: phase == .starred, size: 19))) {
+            switch phase {
+            case .idle:
+              if app.star.via(app) == nil {
+                out(Text(verbatim: "Atingaii/Tutti"))
+              } else {
+                Text(verbatim: "Atingaii/Tutti")
               }
-              if app.star.via(app) == nil && phase == .idle {
-                Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
-              }
-            }
-          } label: {
-            Label {
-              Text("Star Tutti on GitHub").foregroundStyle(Palette.ink)
-            } icon: {
-              StarGlyph(on: phase == .starred, size: 19)
+            case .starring: ProgressView().controlSize(.small)
+            case .starred: Text("Starred")
             }
           }
-          .contentShape(Rectangle())
         }
         .disabled(phase != .idle)
-      } header: {
-        Text("Support")
       } footer: {
         FormFootnoteMark {
           Text(
-            "Reports go to the Kettu team with your Kettu account, after you see what is in them. \(app.star.viaText(app))"
+            "Review the report before sharing it with a recipient you choose. \(app.star.viaText(app))"
           )
         }
       }
     }
-    .formPage(Text("Help"))
+    .formPage(Text("Help and feedback"))
     .task(id: app.hosts.filter(\.state.isConnected).map(\.id)) { await app.star.refresh(app) }
+  }
+
+  /// Where a row leaves the app to.
+  private func out(_ place: Text) -> some View {
+    HStack(spacing: 6) {
+      place
+      Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
+    }
   }
 }
 
@@ -181,9 +173,14 @@ struct WhatsNewView: View {
         }
       }
       Section {
-        OutLink(
-          title: Text("Every release"), icon: .list, value: Text(verbatim: "tutti.sparkon.cn"),
-          url: app.account.changelogURL)
+        Link(destination: app.account.changelogURL) {
+          SetRow(Text("Every release"), lead: .icon(.list)) {
+            HStack(spacing: 6) {
+              Text(verbatim: "GitHub")
+              Image(icon: .external).font(Typography.icon(15)).foregroundStyle(Palette.faint)
+            }
+          }
+        }
       }
     }
     .formPage(Text("What's new"))

@@ -21,6 +21,8 @@ struct FilePreview: View {
   @State private var fileSize = 0
   /// A Markdown file's blocks, for reading it rendered.
   @State private var blocks: [MarkdownBlock]?
+  /// Incremented when external project file updates arrive so inline Markdown images revalidate.
+  @State private var mediaGeneration: UInt64 = 0
   /// Opened at a line, which only the source has.
   @State private var atLine: Bool
   /// Whether the file editor sheet is presented.
@@ -99,6 +101,7 @@ struct FilePreview: View {
             .padding(.bottom, 12)
         }
       }
+      .ignoresSafeArea(.keyboard, edges: .bottom)
       .panelPage(Text(verbatim: FilePath.name(target.path)), subtitle: folderLine, gradient: false)
       .toolbar {
         if blocks != nil {
@@ -226,7 +229,8 @@ struct FilePreview: View {
               mediaUnder: { references in
                 AnyView(
                   ProjectMarkdownMedia(
-                    references: references, filePath: target.path, projectPath: projectPath, host: host
+                    references: references, filePath: target.path, projectPath: projectPath, host: host,
+                    mediaGeneration: mediaGeneration
                   ) { item in
                     viewingMedia = MediaTarget(items: [item], index: 0)
                   })
@@ -246,8 +250,6 @@ struct FilePreview: View {
           .padding(.top, 8)
           .padding(.bottom, 84)
         }
-        // Text scrolled under the bar would show through its title.
-        .kettuScrollEdgeHardTop()
       } else {
         CodeView(code: code, marked: target.line, changes: changes, facts: facts(code, changes, size: size))
           .safeAreaPadding(.bottom, 64)
@@ -368,7 +370,11 @@ struct FilePreview: View {
         self.editable = editable
         self.fileSize = size
         await rerender(text: text, size: size)
-        if target.editOnOpen, !openedInitialEdit, editable, !isOffline, size <= FileWriteLimits.limit(for: path) {
+        // A file left with unsaved edits opens in the editor again, which shows them.
+        let unsaved = host.unsavedFileDraft(projectPath, path: path, current: text) != nil
+        if target.editOnOpen || unsaved, !openedInitialEdit, editable,
+          !isOffline, size <= FileWriteLimits.limit(for: path)
+        {
           openedInitialEdit = true
           editing = true
         }
@@ -411,11 +417,20 @@ struct FilePreview: View {
             size: media.size, openViewer: false)
         }
       case .binary(_, let size):
-        if FilePath.isDocument(path),
-          let url = await fetchRawToTemp()
-        {
-          downloadedFile = url
-          state = .quickLook(url, size: size)
+        if FilePath.isDocument(path) {
+          do {
+            let url = try await host.client.downloadFileToTemp(path: target.path, projectPath: projectPath).url
+            downloadedFile = url
+            state = .quickLook(url, size: size)
+          } catch let error as HostRequestError where error.unknownMethod {
+            state = .failed(host.words(for: error) ?? error.localizedDescription)
+          } catch {
+            state = .downloadable(
+              icon: .pdf,
+              title: Text(verbatim: FilePath.name(path)),
+              detail: Text("\(Self.bytes(size)) · Download to preview or open in another app."),
+              size: size, openViewer: false)
+          }
         } else {
           state = .downloadable(
             icon: .file,
@@ -439,7 +454,7 @@ struct FilePreview: View {
           size: nil, openViewer: false)
       }
     } catch {
-      state = .failed(error.localizedDescription)
+      state = .failed(host.words(for: error) ?? error.localizedDescription)
     }
   }
 
@@ -492,7 +507,7 @@ struct FilePreview: View {
       downloadedFile = downloaded.url
       sharingFile = SharedFileItem(url: downloaded.url, name: downloaded.name)
     } catch {
-      downloadError = error.localizedDescription
+      downloadError = host.words(for: error) ?? error.localizedDescription
     }
   }
 
@@ -556,6 +571,8 @@ struct FilePreview: View {
     for await update in host.updates() {
       guard !editing, case .code = state else { continue }
       guard (try? await watch.status(after: update)) != nil else { continue }
+      MediaLoading.invalidateProject(hostId: host.id, projectPath: projectPath)
+      mediaGeneration &+= 1
       if case .text(_, let size, let latest, let latestVersion, let latestEditable) =
         try? await host.client.readFile(projectPath, path: target.path),
         latestVersion != version
@@ -609,6 +626,7 @@ private struct ProjectMarkdownMedia: View {
   let filePath: String
   let projectPath: String
   let host: HostModel
+  let mediaGeneration: UInt64
   let onOpen: (MediaItem) -> Void
 
   var body: some View {
@@ -621,7 +639,7 @@ private struct ProjectMarkdownMedia: View {
     if !items.isEmpty {
       VStack(alignment: .leading, spacing: 8) {
         ForEach(items) { item in
-          ProjectInlinePicture(item: item, host: host, onOpen: onOpen)
+          ProjectInlinePicture(item: item, host: host, mediaGeneration: mediaGeneration, onOpen: onOpen)
         }
       }
       .padding(.top, 10)
@@ -632,16 +650,22 @@ private struct ProjectMarkdownMedia: View {
 private struct ProjectInlinePicture: View {
   let item: MediaItem
   let host: HostModel
+  let mediaGeneration: UInt64
   let onOpen: (MediaItem) -> Void
   @State private var image: UIImage?
+  @State private var loadedSource: MediaItem.Source?
+  @State private var loadedScale: CGFloat?
+  @State private var loadedRevision: UInt64?
   @State private var failure: (MediaFailure?, String)?
   @State private var attempt = 0
+  @State private var refreshGeneration: UInt64 = 0
   @Environment(\.displayScale) private var displayScale
 
   private struct LoadKey: Equatable {
     let id: MediaItem.Source
     let attempt: Int
     let scale: CGFloat
+    let refreshGeneration: UInt64
   }
 
   var body: some View {
@@ -664,7 +688,11 @@ private struct ProjectInlinePicture: View {
         .accessibilityAddTraits(.isImage)
       } else if let (kind, message) = failure {
         InlineMedia.FailureCard(name: item.name, message: message, retries: kind?.retries ?? true) {
+          MediaLoading.invalidateItem(item, host: host)
           failure = nil
+          loadedSource = nil
+          loadedScale = nil
+          loadedRevision = nil
           attempt += 1
         }
       } else {
@@ -674,18 +702,66 @@ private struct ProjectInlinePicture: View {
           .overlay { ProgressView() }
       }
     }
-    .task(id: LoadKey(id: item.id, attempt: attempt, scale: displayScale)) {
+    .task(
+      id: LoadKey(id: item.id, attempt: attempt, scale: displayScale, refreshGeneration: refreshGeneration)
+    ) {
+      if image != nil,
+        loadedSource == item.source,
+        loadedScale == displayScale,
+        let currentRevision = loadedRevision,
+        item.isMutableFile
+      {
+        do {
+          if let updated = try await MediaLoading.revalidateFitted(
+            item, host: host, fitting: InlineMedia.largest, scale: displayScale, currentRevision: currentRevision)
+          {
+            guard !Task.isCancelled else { return }
+            image = updated.image
+            loadedSource = item.source
+            loadedScale = displayScale
+            loadedRevision = updated.revision
+            failure = nil
+          }
+        } catch is CancellationError {
+        } catch let mediaFailure as MediaFailure {
+          guard !Task.isCancelled else { return }
+          image = nil
+          loadedSource = nil
+          loadedScale = nil
+          loadedRevision = nil
+          failure = (mediaFailure, mediaFailure.localizedDescription)
+        } catch {
+        }
+        return
+      }
       image = nil
+      loadedSource = nil
+      loadedScale = nil
+      loadedRevision = nil
       failure = nil
       do {
         let fitted = try await MediaLoading.picture(item, host: host, fitting: InlineMedia.largest, scale: displayScale)
         guard !Task.isCancelled else { return }
         image = fitted.image
+        loadedSource = item.source
+        loadedScale = displayScale
+        loadedRevision = fitted.revision
       } catch is CancellationError {
       } catch {
         guard !Task.isCancelled else { return }
         failure = (error as? MediaFailure, error.localizedDescription)
       }
+    }
+    .onChange(of: mediaGeneration) { _, _ in
+      guard item.isMutableFile else { return }
+      refreshGeneration &+= 1
+    }
+    .onReceive(NotificationCenter.default.publisher(for: MediaLoading.didChangeFileNotification)) { notification in
+      guard item.isMutableFile,
+        let changedKey = MediaLoading.changedCacheKey(from: notification),
+        changedKey == item.cacheKey(hostId: host.id)
+      else { return }
+      refreshGeneration &+= 1
     }
   }
 }

@@ -123,3 +123,63 @@ import Testing
   #expect(await service.token(refused: nil) == "grant-2")
   #expect(exchanges.withLock { $0 } == 2)
 }
+
+@Test func workspaceDialingHonorsOnlyHealthyGrantsForThisHost() async throws {
+  let main = TuttiWorkspace.origin
+  let edge = "https://regional.relay.sparkon.cn"
+  let id = "2238ae87-4dc8-4213-95ec-e4730124819a"
+  let host = HostRelay(id: String(repeating: "a", count: 26), urls: [main])
+  let other = HostRelay(id: String(repeating: "b", count: 26), urls: [main])
+  let json = """
+    {"token":"kr1.primary.ticket","expiresAt":1820000000000,"relays":[
+      {"id":"\(id)","url":"\(edge)","token":"kr1.edge.ticket","name":"West","priority":80,
+       "online":true,"hosts":{"\(host.id)":10}},
+      {"url":"https://offline.relay.sparkon.cn","token":"kr1.offline.ticket","name":"Offline",
+       "priority":5,"online":false,"hosts":{"\(host.id)":20}}
+    ]}
+    """
+  let token = try TuttiWorkspace.grant(Data(json.utf8))
+  let service = RelayRegionService(
+    main: main, keys: [:], file: nil, accessToken: { _ in nil }, exchange: { token },
+    now: { Date(timeIntervalSince1970: 1_800_000_000) }, preference: .official(id: id), active: true)
+  #expect(await service.token(refused: nil) == token.token)
+  let snapshot = await service.snapshot
+  #expect(snapshot.originsById[id] == edge)
+  #expect(snapshot.idsByOrigin[edge] == id)
+  #expect(snapshot.names[edge] == "West")
+  let selected = await service.rankedPlan(for: "a", hostRelay: host, includeOfficial: true)
+  #expect(selected.mode == .priority)
+  #expect(selected.endpoints.map(\.origin) == [edge, main, "https://offline.relay.sparkon.cn"])
+  #expect(selected.endpoints.map(\.tier) == [0, 1, 1])
+  #expect(selected.endpoints.first?.credential(token.token) == "kr1.edge.ticket")
+  let secondary = try #require(selected.endpoints.dropFirst().first)
+  #expect(secondary.credential(token.token) == token.token)
+  #expect(await service.preferredOrigin(for: "a", hostRelay: host, includeOfficial: true) == edge)
+  #expect(await service.relayTier(for: main, hostId: "a", hostRelay: host, routePreference: .follow) == 1)
+  let elsewhere = await service.rankedPlan(for: "b", hostRelay: other, includeOfficial: true)
+  #expect(elsewhere.endpoints.map(\.origin) == [main])
+  #expect(elsewhere.mode == .auto)
+  #expect(await service.preferredOrigin(for: "b", hostRelay: other, includeOfficial: true) == nil)
+  let excluded = await service.rankedPlan(for: "a", hostRelay: host, includeOfficial: true, excluding: edge)
+  #expect(excluded.mode == .auto)
+  #expect(excluded.endpoints.first?.origin == main)
+  #expect(!excluded.endpoints.contains { $0.origin == edge })
+  let automatic = await service.rankedPlan(
+    for: "a", hostRelay: host, includeOfficial: true, routePreference: .auto)
+  #expect(automatic.mode == .auto)
+  #expect(automatic.endpoints.first?.origin == main)
+  let disabled = await service.rankedPlan(for: "a", hostRelay: host, includeOfficial: false)
+  #expect(disabled.endpoints.isEmpty)
+  await service.failed(origin: edge)
+  #expect(await service.preferredOrigin(for: "a", hostRelay: host, includeOfficial: true) == nil)
+  let fallback = await service.rankedPlan(for: "a", hostRelay: host, includeOfficial: true)
+  #expect(fallback.mode == .auto)
+  #expect(fallback.endpoints.first?.origin == main)
+  await service.setPreference(.official(id: "main"))
+  #expect(await service.preferredOrigin(for: "a", hostRelay: host, includeOfficial: true) == main)
+  await service.setActive(false)
+  let signedOut = await service.rankedPlan(for: "a", hostRelay: host, includeOfficial: true)
+  #expect(signedOut.endpoints.isEmpty)
+  let cleared = await service.snapshot
+  #expect(cleared.originsById[id] == nil)
+}

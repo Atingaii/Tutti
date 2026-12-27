@@ -597,8 +597,10 @@ private struct OfficialRelayRegionDrawer: View {
 
   /// Active cloud regions split into Official Relay (Pro) and Community Sponsored Pool, ordered by latency.
   private func groupedRegionOrigins() -> (official: [String], community: [String]) {
-    let listed = regions.snapshot.regions.map(\.origin)
-    let all = (listed.isEmpty ? [main] : listed) + use.kettuOrigins.filter { !listed.contains($0) }.sorted()
+    var listed = regions.snapshot.regions.map(\.origin)
+    if listed.isEmpty { listed = [main] }
+    for origin in regions.snapshot.workspaceOrigins where !listed.contains(origin) { listed.append(origin) }
+    let all = listed + use.kettuOrigins.filter { !listed.contains($0) }.sorted()
     let times = regions.snapshot.roundTrips
     let sorted = all.enumerated().sorted { a, b in
       let used = (use.kettuOrigins.contains(a.element), use.kettuOrigins.contains(b.element))

@@ -42,6 +42,8 @@ public actor RelayRegionService {
   public struct Snapshot: Hashable, Sendable {
     /// The active regions of this device's list, in its order.
     public var regions: [ListedRegion] = []
+    /// Display choices only. A workspace edge always needs its own host-scoped grant.
+    public var workspaceOrigins: [String] = []
     /// This device's round trip to each region timed, by origin, in milliseconds.
     public var roundTrips: [String: Int] = [:]
     /// This device's round trip to each owner-hosted relay timed, by origin, in milliseconds.
@@ -441,7 +443,10 @@ public actor RelayRegionService {
   public func token(refused: String?) async -> String? {
     guard active else { return nil }
     if main == TuttiWorkspace.origin {
-      if let refused, relay?.token == refused { relay = nil }
+      if let refused, relay?.token == refused {
+        relay = nil
+        changed()
+      }
       let token = await relayTokenNow()
       return active ? token : nil
     }
@@ -493,12 +498,13 @@ public actor RelayRegionService {
     if fresh != nil { Logger.remote.info("Got a relay token") }
     let had = relay != nil
     let prevGroups = relay?.relayGroups
+    let priorGrants = relay?.workspace
     if let fresh {
       relay = fresh
     } else if let held = relay, held.expiresAt.timeIntervalSince(now()) <= timing.retryGap {
       relay = nil
     }
-    if had != (relay != nil) || prevGroups != relay?.relayGroups { changed() }
+    if had != (relay != nil) || prevGroups != relay?.relayGroups || priorGrants != relay?.workspace { changed() }
     return relay
   }
 
@@ -909,6 +915,9 @@ public actor RelayRegionService {
     hostRelay: HostRelay,
     routePreference: RelayRoutePreference
   ) -> EffectiveRelayPolicy {
+    if let plan = workspacePlan(hostRelay, routePreference) {
+      return plan.effectivePolicy
+    }
     let live = hostOwn[hostId]
     let hostPolicy = live?.policy ?? hostRelay.policy
     let activeGroups = live?.groups ?? hostRelay.groups
@@ -983,6 +992,9 @@ public actor RelayRegionService {
     hostRelay: HostRelay,
     routePreference: RelayRoutePreference
   ) -> Int? {
+    if let plan = workspacePlan(hostRelay, routePreference) {
+      return plan.endpoints.first { $0.origin == origin }?.tier
+    }
     let effective = resolveEffectivePolicy(for: hostId, hostRelay: hostRelay, routePreference: routePreference)
     guard effective.mode == .priority else { return nil }
     let normalized = Relay.origin(of: origin) ?? origin
@@ -1044,6 +1056,47 @@ public actor RelayRegionService {
     }
   }
 
+  // Keep the preference, failback checks and dialing on the same set of authorized endpoints.
+  private func workspacePlan(
+    _ host: HostRelay, _ route: RelayRoutePreference, includeOfficial: Bool = true, excluding: String? = nil
+  ) -> RelayDialPlan? {
+    guard main == TuttiWorkspace.origin, host.urls.contains(main) else { return nil }
+    let at = now()
+    var endpoints: [RelayEndpoint] = []
+    var mode: RelayRoutingMode = .auto
+    if active, includeOfficial, let relay, relay.expiresAt > at {
+      if excluding != main {
+        endpoints.append(RelayEndpoint(origin: main, coolingDown: isCoolingDown(main, at: at)))
+      }
+      for node in relay.workspace where node.hosts[host.id] != nil && node.url != excluding {
+        guard !endpoints.contains(where: { $0.origin == node.url }) else { continue }
+        var endpoint = RelayEndpoint(
+          origin: node.url, penaltyMs: min(500, max(0, node.penaltyMs ?? 0)),
+          coolingDown: !node.online || isCoolingDown(node.url, at: at))
+        endpoint.workspaceGrant = node
+        endpoints.append(endpoint)
+      }
+      endpoints.sort {
+        if $0.coolingDown != $1.coolingDown { return !$0.coolingDown }
+        return ($0.workspaceGrant?.priority ?? 50) < ($1.workspaceGrant?.priority ?? 50)
+      }
+      if route == .follow || route == .official || route == .preferOfficial,
+        case .official(let id) = preference,
+        let index = endpoints.firstIndex(where: {
+          !$0.coolingDown && (id == "main" ? $0.origin == main : $0.workspaceGrant?.regionID == id)
+        })
+      {
+        let preferred = endpoints.remove(at: index)
+        endpoints.insert(preferred, at: 0)
+        for i in endpoints.indices { endpoints[i].tier = i == 0 ? 0 : 1 }
+        mode = .priority
+      }
+    }
+    return RelayDialPlan(
+      endpoints: endpoints, mode: mode,
+      effectivePolicy: EffectiveRelayPolicy(mode: mode, order: [], hasHostPolicy: false))
+  }
+
   /// Combined relay dial plan (ordered endpoints + effective routing mode) for `hostId`, factoring
   /// in host policy, per-host `routePreference`, global `preference`, cloud relay groups, token
   /// entitlement scopes, composite stability score, failure cooldowns, draining regions, multiple
@@ -1056,32 +1109,15 @@ public actor RelayRegionService {
     routePreference: RelayRoutePreference = .follow,
     forPairing: Bool = false
   ) -> RelayDialPlan {
+    if let plan = workspacePlan(hostRelay, routePreference, includeOfficial: includeOfficial, excluding: excluding) {
+      return plan
+    }
     let at = now()
     let knownOfficial = officialOrigins()
     let live = hostOwn[hostId]
     let activeGroups = live?.groups ?? hostRelay.groups
     let tokenGroups = relay?.relayGroups
     let effective = resolveEffectivePolicy(for: hostId, hostRelay: hostRelay, routePreference: routePreference)
-
-    if main == TuttiWorkspace.origin, hostRelay.urls.contains(main) {
-      var endpoints: [RelayEndpoint] = []
-      if includeOfficial, let relay, relay.expiresAt > now() {
-        let candidates = relay.workspace.filter { $0.hosts[hostRelay.id] != nil && $0.url != excluding }
-          .sorted { $0.priority < $1.priority }
-        for node in candidates {
-          var endpoint = RelayEndpoint(
-            origin: node.url, penaltyMs: min(500, max(0, node.penaltyMs ?? 0)), coolingDown: !node.online)
-          endpoint.workspaceGrant = node
-          if !endpoints.contains(where: { $0.origin == node.url }) { endpoints.append(endpoint) }
-        }
-        if excluding != main {
-          let index =
-            endpoints.firstIndex { $0.coolingDown || ($0.workspaceGrant?.priority ?? 50) >= 50 } ?? endpoints.endIndex
-          endpoints.insert(RelayEndpoint(origin: main), at: index)
-        }
-      }
-      return RelayDialPlan(endpoints: endpoints, mode: .auto, effectivePolicy: effective)
-    }
 
     func cloudGroupPermitted(_ origin: String) -> Bool {
       let pool = cloudRelayGroup(for: origin)
@@ -1372,6 +1408,9 @@ public actor RelayRegionService {
     routePreference: RelayRoutePreference = .follow
   ) -> String? {
     guard let hostRelay else { return nil }
+    if let plan = workspacePlan(hostRelay, routePreference, includeOfficial: includeOfficial) {
+      return plan.mode == .priority ? plan.endpoints.first?.origin : nil
+    }
     let at = now()
     let effective = resolveEffectivePolicy(for: hostId, hostRelay: hostRelay, routePreference: routePreference)
     if routePreference == .follow && effective.hasHostPolicy && effective.mode == .priority {
@@ -1460,6 +1499,9 @@ public actor RelayRegionService {
   /// Whether `reach` satisfies the user's explicit node selection (`false` under automatic mode).
   public func matchesPreference(_ reach: HostReach, hostRelay: HostRelay?) -> Bool {
     guard case .relay(let origin, _, _, let isOwn) = reach else { return false }
+    if let hostRelay, let plan = workspacePlan(hostRelay, .follow) {
+      return plan.mode == .priority && plan.endpoints.first?.origin == origin
+    }
     switch preference {
     case .automatic:
       return false
@@ -1757,6 +1799,18 @@ public actor RelayRegionService {
     if let list {
       for region in list.regions {
         apply(region, serial: list.serial)
+      }
+    }
+    if main == TuttiWorkspace.origin, active, let relay, relay.expiresAt > now() {
+      for node in relay.workspace where !node.hosts.isEmpty {
+        guard let id = node.regionID, snapshot.idsByOrigin[node.url] == nil, snapshot.originsById[id] == nil else {
+          continue
+        }
+        snapshot.workspaceOrigins.append(node.url)
+        snapshot.idsByOrigin[node.url] = id
+        snapshot.originsById[id] = node.url
+        snapshot.groupsByOrigin[node.url] = .official
+        snapshot.names[node.url] = node.name
       }
     }
     return snapshot

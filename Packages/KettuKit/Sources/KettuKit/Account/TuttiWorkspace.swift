@@ -243,6 +243,7 @@ public actor TuttiWorkspace {
 }
 
 struct WorkspaceGrant: Hashable, Sendable, Decodable {
+  let id: String?
   let url: String
   let name: String
   let token: String
@@ -250,6 +251,11 @@ struct WorkspaceGrant: Hashable, Sendable, Decodable {
   let priority: Int
   let online: Bool
   let penaltyMs: Int?
+
+  var regionID: String? {
+    guard let id, UUID(uuidString: id) != nil else { return nil }
+    return id
+  }
 
   static func eligible(_ url: String) -> Bool {
     guard url.hasPrefix("https://"), url == Relay.origin(of: url) else { return false }

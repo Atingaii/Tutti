@@ -370,7 +370,7 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
       useBotsStore.getState().receiveBot(event.bot, hostId)
       return
     case 'bot.removed':
-      useBotsStore.getState().receiveRemoved(event.botId, hostId)
+      useBotsStore.getState().receiveRemoved(event.botId, hostId, event.movedToHostId)
       return
     case 'bot.request':
       useBotsStore.getState().receiveRequest(event.request, hostId)

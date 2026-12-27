@@ -84,14 +84,11 @@ const taskHosts = new Map<string, string>()
 /** The other host a non-blocking Agent inbox item lives on, learned from its lists and events. */
 const agentInboxHosts = new Map<string, string>()
 
-/** The other host a Bot lives on, learned from that host's lists and events. */
-const botHosts = new Map<string, string>()
+/** A missing route is unknown. A null route belongs to this computer. */
+const botHosts = new Map<string, string | null>()
 
-/** The Bots this computer keeps, which no other host may claim. */
-const ownBots = new Set<string>()
-
-/** The other host a Bot's work request is kept on: its Bot's. */
-const botRequestHosts = new Map<string, string>()
+/** Work belongs to its Bot, even when a third computer executes the session. */
+const requestBots = new Map<string, string>()
 
 /**
  * The Bot whose workspace lives at a normalized raw path on a remote host. Lookups resolve through
@@ -157,11 +154,7 @@ export function forgetHostSessions(hostId: string): void {
   for (const [id, on] of routineHosts) if (on === hostId) routineHosts.delete(id)
   for (const [id, on] of taskHosts) if (on === hostId) taskHosts.delete(id)
   for (const [id, on] of agentInboxHosts) if (on === hostId) agentInboxHosts.delete(id)
-  for (const [workspace, botId] of botWorkspaces) {
-    if (botHosts.get(botId) === hostId) botWorkspaces.delete(workspace)
-  }
-  for (const [id, on] of botHosts) if (on === hostId) botHosts.delete(id)
-  for (const [id, on] of botRequestHosts) if (on === hostId) botRequestHosts.delete(id)
+  forgetBotHosts(hostId)
   showing.delete(hostId)
 }
 
@@ -248,25 +241,37 @@ export function botHost(id: string): string | null {
   return botHosts.get(id) ?? null
 }
 
-/**
- * Remembers where a Bot lives: on this computer when `hostId` is null. False when another host
- * claims one of this computer's, whose claim is ignored so its requests stay here.
- */
+// A copied data directory can repeat IDs. Keep the first peer until it releases the Bot.
+// Local ownership still takes precedence over a peer.
 export function learnBotHost(id: string, hostId: string | null): boolean {
-  if (hostId === null) {
-    ownBots.add(id)
-    botHosts.delete(id)
-    return true
+  const current = botHosts.get(id)
+  if (current !== undefined && current !== hostId) {
+    if (hostId !== null) return false
+    forgetBotHosts(current, new Set([id]))
   }
-  if (ownBots.has(id)) return false
   botHosts.set(id, hostId)
   return true
 }
 
-/** Remembers the host a Bot's work request is kept on: its Bot's. */
-function learnBotRequestHost(id: string, hostId: string | null): void {
-  if (hostId === null) botRequestHosts.delete(id)
-  else botRequestHosts.set(id, hostId)
+export function forgetBotHosts(hostId: string | null, ids?: ReadonlySet<string>): void {
+  const drops = (id: string) => botHosts.get(id) === hostId && (!ids || ids.has(id))
+  for (const [path, botId] of botWorkspaces) if (drops(botId)) botWorkspaces.delete(path)
+  for (const [id, botId] of requestBots) if (drops(botId)) requestBots.delete(id)
+  for (const id of ids ?? botHosts.keys()) if (drops(id)) botHosts.delete(id)
+}
+
+export function learnBotRequestHost(id: string, botId: string, hostId: string | null): boolean {
+  if (botHost(botId) !== hostId) return false
+  const owner = requestBots.get(id)
+  if (owner !== undefined && owner !== botId && (hostId !== null || botHost(owner) === null))
+    return false
+  if (hostId === null) botHosts.set(botId, null)
+  requestBots.set(id, botId)
+  return true
+}
+
+export function forgetBotRequest(id: string, botId: string): void {
+  if (requestBots.get(id) === botId) requestBots.delete(id)
 }
 
 /**
@@ -335,7 +340,10 @@ export function routeOf(method: string, params: unknown): string | null {
   // Everything of a Bot is kept on its home host, even a request naming a session elsewhere.
   if (method.startsWith('bots.')) {
     if (typeof fields.botId === 'string') return botHost(fields.botId)
-    if (typeof fields.requestId === 'string') return botRequestHosts.get(fields.requestId) ?? null
+    if (typeof fields.requestId === 'string') {
+      const botId = requestBots.get(fields.requestId)
+      return botId === undefined ? null : botHost(botId)
+    }
   }
   if (method.startsWith('memory.')) {
     const scope = fields.scope
@@ -407,6 +415,8 @@ export function hostAt<M extends HostMethod>(
     })
   }
   const reply = hostConnections().request(hostId, method, toHost(method, params, 0))
+  // The Bot store learns only the rows left after merging events and rejecting superseded reads.
+  if (method === 'bots.list') return reply as Promise<HostResult<M>>
   if (method !== 'attachments.add' && method !== 'attachments.remove') {
     return reply.then((result) => fromHost(hostId, method, result) as HostResult<M>)
   }
@@ -670,7 +680,10 @@ function learnBots(hostId: string, value: unknown): void {
       workspacePath?: unknown
     } | null
     if (typeof item?.id !== 'string' || typeof item.handle !== 'string') continue
-    learnBotHost(item.id, hostId)
+    if (!learnBotHost(item.id, hostId)) {
+      if (!Array.isArray(record.bots)) return
+      continue
+    }
     if (typeof item.mainSessionId === 'string') sessionHosts.set(item.mainSessionId, hostId)
     if (Array.isArray(item.chats)) {
       for (const chat of item.chats as { sessionId?: unknown }[]) {
@@ -696,16 +709,17 @@ function learnBots(hostId: string, value: unknown): void {
       escalatedSessionId?: unknown
     } | null
     if (typeof item?.id !== 'string' || typeof item.botId !== 'string') continue
-    if (typeof item.prompt === 'string') learnBotRequestHost(item.id, hostId)
-    if (typeof item.escalatedSessionId === 'string') {
-      sessionHosts.set(item.escalatedSessionId, hostId)
-    }
     if (
       item.workspace === true &&
       item.targetHostId === null &&
       typeof item.projectPath === 'string'
     ) {
       learnBotWorkspaceHost(item.botId, item.projectPath, hostId)
+    }
+    if (typeof item.prompt === 'string' && !learnBotRequestHost(item.id, item.botId, hostId))
+      continue
+    if (typeof item.escalatedSessionId === 'string') {
+      sessionHosts.set(item.escalatedSessionId, hostId)
     }
   }
   if (typeof record.botSessionId === 'string') sessionHosts.set(record.botSessionId, hostId)
@@ -800,12 +814,12 @@ function qualifySession(hostId: string, value: unknown): void {
       typeof folder === 'string' && hostOfPath(folder) === null ? onHost(hostId, folder) : folder,
     )
   }
-  sessionHosts.set(record.id, hostId)
   const bot = record.bot as { botId?: unknown; role?: unknown } | null | undefined
   if (typeof bot?.botId === 'string' && (record.origin === 'bot_main' || bot.role === 'main')) {
+    if (!learnBotHost(bot.botId, hostId)) return
     if (rawProjectPath) learnBotWorkspaceHost(bot.botId, rawProjectPath, hostId)
-    else learnBotHost(bot.botId, hostId)
   }
+  sessionHosts.set(record.id, hostId)
 }
 
 function qualifySessions(hostId: string, value: unknown): void {

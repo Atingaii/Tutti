@@ -6977,7 +6977,11 @@ export class BotManager {
         )
       })
     }
-    this.deps.emit({ type: 'bot.removed', botId })
+    this.deps.emit({
+      type: 'bot.removed',
+      botId,
+      ...(mode.kind === 'moved' ? { movedToHostId: mode.hostId } : {}),
+    })
     if (releasedStartupSlot || this.hasQueuedResumeWork()) {
       void this.drainQueuedResumes()
     }

@@ -5480,6 +5480,7 @@ describe('Bot work waits for offline computers and resumes cut-off work (#3695)'
 
   it('moves a Bot home with its role, memory, folder, grants and work record', async () => {
     online = true
+    const events: HostEvent[] = []
     const otherDir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bots-3695-b-'))
     const memoryRoot = path.join(tmpDir, 'memory')
     const otherMemory = path.join(otherDir, 'memory')
@@ -5517,7 +5518,7 @@ describe('Bot work waits for offline computers and resumes cut-off work (#3695)'
         }
         return { ok: true, data: null }
       },
-      emit: () => {},
+      emit: (event) => events.push(event),
       log: () => {},
       now: () => clock,
     })
@@ -5565,6 +5566,7 @@ describe('Bot work waits for offline computers and resumes cut-off work (#3695)'
 
       // Not while its work runs.
       await expect(source.moveHome(bot.id, 'devbox')).rejects.toThrow(/still has work/)
+      expect(events.some((event) => event.type === 'bot.removed')).toBe(false)
       await source.onLocalSessionUpdate({
         sessionId: req.sessionId!,
         status: 'ready',
@@ -5572,6 +5574,9 @@ describe('Bot work waits for offline computers and resumes cut-off work (#3695)'
       })
 
       await source.moveHome(bot.id, 'devbox')
+      expect(events.filter((event) => event.type === 'bot.removed')).toEqual([
+        { type: 'bot.removed', botId: bot.id, movedToHostId: 'devbox' },
+      ])
       expect((await source.list()).bots.some((b) => b.id === bot.id)).toBe(false)
       await expect(stat(path.join(memoryRoot, bot.id))).rejects.toThrow()
 

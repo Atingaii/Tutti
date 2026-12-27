@@ -5307,7 +5307,7 @@ export type HostEvent =
   | { type: 'workflows.suggestion'; suggestion: WorkflowSuggestion } // a card's answer or Start's progress
   | { type: 'routine.run'; run: RoutineRun } // a run's status changed
   | { type: 'bot.changed'; bot: BotView } // Bot definition, role, channels or aggregate status changed
-  | { type: 'bot.removed'; botId: string }
+  | { type: 'bot.removed'; botId: string; movedToHostId?: string }
   | { type: 'bot.request'; request: BotRequest } // Dispatched work or offline pending item updated
   | { type: 'bot.requestsRemoved'; botId: string; requestIds: string[] }
   | { type: 'bot.memoryProposals'; botId: string; proposals: BotMemoryProposal[] } // Bot memories waiting for the user

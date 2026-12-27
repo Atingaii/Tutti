@@ -61,7 +61,17 @@ import type { BotReviewAction } from '@shared/bot-review'
 import { isPermissionScope } from '@shared/routines'
 import type { UserContent } from '@shared/thread'
 import { useViewStore } from './view'
-import { botHost, errorMessage, fromHost, host, hostAt, learnBotHost } from '@renderer/lib/host'
+import {
+  botHost,
+  errorMessage,
+  forgetBotHosts,
+  forgetBotRequest,
+  fromHost,
+  host,
+  hostAt,
+  learnBotHost,
+  learnBotRequestHost,
+} from '@renderer/lib/host'
 import { useSessionsStore } from './sessions'
 
 /**
@@ -466,7 +476,7 @@ interface BotsStore {
   ): void
 
   receiveBot(bot: BotView, hostId?: string | null): void
-  receiveRemoved(botId: string, hostId?: string | null): void
+  receiveRemoved(botId: string, hostId?: string | null, movedToHostId?: string): void
   receiveRequest(request: BotRequest, hostId?: string | null): void
   receiveRequestsRemoved(botId: string, requestIds: readonly string[], hostId?: string | null): void
   receiveChannels(channels: BotChannelView[], hostId?: string | null): void
@@ -539,6 +549,22 @@ function seenFrom(home: string | null, request: BotRequest): BotRequest {
   const target = request.targetHostId
   if (target === null) return { ...request, targetHostId: home }
   return connectsTo(target) ? request : { ...request, targetHostId: null }
+}
+
+function applyRequestChanges(
+  set: (partial: (state: BotsStore) => Partial<BotsStore>) => void,
+  home: string | null,
+  requests: readonly BotRequest[],
+): void {
+  if (!requests.length) return
+  set((state) => {
+    const requestsById = { ...state.requestsById }
+    for (const req of requests) {
+      if (state.homes[req.botId] !== home || !learnBotRequestHost(req.id, req.botId, home)) continue
+      requestsById[req.id] = seenFrom(home, req)
+    }
+    return { requestsById, syncedAt: { ...state.syncedAt, [home ?? '']: Date.now() } }
+  })
 }
 
 const FALLBACK_BOT_AVATAR: BotAvatar = { kind: 'preset', preset: 'fox', palette: 'fox' }
@@ -845,9 +871,13 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
       for (const id of Object.keys(now.byId)) {
         if ((now.homes[id] ?? null) === hostId && changed(id)) ids.add(id)
       }
-      const requests = rawRequests
-        .filter((req) => ids.has(req.botId) && !changedRequest(req.id))
-        .map((req) => seenFrom(hostId, req))
+      const requests = rawRequests.filter(
+        (req) =>
+          ids.has(req.botId) &&
+          !changedRequest(req.id) &&
+          learnBotRequestHost(req.id, req.botId, hostId),
+      )
+      if (hostId !== null) fromHost(hostId, 'bots.list', { bots, requests })
       set((state) => {
         const byId: Record<string, BotView> = {}
         const homes: Record<string, string | null> = {}
@@ -861,22 +891,29 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
           homes[bot.id] = hostId
         }
         const requestsById: Record<string, BotRequest> = {}
+        for (const req of requests) requestsById[req.id] = seenFrom(hostId, req)
         for (const [id, req] of Object.entries(state.requestsById)) {
+          if (requestsById[id]) continue
           const home = state.homes[req.botId] ?? null
+          if (byId[req.botId] && homes[req.botId] !== home) continue
           if (home === hostId) {
-            if (!changedRequest(id)) continue
+            if (!changedRequest(id)) {
+              forgetBotRequest(id, req.botId)
+              continue
+            }
             // A request can arrive before the first bot.changed, after the list took its snapshot.
             const awaitingBot = !state.byId[req.botId] && !loading.removedBots.has(req.botId)
             if (!ids.has(req.botId) && !awaitingBot) continue
           }
           requestsById[id] = req
-          if (home !== null && !byId[req.botId]) homes[req.botId] = home
+          if (!byId[req.botId]) homes[req.botId] = home
         }
-        for (const req of requests) requestsById[req.id] = req
         let emptyStart = state.emptyStart
         let emptyStartChanged = false
-        for (const id of Object.keys(state.byId)) {
-          if ((state.homes[id] ?? null) === hostId && !ids.has(id)) {
+        const removed = new Set<string>()
+        for (const id of Object.keys(state.homes)) {
+          if (state.homes[id] === hostId && !(id in homes)) {
+            removed.add(id)
             const dropped = dropBotEmptyStarts(emptyStart, id)
             if (dropped.changed) {
               emptyStart = dropped.emptyStart
@@ -884,6 +921,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
             }
           }
         }
+        if (removed.size) forgetBotHosts(hostId, removed)
         for (const bot of bots) {
           const pruned = pruneBotEmptyStarts(emptyStart, bot)
           if (pruned.changed) {
@@ -1280,6 +1318,9 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     const home = botHost(botId)
     await host('bots.moveHome', { botId, hostId })
     await get().load(home)
+    // Older hosts omit the destination from bot.removed.
+    if (!get().byId[botId] && connectsTo(hostId) && !pendingBotLists.has(hostId))
+      await get().load(hostId)
   },
 
   async archiveDone(botId) {
@@ -1292,20 +1333,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     if (requestIds.length === 0) return []
     const home = botHost(botId)
     const res = await hostAt(home, 'bots.archiveRequests', { requestIds: [...requestIds] })
-    if (res.requests.length > 0) {
-      set((state) => {
-        const requestsById = { ...state.requestsById }
-        for (const req of res.requests) {
-          if (botHost(req.botId) !== home) continue
-          const seen = seenFrom(home, req)
-          requestsById[seen.id] = seen
-        }
-        return {
-          requestsById,
-          syncedAt: { ...state.syncedAt, [home ?? '']: Date.now() },
-        }
-      })
-    }
+    applyRequestChanges(set, home, res.requests)
     return res.requests
   },
 
@@ -1313,20 +1341,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     if (requestIds.length === 0) return []
     const home = botHost(botId)
     const res = await hostAt(home, 'bots.cleanupRequests', { requestIds: [...requestIds] })
-    if (res.requests.length > 0) {
-      set((state) => {
-        const requestsById = { ...state.requestsById }
-        for (const req of res.requests) {
-          if (botHost(req.botId) !== home) continue
-          const seen = seenFrom(home, req)
-          requestsById[seen.id] = seen
-        }
-        return {
-          requestsById,
-          syncedAt: { ...state.syncedAt, [home ?? '']: Date.now() },
-        }
-      })
-    }
+    applyRequestChanges(set, home, res.requests)
     return res.requests
   },
 
@@ -1334,20 +1349,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     if (requestIds.length === 0) return []
     const home = botHost(botId)
     const res = await hostAt(home, 'bots.unarchiveRequests', { requestIds: [...requestIds] })
-    if (res.requests.length > 0) {
-      set((state) => {
-        const requestsById = { ...state.requestsById }
-        for (const req of res.requests) {
-          if (botHost(req.botId) !== home) continue
-          const seen = seenFrom(home, req)
-          requestsById[seen.id] = seen
-        }
-        return {
-          requestsById,
-          syncedAt: { ...state.syncedAt, [home ?? '']: Date.now() },
-        }
-      })
-    }
+    applyRequestChanges(set, home, res.requests)
     return res.requests
   },
 
@@ -1355,16 +1357,7 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     if (requestIds.length === 0) return { deletedRequestIds: [], deletedSessionIds: [] }
     const home = botHost(botId)
     const res = await hostAt(home, 'bots.deleteRequests', { requestIds: [...requestIds] })
-    if (res.deletedRequestIds.length > 0) {
-      set((state) => {
-        const requestsById = { ...state.requestsById }
-        for (const id of res.deletedRequestIds) delete requestsById[id]
-        return {
-          requestsById,
-          syncedAt: { ...state.syncedAt, [home ?? '']: Date.now() },
-        }
-      })
-    }
+    get().receiveRequestsRemoved(botId, res.deletedRequestIds, home)
     return res
   },
 
@@ -1625,6 +1618,9 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
 
   receiveBot(rawBot, hostId = botHost(rawBot.id)) {
     const bot = normalizeBotView(rawBot)
+    const previous = get().homes[bot.id]
+    const movedHere = hostId === null && previous != null
+    if (movedHere) get().receiveRemoved(bot.id, previous)
     if (!learnBotHost(bot.id, hostId)) return
     set((state) => {
       const clearPending = bot.mainSessionId !== null && bot.id in state.pendingMain
@@ -1638,12 +1634,14 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
         ...(pruned.changed ? { emptyStart: pruned.emptyStart } : {}),
       }
     })
+    if (movedHere) void get().load()
   },
 
-  receiveRemoved(botId, hostId = null) {
+  receiveRemoved(botId, hostId = null, movedToHostId) {
     pendingBotLists.get(hostId)?.removedBots.add(botId)
     // A host removes only its own.
     if (botHost(botId) !== hostId) return
+    forgetBotHosts(hostId, new Set([botId]))
     set((state) => {
       const byId = { ...state.byId }
       delete byId[botId]
@@ -1663,15 +1661,17 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
         ...(dropped.changed ? { emptyStart: dropped.emptyStart } : {}),
       }
     })
+    // The destination announces the Bot before its old home releases it. Read its work now.
+    if (movedToHostId && connectsTo(movedToHostId)) void get().load(movedToHostId)
   },
 
   receiveRequest(request, hostId = botHost(request.botId)) {
-    if (botHost(request.botId) !== hostId) return
+    if (!learnBotRequestHost(request.id, request.botId, hostId)) return
     const seen = seenFrom(hostId, request)
     set((state) => ({
-      // Keep an early peer request scoped to its known host until the Bot view arrives.
+      // Keep an early request scoped to its known host until the Bot view arrives.
       homes:
-        hostId !== null && state.homes[seen.botId] === undefined
+        state.homes[seen.botId] === undefined
           ? { ...state.homes, [seen.botId]: hostId }
           : state.homes,
       requestsById: { ...state.requestsById, [seen.id]: seen },
@@ -1687,7 +1687,8 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
       let changed = false
       const requestsById = { ...state.requestsById }
       for (const id of requestIds) {
-        if (id in requestsById) {
+        forgetBotRequest(id, botId)
+        if (requestsById[id]?.botId === botId) {
           delete requestsById[id]
           changed = true
         }
@@ -1806,6 +1807,7 @@ export function botsHostClosed(hostId: string): void {
   // A read started on the old connection cannot reconcile a new roster, even on reconnect.
   pendingBotLists.delete(hostId)
   if (connectsTo(hostId)) return
+  forgetBotHosts(hostId)
   useBotsStore.setState((state) => {
     const gone = new Set(Object.keys(state.homes).filter((id) => state.homes[id] === hostId))
     if (gone.size === 0 && !(hostId in state.remoteChannels) && !(hostId in state.syncedAt))

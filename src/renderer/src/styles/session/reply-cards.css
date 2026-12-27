@@ -129,7 +129,8 @@
   min-height: calc(20 * var(--rc-px));
   margin-bottom: calc(14 * var(--rc-px));
 }
-.rc-head[data-bare] {
+/* Keep a visible count in the normal flow so it cannot cover the card's first row. */
+.rc-head[data-bare]:has(> .rc-head-aside:empty) {
   position: absolute;
   z-index: 3;
   top: calc(14 * var(--rc-px));
@@ -163,6 +164,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: opacity var(--duration-xs) ease;
+}
+.rc-head[data-bare] > .rc-head-aside {
+  max-width: 100%;
+  margin-inline-start: auto;
 }
 .rc-head-aside:empty {
   display: none;

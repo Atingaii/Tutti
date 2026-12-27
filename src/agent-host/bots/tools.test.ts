@@ -419,6 +419,49 @@ describe('owner-only Bot coordination', () => {
     expect(items).not.toHaveBeenCalled()
   })
 
+  it('routes a unique public peer and requires a computer for duplicate handles', async () => {
+    const { tools, deps, caller } = createHarness()
+    const remote = {
+      botId: 'bot-abcdef',
+      name: 'Peer',
+      handle: 'helper',
+      hostId: 'other',
+      hostName: 'Office',
+    }
+    const members = [remote]
+    deps.projectMembers = vi.fn(async () => ({ opening: 'turn', members }))
+    deps.handoff = vi.fn(async () => ({ botSessionId: null, entryId: 'e:2' }))
+    const listed = await tools.call(caller, LIST_BOTS, {})
+    expect(listed.structuredContent?.bots).toContainEqual(expect.objectContaining(remote))
+    const args = { bot: '@helper', text: 'Check the brief' }
+    const first = await tools.call(caller, HANDOFF_TO_BOT, args)
+    expect(first.isError).not.toBe(true)
+    expect(deps.handoff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botId: remote.botId,
+        targetHostId: 'other',
+        opening: 'turn',
+        sessionId: caller.sessionId,
+      }),
+    )
+    members.push({ ...remote, botId: 'bot-123456', hostId: 'second' })
+    const ambiguous = await tools.call(caller, HANDOFF_TO_BOT, args)
+    expect(ambiguous.isError).toBe(true)
+    expect(deps.handoff).toHaveBeenCalledTimes(1)
+    const selected = await tools.call(caller, HANDOFF_TO_BOT, { ...args, hostId: 'second' })
+    expect(selected.isError).not.toBe(true)
+    expect(deps.handoff).toHaveBeenLastCalledWith(
+      expect.objectContaining({ botId: 'bot-123456', targetHostId: 'second' }),
+    )
+    const forbidden = await tools.call(
+      { ...caller, subagent: true },
+      HANDOFF_TO_BOT,
+      { ...args, hostId: 'other' },
+    )
+    expect(forbidden.isError).toBe(true)
+    expect(deps.handoff).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps provider settings out of list_bots and private work out of unauthorized list and detail calls', async () => {
     const { tools, caller, coordination } = setup()
     const bots = await tools.call(caller, LIST_BOTS, {})

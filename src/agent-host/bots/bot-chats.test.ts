@@ -759,6 +759,90 @@ describe('BotManager chats', () => {
     expect(asks).toBe(1)
   })
 
+  it('binds peer work to one project instruction, persists before sending and reports once', async () => {
+    const sessionId = 'project-session'
+    const member = { botId: 'bot-abcdef', handle: 'helper', name: 'Review' }
+    let opening: string | undefined = 'e:1'
+    h.bridge.projectSource = (id) => (id === sessionId ? { opening } : null)
+    h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
+    h.bridge.updateHandoffEntry = vi.fn()
+    h.bridge.flushAddress = vi.fn(async () => {})
+    h.bridge.addressResult = vi.fn(async () => 'Checked')
+    h.bridge.deliverReport = vi.fn(async () => true)
+    const calls: string[] = []
+    const manager = h.makeManager(undefined, async (call) => {
+      if (call.kind === 'list_targets')
+        return { ok: true, data: [{ hostId: 'other', name: 'Office', online: true }] }
+      if (call.kind !== 'peer') return { ok: true, data: [] }
+      if (call.action.kind === 'directory') return { ok: true, data: { members: [member] } }
+      if (call.action.kind === 'info') return { ok: true, data: member }
+      expect(h.bridge.flushAddress).toHaveBeenCalledWith(sessionId)
+      if (call.action.kind === 'ask') {
+        expect(call.action.byChair).toBe(true)
+        calls.push(call.action.handoffId)
+      }
+      return {
+        ok: true,
+        data: {
+          ...member,
+          work: {
+            id: 'req-1',
+            botId: member.botId,
+            sessionId: 'peer-session',
+            title: 'Review',
+            summary: 'Checked',
+            error: null,
+            status: 'delivered',
+            updatedAt: 1,
+            agentId: 'codex',
+            projectName: 'Peer',
+            projectPath: '/project',
+          },
+        },
+      }
+    })
+    expect((await manager.projectMembers(sessionId))?.members).toEqual([
+      { ...member, hostId: 'other', hostName: 'Office' },
+    ])
+    const task = { sessionId, botId: member.botId, targetHostId: 'other', opening, text: 'Review' }
+    const [first, replay] = await Promise.all([manager.handoff(task), manager.handoff(task)])
+    expect(replay.entryId).toBe(first.entryId)
+    expect((await manager.handoff(task)).entryId).toBe(first.entryId)
+    expect(calls).toHaveLength(1)
+    expect(h.bridge.addHandoffEntry).toHaveBeenCalledTimes(1)
+    expect(h.bridge.deliverReport).toHaveBeenCalledTimes(1)
+    expect(h.bridge.deliverReport).toHaveBeenCalledWith(
+      sessionId,
+      expect.stringContaining('Checked'),
+      expect.objectContaining({ hostId: 'other' }),
+    )
+    opening = undefined
+    await expect(manager.handoff(task)).rejects.toThrow()
+    await expect(manager.handoff({ ...task, sessionId: 'other' })).rejects.toThrow()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('stops project delivery if the owner turn changes during peer discovery', async () => {
+    let opening = 'e:1'
+    h.bridge.projectSource = () => ({ opening })
+    const manager = h.makeManager(undefined, async (call) => {
+      if (call.kind !== 'peer') return { ok: true, data: [] }
+      opening = 'e:2'
+      return { ok: true, data: { botId: 'bot-abcdef', handle: 'helper', name: 'Review' } }
+    })
+    h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
+    await expect(
+      manager.handoff({
+        sessionId: 'project',
+        botId: 'bot-abcdef',
+        opening,
+        targetHostId: 'other',
+        text: 'Review',
+      }),
+    ).rejects.toThrow()
+    expect(h.bridge.addHandoffEntry).not.toHaveBeenCalled()
+  })
+
   it('waits for a peer link only before delivery and rechecks membership on reconnect', async () => {
     let online = true
     let lookups = 0

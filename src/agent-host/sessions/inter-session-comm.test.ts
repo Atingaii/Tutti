@@ -600,6 +600,23 @@ describe('independent inter-session communication channel', () => {
     fake.prompts[1]!.done.resolve({ stopReason: 'end_turn' })
   })
 
+  it('binds project peer handoffs to live top-level owner messages only', async () => {
+    const { sessions, fake } = setup(true)
+    await sessions.load()
+    const { id } = await sessions.create({ agentId: 'codex', projectPath: '/repo' })
+    expect(sessions.projectHandoffSource(id)?.opening).toBeUndefined()
+    await sessions.prompt(id, [{ type: 'text', text: 'Ask @helper to review' }])
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    expect(sessions.projectHandoffSource(id)?.opening).toBeTruthy()
+    expect(sessions.currentBotInput(id)).toBeUndefined()
+    fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
+    await vi.waitFor(() => expect(sessions.projectHandoffSource(id)?.opening).toBeUndefined())
+    await sessions.sendFromKettu(id, 'Background wake')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    expect(sessions.projectHandoffSource(id)?.opening).toBeUndefined()
+    fake.prompts[1]!.done.resolve({ stopReason: 'end_turn' })
+  })
+
   it('never marks human user prompts or user steers as interSession', async () => {
     const { sessions, fake } = setup(true)
     await sessions.load()

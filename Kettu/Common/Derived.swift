@@ -9,6 +9,9 @@ final class Derived<Value: Equatable> {
   private var kept: Value?
   @ObservationIgnored private var make: (() -> Value)?
 
+  // Avoid Swift 6.3 inlining a back-deployed isolated deinit, as in ObservedValue.
+  nonisolated deinit {}
+
   /// The value, which `make` works out; the first `make` given is the one kept. Asked for in the
   /// turn of the run loop something changed in, it is still the one before, and the view that asked
   /// is told of the new one on the next turn. Working it out here would make the view read all that

@@ -77,6 +77,7 @@ export interface InboxTaskItem extends InboxItemBase {
 }
 
 export interface InboxLoadingItem extends InboxItemBase {
+  error: string | null
   source: 'loading'
   sessionId: string
   summary: SessionSummary

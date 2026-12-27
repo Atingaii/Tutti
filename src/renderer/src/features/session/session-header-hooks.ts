@@ -312,19 +312,18 @@ function lookupSessionPlan(state: ThreadState): CachedPlanLookup {
   const cached = planLookupCache.get(state)
   if (cached) return cached
   let plan: PlanEntry | null = null
-  let ownTurn = false
   let sawUserBeforePlan = false
   for (let i = state.order.length - 1; i >= 0; i--) {
     const entry = state.byId[state.order[i]!]
     if (!entry) continue
     if (entry.kind === 'plan') {
       plan = entry
-      ownTurn = !sawUserBeforePlan
       break
     }
     if (entry.kind === 'user' && !entry.steered) sawUserBeforePlan = true
   }
-  const result = { plan, ownTurn }
+  // A plan just before the loaded page is still current until the next non-steered prompt.
+  const result = { plan, ownTurn: !sawUserBeforePlan }
   planLookupCache.set(state, result)
   return result
 }
@@ -353,11 +352,15 @@ export function useSessionPlanState(
     if (!state) return null
     return lookupSessionPlan(state).plan ?? replica.plan
   })
+  // A prompt can also be outside the page. New hosts report null for a prior turn's plan.
+  const currentFallback = useSessionsStore((s) => enabled && s.byId[sessionId]?.plan !== null)
   // A prompt after the plan started a turn the plan is no part of.
   const ownTurn = useThreadsStore((s) => {
     if (!enabled) return false
     const state = s.replicas[sessionId]?.state
-    return state ? lookupSessionPlan(state).ownTurn : false
+    if (!state) return false
+    const lookup = lookupSessionPlan(state)
+    return lookup.ownTurn && (lookup.plan !== null || currentFallback)
   })
   const waitingBackground = useThreadsStore(
     (s) => enabled && s.replicas[sessionId]?.state?.session.waitingBackground === true,

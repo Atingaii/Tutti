@@ -47,6 +47,7 @@ import {
   type RunningNowTaskItem,
 } from '@shared/home-inbox'
 import { EmptyState, Icon } from '@renderer/components/affect/app-shell'
+import { Button } from '@renderer/components/affect/button'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { toast } from '@renderer/components/ui/toast'
@@ -482,6 +483,9 @@ export default function OverviewPage() {
   // Helper to resolve tag label + tone for any item.
   const blockingTagOf = useCallback(
     (item: InboxRequestItem): { label: string; tone: HomeTagTone } => {
+      if (item.source === 'loading' && item.error !== null) {
+        return { label: t('inbox.loadFailed'), tone: 'danger' }
+      }
       const tone = blockingTagToneOf(item.requestKind, item.risk)
       const label =
         item.requestKind === 'permission' && item.risk === 'destructive'
@@ -1892,6 +1896,21 @@ export default function OverviewPage() {
                     item={selectedOpen.item}
                     onLater={() => void handleLaterSelected()}
                   />
+                ) : selectedOpen.item.error !== null ? (
+                  <div className="k-home-card-fallback" role="alert">
+                    <p dir="auto">{selectedOpen.item.error || t('inbox.loadFailed')}</p>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        if (selectedOpen.item.source === 'loading') {
+                          refreshSessionRequests(selectedOpen.item.sessionId)
+                        }
+                      }}
+                    >
+                      {t('inbox.retry')}
+                    </Button>
+                  </div>
                 ) : (
                   <div className="k-home-card-skeleton" aria-busy="true">
                     <Skeleton className="h-4 w-48" />

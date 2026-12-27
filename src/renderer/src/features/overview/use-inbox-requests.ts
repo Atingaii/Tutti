@@ -197,7 +197,7 @@ function fetchSessionRequests(sessionId: string, signature: string): void {
           entries: [],
           askedAt: {},
           suggestions: [],
-          loaded: true,
+          loaded: false,
           error: errorMessage(caught),
         })
       } finally {
@@ -479,11 +479,12 @@ export function useInboxRequests(
         }
       }
 
-      // Keep a brief placeholder row while a waiting session's first RPC read is still in flight.
-      if (addedForSession === 0 && !bucket?.loaded) {
+      // A failed read must not hide a pending approval or offer stale permission actions.
+      if (addedForSession === 0 && (!bucket?.loaded || bucket.error !== null)) {
         const hostId = hostOfPath(summary.projectPath)
         items.push({
           source: 'loading',
+          error: bucket?.signature === fetchPlan[i]!.signature ? bucket.error : null,
           key: `loading:${summary.id}`,
           sessionId: summary.id,
           summary,
@@ -532,6 +533,7 @@ export function useInboxRequests(
     return sortInboxItems(items)
   }, [
     waitingSessions,
+    fetchPlan,
     buckets,
     waitingReplicaStates,
     suggestionsById,

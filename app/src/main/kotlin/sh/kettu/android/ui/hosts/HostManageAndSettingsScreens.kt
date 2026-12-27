@@ -81,6 +81,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
+import cn.sparkon.tutti.R
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostManagePage
@@ -7165,6 +7166,7 @@ private fun HostReportProblemPage(
                                         hostName = hostUi.name,
                                         origin = hostReportDraftOrigin(hasRecordedSpan = recordedSpan != null),
                                         language = hostReportDraftLanguage(),
+                                        appName = context.getString(R.string.app_name),
                                     ) { origin, lang ->
                                         host.client.draftReport(origin, null, null, null, lang)
                                     }

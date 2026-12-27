@@ -3,6 +3,7 @@
   "%d needs you (swarm)": "%d needs you",
   "%d running (swarm)": "%d running",
   "%lld active (overview)": "%lld active",
+  "%lld Bot working": "%lld Bots working",
   "%lld files (overview)": "%lld files",
   "%lld running (overview)": "%lld running",
   "Active (tasks)": "Active",

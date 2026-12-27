@@ -737,7 +737,7 @@ class KettuNotificationManager(
                 lockScreenVersion(CHANNEL_ATTENTION, display.publicTitle, display.publicBody, contentPi),
             )
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(notifId, notification) }
+        notifyIfAllowed(notifId, notification)
     }
 
     /** Whether the notification that keeps this typed answer is still shown. */
@@ -918,7 +918,7 @@ class KettuNotificationManager(
                         if (showsDetails && hostName.isNotBlank()) setSubText(hostName)
                     }
                     .build()
-                runCatching { NotificationManagerCompat.from(context).notify(summaryId, summaryNotification) }
+                notifyIfAllowed(summaryId, summaryNotification)
             }
         }
     }
@@ -1019,7 +1019,7 @@ class KettuNotificationManager(
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(lockScreenVersion(CHANNEL_ATTENTION, genericTitle, genericBody, contentPi))
             .build()
-        runCatching { NotificationManagerCompat.from(context).notify(notifId, notif) }
+        notifyIfAllowed(notifId, notif)
     }
 
     /** Withdraws the notification for a resolved or expired discovery request. */
@@ -1142,7 +1142,21 @@ class KettuNotificationManager(
                 }
             }
         }
-        runCatching { nm.notify(LIVE_NOTIFICATION_ID, builder.build()) }
+        notifyIfAllowed(LIVE_NOTIFICATION_ID, builder.build())
+    }
+
+    private fun notifyIfAllowed(id: Int, notification: Notification): Boolean {
+        if (!hasPermission()) return false
+        return try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+            true
+        } catch (_: SecurityException) {
+            // The user can revoke the permission between the check and the system call.
+            false
+        } catch (_: RuntimeException) {
+            // A rejected notification must not interrupt the host event collector.
+            false
+        }
     }
 
     private fun key(hostId: String, sessionId: String) = "$hostId:$sessionId"
@@ -1160,13 +1174,16 @@ class KettuNotificationManager(
     ) {
         val entryKey = key(hostId, sessionId)
         val keptApplied = preserveApplied && shown[entryKey]?.let { it.kind == kind && it.applied } == true
-        shown[entryKey] = Shown(
+        val notice = Shown(
             kind = kind,
             applied = keptApplied,
             requestId = requestId,
             pendingQuestion = pendingQuestion,
         )
-        runCatching { NotificationManagerCompat.from(context).notify(notificationId(hostId, sessionId), notification) }
+        shown[entryKey] = notice
+        if (!notifyIfAllowed(notificationId(hostId, sessionId), notification)) {
+            shown.remove(entryKey, notice)
+        }
     }
 
     /** What a secure Lock Screen shows in place of a notification: no session, request or reply. */

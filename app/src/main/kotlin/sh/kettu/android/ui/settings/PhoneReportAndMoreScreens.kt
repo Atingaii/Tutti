@@ -58,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.R
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.KettuStrings
@@ -1187,6 +1188,7 @@ fun PhoneReportScreen(
                         hostName = target.second.name,
                         origin = if (includeCrash || withCrash) ReportOrigin.CRASH else null,
                         language = hostReportDraftLanguage(),
+                        appName = context.getString(R.string.app_name),
                     ) { origin, lang ->
                         target.first.client.draftReport(
                             origin = origin,

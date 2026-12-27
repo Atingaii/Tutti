@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,8 +35,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
@@ -108,8 +107,9 @@ internal fun formatSubagentTime(ms: Double): String {
 @Composable
 internal fun rememberSubagentRead(host: HostModel, session: SessionSummary, visible: Boolean = true): SubagentRead? {
     val reads = host.subagentReads
-    val read by remember(host, session.id) { reads.reads.map { it[session.id] }.distinctUntilChanged() }
-        .collectAsState(reads.reads.value[session.id])
+    val entries = reads.reads.collectAsState()
+    val sessionId = session.id
+    val read by remember(entries, sessionId) { derivedStateOf { entries.value[sessionId] } }
     val hostState by host.state.collectAsState()
     val online = hostState.onlineEpoch
     LaunchedEffect(host, session.id, session.status, session.updatedAt, session.lastTurn, online, visible) {

@@ -605,16 +605,20 @@ private fun permissionCall(
  * what to do next for the failures this device meets on its own, the computer's own words for its
  * refusals.
  */
-internal fun failureWords(error: Throwable, computer: String): String {
+internal fun failureWords(
+    error: Throwable,
+    computer: String,
+    appName: String = KettuStrings.t("Kettu"),
+): String {
     if (error is SerializationException) {
-        return KettuStrings.tf("%@ sent an answer this phone can't read. Updating Kettu on both may fix it.", computer)
+        return KettuStrings.tf("%@ sent an answer this phone can't read. Updating %@ on both may fix it.", computer, appName)
     }
     if (error !is HostRpcException) return KettuStrings.t("Something went wrong on this phone. Try again.")
     return when {
         error.code == "offline" -> KettuStrings.tf("%@ isn't connected. Try again once it's back.", computer)
         error.code == "host_restarted" -> KettuStrings.tf("The connection to %@ dropped. Try again once it's back.", computer)
         error.code == "unknown_method" || error.code == "method_not_found" ->
-            KettuStrings.tf("%@ can't do this yet. Update Kettu on it, then try again.", computer)
+            KettuStrings.tf("%@ can't do this yet. Update %@ on it, then try again.", computer, appName)
         error.code == "busy" && (error.message.isBlank() || error.message.equals("busy", ignoreCase = true)) ->
             KettuStrings.tf("%@ is busy with this right now. Try again in a moment.", computer)
         error.code == "restricted" && error.isOfficialRelayRestricted ->

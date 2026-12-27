@@ -779,7 +779,7 @@ fun ArtifactViewerScreen(
             ArtifactViewerTopBar(
                 titleText = titleText,
                 placeName = placeName,
-                host = host,
+                daysLeft = summary?.deletedAt?.let { Artifacts.daysLeft(it, hostUi.hostNow()) },
                 shownVersion = shownVersion,
                 headVersion = headVersion,
                 viewingEarlier = viewingEarlier,
@@ -1231,7 +1231,7 @@ private fun UnknownArtifactTypeView(
 private fun ArtifactViewerTopBar(
     titleText: String,
     placeName: String,
-    host: HostModel,
+    daysLeft: Int?,
     shownVersion: Int,
     headVersion: Int?,
     viewingEarlier: Boolean,
@@ -1635,9 +1635,7 @@ private fun ArtifactViewerTopBar(
             }
         }
 
-        val deletedAt = summary?.deletedAt
-        if (deletedAt != null) {
-            val daysLeft = Artifacts.daysLeft(deletedAt, host.state.value.hostNow())
+        if (daysLeft != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

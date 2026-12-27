@@ -261,7 +261,7 @@ fun PluginPanelScreen(
         ?: plugin?.contents?.shownTitle(locale)
         ?: currentFrame.panelId.viewId
     val subtitle = plugin?.contents?.shownTitle(locale)?.takeIf { it != screenTitle }
-        ?: host.state.value.name
+        ?: hostUi.name
     val headerSlot = LocalTabletWorkbenchHeaderSlot.current
 
     val moreDropdownMenu: @Composable () -> Unit = {

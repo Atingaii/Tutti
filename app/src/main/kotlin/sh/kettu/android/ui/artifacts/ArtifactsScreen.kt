@@ -345,6 +345,7 @@ private data class GalleryArtifactItem(
     val artifact: ArtifactSummary,
     val published: PublishedArtifact? = null,
     val openComments: Int = 0,
+    val daysLeft: Int? = null,
 ) {
     val key: String get() = "${host.id}/${artifact.id}"
     val access: ShareAccess? get() = published?.access
@@ -539,8 +540,13 @@ fun ArtifactsTabScreen(
     }
     val allTrashItems = scopedHosts.flatMap { host ->
         val bucket = buckets[host.id] ?: return@flatMap emptyList()
+        val now = hostStateById.getValue(host.id).hostNow()
         bucket.deleted.map { art ->
-            GalleryArtifactItem(host = host, artifact = art, published = null, openComments = 0)
+            GalleryArtifactItem(
+                host = host,
+                artifact = art,
+                daysLeft = art.deletedAt?.let { Artifacts.daysLeft(it, now) },
+            )
         }
     }
 
@@ -2249,8 +2255,8 @@ private fun ArtifactGalleryCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (inTrash && art.deletedAt != null) {
-                val daysLeft = Artifacts.daysLeft(art.deletedAt!!, item.host.state.value.hostNow())
+            val daysLeft = item.daysLeft
+            if (inTrash && daysLeft != null) {
                 Text(
                     text = KettuStrings.tf("%lld days left", daysLeft),
                     style = KettuType.tag.copy(fontWeight = FontWeight.Medium),

@@ -122,6 +122,7 @@ internal fun mapHostReportDraftResult(
 internal fun mapHostReportDraftFailure(
     error: Throwable,
     hostName: String,
+    appName: String,
 ): HostReportDraftOutcome {
     if (error is CancellationException) throw error
     val displayHost = hostName.trim().ifEmpty { KettuStrings.t("Computer") }
@@ -129,16 +130,16 @@ internal fun mapHostReportDraftFailure(
         return HostReportDraftOutcome.HostOffline(message = hostReportOfflineMessage(hostName))
     }
     if (error is SerializationException) {
-        return HostReportDraftOutcome.Failed(message = failureWords(error, displayHost))
+        return HostReportDraftOutcome.Failed(message = failureWords(error, displayHost, appName))
     }
     if (error is HostRpcException) {
         val mapped = when {
-            error.code == "host_restarted" -> failureWords(error, displayHost)
+            error.code == "host_restarted" -> failureWords(error, displayHost, appName)
             error.code == "unknown_method" || error.code == "method_not_found" ->
-                failureWords(error, displayHost)
+                failureWords(error, displayHost, appName)
             error.code == "busy" &&
                 (error.message.isBlank() || error.message.equals("busy", ignoreCase = true)) ->
-                failureWords(error, displayHost)
+                failureWords(error, displayHost, appName)
             else -> error.message.trim().takeIf { it.isNotEmpty() }
                 ?: hostReportDraftFallbackFailureMessage()
         }
@@ -161,6 +162,7 @@ internal suspend fun requestHostReportDraft(
     hostName: String,
     origin: ReportOrigin?,
     language: String = hostReportDraftLanguage(),
+    appName: String = "Kettu",
     fetchDraft: suspend (origin: ReportOrigin?, language: String) -> ReportDraft,
 ): HostReportDraftOutcome {
     if (!isHostOnline) {
@@ -171,7 +173,7 @@ internal suspend fun requestHostReportDraft(
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (error: Throwable) {
-        mapHostReportDraftFailure(error, hostName)
+        mapHostReportDraftFailure(error, hostName, appName)
     }
 }
 

@@ -30,6 +30,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -153,7 +155,8 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
 ) {
     val colors = Palette.colors
     val context = LocalContext.current
-    val hostState = host.state.value
+    val hostState = host.state.collectAsState()
+    val supportsPins by remember(hostState) { derivedStateOf { hostState.value.supportsSidebarPins } }
     val isMuted = remember(host.cachedNotificationChoices.muted, session.id) {
         session.id in host.cachedNotificationChoices.muted
     }
@@ -165,7 +168,7 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
         session.pinScope,
         session.scratch,
         showComputerPlace,
-        hostState.supportsSidebarPins,
+        supportsPins,
     ) {
         if (!canPin) {
             null
@@ -175,7 +178,7 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
                 isPinned = session.isPinned,
                 rawScope = session.pinScope,
                 showComputerPlace = showComputerPlace,
-                hostSupportsSidebarPins = hostState.supportsSidebarPins,
+                hostSupportsSidebarPins = supportsPins,
             )
         }
     }

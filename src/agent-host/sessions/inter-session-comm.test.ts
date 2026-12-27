@@ -435,6 +435,25 @@ describe('routine child reports', () => {
     expect(hooks.turnEnded.mock.calls.some(([, r]) => r.stopReason === 'end_turn')).toBe(false)
   })
 
+  it('keeps reporting to a user who continues a completed run without finishing it twice', async () => {
+    const { id, fake, sessions, hooks, start, finish, parentIdle } = await run()
+    finish(0, 'Done')
+    await parentIdle()
+    expect(hooks.turnEnded).toHaveBeenCalledTimes(1)
+    await sessions.prompt(id, [{ type: 'text', text: 'Check something else' }])
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    const child = await start('new work')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(3))
+    finish(1)
+    await parentIdle()
+    finish(2)
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(4))
+    expect(fake.prompts[3]!.text).toContain(child)
+    finish(3)
+    await parentIdle()
+    expect(hooks.turnEnded).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects an incomplete answer if a child hits the cap during the first turn', async () => {
     const { id, fake, sessions, hooks, start, finish } = await run(0)
     await start('fast child')

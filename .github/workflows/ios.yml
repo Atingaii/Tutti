@@ -3,6 +3,10 @@ name: Tutti iOS
 on:
   workflow_dispatch:
     inputs:
+      test_only:
+        description: Run the native suite only when just the tests changed
+        type: boolean
+        default: false
       ios_commit:
         description: Source commit on the ios branch
         required: true
@@ -20,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [test, build]
+        task: ${{ fromJSON(inputs.test_only && '["test"]' || '["test","build"]') }}
     runs-on: macos-latest
     timeout-minutes: 90
     env:

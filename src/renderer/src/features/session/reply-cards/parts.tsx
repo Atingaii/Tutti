@@ -1,4 +1,4 @@
-import { useMemo, type ComponentProps, type ReactNode } from 'react'
+import { useContext, useMemo, type ComponentProps, type ReactNode } from 'react'
 import {
   Alert02Icon,
   ArrowDown01Icon,
@@ -6,12 +6,14 @@ import {
   CheckmarkCircle02Icon,
   CircleIcon,
   Copy01Icon,
+  RadioButtonIcon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
 import { stateOf, withoutMark, type CardState } from '@shared/reply-cards'
 import { cn } from '@renderer/lib/utils'
+import { WritingContext } from '../markdown/live'
 import { InlineCode, Link } from '../markdown/markdown-impl'
 import { px } from './measure'
 import { useCopyCardText } from './use-copy-card-text'
@@ -71,7 +73,8 @@ export function CardText({ children }: { children: string }) {
   return nodes
 }
 
-const STATE_ICON: Record<Exclude<CardState, 'run'>, IconSvgElement> = {
+const STATE_ICON: Record<CardState, IconSvgElement> = {
+  run: RadioButtonIcon,
   ok: CheckmarkCircle02Icon,
   bad: CancelCircleIcon,
   warn: Alert02Icon,
@@ -79,7 +82,8 @@ const STATE_ICON: Record<Exclude<CardState, 'run'>, IconSvgElement> = {
 }
 
 export function StateIcon({ state, size = 15 }: { state: CardState; size?: number }) {
-  if (state === 'run') return <span className="rc-spin" aria-hidden />
+  const writing = useContext(WritingContext)
+  if (state === 'run' && writing) return <span className="rc-spin" aria-hidden />
   return (
     <span className="rc-state-icon" data-state={state}>
       <Icon icon={STATE_ICON[state]} size={size} />

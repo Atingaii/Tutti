@@ -1,9 +1,5 @@
-// The Routine tools of Tutti's MCP service: an agent lists the Routines of the host its session
-// runs on, and creates, changes, deletes or runs one for the user. Listing never asks; the other
-// four always wait for the user's answer in a card, in Full access too, since a Routine later runs
-// on its own while nobody watches and spends the user's plan. They keep the rules of the Routines
-// page: any installed and enabled agent, a schedule that runs, and its defaults where none is
-// named.
+// Routine tools share the page's rules for schedules, agents and projects. Destructive changes,
+// personal follow-ups and requests beyond the caller's permissions need their own confirmation.
 
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 import type { AgentOptions, AgentStatus, RoutineList } from '@shared/agent-host'
@@ -11,6 +7,9 @@ import { harnessOf, type AgentId, type HarnessId } from '@shared/agents'
 import { CONTROL_WAIT_MS } from '@shared/control'
 import { modelHasNoLevels } from '@shared/effort'
 import {
+  FULL_ACCESS_RANK,
+  workflowPermissionRank,
+  type ModeRank,
   isWorkflowPermissionMode,
   WORKFLOW_PERMISSION_MODES,
   type WorkflowPermissionMode,
@@ -54,6 +53,7 @@ import type {
   RoutineChangeOutcome,
 } from '@shared/thread'
 import type { Caller } from '../artifacts/tools'
+import { samePath } from '../paths'
 import { pickedValues, type StartPick } from '../started-options'
 import { modelOption } from '../workflow/host-agents'
 import { routineName } from './manager'
@@ -393,6 +393,8 @@ export interface RoutineToolsDeps {
    * (interactive / owner-direct session when Strict permissions is off). Never applies to delete.
    */
   directApply?(sessionId: string): boolean
+  sessionRank?(sessionId: string): ModeRank | null
+  sessionBot?(sessionId: string): string | null
   /** Records an inline receipt entry for a Routine action applied directly without a card. */
   recordApplied?(sessionId: string, ask: RoutineAsk, outcome: RoutineChangeOutcome): string | null
   now?(): number
@@ -416,6 +418,7 @@ class Refusal extends Error {
 
 /** What applying an approved card does, and the words of its result. */
 interface Plan {
+  botId?: string | null
   ask: RoutineAsk
   apply(): Promise<{ routineId: string; text: string; data: Record<string, unknown> }>
 }
@@ -712,11 +715,7 @@ export class RoutineTools {
       if ('result' in plan) return plan.result
       const existing = this.jobs.get(caller.sessionId)?.find((job) => job.key === key)
       if (existing) return await this.follow(caller.sessionId, existing, deadline)
-      if (
-        !plan.ask.routine.followUp &&
-        plan.ask.action !== 'delete' &&
-        this.deps.directApply?.(caller.sessionId)
-      ) {
+      if (this.canApplyDirectly(caller, plan)) {
         return await this.applyDirectly(caller.sessionId, plan)
       }
       return await this.open(caller.sessionId, key, plan)
@@ -724,6 +723,37 @@ export class RoutineTools {
       if (error instanceof Refusal) return failed(error.message)
       throw error
     }
+  }
+
+  private canApplyDirectly(caller: Caller, plan: Plan): boolean {
+    const { sessionId } = caller
+    if (
+      caller.external ||
+      caller.subagent ||
+      plan.ask.routine.followUp ||
+      plan.ask.action === 'delete' ||
+      !this.deps.directApply?.(sessionId)
+    )
+      return false
+    if (plan.botId && this.deps.sessionBot?.(sessionId) !== plan.botId) return false
+    const rank = this.deps.sessionRank?.(sessionId) ?? 1
+    if (rank === FULL_ACCESS_RANK) return true
+    const project = this.deps.sessionProject(sessionId)
+    // A change to an existing run target needs authority over both versions of the schedule.
+    for (const target of [plan.ask.before, plan.ask.routine]) {
+      if (!target) continue
+      const { scope, permissionMode, projectPath } = target
+      const required = scope.level === 'commands' ? 3 : scope.level === 'edit' ? 2 : 1
+      if (required > rank || (permissionMode && workflowPermissionRank(permissionMode) > rank))
+        return false
+      if (scope.web || target.readRoots?.length || target.allowSubsessions) return false
+      if (
+        projectPath !== project &&
+        (!projectPath || !project || !samePath(projectPath, project, process.platform))
+      )
+        return false
+    }
+    return true
   }
 
   private async list(caller: Caller): Promise<CallToolResult> {
@@ -1213,6 +1243,7 @@ export class RoutineTools {
       enabled: draft.enabled ?? true,
     })
     return {
+      botId: draft.botId,
       ask: { action: 'create', routineId: null, routine, before: null, sessions: null },
       apply: async () => {
         await verify?.()
@@ -1343,6 +1374,7 @@ export class RoutineTools {
       enabled,
     })
     return {
+      botId: view.botId,
       ask: { action: 'update', routineId: view.id, routine: after, before, sessions: null },
       apply: async () => {
         const next = await this.deps.update(view.id, changes)
@@ -1396,6 +1428,7 @@ export class RoutineTools {
       )
     }
     return {
+      botId: view.botId,
       ask: {
         action: 'run',
         routineId: view.id,

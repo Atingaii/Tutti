@@ -91,8 +91,9 @@ Selected session, model catalog, viewer, agent and workflow fixes were
 adapted on 2026-12-27 from Kettu v0.1.110 by Amigoer and contributors.
 https://github.com/KettuAI/Kettu/compare/e7581846de48f4ff2115d0a0b046841d55588bbf...99d56daa6ee4b95e3397f98008198e5e4474fcc2
 
-Selected Git, session, remote pairing and agent host updates were adapted
-for Tutti on 2026-12-27 from Kettu v0.1.111 by Amigoer and contributors.
+Selected Git, session, pairing, agent host, workflow, routine and reply
+card updates were adapted for Tutti on 2026-12-27 from Kettu v0.1.111
+by Amigoer and contributors.
 https://github.com/KettuAI/Kettu/compare/99d56daa6ee4b95e3397f98008198e5e4474fcc2...de26a8ed6805a9f0a8889ffd99323527972c3bbe
 
 Routine scope checks also use the host path resolution rules from Kettu.

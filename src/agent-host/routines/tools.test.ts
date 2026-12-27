@@ -254,6 +254,7 @@ describe('Routine confirmation at the calling session boundary', () => {
     [1, { permissionMode: 'accept-edits' }],
     [2, { scope: 'commands' }],
     [3, { permissionMode: 'full-access' }],
+    [3, { web: true }],
     [3, { allowSubsessions: true }],
     [3, { project: '/repo/other' }],
   ] as const)('asks before creating beyond rank %s with %j', async (rank, settings) => {

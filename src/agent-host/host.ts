@@ -1671,6 +1671,9 @@ export class AgentHost {
       ask: (sessionId, ask) => this.sessions.routineAsked(sessionId, ask, ROUTINE_WAIT_MS),
       settle: (sessionId, entryId, outcome) =>
         this.sessions.routineSettled(sessionId, entryId, outcome),
+      sessionRank: (sessionId) =>
+        this.sessions.has(sessionId) ? this.sessions.starterRank(sessionId) : null,
+      sessionBot: (sessionId) => this.sessions.botIdOfSession(sessionId),
       directApply: (sessionId) => this.sessions.directConfigAccess(sessionId),
       recordApplied: (sessionId, ask, outcome) =>
         this.sessions.routineApplied(sessionId, ask, outcome),

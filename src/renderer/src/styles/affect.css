@@ -1831,6 +1831,15 @@ li[data-row-exit='dust'] > * {
 .tutti-bot-row {
   position: relative;
 }
+/* Keep the first three Bots eager. Reserve each extra header's height at the selected
+   density while its chats, drag handle, open menus and focus ring stay in the normal flow. */
+.ui-as-app:not([data-collapsed])
+  .tutti-bot-rows
+  > .tutti-side-sortable:nth-child(n + 4)
+  .tutti-bot-row:not([data-menu], :focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--bot-avatar-col) + 2 * var(--bot-pad-y));
+}
 /* The sidebar's own row geometry: 6 px sides put the avatar on the nav icons' column. */
 .ui-as.ui-as .ui-as-side__item.tutti-bot-row__item {
   height: auto;

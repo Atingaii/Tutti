@@ -181,6 +181,7 @@ function setup(
     reports?: Pick<
       SessionManagerDeps,
       | 'threads'
+      | 'routine'
       | 'botReport'
       | 'claimBotReport'
       | 'finishBotReportClaim'
@@ -284,6 +285,147 @@ describe('combineReportTexts', () => {
     expect(combined).toContain('2 sessions you started have finished')
     expect(combined).toContain('1. Report A')
     expect(combined).toContain('2. Report B')
+  })
+})
+
+describe('routine child reports', () => {
+  async function run(reports: number | null = null) {
+    const signal = new AbortController()
+    const turnEnded = vi.fn()
+    const hooks = {
+      sessionCreated: vi.fn(),
+      turnStarted: vi.fn(),
+      waiting: vi.fn(),
+      turnEnded,
+      sessionGone: vi.fn(),
+    }
+    const { sessions, fake } = setup(
+      false,
+      { working: null, reports, unarchived: null },
+      { reports: { threads: null, routine: { current: hooks } } },
+    )
+    await sessions.load()
+    const { id } = await sessions.createRun({
+      agentId: 'codex',
+      projectPath: '/repo',
+      options: {},
+      prompt: 'Collect both results',
+      routine: { routineId: 'r1', runId: 'run1', trigger: 'manual', scheduledFor: null },
+      scope: { level: 'read', web: false },
+      bot: { botId: 'bot', role: 'work', requestId: 'job', sourceKind: 'routine' },
+      mode: 'read-only',
+      allowSubsessions: true,
+      signal: signal.signal,
+    })
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    const start = (prompt: string, report = true) =>
+      sessions.startFromTool(id, { prompt, options: {}, report })
+    function finish(index: number, answer?: string): void {
+      const p = fake.prompts[index]!
+      if (answer) {
+        fake.targets.get(p.acpSessionId)!.apply({
+          patches: [
+            {
+              op: 'entry.add',
+              entry: {
+                kind: 'agent',
+                id: 'answer-' + index,
+                markdown: answer,
+                attachments: [],
+                streaming: false,
+                at: Date.now(),
+              },
+            },
+          ],
+          effects: [],
+        })
+      }
+      p.done.resolve({ stopReason: 'end_turn' })
+    }
+    const parentIdle = () => vi.waitFor(() => expect(sessions.summary(id).status).toBe('ready'))
+    return { id, fake, sessions, hooks, signal, start, finish, parentIdle }
+  }
+
+  it('settles a bound run once with the final answer after staggered child reports', async () => {
+    const { id, fake, sessions, hooks, start, finish, parentIdle } = await run()
+    const a = await start('part A')
+    const b = await start('part B')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(3))
+    finish(0, 'Waiting for both')
+    await parentIdle()
+    expect(hooks.turnEnded).not.toHaveBeenCalled()
+    expect(sessions.summary(id).workPending).toBe(true)
+    finish(1)
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(4))
+    expect(fake.prompts[3]!.text).toContain(a)
+    finish(3, 'Waiting for B')
+    await parentIdle()
+    expect(hooks.turnEnded).not.toHaveBeenCalled()
+    finish(2)
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(5))
+    expect(fake.prompts[4]!.text).toContain(b)
+    finish(4, 'Combined result')
+    await parentIdle()
+    expect(hooks.turnStarted).toHaveBeenCalledTimes(1)
+    expect(hooks.turnEnded).toHaveBeenCalledTimes(1)
+    expect(hooks.turnEnded).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining({ stopReason: 'end_turn', output: 'Combined result', error: null }),
+    )
+  })
+
+  it('waits for a report already queued when the first turn ends', async () => {
+    const { id, fake, sessions, hooks, start, finish, parentIdle } = await run()
+    await start('fast')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    finish(1)
+    await vi.waitFor(() => expect(sessions.pendingInterSessionOf(id)).toHaveLength(1))
+    finish(0)
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(3))
+    expect(hooks.turnEnded).not.toHaveBeenCalled()
+    finish(2, 'Reviewed')
+    await parentIdle()
+    expect(hooks.turnEnded).toHaveBeenCalledTimes(1)
+    expect(hooks.turnEnded.mock.calls[0]![1].output).toBe('Reviewed')
+  })
+
+  it('does not hold a run open for work started without a report', async () => {
+    const { fake, hooks, start, finish, parentIdle } = await run()
+    await start('independent', false)
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    finish(0, 'Dispatched')
+    await parentIdle()
+    expect(hooks.turnEnded).toHaveBeenCalledTimes(1)
+    expect(hooks.turnEnded.mock.calls[0]![1].output).toBe('Dispatched')
+    finish(1)
+  })
+
+  it('does not wake a timed out run with a late child result', async () => {
+    const { id, fake, sessions, hooks, signal, start, finish, parentIdle } = await run()
+    const child = await start('slow')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    finish(0)
+    await parentIdle()
+    signal.abort()
+    await sessions.cancel(id)
+    finish(1)
+    await vi.waitFor(() => expect(sessions.summary(child).status).toBe('ready'))
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    expect(sessions.pendingInterSessionOf(id)).toEqual([])
+    expect(fake.prompts).toHaveLength(2)
+    expect(hooks.turnEnded.mock.calls.some(([, r]) => r.stopReason === 'end_turn')).toBe(false)
+  })
+
+  it('fails a waiting run if the report cap blocks the result instead of hanging', async () => {
+    const { fake, hooks, start, finish, parentIdle } = await run(0)
+    await start('report over budget')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    finish(0)
+    await parentIdle()
+    finish(1)
+    await vi.waitFor(() => expect(hooks.turnEnded).toHaveBeenCalledTimes(1))
+    expect(hooks.turnEnded.mock.calls[0]![1].error).toBeTruthy()
+    expect(fake.prompts).toHaveLength(2)
   })
 })
 

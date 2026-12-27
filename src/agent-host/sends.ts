@@ -203,9 +203,14 @@ export class Sends {
   }
 
   /** `once` for a send whose answer, a small plain value, its repeat gets as it was. */
-  onceSame<T>(scope: string, id: string | undefined, send: () => Promise<T>): Promise<T> {
+  onceSame<T>(
+    scope: string,
+    id: string | undefined,
+    send: () => Promise<T>,
+    binding?: string,
+  ): Promise<T> {
     const again = (answer: SendAnswer): T => JSON.parse(answer!) as T
-    return this.onceFor(scope, id, send, again, (result) => JSON.stringify(result))
+    return this.onceFor(scope, id, send, again, (result) => JSON.stringify(result), undefined, binding)
   }
 
   /** `once` for a send that answers nothing. */

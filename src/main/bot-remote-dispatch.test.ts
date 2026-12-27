@@ -718,6 +718,32 @@ describe('remote host displayName formatting in Bot dispatch and folder checks',
 })
 
 describe('handleBotRemoteCall exhaustive dispatcher', () => {
+  it('reads presence without other host data and ignores a stale connection after removal', async () => {
+    const host = makeHost()
+    const callHost = vi.fn()
+    const params = {
+      hosts: [host],
+      openHostIds: new Set([host.id]),
+      callHost,
+      getAccountContext: vi.fn(),
+    }
+    const result = await handleBotRemoteCall({
+      ...params,
+      call: { kind: 'list_targets', presenceOnly: true },
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      data: [{ hostId: host.id, online: true, agents: [], projects: [] }],
+    })
+    const removed = await handleBotRemoteCall({
+      ...params,
+      hosts: [{ ...host, removed: true }],
+      call: { kind: 'peer', hostId: host.id, action: { kind: 'directory' } },
+    })
+    expect(removed).toMatchObject({ ok: false })
+    expect(callHost).not.toHaveBeenCalled()
+  })
+
   const HOST_ID = '0123456789abcdef0123456789abcdef'
   const OFFLINE_HOST_ID = 'fedcba9876543210fedcba9876543210'
 

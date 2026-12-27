@@ -5526,7 +5526,11 @@ export function createValidators(platform: Platform): Validators {
     },
     'bots.handoff': (params) => {
       const o = fields(params)
+      const target = o.targetHostId === undefined ? undefined : string(o, 'targetHostId', ID_CHARS)
+      if (target && (o.requestId === undefined || /[\s\p{Cc}]/u.test(target)))
+        throw invalidParams('A remote handoff needs a computer and a send id.')
       return {
+        ...(target ? { targetHostId: target } : {}),
         ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         botId: string(o, 'botId', ID_CHARS),
         sessionId: sessionId(o),

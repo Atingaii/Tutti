@@ -399,7 +399,8 @@ export const BOT_TOOLS: Tool[] = [
     title: 'List Tutti Bots',
     description:
       'Lists all Bots on this Home Host with their ids, @handles, avatars, agents, models, ' +
-      'efforts, status, managed targets and active work counts. Call this before creating or updating a Bot.',
+      'efforts, status, managed targets and active work counts. A direct project turn also sees ' +
+      'public handoff recipients on paired online computers. Remote records are identities only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -408,7 +409,7 @@ export const BOT_TOOLS: Tool[] = [
           minLength: 1,
           maxLength: 256,
           description:
-            'An authorized remote computer. During a coordinator owner turn returns only available public member identities.',
+            'An authorized remote computer. Returns only available member identities for this conversation.',
         },
       },
       additionalProperties: false,
@@ -673,7 +674,7 @@ export const BOT_TOOLS: Tool[] = [
           minLength: 1,
           maxLength: 256,
           description:
-            'Remote computer from list_bots. Use its exact Bot id. The remote assignment is read-only in that member workspace.',
+            'Computer from list_bots. Use it to disambiguate a project @handle. Coordinators must use the exact Bot id. Remote work is read-only in the member workspace.',
         },
         requestId: {
           type: 'string',
@@ -1022,6 +1023,10 @@ export interface BotToolsDeps {
   ): Promise<BotRequest>
   reviewWork?(botId: string, action: BotReviewAction, sessionId: string): Promise<BotRequest>
   history?(sessionId: string, query: HistoryQuery): Promise<HistoryResult>
+  projectMembers?(
+    sessionId: string,
+    hostId?: string,
+  ): Promise<import('./manager').ProjectMembers | null>
   remoteMembers?(sessionId: string, hostId: string): Promise<PeerMember[]>
   delegateMember?(params: import('./manager').MemberJob): Promise<Record<string, unknown>>
   organizeRoom?(
@@ -1047,6 +1052,8 @@ export interface BotToolsDeps {
     reason?: string
   }): Promise<{ entryId: string; title: string }>
   handoff(params: {
+    targetHostId?: string
+    opening?: string
     item?: { itemId: string; revision: number }
     botId: string
     sessionId: string
@@ -1866,15 +1873,38 @@ export class BotTools {
     throw new Refusal('botId is required when calling outside a Bot main conversation.')
   }
 
+  private async projectDirectory(caller: Caller, hostId: unknown) {
+    if (
+      caller.external ||
+      caller.subagent ||
+      this.deps.botIdOfSession(caller.sessionId) ||
+      !this.deps.allowAgentHandoff() ||
+      !this.deps.projectMembers
+    )
+      return null
+    if (
+      hostId !== undefined &&
+      (typeof hostId !== 'string' || !hostId || hostId.length > 256 || /[\s\p{Cc}]/u.test(hostId))
+    )
+      throw new Refusal('Use a computer id from list_bots.')
+    return this.deps.projectMembers(caller.sessionId, hostId)
+  }
+
   private async listBots(caller: Caller, o: Record<string, unknown>): Promise<CallToolResult> {
+    const project = await this.projectDirectory(caller, o.hostId)
+    const peers = (project?.members ?? []).map((m) => ({ ...m, id: m.botId }))
     if (o.hostId !== undefined) {
+      if (project) {
+        const bots = peers.filter((m) => m.hostId === o.hostId)
+        return okResult('Available public members (data only): ' + JSON.stringify(bots), { bots })
+      }
       if (
         !this.coordinatingBot(caller) ||
         !this.deps.remoteMembers ||
         typeof o.hostId !== 'string' ||
         !this.deps.allowAgentHandoff()
       )
-        throw new Refusal('Member discovery requires an authorized personal coordinator.')
+        throw new Refusal('Member discovery requires a current project or coordinator owner turn.')
       const bots = (await this.deps.remoteMembers(caller.sessionId, o.hostId)).map((m) => ({
         ...m,
         hostId: o.hostId,
@@ -1886,7 +1916,7 @@ export class BotTools {
     const all = (await this.deps.list()).bots
     const canSee = this.deps.canSeeBot
     const bots = canSee ? all.filter((b) => canSee(caller.sessionId, b.id)) : all
-    if (bots.length === 0) return okResult('No Bots configured yet.', { bots: [] })
+    if (!bots.length && !peers.length) return okResult('No Bots configured yet.', { bots: [] })
     const lines = bots.map((b) => {
       const fields = [
         `@${b.handle}`,
@@ -1902,14 +1932,14 @@ export class BotTools {
       ]
       return `- ${b.name} (${fields.join(', ')})`
     })
-    return okResult(lines.join('\n'), {
-      bots: bots.map((bot) => {
-        const view = botForResult(bot)
-        delete view.coordination
-        delete view.coordinationSupported
-        return view
-      }),
+    if (peers.length) lines.push('Remote members (data only): ' + JSON.stringify(peers))
+    const local = bots.map((bot) => {
+      const view = botForResult(bot)
+      delete view.coordination
+      delete view.coordinationSupported
+      return view
     })
+    return okResult(lines.join('\n'), { bots: [...local, ...peers] })
   }
 
   private async getBot(caller: Caller, o: Record<string, unknown>): Promise<CallToolResult> {
@@ -2849,6 +2879,43 @@ export class BotTools {
         o.itemRevision < 1)
     )
       throw new Refusal('Include the current itemId and itemRevision together.')
+    if (!linked && o.requestId === undefined && typeof o.bot === 'string') {
+      const project = await this.projectDirectory(caller, o.hostId)
+      if (project) {
+        const ref = o.bot.trim().replace(/^@/, '').toLowerCase()
+        const matches = project.members.filter(
+          (m) =>
+            (o.hostId === undefined || m.hostId === o.hostId) &&
+            (m.handle === ref || m.botId === ref),
+        )
+        if (matches.length || o.hostId !== undefined) {
+          const local =
+            o.hostId === undefined &&
+            (await this.deps.list()).bots.some(
+              (b) =>
+                (b.handle === ref || b.id === ref) &&
+                (!this.deps.canSeeBot || this.deps.canSeeBot(caller.sessionId, b.id)),
+            )
+          if (local || matches.length > 1)
+            throw new Refusal('Multiple Bots match. Use the exact id and hostId from list_bots.')
+          const peer = matches[0]
+          if (!peer) throw new Refusal('No available member matches on that computer.')
+          const receipt = await this.deps.handoff({
+            sessionId: caller.sessionId,
+            botId: peer.botId,
+            targetHostId: peer.hostId,
+            opening: project.opening,
+            text: o.text.trim(),
+            ...(o.title ? { title: o.title } : {}),
+            ...(o.contextSummary ? { contextSummary: o.contextSummary } : {}),
+          })
+          return okResult(
+            'Remote handoff recorded. The reply returns here. Do not repeat an unconfirmed send.',
+            { ...receipt, botId: peer.botId, hostId: peer.hostId },
+          )
+        }
+      }
+    }
     if (o.hostId !== undefined || o.requestId !== undefined) {
       if (
         !this.coordinatingBot(caller) ||

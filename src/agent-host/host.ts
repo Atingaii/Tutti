@@ -1803,6 +1803,7 @@ export class AgentHost {
       waitForBotWork: (sessionId) => this.bots.waitForBotWork(sessionId),
       coordination: (sessionId) => this.bots.coordination(sessionId),
       history: (sessionId, query) => this.sessions.botHistory(sessionId, query),
+      projectMembers: (sessionId, hostId) => this.bots.projectMembers(sessionId, hostId),
       remoteMembers: (sessionId, hostId) => this.bots.remoteMembers(sessionId, hostId),
       delegateMember: (params) => this.bots.delegateMember(params),
       organizeRoom: (botId, sessionId, title, itemId, members) =>
@@ -4041,6 +4042,7 @@ export class AgentHost {
         coordinationChanged: (sessionId) => {
           void this.artifactService.notifySessionToolsChanged(sessionId)
         },
+        projectSource: (sessionId) => this.sessions.projectHandoffSource(sessionId),
         ownerInput: (sessionId) => this.sessions.currentBotInput(sessionId),
         botEvent: (sessionId) => this.sessions.currentBotEvent(sessionId),
         botContextBudget: (sessionId) => this.sessions.botContextBudget(sessionId),
@@ -10661,10 +10663,18 @@ export class AgentHost {
       }),
       'bots.checkFolder': ({ hostId, path }) => this.bots.checkFolder({ hostId, path }),
       // The user's own @handle in a composer reaches even a private Bot.
-      'bots.handoff': ({ requestId, ...params }, { device }) =>
-        this.sends.onceSame(params.botId, clientSendId(device, requestId), () =>
-          this.bots.handoff({ ...params, byUser: true }),
-        ),
+      'bots.handoff': ({ requestId, ...params }, { device }) => {
+        const send = clientSendId(device, requestId)
+        const scope = params.targetHostId
+          ? JSON.stringify([params.sessionId, params.targetHostId, params.botId])
+          : params.botId
+        return this.sends.onceSame(
+          scope,
+          send,
+          () => this.bots.handoff({ ...params, byUser: true, opening: send }),
+          params.targetHostId ? botInputBinding('handoff', params) : undefined,
+        )
+      },
       'bots.detachSession': ({ sessionId }) => this.bots.detachSession(sessionId),
       'bots.copyAsMySession': ({ sessionId }) => this.bots.copyAsMySession(sessionId),
       'bots.channelsList': () => this.bots.listChannels(),

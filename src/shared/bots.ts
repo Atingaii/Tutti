@@ -2608,7 +2608,7 @@ export type BotWorkPermissionAnswer =
 /** Bridge calls from local AgentHost to main/remote-host for cross-computer dispatch and cloud auth. */
 export type BotRemoteCall =
   | { kind: 'peer'; hostId: string; action: import('./bot-rooms').BotPeerAction }
-  | { kind: 'list_targets' }
+  | { kind: 'list_targets'; presenceOnly?: true }
   | { kind: 'account_context' }
   | {
       kind: 'dispatch_session'

@@ -13,7 +13,7 @@ import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { clientHost, enterRoom, isRoomChat } from '@renderer/features/bots/room-model'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { botHost } from '@renderer/lib/host'
-import { onHost } from '@renderer/lib/host-paths'
+import { hostPath, onHost } from '@renderer/lib/host-paths'
 import { openBotTask } from '@renderer/stores/bot-panel'
 import { useBotsStore } from '@renderer/stores/bots'
 import { useResolvedHostLabel } from '@renderer/stores/hosts'
@@ -205,7 +205,7 @@ export function BotAddressReply({
             type="button"
             variant="ghost"
             size="xs"
-            onClick={() => openSession(work.sessionId!, onHost(home, work.projectPath))}
+            onClick={() => openSession(work.sessionId!, onHost(home, hostPath(work.projectPath)))}
           >
             {t('rooms.viewWork')}
           </Button>
@@ -215,7 +215,7 @@ export function BotAddressReply({
             type="button"
             variant="ghost"
             size="xs"
-            onClick={() => openSession(previous.sessionId!, onHost(home, previous.projectPath))}
+            onClick={() => openSession(previous.sessionId!, onHost(home, hostPath(previous.projectPath)))}
           >
             {t('rooms.previousWork')}
           </Button>
@@ -303,7 +303,7 @@ export function WorkRow({
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => openSession(r.sessionId!, onHost(r.targetHostId, r.projectPath))}
+            onClick={() => openSession(r.sessionId!, onHost(r.targetHostId, hostPath(r.projectPath)))}
           >
             {t('rooms.viewWork')}
           </Button>
@@ -330,7 +330,7 @@ function Continued({ link, home }: { link: BotSessionLink; home: string | null }
       className="max-w-full"
       disabled={!session}
       onClick={() => {
-        if (session) openSession(session.id, onHost(hostId, session.projectPath))
+        if (session) openSession(session.id, onHost(hostId, hostPath(session.projectPath)))
       }}
     >
       <span className="truncate">
@@ -509,7 +509,7 @@ export function Collaboration({ sessionId, entryId }: { sessionId: string; entry
                   if (work?.sessionId)
                     openSession(
                       work.sessionId,
-                      onHost(clientHost(work.targetHostId, home), work.projectPath),
+                      onHost(clientHost(work.targetHostId, home), hostPath(work.projectPath)),
                     )
                   else openBot(h.botId)
                 }}

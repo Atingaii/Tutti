@@ -41,21 +41,22 @@ export type BotCheckFolderRemoteCall = Extract<BotRemoteCall, { kind: 'check_fol
  * (listed non-routine/non-task sessions in starting, running, or awaiting_permission status).
  */
 export async function listRemoteBotTargets(params: {
+  presenceOnly?: boolean
   hosts: readonly HostStatus[]
   openHostIds: ReadonlySet<string>
   callHost(hostId: string, method: string, payload: unknown): Promise<unknown>
 }): Promise<BotHostTarget[]> {
-  const { hosts, openHostIds, callHost } = params
+  const { hosts, openHostIds, callHost, presenceOnly } = params
   const known = hosts.filter((h) => !h.removed)
   return Promise.all(
     known.map(async (h): Promise<BotHostTarget> => {
       const online = openHostIds.has(h.id)
-      if (!online) {
+      if (!online || presenceOnly) {
         return {
           hostId: h.id,
           name: hostDisplayName(h),
           platform: h.platform,
-          online: false,
+          online,
           self: false,
           projects: [],
           agents: [],
@@ -644,7 +645,12 @@ export async function handleBotRemoteCall(params: {
       return { ok: true, data: await getAccountContext() }
     }
     if (call.kind === 'list_targets') {
-      const targets = await listRemoteBotTargets({ hosts, openHostIds, callHost })
+      const targets = await listRemoteBotTargets({
+        hosts,
+        openHostIds,
+        callHost,
+        presenceOnly: call.presenceOnly,
+      })
       return { ok: true, data: targets }
     }
     if (!openHostIds.has(call.hostId)) {
@@ -652,6 +658,8 @@ export async function handleBotRemoteCall(params: {
     }
     switch (call.kind) {
       case 'peer':
+        if (!hosts.some((host) => host.id === call.hostId && !host.removed))
+          return { ok: false, code: 'offline', message: 'This computer is no longer paired.' }
         return { ok: true, data: await callHost(call.hostId, 'bots.peer', call.action) }
       case 'dispatch_session': {
         const targetHost = hosts.find((host) => host.id === call.hostId)

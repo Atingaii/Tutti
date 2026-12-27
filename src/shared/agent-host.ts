@@ -2737,12 +2737,13 @@ export interface HostContract extends CardContract {
   'bots.handoff': {
     params: {
       requestId?: string
+      targetHostId?: string
       botId: string
       sessionId: string
       text: string
       contextSummary?: string
     }
-    result: { botSessionId: string; entryId: string }
+    result: { botSessionId: string | null; entryId: string; requestId?: string }
   }
   /** Detaches a single Bot work session and promotes it to a regular user project session. */
   'bots.detachSession': { params: { sessionId: string }; result: { ok: boolean } }

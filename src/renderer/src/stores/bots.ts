@@ -435,11 +435,13 @@ interface BotsStore {
   ): Promise<BotView>
   ensureAvatarLoaded(botId: string, fileKey: string): Promise<void>
   handoff(params: {
+    originHostId: string | null
+    targetHostId?: string
     botId: string
     sessionId: string
     text: string
     contextSummary?: string
-  }): Promise<{ botSessionId: string; entryId: string }>
+  }): Promise<{ botSessionId: string | null; entryId: string; requestId?: string }>
   listWorkspace(botId: string, path?: string): Promise<BotWorkspaceList>
   readWorkspaceFile(botId: string, path: string): Promise<BotWorkspaceFileContent>
   cleanWorkspace(botId: string, path?: string): Promise<{ removed: number }>
@@ -1524,12 +1526,13 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     }
   },
 
-  async handoff(params) {
-    const hostId = botHost(params.botId)
+  async handoff({ originHostId: hostId, ...params }) {
     return sendOnce({
       place: 'bots.handoff',
       hostId,
-      scope: params.botId,
+      scope: params.targetHostId
+        ? JSON.stringify([params.sessionId, params.targetHostId, params.botId])
+        : params.botId,
       sent: params,
       send: (requestId) => hostAt(hostId, 'bots.handoff', { ...params, requestId }),
     })
@@ -1722,7 +1725,8 @@ export function sortedBots(byId: Record<string, BotView>): BotView[] {
 /** Finds a Bot by its lowercase handle. */
 export function botByHandle(byId: Record<string, BotView>, handle: string): BotView | null {
   const lower = handle.toLowerCase()
-  return Object.values(byId).find((bot) => bot.handle === lower) ?? null
+  const matches = Object.values(byId).filter((bot) => bot.handle === lower)
+  return matches.length === 1 ? matches[0]! : null
 }
 
 // Store updates replace the request map. Share one index across subscribers to the same snapshot.

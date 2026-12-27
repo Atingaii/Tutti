@@ -804,6 +804,10 @@ describe('BotManager chats', () => {
     expect((await manager.projectMembers(sessionId))?.members).toEqual([
       { ...member, hostId: 'other', hostName: 'Office' },
     ])
+    expect(await manager.mentionTargetsForSession(sessionId, ['helper'])).toEqual([
+      { id: member.botId, name: member.name, handle: member.handle },
+    ])
+    expect(await manager.mentionTargetsForSession('unrelated', ['helper'])).toEqual([])
     const task = { sessionId, botId: member.botId, targetHostId: 'other', opening, text: 'Review' }
     const [first, replay] = await Promise.all([manager.handoff(task), manager.handoff(task)])
     expect(replay.entryId).toBe(first.entryId)
@@ -820,6 +824,74 @@ describe('BotManager chats', () => {
     await expect(manager.handoff(task)).rejects.toThrow()
     await expect(manager.handoff({ ...task, sessionId: 'other' })).rejects.toThrow()
     expect(calls).toHaveLength(1)
+  })
+
+  it('reconciles a lost project receipt after restart without repeating the ask or the report', async () => {
+    const member = { botId: 'bot-remote01', name: 'Planner', handle: 'planner' }
+    const task = {
+      sessionId: 'project',
+      targetHostId: 'other',
+      botId: member.botId,
+      opening: 'e:1',
+      text: 'Review this plan',
+    }
+    h.bridge.projectSource = () => ({ opening: task.opening })
+    h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
+    h.bridge.updateHandoffEntry = vi.fn()
+    h.bridge.addressResult = vi.fn(async () => 'Verified')
+    h.bridge.deliverReport = vi.fn(async () => true)
+    const asks: string[] = []
+    let available = false
+    const remote: NonNullable<BotManagerDeps['remote']> = async (call) => {
+      if (call.kind !== 'peer') return { ok: true, data: [] }
+      if (call.action.kind === 'info') return { ok: true, data: member }
+      if (call.action.kind === 'ask') asks.push(call.action.handoffId)
+      if (!available) return { ok: false, code: 'offline', message: 'Lost reply' }
+      if (call.action.kind !== 'read' || call.action.handoffId !== asks[0])
+        throw new Error('Only the original receipt may be queried.')
+      return {
+        ok: true,
+        data: {
+          ...member,
+          work: {
+            id: 'req-1',
+            botId: member.botId,
+            sessionId: 'peer-session',
+            title: 'Review',
+            summary: 'Verified',
+            error: null,
+            status: 'delivered',
+            updatedAt: 1,
+            agentId: 'codex',
+            projectName: 'Peer',
+            projectPath: '/project',
+          },
+        },
+      }
+    }
+    const first = h.makeManager(undefined, remote)
+    expect((await first.handoff(task)).requestId).toBeUndefined()
+    expect(asks).toHaveLength(1)
+    expect(h.bridge.deliverReport).not.toHaveBeenCalled()
+    await first.dispose()
+    const second = h.makeManager(undefined, remote)
+    const event = {
+      kind: 'peer_update' as const,
+      hostId: 'other',
+      handoffId: asks[0]!,
+      botId: member.botId,
+      requestId: 'req-1',
+    }
+    await second.onRemoteEvent(event)
+    available = true
+    await second.onRemoteEvent({ ...event, hostId: 'unrelated' })
+    expect(h.bridge.deliverReport).not.toHaveBeenCalled()
+    await Promise.all([second.onRemoteEvent(event), second.onRemoteEvent(event)])
+    await second.onRemoteEvent(event)
+    expect(await second.handoff(task)).toMatchObject({ entryId: 'e:2', requestId: 'req-1' })
+    expect(asks).toHaveLength(1)
+    expect(h.bridge.addHandoffEntry).toHaveBeenCalledTimes(1)
+    expect(h.bridge.deliverReport).toHaveBeenCalledTimes(1)
   })
 
   it('stops project delivery if the owner turn changes during peer discovery', async () => {

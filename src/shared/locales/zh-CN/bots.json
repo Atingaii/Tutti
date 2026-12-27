@@ -820,6 +820,7 @@
     "lastSync": "最后同步：{{time}}"
   },
   "handoff": {
+    "ambiguous": "多台电脑上有同名 Bot。请直接打开目标 Bot，或在消息中说明要使用哪台电脑。",
     "banner": "将以当前会话上下文转交给 {{name}}（@{{handle}}）",
     "handedTo": "交给",
     "sent": "已转交给 {{name}}（@{{handle}}）",

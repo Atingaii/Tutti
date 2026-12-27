@@ -10258,14 +10258,20 @@ export class SessionManager {
 
   async flushBotAddress(sessionId: string): Promise<void> {
     const live = this.live.get(sessionId)
-    if (!live || live.closing || live.removing || live.record.origin !== 'bot_main')
+    if (
+      !live ||
+      live.closing ||
+      live.removing ||
+      (live.record.origin !== 'bot_main' && !this.projectHandoffSource(sessionId))
+    )
       throw new HostError('conflict', 'The original chat is unavailable.')
     await this.flushed(live)
+    if (live.writeFailures) throw new HostError('unavailable', 'Could not store the handoff.')
   }
 
   async botAddressResult(sessionId: string, entryId: string): Promise<string | null> {
     const record = this.records.get(sessionId)
-    if (!record || record.origin !== 'bot_main') return null
+    if (!record || (record.origin !== 'bot_main' && record.origin !== 'user')) return null
     const entry =
       this.live.get(sessionId)?.thread.byId[entryId] ??
       (await this.readEntry(record, entryId))?.entry
@@ -10800,6 +10806,43 @@ export class SessionManager {
     if (row.botReport && row.from?.ended && isBotReportId(row.id)) return row.id
     if (!row.from && live.userTurn && this.isOwnerDirectBotMain(sessionId)) return row.id
     return
+  }
+
+  /** A project can receive a direct client handoff. Only its live owner turn can use MCP. */
+  projectHandoffSource(sessionId: string): { opening?: string } | null {
+    const live = this.live.get(sessionId)
+    if (
+      !live ||
+      live.closing ||
+      live.removing ||
+      this.isArchived(live.record) ||
+      live.record.origin !== 'user' ||
+      live.record.parentId ||
+      live.record.startedBy
+    )
+      return null
+    const turn = live.turn
+    if (
+      !turn ||
+      turn.ended ||
+      turn.cancelRequested ||
+      turn.interSession ||
+      live.channelTurn ||
+      !live.userTurn ||
+      !this.directConfigAccess(sessionId)
+    )
+      return {}
+    const id = turn.ownerSteerId ?? turn.entryId
+    const entry = id && live.thread.byId[id]
+    return entry &&
+      entry.kind === 'user' &&
+      !entry.from &&
+      !entry.kettu &&
+      !entry.approval &&
+      !entry.channel &&
+      !entry.shown
+      ? { opening: entry.id }
+      : {}
   }
 
   currentBotInput(sessionId: string): BotItemTurn | undefined {
@@ -28770,6 +28813,14 @@ ${bounded}
       this.acceptBotSegment(live, ownerId)
       live.botSegment?.invalidate()
     }
+    if (
+      live.record.origin === 'user' &&
+      isUserMessage &&
+      !item.channel &&
+      live.turn === steerTurn &&
+      !live.turn.ended
+    )
+      live.turn.ownerSteerId = steered.id
     this.keepOrigin(live, steered)
     this.commitAttachments(live, resolved)
     if (resolved.ids.length > 0) void this.deps.attachments?.release(resolved.ids)

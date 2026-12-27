@@ -214,7 +214,7 @@ export function isRecipients(v: unknown): v is BotRecipient[] {
 /** Retained with the handoff so an interrupted send is reconciled against the right computer. */
 export interface BotAddressLink {
   messageId: string
-  /** A tool handoff requires a report even for a single member. */
+  /** A coordinator or project handoff needs a report even for a single member. */
   byChair?: true
   targetHostId: string | null
   reused: boolean

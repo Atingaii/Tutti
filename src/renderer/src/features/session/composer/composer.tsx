@@ -46,7 +46,8 @@ import { useCachePhase } from '@renderer/features/prompt-cache/cache-phase'
 import { BranchTrayLink } from '@renderer/features/git/git-status'
 import { fileUrlPath, limitPhrase, relativePath, resetTime } from '@renderer/lib/format'
 import { emitAppEvent, onAppEvent } from '@renderer/app/events'
-import { errorMessage, host, hostAt } from '@renderer/lib/host'
+import { resolveRemoteDispatchTargetHostId } from '@shared/cross-host-delegation'
+import { botHost, errorMessage, host, hostAt } from '@renderer/lib/host'
 import { sendOnce } from '@renderer/lib/send-once'
 import { hostPath } from '@renderer/lib/host-paths'
 import { newestLimits } from '@renderer/lib/plan-readings'
@@ -865,8 +866,22 @@ export const Composer = memo(function Composer({
     const raw = box.editor.current?.text() ?? box.source.text
     const parsed = parseLeadingBotMention(serializeComposerQuotes(raw, draftQuotes(sessionId)))
     if (!parsed) return false
-    const target = botByHandle(useBotsStore.getState().byId, parsed.handle)
-    if (!target) return false
+    const { byId } = useBotsStore.getState()
+    const target = botByHandle(byId, parsed.handle)
+    if (!target) {
+      if (!Object.values(byId).some((b) => b.handle === parsed.handle.toLowerCase())) return false
+      toast(tBots('handoff.ambiguous'), undefined, { tone: 'warning' })
+      return true
+    }
+    const targetHostId = resolveRemoteDispatchTargetHostId({
+      originHostId: hostId,
+      targetHostId: botHost(target.id),
+      selfHostId: hostsStatus?.self.hostId,
+    })
+    if (targetHostId === undefined) {
+      toast(t('crossHostDelegation.localHostUnavailable'), undefined, { tone: 'warning' })
+      return true
+    }
     const hasResources =
       attachments.length > 0 || artifacts.length > 0 || browserAnnotations.length > 0
     if (!parsed.body && !hasResources) return false
@@ -890,12 +905,18 @@ export const Composer = memo(function Composer({
     useBotsStore
       .getState()
       .handoff({
+        originHostId: hostId,
+        ...(targetHostId ? { targetHostId } : {}),
         botId: target.id,
         sessionId,
         text: handoffText,
         ...(session.title ? { contextSummary: session.title } : {}),
       })
-      .then(() => {
+      .then((receipt) => {
+        if (targetHostId && !receipt.requestId) {
+          toast(tBots('rooms.unconfirmed'), undefined, { tone: 'warning' })
+          return
+        }
         toast(tBots('handoff.sent', { name: target.name, handle: target.handle }), undefined, {
           tone: 'success',
         })

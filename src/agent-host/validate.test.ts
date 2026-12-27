@@ -4868,6 +4868,16 @@ describe('worktree requests', () => {
     rejects(() => posix['autofix.retry']({ prUrl: 'https://github.com/acme/kettu/pull/0' }))
   })
 
+  it('requires a keyed remote Bot handoff and never accepts a client owner claim', () => {
+    const local = { sessionId: 's1', botId: 'bot-abcdef', text: 'Read this' }
+    expect(posix['bots.handoff'](local)).toEqual(local)
+    const remote = { ...local, requestId: 'once-a', targetHostId: 'other' }
+    expect(posix['bots.handoff']({ ...remote, byUser: false, opening: 'fake' })).toEqual(remote)
+    rejects(() => posix['bots.handoff']({ ...local, targetHostId: 'other' }))
+    for (const targetHostId of [null, false, '', ' ', 'host\nid', 'a'.repeat(257)])
+      rejects(() => posix['bots.handoff']({ ...remote, targetHostId }))
+  })
+
   it('validates bots.sendMain with text, attachment-only content, and empty-message rejection (#3221)', () => {
     const attachmentRef = {
       type: 'ref' as const,

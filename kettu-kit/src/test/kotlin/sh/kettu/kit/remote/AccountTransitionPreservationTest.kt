@@ -385,6 +385,8 @@ class AccountTransitionPreservationTest {
             firstServerTransport.await().close()
             withTimeout(10_000L) { secondWelcomeDone.await() }
             withTimeout(10_000L) {
+                // Online can persist during a quiet reconnect. Wait for the client to apply the second welcome.
+                channel.routeLog.first { it.size >= 2 }
                 channel.connectionState.first { it is ConnectionState.Online }
             }
             assertEquals(listOf(null, "acct_A"), observedHelloAccounts)

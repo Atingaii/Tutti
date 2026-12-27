@@ -3,7 +3,6 @@ package cn.sparkon.tutti.ui.bots
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -11,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -51,38 +52,27 @@ internal fun botAvatarLoadKey(
 /** The image of an uploaded or pack avatar, decoded from disk on the first frame when kept. */
 @Composable
 internal fun rememberBotAvatarImage(host: HostModel, botId: String, avatar: BotAvatar): ImageBitmap? {
-    val onlineEpoch by remember(host) {
-        host.state.map { it.onlineEpoch }.distinctUntilChanged()
-    }.collectAsState(host.state.value.onlineEpoch)
-    val version by remember(host, botId) {
-        host.botAvatarVersions.map { it[botId] ?: 0 }.distinctUntilChanged()
-    }.collectAsState(host.botAvatarVersion(botId))
-    val key = botAvatarLoadKey(botId, avatar, onlineEpoch, version)
-    val cachedUrl = key?.let { host.cachedBotAvatarDataUrl(botId, it.file) }
-    val cachedImage = remember(cachedUrl) { cachedUrl?.let(BotAvatarImages::decode) }
-    // Keep the previous picture of this Bot until the requested file arrives.
-    var image by remember(host, botId) { mutableStateOf(cachedImage) }
-    LaunchedEffect(host, key) {
-        if (key == null) {
-            image = null
-            return@LaunchedEffect
-        }
-        val dataUrl = host.loadBotAvatarDataUrl(botId, key.file)
-            ?: host.cachedBotAvatarDataUrl(botId, key.file)
-        if (dataUrl != null) {
-            val decoded = BotAvatarImages.peek(dataUrl)
-                ?: withContext(Dispatchers.Default) { BotAvatarImages.decode(dataUrl) }
-            if (decoded != null) {
-                image = decoded
-            } else if (key.onlineEpoch != null) {
-                image = null
+    val file = avatar.imageFile ?: return null
+    // Keep this Bot's last picture until its replacement arrives.
+    var image by remember(host, botId) {
+        mutableStateOf(host.cachedBotAvatarDataUrl(botId, file)?.let(BotAvatarImages::decode))
+    }
+    LaunchedEffect(host, botId, file) {
+        val connections = host.state.map { it.onlineEpoch }.distinctUntilChanged()
+        val versions = host.botAvatarVersions.map { it[botId] ?: 0 }.distinctUntilChanged()
+        combine(connections, versions) { epoch, version ->
+            botAvatarLoadKey(botId, avatar, epoch, version)
+        }.collectLatest { key ->
+            if (key == null) return@collectLatest
+            val dataUrl = host.loadBotAvatarDataUrl(key.botId, key.file)
+                ?: host.cachedBotAvatarDataUrl(key.botId, key.file)
+            val decoded = dataUrl?.let { url ->
+                BotAvatarImages.peek(url) ?: withContext(Dispatchers.Default) { BotAvatarImages.decode(url) }
             }
-        } else if (key.onlineEpoch != null) {
-            // Out of reach, the picture it had is still the best guess.
-            image = null
+            if (decoded != null || key.onlineEpoch != null) image = decoded
         }
     }
-    return cachedImage ?: image
+    return image
 }
 
 /** Decoded avatars, so a list that scrolls does not decode the same image again. */
